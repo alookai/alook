@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { flattenError } from "zod"
-import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, type AgentWakeCommand, type CommunityContract } from "@alook/shared"
+import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, type AgentWakeCommand, type CommunityContract, type SendFocusResult } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { mapPostedMessageForApi, readCommunityMessageProfiles } from "./message-payload"
 import { checkRateLimit } from "@/lib/rate-limit"
@@ -224,6 +224,45 @@ export async function handleBotSend(
       ...(pagePublication ? { embeds: pagePublication.embeds, extraStatementsForMessage: pagePublication.statements } : {}),
     })
 
+  const buildChannelFocusResult = (
+    focusChannelId: string,
+    focusChannelRef: string,
+  ): SendFocusResult | undefined => {
+    if (!body.focus) return undefined
+    return {
+      state: body.focus === "start" ? "focused" : "unfocused",
+      channelId: focusChannelId,
+      channel: focusChannelRef,
+    }
+  }
+  const applyForumFocus = async (
+    threadId: string,
+    messageChannel: string,
+    messageSeq: string,
+  ): Promise<SendFocusResult | undefined> => {
+    if (!body.focus) return undefined
+    if (body.focus === "start") {
+      await withD1Retry(
+        () => queries.communityBotFocus.setBotChannelFocus(db, { botId: botUserId, channelId: threadId }),
+        { route: "community/messages:forum-focus-start" },
+      )
+      return {
+        state: "focused",
+        channelId: threadId,
+        channel: `${messageChannel}/${messageSeq}`,
+      }
+    }
+    await withD1Retry(
+      () => queries.communityBotFocus.clearBotChannelFocus(db, { botId: botUserId, channelId }),
+      { route: "community/messages:forum-focus-end" },
+    )
+    return {
+      state: "unfocused",
+      channelId,
+      channel: messageChannel,
+    }
+  }
+
   const replayResponse = async () => {
     const replay = await getCommunityMessageReplay({
       db,
@@ -236,16 +275,19 @@ export async function handleBotSend(
       const created = await createForumOpener(target.serverId)
       if (!created.ok) return NextResponse.json({ error: created.error }, { status: created.status })
       const message = await queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId)
+      const focus = await applyForumFocus(created.thread.id, message.channel, message.seq)
       return NextResponse.json({
         state: "sent",
         message,
         threadId: created.thread.id,
         deduped: created.deduped,
+        ...(focus ? { focus } : {}),
       })
     }
     const orderedAttachments = replay.attachments.map((a) => ({ id: a.id, filename: a.filename, contentType: a.contentType, size: a.size }))
     const message = await queries.communityAgentInbox.toAgentMessage(db, replay.row, botUserId, orderedAttachments)
-    return NextResponse.json({ state: "sent", message, deduped: true })
+    const focus = buildChannelFocusResult(channelId, message.channel)
+    return NextResponse.json({ state: "sent", message, deduped: true, ...(focus ? { focus } : {}) })
   }
   const replay = await replayResponse()
   if (replay) return replay
@@ -296,6 +338,46 @@ export async function handleBotSend(
     }
   }
 
+  if (body.focus) {
+    if (target.kind === "forum") {
+      if (body.focus === "end") {
+        return NextResponse.json(
+          {
+            error: "cannot end focus on a forum channel",
+            code: "not_focused",
+            hint: "Forum posts live in threads. Pass --end-focus on the post thread /<server>/<forum>/#N.",
+          },
+          { status: 409 },
+        )
+      }
+    } else {
+      const currentlyFocused = await withD1Retry(
+        () => queries.communityBotFocus.hasBotChannelFocus(db, { botId: botUserId, channelId }),
+        { route: "community/messages:focus-check" },
+      )
+      if (body.focus === "start" && currentlyFocused) {
+        return NextResponse.json(
+          {
+            error: "channel is already focused",
+            code: "already_focused",
+            hint: "This channel is already focused. Resend without --start-focus, or pass --end-focus when work is done.",
+          },
+          { status: 409 },
+        )
+      }
+      if (body.focus === "end" && !currentlyFocused) {
+        return NextResponse.json(
+          {
+            error: "channel is not focused",
+            code: "not_focused",
+            hint: "This channel is not currently focused. Verify the target ref (for example, thread vs parent channel) or resend without --end-focus.",
+          },
+          { status: 409 },
+        )
+      }
+    }
+  }
+
   let preparedQuestion: Extract<Awaited<ReturnType<typeof prepareBotDecisionCard>>, { ok: true }> | null = null
   if (body.question !== undefined) {
     const prepared = await prepareBotDecisionCard(db, target, body.question)
@@ -334,11 +416,13 @@ export async function handleBotSend(
       queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId),
       created.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, created.message.id, options.localMachineId),
     ])
+    const focus = await applyForumFocus(created.thread.id, message.channel, message.seq)
     return NextResponse.json({
       state: "sent",
       message,
       threadId: created.thread.id,
       deduped: created.deduped,
+      ...(focus ? { focus } : {}),
       ...(localWakes ? { localWakes } : {}),
     })
   }
@@ -357,25 +441,60 @@ export async function handleBotSend(
     resolvedReplyMessage = replyTarget
   }
 
-  const result = await createCommunityMessage({
-    db,
-    authorId: botUserId,
-    authorKind: "bot",
-    target,
-    body: { content: effectiveContent, replyToId },
-    source: "cli",
-    ...(latestSeq !== undefined ? { expectedSeq: latestSeq } : {}),
-    attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
-    clientNonce: body.nonce,
-    skipNoncePrecheck: true,
-    ...(resolvedReplyMessage ? { resolvedReplyMessage } : {}),
-    ...(preparedQuestion ? {
-      type: preparedQuestion.type,
-      embeds: preparedQuestion.embeds,
-      explicitMentionedUserIds: preparedQuestion.explicitMentionedUserIds,
-    } : {}),
-    ...(pagePublication ? { embeds: pagePublication.embeds, extraStatementsForMessage: pagePublication.statements } : {}),
-  })
+  const focusStatements = body.focus
+    ? [
+        body.focus === "start"
+          ? queries.communityBotFocus.buildSetBotChannelFocusStatement(db, { botId: botUserId, channelId })
+          : queries.communityBotFocus.buildClearBotChannelFocusStatement(db, { botId: botUserId, channelId }),
+      ]
+    : []
+  const extraStatementsForMessage = pagePublication || focusStatements.length > 0
+    ? (messageId: string) => [
+        ...(pagePublication ? pagePublication.statements(messageId) : []),
+        ...focusStatements,
+      ]
+    : undefined
+
+  let result: Awaited<ReturnType<typeof createCommunityMessage>>
+  try {
+    result = await createCommunityMessage({
+      db,
+      authorId: botUserId,
+      authorKind: "bot",
+      target,
+      body: { content: effectiveContent, replyToId },
+      source: "cli",
+      ...(latestSeq !== undefined ? { expectedSeq: latestSeq } : {}),
+      attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
+      clientNonce: body.nonce,
+      skipNoncePrecheck: true,
+      ...(resolvedReplyMessage ? { resolvedReplyMessage } : {}),
+      ...(preparedQuestion ? {
+        type: preparedQuestion.type,
+        embeds: preparedQuestion.embeds,
+        explicitMentionedUserIds: preparedQuestion.explicitMentionedUserIds,
+      } : {}),
+      ...(pagePublication ? { embeds: pagePublication.embeds } : {}),
+      ...(extraStatementsForMessage ? { extraStatementsForMessage } : {}),
+    })
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err)
+    if (
+      body.focus === "start"
+      && errMsg.includes("UNIQUE constraint failed")
+      && errMsg.includes("community_bot_channel_focus")
+    ) {
+      return NextResponse.json(
+        {
+          error: "channel is already focused",
+          code: "already_focused",
+          hint: "This channel is already focused. Resend without --start-focus, or pass --end-focus when work is done.",
+        },
+        { status: 409 },
+      )
+    }
+    throw err
+  }
   if (!result.ok) {
     if (requireAlignment && result.status === 409) {
       const freshLatestSeq = await withD1Retry(
@@ -392,5 +511,12 @@ export async function handleBotSend(
     queries.communityAgentInbox.toAgentMessage(db, result.row, botUserId, orderedAttachments),
     result.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, result.row.id, options.localMachineId),
   ])
-  return NextResponse.json({ state: "sent", message, deduped: result.deduped, ...(localWakes ? { localWakes } : {}) })
+  const focus = buildChannelFocusResult(channelId, message.channel)
+  return NextResponse.json({
+    state: "sent",
+    message,
+    deduped: result.deduped,
+    ...(focus ? { focus } : {}),
+    ...(localWakes ? { localWakes } : {}),
+  })
 }

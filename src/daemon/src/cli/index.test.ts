@@ -10,7 +10,6 @@ const mockSavedDaemonMachineIds = vi.hoisted(() => vi.fn(() => ["cm_saved_machin
 const mockDaemonList = vi.hoisted(() => vi.fn(() => [{ id: "cm_saved_machine", pid: 42, alive: true, agents: 1, running: 0, lastActiveMs: 1 }]));
 const mockDaemonRunFromIpc = vi.hoisted(() => vi.fn(async () => new Promise<never>(() => {})));
 const mockDaemonRefreshFromIpc = vi.hoisted(() => vi.fn(async () => {}));
-const mockArmMessageReminder = vi.hoisted(() => vi.fn(async () => ({ armed: true as const, dueAt: 123456 })));
 vi.mock("./daemonStart", async (importOriginal) => ({
   ...await importOriginal<typeof import("./daemonStart")>(),
   daemonStart: mockDaemonStart,
@@ -23,16 +22,11 @@ vi.mock("./daemonState.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("./daemonState.js")>(),
   savedDaemonMachineIds: mockSavedDaemonMachineIds,
 }));
-vi.mock("./messageReminderClient", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./messageReminderClient")>(),
-  armMessageReminderFromEnv: mockArmMessageReminder,
-}));
 vi.mock("./daemonRefresh.js", async (importOriginal) => ({
   ...await importOriginal<typeof import("./daemonRefresh.js")>(),
   daemonRefreshFromIpc: mockDaemonRefreshFromIpc,
 }));
 import { main, setApiForTesting, setLocalPageCoverCapturerForTesting, decodeTextEscapes, type CliInputStream } from "./index";
-import { createProxyServerApi, LOCAL_REMIND_AFTER_HEADER, LOCAL_REMINDER_CLEARED_HEADER } from "./proxyServerApi";
 import type { ServerApi } from "../server/contract";
 import { MAX_ICON_SOURCE_FILE_SIZE_BYTES } from "@alook/shared/constants/community";
 import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/systemPrompt";
@@ -132,11 +126,6 @@ beforeEach(() => {
     savedProxyEnv[k] = process.env[k];
     delete process.env[k];
   }
-  mockArmMessageReminder.mockReset();
-  mockArmMessageReminder.mockImplementation(async (input: { remindAfterMs: number }) =>
-    input.remindAfterMs === 0
-      ? { armed: false as const, reason: "disabled" }
-      : { armed: true as const, dueAt: 123456 });
 });
 afterEach(() => {
   cap.restore();
@@ -226,13 +215,12 @@ describe("envelope contract", () => {
         }),
       }),
     );
-    const code = await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"]);
+    const code = await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin"]);
     const env = parseEnvelope(cap.lines());
     expect(code).toBe(0);
     expect(env).toEqual({
       success: {
         sent: "/s#0042/general#7",
-        reminder: { armed: false, reason: "disabled" },
       },
     });
     expect("error" in env).toBe(false);
@@ -298,10 +286,9 @@ describe("CLI ref path validation", () => {
   ])("rejects malformed send targets before API calls: %s", async (target) => {
     const send = vi.fn();
     setApiForTesting(stubApi({ send }));
-    expect(await mainWithStdin(["message", "send", "--target", target, "--remind-after", "0", "--stdin"])).toBe(0);
+    expect(await mainWithStdin(["message", "send", "--target", target, "--stdin"])).toBe(0);
     expect(parseEnvelope(cap.lines()).error).toContain("ref has too many segments");
     expect(send).not.toHaveBeenCalled();
-    expect(mockArmMessageReminder).not.toHaveBeenCalled();
   });
 
   it.each(["history", "member"])("rejects malformed channel %s before API calls", async (command) => {
@@ -320,7 +307,7 @@ describe("channel alignment (message send)", () => {
     setApiForTesting(
       stubApi({ send: async () => ({ state: "blocked", reason: "unaligned", unreadCount: 3, latestSeq: 12 }) }),
     );
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"]);
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin"]);
     const env = parseEnvelope(cap.lines());
     expect("success" in env).toBe(false);
     expect(env.error).toContain("not aligned");
@@ -333,148 +320,85 @@ describe("channel alignment (message send)", () => {
   });
 });
 
-describe("message send --remind-after", () => {
+describe("message send --start-focus / --end-focus", () => {
   const ok = {
     state: "sent" as const,
     message: { seq: "#7", channel: "/s#0042/general/#3", sender: "@a", content: { text: "hi" }, time: "" },
   };
 
-  it("requires the flag before sending or making a local timer call", async () => {
+  it("omits focus when neither flag is passed", async () => {
     const send = vi.fn(async () => ok);
     setApiForTesting(stubApi({ send }));
     await mainWithStdin(["message", "send", "--target", "/s#0042/general/#3", "--stdin"]);
-    expect(parseEnvelope(cap.lines()).error).toContain("--remind-after");
-    expect(send).not.toHaveBeenCalled();
-    expect(mockArmMessageReminder).not.toHaveBeenCalled();
-  });
-
-  it("sends with zero and clears using the server's canonical channel and seq", async () => {
-    setApiForTesting(stubApi({ send: async () => ok }));
-    await mainWithStdin([
-      "message", "send", "--target", "/alias#0042/input", "--stdin", "--remind-after", "0",
-    ]);
-    expect(mockArmMessageReminder).toHaveBeenCalledWith({
-      channel: "/s#0042/general/#3",
-      sentSeq: 7,
-      remindAfterMs: 0,
-    });
+    expect(send).toHaveBeenCalledWith(expect.not.objectContaining({ focus: expect.anything() }));
     expect(parseEnvelope(cap.lines())).toEqual({
-      success: {
-        sent: "/s#0042/general/#3#7",
-        reminder: { armed: false, reason: "disabled" },
-      },
+      success: { sent: "/s#0042/general/#3#7" },
     });
   });
 
-  it("skips the extra local reminder HTTP call when proxyServerApi reports the send hop already cleared it", async () => {
-    const seenHeaders: Array<Record<string, string>> = [];
-    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
-      seenHeaders.push((init?.headers as Record<string, string>) ?? {});
-      return {
-        ok: true,
-        status: 200,
-        headers: new Headers({ [LOCAL_REMINDER_CLEARED_HEADER]: "1" }),
-        text: async () => JSON.stringify(ok),
-      } as unknown as Response;
-    });
-    setApiForTesting(createProxyServerApi({
-      proxyUrl: "http://proxy.test",
-      voucher: "vch_test",
-      fetchImpl: fetchImpl as typeof fetch,
+  it("forwards focus=start and focus=end and surfaces public focus state without internal channelId", async () => {
+    const send = vi.fn(async (req: { focus?: "start" | "end" }) => ({
+      ...ok,
+      focus: {
+        state: req.focus === "start" ? ("focused" as const) : ("unfocused" as const),
+        channel: "/s#0042/general/#3",
+        channelId: "internal_ch_123",
+      },
     }));
-    await mainWithStdin([
-      "message", "send", "--target", "/alias#0042/input", "--stdin", "--remind-after", "0",
-    ]);
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(seenHeaders[0]?.[LOCAL_REMIND_AFTER_HEADER]).toBe("0");
-    expect(mockArmMessageReminder).not.toHaveBeenCalled();
+    setApiForTesting(stubApi({ send }));
+
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general/#3", "--start-focus", "--stdin"]);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ focus: "start" }));
     expect(parseEnvelope(cap.lines())).toEqual({
       success: {
         sent: "/s#0042/general/#3#7",
-        reminder: { armed: false, reason: "disabled" },
+        focus: { state: "focused", channel: "/s#0042/general/#3" },
+      },
+    });
+
+    cap.lines().length = 0;
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general/#3", "--end-focus", "--stdin"]);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ focus: "end" }));
+    expect(parseEnvelope(cap.lines())).toEqual({
+      success: {
+        sent: "/s#0042/general/#3#7",
+        focus: { state: "unfocused", channel: "/s#0042/general/#3" },
       },
     });
   });
 
-  it.each(["0m", "0h", "00", "25h", "1s", "1.5h"])("rejects invalid duration %s before sending", async (duration) => {
+  it("rejects combining --start-focus and --end-focus before calling the API", async () => {
     const send = vi.fn(async () => ok);
     setApiForTesting(stubApi({ send }));
-    await mainWithStdin([
-      "message", "send", "--target", "/s#0042/general/#3", "--stdin", "--remind-after", duration,
-    ]);
-    expect(parseEnvelope(cap.lines()).error).toContain("--remind-after");
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--start-focus", "--end-focus", "--stdin"]);
+    expect(parseEnvelope(cap.lines()).error).toContain("mutually exclusive");
     expect(send).not.toHaveBeenCalled();
-    expect(mockArmMessageReminder).not.toHaveBeenCalled();
   });
 
-  it("arms only after success using the server's canonical channel and seq", async () => {
-    setApiForTesting(stubApi({ send: async () => ok }));
-    await mainWithStdin([
-      "message", "send", "--target", "/alias#0042/input", "--stdin", "--remind-after", "2m",
-    ]);
-    expect(mockArmMessageReminder).toHaveBeenCalledWith({
-      channel: "/s#0042/general/#3",
-      sentSeq: 7,
-      remindAfterMs: 120_000,
-    });
-    expect(parseEnvelope(cap.lines())).toEqual({
-      success: {
-        sent: "/s#0042/general/#3#7",
-        reminder: { armed: true, dueAt: 123456 },
-      },
-    });
+  it("rejects combining --external-ref with --start-focus or --end-focus", async () => {
+    const externalSend = vi.fn();
+    setApiForTesting(stubApi({ externalSend }));
+    await mainWithStdin(["message", "send", "--external-ref", "ext_tg_1", "--start-focus", "--stdin"], "hi");
+    expect(parseEnvelope(cap.lines()).error).toContain("--external-ref");
+    expect(externalSend).not.toHaveBeenCalled();
   });
 
-  it("does not arm when send is blocked or throws", async () => {
-    setApiForTesting(stubApi({
-      send: async () => ({ state: "blocked", reason: "unaligned", unreadCount: 1, latestSeq: 9 }),
-    }));
-    await mainWithStdin([
-      "message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "1m",
-    ]);
-    expect(mockArmMessageReminder).not.toHaveBeenCalled();
-
-    cap.lines().length = 0;
-    setApiForTesting(stubApi({ send: async () => { throw new Error("forbidden"); } }));
-    await mainWithStdin([
-      "message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "1m",
-    ]);
-    expect(mockArmMessageReminder).not.toHaveBeenCalled();
+  it("returns a migration hint if an older session passes removed --remind-after", async () => {
+    const send = vi.fn(async () => ok);
+    setApiForTesting(stubApi({ send }));
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--remind-after", "0", "--stdin"]);
+    const env = parseEnvelope(cap.lines());
+    expect(env.error).toContain("--remind-after");
+    expect(env.hint).toContain("--start-focus");
+    expect(send).not.toHaveBeenCalled();
   });
 
-  it("keeps sent success when local arming returns false or throws", async () => {
-    setApiForTesting(stubApi({ send: async () => ok }));
-    mockArmMessageReminder.mockResolvedValueOnce({ armed: false, reason: "newer_message_observed" });
-    await mainWithStdin([
-      "message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "1m",
-    ]);
-    expect(parseEnvelope(cap.lines())).toEqual({
-      success: {
-        sent: "/s#0042/general/#3#7",
-        reminder: { armed: false, reason: "newer_message_observed" },
-      },
-    });
-
-    cap.lines().length = 0;
-    mockArmMessageReminder.mockRejectedValueOnce(new Error("vch_secret"));
-    await mainWithStdin([
-      "message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "1m",
-    ]);
-    const envelope = parseEnvelope(cap.lines());
-    expect(envelope.success).toEqual({
-      sent: "/s#0042/general/#3#7",
-      reminder: { armed: false, reason: "local reminder request failed" },
-    });
-    expect(JSON.stringify(envelope)).not.toContain("vch_secret");
-  });
-
-  it("documents required zero-or-duration restart-preserving behavior in command help", async () => {
+  it("documents --start-focus and --end-focus in command help", async () => {
     await main(["message", "send", "-h"]);
     const output = cap.lines().join("");
-    expect(output).toContain("--remind-after <0|Nm|Nh>");
-    expect(output).toMatch(/required idle follow-up/);
-    expect(output).toMatch(/0 disables/);
-    expect(output).toMatch(/newer\s+message\s+cancels it and daemon restarts\s+preserve it/);
+    expect(output).toContain("--start-focus");
+    expect(output).toContain("--end-focus");
+    expect(output).not.toContain("--remind-after");
   });
 
   it.each([
@@ -497,7 +421,7 @@ describe("message send --reply", () => {
       message: { seq: "#8", channel: "/s#0042/general", sender: "@a", content: { text: "on it" }, time: "" },
     }));
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0", "--reply", "#37"], "on it");
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--reply", "#37"], "on it");
     expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ replyToSeq: 37 }));
   });
 
@@ -507,7 +431,7 @@ describe("message send --reply", () => {
       message: { seq: "#8", channel: "/s#0042/general", sender: "@a", content: { text: "on it" }, time: "" },
     }));
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0", "--reply", "37"], "on it");
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--reply", "37"], "on it");
     expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ replyToSeq: 37 }));
   });
 
@@ -517,7 +441,7 @@ describe("message send --reply", () => {
       message: { seq: "#8", channel: "/s#0042/general", sender: "@a", content: { text: "hi" }, time: "" },
     }));
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"]);
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin"]);
     expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ replyToSeq: undefined }));
   });
 
@@ -527,7 +451,7 @@ describe("message send --reply", () => {
       message: { seq: "#8", channel: "/s#0042/general", sender: "@a", content: { text: "" }, time: "" },
     }));
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0", "--reply", "x"]);
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--reply", "x"]);
     const env = parseEnvelope(cap.lines());
     expect(env.error).toContain("--reply must be a message seq");
     expect(sendSpy).not.toHaveBeenCalled();
@@ -539,7 +463,7 @@ describe("message send --reply", () => {
       message: { seq: "#8", channel: "/s#0042/general", sender: "@a", content: { text: "" }, time: "" },
     }));
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0", "--reply", "0"]);
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--reply", "0"]);
     const env = parseEnvelope(cap.lines());
     expect(env.error).toContain("--reply must be a message seq");
     expect(sendSpy).not.toHaveBeenCalled();
@@ -555,7 +479,7 @@ describe("message send --reply", () => {
       message: { seq: "#8", channel: target, sender: "@a", content: { text: "on it" }, time: "" },
     }));
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", target, "--stdin", "--remind-after", "0", "--reply", replyRef], "on it");
+    await mainWithStdin(["message", "send", "--target", target, "--stdin", "--reply", replyRef], "on it");
     expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ channel: target, replyToSeq: expectedSeq }));
   });
 
@@ -563,7 +487,7 @@ describe("message send --reply", () => {
     const sendSpy = vi.fn();
     setApiForTesting(stubApi({ send: sendSpy }));
     await mainWithStdin(
-      ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0", "--reply", "/s#0042/other#37"],
+      ["message", "send", "--target", "/s#0042/general", "--stdin", "--reply", "/s#0042/other#37"],
       "on it",
     );
     const env = parseEnvelope(cap.lines());
@@ -575,7 +499,7 @@ describe("message send --reply", () => {
     const sendSpy = vi.fn();
     setApiForTesting(stubApi({ send: sendSpy }));
     await mainWithStdin(
-      ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0", "--reply", "/s#0042/general"],
+      ["message", "send", "--target", "/s#0042/general", "--stdin", "--reply", "/s#0042/general"],
       "on it",
     );
     expect(parseEnvelope(cap.lines()).error).toContain("--reply must be a message seq");
@@ -589,7 +513,7 @@ describe("message send --reply", () => {
   ])("rejects a msg_ref passed as --target (%s) with an actionable hint", async (badTarget, strippedTarget, seqToken) => {
     const sendSpy = vi.fn();
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", badTarget, "--stdin", "--remind-after", "0"], "hi");
+    await mainWithStdin(["message", "send", "--target", badTarget, "--stdin"], "hi");
     const env = parseEnvelope(cap.lines());
     expect(env.error).toContain(`without trailing ${seqToken}`);
     expect(env.hint).toContain(`--target "${strippedTarget}"`);
@@ -617,7 +541,7 @@ describe("message send --ask", () => {
       ],
     });
     await mainWithStdin(
-      ["message", "send", "--ask", "--target", "/s#0042/general", "--remind-after", "0", "--reply", "#4", "--stdin"],
+      ["message", "send", "--ask", "--target", "/s#0042/general", "--reply", "#4", "--stdin"],
       payload,
     );
     const env = parseEnvelope(cap.lines());
@@ -651,7 +575,7 @@ describe("message send --ask", () => {
     setApiForTesting(stubApi({ send: sendSpy }));
 
     await mainWithStdin(
-      ["message", "send", "--ask", "--target", "/s#0042/general", "--remind-after", "0", "--stdin"],
+      ["message", "send", "--ask", "--target", "/s#0042/general", "--stdin"],
       "{not json",
     );
     expect(parseEnvelope(cap.lines()).error).toContain("valid UTF-8 JSON");
@@ -663,7 +587,7 @@ describe("message send --ask", () => {
     setApiForTesting(stubApi({ send: sendSpy }));
 
     await mainWithStdin(
-      ["message", "send", "--ask", "--target", "/s#0042/general", "--remind-after", "0", "--stdin"],
+      ["message", "send", "--ask", "--target", "/s#0042/general", "--stdin"],
       JSON.stringify({ questions: [{ question: "Ship today?", options: ["Yes", "No"] }] }),
     );
     expect(parseEnvelope(cap.lines()).error).toContain("summary:");
@@ -675,7 +599,7 @@ describe("message send --ask", () => {
     setApiForTesting(stubApi({ send: sendSpy }));
 
     await mainWithStdin(
-      ["message", "send", "--ask", "--target", "/s#0042/general", "--remind-after", "0", "--stdin"],
+      ["message", "send", "--ask", "--target", "/s#0042/general", "--stdin"],
       JSON.stringify({ summary: "   ", questions: [{ question: "Ship today?", options: ["Yes", "No"] }] }),
     );
     expect(parseEnvelope(cap.lines()).error).toContain("summary:");
@@ -687,7 +611,7 @@ describe("message send --ask", () => {
     setApiForTesting(stubApi({ send: sendSpy }));
 
     await mainWithStdin(
-      ["message", "send", "--ask", "--target", "/s#0042/general", "--remind-after", "0", "--stdin"],
+      ["message", "send", "--ask", "--target", "/s#0042/general", "--stdin"],
       JSON.stringify({ summary: "Confirm choice", questions: [{ question: "Only one option", options: ["Yes"] }] }),
     );
     expect(parseEnvelope(cap.lines()).error).toContain("invalid decision card payload");
@@ -699,7 +623,7 @@ describe("message send --ask", () => {
     setApiForTesting(stubApi({ send: sendSpy }));
 
     await mainWithStdin(
-      ["message", "send", "--ask", "--target", "/s#0042/general", "--remind-after", "0", "--attachment", "att-1", "--stdin"],
+      ["message", "send", "--ask", "--target", "/s#0042/general", "--attachment", "att-1", "--stdin"],
       JSON.stringify({ summary: "Confirm ship", questions: [{ question: "Ship?", options: ["Yes", "No"] }] }),
     );
     expect(parseEnvelope(cap.lines()).error).toContain("cannot combine --ask with --attachment");
@@ -717,7 +641,7 @@ describe("message send --ask", () => {
     const stdin = Readable.from([rawBytes]) as CliInputStream;
 
     await main(
-      ["message", "send", "--ask", "--target", "/s#0042/general", "--remind-after", "0", "--stdin"],
+      ["message", "send", "--ask", "--target", "/s#0042/general", "--stdin"],
       { stdin },
     );
     expect(parseEnvelope(cap.lines()).error).toContain("valid UTF-8 JSON");
@@ -1071,7 +995,7 @@ describe("message send — idempotent retry (mutation-idempotency ②)", () => {
   it("attaches a nonce to the send request", async () => {
     const sendSpy = vi.fn(async () => okRes);
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"]);
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin"]);
     const arg = sendSpy.mock.calls[0]![0] as { nonce?: string };
     expect(typeof arg.nonce).toBe("string");
     expect((arg.nonce ?? "").length).toBeGreaterThan(0);
@@ -1087,7 +1011,7 @@ describe("message send — idempotent retry (mutation-idempotency ②)", () => {
       return okRes;
     });
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"]);
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin"]);
     const env = parseEnvelope(cap.lines());
     expect(env.success.sent).toBe("/s#0042/general#8"); // succeeded, not an error
     expect(calls).toBe(2); // retried once
@@ -1097,7 +1021,7 @@ describe("message send — idempotent retry (mutation-idempotency ②)", () => {
   it("treats a `deduped` success (same-nonce retry matched the committed message) as sent, not an error", async () => {
     const sendSpy = vi.fn(async () => ({ ...okRes, deduped: true }));
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"]);
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin"]);
     const env = parseEnvelope(cap.lines());
     expect(env.success.sent).toBe("/s#0042/general#8");
     expect(env.error).toBeUndefined();
@@ -1106,7 +1030,7 @@ describe("message send — idempotent retry (mutation-idempotency ②)", () => {
   it("does NOT retry a blocked/unaligned business outcome (it's a return, not transient)", async () => {
     const sendSpy = vi.fn(async () => ({ state: "blocked" as const, reason: "unaligned" as const, unreadCount: 2, latestSeq: 9 }));
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"]);
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin"]);
     const env = parseEnvelope(cap.lines());
     expect(env.error).toContain("channel not aligned");
     expect(sendSpy).toHaveBeenCalledTimes(1); // no retry on a business outcome
@@ -1115,7 +1039,7 @@ describe("message send — idempotent retry (mutation-idempotency ②)", () => {
   it("does NOT retry a non-transient thrown error (e.g. 4xx), surfaces it once", async () => {
     const sendSpy = vi.fn(async () => { throw new Error("reply target #5 not found in /s#0042/general"); });
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"]);
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin"]);
     const env = parseEnvelope(cap.lines());
     expect(env.error).toContain("reply target");
     expect(sendSpy).toHaveBeenCalledTimes(1); // deterministic business error — not retried
@@ -1123,7 +1047,7 @@ describe("message send — idempotent retry (mutation-idempotency ②)", () => {
 });
 
 describe("message send PII receipt", () => {
-  const args = ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"];
+  const args = ["message", "send", "--target", "/s#0042/general", "--stdin"];
   const message = { seq: "#8", channel: "/s#0042/general", sender: "@a", content: { text: "filtered" }, time: "" };
   const pii = { triggeredFilters: [{ id: "builtin.secrets", name: "Keys" }] };
 
@@ -1139,25 +1063,6 @@ describe("message send PII receipt", () => {
     expect(parseEnvelope(cap.lines()).success).not.toHaveProperty("pii");
   });
 
-  it("preserves hit information if local reminder arming fails after a committed send", async () => {
-    mockArmMessageReminder.mockRejectedValueOnce(new Error("local failure"));
-    setApiForTesting(stubApi({ send: async () => ({ state: "sent", message, pii }) }));
-    await mainWithStdin(args);
-    expect(parseEnvelope(cap.lines()).success).toMatchObject({ sent: "/s#0042/general#8", pii, reminder: { armed: false } });
-  });
-
-  it.each(["#invalid", "#0", "#9007199254740992"])("preserves the committed hit receipt when canonical seq %s cannot arm a reminder", async seq => {
-    const send = vi.fn(async () => ({ state: "sent" as const, message: { ...message, seq }, pii }));
-    setApiForTesting(stubApi({ send }));
-    await mainWithStdin(args);
-    expect(parseEnvelope(cap.lines())).toEqual({ success: {
-      sent: `/s#0042/general${seq}`, pii,
-      reminder: { armed: false, reason: "server returned an invalid canonical message seq" },
-    } });
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(mockArmMessageReminder).not.toHaveBeenCalled();
-  });
-
   it("does not turn a blocked send into success or expose PII metadata", async () => {
     setApiForTesting(stubApi({ send: async () => ({ state: "blocked", reason: "unaligned", unreadCount: 1, latestSeq: 9 }) }));
     await mainWithStdin(args);
@@ -1169,7 +1074,7 @@ describe("message send PII receipt", () => {
 });
 
 describe("message send --force", () => {
-  const args = ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"];
+  const args = ["message", "send", "--target", "/s#0042/general", "--stdin"];
   it.each([false, true])("forwards only an explicit force flag (%s)", async (force) => {
     const send = vi.fn(async () => ({ state: "sent" as const, message: { seq: "#8", channel: "/s#0042/general", sender: "@a", content: { text: "hi" }, time: "" } }));
     setApiForTesting(stubApi({ send }));
@@ -1492,7 +1397,7 @@ describe("channel list", () => {
     const propSpy = vi.fn(async () => ({ type: "mark" as const, value: true, changed: true }));
     setApiForTesting(stubApi({ send: sendSpy, read: readSpy, channelMember: memberSpy, leaveChannel: leaveSpy, messagePropertySet: propSpy }));
 
-    await mainWithStdin(["message", "send", "--target", "/.group/ab12cd34", "--stdin", "--remind-after", "0"], "hello");
+    await mainWithStdin(["message", "send", "--target", "/.group/ab12cd34", "--stdin"], "hello");
     expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ channel: "/.group/ab12cd34" }));
 
     await main(["channel", "history", "--channel", "/.group/ab12cd34"]);
@@ -2479,7 +2384,7 @@ describe("message send — required bounded stdin body contract", () => {
       }),
     );
     const literal = `  \`marker\` $(touch ${marker}) \${HOME} ' \\\" \\\\ a\\\\nb\n# markdown\n€€ 🎉  \n`;
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"], literal);
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin"], literal);
     expect(sentText).toBe(literal);
     expect(fs.existsSync(marker)).toBe(false);
   });
@@ -2498,7 +2403,7 @@ describe("message send — required bounded stdin body contract", () => {
     }));
 
     await mainWithStdin(
-      ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"],
+      ["message", "send", "--target", "/s#0042/general", "--stdin"],
       input,
     );
 
@@ -2516,7 +2421,7 @@ describe("message send — required bounded stdin body contract", () => {
     }));
 
     await mainWithStdin(
-      ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"],
+      ["message", "send", "--target", "/s#0042/general", "--stdin"],
       `${body}ALOOK_MESSAGE_BOUNDARY'\n`,
     );
 
@@ -2537,7 +2442,7 @@ describe("message send — required bounded stdin body contract", () => {
     }));
 
     await mainWithStdin(
-      ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"],
+      ["message", "send", "--target", "/s#0042/general", "--stdin"],
       input,
     );
 
@@ -2555,7 +2460,7 @@ describe("message send — required bounded stdin body contract", () => {
         return { state: "sent", message: { seq: "#1", channel: "/s/c", sender: "@a", content: { text: "" }, time: "" } };
       },
     }));
-    await main(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"], { stdin: input });
+    await main(["message", "send", "--target", "/s#0042/general", "--stdin"], { stdin: input });
     expect(sentText).toBe(literal);
   });
 
@@ -2568,7 +2473,7 @@ describe("message send — required bounded stdin body contract", () => {
     setApiForTesting(stubApi({ send: sendSpy }));
 
     await mainWithStdin(
-      ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"],
+      ["message", "send", "--target", "/s#0042/general", "--stdin"],
       body,
     );
 
@@ -2583,7 +2488,7 @@ describe("message send — required bounded stdin body contract", () => {
     setApiForTesting(stubApi({ send: sendSpy }));
 
     await mainWithStdin(
-      ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"],
+      ["message", "send", "--target", "/s#0042/general", "--stdin"],
       body,
     );
 
@@ -2597,7 +2502,7 @@ describe("message send — required bounded stdin body contract", () => {
   it("fails fast when --stdin is attached to a TTY", async () => {
     const sendSpy = vi.fn();
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"], "", true);
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin"], "", true);
     expect(parseEnvelope(cap.lines()).error).toContain("requires piped input");
     expect(sendSpy).not.toHaveBeenCalled();
   });
@@ -2608,13 +2513,13 @@ describe("message send — required bounded stdin body contract", () => {
       message: { seq: "#1", channel: "/s/c", sender: "@a", content: { text: "" }, time: "" },
     }));
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"], "   \n");
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin"], "   \n");
     expect(parseEnvelope(cap.lines()).error).toContain("--stdin");
     expect(sendSpy).not.toHaveBeenCalled();
 
     cap.lines().length = 0;
     await mainWithStdin(
-      ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0", "--attachment", "att_1"],
+      ["message", "send", "--target", "/s#0042/general", "--stdin", "--attachment", "att_1"],
       "   \n",
     );
     expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({ content: { text: "   \n" } }));
@@ -2628,7 +2533,7 @@ describe("message send — required bounded stdin body contract", () => {
     setApiForTesting(stubApi({ send: sendSpy }));
 
     await mainWithStdin(
-      ["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"],
+      ["message", "send", "--target", "/s#0042/general", "--stdin"],
       "ALOOK_MESSAGE_ONLY'\n",
     );
     expect(parseEnvelope(cap.lines()).error).toContain("--stdin");
@@ -2637,7 +2542,7 @@ describe("message send — required bounded stdin body contract", () => {
     cap.lines().length = 0;
     await mainWithStdin(
       [
-        "message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0",
+        "message", "send", "--target", "/s#0042/general", "--stdin",
         "--attachment", "att_1",
       ],
       "ALOOK_MESSAGE_ONLY'\n",
@@ -2648,7 +2553,7 @@ describe("message send — required bounded stdin body contract", () => {
   it("requires --stdin even when an attachment is present", async () => {
     const sendSpy = vi.fn();
     setApiForTesting(stubApi({ send: sendSpy }));
-    await main(["message", "send", "--target", "/s#0042/general", "--attachment", "att_1", "--remind-after", "0"]);
+    await main(["message", "send", "--target", "/s#0042/general", "--attachment", "att_1"]);
     expect(parseEnvelope(cap.lines()).error).toContain("required option '--stdin'");
     expect(sendSpy).not.toHaveBeenCalled();
   });
@@ -2656,7 +2561,7 @@ describe("message send — required bounded stdin body contract", () => {
   it("rejects empty EOF without an attachment", async () => {
     const sendSpy = vi.fn();
     setApiForTesting(stubApi({ send: sendSpy }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"], "");
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--stdin"], "");
     expect(parseEnvelope(cap.lines()).error).toContain("--stdin");
     expect(sendSpy).not.toHaveBeenCalled();
   });
@@ -2674,7 +2579,7 @@ describe("message send — required bounded stdin body contract", () => {
     const sendSpy = vi.fn();
     setApiForTesting(stubApi({ send: sendSpy }));
     await mainWithStdin([
-      "message", "send", "--target", "/s#0042/general", "--stdin", removedOption, "legacy", "--remind-after", "0",
+      "message", "send", "--target", "/s#0042/general", "--stdin", removedOption, "legacy",
     ]);
     expect(parseEnvelope(cap.lines()).error).toContain(`unknown option '${removedOption}'`);
     expect(sendSpy).not.toHaveBeenCalled();
@@ -2786,7 +2691,7 @@ it("uploads a Page via page upload and attaches only its id on message send, ret
   const pageCover = vi.fn(async () => ({ id: "page_existing", etag: "revision" }));
   setApiForTesting(stubApi({ attachmentUpload: upload, pageCreate, pageCover, send }));
   try {
-    await mainWithStdin(["message", "send", "--page", folder, "--target", "/s#0042/general", "--stdin", "--remind-after", "5m"], "Review this Page");
+    await mainWithStdin(["message", "send", "--page", folder, "--target", "/s#0042/general", "--stdin"], "Review this Page");
     expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({ error: expect.stringContaining("Page id") });
     expect(upload).not.toHaveBeenCalled();
     expect(pageCreate).not.toHaveBeenCalled();
@@ -2796,16 +2701,15 @@ it("uploads a Page via page upload and attaches only its id on message send, ret
     expect(upload).toHaveBeenCalledOnce();
     expect(pageCreate).toHaveBeenCalledWith({ archiveAttachmentId: "archive-id" });
     expect(pageCover).toHaveBeenCalledWith({ id: "page_existing", data: new Uint8Array(png), contentType: "image/png" });
-    expect(await mainWithStdin(["message", "send", "--page", "page_existing", "--target", "/s#0042/general", "--stdin", "--remind-after", "5m"], "Review this Page")).toBe(0);
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ page: { id: "page_existing" }, content: { text: "Review this Page" }, nonce: expect.any(String) }));
-    expect(mockArmMessageReminder).toHaveBeenCalledWith(expect.objectContaining({ remindAfterMs: 300_000 }));
+    expect(await mainWithStdin(["message", "send", "--page", "page_existing", "--target", "/s#0042/general", "--start-focus", "--stdin"], "Review this Page")).toBe(0);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ page: { id: "page_existing" }, content: { text: "Review this Page" }, focus: "start", nonce: expect.any(String) }));
   } finally { await fs.rm(folder, { recursive: true, force: true }); }
 });
 
 it("reuses a live Page id without a file upload or resource creation", async () => {
   const upload = vi.fn(); const pageCreate = vi.fn(); const send = vi.fn(stubApi().send);
   setApiForTesting(stubApi({ attachmentUpload: upload, pageCreate, send }));
-  await mainWithStdin(["message", "send", "--page", "page_shared", "--target", "/s#0042/general", "--stdin", "--remind-after", "0"], "Shared");
+  await mainWithStdin(["message", "send", "--page", "page_shared", "--target", "/s#0042/general", "--stdin"], "Shared");
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ page: { id: "page_shared" } }));
   expect(upload).not.toHaveBeenCalled(); expect(pageCreate).not.toHaveBeenCalled();
 });
@@ -2884,9 +2788,9 @@ it("uploads required cover only during page upload and rejects removed cover com
   expect(await main(["page", "upload", "--dir", dir, "--cover", coverPath])).toBe(0);
   expect(pageCover).toHaveBeenCalledWith({ id: "page_created", data: new Uint8Array(png), contentType: "image/png" });
   expect(pageCreate.mock.invocationCallOrder[0]).toBeLessThan(pageCover.mock.invocationCallOrder[0]!);
-  expect(await mainWithStdin(["message", "send", "--target", "/demo#0042/general", "--page", "page_created", "--stdin", "--remind-after", "0"], "Look")).toBe(0);
+  expect(await mainWithStdin(["message", "send", "--target", "/demo#0042/general", "--page", "page_created", "--stdin"], "Look")).toBe(0);
   expect(send).toHaveBeenCalledOnce(); expect(upload).toHaveBeenCalledOnce(); expect(pageCover).toHaveBeenCalledOnce();
-  await mainWithStdin(["message", "send", "--target", "/demo#0042/general", "--page", "page_created", "--page-cover", coverPath, "--stdin", "--remind-after", "0"], "Look");
+  await mainWithStdin(["message", "send", "--target", "/demo#0042/general", "--page", "page_created", "--page-cover", coverPath, "--stdin"], "Look");
   expect(JSON.parse(cap.lines().at(-1)!)).toHaveProperty("error");
   await main(["page", "cover", "--id", "page_created", "--file", coverPath]);
   expect(JSON.parse(cap.lines().at(-1)!)).toHaveProperty("error");
@@ -2997,14 +2901,12 @@ describe("message send --external-ref", () => {
       externalRef: "ext_tg_abc123",
       text: "Reply body",
     });
-    expect(mockArmMessageReminder).not.toHaveBeenCalled();
     expect(parseEnvelope(cap.lines())).toEqual({
       success: {
         sent: "ext_tg_abc123",
         platform: "telegram",
         messageId: "99",
         pii: { triggeredFilters: [{ id: "f1", name: "phone" }] },
-        reminder: { armed: false, reason: "external IM replies do not arm Alook channel reminders" },
       },
     });
   });

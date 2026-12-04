@@ -30,13 +30,8 @@ import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import type { ServerApi, Cursor, AckFailure } from "../server/contract.js";
 import { DM_SERVER, parseRef } from "../server/contract.js";
-import {
-  markSendClearReminder,
-  proxyServerApiFromEnv,
-  wasReminderClearedByProxy,
-} from "./proxyServerApi.js";
+import { proxyServerApiFromEnv } from "./proxyServerApi.js";
 import type { DaemonInfo } from "./daemonStart.js";
-import { armMessageReminderFromEnv, parseRemindAfter } from "./messageReminderClient.js";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
 import { MAX_PROFILE_ABOUT_LENGTH } from "@alook/shared/constants/community";
 import { nowLocalISO } from "../util/localTime.js";
@@ -292,13 +287,11 @@ function parseReplySeqOption(command: string, replyFlag: unknown, targetChannel?
   return n;
 }
 
-async function dispatchSendAndArmReminder(
+async function dispatchSend(
   api: ServerApi,
   channel: string,
-  remindAfterMs: number,
   req: Parameters<ServerApi["send"]>[0],
 ): Promise<unknown> {
-  if (remindAfterMs === 0) markSendClearReminder(req);
   let res: Awaited<ReturnType<ServerApi["send"]>>;
   try {
     res = await sendWithRetry(api, req);
@@ -317,24 +310,8 @@ async function dispatchSendAndArmReminder(
   }
   const sent = `${res.message.channel}${res.message.seq}`;
   const pii = { ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}), ...(res.message.content.pages?.length ? { pages: res.message.content.pages } : {}) };
-  const seqText = res.message.seq.replace(/^#/, "");
-  const sentSeq = Number(seqText);
-  if (!/^\d+$/.test(seqText) || !Number.isSafeInteger(sentSeq) || sentSeq < 1) {
-    return { sent, ...pii, reminder: { armed: false, reason: "server returned an invalid canonical message seq" } };
-  }
-  if (remindAfterMs === 0 && wasReminderClearedByProxy(res)) {
-    return { sent, ...pii, reminder: { armed: false, reason: "disabled" } };
-  }
-  try {
-    const reminder = await armMessageReminderFromEnv({
-      channel: res.message.channel,
-      sentSeq,
-      remindAfterMs,
-    });
-    return { sent, ...pii, reminder };
-  } catch {
-    return { sent, ...pii, reminder: { armed: false, reason: "local reminder request failed" } };
-  }
+  const focus = res.focus ? { focus: { state: res.focus.state, channel: res.focus.channel } } : {};
+  return { sent, ...pii, ...focus };
 }
 
 export type LocalPageCoverCapturer = (directory: string, options?: LocalPagePreviewOptions) => Promise<LocalPagePreviewResult>;
@@ -372,10 +349,18 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
   const externalRef = (opts.externalRef as string | undefined)?.trim();
   const attachmentIds = Array.isArray(opts.attachment) ? (opts.attachment as string[]) : [];
 
+  const startFocus = opts.startFocus === true;
+  const endFocus = opts.endFocus === true;
+  if (startFocus && endFocus) {
+    throw new CliError("message send: --start-focus and --end-focus are mutually exclusive");
+  }
+  const focus = startFocus ? "start" : endFocus ? "end" : undefined;
+
   if (externalRef && channel) {
     throw new CliError("message send: --external-ref and --target are mutually exclusive");
   }
   if (externalRef) {
+    if (focus) throw new CliError("message send: cannot combine --external-ref with --start-focus or --end-focus");
     if (opts.ask === true) throw new CliError("message send: cannot combine --external-ref with --ask");
     if (opts.page) throw new CliError("message send: cannot combine --external-ref with --page");
     if (opts.reply !== undefined && opts.reply !== "") throw new CliError("message send: cannot combine --external-ref with --reply");
@@ -406,16 +391,10 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
       ...(res.messageId ? { messageId: res.messageId } : {}),
       ...(res.attachmentCount !== undefined ? { attachmentCount: res.attachmentCount } : {}),
       ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}),
-      reminder: { armed: false, reason: "external IM replies do not arm Alook channel reminders" },
     };
   }
 
   if (!channel) throw new CliError("message send: --target <ref> or --external-ref <ref> is required (e.g. /demo-workspace#1234/general)");
-  const remindAfterFlag = opts.remindAfter as string | undefined;
-  if (remindAfterFlag === undefined) {
-    throw new CliError("message send: --remind-after <0|Nm|Nh> is required");
-  }
-  const remindAfterMs = parseRemindAfter(remindAfterFlag);
   const parsedTarget = parseRef(channel);
   if (parsedTarget.seq !== undefined) {
     const targetChannel = channelRefFromParsed(parsedTarget);
@@ -457,13 +436,14 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
       throw new CliError(`message send --ask: invalid decision card payload (${path}${issue?.message ?? "invalid schema"})`);
     }
     const nonce = randomUUID();
-    return dispatchSendAndArmReminder(api, channel, remindAfterMs, {
+    return dispatchSend(api, channel, {
       agentId: agent,
       channel,
       content: { text: "" },
       question: validated.data,
       replyToSeq,
       nonce,
+      ...(focus ? { focus } : {}),
       ...(opts.force === true ? { force: true } : {}),
     });
   }
@@ -496,7 +476,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     page = { id: value };
   }
   const nonce = randomUUID();
-  return dispatchSendAndArmReminder(api, channel, remindAfterMs, {
+  return dispatchSend(api, channel, {
     agentId: agent,
     channel,
     content: { text: text ?? "" },
@@ -504,6 +484,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     attachments: attachmentIds.length > 0 ? attachmentIds : undefined,
     replyToSeq,
     nonce,
+    ...(focus ? { focus } : {}),
     ...(opts.force === true ? { force: true } : {}),
   });
 }
@@ -958,8 +939,12 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--force", "bypass duplicate detection only; channel alignment and other send checks still apply")
     .option("--reply <msg_ref|seq>", 'reply to a message in --target by msg_ref (e.g. "/demo#1234/general#37")')
     .option(
-      "--remind-after <0|Nm|Nh>",
-      "required idle follow-up: 0 disables; 1m..24h arms/resets one same-scope timer; a newer message cancels it and daemon restarts preserve it",
+      "--start-focus",
+      "add this channel to your server-persisted focused set after send commits (errors 409 if already focused)",
+    )
+    .option(
+      "--end-focus",
+      "remove this channel from your server-persisted focused set after send commits (errors 409 if not focused)",
     )
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
@@ -1608,6 +1593,11 @@ export async function main(argv = process.argv.slice(2), io: CliIo = {}): Promis
         process.stdout.write(getHelpText(program, argv) + "\n");
       } else if (err.code === "commander.unknownCommand") {
         printEnvelope({ error: `unknown command: ${argv.join(" ") || "(none)"}. Run \`alook help\`.` });
+      } else if (err.code === "commander.unknownOption" && err.message.includes("--remind-after")) {
+        printEnvelope({
+          error: err.message,
+          hint: "--remind-after was replaced by optional --start-focus and --end-focus flags; omit both to leave focus unchanged.",
+        });
       } else {
         printEnvelope({ error: err.message });
       }

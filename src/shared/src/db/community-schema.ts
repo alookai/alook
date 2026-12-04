@@ -675,3 +675,25 @@ export const communityMessageTag = sqliteTable(
     index("idx_message_tag_channel_tag").on(t.channelId, t.tag),
   ]
 );
+
+export const communityBotChannelFocus = sqliteTable(
+  "community_bot_channel_focus",
+  {
+    botId: text("bot_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    channelId: text("channel_id")
+      .notNull()
+      .references(() => communityChannel.id, { onDelete: "cascade" }),
+    createdAt: text("created_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+    updatedAt: text("updated_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+  },
+  (t) => [
+    primaryKey({ columns: [t.botId, t.channelId] }),
+    index("idx_community_bot_channel_focus_channel_id").on(t.channelId),
+  ]
+);

@@ -5,7 +5,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { projectMachineBackends, projectModelOptions, type RuntimeReasoningCatalog } from "@alook/shared";
 import { CredentialBroker, startCredentialProxy, type RunningProxy } from "./credentialProxy.js";
-import { LOCAL_REMIND_AFTER_HEADER, LOCAL_REMINDER_CLEARED_HEADER } from "./localPaths.js";
 import { PROXY_ROUTE_TABLE, resolveProxyAuditOperation } from "./route-policy.js";
 import { pipeJsonResponse } from "./jsonResponsePipeline.js";
 import { LocalMachineService } from "../daemon/localMachineService.js";
@@ -100,7 +99,7 @@ describe("Step 1.1: Declarative PROXY_ROUTE_TABLE fail-closed invariants", () =>
 });
 
 describe("Step 1.2: Composable JsonResponsePipeline", () => {
-  it("composes clearZeroReminder and annotatePii in a single pass without dropping header or pii.triggeredFilters", async () => {
+  it("composes syncChannelFocus and annotatePii in a single pass, syncing focus and stripping internal channelId", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pipeline-pii-"));
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
     const piiStore = new PiiStore(path.join(dir, "state"));
@@ -108,16 +107,21 @@ describe("Step 1.2: Composable JsonResponsePipeline", () => {
 
     const upstream = await startMockUpstream((_req, res) => {
       res.writeHead(200, { "content-type": "application/json", etag: '"weak-etag"' });
-      res.end(JSON.stringify({ state: "sent", message: { channel: "/team#1234/general", seq: "#42" } }));
+      res.end(
+        JSON.stringify({
+          state: "sent",
+          message: { channel: "/team#1234/general", seq: "#42" },
+          focus: { state: "focused", channelId: "ch_internal_1", channel: "/team#1234/general" },
+        }),
+      );
     });
-    const armSpy = vi.fn(() => ({ armed: false as const, reason: "cleared" }));
+    const focusSpy = vi.fn();
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url, voucherDir: path.join(dir, "vouchers") });
     const proxy = await startCredentialProxy(broker, {
       localServices: {
         pii: piiStore,
-        reminders: {
-          arm: armSpy,
-          hasActive: () => true,
+        focus: {
+          applyMutation: focusSpy,
         },
       },
     });
@@ -129,28 +133,28 @@ describe("Step 1.2: Composable JsonResponsePipeline", () => {
       headers: {
         authorization: `Bearer ${reg.voucher}`,
         "content-type": "application/json",
-        [LOCAL_REMIND_AFTER_HEADER]: "0",
       },
       body: JSON.stringify({
         channel: "/team#1234/general",
         content: { text: "Contact alice@example.com ASAP" },
+        focus: "start",
       }),
     });
 
     expect(response.status).toBe(200);
-    expect(response.headers.get(LOCAL_REMINDER_CLEARED_HEADER)).toBe("1");
     expect(response.headers.get("etag")).toBeNull();
     const json = (await response.json()) as Record<string, unknown>;
     expect(json).toEqual({
       state: "sent",
       message: { channel: "/team#1234/general", seq: "#42" },
+      focus: { state: "focused", channel: "/team#1234/general" },
       pii: { triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }] },
     });
-    expect(armSpy).toHaveBeenCalledExactlyOnceWith({
+    expect(focusSpy).toHaveBeenCalledExactlyOnceWith({
       agentId: "bot-a",
+      state: "focused",
+      channelId: "ch_internal_1",
       channel: "/team#1234/general",
-      sentSeq: 42,
-      remindAfterMs: 0,
     });
   });
 

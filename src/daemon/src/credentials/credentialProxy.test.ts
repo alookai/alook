@@ -7,17 +7,11 @@ import { gzipSync } from "node:zlib";
 import {
   CredentialBroker,
   DEFAULT_CAPABILITY_RESOLVER,
-  LOCAL_MESSAGE_REMINDER_PATH,
   startCredentialProxy,
   type RunningProxy,
 } from "./credentialProxy";
-import {
-  createProxyServerApi,
-  LOCAL_REMIND_AFTER_HEADER,
-  markSendClearReminder,
-  wasReminderClearedByProxy,
-} from "../cli/proxyServerApi";
-import { MessageReminderScheduler } from "../daemon/messageReminderScheduler";
+import { createProxyServerApi } from "../cli/proxyServerApi";
+import { ChannelFocusWatchdog } from "../daemon/channelFocusWatchdog";
 
 const REAL_KEY = "sk_real_SUPER_SECRET";
 
@@ -51,7 +45,6 @@ async function startUpstream(response: {
         agentId: req.headers["x-agent-id"] as string | undefined,
         client: req.headers["x-client"] as string | undefined,
         capabilities: req.headers["x-agent-active-capabilities"] as string | undefined,
-        remindAfter: req.headers[LOCAL_REMIND_AFTER_HEADER] as string | undefined,
         method: req.method,
         path: req.url,
         contentLength: req.headers["content-length"],
@@ -373,126 +366,21 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
     expect(audited.map((entry) => entry.operation)).toEqual(allowed.map(([, , op]) => op));
   });
 
-  it("consumes a valid reminder locally with voucher-derived identity and no audit/forward", async () => {
+  it("rejects removed /__alook/local/message-reminder route with 404 and never forwards", async () => {
     const upstream = await startUpstream();
     upstreamClose = upstream.close;
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const onMessageReminderArm = vi.fn(async (input) => ({ armed: true as const, dueAt: 123456, input }));
     const onProxyRequest = vi.fn();
-    proxy = await startCredentialProxy(broker, { onMessageReminderArm, onProxyRequest });
-    const reg = broker.mint("agent-derived", "l", ["send"], REAL_KEY);
-
-    const response = await fetch(`${proxy.url}${LOCAL_MESSAGE_REMINDER_PATH}`, {
-      method: "PUT",
-      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ channel: "/s#0042/general/#3", sentSeq: 7, remindAfterMs: 60_000 }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(expect.objectContaining({ armed: true, dueAt: 123456 }));
-    expect(onMessageReminderArm).toHaveBeenCalledWith({
-      agentId: "agent-derived",
-      channel: "/s#0042/general/#3",
-      sentSeq: 7,
-      remindAfterMs: 60_000,
-    });
-    expect(upstream.seen).toEqual([]);
-    expect(onProxyRequest).not.toHaveBeenCalled();
-  });
-
-  it("accepts an authenticated zero-duration clear locally", async () => {
-    const upstream = await startUpstream();
-    upstreamClose = upstream.close;
-    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const onMessageReminderArm = vi.fn(async () => ({ armed: false as const, reason: "disabled" }));
-    proxy = await startCredentialProxy(broker, { onMessageReminderArm });
-    const reg = broker.mint("agent-derived", "l", ["send"], REAL_KEY);
-
-    const response = await fetch(`${proxy.url}${LOCAL_MESSAGE_REMINDER_PATH}`, {
-      method: "PUT",
-      headers: { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
-      body: JSON.stringify({ channel: "/s#0042/general", sentSeq: 8, remindAfterMs: 0 }),
-    });
-
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ armed: false, reason: "disabled" });
-    expect(onMessageReminderArm).toHaveBeenCalledWith({
-      agentId: "agent-derived",
-      channel: "/s#0042/general",
-      sentSeq: 8,
-      remindAfterMs: 0,
-    });
-    expect(upstream.seen).toEqual([]);
-  });
-
-  it("requires a valid send-capable voucher for the local reminder endpoint", async () => {
-    const upstream = await startUpstream();
-    upstreamClose = upstream.close;
-    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const onMessageReminderArm = vi.fn();
-    proxy = await startCredentialProxy(broker, { onMessageReminderArm });
-    const readOnly = broker.mint("reader", "l", ["read"], REAL_KEY);
-    const body = JSON.stringify({ channel: "/s#0042/general", sentSeq: 1, remindAfterMs: 60_000 });
-
-    const missing = await fetch(`${proxy.url}${LOCAL_MESSAGE_REMINDER_PATH}`, {
-      method: "PUT", headers: { "content-type": "application/json" }, body,
-    });
-    expect(missing.status).toBe(401);
-    const invalid = await fetch(`${proxy.url}${LOCAL_MESSAGE_REMINDER_PATH}`, {
-      method: "PUT",
-      headers: { authorization: "Bearer vch_invalid", "content-type": "application/json" },
-      body,
-    });
-    expect(invalid.status).toBe(401);
-    const denied = await fetch(`${proxy.url}${LOCAL_MESSAGE_REMINDER_PATH}`, {
-      method: "PUT",
-      headers: { authorization: `Bearer ${readOnly.voucher}`, "content-type": "application/json" },
-      body,
-    });
-    expect(denied.status).toBe(403);
-    expect(onMessageReminderArm).not.toHaveBeenCalled();
-    expect(upstream.seen).toEqual([]);
-  });
-
-  it("rejects non-exact routes, wrong methods, malformed/unknown/oversize bodies and never forwards", async () => {
-    const upstream = await startUpstream();
-    upstreamClose = upstream.close;
-    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    const onMessageReminderArm = vi.fn();
-    const onProxyRequest = vi.fn();
-    proxy = await startCredentialProxy(broker, { onMessageReminderArm, onProxyRequest });
+    proxy = await startCredentialProxy(broker, { onProxyRequest });
     const reg = broker.mint("agent-1", "l", ["send"], REAL_KEY);
     const headers = { authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" };
-    const valid = { channel: "/s#0042/general", sentSeq: 1, remindAfterMs: 60_000 };
 
-    expect((await fetch(`${proxy.url}${LOCAL_MESSAGE_REMINDER_PATH}?extra=1`, {
-      method: "PUT", headers, body: JSON.stringify(valid),
-    })).status).toBe(404);
-    expect((await fetch(`${proxy.url}${LOCAL_MESSAGE_REMINDER_PATH}`, {
-      method: "POST", headers, body: JSON.stringify(valid),
-    })).status).toBe(405);
-
-    for (const body of [
-      "not-json",
-      JSON.stringify({ ...valid, extra: true }),
-      JSON.stringify({ ...valid, channel: "/s#0042/general#2" }),
-      JSON.stringify({ ...valid, channel: "/.dm/no-discriminator" }),
-      JSON.stringify({ ...valid, channel: "/s#0042/general/#0" }),
-      JSON.stringify({ ...valid, sentSeq: 1.5 }),
-      JSON.stringify({ ...valid, remindAfterMs: -1 }),
-      JSON.stringify({ ...valid, remindAfterMs: 59_999 }),
-      JSON.stringify({ ...valid, remindAfterMs: 86_400_001 }),
-    ]) {
-      const response = await fetch(`${proxy.url}${LOCAL_MESSAGE_REMINDER_PATH}`, { method: "PUT", headers, body });
-      expect(response.status).toBe(400);
-    }
-    const oversize = await fetch(`${proxy.url}${LOCAL_MESSAGE_REMINDER_PATH}`, {
+    const response = await fetch(`${proxy.url}/__alook/local/message-reminder`, {
       method: "PUT",
       headers,
-      body: JSON.stringify({ ...valid, padding: "x".repeat(5_000) }),
+      body: JSON.stringify({ channel: "/s#0042/general", sentSeq: 1, remindAfterMs: 60_000 }),
     });
-    expect(oversize.status).toBe(413);
-    expect(onMessageReminderArm).not.toHaveBeenCalled();
+    expect(response.status).toBe(404);
     expect(onProxyRequest).not.toHaveBeenCalled();
     expect(upstream.seen).toEqual([]);
   });
@@ -1760,59 +1648,74 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     }
   });
 
-  it("handles --remind-after 0 on the send hop without disk I/O when idle, and cancels only the sent channel when active", async () => {
-    const sentBody = JSON.stringify({
+  it("syncs channel focus on 2xx message send and strips internal channelId before returning to CLI", async () => {
+    let responseBody = JSON.stringify({
       state: "sent",
       message: { seq: "#7", channel: "/s#0001/c1", sender: "@a", content: { text: "ok" }, time: "" },
+      focus: { state: "focused", channelId: "ch_secret_id", channel: "/s#0001/c1" },
     });
-    const upstream = await startUpstream({ body: sentBody });
-    upstreamClose = upstream.close;
-
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "proxy-remind-zero-"));
-    const reminderFile = path.join(tmpDir, "reminders.json");
-    const deliver = vi.fn();
-    const scheduler = new MessageReminderScheduler({ deliver, filePath: reminderFile });
-    const onMessageReminderArm = vi.fn((input: { agentId: string; channel: string; sentSeq: number; remindAfterMs: number }) =>
-      scheduler.arm(input));
-
-    const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url });
-    proxy = await startCredentialProxy(broker, {
-      hasActiveMessageReminder: (agentId) => scheduler.hasAgentReminder(agentId),
-      onMessageReminderArm,
+    const seen: string[] = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        seen.push(Buffer.concat(chunks).toString("utf8"));
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(responseBody);
+      });
     });
-    const reg = broker.mint("agent-rem", "l", ["send", "read"], REAL_KEY);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((r) => server.close(() => r()));
+
+    const watchdog = new ChannelFocusWatchdog({ deliver: vi.fn() });
+    const onChannelFocusMutation = vi.fn((input: { agentId: string; state: "focused" | "unfocused"; channel: string; channelId?: string }) =>
+      watchdog.applyMutation(input));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, { onChannelFocusMutation });
+    const reg = broker.mint("agent-focus", "l", ["send", "read"], REAL_KEY);
     const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: reg.voucher });
 
     try {
-      // No active reminder: proxy skips reminder handler & persistence and marks cleared.
-      const firstReq = { agentId: "agent-rem", channel: "/s#0001/c1", content: { text: "ok" } };
-      markSendClearReminder(firstReq);
-      const firstRes = await api.send(firstReq);
-      expect(wasReminderClearedByProxy(firstRes)).toBe(true);
-      expect(upstream.seen[0]?.remindAfter).toBeUndefined();
-      expect(onMessageReminderArm).not.toHaveBeenCalled();
-      expect(fs.existsSync(reminderFile)).toBe(false);
-
-      // Active reminders on two channels: send with --remind-after 0 cancels only /s#0001/c1 and persists.
-      scheduler.arm({ agentId: "agent-rem", channel: "/s#0001/c1", sentSeq: 5, remindAfterMs: 60_000 });
-      scheduler.arm({ agentId: "agent-rem", channel: "/s#0001/c2", sentSeq: 6, remindAfterMs: 60_000 });
-      const secondReq = { agentId: "agent-rem", channel: "/s#0001/c1", content: { text: "ok" } };
-      markSendClearReminder(secondReq);
-      const secondRes = await api.send(secondReq);
-      expect(wasReminderClearedByProxy(secondRes)).toBe(true);
-      expect(upstream.seen[1]?.remindAfter).toBeUndefined();
-      expect(onMessageReminderArm).toHaveBeenCalledTimes(1);
-      expect(onMessageReminderArm).toHaveBeenCalledWith({
-        agentId: "agent-rem",
+      const startRes = await api.send({
+        agentId: "agent-focus",
         channel: "/s#0001/c1",
-        sentSeq: 7,
-        remindAfterMs: 0,
+        content: { text: "claiming" },
+        focus: "start",
       });
-      const persisted = JSON.parse(fs.readFileSync(reminderFile, "utf8")) as Array<{ channel: string }>;
-      expect(persisted.map((item) => item.channel)).toEqual(["/s#0001/c2"]);
+      expect(JSON.parse(seen[0]!)).toMatchObject({ focus: "start" });
+      expect(startRes).toMatchObject({
+        state: "sent",
+        focus: { state: "focused", channel: "/s#0001/c1" },
+      });
+      expect((startRes as { focus?: Record<string, unknown> }).focus?.channelId).toBeUndefined();
+      expect(onChannelFocusMutation).toHaveBeenCalledWith({
+        agentId: "agent-focus",
+        state: "focused",
+        channelId: "ch_secret_id",
+        channel: "/s#0001/c1",
+      });
+      expect(watchdog.hasFocusedChannels("agent-focus")).toBe(true);
+
+      responseBody = JSON.stringify({
+        state: "sent",
+        message: { seq: "#8", channel: "/s#0001/c1", sender: "@a", content: { text: "done" }, time: "" },
+        focus: { state: "unfocused", channelId: "ch_secret_id", channel: "/s#0001/c1" },
+      });
+      const endRes = await api.send({
+        agentId: "agent-focus",
+        channel: "/s#0001/c1",
+        content: { text: "done" },
+        focus: "end",
+      });
+      expect(endRes).toMatchObject({
+        state: "sent",
+        focus: { state: "unfocused", channel: "/s#0001/c1" },
+      });
+      expect(watchdog.hasFocusedChannels("agent-focus")).toBe(false);
     } finally {
-      scheduler.stop();
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      watchdog.stop();
     }
   });
 

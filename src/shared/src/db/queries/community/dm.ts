@@ -378,7 +378,7 @@ export async function getDMPeer(
   return { otherUserId: other };
 }
 
-export function dmPeerReadableSql(db: Database, userId: string, channelId: SQLWrapper) {
+export function dmPeerReadableSql(db: Database, userId: string | SQLWrapper, channelId: SQLWrapper) {
   const peer = alias(communityChannelMember, "message_dm_peer");
   const hasPeer = db.select({ id: peer.id }).from(peer)
     .where(and(eq(peer.channelId, channelId), eq(peer.relation, "access"), ne(peer.userId, userId)));

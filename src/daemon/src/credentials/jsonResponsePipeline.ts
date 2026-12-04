@@ -1,7 +1,6 @@
 import type * as http from "node:http";
 import { AgentWakeCommandSchema, MAX_LOCAL_BRIDGE_WAKE_FRAMES } from "@alook/shared";
 import type { LocalWakeIngressResult } from "../daemon/localServices.js";
-import { LOCAL_REMINDER_CLEARED_HEADER } from "./localPaths.js";
 
 export const DEFAULT_JSON_PIPELINE_MAX_BYTES = 64 * 1024;
 
@@ -126,44 +125,50 @@ export function pipeJsonResponse(
   });
 }
 
-export function createClearZeroReminderTransform(args: {
+export function createSyncChannelFocusTransform(args: {
   agentId: string;
-  isCanonicalChannelScope: (channel: string) => boolean;
-  clearReminder: (input: {
+  applyFocusMutation?: (input: {
     agentId: string;
+    state: "focused" | "unfocused";
     channel: string;
-    sentSeq: number;
-    remindAfterMs: 0;
-  }) => unknown | Promise<unknown>;
+    channelId?: string;
+  }) => void;
 }): JsonResponseTransform {
-  return async (ctx) => {
+  return (ctx) => {
     if (
       ctx.body.state !== "sent"
-      || !ctx.body.message
-      || typeof ctx.body.message !== "object"
-      || Array.isArray(ctx.body.message)
+      || !ctx.body.focus
+      || typeof ctx.body.focus !== "object"
+      || Array.isArray(ctx.body.focus)
     ) {
       return;
     }
-    const message = ctx.body.message as { channel?: unknown; seq?: unknown };
-    if (typeof message.channel !== "string" || typeof message.seq !== "string") return;
-    const seqText = message.seq.replace(/^#/, "");
-    const sentSeq = Number(seqText);
-    if (
-      !/^\d+$/.test(seqText)
-      || !Number.isSafeInteger(sentSeq)
-      || sentSeq < 1
-      || !args.isCanonicalChannelScope(message.channel)
-    ) {
-      return;
+    const rawFocus = ctx.body.focus as {
+      state?: unknown;
+      channel?: unknown;
+      channelId?: unknown;
+    };
+    const state = rawFocus.state === "focused" || rawFocus.state === "unfocused" ? rawFocus.state : null;
+    const channel = typeof rawFocus.channel === "string" && rawFocus.channel.trim().length > 0
+      ? rawFocus.channel.trim()
+      : null;
+    const channelId = typeof rawFocus.channelId === "string" && rawFocus.channelId.trim().length > 0
+      ? rawFocus.channelId.trim()
+      : undefined;
+    if (state && channel) {
+      args.applyFocusMutation?.({
+        agentId: args.agentId,
+        state,
+        channel,
+        ...(channelId ? { channelId } : {}),
+      });
     }
-    await args.clearReminder({
-      agentId: args.agentId,
-      channel: message.channel,
-      sentSeq,
-      remindAfterMs: 0,
-    });
-    ctx.headers[LOCAL_REMINDER_CLEARED_HEADER] = "1";
+    if ("channelId" in rawFocus) {
+      const publicFocus: Record<string, unknown> = { ...rawFocus };
+      delete publicFocus.channelId;
+      ctx.body = { ...ctx.body, focus: publicFocus };
+      ctx.bodyModified = true;
+    }
   };
 }
 

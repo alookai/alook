@@ -62,7 +62,7 @@ function isMessageSendInvocation(text: string): boolean {
   return invocationPattern.test(text);
 }
 
-function hasRequiredReminderFlag(text: string): boolean {
+function hasRemovedReminderFlag(text: string): boolean {
   return text.includes("--remind-after");
 }
 
@@ -127,14 +127,14 @@ describe("message send repository contract", () => {
   const environmentPrefixes = ["$" + "ALOOK_CLI", "${" + "ALOOK_CLI}", "${" + "CLI}"];
   const executablePrefixes = ["alook", ...environmentPrefixes.flatMap((prefix) => [prefix, `"${prefix}"`])];
 
-  it.each(executablePrefixes)("recognizes executable prefix %s and enforces the flag", (prefix) => {
-    const missingFlag = `${prefix} ${commandWords} --target /demo#1234/general --stdin`;
-    const withFlag = `${prefix} ${commandWords} --target /demo#1234/general --remind-after 0 --stdin`;
+  it.each(executablePrefixes)("recognizes executable prefix %s and detects removed --remind-after flag", (prefix) => {
+    const clean = `${prefix} ${commandWords} --target /demo#1234/general --stdin`;
+    const stale = `${prefix} ${commandWords} --target /demo#1234/general --remind-after 0 --stdin`;
 
-    expect(isMessageSendInvocation(missingFlag)).toBe(true);
-    expect(hasRequiredReminderFlag(missingFlag)).toBe(false);
-    expect(isMessageSendInvocation(withFlag)).toBe(true);
-    expect(hasRequiredReminderFlag(withFlag)).toBe(true);
+    expect(isMessageSendInvocation(clean)).toBe(true);
+    expect(hasRemovedReminderFlag(clean)).toBe(false);
+    expect(isMessageSendInvocation(stale)).toBe(true);
+    expect(hasRemovedReminderFlag(stale)).toBe(true);
   });
 
   it("does not classify prose or implementation errors as invocations", () => {
@@ -242,11 +242,12 @@ describe("message send repository contract", () => {
     });
   });
 
-  it("requires --remind-after on every runnable repository invocation", () => {
+  it("forbids removed --remind-after on every runnable repository invocation", () => {
     const invocations: Array<{ path: string; line: number; text: string }> = [];
 
     for (const absolutePath of repositoryFiles(repositoryRoot)) {
       const path = normalizeRepositoryPath(relative(repositoryRoot, absolutePath));
+      if (path === "src/daemon/src/cli/messageSendRepositoryContract.test.ts") continue;
 
       for (const [lineIndex, text] of readFileSync(absolutePath, "utf8").split("\n").entries()) {
         if (isMessageSendInvocation(text)) invocations.push({ path, line: lineIndex + 1, text: text.trim() });
@@ -254,14 +255,14 @@ describe("message send repository contract", () => {
     }
 
     const usedAllowlistEntries = new Set<string>();
-    const missingRequiredFlag = invocations.filter((invocation) => {
+    const staleInvocations = invocations.filter((invocation) => {
       const allowlist = nonRunnableInvocationAllowlist.get(invocation.path) ?? [];
       const allowlistIndex = allowlist.findIndex((pattern) => pattern.test(invocation.text));
       if (allowlistIndex !== -1) {
         usedAllowlistEntries.add(`${invocation.path}:${allowlistIndex}`);
         return false;
       }
-      return !hasRequiredReminderFlag(invocation.text);
+      return hasRemovedReminderFlag(invocation.text);
     });
 
     const unusedAllowlistEntries = [...nonRunnableInvocationAllowlist].flatMap(([path, patterns]) =>
@@ -269,7 +270,7 @@ describe("message send repository contract", () => {
     );
 
     expect(invocations.length).toBeGreaterThan(0);
-    expect(missingRequiredFlag).toEqual([]);
+    expect(staleInvocations).toEqual([]);
     expect(unusedAllowlistEntries).toEqual([]);
   });
 });

@@ -183,6 +183,21 @@
     "key": "src/shared/src/db/queries/community/bot-creation.ts:submitCreationRequest:values:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/bot-focus.ts:listBotChannelFocusesForMachine:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-focus.ts:listBotChannelFocusesForMachine:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-focus.ts:listBotChannelFocusesForMachine:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-focus.ts:listBotChannelFocusesForMachine:inArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/bot-focus.ts:listBotChannelFocusesForMachine:inArray:5"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot-private-inbox.ts:enqueuePrivateInboxEvent:notInArray:1"
   },
   {

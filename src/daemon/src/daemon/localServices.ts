@@ -12,17 +12,13 @@ export interface LocalMemoryService {
   onResetError?: (agentId: string, error: unknown) => void;
 }
 
-export interface LocalReminderService {
-  arm: (input: {
+export interface LocalChannelFocusService {
+  applyMutation: (input: {
     agentId: string;
+    state: "focused" | "unfocused";
     channel: string;
-    sentSeq: number;
-    remindAfterMs: number;
-  }) =>
-    | { armed: true; dueAt: number }
-    | { armed: false; reason: string }
-    | Promise<{ armed: true; dueAt: number } | { armed: false; reason: string }>;
-  hasActive?: (agentId: string) => boolean;
+    channelId?: string;
+  }) => void;
 }
 
 export interface LocalImService {
@@ -50,7 +46,7 @@ export interface DaemonLocalServices {
   machine: LocalMachineService;
   pii: PiiProxy;
   im: LocalImService;
-  reminders: LocalReminderService;
+  focus: LocalChannelFocusService;
   memory: LocalMemoryService;
   selfUploads: LocalSelfUploadCache;
   waitInFlightAcks?: (agentId: string) => Promise<void> | void;
