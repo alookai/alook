@@ -1,11 +1,55 @@
+import { formatCanonicalRef, formatRef, parseNameAndTag } from "@alook/shared"
+import { parseChannelRefDestination } from "@/lib/community/channel-ref"
 import { MESSAGE_ID_ATTR, MESSAGE_ID_SELECTOR } from "@/lib/community/conversation-dom-contract"
 
 export const MAX_SELECTION_QUOTE_CHARS = 1_000
+const MAX_BLOCK_QUOTE_LINES = 12
 export const SELECTION_QUOTE_FLOATING_GAP_PX = 8
 export const SELECTION_QUOTE_MOBILE_FLOATING_GAP_PX = 16
 const SELECTION_QUOTE_VIEWPORT_MARGIN_PX = 12
 const SELECTION_QUOTE_BODY_SELECTOR = "[data-community-message-body]"
 export const SELECTION_QUOTE_ATTR = "data-message-selection-quote"
+
+export type QuoteChipKind = "text" | "code" | "table" | "mermaid" | "html"
+
+export type BlockQuotePayload = {
+  kind: QuoteChipKind
+  preview: string
+  quotedText: string
+}
+
+export type ComposerQuoteInput = BlockQuotePayload & {
+  messageId: string | null
+  sourceRef?: string | null
+  sourceSeq?: number | null
+  sourceChannelId?: string | null
+}
+
+export type QuoteChipJumpTarget = {
+  messageId: string | null
+  sourceRef: string | null
+  sourceSeq: number | null
+  sourceChannelId: string | null
+}
+
+export type QuoteSourceScope =
+  | {
+      kind: "channel"
+      serverHandle?: string | null
+      channelName?: string | null
+      seq?: number | null
+    }
+  | {
+      kind: "thread"
+      serverHandle?: string | null
+      parentChannelName?: string | null
+      rootSeq?: number | null
+      seq?: number | null
+    }
+  | {
+      kind: "dm"
+      seq?: number | null
+    }
 
 const BASE_EXCLUDED_ANCESTOR_SELECTOR = [
   "input",
@@ -14,6 +58,8 @@ const BASE_EXCLUDED_ANCESTOR_SELECTOR = [
   "[data-message-controls]",
   `[${SELECTION_QUOTE_ATTR}]`,
   '[data-alook="composer"]',
+  '[data-slot="message-blockquote-header"]',
+  '[data-slot="message-blockquote-toggle"]',
   '[data-streamdown="code-block-actions"]',
   '[data-streamdown="mermaid-block-actions"]',
   '[data-streamdown="image-wrapper"] button',
@@ -85,27 +131,238 @@ export function formatQuotedSelectionPreview(quotedText: string): string {
   return quotedText.replace(/\s+/g, " ").trim()
 }
 
+const DM_SOURCE_SEQ_REF_RE = /^#[1-9]\d*$/
+
+function isValidPositiveSeq(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1
+}
+
+export function normalizeQuoteSourceRef(sourceRef?: string | null): string | null {
+  if (typeof sourceRef !== "string") return null
+  const trimmed = sourceRef.trim()
+  if (!trimmed || /[\r\n]/.test(trimmed)) return null
+  if (DM_SOURCE_SEQ_REF_RE.test(trimmed)) return trimmed
+  if (parseChannelRefDestination(trimmed)?.messageSeq !== undefined) return trimmed
+  return null
+}
+
+export function formatQuoteSourceRef(scope: QuoteSourceScope): string | null {
+  if (!isValidPositiveSeq(scope.seq)) return null
+  if (scope.kind === "dm") {
+    return `#${scope.seq}`
+  }
+  const serverHandle = scope.serverHandle?.trim()
+  if (!serverHandle || !parseNameAndTag(serverHandle)) return null
+  if (scope.kind === "thread") {
+    const parentName = scope.parentChannelName?.trim()
+    if (!parentName || !isValidPositiveSeq(scope.rootSeq)) return null
+    return normalizeQuoteSourceRef(formatRef({
+      server: serverHandle,
+      channel: parentName,
+      threadRootSeq: scope.rootSeq,
+      seq: scope.seq,
+    }))
+  }
+  const channelName = scope.channelName?.trim()
+  if (!channelName) return null
+  const base = formatCanonicalRef({
+    type: "text",
+    serverHandle,
+    name: channelName,
+  })
+  return base ? normalizeQuoteSourceRef(`${base}#${scope.seq}`) : null
+}
+
 export function formatQuotedBlockquote(
   quotedText: string,
   maxChars = MAX_SELECTION_QUOTE_CHARS,
+  sourceRef?: string | null,
 ): string {
   const normalized = normalizeQuotedSelectionText(quotedText, maxChars)
   if (!normalized) return ""
-  return normalized
+  const bodyLines = normalized
     .split("\n")
     .map((line) => (line.length > 0 ? `> ${line}` : ">"))
-    .join("\n")
+  const normalizedRef = normalizeQuoteSourceRef(sourceRef)
+  if (normalizedRef) {
+    return [`> ${normalizedRef}`, ...bodyLines].join("\n")
+  }
+  return bodyLines.join("\n")
 }
 
-export function composeQuotedMessageMarkdown(
-  bodyMarkdown: string,
-  quotedText?: string,
+function resolveSafeBacktickFence(source: string): string {
+  let longest = 2
+  for (const match of source.matchAll(/`+/g)) {
+    if (match[0].length > longest) longest = match[0].length
+  }
+  return "`".repeat(longest + 1)
+}
+
+function capBlockLinesAndChars(
+  raw: string,
+  maxLines: number,
+  maxChars: number,
+): string {
+  const normalized = raw.replace(/\r\n?/g, "\n").trimEnd()
+  if (!normalized || maxLines <= 0 || maxChars <= 0) return ""
+  const lines = normalized.split("\n")
+  let truncated = false
+  let body = normalized
+  if (lines.length > maxLines) {
+    body = lines.slice(0, maxLines).join("\n").trimEnd()
+    truncated = true
+  }
+  if (body.length > maxChars) {
+    body = sliceCodeUnitsSafely(body, Math.max(1, maxChars - 2)).trimEnd()
+    truncated = true
+  }
+  if (!truncated) return body
+  const withEllipsis = `${body}\n…`
+  if (withEllipsis.length <= maxChars) return withEllipsis
+  const tight = sliceCodeUnitsSafely(body, Math.max(1, maxChars - 1)).trimEnd()
+  return `${tight}…`
+}
+
+function buildFencedBlockQuote(
+  rawSource: string,
+  language: string,
+  maxLines = MAX_BLOCK_QUOTE_LINES,
   maxChars = MAX_SELECTION_QUOTE_CHARS,
 ): string {
-  const quote = quotedText ? formatQuotedBlockquote(quotedText, maxChars) : ""
-  if (!quote) return bodyMarkdown
-  if (!bodyMarkdown.trim()) return quote
-  return `${quote}\n\n${bodyMarkdown}`
+  const cleanLang = language.replace(/[\r\n\s`]+/g, "")
+  const fence = resolveSafeBacktickFence(rawSource)
+  const wrapperOverhead = fence.length + cleanLang.length + 1 + 1 + fence.length
+  const bodyBudget = Math.max(16, maxChars - wrapperOverhead)
+  const capped = capBlockLinesAndChars(rawSource, maxLines, bodyBudget)
+  if (!capped) return ""
+  return `${fence}${cleanLang}\n${capped}\n${fence}`
+}
+
+export function buildTextSelectionQuote(
+  messageId: string | null,
+  rawText: string,
+  maxChars = MAX_SELECTION_QUOTE_CHARS,
+  source?: {
+    sourceRef?: string | null
+    sourceSeq?: number | null
+    sourceChannelId?: string | null
+  },
+): ComposerQuoteInput | null {
+  const normalized = normalizeQuotedSelectionText(rawText, maxChars)
+  if (!normalized) return null
+  const sourceRef = normalizeQuoteSourceRef(source?.sourceRef)
+  const sourceSeq = isValidPositiveSeq(source?.sourceSeq) ? source.sourceSeq : null
+  const sourceChannelId = typeof source?.sourceChannelId === "string" && source.sourceChannelId.length > 0
+    ? source.sourceChannelId
+    : null
+  return {
+    messageId,
+    kind: "text",
+    preview: formatQuotedSelectionPreview(normalized),
+    quotedText: normalized,
+    ...(sourceRef ? { sourceRef } : {}),
+    ...(sourceSeq !== null ? { sourceSeq } : {}),
+    ...(sourceChannelId ? { sourceChannelId } : {}),
+  }
+}
+
+export function buildCodeBlockQuote(
+  code: string,
+  language = "",
+): BlockQuotePayload | null {
+  const quotedText = buildFencedBlockQuote(code, language)
+  if (!quotedText) return null
+  const cleanLang = language.trim()
+  const firstNonEmpty = code
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .find((line) => line.length > 0)
+  const preview = cleanLang && firstNonEmpty
+    ? `${cleanLang} · ${firstNonEmpty}`
+    : firstNonEmpty ?? (cleanLang || "Code block")
+  return {
+    kind: "code",
+    preview,
+    quotedText,
+  }
+}
+
+export function buildMermaidBlockQuote(source: string): BlockQuotePayload | null {
+  const quotedText = buildFencedBlockQuote(source, "mermaid")
+  if (!quotedText) return null
+  return {
+    kind: "mermaid",
+    preview: "Mermaid diagram",
+    quotedText,
+  }
+}
+
+function escapeTableCell(cell: string): string {
+  return cell.replace(/\r\n?|\n/g, " ").replace(/\|/g, "\\|").trim()
+}
+
+export function buildTableBlockQuote(data: {
+  headers: readonly string[]
+  rows: readonly (readonly string[])[]
+}): BlockQuotePayload | null {
+  const headers = data.headers.map(escapeTableCell)
+  const colCount = Math.max(
+    headers.length,
+    ...data.rows.map((row) => row.length),
+    0,
+  )
+  if (colCount === 0) return null
+  const normalizedHeaders = Array.from({ length: colCount }, (_, index) => headers[index] ?? "")
+  const headerLine = `| ${normalizedHeaders.join(" | ")} |`
+  const separatorLine = `| ${Array.from({ length: colCount }, () => "---").join(" | ")} |`
+  const ellipsisLine = `| ${Array.from({ length: colCount }, (_, index) => (index === 0 ? "…" : "")).join(" | ")} |`
+
+  const maxDataRows = Math.max(0, MAX_BLOCK_QUOTE_LINES - 2)
+  const lines = [headerLine, separatorLine]
+  let truncated = false
+
+  for (let index = 0; index < data.rows.length; index += 1) {
+    if (index >= maxDataRows) {
+      truncated = true
+      break
+    }
+    const row = data.rows[index] ?? []
+    const rowLine = `| ${Array.from({ length: colCount }, (_, col) => escapeTableCell(row[col] ?? "")).join(" | ")} |`
+    const candidate = [...lines, rowLine].join("\n")
+    const remainingMore = index < data.rows.length - 1
+    const budget = remainingMore ? MAX_SELECTION_QUOTE_CHARS - ellipsisLine.length - 1 : MAX_SELECTION_QUOTE_CHARS
+    if (candidate.length > budget) {
+      truncated = true
+      break
+    }
+    lines.push(rowLine)
+  }
+
+  if (truncated) {
+    const withEllipsis = [...lines, ellipsisLine].join("\n")
+    if (withEllipsis.length <= MAX_SELECTION_QUOTE_CHARS) {
+      lines.push(ellipsisLine)
+    }
+  }
+
+  const quotedText = normalizeQuotedSelectionText(lines.join("\n"), MAX_SELECTION_QUOTE_CHARS)
+  if (!quotedText) return null
+  const firstHeader = normalizedHeaders.find((cell) => cell.length > 0)
+  return {
+    kind: "table",
+    preview: firstHeader ? `Table · ${firstHeader}` : "Table",
+    quotedText,
+  }
+}
+
+export function buildHtmlPreviewBlockQuote(filename: string): BlockQuotePayload {
+  const cleanName = filename.replace(/[\r\n]+/g, " ").trim() || "HTML preview"
+  return {
+    kind: "html",
+    preview: cleanName,
+    quotedText: `[HTML preview: ${cleanName}]`,
+  }
 }
 
 function elementFromNode(node: Node | null): Element | null {

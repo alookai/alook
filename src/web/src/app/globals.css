@@ -2020,6 +2020,112 @@
   text-decoration-thickness: 1.5px;
 }
 
+/* Inline line-start quote chip in community composer. */
+.composer-quote-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 200px;
+  vertical-align: middle;
+  margin-inline-end: 0.375rem;
+  padding: 0.125rem 0.25rem 0.125rem 0.4375rem;
+  border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--background) 88%, transparent);
+  color: var(--foreground);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  user-select: none;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.composer-quote-chip:has(.composer-quote-chip-body[data-jumpable="true"]):hover {
+  border-color: color-mix(in oklab, var(--ring) 70%, transparent);
+  background: color-mix(in oklab, var(--accent) 60%, var(--background));
+}
+
+@media (min-width: 640px) {
+  .composer-quote-chip {
+    max-width: 240px;
+  }
+}
+
+.composer-quote-chip.ProseMirror-selectednode {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ring) 45%, transparent);
+}
+
+.composer-quote-chip-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.composer-quote-chip-body[data-jumpable="true"] {
+  cursor: pointer;
+}
+
+.composer-quote-chip-body[data-jumpable="false"] {
+  cursor: default;
+}
+
+.composer-quote-chip-body:focus-visible {
+  border-radius: var(--radius-xs);
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.composer-quote-chip-icon {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+
+.composer-quote-chip-preview {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-quote-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.composer-quote-chip-remove:hover {
+  background: color-mix(in oklab, var(--foreground) 10%, transparent);
+  color: var(--foreground);
+}
+
+.composer-quote-chip-remove:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.composer-quote-chip-remove svg {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
 /* Community chat markdown — messages span the full row width. The base
    `.markdown p` caps paragraphs at 65ch (a reading measure for long-form
    surfaces: blog, agent chat, calendar). Chat rows are already width-bounded
@@ -2031,11 +2137,14 @@
 }
 
 .markdown-chat blockquote {
-  padding: 0.0625rem 0 0.0625rem 0.625rem;
-  border-left: 2px solid color-mix(in oklab, var(--muted-foreground) 40%, transparent);
+  margin: 0.25rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--muted) 55%, transparent);
   font-style: normal;
-  font-size: 0.875rem;
-  line-height: 1.4;
+  font-size: 0.8125rem;
+  line-height: 1.45;
   color: var(--muted-foreground);
 }
 
@@ -2046,11 +2155,13 @@
   line-height: inherit;
 }
 
-.markdown-chat blockquote > :first-child {
+.markdown-chat blockquote > :first-child,
+.markdown-chat blockquote [data-slot="message-blockquote-content"] > :first-child {
   margin-top: 0;
 }
 
-.markdown-chat blockquote > :last-child {
+.markdown-chat blockquote > :last-child,
+.markdown-chat blockquote [data-slot="message-blockquote-content"] > :last-child {
   margin-bottom: 0;
 }
 

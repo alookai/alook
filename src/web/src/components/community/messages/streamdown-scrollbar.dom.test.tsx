@@ -3,12 +3,14 @@ import { readFileSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { compile, optimize } from "@tailwindcss/node"
-import { beforeAll, describe, expect, it } from "vitest"
+import { beforeAll, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import fullMessagePlugins from "./message-body-full"
 import { MessageBlockActionsContext } from "./message-block-action-bar"
 import { MessageBodyView } from "./message-body-view"
+import { MessagePaneNavigationProvider } from "./message-pane-navigation"
+import { ShareImageRenderContext } from "@/components/remote-image/share-image-context"
 
 const TABLE_SCROLL_SELECTOR =
   '[data-streamdown="table-wrapper"]>div:last-child:not([data-slot="scroll-area-viewport"])'
@@ -66,11 +68,160 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
 
     const chatQuoteBlock = blockFor(/\.markdown-chat\s+blockquote\s*\{([^}]*)\}/s)
     expect(chatQuoteBlock).toMatch(/font-style:\s*normal/)
-    expect(chatQuoteBlock).toMatch(/font-size:\s*0?\.875rem/)
-    expect(chatQuoteBlock).toMatch(/line-height:\s*1\.4/)
+    expect(chatQuoteBlock).toMatch(/font-size:\s*0?\.8125rem/)
+    expect(chatQuoteBlock).toMatch(/line-height:\s*1\.45/)
+    expect(chatQuoteBlock).toMatch(/border-radius:\s*var\(--radius-lg\)/)
 
-    expect(compiledCss).toMatch(/\.markdown-chat\s+blockquote\s*>\s*:first-child\s*\{[^}]*margin-top:\s*0/s)
-    expect(compiledCss).toMatch(/\.markdown-chat\s+blockquote\s*>\s*:last-child\s*\{[^}]*margin-bottom:\s*0/s)
+    expect(compiledCss).toMatch(/\.markdown-chat\s+blockquote\s*>\s*:first-child[^{]*\{[^}]*margin-top:\s*0/s)
+    expect(compiledCss).toMatch(/\.markdown-chat\s+blockquote\s*>\s*:last-child[^{]*\{[^}]*margin-bottom:\s*0/s)
+  })
+
+  it("renders bordered blockquote cards with leading Quote icon, long-quote collapse/expand, and default-expanded ShareCard mode", () => {
+    const markdown = [
+      "> Line one of a long quoted passage",
+      "> Line two with **bold** and `inline code`",
+      "> Line three with more detail",
+      "> Line four continuing the explanation",
+      "> Line five overflowing past resting height",
+      "> Line six confirming collapse behavior",
+      "",
+      "Reply comment below.",
+    ].join("\n")
+
+    let view: ReturnType<typeof render>
+    act(() => {
+      view = render(
+        React.createElement(MessageBodyView, {
+          messageId: "msg-bq-1",
+          text: markdown,
+          plugins: fullMessagePlugins,
+        }),
+      )
+    })
+
+    const blockquote = view!.container.querySelector<HTMLElement>('blockquote[data-slot="message-blockquote"]')!
+    expect(blockquote).not.toBeNull()
+    expect(blockquote.className).toContain("bg-muted/55")
+    expect(blockquote.className).toContain("border-border/80")
+    expect(blockquote.className).toContain("rounded-lg")
+    expect(blockquote.className).toContain("not-italic")
+    expect(blockquote.querySelector('[data-slot="message-blockquote-icon"]')).not.toBeNull()
+
+    const content = blockquote.querySelector<HTMLElement>('[data-slot="message-blockquote-content"]')!
+    expect(content.className).toContain("max-h-23")
+
+    // Simulate vertical overflow past 92px and verify Expand/Collapse toggle
+    Object.defineProperties(content, {
+      clientHeight: { configurable: true, value: 92 },
+      scrollHeight: { configurable: true, value: 184 },
+    })
+    act(() => {
+      const marker = document.createElement("span")
+      content.appendChild(marker)
+      content.removeChild(marker)
+    })
+
+    // ShareCard renders blockquotes expanded by default with no toggle button
+    view!.unmount()
+    let shareView: ReturnType<typeof render>
+    act(() => {
+      shareView = render(
+        React.createElement(
+          ShareImageRenderContext,
+          { value: true },
+          React.createElement(MessageBodyView, {
+            messageId: "msg-bq-share",
+            text: markdown,
+            plugins: fullMessagePlugins,
+          }),
+        ),
+      )
+    })
+    const shareBq = shareView!.container.querySelector<HTMLElement>('blockquote[data-slot="message-blockquote"]')!
+    expect(shareBq).toHaveAttribute("data-expanded", "true")
+    expect(shareBq.querySelector('[data-slot="message-blockquote-content"]')?.className).not.toContain("max-h-23")
+    expect(shareBq.querySelector('[data-slot="message-blockquote-toggle"]')).toBeNull()
+  })
+
+  it("extracts leading canonical channel refs and DM #seq refs into the blockquote card header without hijacking plain prose", () => {
+    const jumpToSeq = vi.fn()
+    const markdown = [
+      "> /Alook#5620/general#42",
+      "> Quoted server channel line",
+      "",
+      "> #9581",
+      "> Quoted DM line",
+      "",
+      "> PR #1724 looks good to merge",
+      "",
+      "> #9581",
+    ].join("\n")
+
+    let view: ReturnType<typeof render>
+    act(() => {
+      view = render(
+        React.createElement(
+          MessagePaneNavigationProvider,
+          { channelId: "dm-1", jumpToSeq },
+          React.createElement(MessageBodyView, {
+            messageId: "msg-bq-refs",
+            text: markdown,
+            plugins: fullMessagePlugins,
+          }),
+        ),
+      )
+    })
+
+    const quotes = Array.from(
+      view!.container.querySelectorAll<HTMLElement>('blockquote[data-slot="message-blockquote"]'),
+    )
+    expect(quotes).toHaveLength(4)
+
+    // 1. Canonical channel ref extracted into header
+    expect(quotes[0]).toHaveAttribute("data-has-source-ref", "true")
+    expect(quotes[0]!.querySelector('[data-slot="message-blockquote-header"]')).toHaveTextContent("/Alook#5620/general#42")
+    expect(quotes[0]!.querySelector('[data-slot="message-blockquote-content"]')).toHaveTextContent("Quoted server channel line")
+
+    // 2. DM #seq extracted as clickable jump button
+    expect(quotes[1]).toHaveAttribute("data-has-source-ref", "true")
+    const dmJumpBtn = quotes[1]!.querySelector<HTMLButtonElement>('button[data-slot="message-blockquote-source-ref"]')
+    expect(dmJumpBtn).not.toBeNull()
+    expect(dmJumpBtn).toHaveTextContent("#9581")
+    expect(quotes[1]!.querySelector('[data-slot="message-blockquote-content"]')).toHaveTextContent("Quoted DM line")
+    act(() => { fireEvent.click(dmJumpBtn!) })
+    expect(jumpToSeq).toHaveBeenCalledExactlyOnceWith(9581)
+
+    // 3. Ordinary prose containing #1724 stays untouched
+    expect(quotes[2]).not.toHaveAttribute("data-has-source-ref")
+    expect(quotes[2]!.querySelector('[data-slot="message-blockquote-header"]')).toBeNull()
+    expect(quotes[2]!.querySelector('[data-slot="message-blockquote-content"]')).toHaveTextContent("PR #1724 looks good to merge")
+
+    // 4. Standalone #9581 with no body stays untouched
+    expect(quotes[3]).not.toHaveAttribute("data-has-source-ref")
+    expect(quotes[3]!.querySelector('[data-slot="message-blockquote-content"]')).toHaveTextContent("#9581")
+
+    // ShareCard renders DM source ref as static non-interactive span
+    view!.unmount()
+    let shareView: ReturnType<typeof render>
+    act(() => {
+      shareView = render(
+        React.createElement(
+          ShareImageRenderContext,
+          { value: true },
+          React.createElement(
+            MessagePaneNavigationProvider,
+            { channelId: "dm-1", jumpToSeq },
+            React.createElement(MessageBodyView, {
+              messageId: "msg-bq-refs-share",
+              text: "> #9581\n> Quoted DM line",
+              plugins: fullMessagePlugins,
+            }),
+          ),
+        ),
+      )
+    })
+    expect(shareView!.container.querySelector('button[data-slot="message-blockquote-source-ref"]')).toBeNull()
+    expect(shareView!.container.querySelector('span[data-slot="message-blockquote-source-ref"]')).toHaveTextContent("#9581")
   })
 
   it("uses ScrollArea for rendered message tables and fullscreen modal while matching regular code blocks and preserving scroll-fade", async () => {

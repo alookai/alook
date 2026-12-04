@@ -81,7 +81,7 @@ type LegacyJsonNode = {
   content?: unknown
 }
 
-const ALLOWED_INLINE_ATOMS = new Set(["mention", "channelRef"])
+const ALLOWED_INLINE_ATOMS = new Set(["mention", "channelRef", "quoteChip"])
 
 function isJsonNode(value: unknown): value is LegacyJsonNode {
   return typeof value === "object" && value !== null && !Array.isArray(value)

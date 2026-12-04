@@ -1,8 +1,12 @@
 "use client"
 
-import { memo, useCallback } from "react"
+import { memo, useCallback, useMemo } from "react"
 import { Message } from "./message"
-import { MessageBlockActionsContext } from "./message-block-action-bar"
+import {
+  MessageBlockActionsContext,
+  type MessageBlockActionsContextValue,
+} from "./message-block-action-bar"
+import type { BlockQuotePayload } from "@/lib/community/message-selection-quote"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 
@@ -30,6 +34,7 @@ export interface MessageRowProps {
   onToggleReactionId?: (id: string, emoji: string) => void
   onReactId?: (id: string, emoji: string) => void
   onReplyId?: (id: string) => void
+  onQuoteBlockId?: (id: string, block: BlockQuotePayload) => void
   mentionText?: string
   onInsertMentionText?: (text: string) => void
   onPinId?: (id: string) => void
@@ -57,7 +62,7 @@ export interface MessageRowProps {
 function MessageRowImpl(props: MessageRowProps) {
   const {
     m, bodyKey, viewerUserId, onSubmitDecisionCard, liveRespondedUserIds, hoverCapable, pinned, highlighted, onOpenThread, onOpenProfile,
-    onToggleReactionId, onReactId, onReplyId, mentionText, onInsertMentionText, onPinId, onMarkId, onCreateThreadId,
+    onToggleReactionId, onReactId, onReplyId, onQuoteBlockId, mentionText, onInsertMentionText, onPinId, onMarkId, onCreateThreadId,
     onCopyId, onRetryId, onDismissId, onJumpToId, onPreviewImage, onPreviewAttachment,
     resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelectId, onEnterSelectId, onShareSingleId,
@@ -87,6 +92,12 @@ function MessageRowImpl(props: MessageRowProps) {
   const onToggleSelect = useCallback(() => onToggleSelectId?.(id), [onToggleSelectId, id])
   const onEnterSelect = useCallback(() => onEnterSelectId?.(id), [onEnterSelectId, id])
   const onShareSingle = useCallback(() => onShareSingleId?.(id), [onShareSingleId, id])
+  const onQuoteBlock = useCallback((block: BlockQuotePayload) => onQuoteBlockId?.(id, block), [onQuoteBlockId, id])
+  const blockActions = useMemo<MessageBlockActionsContextValue>(() => ({
+    enabled: true,
+    messageId: id,
+    ...(onQuoteBlockId && !selectMode && !m.failed ? { onQuoteBlock } : {}),
+  }), [id, m.failed, onQuoteBlock, onQuoteBlockId, selectMode])
 
   // Map an absent id-based source to `undefined` so `Message` sees the same
   // "feature off" signal it used to (its interactive/menu logic keys off which
@@ -94,7 +105,7 @@ function MessageRowImpl(props: MessageRowProps) {
   // and these ternaries are stable too (they only flip when the source appears
   // /disappears, which is rare), so the memo still bails on normal re-renders.
   return (
-    <MessageBlockActionsContext value={true}>
+    <MessageBlockActionsContext value={blockActions}>
       <Message
         m={m}
         bodyKey={bodyKey}

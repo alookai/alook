@@ -57,6 +57,8 @@ vi.mock("./composer-schema", () => ({
     mocks.preservePlainTextPaste(...args),
   serializeComposerDocument: (...args: unknown[]) =>
     mocks.serializeDocument(...args),
+  serializeComposerTextWithoutQuotes: (...args: unknown[]) =>
+    mocks.serializeDocument(...args),
 }))
 vi.mock("@/lib/community/message-send-input", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/community/message-send-input")>(),

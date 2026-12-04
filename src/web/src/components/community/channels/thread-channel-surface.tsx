@@ -3,6 +3,9 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { useCallback, useEffect, type ComponentProps, type ReactNode } from "react"
+import { useQueryClient } from "@tanstack/react-query"
+import { formatHandle } from "@alook/shared"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityRouter } from "@/contexts/community/module-route"
 import { toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
@@ -16,12 +19,18 @@ import { CommunityPanel } from "@/components/community/shell/community-panel"
 import { Composer } from "@/components/community/messages/composer"
 import { MessageChannelController } from "@/components/community/messages/message-channel-controller"
 import { MessageContextSheet } from "@/components/community/messages/message-context-sheet"
+import { MessagePaneNavigationProvider } from "@/components/community/messages/message-pane-navigation"
 import { useAuthorMentionInsertion } from "@/components/community/messages/use-author-mention-insertion"
 import { ThreadOpener } from "@/components/community/messages/thread-opener"
 import { ThreadPanelActions } from "@/components/community/channels/thread-panel-actions"
 import { ConversationSurface } from "./conversation-surface"
 import { buildMessageListProps } from "./build-message-list-props"
 import type { MessageHeaderTitleState } from "./message-header"
+import {
+  formatQuoteSourceRef,
+  type BlockQuotePayload,
+  type ComposerQuoteInput,
+} from "@/lib/community/message-selection-quote"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
@@ -96,7 +105,7 @@ export function ThreadChannelSurface({
   manageMembersDialog: ReactNode
   uiHandlers: {
     cancelPendingNavigation?: () => void
-    navigate?: (serverId: string, channelId: string) => void
+    navigate?: (serverId: string, channelId: string, options?: { seq?: number }) => void
     previewImage?: (image: ImagePreview) => void
     previewAttachment?: (attachment: FileAttachment) => void
   }
@@ -108,6 +117,7 @@ export function ThreadChannelSurface({
   layoutPending?: boolean
 }) {
   const router = useCommunityRouter()
+  const queryClient = useQueryClient()
   const breakpoint = useBreakpoint()
   const [rightPanel, setRightPanel] = useAtom(useCreateAtom<RightPanel>(null))
   const renameChannel = useRenameChannel()
@@ -150,6 +160,30 @@ export function ThreadChannelSurface({
     setRightPanel((current) => current === panel ? null : panel)
   }, [setRightPanel])
   const openPinned = useCallback(() => setRightPanel("pinned"), [setRightPanel])
+  const insertQuote = useCallback((quote: ComposerQuoteInput) => {
+    mentionInsertion.composerRef.current?.insertQuote(quote)
+  }, [mentionInsertion.composerRef])
+  const quoteOpenerBlock = useCallback((messageId: string, block: BlockQuotePayload, seq?: number) => {
+    const registry = getCommunityDbRegistry(queryClient)
+    const server = registry?.collections.servers.get(serverId)
+    const parentChannel = parentChannelId ? registry?.collections.channels.get(parentChannelId) : undefined
+    const serverHandle = server?.name && server?.discriminator
+      ? formatHandle(server.name, server.discriminator)
+      : null
+    const sourceRef = formatQuoteSourceRef({
+      kind: "channel",
+      serverHandle,
+      channelName: parentChannel?.name ?? null,
+      seq: seq ?? null,
+    })
+    mentionInsertion.composerRef.current?.insertQuote({
+      messageId,
+      ...block,
+      ...(sourceRef ? { sourceRef } : {}),
+      ...(typeof seq === "number" && seq >= 1 ? { sourceSeq: seq } : {}),
+      ...(parentChannelId ? { sourceChannelId: parentChannelId } : {}),
+    })
+  }, [mentionInsertion.composerRef, parentChannelId, queryClient, serverId])
   const rename = !parentIsForum && canRenameThread
       ? async (name: string) => {
           const assert = renameView.capture()
@@ -178,6 +212,7 @@ export function ThreadChannelSurface({
       resolveUserName={resolveUserName}
       resolveAuthorMentionText={mentionInsertion.resolveAuthorMentionText}
       onInsertMentionText={mentionInsertion.insertMentionText}
+      onQuoteBlock={inputActive ? quoteOpenerBlock : undefined}
       onPreviewImage={(image) => uiHandlers.previewImage?.(image)}
       onPreviewAttachment={(attachment) => uiHandlers.previewAttachment?.(attachment)}
       onJump={parentChannelId
@@ -202,9 +237,11 @@ export function ThreadChannelSurface({
       uiHandlers={uiHandlers}
       onOpenThread={ignoreNestedThread}
       onOpenPinned={openPinned}
+      onInsertQuote={insertQuote}
       resolveUserName={resolveUserName}
     >
       {(controller) => (
+        <MessagePaneNavigationProvider channelId={channelId} jumpToSeq={controller.jumpToSeq}>
         <ConversationSurface
           channelId={channelId}
           subtype="thread"
@@ -246,6 +283,7 @@ export function ThreadChannelSurface({
             onOpenThread: ignoreNestedThread,
             ...controller.threadActions,
             onQuote: inputActive ? controller.threadActions.onQuote : undefined,
+            onQuoteBlock: inputActive ? controller.threadActions.onQuoteBlock : undefined,
             onSubmitDecisionCard: controller.sendDecisionReply,
             onPin: canManagePins ? controller.threadActions.onPin : undefined,
             onOpenProfile,
@@ -274,6 +312,7 @@ export function ThreadChannelSurface({
               members={composerMembers}
               mentionCandidates={composerMentionCandidates}
               channelRefCandidates={channelRefCandidates}
+              onJumpToQuote={controller.jumpToQuote}
               sendContract="accepted"
               onAcceptSend={controller.acceptMessage}
               onTyping={controller.handleTyping}
@@ -325,6 +364,7 @@ export function ThreadChannelSurface({
             </>
           )}
         />
+        </MessagePaneNavigationProvider>
       )}
     </MessageChannelController>
   )

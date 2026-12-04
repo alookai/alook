@@ -1,6 +1,7 @@
 "use client"
 import { createAtom, createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
-import { messagePreviewText } from "@alook/shared"
+import { formatHandle, messagePreviewText } from "@alook/shared"
+import { formatQuoteSourceRef, type QuoteChipJumpTarget } from "@/lib/community/message-selection-quote"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQueryClient } from "@tanstack/react-query"
@@ -21,7 +22,7 @@ import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigati
 import type { MentionType } from "@alook/shared"
 
 import type { Msg } from "@/lib/community/models/message"
-import type { SendAttachment } from "./composer"
+import type { ComposerSendMeta, SendAttachment } from "./composer"
 import {
   useCommunityStore,
 } from "@/stores/community"
@@ -64,6 +65,7 @@ export function useMessageChannelController({
   uiHandlers,
   onOpenThread,
   onOpenPinned,
+  onInsertQuote,
 }: Omit<MessageChannelControllerProps, "children">): MessageChannelControllerValue {
   const active = useConversationActivity()
   const committedFeed = useRef(feed)
@@ -180,6 +182,55 @@ export function useMessageChannelController({
     else setContextTarget({ serverId, channelId, label: channelName, seq })
   }, [source, actionContext, getMessage, setScrollTargetId, setContextTarget, serverId, channelId, channelName])
 
+  const jumpToQuote = useCallback((target: QuoteChipJumpTarget) => {
+    if (target.sourceChannelId && target.sourceChannelId !== channelId) {
+      if (target.sourceSeq !== null) {
+        uiHandlers.navigate?.(serverId, target.sourceChannelId, { seq: target.sourceSeq })
+      }
+      return
+    }
+    if (target.sourceSeq !== null) {
+      jumpToSeq(target.sourceSeq)
+      return
+    }
+    if (target.messageId) {
+      source.capture()()
+      const message = getMessage(target.messageId)
+      if (message) setScrollTargetId(message.id)
+      else setContextTarget({ serverId, channelId, label: channelName, messageId: target.messageId })
+    }
+  }, [channelId, channelName, getMessage, jumpToSeq, serverId, setContextTarget, setScrollTargetId, source, uiHandlers])
+
+  const resolveQuoteSourceRef = useCallback((seq?: number): string | null => {
+    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 1) return null
+    const registry = getCommunityDbRegistry(profileQueryClient)
+    const server = registry?.collections.servers.get(serverId)
+    const serverHandle = server?.name && server?.discriminator
+      ? formatHandle(server.name, server.discriminator)
+      : null
+    if (!serverHandle) return null
+    const channel = registry?.collections.channels.get(channelId)
+    const parentId = channel?.parentChannelId ?? forumParentChannelId ?? null
+    if (channel?.type === "thread" || parentId) {
+      const parentChannel = parentId ? registry?.collections.channels.get(parentId) : undefined
+      const rootSeq = (typeof channel?.openerSeq === "number" && channel.openerSeq >= 1 ? channel.openerSeq : undefined)
+        ?? (channel?.parentMessageId ? registry?.collections.messages.get(channel.parentMessageId)?.seq : undefined)
+      return formatQuoteSourceRef({
+        kind: "thread",
+        serverHandle,
+        parentChannelName: parentChannel?.name ?? null,
+        rootSeq: rootSeq ?? null,
+        seq,
+      })
+    }
+    return formatQuoteSourceRef({
+      kind: "channel",
+      serverHandle,
+      channelName: channel?.name ?? channelName,
+      seq,
+    })
+  }, [channelId, channelName, forumParentChannelId, profileQueryClient, serverId])
+
   const seqParam = searchParams.get("seq")
   const searchParamsString = searchParams.toString()
   useEffect(() => {
@@ -188,7 +239,7 @@ export function useMessageChannelController({
     if (!Number.isSafeInteger(seq) || seq < 1) return
     const message = actionContext.get().messageIds.map(getMessage).find((item) => item?.seq === seq)
     if (message) setScrollTargetId(message.id)
-    setContextTarget({ serverId, channelId, label: channelName, seq })
+    else setContextTarget({ serverId, channelId, label: channelName, seq })
     const href = `${pathname}${searchParamsString ? `?${searchParamsString}` : ""}`
     router.replace(removeCommunityParam(href, "seq"), { scroll: false })
   }, [active, seqParam, serverId, serverParam, channelId, channelName, pathname, router, searchParamsString, actionContext, getMessage, setContextTarget, setScrollTargetId])
@@ -233,6 +284,8 @@ export function useMessageChannelController({
     channelId,
     viewerUserId: viewer.id,
     setReplyTo,
+    onInsertQuote,
+    resolveQuoteSourceRef,
     toggleReactionApi,
     addReactionApi,
     unpinMessageMutate,
@@ -241,16 +294,29 @@ export function useMessageChannelController({
     createThreadAsync,
     messageScope,
     runAcceptedIntent,
-  }), [communityRuntime, actionContext, getMessage, source.capture, serverId, channelId, viewer.id, setReplyTo, toggleReactionApi, addReactionApi, unpinMessageMutate, pinMessageMutate, toggleMark, createThreadAsync, messageScope, runAcceptedIntent])
+  }), [communityRuntime, actionContext, getMessage, source.capture, serverId, channelId, viewer.id, setReplyTo, onInsertQuote, resolveQuoteSourceRef, toggleReactionApi, addReactionApi, unpinMessageMutate, pinMessageMutate, toggleMark, createThreadAsync, messageScope, runAcceptedIntent])
 
   const { hasMoreNewer, jumpToPresent } = feed
   const acceptMessage = useCallback((
     markdown: string,
     attachments?: SendAttachment[],
     mentionType?: MentionType,
+    meta?: ComposerSendMeta,
   ): boolean => {
     if (committedFeed.current.navigationBlocked) return false
     const command = captureSendCommand()
+    let effectiveReplyTo = replyTo
+    if (!effectiveReplyTo && meta?.inferredReplyToId) {
+      const target = getMessage(meta.inferredReplyToId)
+      if (target && !target.failed) {
+        effectiveReplyTo = {
+          id: target.id,
+          ...(target.authorId ? { authorId: target.authorId } : {}),
+          authorName: target.authorName ?? "",
+          text: messagePreviewText(target),
+        }
+      }
+    }
     const accepted = acceptChannelMessage({
       runtime: communityRuntime,
       markdown,
@@ -258,7 +324,7 @@ export function useMessageChannelController({
       mentionType,
       messageScope,
       viewer: { id: viewer.id, name: viewer.name, avatar: viewer.avatar },
-      replyTo,
+      replyTo: effectiveReplyTo,
       runAcceptedIntent: (nonce) => runAcceptedIntent(nonce, command),
       channelId,
       clearReply: () => setReplyTo(null),
@@ -268,7 +334,7 @@ export function useMessageChannelController({
       setLocalSubmitVersion((version) => version + 1)
     }
     return accepted
-  }, [captureSendCommand, channelId, communityRuntime, hasMoreNewer, jumpToPresent, messageScope, replyTo, runAcceptedIntent, setLocalSubmitVersion, setReplyTo, viewer.avatar, viewer.id, viewer.name])
+  }, [captureSendCommand, channelId, communityRuntime, getMessage, hasMoreNewer, jumpToPresent, messageScope, replyTo, runAcceptedIntent, setLocalSubmitVersion, setReplyTo, viewer.avatar, viewer.id, viewer.name])
 
   const sendDecisionReply = useCallback(async (
     messageId: string,
@@ -328,6 +394,7 @@ export function useMessageChannelController({
     openContextId,
     onSheetReply,
     jumpToSeq,
+    jumpToQuote,
     messageActions,
     threadActions,
     acceptMessage,
@@ -335,5 +402,5 @@ export function useMessageChannelController({
     localSubmitVersion,
     handleTyping,
     typingScope,
-  }), [feed, pinnedIds, replyTo, setReplyTo, scrollTargetId, setScrollTargetId, consumeScrollTarget, contextTarget, setContextTarget, openContextSeq, openContextId, onSheetReply, jumpToSeq, messageActions, threadActions, acceptMessage, sendDecisionReply, localSubmitVersion, handleTyping, typingScope])
+  }), [feed, pinnedIds, replyTo, setReplyTo, scrollTargetId, setScrollTargetId, consumeScrollTarget, contextTarget, setContextTarget, openContextSeq, openContextId, onSheetReply, jumpToSeq, jumpToQuote, messageActions, threadActions, acceptMessage, sendDecisionReply, localSubmitVersion, handleTyping, typingScope])
 }

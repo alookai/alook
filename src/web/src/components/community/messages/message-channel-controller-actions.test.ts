@@ -29,6 +29,7 @@ function setup() {
     return Object.assign(() => assertCommunityLiveSnapshotTokenCurrent(client, token, undefined), { signal: new AbortController().signal })
   }
   const setReplyTo = vi.fn()
+  const onInsertQuote = vi.fn()
   const toggleReactionApi = vi.fn()
   const addReactionApi = vi.fn()
   const unpinMessageMutate = vi.fn()
@@ -67,6 +68,7 @@ function setup() {
     channelId: "channel_1",
     viewerUserId: "viewer_1",
     setReplyTo,
+    onInsertQuote,
     toggleReactionApi,
     addReactionApi,
     unpinMessageMutate,
@@ -81,6 +83,7 @@ function setup() {
     actionContext,
     messages,
     setReplyTo,
+    onInsertQuote,
     toggleReactionApi,
     addReactionApi,
     unpinMessageMutate,
@@ -340,7 +343,39 @@ describe("createMessageActions", () => {
 
     await harness.actions.onCreateThread("m1")
     expect(harness.createThreadAsync).toHaveBeenCalledWith(expect.objectContaining({ name: "@Alice Smith quote body" }))
+  })
 
+  it("routes text and block quotes to onInsertQuote without mutating setReplyTo and skips failed messages", () => {
+    const harness = setup()
+    harness.actions.onQuote("m1", "  selected line  ")
+    expect(harness.setReplyTo).not.toHaveBeenCalled()
+    expect(harness.onInsertQuote).toHaveBeenCalledExactlyOnceWith({
+      messageId: "m1",
+      kind: "text",
+      preview: "selected line",
+      quotedText: "selected line",
+      sourceSeq: 4,
+      sourceChannelId: "channel_1",
+    })
 
+    harness.actions.onQuoteBlock("m1", {
+      kind: "code",
+      preview: "ts · const x = 1",
+      quotedText: "```ts\nconst x = 1\n```",
+    })
+    expect(harness.setReplyTo).not.toHaveBeenCalled()
+    expect(harness.onInsertQuote).toHaveBeenNthCalledWith(2, {
+      messageId: "m1",
+      kind: "code",
+      preview: "ts · const x = 1",
+      quotedText: "```ts\nconst x = 1\n```",
+      sourceSeq: 4,
+      sourceChannelId: "channel_1",
+    })
+
+    harness.messages.setState(() => [{ ...harness.messages.get()[0]!, failed: true }])
+    harness.actions.onQuote("m1", "ignored")
+    harness.actions.onQuoteBlock("m1", { kind: "html", preview: "a.html", quotedText: "[HTML preview: a.html]" })
+    expect(harness.onInsertQuote).toHaveBeenCalledTimes(2)
   })
 })

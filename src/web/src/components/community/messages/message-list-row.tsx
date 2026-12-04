@@ -131,6 +131,7 @@ export function renderMessageListRow(
             onToggleReactionId={props.onToggleReaction}
             onReactId={props.onReact}
             onReplyId={props.onReply}
+            onQuoteBlockId={props.onQuoteBlock}
             mentionText={item.m.authorId
               ? props.resolveAuthorMentionText?.(item.m.authorId) ?? undefined
               : undefined}

@@ -19,6 +19,7 @@ import {
   buildMdComponents,
 } from "./message-markdown"
 import {
+  MarkdownBlockquote,
   MarkdownCodeOrMermaidBlock,
   MarkdownTableBlock,
   MessageMarkdownPluginsProvider,
@@ -155,6 +156,7 @@ export function MessageBodyView({
   const components = useMemo(() => ({
     ...buildMdComponents(onOpenProfile),
     htmlpreview: HtmlPreviewMarkdown,
+    blockquote: MarkdownBlockquote,
     table: MarkdownTableBlock,
     code: MarkdownCodeOrMermaidBlock,
   }), [onOpenProfile])

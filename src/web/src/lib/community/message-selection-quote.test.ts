@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest"
 import {
-  composeQuotedMessageMarkdown,
+  buildCodeBlockQuote,
+  buildHtmlPreviewBlockQuote,
+  buildMermaidBlockQuote,
+  buildTableBlockQuote,
+  buildTextSelectionQuote,
   computeFloatingQuotePosition,
   formatQuotedBlockquote,
   formatQuotedSelectionPreview,
+  formatQuoteSourceRef,
   MAX_SELECTION_QUOTE_CHARS,
   normalizeQuotedSelectionText,
+  normalizeQuoteSourceRef,
 } from "./message-selection-quote"
 
 describe("message-selection-quote formatting", () => {
@@ -34,17 +40,100 @@ describe("message-selection-quote formatting", () => {
     expect(beforeEllipsis < 0xd800 || beforeEllipsis > 0xdbff).toBe(true)
   })
 
-  it("formats line-by-line blockquotes and prepends them with a blank line before body", () => {
+  it("formats line-by-line blockquotes and collapses single-line selection previews", () => {
     expect(formatQuotedBlockquote("alpha\nbeta\n\ngamma")).toBe(
       "> alpha\n> beta\n>\n> gamma",
     )
-    expect(composeQuotedMessageMarkdown("Sounds good!", "alpha\nbeta")).toBe(
-      "> alpha\n> beta\n\nSounds good!",
-    )
-    expect(composeQuotedMessageMarkdown("Plain reply", undefined)).toBe("Plain reply")
-    expect(composeQuotedMessageMarkdown("Plain reply", "   ")).toBe("Plain reply")
-    expect(composeQuotedMessageMarkdown("", "Only quote")).toBe("> Only quote")
+    expect(
+      formatQuotedBlockquote("alpha\nbeta", MAX_SELECTION_QUOTE_CHARS, "/Alook#5620/general#42"),
+    ).toBe("> /Alook#5620/general#42\n> alpha\n> beta")
+    expect(
+      formatQuotedBlockquote("alpha", MAX_SELECTION_QUOTE_CHARS, "#9581"),
+    ).toBe("> #9581\n> alpha")
+    // Rejects viewer-relative DM refs and raw internal IDs from wire markdown
+    expect(
+      formatQuotedBlockquote("alpha", MAX_SELECTION_QUOTE_CHARS, "/.dm/peer#0042#9581"),
+    ).toBe("> alpha")
+    expect(
+      formatQuotedBlockquote("alpha", MAX_SELECTION_QUOTE_CHARS, "msg_internal_123"),
+    ).toBe("> alpha")
+    expect(normalizeQuoteSourceRef("/server-id/channel-id#5")).toBeNull()
+
+    expect(formatQuoteSourceRef({
+      kind: "channel",
+      serverHandle: "Alook#5620",
+      channelName: "general",
+      seq: 42,
+    })).toBe("/Alook#5620/general#42")
+    expect(formatQuoteSourceRef({
+      kind: "thread",
+      serverHandle: "Alook#5620",
+      parentChannelName: "fix",
+      rootSeq: 259,
+      seq: 18,
+    })).toBe("/Alook#5620/fix/#259#18")
+    expect(formatQuoteSourceRef({ kind: "dm", seq: 9581 })).toBe("#9581")
+    expect(formatQuoteSourceRef({ kind: "dm", seq: null })).toBeNull()
+    expect(formatQuoteSourceRef({
+      kind: "channel",
+      serverHandle: "raw-server-id",
+      channelName: "general",
+      seq: 42,
+    })).toBeNull()
+
     expect(formatQuotedSelectionPreview("line one\n\n  line   two")).toBe("line one line two")
+    expect(buildTextSelectionQuote("m1", "  alpha\r\nbeta  ", undefined, {
+      sourceRef: "/Alook#5620/general#42",
+      sourceSeq: 42,
+      sourceChannelId: "ch-1",
+    })).toEqual({
+      messageId: "m1",
+      kind: "text",
+      preview: "alpha beta",
+      quotedText: "alpha\nbeta",
+      sourceRef: "/Alook#5620/general#42",
+      sourceSeq: 42,
+      sourceChannelId: "ch-1",
+    })
+    expect(buildTextSelectionQuote("m1", "   ")).toBeNull()
+  })
+
+  it("builds capped code, mermaid, table, and html preview block quotes safely", () => {
+    const longCode = Array.from({ length: 20 }, (_, i) => `const line${i + 1} = ${i + 1}`).join("\n")
+    const codeQuote = buildCodeBlockQuote(longCode, "ts")!
+    expect(codeQuote.kind).toBe("code")
+    expect(codeQuote.preview).toBe("ts · const line1 = 1")
+    expect(codeQuote.quotedText.startsWith("```ts\n")).toBe(true)
+    expect(codeQuote.quotedText.endsWith("\n…\n```")).toBe(true)
+    expect(codeQuote.quotedText.length).toBeLessThanOrEqual(MAX_SELECTION_QUOTE_CHARS)
+
+    // Embedded triple backticks use a 4-backtick fence so Markdown never breaks
+    const nestedFence = buildCodeBlockQuote("const md = '```ts\\nhi\\n```'", "js")!
+    expect(nestedFence.quotedText.startsWith("````js\n")).toBe(true)
+    expect(nestedFence.quotedText.endsWith("\n````")).toBe(true)
+
+    const mermaidQuote = buildMermaidBlockQuote("flowchart TD\n  A --> B")!
+    expect(mermaidQuote).toEqual({
+      kind: "mermaid",
+      preview: "Mermaid diagram",
+      quotedText: "```mermaid\nflowchart TD\n  A --> B\n```",
+    })
+
+    const tableQuote = buildTableBlockQuote({
+      headers: ["Module", "Owner"],
+      rows: Array.from({ length: 15 }, (_, i) => [`svc-${i + 1}`, `owner-${i + 1}`]),
+    })!
+    expect(tableQuote.kind).toBe("table")
+    expect(tableQuote.preview).toBe("Table · Module")
+    expect(tableQuote.quotedText).toContain("| Module | Owner |")
+    expect(tableQuote.quotedText).toContain("| … |  |")
+    expect(tableQuote.quotedText.length).toBeLessThanOrEqual(MAX_SELECTION_QUOTE_CHARS)
+
+    expect(buildHtmlPreviewBlockQuote("dashboard.html")).toEqual({
+      kind: "html",
+      preview: "dashboard.html",
+      quotedText: "[HTML preview: dashboard.html]",
+    })
   })
 })
 

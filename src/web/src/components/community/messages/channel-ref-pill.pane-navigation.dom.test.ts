@@ -18,6 +18,7 @@ import { shouldPersistQueryKey } from "@/lib/query-persister"
 import { communityKeys } from "@/lib/query-keys"
 import { ApiError } from "@/lib/errors"
 import { ChannelRefPill } from "./channel-ref-pill"
+import { MessagePaneNavigationProvider } from "./message-pane-navigation"
 
 const m = vi.hoisted(() => ({ navigate: vi.fn(), jump: vi.fn(), context: vi.fn(), api: vi.fn() }))
 vi.mock("@/lib/api/client", () => ({ apiFetch: m.api }))
@@ -38,23 +39,38 @@ function mount(children: React.ReactNode = React.createElement(ChannelRefPill, n
 }
 beforeEach(() => { vi.resetAllMocks(); m.api.mockResolvedValue({ target }) })
 describe("channel ref rendered navigation and query ownership", () => {
-  it("opens a numbered archived post from DM through page navigation", async () => {
+  it("opens a numbered archived post from DM through page navigation with seq", async () => {
     mount()
     const button = await screen.findByRole("button", { name: /Archived post.*#18/ })
     fireEvent.click(button)
-    expect(m.navigate).toHaveBeenCalledExactlyOnceWith("s", "post")
+    expect(m.navigate).toHaveBeenCalledExactlyOnceWith("s", "post", { seq: 18 })
     expect(m.jump).not.toHaveBeenCalled(); expect(m.context).not.toHaveBeenCalled()
     expect(m.api).toHaveBeenCalledOnce()
     const [path, options] = m.api.mock.calls[0]
     expect(new URL(path, "https://test.local").searchParams.get("ref")).toBe("/alook#5620/fix/#259")
     expect(options).toMatchObject({ authenticationAccount: "viewer", signal: expect.any(AbortSignal), assertActive: expect.any(Function) })
   })
-  it("Enter and Space navigate without message jump/context handlers", async () => {
+  it("jumps in-place through pane-local navigation when clicking a #seq ref for the active channel", async () => {
+    const jumpToSeq = vi.fn()
+    mount(
+      React.createElement(
+        MessagePaneNavigationProvider,
+        { channelId: "post", jumpToSeq },
+        React.createElement(ChannelRefPill, null, ref),
+      ),
+    )
+    const button = await screen.findByRole("button", { name: /Archived post.*#18/ })
+    fireEvent.click(button)
+    expect(jumpToSeq).toHaveBeenCalledExactlyOnceWith(18)
+    expect(m.navigate).not.toHaveBeenCalled()
+    expect(m.jump).not.toHaveBeenCalled()
+  })
+  it("Enter and Space navigate with seq without global message jump/context handlers", async () => {
     mount()
     const button = await screen.findByRole("button", { name: /Archived post/ })
     const user = setupUser(); button.focus(); await user.keyboard("{Enter}"); await user.keyboard(" ")
     expect(m.navigate).toHaveBeenCalledTimes(2)
-    expect(m.navigate).toHaveBeenLastCalledWith("s", "post")
+    expect(m.navigate).toHaveBeenLastCalledWith("s", "post", { seq: 18 })
     expect(m.jump).not.toHaveBeenCalled(); expect(m.context).not.toHaveBeenCalled()
   })
   it("shares one exact request for distinct message suffixes with an empty directory and no thread list", async () => {
@@ -113,7 +129,7 @@ describe("channel ref rendered navigation and query ownership", () => {
     const button = await screen.findByRole("button", { name: /New post.*#11/ })
     expect(signal.aborted).toBe(true)
     await act(async () => old.resolve({ target })); fireEvent.click(button)
-    expect(m.navigate).toHaveBeenCalledExactlyOnceWith("s", "new")
+    expect(m.navigate).toHaveBeenCalledExactlyOnceWith("s", "new", { seq: 11 })
     expect(screen.queryByRole("button", { name: /Archived post/ })).toBeNull()
   })
   it("fences an in-flight result on existing directory invalidation and keeps navigation proofs off disk", async () => {
@@ -124,7 +140,7 @@ describe("channel ref rendered navigation and query ownership", () => {
     const button = await screen.findByRole("button", { name: /Renamed post/ })
     expect(signal.aborted).toBe(true)
     await act(async () => old.resolve({ target })); fireEvent.click(button)
-    expect(m.navigate).toHaveBeenCalledExactlyOnceWith("s", "post")
+    expect(m.navigate).toHaveBeenCalledExactlyOnceWith("s", "post", { seq: 18 })
     expect(screen.queryByRole("button", { name: /Archived post/ })).toBeNull()
     for (const query of client.getQueryCache().findAll({ queryKey: communityKeys.channelRefTargets() })) expect(shouldPersistQueryKey(query.queryKey)).toBe(false)
   })
@@ -146,7 +162,7 @@ describe("channel ref rendered navigation and query ownership", () => {
     const button = await screen.findByRole("button", { name: /Other account post/ })
     expect(m.api.mock.calls[1][1].authenticationAccount).toBe("other")
     await act(async () => old.resolve({ target })); fireEvent.click(button)
-    expect(m.navigate).toHaveBeenCalledExactlyOnceWith("s", "other-post")
+    expect(m.navigate).toHaveBeenCalledExactlyOnceWith("s", "other-post", { seq: 18 })
     expect(screen.queryByRole("button", { name: /Archived post/ })).toBeNull()
   })
 
@@ -209,7 +225,7 @@ describe("channel ref rendered navigation and query ownership", () => {
     await act(async () => held.resolve({ target }))
     await waitFor(() => {
       fireEvent.click(screen.getByRole("button", { name: /Archived post.*#18/ }))
-      expect(m.navigate).toHaveBeenCalledWith("s", "post")
+      expect(m.navigate).toHaveBeenCalledWith("s", "post", { seq: 18 })
     })
   })
 
@@ -259,7 +275,7 @@ describe("channel ref rendered navigation and query ownership", () => {
     expect(m.api).not.toHaveBeenCalled()
     const readyButton = screen.getByRole("button", { name: /Initial post title.*#18/ })
     fireEvent.click(readyButton)
-    expect(m.navigate).toHaveBeenCalledExactlyOnceWith("s", "post")
+    expect(m.navigate).toHaveBeenCalledExactlyOnceWith("s", "post", { seq: 18 })
     expect(screen.getByText("/Alook#5620/secret").closest("[data-ref-state]")?.getAttribute("data-ref-state")).toBe("forbidden")
     expect(screen.getByText("/Alook#5620/ghost").closest("[data-ref-state]")?.getAttribute("data-ref-state")).toBe("missing")
 

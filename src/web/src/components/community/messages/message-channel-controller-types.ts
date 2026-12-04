@@ -1,8 +1,9 @@
 import type { CommunityUserCore } from "@/lib/community/models/people"
 import type { ReactNode } from "react"
 import type { MentionType, CommunityResourceProfile } from "@alook/shared"
+import type { BlockQuotePayload, ComposerQuoteInput, QuoteChipJumpTarget } from "@/lib/community/message-selection-quote"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
-import type { SendAttachment } from "./composer"
+import type { ComposerSendMeta, SendAttachment } from "./composer"
 import type { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
 import type { ReplyTarget } from "@/lib/community/models/message"
 export type { ReplyTarget } from "@/lib/community/models/message"
@@ -12,7 +13,7 @@ type MessageFeed = ReturnType<typeof useChannelMessageFeed>
 export type Viewer = Pick<CommunityResourceProfile, "id"> & Pick<CommunityUserCore, "name" | "avatar">
 
 export type MessageUiHandlers = {
-  navigate?: (serverId: string, channelId: string) => void
+  navigate?: (serverId: string, channelId: string, options?: { seq?: number }) => void
   previewImage?: (image: ImagePreview) => void
   previewAttachment?: (attachment: FileAttachment) => void
 }
@@ -28,6 +29,7 @@ export type MessageActions = {
   onReact: (id: string, emoji: string) => void
   onReply: (id: string) => void
   onQuote: (id: string, quotedText: string) => void
+  onQuoteBlock: (id: string, block: BlockQuotePayload) => void
   onPin: (id: string) => void
   onMark: (id: string) => void
   onCreateThread: (id: string) => Promise<void>
@@ -52,12 +54,14 @@ export type MessageChannelControllerValue = {
   openContextSeq: (seq: number) => void
   onSheetReply: (target: ReplyTarget) => void
   jumpToSeq: (seq: number) => void
+  jumpToQuote: (target: QuoteChipJumpTarget) => void
   messageActions: MessageActions
   threadActions: Omit<MessageActions, "onCreateThread"> & { onCreateThread: undefined }
   acceptMessage: (
     markdown: string,
     attachments?: SendAttachment[],
     mentionType?: MentionType,
+    meta?: ComposerSendMeta,
   ) => boolean
   sendDecisionReply: (
     messageId: string,
@@ -82,6 +86,7 @@ export type MessageChannelControllerProps = {
   uiHandlers: MessageUiHandlers
   onOpenThread: (threadId: string) => void
   onOpenPinned: () => void
+  onInsertQuote?: (quote: ComposerQuoteInput) => void
   resolveUserName: (userId: string) => string
   children: (controller: MessageChannelControllerValue) => ReactNode
 }

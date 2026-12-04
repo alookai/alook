@@ -1,4 +1,5 @@
 import type { ReactNode } from "react"
+import type { BlockQuotePayload } from "@/lib/community/message-selection-quote"
 import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"
 import type { PrivateEventItem } from "@/lib/community/private-events"
 import type { OpenProfile } from "@/components/community/social/profile-types"
@@ -33,6 +34,7 @@ export type MessageListProps = {
   onOpenContextId?: (id: string) => void
   onReply?: (id: string) => void
   onQuote?: (id: string, quotedText: string) => void
+  onQuoteBlock?: (id: string, block: BlockQuotePayload) => void
   onSubmitDecisionCard?: (messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null; queued?: boolean }>
   resolveAuthorMentionText?: (authorId: string) => string | null
   onInsertMentionText?: (text: string) => void

@@ -1,11 +1,16 @@
 "use client"
 
+import { useCallback, useMemo } from "react"
 import { withImageGallery } from "./image-preview-gallery"
 
 import { Hash, ArrowUpRight } from "@/components/icons/lucide";
 import { Avatar } from "../avatar"
 import { MessageBody } from "./message-body"
-import { MessageBlockActionsContext } from "./message-block-action-bar"
+import {
+  MessageBlockActionsContext,
+  type MessageBlockActionsContextValue,
+} from "./message-block-action-bar"
+import type { BlockQuotePayload } from "@/lib/community/message-selection-quote"
 import { selectHtmlPreviews } from "@/lib/community/html-preview-markdown"
 import { MessageAuthorLine } from "./message-author-line"
 import { formatMessageTime } from "@/lib/community/format-time"
@@ -45,6 +50,7 @@ export function ThreadOpener({
   resolveUserName,
   resolveAuthorMentionText,
   onInsertMentionText,
+  onQuoteBlock,
 }: {
   parentMessageId: string
   parentChannelId: string | null
@@ -57,6 +63,7 @@ export function ThreadOpener({
   resolveUserName?: (userId: string) => string
   resolveAuthorMentionText?: (authorId: string) => string | null
   onInsertMentionText?: (text: string) => void
+  onQuoteBlock?: (messageId: string, block: BlockQuotePayload, seq?: number) => void
 
   onJump?: () => void
 }) {
@@ -80,6 +87,20 @@ export function ThreadOpener({
       }
     },
   })
+
+  const openerMsgId = msg?.id
+  const openerMsgSeq = msg?.seq
+  const handleQuoteBlock = useCallback(
+    (block: BlockQuotePayload) => {
+      if (openerMsgId) onQuoteBlock?.(openerMsgId, block, openerMsgSeq)
+    },
+    [onQuoteBlock, openerMsgId, openerMsgSeq],
+  )
+  const blockActions = useMemo<MessageBlockActionsContextValue>(() => ({
+    enabled: true,
+    ...(openerMsgId ? { messageId: openerMsgId } : {}),
+    ...(onQuoteBlock && openerMsgId ? { onQuoteBlock: handleQuoteBlock } : {}),
+  }), [handleQuoteBlock, onQuoteBlock, openerMsgId])
 
   if (isLoading && !msg) return <ThreadOpenerSkeleton />
 
@@ -148,7 +169,7 @@ export function ThreadOpener({
           />
 
           {visibleContent && (
-            <MessageBlockActionsContext value={true}>
+            <MessageBlockActionsContext value={blockActions}>
               <MessageBody
                 key={msg.id}
                 messageId={msg.id}

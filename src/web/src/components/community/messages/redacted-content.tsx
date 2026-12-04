@@ -4,7 +4,7 @@ import { useRef, useState, type ReactNode } from "react"
 import type { Element, ElementContent, Root } from "hast"
 import type { Plugin } from "unified"
 import { CodeBlockContainer, CodeBlockHeader } from "streamdown"
-import { ChevronsDownUp, ChevronsUpDown } from "lucide-react"
+import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
 import { Check, Copy, Maximize2 } from "@/components/icons/lucide"
 import {
   ScrollArea,
@@ -15,7 +15,12 @@ import {
 } from "@/components/ui/scroll-area"
 import { hashBlockContent, useBlockVerticalOverflow, useCopyFeedback, usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
-import { MessageBlockActionBar, MessageBlockActionButton } from "./message-block-action-bar"
+import { buildCodeBlockQuote } from "@/lib/community/message-selection-quote"
+import {
+  MessageBlockActionBar,
+  MessageBlockActionButton,
+  useMessageBlockActions,
+} from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
 import { useMessageMarkdownId } from "./message-markdown-blocks"
 
@@ -74,6 +79,7 @@ function RedactedCodeBlock({
   content: ReactNode
 }) {
   const messageId = useMessageMarkdownId()
+  const { onQuoteBlock } = useMessageBlockActions()
   const shareMode = useIsShareImage()
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const storageKey = messageId ? `${messageId}:code:h${hashBlockContent(`${language}\0${text}`)}` : null
@@ -100,6 +106,17 @@ function RedactedCodeBlock({
         data-streamdown="code-block-actions"
         visible={copied}
       >
+        {onQuoteBlock && (
+          <MessageBlockActionButton
+            label="Quote block"
+            onClick={() => {
+              const payload = buildCodeBlockQuote(text, language)
+              if (payload) onQuoteBlock(payload)
+            }}
+          >
+            <Quote />
+          </MessageBlockActionButton>
+        )}
         <MessageBlockActionButton
           label={copied ? "Copied" : "Copy code"}
           data-streamdown="code-block-copy-button"

@@ -2,7 +2,10 @@ import { messagePreviewText } from "@alook/shared"
 import { deriveThreadName } from "@alook/shared"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
-import { normalizeQuotedSelectionText } from "@/lib/community/message-selection-quote"
+import {
+  buildTextSelectionQuote,
+  type ComposerQuoteInput,
+} from "@/lib/community/message-selection-quote"
 import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"
 import type { CommunityRuntime } from "@/stores/community/runtime"
 import { isAbortError } from "@/lib/errors"
@@ -42,6 +45,8 @@ export function createMessageActions({
   channelId,
   viewerUserId,
   setReplyTo,
+  onInsertQuote,
+  resolveQuoteSourceRef,
   toggleReactionApi,
   addReactionApi,
   unpinMessageMutate,
@@ -59,6 +64,8 @@ export function createMessageActions({
   channelId: string
   viewerUserId: string
   setReplyTo: (reply: ReplyTarget) => void
+  onInsertQuote?: (quote: ComposerQuoteInput) => void
+  resolveQuoteSourceRef?: (seq?: number) => string | null
   toggleReactionApi: (input: {
     serverId: string
     channelId: string
@@ -114,16 +121,29 @@ export function createMessageActions({
     onQuote: (id, quotedText) => {
       captureView()()
       const message = getMessage(id)
-      const normalized = normalizeQuotedSelectionText(quotedText)
-      if (message && !message.failed && normalized) {
-        setReplyTo({
-          id: message.id,
-          ...(message.authorId ? { authorId: message.authorId } : {}),
-          authorName: message.authorName ?? "",
-          text: messagePreviewText(message),
-          quotedText: normalized,
-        })
-      }
+      if (!message || message.failed) return
+      const sourceRef = resolveQuoteSourceRef?.(message.seq) ?? null
+      const quote = buildTextSelectionQuote(message.id, quotedText, undefined, {
+        sourceRef,
+        sourceSeq: message.seq ?? null,
+        sourceChannelId: channelId,
+      })
+      if (quote) onInsertQuote?.(quote)
+    },
+    onQuoteBlock: (id, block) => {
+      captureView()()
+      const message = getMessage(id)
+      if (!message || message.failed) return
+      const sourceRef = resolveQuoteSourceRef?.(message.seq) ?? null
+      onInsertQuote?.({
+        messageId: message.id,
+        kind: block.kind,
+        preview: block.preview,
+        quotedText: block.quotedText,
+        ...(sourceRef ? { sourceRef } : {}),
+        ...(typeof message.seq === "number" && message.seq >= 1 ? { sourceSeq: message.seq } : {}),
+        sourceChannelId: channelId,
+      })
     },
     onPin: (id) => {
       const original = captureView(), context = actionContext.get()

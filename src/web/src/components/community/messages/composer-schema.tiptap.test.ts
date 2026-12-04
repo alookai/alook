@@ -12,12 +12,14 @@ import {
 } from "@/lib/community/mention-extension"
 import { migrateLegacyComposerDraft } from "@/lib/community/composer-draft"
 import { buildPasteDom } from "@/lib/community/paste-plain-text"
+import { insertQuoteChip, resolveInferredQuoteReplyToId } from "@/lib/community/quote-chip-extension"
 import {
   composerDocumentExtensions,
   hasSendableContent,
   isVisuallyBareEmpty,
   normalizeComposerPaste,
   serializeComposerDocument,
+  serializeComposerTextWithoutQuotes,
 } from "./composer-schema"
 
 const editors: Editor[] = []
@@ -64,6 +66,7 @@ describe("composer allowlist schema", () => {
       "hardBreak",
       "mention",
       "paragraph",
+      "quoteChip",
       "text",
     ])
     expect(Object.keys(editor.schema.marks)).toEqual([])
@@ -198,6 +201,14 @@ describe("composer allowlist schema", () => {
       Slice.empty,
     )
     expect(internalHandled).toBe(false)
+
+    const internalQuoteHandled = normalizeComposerPaste(
+      view,
+      "> quoted",
+      '<span data-type="quoteChip" data-message-id="m1" data-quote-kind="text" data-quote-preview="quoted" data-quoted-text="quoted">quoted</span>',
+      Slice.empty,
+    )
+    expect(internalQuoteHandled).toBe(false)
   })
 
   it("round-trips plain-text pastes with leading and trailing newlines through DOMParser", () => {
@@ -279,6 +290,21 @@ describe("composer dual doc predicates", () => {
         bareEmpty: false,
         sendable: true,
       },
+      {
+        name: "quoteChip atom only",
+        content: {
+          type: "doc",
+          content: [{
+            type: "paragraph",
+            content: [{
+              type: "quoteChip",
+              attrs: { messageId: "m1", kind: "text", preview: "quoted", quotedText: "quoted" },
+            }],
+          }],
+        },
+        bareEmpty: false,
+        sendable: true,
+      },
     ]
 
     for (const testCase of cases) {
@@ -286,5 +312,57 @@ describe("composer dual doc predicates", () => {
       expect(isVisuallyBareEmpty(editor.state.doc), `${testCase.name}: bareEmpty`).toBe(testCase.bareEmpty)
       expect(hasSendableContent(editor.state.doc), `${testCase.name}: sendable`).toBe(testCase.sendable)
     }
+  })
+
+  it("inserts quoteChips at line-start, allows trailing text, serializes canonical and DM refs, resolves smart replyToId, and omits quotes from mention detection", () => {
+    const editor = createComposerEditor()
+    expect(insertQuoteChip(editor, {
+      messageId: "m1",
+      sourceRef: "/Alook#5620/general#42",
+      sourceSeq: 42,
+      sourceChannelId: "ch-1",
+      kind: "text",
+      preview: "Quoted @everyone line",
+      quotedText: "Quoted @everyone line",
+    })).toBe(true)
+    editor.commands.insertContent({ type: "text", text: "First comment" })
+
+    expect(editor.state.doc.childCount).toBe(1)
+    expect(resolveInferredQuoteReplyToId(editor.state.doc)).toBe("m1")
+    expect(serializeComposerTextWithoutQuotes(editor)).toBe("First comment")
+    expect(serializeComposerDocument(editor)).toBe(
+      "> /Alook#5620/general#42\n> Quoted @everyone line\n\nFirst comment",
+    )
+
+    // Second quote from same message starts a new paragraph and keeps single inferred replyToId
+    expect(insertQuoteChip(editor, {
+      messageId: "m1",
+      sourceRef: "#9581",
+      sourceSeq: 9581,
+      sourceChannelId: "dm-1",
+      kind: "code",
+      preview: "ts · const x = 1",
+      quotedText: "```ts\nconst x = 1\n```",
+    })).toBe(true)
+    editor.commands.insertContent({ type: "text", text: "Second comment" })
+    expect(editor.state.doc.childCount).toBe(2)
+    expect(resolveInferredQuoteReplyToId(editor.state.doc)).toBe("m1")
+
+    // Third quote without sourceRef falls back to plain blockquote and clears inferred replyToId (2+ unique source messages)
+    expect(insertQuoteChip(editor, {
+      messageId: "m2",
+      kind: "html",
+      preview: "report.html",
+      quotedText: "[HTML preview: report.html]",
+    })).toBe(true)
+    expect(editor.state.doc.childCount).toBe(3)
+    expect(resolveInferredQuoteReplyToId(editor.state.doc)).toBeUndefined()
+    expect(serializeComposerDocument(editor)).toBe([
+      "> /Alook#5620/general#42\n> Quoted @everyone line",
+      "First comment",
+      "> #9581\n> ```ts\n> const x = 1\n> ```",
+      "Second comment",
+      "> [HTML preview: report.html]",
+    ].join("\n\n"))
   })
 })

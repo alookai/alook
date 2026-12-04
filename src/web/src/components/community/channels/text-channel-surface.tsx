@@ -1,7 +1,7 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useEffect, type ComponentProps, type ReactNode } from "react"
+import { useCallback, useEffect, type ComponentProps, type ReactNode } from "react"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
 import { ChannelHeader, type ChannelNotifLevel } from "@/components/community/channels/channel-header"
@@ -9,10 +9,12 @@ import { CommunityPanel } from "@/components/community/shell/community-panel"
 import type { ChannelMemberPanelProps } from "@/components/community/members/channel-member-view-model"
 import { Composer } from "@/components/community/messages/composer"
 import { MessageContextSheet } from "@/components/community/messages/message-context-sheet"
+import { MessagePaneNavigationProvider } from "@/components/community/messages/message-pane-navigation"
 import { useAuthorMentionInsertion } from "@/components/community/messages/use-author-mention-insertion"
 import {
   MessageChannelController,
 } from "@/components/community/messages/message-channel-controller"
+import type { ComposerQuoteInput } from "@/lib/community/message-selection-quote"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
@@ -66,7 +68,7 @@ export function TextChannelSurface({
   memberPanelProps: ChannelMemberPanelProps
   manageMembersDialog: ReactNode
   uiHandlers: {
-    navigate?: (serverId: string, channelId: string) => void
+    navigate?: (serverId: string, channelId: string, options?: { seq?: number }) => void
     previewImage?: (image: ImagePreview) => void
     previewAttachment?: (attachment: FileAttachment) => void
   }
@@ -99,6 +101,9 @@ export function TextChannelSurface({
     setRightPanel((current) => current === panel ? null : panel)
   }
   const inputActive = routeActive && feed.navigationBlocked === false
+  const insertQuote = useCallback((quote: ComposerQuoteInput) => {
+    mentionInsertion.composerRef.current?.insertQuote(quote)
+  }, [mentionInsertion.composerRef])
 
   return (
     <MessageChannelController
@@ -112,9 +117,11 @@ export function TextChannelSurface({
       uiHandlers={uiHandlers}
       onOpenThread={onOpenThread}
       onOpenPinned={() => setRightPanel("pinned")}
+      onInsertQuote={insertQuote}
       resolveUserName={resolveUserName}
     >
       {(controller) => (
+        <MessagePaneNavigationProvider channelId={channelId} jumpToSeq={controller.jumpToSeq}>
         <ConversationSurface
           channelId={channelId}
           subtype="text"
@@ -143,6 +150,7 @@ export function TextChannelSurface({
             onOpenThread,
             ...controller.messageActions,
             onQuote: inputActive ? controller.messageActions.onQuote : undefined,
+            onQuoteBlock: inputActive ? controller.messageActions.onQuoteBlock : undefined,
             onSubmitDecisionCard: controller.sendDecisionReply,
             onPin: canManagePins ? controller.messageActions.onPin : undefined,
             onOpenProfile,
@@ -170,6 +178,7 @@ export function TextChannelSurface({
               members={composerMembers}
               mentionCandidates={composerMentionCandidates}
               channelRefCandidates={channelRefCandidates}
+              onJumpToQuote={controller.jumpToQuote}
               sendContract="accepted"
               onAcceptSend={controller.acceptMessage}
               onTyping={controller.handleTyping}
@@ -221,6 +230,7 @@ export function TextChannelSurface({
             </>
           )}
         />
+        </MessagePaneNavigationProvider>
       )}
     </MessageChannelController>
   )
