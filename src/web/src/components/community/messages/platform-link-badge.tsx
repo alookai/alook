@@ -97,7 +97,7 @@ export function PlatformLinkBadge({
 
   const icon = (() => {
     if (platform.kind === "alook") {
-      return <AlookLogoMark className="platform-link-badge-icon" />
+      return <AlookLogoMark characterOnly className="platform-link-badge-icon" />
     }
 
     if (platform.kind === "email") {

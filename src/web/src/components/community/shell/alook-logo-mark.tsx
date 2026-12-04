@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils"
 
 export const ALOOK_LOGO_VIEW_BOX = "0 0 1024 1024"
 export const ALOOK_LOGO_CLIP_RX = 236
+const ALOOK_LOGO_CHARACTER_VIEW_BOX = "54 48 1102 1102"
 
 export const ALOOK_LOGO_BACKGROUND_FACES = [
   {
@@ -55,8 +56,29 @@ export const ALOOK_LOGO_ORANGE_PATHS = [
   { d: "M711.48 571.1C722.145 562.995 737.361 565.07 745.466 575.735C753.571 586.399 751.496 601.615 740.832 609.72C680.61 655.489 608.609 669.247 527.369 652.999C514.235 650.372 505.716 637.594 508.343 624.459C510.971 611.325 523.748 602.806 536.883 605.433C606.555 619.368 663.908 607.255 711.48 571.1Z", fill: "black" },
 ] as const
 
-export function AlookLogoMark({ className, ...props }: ComponentPropsWithoutRef<"svg">) {
+type AlookLogoMarkProps = ComponentPropsWithoutRef<"svg"> & {
+  characterOnly?: boolean
+}
+
+export function AlookLogoMark({ characterOnly = false, className, ...props }: AlookLogoMarkProps) {
   const clipId = `alook-mark-${useId().replaceAll(":", "")}`
+
+  if (characterOnly) {
+    return (
+      <svg
+        viewBox={ALOOK_LOGO_CHARACTER_VIEW_BOX}
+        fill="none"
+        aria-hidden="true"
+        data-alook-mark="true"
+        className={cn("pointer-events-none select-none", className)}
+        {...props}
+      >
+        {ALOOK_LOGO_ORANGE_PATHS.map(({ d, fill }, index) => (
+          <path key={index} d={d} fill={fill} />
+        ))}
+      </svg>
+    )
+  }
 
   return (
     <svg
