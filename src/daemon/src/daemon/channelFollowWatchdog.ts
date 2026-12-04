@@ -1,4 +1,5 @@
 import type { DaemonFollowedChannelEntry } from "@alook/shared";
+import type { TypingChannelScope } from "../manager/index.js";
 
 export const FOLLOW_BACKOFF_SCHEDULE_MS = [
   60_000,
@@ -17,7 +18,10 @@ export interface ChannelFollowMutation {
 }
 
 export interface ChannelFollowWatchdogOptions {
-  deliver(agentId: string, message: { id: string; text: string }): unknown;
+  deliver(
+    agentId: string,
+    message: { id: string; text: string; typingChannels?: readonly TypingChannelScope[] },
+  ): unknown;
   syncAgentFollow?: (agentId: string) => Promise<readonly DaemonFollowedChannelEntry[] | null>;
   scheduleMs?: readonly number[];
   maxConsecutiveErrors?: number;
@@ -49,18 +53,17 @@ function entryKey(entry: { channelId?: string; channel: string }): string {
 
 function findMatchingKey(
   channels: ReadonlyMap<string, DaemonFollowedChannelEntry>,
-  target: { channelId?: string; channel: string },
+  target: { channelId?: string; channel?: string },
 ): string | undefined {
   const id = target.channelId?.trim();
   if (id) {
     const direct = `id:${id}`;
     if (channels.has(direct)) return direct;
   }
-  const normalized = normalizeChannelRef(target.channel);
-  if (!normalized) return undefined;
+  const normalized = target.channel ? normalizeChannelRef(target.channel) : "";
   for (const [key, entry] of channels) {
     if (id && entry.channelId && entry.channelId === id) return key;
-    if (normalizeChannelRef(entry.channel) === normalized) return key;
+    if (normalized && normalizeChannelRef(entry.channel) === normalized) return key;
   }
   return undefined;
 }
@@ -226,6 +229,9 @@ export class ChannelFollowWatchdog {
     }
 
     const followedList = [...state.channels.values()];
+    const typingChannels: TypingChannelScope[] = followedList
+      .map((entry) => ({ channelId: entry.channelId.trim(), channel: entry.channel }))
+      .filter((entry) => entry.channelId.length > 0);
     state.backoffStep = Math.min(firedStep + 1, this.scheduleMs.length - 1);
     state.awaitingFollowTurnOutcome = true;
 
@@ -234,6 +240,7 @@ export class ChannelFollowWatchdog {
       const delivery = this.options.deliver(agentId, {
         id: `${agentId}:follow:${this.now()}:${firedStep}`,
         text: buildFollowPrompt(followedList, idleMs),
+        ...(typingChannels.length > 0 ? { typingChannels } : {}),
       });
       const resolved = await Promise.resolve(delivery);
       if (resolved === false) deliveryFailed = true;
@@ -409,6 +416,16 @@ export class ChannelFollowWatchdog {
   hasFollowedChannels(agentId: string): boolean {
     const state = this.agents.get(agentId);
     return Boolean(state && state.channels.size > 0);
+  }
+
+  findFollowedChannel(
+    agentId: string,
+    target: { channelId?: string; channel?: string },
+  ): DaemonFollowedChannelEntry | undefined {
+    const state = this.agents.get(agentId);
+    if (!state || state.channels.size === 0) return undefined;
+    const key = findMatchingKey(state.channels, target);
+    return key ? state.channels.get(key) : undefined;
   }
 
   getFollowedChannels(agentId: string): DaemonFollowedChannelEntry[] {

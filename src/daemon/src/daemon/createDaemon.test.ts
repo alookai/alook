@@ -5534,4 +5534,265 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       await daemon.stop();
     }
   });
+
+  it("keeps typing active across --follow ack and mid-progress sends, stops on --unfollow or idle, and lights up followed channels on watchdog wakes without bleeding into unrelated wakes", async () => {
+    const sockets: FakeSocket[] = [];
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-typing-follow-"));
+    mkdirSync(join(workingDirectoryBase, "bot_f"), { recursive: true });
+    startupSweepDirs.push(workingDirectoryBase);
+
+    const realFetch = globalThis.fetch;
+    let capturedVoucher = "";
+    const turnCommandIds: string[] = [];
+    let emitEvent!: (event: Record<string, unknown>) => void;
+    let activeTurnId = "turn_1";
+    let turnOrdinal = 1;
+    const heartbeatCallbacks: Array<() => void> = [];
+    const realSetInterval = globalThis.setInterval;
+    vi.spyOn(globalThis, "setInterval").mockImplementation(((cb: () => void, ms?: number) => {
+      if (ms === 5_000) {
+        heartbeatCallbacks.push(cb);
+        return { unref() {} } as unknown as ReturnType<typeof setInterval>;
+      }
+      return realSetInterval(cb, ms);
+    }) as typeof setInterval);
+
+    let followClockTick!: () => void;
+    let hydratedFollows: Record<string, Array<{ channelId: string; channel: string; updatedAt: string }>> = {};
+
+    const upstream = http.createServer((req, res) => {
+      const url = req.url ?? "";
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        const parsed = raw ? JSON.parse(raw) as { channel?: string; follow?: "start" | "end" } : {};
+        res.writeHead(200, { "content-type": "application/json" });
+        if (url.includes("/messages") && req.method === "POST") {
+          const ch = parsed.channel ?? "/Alook#5620/gus-infra";
+          const channelId = ch.includes("gus-infra") ? "ch_infra" : "dm_quick";
+          const followPayload = parsed.follow === "start"
+            ? { state: "following", channelId, channel: ch }
+            : parsed.follow === "end"
+              ? { state: "unfollowed", channelId, channel: ch }
+              : undefined;
+          res.end(JSON.stringify({
+            state: "sent",
+            message: { seq: "#2", channel: ch, sender: "@fbot#0001", content: { text: "ok" }, time: "2026-12-04T12:00:00Z" },
+            ...(followPayload ? { follow: followPayload } : {}),
+          }));
+          return;
+        }
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const upstreamPort = (upstream.address() as AddressInfo).port;
+    const serverUrl = `http://127.0.0.1:${upstreamPort}`;
+
+    let pendingPullChannel: { channelId: string; channel: string; seq: number } | null = {
+      channelId: "ch_infra",
+      channel: "/Alook#5620/gus-infra",
+      seq: 1,
+    };
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) {
+        return realFetch(input, init);
+      }
+      if (url.includes("/daemon/bots")) {
+        return Response.json({ bots: [{ id: "bot_f", name: "fbot", discriminator: "0001", runtime: "codex" }] });
+      }
+      if (url.includes("/daemon/enroll-agent")) {
+        return Response.json({ runnerKey: "rk_f" });
+      }
+      if (url.includes("/api/community/daemon/follow")) {
+        return Response.json({ follows: hydratedFollows });
+      }
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        const next = pendingPullChannel;
+        pendingPullChannel = null;
+        if (!next) return Response.json({ messages: [], hasMore: false, markedCount: 0 });
+        return Response.json({
+          messages: [
+            { seq: `#${next.seq}`, channel: next.channel, sender: "@gus#1813", content: { text: "go" }, time: "2026-12-04T12:00:00Z" },
+          ],
+          ackCursors: [{ channelId: next.channelId, channel: next.channel, seq: next.seq }],
+          hasMore: false,
+          markedCount: 0,
+        });
+      }
+      if (url.includes("/api/community/users/me/inbox/ack")) {
+        return Response.json({ ok: true, applied: [], failed: [] });
+      }
+      if (url.includes("/daemon/im-triggers")) {
+        return Response.json({ triggers: [] });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+
+    const daemon = await createDaemon({
+      machineKey: "cmk_f",
+      serverUrl,
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"),
+      sessionSupportsBatchPreparation: true,
+      channelFollowClock: {
+        scheduleMs: [60_000],
+        setTimer: (cb) => {
+          followClockTick = cb;
+          return 1 as unknown as ReturnType<typeof setTimeout>;
+        },
+        clearTimer: () => {},
+      },
+      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
+        if (ctx.credentialProxy) {
+          capturedVoucher = ctx.credentialProxy.broker.mint(
+            ctx.agentId,
+            "launch_f_1",
+            ctx.credentialProxy.capabilities,
+            ctx.credentialProxy.runnerKey,
+          ).voucher;
+        }
+        const base = daemonFakeSession();
+        emitEvent = (evt) => { void base.fire("agent_event", evt); };
+        const acceptCommand = async (msg: { id: string }, delivery: "prompt" | "steer") => {
+          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch([msg] as never)] : [msg];
+          if (resolved.length === 0) return { status: "skipped", commandId: msg.id };
+          activeTurnId = `turn_${turnOrdinal++}`;
+          turnCommandIds.splice(0, turnCommandIds.length, ...resolved.map((m) => m.id));
+          if (delivery === "prompt") {
+            await base.fire("runtime_event", { kind: "session_init", sessionId: "sess_f" });
+          }
+          for (const m of resolved) {
+            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId: activeTurnId, delivery });
+          }
+          await base.fire("agent_event", { type: "turn_started", turnId: activeTurnId, commandIds: [...turnCommandIds] });
+          return { status: "accepted", delivery, commandId: resolved.at(-1)!.id, turnId: activeTurnId };
+        };
+        base.start = async (msg) => acceptCommand(msg, "prompt") as never;
+        base.send = async (msg) => acceptCommand(msg, "steer") as never;
+        return base;
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      const ws = sockets[0]!;
+      ws.emit("open");
+      ws.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_f",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_f",
+        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/gus-infra", latestSeq: 1, channelId: "ch_infra" },
+      }));
+
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws)).toEqual([
+          { type: "agent_typing", agentId: "bot_f", channelId: "ch_infra" },
+        ]),
+      { timeout: 3000 });
+      expect(capturedVoucher).toBeTruthy();
+
+      // 1. Send `--follow` ack: MUST NOT stop typing, and MUST immediately re-emit agent_typing on 200.
+      const beforeFollowAck = typingFramesOf(ws).length;
+      const followRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/Alook#5620/gus-infra", content: { text: "starting work" }, follow: "start" }),
+      });
+      expect(followRes.status).toBe(200);
+      expect(typingFramesOf(ws).slice(beforeFollowAck)).toEqual([
+        { type: "agent_typing", agentId: "bot_f", channelId: "ch_infra" },
+      ]);
+
+      // 2. Mid-progress plain reply on followed channel: MUST NOT stop typing, MUST re-emit agent_typing on 200.
+      const beforeMid = typingFramesOf(ws).length;
+      const midRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/Alook#5620/gus-infra", content: { text: "halfway done" } }),
+      });
+      expect(midRes.status).toBe(200);
+      expect(typingFramesOf(ws).slice(beforeMid)).toEqual([
+        { type: "agent_typing", agentId: "bot_f", channelId: "ch_infra" },
+      ]);
+
+      // 3. Turn ends (waiting on CI, still following): idle immediately emits agent_typing_stop.
+      const beforeWaitIdle = typingFramesOf(ws).length;
+      emitEvent({ type: "turn_completed", turnId: activeTurnId, commandIds: [...turnCommandIds], result: { outcome: "completed" } });
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws).slice(beforeWaitIdle)).toEqual([
+          { type: "agent_typing_stop", agentId: "bot_f", channelId: "ch_infra" },
+        ]),
+      { timeout: 3000 });
+
+      // 4. Unrelated quick DM arrives while following ch_infra: ONLY dm_quick lights up (ch_infra stays silent),
+      //    and plain non-followed reply in dm_quick immediately stops typing.
+      pendingPullChannel = { channelId: "dm_quick", channel: "/.dm/gus#1813", seq: 1 };
+      const beforeDmWake = typingFramesOf(ws).length;
+      ws.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_f",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_f",
+        unreadNotice: { kind: "unread_notice", channel: "/.dm/gus#1813", latestSeq: 1, channelId: "dm_quick" },
+      }));
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws).slice(beforeDmWake)).toEqual([
+          { type: "agent_typing", agentId: "bot_f", channelId: "dm_quick" },
+        ]),
+      { timeout: 3000 });
+
+      const beforeDmReply = typingFramesOf(ws).length;
+      const dmReply = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/.dm/gus#1813", content: { text: "409 means conflict" } }),
+      });
+      expect(dmReply.status).toBe(200);
+      expect(typingFramesOf(ws).slice(beforeDmReply)).toEqual([
+        { type: "agent_typing_stop", agentId: "bot_f", channelId: "dm_quick" },
+      ]);
+      emitEvent({ type: "turn_completed", turnId: activeTurnId, commandIds: [...turnCommandIds], result: { outcome: "completed" } });
+      await new Promise((r) => setTimeout(r, 30));
+
+      // 5. Watchdog wake fires while following ch_infra -> lights up ch_infra typing -> --unfollow stops immediately.
+      hydratedFollows = {
+        bot_f: [{ channelId: "ch_infra", channel: "/Alook#5620/gus-infra", updatedAt: "2026-12-04T12:00:00Z" }],
+      };
+      const beforeWatchdog = typingFramesOf(ws).length;
+      followClockTick();
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws).slice(beforeWatchdog)).toEqual([
+          { type: "agent_typing", agentId: "bot_f", channelId: "ch_infra" },
+        ]),
+      { timeout: 3000 });
+
+      const beforeUnfollow = typingFramesOf(ws).length;
+      const unfollowRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/Alook#5620/gus-infra", content: { text: "all done" }, follow: "end" }),
+      });
+      expect(unfollowRes.status).toBe(200);
+      expect(typingFramesOf(ws).slice(beforeUnfollow)).toEqual([
+        { type: "agent_typing_stop", agentId: "bot_f", channelId: "ch_infra" },
+      ]);
+
+      // Heartbeat after --unfollow MUST NOT re-light ch_infra.
+      const beforeHb = typingFramesOf(ws).length;
+      heartbeatCallbacks.at(-1)!();
+      expect(typingFramesOf(ws).slice(beforeHb)).toEqual([]);
+    } finally {
+      await daemon.stop();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
 });

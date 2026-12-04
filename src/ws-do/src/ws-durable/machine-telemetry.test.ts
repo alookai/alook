@@ -947,6 +947,92 @@ describe("WebSocketDurableObject", () => {
         // /broadcast call, addressed via the peer's user DO.
         expect(mockStubFetch.mock.calls.filter((c: any[]) => (c[0] as Request).url.endsWith("/community-broadcast"))).toHaveLength(1)
       })
+
+      it("agent_typing: caches positive binding + membership verdict for 60s across 5s heartbeats and re-verifies after TTL expiry", async () => {
+        vi.useFakeTimers()
+        try {
+          vi.setSystemTime(new Date("2026-12-04T12:00:00.000Z"))
+          const { durable, store } = createDO()
+          store.set("community-machine-identity", {
+            userId: "u_1",
+            machineId: "cm_1",
+            credentialHash: "0".repeat(64),
+          })
+          mockGetBotBindingWithOwner.mockResolvedValue({
+            machineId: "cm_1",
+            runtime: "codex",
+            ownerUserId: "u_1",
+            name: "Bot",
+            discriminator: "0007",
+            isActive: true,
+          })
+          mockGetChannelForMember.mockResolvedValue({ id: "dm_1", serverId: null, type: "dm" })
+
+          const ws = createMockWebSocket()
+          ws.serializeAttachment({
+            type: "community-machine",
+            machineId: "cm_1",
+            userId: "u_1",
+            authenticated: true,
+          })
+          const frame = JSON.stringify({ type: "agent_typing", agentId: "bot_1", channelId: "dm_1" })
+
+          // First heartbeat hits D1 once and populates 60s cache.
+          await durable.webSocketMessage(ws as any, frame)
+          expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(1)
+          expect(mockGetChannelForMember).toHaveBeenCalledTimes(1)
+
+          // Second heartbeat 5s later fans out without touching D1.
+          vi.advanceTimersByTime(5_000)
+          await durable.webSocketMessage(ws as any, frame)
+          expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(1)
+          expect(mockGetChannelForMember).toHaveBeenCalledTimes(1)
+          expect(mockStubFetch.mock.calls.filter((c: any[]) => (c[0] as Request).url.endsWith("/community-broadcast"))).toHaveLength(2)
+
+          // After 60s TTL expires, next heartbeat re-validates against D1.
+          vi.advanceTimersByTime(60_000)
+          await durable.webSocketMessage(ws as any, frame)
+          expect(mockGetBotBindingWithOwner).toHaveBeenCalledTimes(2)
+          expect(mockGetChannelForMember).toHaveBeenCalledTimes(2)
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it("agent_typing: never caches denied membership verdicts", async () => {
+        const { durable, store } = createDO()
+        store.set("community-machine-identity", {
+          userId: "u_1",
+          machineId: "cm_1",
+          credentialHash: "0".repeat(64),
+        })
+        mockGetBotBindingWithOwner.mockResolvedValue({
+          machineId: "cm_1",
+          runtime: "codex",
+          ownerUserId: "u_1",
+          name: "Bot",
+          discriminator: "0007",
+          isActive: true,
+        })
+        mockGetChannelForMember.mockResolvedValueOnce(null)
+        mockGetChannelForMember.mockResolvedValueOnce({ id: "dm_1", serverId: null, type: "dm" })
+
+        const ws = createMockWebSocket()
+        ws.serializeAttachment({
+          type: "community-machine",
+          machineId: "cm_1",
+          userId: "u_1",
+          authenticated: true,
+        })
+        const frame = JSON.stringify({ type: "agent_typing", agentId: "bot_1", channelId: "dm_1" })
+
+        await durable.webSocketMessage(ws as any, frame)
+        expect(mockStubFetch).not.toHaveBeenCalled()
+
+        await durable.webSocketMessage(ws as any, frame)
+        expect(mockGetChannelForMember).toHaveBeenCalledTimes(2)
+        expect(mockStubFetch.mock.calls.filter((c: any[]) => (c[0] as Request).url.endsWith("/community-broadcast"))).toHaveLength(1)
+      })
     })
 
   describe("community-machine — bot_audit_event frame", () => {

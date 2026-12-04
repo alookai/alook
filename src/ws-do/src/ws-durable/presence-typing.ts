@@ -11,6 +11,7 @@ import {
   type Database,
 } from "@alook/shared"
 import type { ConnectionState, UserConnectionState, WsDurableContext } from "./internal"
+import type { TypingFanOutRoute } from "./bot-typing-auth-cache"
 import { createInternalBrowserBroadcastRequest } from "../internal-user-broadcast"
 import { logCommunityBrowserEventRejected } from "../community-browser-event-ingress"
 import { settleInBatches } from "../settle-in-batches"
@@ -127,9 +128,9 @@ export function handleClientTypingStart(
     discriminator: state.discriminator,
   }
 
-  return serializeTypingFanOut(context, state.userId, scopeKey, "start", () => (
-    fanOutTyping(context, state.userId, scopeKey, event)
-  ))
+  return serializeTypingFanOut(context, state.userId, scopeKey, "start", async () => {
+    await fanOutTyping(context, state.userId, scopeKey, event)
+  })
 }
 
 export function handleClientTypingStop(
@@ -388,42 +389,23 @@ export async function notifyUserDO(
   }
 }
 
-export async function fanOutTyping(
+export async function dispatchTypingEvent(
   context: WsDurableContext,
   senderUserId: string,
-  channelId?: string,
-  event?: unknown,
-): Promise<void> {
-  if (!event || !channelId) return
+  channelId: string,
+  event: unknown,
+  route: TypingFanOutRoute,
+): Promise<boolean> {
   const normalized = normalizeBrowserPayload(context, event)
-  if (!normalized.ok) return
+  if (!normalized.ok) return false
   const outboundEvent = normalized.payload
-  const db = createPrimaryDb(context.env.DB)
 
-  const membership = await withD1Retry(
-    () => queries.communityChannel.getChannelForMember(db, channelId, senderUserId),
-    { route: "ws-do:agent-typing-membership" },
-  )
-  if (!membership) {
-    context.log.warn("fanOutTyping: sender not a channel member", { senderUserId, channelId })
-    return
-  }
-  if (membership.type === "thread" && !await withD1Retry(
-    () => queries.communityThread.isThreadParticipant(db, channelId, senderUserId),
-    { route: "ws-do:agent-typing-participation" },
-  )) return
-  const communication = await withD1Retry(
-    () => canCommunicateInTypingScope(db, membership.type, channelId, senderUserId),
-    { route: "ws-do:agent-typing-communication" },
-  )
-  if (!communication.ok) return
-
-  if (membership.type === "dm") {
-    if (!communication.dmPeerUserId || communication.dmPeerUserId === senderUserId) return
-    const doId = context.env.WS_DO.idFromName("user:" + communication.dmPeerUserId)
+  if (route.kind === "dm") {
+    if (!route.dmPeerUserId || route.dmPeerUserId === senderUserId) return false
+    const doId = context.env.WS_DO.idFromName("user:" + route.dmPeerUserId)
     const stub = context.env.WS_DO.get(doId)
-    await stub.fetch(createInternalBrowserBroadcastRequest(communication.dmPeerUserId, outboundEvent)).catch(() => { })
-    return
+    await stub.fetch(createInternalBrowserBroadcastRequest(route.dmPeerUserId, outboundEvent)).catch(() => { })
+    return true
   }
 
   const roomDoId = context.env.WS_DO.idFromName(channelRoomDoName(channelId))
@@ -433,6 +415,43 @@ export async function fanOutTyping(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ senderUserId, event: outboundEvent }),
   })).catch(() => { })
+  return true
+}
+
+export async function fanOutTyping(
+  context: WsDurableContext,
+  senderUserId: string,
+  channelId?: string,
+  event?: unknown,
+): Promise<TypingFanOutRoute | null> {
+  if (!event || !channelId) return null
+  const normalized = normalizeBrowserPayload(context, event)
+  if (!normalized.ok) return null
+  const db = createPrimaryDb(context.env.DB)
+
+  const membership = await withD1Retry(
+    () => queries.communityChannel.getChannelForMember(db, channelId, senderUserId),
+    { route: "ws-do:agent-typing-membership" },
+  )
+  if (!membership) {
+    context.log.warn("fanOutTyping: sender not a channel member", { senderUserId, channelId })
+    return null
+  }
+  if (membership.type === "thread" && !await withD1Retry(
+    () => queries.communityThread.isThreadParticipant(db, channelId, senderUserId),
+    { route: "ws-do:agent-typing-participation" },
+  )) return null
+  const communication = await withD1Retry(
+    () => canCommunicateInTypingScope(db, membership.type, channelId, senderUserId),
+    { route: "ws-do:agent-typing-communication" },
+  )
+  if (!communication.ok) return null
+
+  const route: TypingFanOutRoute = membership.type === "dm"
+    ? { kind: "dm", dmPeerUserId: communication.dmPeerUserId ?? "" }
+    : { kind: "room" }
+  const sent = await dispatchTypingEvent(context, senderUserId, channelId, normalized.payload, route)
+  return sent ? route : null
 }
 
 export async function fanOutTypingStop(
