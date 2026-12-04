@@ -543,7 +543,7 @@ test.describe("account unread projection", () => {
     let readbackRequests = 0
     let messagesRequests = 0
 
-    const readbackPattern = "**/api/community/users/me/read-state"
+    const readbackPattern = (url: URL) => url.pathname === "/api/community/users/me/read-state"
     await page.route(readbackPattern, async (route) => {
       if (route.request().method() !== "GET") {
         await route.continue()
