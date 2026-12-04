@@ -267,6 +267,7 @@ export class ChannelFocusWatchdog {
         this.cancelTimer(state);
         state.channels.clear();
         state.backoffStep = 0;
+        this.clearErrorPause(state);
       }
     }
     for (const [agentId, entries] of Object.entries(snapshot)) {
@@ -282,15 +283,15 @@ export class ChannelFocusWatchdog {
       const hadNewChannel = valid.some(
         (entry) => findMatchingKey(state.channels, entry) === undefined,
       );
-      this.clearErrorPause(state);
       state.channels.clear();
       for (const entry of valid) {
         state.channels.set(entryKey(entry), entry);
       }
       if (hadNewChannel) {
+        this.clearErrorPause(state);
         state.backoffStep = 0;
         if (!state.busy && !state.syncing) this.armTimer(agentId, state);
-      } else if (!state.busy && !state.syncing && state.timer === null) {
+      } else if (!state.busy && !state.syncing && !state.pausedByError && state.timer === null) {
         this.armTimer(agentId, state);
       }
     }

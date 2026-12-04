@@ -18,8 +18,6 @@ const mockCreateMessageWithThread = vi.fn()
 const mockHasBotChannelFocus = vi.fn()
 const mockBuildSetBotChannelFocusStatement = vi.fn()
 const mockBuildClearBotChannelFocusStatement = vi.fn()
-const mockSetBotChannelFocus = vi.fn()
-const mockClearBotChannelFocus = vi.fn()
 
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
@@ -48,8 +46,6 @@ vi.mock("@alook/shared", async () => {
         hasBotChannelFocus: (...args: unknown[]) => mockHasBotChannelFocus(...args),
         buildSetBotChannelFocusStatement: (...args: unknown[]) => mockBuildSetBotChannelFocusStatement(...args),
         buildClearBotChannelFocusStatement: (...args: unknown[]) => mockBuildClearBotChannelFocusStatement(...args),
-        setBotChannelFocus: (...args: unknown[]) => mockSetBotChannelFocus(...args),
-        clearBotChannelFocus: (...args: unknown[]) => mockClearBotChannelFocus(...args),
       },
     },
   }
@@ -214,7 +210,7 @@ describe("POST /api/community/channels/resolve/messages channel focus transition
     expect(mockCreateCommunityMessage).not.toHaveBeenCalled()
   })
 
-  it("focuses the newly created post thread when starting focus on a forum opener, and rejects --end-focus on forum", async () => {
+  it("focuses the newly created post thread atomically in the forum batch, preserves same-nonce replay, and rejects --end-focus on forum", async () => {
     mockRequireMessageSurfaceAccess.mockResolvedValue({
       ok: true,
       value: { surface: "channel", channel: { id: "forum_1", serverId: "srv_1", type: "forum", parentChannelId: null } },
@@ -234,7 +230,11 @@ describe("POST /api/community/channels/resolve/messages channel focus transition
       nonce: "n6",
     }), ctx)
     expect(startRes.status).toBe(200)
-    expect(mockSetBotChannelFocus).toHaveBeenCalledWith(expect.anything(), {
+    const forumCreateArg = mockCreateMessageWithThread.mock.calls[0]?.[0] as {
+      extraStatementsForThread?: (threadId: string) => unknown[]
+    }
+    expect(forumCreateArg.extraStatementsForThread?.("thread_10")).toEqual([{ kind: "set_focus_stmt" }])
+    expect(mockBuildSetBotChannelFocusStatement).toHaveBeenCalledWith(expect.anything(), {
       botId: "bot_1",
       channelId: "thread_10",
     })
@@ -242,6 +242,32 @@ describe("POST /api/community/channels/resolve/messages channel focus transition
       state: "sent",
       focus: { state: "focused", channelId: "thread_10", channel: "/Alook#5620/gus-issues/#10" },
     })
+
+    // Same-nonce retry on a forum opener replays cleanly without re-inserting focus.
+    mockBuildSetBotChannelFocusStatement.mockClear()
+    mockGetCommunityMessageReplay.mockResolvedValueOnce({
+      row: { id: "msg_10", seq: 10, content: "Post title", channelRef: "/Alook#5620/gus-issues" },
+      attachments: [],
+    })
+    mockCreateMessageWithThread.mockResolvedValueOnce({
+      ok: true,
+      message: { id: "msg_10", seq: 10, content: "Post title", channelRef: "/Alook#5620/gus-issues" },
+      thread: { id: "thread_10" },
+      deduped: true,
+    })
+    const replayRes = await POST(post({
+      channel: "/Alook#5620/gus-issues",
+      content: { text: "Post title" },
+      focus: "start",
+      nonce: "n6",
+    }), ctx)
+    expect(replayRes.status).toBe(200)
+    expect(await replayRes.json()).toMatchObject({
+      state: "sent",
+      deduped: true,
+      focus: { state: "focused", channelId: "thread_10", channel: "/Alook#5620/gus-issues/#10" },
+    })
+    expect(mockBuildSetBotChannelFocusStatement).not.toHaveBeenCalled()
 
     const endRes = await POST(post({
       channel: "/Alook#5620/gus-issues",

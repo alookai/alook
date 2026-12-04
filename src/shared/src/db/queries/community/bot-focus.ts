@@ -63,20 +63,6 @@ export function buildClearBotChannelFocusStatement(
     );
 }
 
-export async function setBotChannelFocus(
-  db: Database,
-  data: { botId: string; channelId: string; now?: string },
-): Promise<void> {
-  await buildSetBotChannelFocusStatement(db, data);
-}
-
-export async function clearBotChannelFocus(
-  db: Database,
-  data: { botId: string; channelId: string },
-): Promise<void> {
-  await buildClearBotChannelFocusStatement(db, data);
-}
-
 export async function listBotChannelFocusesForMachine(
   db: Database,
   machineId: string,
@@ -129,6 +115,7 @@ export async function listBotChannelFocusesForMachine(
       .where(
         and(
           inArray(communityBotChannelFocus.botId, botIds),
+          eq(communityChannel.archived, 0),
           channelReadableSql(communityBotChannelFocus.botId, channel),
           or(
             ne(communityChannel.type, "dm"),
@@ -180,6 +167,7 @@ export async function listBotChannelFocusesForMachine(
           type: communityChannel.type,
           name: communityChannel.name,
           serverId: communityChannel.serverId,
+          archived: communityChannel.archived,
         })
         .from(communityChannel)
         .where(inArray(communityChannel.id, ids)),
@@ -234,7 +222,7 @@ export async function listBotChannelFocusesForMachine(
     } else if (row.parentChannelId && row.parentMessageId) {
       const parent = parentChannelById.get(row.parentChannelId);
       const rootSeq = parentSeqById.get(row.parentMessageId);
-      if (parent && rootSeq !== undefined) {
+      if (parent && parent.archived === 0 && rootSeq !== undefined) {
         if (parent.type === "group_dm") {
           ref = formatCanonicalRef({ type: "thread", groupId: parent.id, rootSeq });
         } else if (parent.serverId) {

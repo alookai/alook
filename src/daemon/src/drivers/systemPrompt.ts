@@ -251,7 +251,7 @@ function workProgressSection(): string {
     "",
     "Keep working on steps you can advance; sending a message is not completion. Keep the mark while work is active, queued or blocked, updating its note with honest progress, blockers, unverified work and the next step. Send results, blockers, review requests and handoffs as Alook messages; notes do not notify anyone or replace messages.",
     "",
-    "If only an external dependency remains, report the blocker and needed input, keep the mark and channel focus (`--start-focus`), and wait. Waiting is not completion. Clear the mark and end focus (`--end-focus`) after delivering the result or when cancelled/superseded with nothing left.",
+    "If only an external dependency remains, report the blocker and needed input, keep the mark and channel focus, and wait. Waiting is not completion. Clear the mark and end focus (`--end-focus`) after delivering the result or when cancelled/superseded with nothing left.",
     "",
     "When marked messages are reported, resolve them unless blocked; run `message mark list` only if you need to recover their details (e.g. cold/reset session or lost context). Delivered messages will not return again; marks keep unfinished work durable. Do not copy the marked task queue into local files.",
     "",

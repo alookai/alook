@@ -148,8 +148,6 @@ describe.skipIf(!process.env.ALOOK_NATIVE_CLI_PATH)("installed host CLI callback
         } else if (req.url === "/api/community/channels/resolve/messages") {
           sentCount += 1;
           res.end(JSON.stringify({ state: "sent", message: { ...incoming, seq: `#${sentCount + 1}`, content: body.content } }));
-        } else if (req.url === "/__alook/local/message-reminder") {
-          res.end(JSON.stringify({ armed: false, reason: "disabled" }));
         } else {
           res.writeHead(404).end(JSON.stringify({ error: "unexpected fixture route" }));
         }
@@ -224,7 +222,7 @@ describe.skipIf(!process.env.ALOOK_NATIVE_CLI_PATH)("installed host CLI callback
       expect(requests.every(req => req.authorized && !("agentId" in req.body))).toBe(true);
       expect(requests.filter(req => req.path === "/api/community/users/me/inbox/ack").map(req => req.body.cursors))
         .toEqual([[{ channel, seq: 1 }]]);
-      expect(requests).toHaveLength(2 + expectedBodies.length * 2);
+      expect(requests).toHaveLength(2 + expectedBodies.length);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));

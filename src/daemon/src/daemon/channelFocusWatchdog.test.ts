@@ -219,13 +219,42 @@ describe("ChannelFocusWatchdog", () => {
     await clock.advanceBy(2 * 60 * 60_000);
     expect(delivered).toHaveLength(3);
 
+    // Routine WS reconnect hydrating the exact same focus set must NOT clear the circuit breaker.
+    watchdog.hydrateAll({
+      bot_1: [{ channelId: "c1", channel: "/Alook#5620/gus-infra", updatedAt: "2026-12-04T06:00:00.000Z" }],
+    });
+    expect(watchdog.isPausedByError("bot_1")).toBe(true);
+    expect(clock.activeCount()).toBe(0);
+    await clock.advanceBy(2 * 60 * 60_000);
+    expect(delivered).toHaveLength(3);
+
+    // Hydrating a genuinely new focused channel clears error pause and resets to 1m.
+    watchdog.hydrateAll({
+      bot_1: [
+        { channelId: "c1", channel: "/Alook#5620/gus-infra", updatedAt: "2026-12-04T06:00:00.000Z" },
+        { channelId: "c2", channel: "/Alook#5620/gus-issues/#337", updatedAt: "2026-12-04T06:05:00.000Z" },
+      ],
+    });
+    expect(watchdog.isPausedByError("bot_1")).toBe(false);
+    expect(clock.nextDelayMs()).toBe(60_000);
+
+    // Pause again (3 errors) and verify incoming focused-channel message also clears error pause.
+    await clock.advanceBy(60_000);
+    watchdog.observeTurnOutcome("bot_1", false);
+    await clock.advanceBy(5 * 60_000);
+    watchdog.observeTurnOutcome("bot_1", false);
+    await clock.advanceBy(15 * 60_000);
+    watchdog.observeTurnOutcome("bot_1", false);
+    expect(watchdog.isPausedByError("bot_1")).toBe(true);
+    expect(delivered).toHaveLength(6);
+
     // New incoming message in focused channel clears error pause and resets to 1m.
     watchdog.observeIncomingChannelMessage("bot_1", "/Alook#5620/gus-infra");
     expect(watchdog.isPausedByError("bot_1")).toBe(false);
     expect(clock.nextDelayMs()).toBe(60_000);
 
     await clock.advanceBy(60_000);
-    expect(delivered).toHaveLength(4);
+    expect(delivered).toHaveLength(7);
     watchdog.observeTurnOutcome("bot_1", true);
     expect(watchdog.isPausedByError("bot_1")).toBe(false);
   });

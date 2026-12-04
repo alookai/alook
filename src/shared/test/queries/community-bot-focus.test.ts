@@ -84,17 +84,17 @@ describe("communityBotFocus queries (real migrations)", () => {
       seedFixture(sqlite)
       expect(await q.hasBotChannelFocus(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(false)
 
-      await q.setBotChannelFocus(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:01:00.000Z" })
+      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:01:00.000Z" })
       expect(await q.hasBotChannelFocus(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(true)
 
       await expect(
-        q.setBotChannelFocus(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:02:00.000Z" }),
+        q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:02:00.000Z" }),
       ).rejects.toThrow(/UNIQUE constraint failed/)
 
-      await q.clearBotChannelFocus(db, { botId: "bot_1", channelId: "ch_pub" })
+      await q.buildClearBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_pub" })
       expect(await q.hasBotChannelFocus(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(false)
 
-      await q.setBotChannelFocus(db, { botId: "bot_1", channelId: "ch_priv" })
+      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_priv" })
       sqlite.prepare("DELETE FROM community_channel WHERE id = ?").run("ch_priv")
       expect(await q.hasBotChannelFocus(db, { botId: "bot_1", channelId: "ch_priv" })).toBe(false)
     } finally {
@@ -106,14 +106,14 @@ describe("communityBotFocus queries (real migrations)", () => {
     const { sqlite, db } = openMigratedSqlite()
     try {
       seedFixture(sqlite)
-      await q.setBotChannelFocus(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:01:00.000Z" })
-      await q.setBotChannelFocus(db, { botId: "bot_1", channelId: "ch_thread", now: "2026-12-04T06:02:00.000Z" })
-      await q.setBotChannelFocus(db, { botId: "bot_1", channelId: "ch_dm", now: "2026-12-04T06:03:00.000Z" })
-      await q.setBotChannelFocus(db, { botId: "bot_1", channelId: "ch_group", now: "2026-12-04T06:04:00.000Z" })
-      await q.setBotChannelFocus(db, { botId: "bot_1", channelId: "ch_priv", now: "2026-12-04T06:05:00.000Z" })
-      await q.setBotChannelFocus(db, { botId: "bot_2", channelId: "ch_priv", now: "2026-12-04T06:06:00.000Z" })
-      await q.setBotChannelFocus(db, { botId: "bot_inactive", channelId: "ch_pub", now: "2026-12-04T06:07:00.000Z" })
-      await q.setBotChannelFocus(db, { botId: "bot_other_machine", channelId: "ch_pub", now: "2026-12-04T06:08:00.000Z" })
+      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:01:00.000Z" })
+      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_thread", now: "2026-12-04T06:02:00.000Z" })
+      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_dm", now: "2026-12-04T06:03:00.000Z" })
+      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_group", now: "2026-12-04T06:04:00.000Z" })
+      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_priv", now: "2026-12-04T06:05:00.000Z" })
+      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_2", channelId: "ch_priv", now: "2026-12-04T06:06:00.000Z" })
+      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_inactive", channelId: "ch_pub", now: "2026-12-04T06:07:00.000Z" })
+      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_other_machine", channelId: "ch_pub", now: "2026-12-04T06:08:00.000Z" })
 
       const all = await q.listBotChannelFocusesForMachine(db, "machine_1")
       expect(Object.keys(all)).toEqual(["bot_1"])
@@ -134,6 +134,24 @@ describe("communityBotFocus queries (real migrations)", () => {
       expect(single.bot_1?.map((e) => e.channel)).toEqual([
         "/Alook#5620/gus-infra",
         "/Alook#5620/gus-infra/#2608",
+        "/.dm/Alice#0001",
+        "/.group/ch_group",
+      ])
+
+      // Archiving a thread excludes it immediately without affecting its unarchived parent.
+      sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = ?").run("ch_thread")
+      const afterThreadArchive = await q.listBotChannelFocusesForMachine(db, "machine_1", { botId: "bot_1" })
+      expect(afterThreadArchive.bot_1?.map((e) => e.channel)).toEqual([
+        "/Alook#5620/gus-infra",
+        "/.dm/Alice#0001",
+        "/.group/ch_group",
+      ])
+
+      // Archiving a parent channel excludes both the parent and its child threads.
+      sqlite.prepare("UPDATE community_channel SET archived = 0 WHERE id = ?").run("ch_thread")
+      sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = ?").run("ch_pub")
+      const afterParentArchive = await q.listBotChannelFocusesForMachine(db, "machine_1", { botId: "bot_1" })
+      expect(afterParentArchive.bot_1?.map((e) => e.channel)).toEqual([
         "/.dm/Alice#0001",
         "/.group/ch_group",
       ])

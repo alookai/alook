@@ -222,6 +222,16 @@ export async function handleBotSend(
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
       source: "cli",
       ...(pagePublication ? { embeds: pagePublication.embeds, extraStatementsForMessage: pagePublication.statements } : {}),
+      ...(body.focus === "start"
+        ? {
+            extraStatementsForThread: (threadId: string) => [
+              queries.communityBotFocus.buildSetBotChannelFocusStatement(db, {
+                botId: botUserId,
+                channelId: threadId,
+              }),
+            ],
+          }
+        : {}),
     })
 
   const buildChannelFocusResult = (
@@ -235,31 +245,16 @@ export async function handleBotSend(
       channel: focusChannelRef,
     }
   }
-  const applyForumFocus = async (
+  const buildForumFocusResult = (
     threadId: string,
     messageChannel: string,
     messageSeq: string,
-  ): Promise<SendFocusResult | undefined> => {
-    if (!body.focus) return undefined
-    if (body.focus === "start") {
-      await withD1Retry(
-        () => queries.communityBotFocus.setBotChannelFocus(db, { botId: botUserId, channelId: threadId }),
-        { route: "community/messages:forum-focus-start" },
-      )
-      return {
-        state: "focused",
-        channelId: threadId,
-        channel: `${messageChannel}/${messageSeq}`,
-      }
-    }
-    await withD1Retry(
-      () => queries.communityBotFocus.clearBotChannelFocus(db, { botId: botUserId, channelId }),
-      { route: "community/messages:forum-focus-end" },
-    )
+  ): SendFocusResult | undefined => {
+    if (body.focus !== "start") return undefined
     return {
-      state: "unfocused",
-      channelId,
-      channel: messageChannel,
+      state: "focused",
+      channelId: threadId,
+      channel: `${messageChannel}/${messageSeq}`,
     }
   }
 
@@ -275,7 +270,7 @@ export async function handleBotSend(
       const created = await createForumOpener(target.serverId)
       if (!created.ok) return NextResponse.json({ error: created.error }, { status: created.status })
       const message = await queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId)
-      const focus = await applyForumFocus(created.thread.id, message.channel, message.seq)
+      const focus = buildForumFocusResult(created.thread.id, message.channel, message.seq)
       return NextResponse.json({
         state: "sent",
         message,
@@ -416,7 +411,7 @@ export async function handleBotSend(
       queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId),
       created.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, created.message.id, options.localMachineId),
     ])
-    const focus = await applyForumFocus(created.thread.id, message.channel, message.seq)
+    const focus = buildForumFocusResult(created.thread.id, message.channel, message.seq)
     return NextResponse.json({
       state: "sent",
       message,

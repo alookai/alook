@@ -270,11 +270,20 @@ export async function createMessageWithThread(params: {
   expectedSeq?: number
   source?: "cli" | "daemon-http" | "web"
   extraStatementsForMessage?: (messageId: string) => unknown[]
+  extraStatementsForThread?: (threadId: string) => unknown[]
   embeds?: string
 }): Promise<CreateMessageWithThreadResult> {
   const { db, authorId, parentChannelId, serverId } = params
   const content = typeof params.body.content === "string" ? params.body.content : ""
   const threadName = (params.threadName?.trim() || content.trim() || "thread").slice(0, MAX_CHANNEL_NAME_LENGTH)
+  const threadId = nanoid()
+  const threadExtraStatements = params.extraStatementsForThread?.(threadId) ?? []
+  const extraStatementsForMessage = params.extraStatementsForMessage || threadExtraStatements.length > 0
+    ? (messageId: string) => [
+        ...(params.extraStatementsForMessage?.(messageId) ?? []),
+        ...threadExtraStatements,
+      ]
+    : undefined
   const created = await createCommunityMessage({
     db,
     authorId,
@@ -286,10 +295,10 @@ export async function createMessageWithThread(params: {
     clientNonce: params.clientNonce,
     ...(params.skipNoncePrecheck ? { skipNoncePrecheck: true } : {}),
     expectedSeq: params.expectedSeq,
-    extraStatementsForMessage: params.extraStatementsForMessage,
+    extraStatementsForMessage,
     embeds: params.embeds,
     forumThread: {
-      id: nanoid(),
+      id: threadId,
       serverId,
       name: threadName,
     },
