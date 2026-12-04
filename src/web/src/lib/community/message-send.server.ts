@@ -438,6 +438,7 @@ export async function handleBotSend(
       void fanOutToChannel(followChannelId, {
         type: WS_EVENTS.BOT_FOLLOW_UPDATE,
         channelId: followChannelId,
+        serverId: target.serverId,
         botId: botUserId,
         state: follow.state,
         updatedAt: created.message.createdAt,
@@ -548,9 +549,11 @@ export async function handleBotSend(
   if (follow && !result.deduped) {
     const followChannelId = follow.channelId ?? channelId
     const bot = follow.state === "following" ? buildFollowingBotSnapshot(followBotProfile) : undefined
+    const serverId = target.kind === "dm" || target.kind === "group_dm" ? null : target.serverId
     void fanOutToChannel(followChannelId, {
       type: WS_EVENTS.BOT_FOLLOW_UPDATE,
       channelId: followChannelId,
+      serverId,
       botId: botUserId,
       state: follow.state,
       updatedAt: result.row.createdAt,

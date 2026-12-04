@@ -23,6 +23,10 @@ export type ChannelFollowingBotsResponse = {
   bots: ChannelFollowingBot[]
 }
 
+type SidebarFollowingBotsResponse = {
+  channels: Record<string, ChannelFollowingBot[]>
+}
+
 export type FollowingBotsFilter = "running" | "idle"
 
 const EMPTY_BOTS: ChannelFollowingBot[] = []
@@ -40,10 +44,87 @@ function newerIso(a: string | null | undefined, b: string): string {
   return parseIsoMs(a) >= parseIsoMs(b) ? a : b
 }
 
+function isSidebarFollowingBotsKey(queryKey: readonly unknown[]): boolean {
+  if (queryKey[0] !== "community") return false
+  if (queryKey[1] === "server" && queryKey[3] === "following-bots") return true
+  if (queryKey[1] === "dms" && queryKey[2] === "following-bots") return true
+  return false
+}
+
+function patchSidebarBotList(
+  existing: readonly ChannelFollowingBot[],
+  event: CommunityBotFollowUpdate,
+): ChannelFollowingBot[] | null {
+  if (event.state === "unfollowed") {
+    const next = existing.filter((bot) => bot.id !== event.botId)
+    return next.length === existing.length ? null : next
+  }
+  const idx = existing.findIndex((bot) => bot.id === event.botId)
+  if (idx !== -1) {
+    const current = existing[idx]!
+    const next = existing.slice()
+    next[idx] = {
+      ...current,
+      ...(event.bot ? {
+        name: event.bot.name,
+        discriminator: event.bot.discriminator,
+        avatar: event.bot.avatar,
+        running: event.bot.running,
+      } : {}),
+      lastActivityAt: newerIso(current.lastActivityAt, event.updatedAt),
+    }
+    return sortFollowingBots(next)
+  }
+  if (!event.bot) return null
+  return sortFollowingBots([
+    ...existing,
+    {
+      id: event.botId,
+      name: event.bot.name,
+      discriminator: event.bot.discriminator,
+      avatar: event.bot.avatar,
+      running: event.bot.running,
+      lastActivityAt: event.updatedAt,
+    },
+  ])
+}
+
+function applyBotFollowUpdateToSidebarCaches(
+  queryClient: QueryClient,
+  event: CommunityBotFollowUpdate,
+): void {
+  const targetKeys: Array<readonly unknown[]> = []
+  if (event.serverId) {
+    targetKeys.push(communityKeys.serverFollowingBots(event.serverId))
+  } else if (event.serverId === null) {
+    targetKeys.push(communityKeys.dmFollowingBots())
+  } else {
+    for (const [key] of queryClient.getQueriesData<SidebarFollowingBotsResponse>({
+      predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+    })) {
+      targetKeys.push(key)
+    }
+  }
+
+  for (const key of targetKeys) {
+    const map = queryClient.getQueryData<SidebarFollowingBotsResponse>(key)
+    if (!map) continue
+    const prevList = map.channels[event.channelId] ?? EMPTY_BOTS
+    const nextList = patchSidebarBotList(prevList, event)
+    if (!nextList) continue
+    const nextChannels = { ...map.channels }
+    if (nextList.length === 0) delete nextChannels[event.channelId]
+    else nextChannels[event.channelId] = nextList
+    queryClient.setQueryData<SidebarFollowingBotsResponse>(key, { channels: nextChannels })
+  }
+}
+
 export function applyBotFollowUpdateToCache(
   queryClient: QueryClient,
   event: CommunityBotFollowUpdate,
 ): boolean {
+  applyBotFollowUpdateToSidebarCaches(queryClient, event)
+
   const key = communityKeys.channelFollowingBots(event.channelId)
   const existing = queryClient.getQueryData<ChannelFollowingBotsResponse>(key)
   if (!existing) return true
@@ -126,6 +207,39 @@ export function patchFollowingBotStatusInCache(
     queryClient.setQueryData<ChannelFollowingBotsResponse>(key, {
       bots: sortFollowingBots(nextBots),
     })
+  }
+
+  const sidebarEntries = queryClient.getQueriesData<SidebarFollowingBotsResponse>({
+    predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+  })
+  for (const [key, data] of sidebarEntries) {
+    if (!data?.channels) continue
+    let changed = false
+    const nextChannels: Record<string, ChannelFollowingBot[]> = {}
+    for (const [channelId, list] of Object.entries(data.channels)) {
+      const idx = list.findIndex((bot) => bot.id === userId)
+      if (idx === -1) {
+        nextChannels[channelId] = list
+        continue
+      }
+      const current = list[idx]!
+      const runningChanged = current.running !== nextRunning
+      if (!runningChanged && !isActivityPreset) {
+        nextChannels[channelId] = list
+        continue
+      }
+      changed = true
+      const nextList = list.slice()
+      nextList[idx] = {
+        ...current,
+        running: nextRunning,
+        lastActivityAt: newerIso(current.lastActivityAt, nowIso),
+      }
+      nextChannels[channelId] = sortFollowingBots(nextList)
+    }
+    if (changed) {
+      queryClient.setQueryData<SidebarFollowingBotsResponse>(key, { channels: nextChannels })
+    }
   }
 }
 
@@ -242,6 +356,47 @@ export function useChannelFollowingBots(
     bots,
     runningCount,
   }
+}
+
+const EMPTY_SIDEBAR_MAP: Record<string, ChannelFollowingBot[]> = {}
+
+export function useServerFollowingBots(
+  serverId: string | null,
+  enabled = true,
+): Record<string, ChannelFollowingBot[]> {
+  const onlineAccount = useCommunityOnlineAccount()
+  const active = Boolean(serverId) && enabled && onlineAccount
+  const query = useQuery({
+    queryKey: serverId
+      ? communityKeys.serverFollowingBots(serverId)
+      : communityKeys.serverFollowingBots("__none__"),
+    queryFn: ({ signal }) =>
+      apiFetch<SidebarFollowingBotsResponse>(
+        `/api/community/servers/${encodeURIComponent(serverId!)}/following-bots`,
+        { signal },
+      ),
+    enabled: active,
+    staleTime: FOLLOWING_BOTS_STALE_MS,
+  })
+  return query.data?.channels ?? EMPTY_SIDEBAR_MAP
+}
+
+export function useDmFollowingBots(
+  enabled = true,
+): Record<string, ChannelFollowingBot[]> {
+  const onlineAccount = useCommunityOnlineAccount()
+  const active = enabled && onlineAccount
+  const query = useQuery({
+    queryKey: communityKeys.dmFollowingBots(),
+    queryFn: ({ signal }) =>
+      apiFetch<SidebarFollowingBotsResponse>(
+        "/api/community/users/me/dms/following-bots",
+        { signal },
+      ),
+    enabled: active,
+    staleTime: FOLLOWING_BOTS_STALE_MS,
+  })
+  return query.data?.channels ?? EMPTY_SIDEBAR_MAP
 }
 
 export function useChannelFollowingBotsDrawerState(channelId: string | null) {

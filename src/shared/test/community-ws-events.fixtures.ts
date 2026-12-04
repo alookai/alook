@@ -88,6 +88,7 @@ export const communityWsEventFixtures = {
   "community:bot_follow.update": {
     type: "community:bot_follow.update",
     channelId: "channel-1",
+    serverId: "server-1",
     botId: "bot-1",
     state: "following",
     updatedAt: "2026-01-01T00:00:00.000Z",

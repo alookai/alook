@@ -231,6 +231,17 @@ describe("communityBotFollow queries (real migrations)", () => {
       expect((await q.listFollowingBotsForChannel(db, "ch_dm")).map((b) => b.id)).toEqual(["bot_1"])
       expect((await q.listFollowingBotsForChannel(db, "ch_group")).map((b) => b.id)).toEqual(["bot_1"])
 
+      // Server-scoped and DM-scoped batch sidebar queries (single D1 query each).
+      const srvRows = await q.listFollowingBotsForServer(db, "srv_1", "owner_1")
+      expect(srvRows.map((r) => `${r.channelId}:${r.id}`).sort()).toEqual([
+        "ch_pub:bot_1",
+        "ch_pub:bot_other_machine",
+      ])
+      const dmRowsOwner = await q.listFollowingBotsForUserDms(db, "owner_1")
+      expect(dmRowsOwner.map((r) => `${r.channelId}:${r.id}`)).toEqual(["ch_group:bot_1"])
+      const dmRowsPeer = await q.listFollowingBotsForUserDms(db, "peer_1")
+      expect(dmRowsPeer.map((r) => `${r.channelId}:${r.id}`)).toEqual(["ch_dm:bot_1"])
+
       // Public bot summary lookup for zero-refetch WS fan-out.
       expect(await q.getFollowingBotPublicProfile(db, "bot_1")).toMatchObject({
         id: "bot_1",

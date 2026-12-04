@@ -111,6 +111,7 @@ export const tid = {
   followingBotsToggle: "community-following-bots-toggle",
   followingBotsTray: "community-following-bots-tray",
   followingBotsRow: (botId: string) => `community-following-bot-${botId}`,
+  channelRowFollowingBots: (channelId: string) => `community-channel-row-following-bots-${channelId}`,
   followingBotsFilterRunning: "community-following-bots-filter-running",
   followingBotsFilterIdle: "community-following-bots-filter-idle",
   dmBlockedNotice: "community-dm-blocked-notice",

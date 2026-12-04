@@ -1,0 +1,34 @@
+import type { NextRequest } from "next/server"
+import { queries, withD1Retry } from "@alook/shared"
+import { withAuth } from "@/lib/middleware/auth-policy"
+import { humanAuthPolicy } from "@/lib/middleware/auth"
+import { writeJSON } from "@/lib/middleware/helpers"
+import { getDb } from "@/lib/db"
+import { canonicalUserImage } from "@/lib/community/storage"
+import { isBotActivityActive } from "@/lib/community/bot-activity-status"
+import type { ChannelFollowingBotDto } from "../../../../channels/[id]/following-bots/route"
+
+export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
+  const db = getDb(ctx.env.DB)
+  const rows = await withD1Retry(
+    () => queries.communityBotFollow.listFollowingBotsForUserDms(db, ctx.userId),
+    { route: "community/dms/following-bots:list" },
+  )
+
+  const channels: Record<string, ChannelFollowingBotDto[]> = {}
+  for (const row of rows) {
+    const list = channels[row.channelId] ?? (channels[row.channelId] = [])
+    list.push({
+      id: row.id,
+      name: row.name,
+      discriminator: row.discriminator,
+      avatar: canonicalUserImage(row.id, row.image, row.avatarVersion),
+      running: isBotActivityActive(row.statusEmoji, row.statusText),
+      lastActivityAt: row.followUpdatedAt,
+    })
+  }
+
+  const response = writeJSON({ channels })
+  response.headers.set("Cache-Control", "private, no-store")
+  return response
+})

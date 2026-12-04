@@ -78,6 +78,7 @@ const communityBotFollowBotSchema = z.strictObject({
 const communityBotFollowUpdateSchema = z.strictObject({
   type: z.literal("community:bot_follow.update"),
   channelId: string,
+  serverId: nullableString.optional(),
   botId: string,
   state: z.enum(["following", "unfollowed"]),
   updatedAt: string,

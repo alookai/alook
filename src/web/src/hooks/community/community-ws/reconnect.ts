@@ -473,10 +473,22 @@ function policyExecutors(
     "focused-following-bots": async () => {
       const channelIds = [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
         .filter((channelId): channelId is string => !!channelId)
-      if (channelIds.length === 0) return
-      await Promise.all(channelIds.map((channelId) =>
+      const tasks = channelIds.map((channelId) =>
         queryClient.invalidateQueries({ queryKey: communityKeys.channelFollowingBots(channelId), refetchType: "active" }),
-      ))
+      )
+      const activeServerId = getCommunityRuntime(queryClient).ui.get().currentServerId
+      if (activeServerId && queryClient.getQueryState(communityKeys.serverFollowingBots(activeServerId))) {
+        tasks.push(
+          queryClient.invalidateQueries({ queryKey: communityKeys.serverFollowingBots(activeServerId), refetchType: "active" }),
+        )
+      }
+      if (queryClient.getQueryState(communityKeys.dmFollowingBots())) {
+        tasks.push(
+          queryClient.invalidateQueries({ queryKey: communityKeys.dmFollowingBots(), refetchType: "active" }),
+        )
+      }
+      if (tasks.length === 0) return
+      await Promise.all(tasks)
     },
     "focused-threads": async () => {
       if (!sub.channelId) return

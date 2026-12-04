@@ -10,6 +10,7 @@ import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Plus } 
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 import { Avatar } from "../avatar"
 import { GroupDmAvatar } from "../group-dm-avatar"
+import { ChannelRowFollowingBots } from "./channel-following-bots"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Separator } from "@/components/ui/separator"
@@ -72,6 +73,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
         </div>
         <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
       </div>
+      <ChannelRowFollowingBots channelId={dm.id} active={active} />
       {!isGroup && isBlocked && <Ban className="size-4 shrink-0 text-destructive" />}
       {unread.showDot && <span className="size-2 shrink-0 rounded-full bg-primary" />}
     </CommunityNavigationLink>

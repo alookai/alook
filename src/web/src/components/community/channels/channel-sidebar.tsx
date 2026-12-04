@@ -32,6 +32,7 @@ import { tid } from "@/lib/community/testids"
 import type { ForumSidebarThread } from "@/hooks/community/use-forum-sidebar-threads"
 import { selectUnreadPresentation } from "@/hooks/community/unread-presentation"
 import { ChannelUnreadIndicator } from "./channel-unread-indicator"
+import { ChannelRowFollowingBots } from "./channel-following-bots"
 import { ForumPostCountsStatus } from "./forum-post-count"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
@@ -629,7 +630,8 @@ const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
     ].join(" "),
   }
   const content = (<>
-    <span className="truncate">{thread.title}</span>
+    <span className="min-w-0 flex-1 truncate">{thread.title}</span>
+    <ChannelRowFollowingBots channelId={thread.id} active={active} />
     <ChannelUnreadIndicator visible={unread.showDot} dot />
   </>)
   return (

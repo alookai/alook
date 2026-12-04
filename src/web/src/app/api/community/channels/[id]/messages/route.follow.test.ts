@@ -139,6 +139,7 @@ describe("POST /api/community/channels/resolve/messages channel follow transitio
     expect(mockFanOutToChannel).toHaveBeenCalledWith("ch_1", {
       type: "community:bot_follow.update",
       channelId: "ch_1",
+      serverId: "srv_1",
       botId: "bot_1",
       state: "following",
       updatedAt: "2026-12-04T06:00:00.000Z",

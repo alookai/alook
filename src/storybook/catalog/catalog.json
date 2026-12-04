@@ -2521,9 +2521,13 @@
       "source": "src/web/src/components/community/channels/channel-following-bots.tsx",
       "application": "Web",
       "candidates": [
+        "ChannelRowFollowingBots",
+        "DmFollowingBotsProvider",
         "FollowingBotRow",
         "FollowingBotsToggleButton",
-        "FollowingBotsTray"
+        "FollowingBotsTray",
+        "ServerFollowingBotsProvider",
+        "SidebarFollowingBotsContext"
       ],
       "kind": "composition",
       "examples": [

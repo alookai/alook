@@ -1,7 +1,7 @@
 "use client"
 
-import { useId, useMemo, useState } from "react"
-import { Eye, RotateCcw, X } from "@/components/icons/lucide"
+import { createContext, useContext, useId, useMemo, useState, type ReactNode } from "react"
+import { Eye, Loader2, RotateCcw, X } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -14,6 +14,8 @@ import {
   formatFollowingBotRelativeTime,
   useChannelFollowingBots,
   useChannelFollowingBotsDrawerState,
+  useDmFollowingBots,
+  useServerFollowingBots,
   type ChannelFollowingBot,
   type FollowingBotsFilter,
 } from "@/hooks/community/use-channel-following-bots"
@@ -22,6 +24,103 @@ import { cn } from "@/lib/utils"
 import { Avatar } from "../avatar"
 
 const COMPACT_THRESHOLD = 4
+const MAX_CHANNEL_ROW_BOTS = 3
+
+const SidebarFollowingBotsContext = createContext<
+  Record<string, ChannelFollowingBot[]> | undefined
+>(undefined)
+
+export function ServerFollowingBotsProvider({
+  serverId,
+  enabled,
+  children,
+}: {
+  serverId: string
+  enabled: boolean
+  children: ReactNode
+}) {
+  const map = useServerFollowingBots(serverId, enabled)
+  return (
+    <SidebarFollowingBotsContext value={map}>
+      {children}
+    </SidebarFollowingBotsContext>
+  )
+}
+
+export function DmFollowingBotsProvider({
+  enabled,
+  children,
+}: {
+  enabled: boolean
+  children: ReactNode
+}) {
+  const map = useDmFollowingBots(enabled)
+  return (
+    <SidebarFollowingBotsContext value={map}>
+      {children}
+    </SidebarFollowingBotsContext>
+  )
+}
+
+export function ChannelRowFollowingBots({
+  channelId,
+  active = false,
+  previewBots,
+}: {
+  channelId: string
+  active?: boolean
+  previewBots?: readonly ChannelFollowingBot[]
+}) {
+  const map = useContext(SidebarFollowingBotsContext)
+  const bots = previewBots ?? map?.[channelId]
+  const runningBots = useMemo(() => {
+    if (!bots?.length) return []
+    const activeList: ChannelFollowingBot[] = []
+    for (const bot of bots) {
+      if (bot.running) activeList.push(bot)
+      if (activeList.length === MAX_CHANNEL_ROW_BOTS) break
+    }
+    return activeList
+  }, [bots])
+
+  if (runningBots.length === 0) return null
+
+  const label = runningBots.length === 1
+    ? `${runningBots[0]!.name} is running`
+    : `${runningBots.map((bot) => bot.name).join(", ")} are running`
+
+  return (
+    <span
+      data-testid={tid.channelRowFollowingBots(channelId)}
+      aria-label={label}
+      title={label}
+      className="pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1"
+    >
+      <span className="inline-flex items-center -space-x-1">
+        {runningBots.map((bot) => (
+          <span
+            key={bot.id}
+            className={cn(
+              "inline-flex rounded-full ring-1",
+              active ? "ring-sidebar-accent" : "ring-sidebar",
+            )}
+          >
+            <Avatar
+              label={bot.name}
+              seed={bot.id}
+              src={bot.avatar ?? undefined}
+              size={16}
+            />
+          </span>
+        ))}
+      </span>
+      <Loader2
+        aria-hidden="true"
+        className="size-3 shrink-0 animate-spin text-(--status-online) motion-reduce:animate-none"
+      />
+    </span>
+  )
+}
 
 export function FollowingBotsToggleButton({
   open,

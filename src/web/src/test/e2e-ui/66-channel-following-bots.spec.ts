@@ -79,7 +79,7 @@ test.describe("channel following bots live status card", () => {
 
     const saveDir = process.env.SAVE_FOLLOWING_BOTS_QA_DIR
 
-    // Non-owner Bob opens the channel and waits for initial /following-bots hydration.
+    // Non-owner Bob opens the channel and waits for initial channel + server /following-bots hydration.
     const bob = await asUser("bob")
     const initialFollowingHydrated = bob.page.waitForResponse(
       (res) =>
@@ -88,26 +88,41 @@ test.describe("channel following bots live status card", () => {
         && res.status() === 200,
       { timeout: 20_000 },
     )
+    const initialServerFollowingHydrated = bob.page.waitForResponse(
+      (res) =>
+        res.request().method() === "GET"
+        && res.url().includes(`/api/community/servers/${serverId}/following-bots`)
+        && res.status() === 200,
+      { timeout: 20_000 },
+    )
     await gotoAfterUserWsAuth(bob.page, `/c/channels/${serverId}/${channelId}`)
-    const initialRes = await initialFollowingHydrated
+    const [initialRes, initialServerRes] = await Promise.all([
+      initialFollowingHydrated,
+      initialServerFollowingHydrated,
+    ])
     expect(((await initialRes.json()) as { bots: unknown[] }).bots).toEqual([])
+    expect(((await initialServerRes.json()) as { channels: Record<string, unknown> }).channels).toEqual({})
 
-    // 1. 0 following bots => toggle button must NOT render.
+    // 1. 0 following bots => toggle button AND sidebar channel row indicator must NOT render.
     await expect(bob.page.getByTestId(tid.followingBotsToggle)).toHaveCount(0)
+    await expect(bob.page.getByTestId(tid.channelRowFollowingBots(channelId))).toHaveCount(0)
 
     // Track GET /following-bots after initial load to prove zero thundering-herd refetch.
     let liveFollowingGets = 0
     bob.page.on("request", (req) => {
-      if (req.method() === "GET" && req.url().includes(`/api/community/channels/${channelId}/following-bots`)) {
+      if (req.method() === "GET" && req.url().includes("/following-bots")) {
         liveFollowingGets += 1
       }
     })
 
-    // 2. Bot 1 follows the channel -> toggle button appears live with count 1 and zero extra GET.
+    // 2. Bot 1 follows the channel -> toggle button AND sidebar channel row running avatars appear live with zero extra GET.
     const msg1 = await sendBotFollowMessage(runnerKey1, channelRef, "Following now", { follow: "start" })
     const toggle = bob.page.getByTestId(tid.followingBotsToggle)
+    const rowIndicator = bob.page.getByTestId(tid.channelRowFollowingBots(channelId))
     await expect(toggle).toBeVisible({ timeout: 15_000 })
     await expect(toggle).toContainText("1")
+    await expect(rowIndicator).toBeVisible({ timeout: 15_000 })
+    await expect(rowIndicator).toHaveAttribute("aria-label", `${bot1Name} is running`)
     expect(liveFollowingGets).toBe(0)
 
     // Open floating card -> Bot 1 visible as Running.
@@ -145,16 +160,18 @@ test.describe("channel following bots live status card", () => {
       await bob.page.screenshot({ path: path.join(saveDir, "live-e2e-channel-idle.png") })
     }
 
-    // 4. Bot 1 transitions Running -> Idle live via WS status.update -> moves into Idle tab!
+    // 4. Bot 1 transitions Running -> Idle live via WS status.update -> moves into Idle tab & sidebar row indicator hides!
     machine.socket.send(JSON.stringify({ type: "agent_activity", agentId: bot1Id, state: "idle" }))
     await expect(bob.page.getByTestId(tid.followingBotsFilterRunning)).toContainText("Running 0", { timeout: 15_000 })
     await expect(bob.page.getByTestId(tid.followingBotsFilterIdle)).toContainText("Idle 2", { timeout: 15_000 })
     await expect(bob.page.getByTestId(tid.followingBotsRow(bot1Id))).toHaveAttribute("data-running", "false")
+    await expect(bob.page.getByTestId(tid.channelRowFollowingBots(channelId))).toHaveCount(0, { timeout: 15_000 })
 
-    // Bot 1 transitions back Idle -> Running live.
+    // Bot 1 transitions back Idle -> Running live -> sidebar row indicator reappears!
     machine.socket.send(JSON.stringify({ type: "agent_activity", agentId: bot1Id, state: "running" }))
     await expect(bob.page.getByTestId(tid.followingBotsFilterRunning)).toContainText("Running 1", { timeout: 15_000 })
     await expect(bob.page.getByTestId(tid.followingBotsFilterIdle)).toContainText("Idle 1", { timeout: 15_000 })
+    await expect(bob.page.getByTestId(tid.channelRowFollowingBots(channelId))).toBeVisible({ timeout: 15_000 })
 
     // 5. Both bots unfollow -> count drops 2 -> 1 -> 0 with zero extra GET, toggle & tray disappear cleanly.
     const msg3 = await sendBotFollowMessage(runnerKey2, channelRef, "Done watching", {
@@ -193,8 +210,15 @@ test.describe("channel following bots live status card", () => {
         && res.status() === 200,
       { timeout: 20_000 },
     )
+    const dmSidebarFollowingHydrated = alice.page.waitForResponse(
+      (res) =>
+        res.request().method() === "GET"
+        && res.url().includes("/api/community/users/me/dms/following-bots")
+        && res.status() === 200,
+      { timeout: 20_000 },
+    )
     await gotoAfterUserWsAuth(alice.page, `/c/me/${dmId}`)
-    await dmFollowingHydrated
+    await Promise.all([dmFollowingHydrated, dmSidebarFollowingHydrated])
     await expect(alice.page.getByTestId(tid.dmHeader)).toBeVisible({ timeout: 15_000 })
     await expect(alice.page.getByTestId(tid.followingBotsToggle)).toHaveCount(0)
 
@@ -202,6 +226,7 @@ test.describe("channel following bots live status card", () => {
     const dmToggle = alice.page.getByTestId(tid.followingBotsToggle)
     await expect(dmToggle).toBeVisible({ timeout: 15_000 })
     await expect(dmToggle).toContainText("1")
+    await expect(alice.page.getByTestId(tid.channelRowFollowingBots(dmId))).toBeVisible({ timeout: 15_000 })
     await dmToggle.click()
     await expect(alice.page.getByTestId(tid.followingBotsRow(bot1Id))).toContainText(bot1Name)
 

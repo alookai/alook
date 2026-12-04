@@ -9,6 +9,7 @@ import {
   type FollowingBotsFilter,
 } from "@/hooks/community/use-channel-following-bots"
 import {
+  ChannelRowFollowingBots,
   FollowingBotsToggleButton,
   FollowingBotsTray,
 } from "./channel-following-bots"
@@ -224,5 +225,29 @@ describe("FollowingBotsToggleButton + FollowingBotsTray", () => {
       onClose: vi.fn(),
     }))
     expect(screen.getByText("No bots are following this conversation.")).toBeInTheDocument()
+  })
+
+  it("renders up to 3 running following-bot avatars with loading indicator on sidebar channel rows and hides idle/empty", () => {
+    const idleOnly = [makeBot(1, { name: "IdleBot", running: false })]
+    const view = render(createElement(ChannelRowFollowingBots, {
+      channelId: "ch_row_1",
+      previewBots: idleOnly,
+    }))
+    expect(view.container).toBeEmptyDOMElement()
+
+    const fiveRunning = [
+      makeBot(1, { name: "Alli", running: true }),
+      makeBot(2, { name: "Cecilia", running: true }),
+      makeBot(3, { name: "Elwira", running: true }),
+      makeBot(4, { name: "Maia", running: true }),
+      makeBot(5, { name: "IdleOne", running: false }),
+    ]
+    view.rerender(createElement(ChannelRowFollowingBots, {
+      channelId: "ch_row_1",
+      previewBots: fiveRunning,
+    }))
+    const indicator = screen.getByTestId(tid.channelRowFollowingBots("ch_row_1"))
+    expect(indicator).toHaveAttribute("aria-label", "Alli, Cecilia, Elwira are running")
+    expect(indicator.querySelectorAll(".animate-spin")).toHaveLength(1)
   })
 })
