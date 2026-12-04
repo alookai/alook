@@ -32,6 +32,7 @@ import type { PlatformLinkKind } from "@/lib/community/platform-link"
 import { matchPlatformLink } from "@/lib/community/platform-link"
 import { cn } from "@/lib/utils"
 import { OpenAILogo } from "@/components/provider-logo"
+import { AlookLogoMark } from "../shell/alook-logo-mark"
 import { MessageExternalLink } from "./message-external-link"
 
 const ICONS = {
@@ -67,24 +68,6 @@ type PlatformLinkBadgeProps = ComponentPropsWithoutRef<"a"> & {
   node?: unknown
 }
 
-function AlookBadgeMark() {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      fill="currentColor"
-      className="platform-link-badge-icon"
-      aria-hidden="true"
-      data-alook-mark="true"
-    >
-      <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M3.6.5h8.8a3.1 3.1 0 0 1 3.1 3.1v8.8a3.1 3.1 0 0 1-3.1 3.1H3.6a3.1 3.1 0 0 1-3.1-3.1V3.6A3.1 3.1 0 0 1 3.6.5Zm2.8 5.35a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 1 0 0-2.7Zm4.2 0a1.35 1.35 0 1 0 0 2.7 1.35 1.35 0 1 0 0-2.7Zm-5 4.75a.65.65 0 0 1 .9-.1c1.2.85 2.7.85 3.9 0a.65.65 0 1 1 .76 1.05c-1.65 1.18-3.77 1.18-5.42 0a.65.65 0 0 1-.14-.95Z"
-      />
-    </svg>
-  )
-}
-
 export function PlatformLinkBadge({
   children,
   className,
@@ -114,7 +97,7 @@ export function PlatformLinkBadge({
 
   const icon = (() => {
     if (platform.kind === "alook") {
-      return <AlookBadgeMark />
+      return <AlookLogoMark className="platform-link-badge-icon" />
     }
 
     if (platform.kind === "email") {
