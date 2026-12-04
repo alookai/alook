@@ -1,6 +1,6 @@
 import { and, eq, inArray, ne, or } from "drizzle-orm";
 import {
-  communityBotChannelFocus,
+  communityBotChannelFollow,
   communityChannel,
   communityChannelMember,
   communityMessage,
@@ -8,7 +8,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../../index";
-import type { ChannelRef, DaemonFocusedChannelEntry } from "../../../community-cli-contract";
+import type { ChannelRef, DaemonFollowedChannelEntry } from "../../../community-cli-contract";
 import { formatCanonicalRef } from "../../../community-cli-contract";
 import { formatHandle } from "../../../lib/discriminator";
 import type { StoredChannelType } from "../../../utils/community-roles";
@@ -17,30 +17,30 @@ import { listBotsForMachine } from "./bot";
 import { channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
 
-export async function hasBotChannelFocus(
+export async function hasBotChannelFollow(
   db: Database,
   data: { botId: string; channelId: string },
 ): Promise<boolean> {
   const rows = await db
-    .select({ channelId: communityBotChannelFocus.channelId })
-    .from(communityBotChannelFocus)
+    .select({ channelId: communityBotChannelFollow.channelId })
+    .from(communityBotChannelFollow)
     .where(
       and(
-        eq(communityBotChannelFocus.botId, data.botId),
-        eq(communityBotChannelFocus.channelId, data.channelId),
+        eq(communityBotChannelFollow.botId, data.botId),
+        eq(communityBotChannelFollow.channelId, data.channelId),
       ),
     )
     .limit(1);
   return rows.length > 0;
 }
 
-export function buildSetBotChannelFocusStatement(
+export function buildSetBotChannelFollowStatement(
   db: Database,
   data: { botId: string; channelId: string; now?: string },
 ) {
   const now = data.now ?? new Date().toISOString();
   return db
-    .insert(communityBotChannelFocus)
+    .insert(communityBotChannelFollow)
     .values({
       botId: data.botId,
       channelId: data.channelId,
@@ -49,26 +49,26 @@ export function buildSetBotChannelFocusStatement(
     });
 }
 
-export function buildClearBotChannelFocusStatement(
+export function buildClearBotChannelFollowStatement(
   db: Database,
   data: { botId: string; channelId: string },
 ) {
   return db
-    .delete(communityBotChannelFocus)
+    .delete(communityBotChannelFollow)
     .where(
       and(
-        eq(communityBotChannelFocus.botId, data.botId),
-        eq(communityBotChannelFocus.channelId, data.channelId),
+        eq(communityBotChannelFollow.botId, data.botId),
+        eq(communityBotChannelFollow.channelId, data.channelId),
       ),
     );
 }
 
-export async function listBotChannelFocusesForMachine(
+export async function listBotChannelFollowsForMachine(
   db: Database,
   machineId: string,
   options: { botId?: string } = {},
-): Promise<Record<string, DaemonFocusedChannelEntry[]>> {
-  const result: Record<string, DaemonFocusedChannelEntry[]> = {};
+): Promise<Record<string, DaemonFollowedChannelEntry[]>> {
+  const result: Record<string, DaemonFollowedChannelEntry[]> = {};
   if (options.botId) {
     result[options.botId] = [];
   }
@@ -97,29 +97,29 @@ export async function listBotChannelFocusesForMachine(
   const rows = await chunkedIn(activeBotIds, (botIds) =>
     db
       .select({
-        botId: communityBotChannelFocus.botId,
-        channelId: communityBotChannelFocus.channelId,
-        createdAt: communityBotChannelFocus.createdAt,
-        updatedAt: communityBotChannelFocus.updatedAt,
+        botId: communityBotChannelFollow.botId,
+        channelId: communityBotChannelFollow.channelId,
+        createdAt: communityBotChannelFollow.createdAt,
+        updatedAt: communityBotChannelFollow.updatedAt,
         channelName: communityChannel.name,
         channelType: communityChannel.type,
         serverId: communityChannel.serverId,
         parentChannelId: communityChannel.parentChannelId,
         parentMessageId: communityChannel.parentMessageId,
       })
-      .from(communityBotChannelFocus)
+      .from(communityBotChannelFollow)
       .innerJoin(
         communityChannel,
-        eq(communityChannel.id, communityBotChannelFocus.channelId),
+        eq(communityChannel.id, communityBotChannelFollow.channelId),
       )
       .where(
         and(
-          inArray(communityBotChannelFocus.botId, botIds),
+          inArray(communityBotChannelFollow.botId, botIds),
           eq(communityChannel.archived, 0),
-          channelReadableSql(communityBotChannelFocus.botId, channel),
+          channelReadableSql(communityBotChannelFollow.botId, channel),
           or(
             ne(communityChannel.type, "dm"),
-            dmPeerReadableSql(db, communityBotChannelFocus.botId, communityChannel.id),
+            dmPeerReadableSql(db, communityBotChannelFollow.botId, communityChannel.id),
           ),
         ),
       ),

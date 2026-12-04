@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ChannelFocusWatchdog, FOCUS_BACKOFF_SCHEDULE_MS } from "./channelFocusWatchdog";
+import { ChannelFollowWatchdog, FOLLOW_BACKOFF_SCHEDULE_MS } from "./channelFollowWatchdog";
 
 function createFakeClock(startMs = 1_000_000) {
   let nowMs = startMs;
@@ -51,11 +51,11 @@ function createFakeClock(startMs = 1_000_000) {
   };
 }
 
-describe("ChannelFocusWatchdog", () => {
-  it("runs one per-bot clock with 1m -> 5m -> 15m -> 60m -> 60m repeat and merges focused channels", async () => {
+describe("ChannelFollowWatchdog", () => {
+  it("runs one per-bot clock with 1m -> 5m -> 15m -> 60m -> 60m repeat and merges followed channels", async () => {
     const clock = createFakeClock();
     const delivered: Array<{ agentId: string; text: string }> = [];
-    const watchdog = new ChannelFocusWatchdog({
+    const watchdog = new ChannelFollowWatchdog({
       now: clock.now,
       setTimer: clock.setTimer,
       clearTimer: clock.clearTimer,
@@ -65,17 +65,17 @@ describe("ChannelFocusWatchdog", () => {
       },
     });
 
-    watchdog.applyMutation({ agentId: "bot_1", state: "focused", channelId: "c1", channel: "/Alook#5620/gus-infra" });
-    watchdog.applyMutation({ agentId: "bot_1", state: "focused", channelId: "c2", channel: "/Alook#5620/gus-infra/#2608" });
+    watchdog.applyMutation({ agentId: "bot_1", state: "following", channelId: "c1", channel: "/Alook#5620/gus-infra" });
+    watchdog.applyMutation({ agentId: "bot_1", state: "following", channelId: "c2", channel: "/Alook#5620/gus-infra/#2608" });
 
     expect(clock.activeCount()).toBe(1);
-    expect(clock.nextDelayMs()).toBe(FOCUS_BACKOFF_SCHEDULE_MS[0]);
+    expect(clock.nextDelayMs()).toBe(FOLLOW_BACKOFF_SCHEDULE_MS[0]);
 
     await clock.advanceBy(60_000);
     expect(delivered).toHaveLength(1);
     expect(delivered[0]!.text).toContain("/Alook#5620/gus-infra");
     expect(delivered[0]!.text).toContain("/Alook#5620/gus-infra/#2608");
-    expect(delivered[0]!.text).toContain("--end-focus");
+    expect(delivered[0]!.text).toContain("--unfollow");
     expect(clock.nextDelayMs()).toBe(5 * 60_000);
 
     await clock.advanceBy(5 * 60_000);
@@ -97,10 +97,10 @@ describe("ChannelFocusWatchdog", () => {
     watchdog.stop();
   });
 
-  it("cancels timer while busy, preserves backoff step on idle return, and resets only on incoming focused-channel messages or new focus", async () => {
+  it("cancels timer while busy, preserves backoff step on idle return, and resets only on incoming followed-channel messages or new follow", async () => {
     const clock = createFakeClock();
     const delivered: string[] = [];
-    const watchdog = new ChannelFocusWatchdog({
+    const watchdog = new ChannelFollowWatchdog({
       now: clock.now,
       setTimer: clock.setTimer,
       clearTimer: clock.clearTimer,
@@ -110,7 +110,7 @@ describe("ChannelFocusWatchdog", () => {
       },
     });
 
-    watchdog.applyMutation({ agentId: "bot_1", state: "focused", channelId: "c1", channel: "/Alook#5620/gus-infra" });
+    watchdog.applyMutation({ agentId: "bot_1", state: "following", channelId: "c1", channel: "/Alook#5620/gus-infra" });
     await clock.advanceBy(60_000);
     expect(delivered).toHaveLength(1);
     expect(watchdog.getBackoffStep("bot_1")).toBe(1);
@@ -124,70 +124,70 @@ describe("ChannelFocusWatchdog", () => {
     watchdog.observeAgentActivity("bot_1", false);
     expect(clock.nextDelayMs()).toBe(5 * 60_000);
 
-    // Unfocused channel message does NOT reset backoff.
+    // Unfollowed channel message does NOT reset backoff.
     watchdog.observeIncomingChannelMessage("bot_1", "/Alook#5620/other", "c_other");
     expect(watchdog.getBackoffStep("bot_1")).toBe(1);
     expect(clock.nextDelayMs()).toBe(5 * 60_000);
 
-    // Duplicate focus mutation on already-focused channel does NOT reset backoff.
-    watchdog.applyMutation({ agentId: "bot_1", state: "focused", channelId: "c1", channel: "/Alook#5620/gus-infra" });
+    // Duplicate follow mutation on already-followed channel does NOT reset backoff.
+    watchdog.applyMutation({ agentId: "bot_1", state: "following", channelId: "c1", channel: "/Alook#5620/gus-infra" });
     expect(watchdog.getBackoffStep("bot_1")).toBe(1);
 
-    // Incoming message in focused channel resets backoff to 1m.
+    // Incoming message in followed channel resets backoff to 1m.
     watchdog.observeIncomingChannelMessage("bot_1", "/Alook#5620/gus-infra");
     expect(watchdog.getBackoffStep("bot_1")).toBe(0);
     expect(clock.nextDelayMs()).toBe(60_000);
 
-    // Ending the only focused channel stops timer and clears state.
-    watchdog.applyMutation({ agentId: "bot_1", state: "unfocused", channelId: "c1", channel: "/Alook#5620/gus-infra" });
+    // Unfollowing the only followed channel stops timer and clears state.
+    watchdog.applyMutation({ agentId: "bot_1", state: "unfollowed", channelId: "c1", channel: "/Alook#5620/gus-infra" });
     expect(clock.activeCount()).toBe(0);
-    expect(watchdog.hasFocusedChannels("bot_1")).toBe(false);
+    expect(watchdog.hasFollowedChannels("bot_1")).toBe(false);
   });
 
-  it("verifies server focus before waking, skips wake when server returns empty, and falls back on sync failure", async () => {
+  it("verifies server follow state before waking, skips wake when server returns empty, and falls back on sync failure", async () => {
     const clock = createFakeClock();
     const delivered: string[] = [];
-    const syncAgentFocus = vi.fn();
-    const watchdog = new ChannelFocusWatchdog({
+    const syncAgentFollow = vi.fn();
+    const watchdog = new ChannelFollowWatchdog({
       now: clock.now,
       setTimer: clock.setTimer,
       clearTimer: clock.clearTimer,
-      syncAgentFocus,
+      syncAgentFollow,
       deliver: (_agentId, msg) => {
         delivered.push(msg.text);
         return true;
       },
     });
 
-    watchdog.applyMutation({ agentId: "bot_1", state: "focused", channelId: "c1", channel: "/Alook#5620/old-name" });
+    watchdog.applyMutation({ agentId: "bot_1", state: "following", channelId: "c1", channel: "/Alook#5620/old-name" });
 
     // Server returns renamed channel ref.
-    syncAgentFocus.mockResolvedValueOnce([
+    syncAgentFollow.mockResolvedValueOnce([
       { channelId: "c1", channel: "/Alook#5620/new-name", updatedAt: "2026-12-04T06:00:00.000Z" },
     ]);
     await clock.advanceBy(60_000);
-    expect(syncAgentFocus).toHaveBeenCalledTimes(1);
+    expect(syncAgentFollow).toHaveBeenCalledTimes(1);
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toContain("/Alook#5620/new-name");
 
     // Transient network error falls back to cached ref.
-    syncAgentFocus.mockRejectedValueOnce(new Error("offline"));
+    syncAgentFollow.mockRejectedValueOnce(new Error("offline"));
     await clock.advanceBy(5 * 60_000);
     expect(delivered).toHaveLength(2);
     expect(delivered[1]).toContain("/Alook#5620/new-name");
 
-    // Server reports channel deleted / unfocused -> skips wake and stops timer.
-    syncAgentFocus.mockResolvedValueOnce([]);
+    // Server reports channel deleted / unfollowed -> skips wake and stops timer.
+    syncAgentFollow.mockResolvedValueOnce([]);
     await clock.advanceBy(15 * 60_000);
     expect(delivered).toHaveLength(2);
     expect(clock.activeCount()).toBe(0);
-    expect(watchdog.hasFocusedChannels("bot_1")).toBe(false);
+    expect(watchdog.hasFollowedChannels("bot_1")).toBe(false);
   });
 
-  it("pauses local timer after 3 consecutive watchdog turn errors while keeping focused channels, and resumes on incoming message or clean turn", async () => {
+  it("pauses local timer after 3 consecutive watchdog turn errors while keeping followed channels, and resumes on incoming message or clean turn", async () => {
     const clock = createFakeClock();
     const delivered: string[] = [];
-    const watchdog = new ChannelFocusWatchdog({
+    const watchdog = new ChannelFollowWatchdog({
       now: clock.now,
       setTimer: clock.setTimer,
       clearTimer: clock.clearTimer,
@@ -197,7 +197,7 @@ describe("ChannelFocusWatchdog", () => {
       },
     });
 
-    watchdog.applyMutation({ agentId: "bot_1", state: "focused", channelId: "c1", channel: "/Alook#5620/gus-infra" });
+    watchdog.applyMutation({ agentId: "bot_1", state: "following", channelId: "c1", channel: "/Alook#5620/gus-infra" });
 
     // Error #1
     await clock.advanceBy(60_000);
@@ -209,17 +209,17 @@ describe("ChannelFocusWatchdog", () => {
     watchdog.observeTurnOutcome("bot_1", false);
     expect(watchdog.isPausedByError("bot_1")).toBe(false);
 
-    // Error #3 -> circuit breaker pauses local timer, keeps focused set.
+    // Error #3 -> circuit breaker pauses local timer, keeps followed set.
     await clock.advanceBy(15 * 60_000);
     watchdog.observeTurnOutcome("bot_1", false);
     expect(watchdog.isPausedByError("bot_1")).toBe(true);
-    expect(watchdog.hasFocusedChannels("bot_1")).toBe(true);
+    expect(watchdog.hasFollowedChannels("bot_1")).toBe(true);
     expect(clock.activeCount()).toBe(0);
 
     await clock.advanceBy(2 * 60 * 60_000);
     expect(delivered).toHaveLength(3);
 
-    // Routine WS reconnect hydrating the exact same focus set must NOT clear the circuit breaker.
+    // Routine WS reconnect hydrating the exact same follow set must NOT clear the circuit breaker.
     watchdog.hydrateAll({
       bot_1: [{ channelId: "c1", channel: "/Alook#5620/gus-infra", updatedAt: "2026-12-04T06:00:00.000Z" }],
     });
@@ -228,7 +228,7 @@ describe("ChannelFocusWatchdog", () => {
     await clock.advanceBy(2 * 60 * 60_000);
     expect(delivered).toHaveLength(3);
 
-    // Hydrating a genuinely new focused channel clears error pause and resets to 1m.
+    // Hydrating a genuinely new followed channel clears error pause and resets to 1m.
     watchdog.hydrateAll({
       bot_1: [
         { channelId: "c1", channel: "/Alook#5620/gus-infra", updatedAt: "2026-12-04T06:00:00.000Z" },
@@ -238,7 +238,7 @@ describe("ChannelFocusWatchdog", () => {
     expect(watchdog.isPausedByError("bot_1")).toBe(false);
     expect(clock.nextDelayMs()).toBe(60_000);
 
-    // Pause again (3 errors) and verify incoming focused-channel message also clears error pause.
+    // Pause again (3 errors) and verify incoming followed-channel message also clears error pause.
     await clock.advanceBy(60_000);
     watchdog.observeTurnOutcome("bot_1", false);
     await clock.advanceBy(5 * 60_000);
@@ -248,7 +248,7 @@ describe("ChannelFocusWatchdog", () => {
     expect(watchdog.isPausedByError("bot_1")).toBe(true);
     expect(delivered).toHaveLength(6);
 
-    // New incoming message in focused channel clears error pause and resets to 1m.
+    // New incoming message in followed channel clears error pause and resets to 1m.
     watchdog.observeIncomingChannelMessage("bot_1", "/Alook#5620/gus-infra");
     expect(watchdog.isPausedByError("bot_1")).toBe(false);
     expect(clock.nextDelayMs()).toBe(60_000);

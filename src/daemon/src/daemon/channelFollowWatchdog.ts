@@ -1,24 +1,24 @@
-import type { DaemonFocusedChannelEntry } from "@alook/shared";
+import type { DaemonFollowedChannelEntry } from "@alook/shared";
 
-export const FOCUS_BACKOFF_SCHEDULE_MS = [
+export const FOLLOW_BACKOFF_SCHEDULE_MS = [
   60_000,
   5 * 60_000,
   15 * 60_000,
   60 * 60_000,
 ] as const;
 
-export const DEFAULT_MAX_CONSECUTIVE_FOCUS_ERRORS = 3;
+export const DEFAULT_MAX_CONSECUTIVE_FOLLOW_ERRORS = 3;
 
-export interface ChannelFocusMutation {
+export interface ChannelFollowMutation {
   agentId: string;
-  state: "focused" | "unfocused";
+  state: "following" | "unfollowed";
   channel: string;
   channelId?: string;
 }
 
-export interface ChannelFocusWatchdogOptions {
+export interface ChannelFollowWatchdogOptions {
   deliver(agentId: string, message: { id: string; text: string }): unknown;
-  syncAgentFocus?: (agentId: string) => Promise<readonly DaemonFocusedChannelEntry[] | null>;
+  syncAgentFollow?: (agentId: string) => Promise<readonly DaemonFollowedChannelEntry[] | null>;
   scheduleMs?: readonly number[];
   maxConsecutiveErrors?: number;
   now?: () => number;
@@ -26,8 +26,8 @@ export interface ChannelFocusWatchdogOptions {
   clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
 }
 
-interface AgentFocusState {
-  channels: Map<string, DaemonFocusedChannelEntry>;
+interface AgentFollowState {
+  channels: Map<string, DaemonFollowedChannelEntry>;
   backoffStep: number;
   busy: boolean;
   timer: ReturnType<typeof setTimeout> | null;
@@ -35,7 +35,7 @@ interface AgentFocusState {
   syncing: boolean;
   consecutiveErrors: number;
   pausedByError: boolean;
-  awaitingFocusTurnOutcome: boolean;
+  awaitingFollowTurnOutcome: boolean;
 }
 
 function normalizeChannelRef(channel: string): string {
@@ -48,7 +48,7 @@ function entryKey(entry: { channelId?: string; channel: string }): string {
 }
 
 function findMatchingKey(
-  channels: ReadonlyMap<string, DaemonFocusedChannelEntry>,
+  channels: ReadonlyMap<string, DaemonFollowedChannelEntry>,
   target: { channelId?: string; channel: string },
 ): string | undefined {
   const id = target.channelId?.trim();
@@ -71,37 +71,37 @@ function formatIdleDuration(ms: number): string {
   return `${ms}ms`;
 }
 
-function buildFocusPrompt(channels: readonly DaemonFocusedChannelEntry[], idleMs: number): string {
+function buildFollowPrompt(channels: readonly DaemonFollowedChannelEntry[], idleMs: number): string {
   const list = channels.map((entry) => `- ${entry.channel}`).join("\n");
   return [
-    `Focus reminder: You have been idle for ${formatIdleDuration(idleMs)} while still focused on:`,
+    `Follow-up reminder: You have been idle for ${formatIdleDuration(idleMs)} while still following:`,
     list,
     "",
-    "Continue driving or waiting on these channels as needed. If a channel's work is finished, send your final reply with `--end-focus`. If you are still waiting on someone or an external check with no new update, stay silent and end your turn.",
+    "Continue driving or waiting on these channels as needed. If a channel's work is finished, send your final reply with `--unfollow`. If you are still waiting on someone or an external check with no new update, stay silent and end your turn.",
   ].join("\n");
 }
 
-export class ChannelFocusWatchdog {
-  private readonly agents = new Map<string, AgentFocusState>();
+export class ChannelFollowWatchdog {
+  private readonly agents = new Map<string, AgentFollowState>();
   private readonly scheduleMs: readonly number[];
   private readonly maxConsecutiveErrors: number;
   private readonly now: () => number;
-  private readonly setTimer: NonNullable<ChannelFocusWatchdogOptions["setTimer"]>;
-  private readonly clearTimer: NonNullable<ChannelFocusWatchdogOptions["clearTimer"]>;
+  private readonly setTimer: NonNullable<ChannelFollowWatchdogOptions["setTimer"]>;
+  private readonly clearTimer: NonNullable<ChannelFollowWatchdogOptions["clearTimer"]>;
   private stopped = false;
 
-  constructor(private readonly options: ChannelFocusWatchdogOptions) {
+  constructor(private readonly options: ChannelFollowWatchdogOptions) {
     const schedule = options.scheduleMs && options.scheduleMs.length > 0
       ? options.scheduleMs
-      : FOCUS_BACKOFF_SCHEDULE_MS;
+      : FOLLOW_BACKOFF_SCHEDULE_MS;
     this.scheduleMs = schedule;
-    this.maxConsecutiveErrors = Math.max(1, options.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_FOCUS_ERRORS);
+    this.maxConsecutiveErrors = Math.max(1, options.maxConsecutiveErrors ?? DEFAULT_MAX_CONSECUTIVE_FOLLOW_ERRORS);
     this.now = options.now ?? Date.now;
     this.setTimer = options.setTimer ?? ((callback, delayMs) => setTimeout(callback, delayMs));
     this.clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer));
   }
 
-  private getOrCreate(agentId: string): AgentFocusState {
+  private getOrCreate(agentId: string): AgentFollowState {
     let state = this.agents.get(agentId);
     if (!state) {
       state = {
@@ -113,7 +113,7 @@ export class ChannelFocusWatchdog {
         syncing: false,
         consecutiveErrors: 0,
         pausedByError: false,
-        awaitingFocusTurnOutcome: false,
+        awaitingFollowTurnOutcome: false,
       };
       this.agents.set(agentId, state);
     }
@@ -125,7 +125,7 @@ export class ChannelFocusWatchdog {
     return this.scheduleMs[clamped]!;
   }
 
-  private cancelTimer(state: AgentFocusState): void {
+  private cancelTimer(state: AgentFollowState): void {
     state.generation += 1;
     if (state.timer !== null) {
       this.clearTimer(state.timer);
@@ -133,22 +133,22 @@ export class ChannelFocusWatchdog {
     }
   }
 
-  private recordFocusError(state: AgentFocusState): void {
+  private recordFollowError(state: AgentFollowState): void {
     state.consecutiveErrors += 1;
-    state.awaitingFocusTurnOutcome = false;
+    state.awaitingFollowTurnOutcome = false;
     if (state.consecutiveErrors >= this.maxConsecutiveErrors) {
       state.pausedByError = true;
       this.cancelTimer(state);
     }
   }
 
-  private clearErrorPause(state: AgentFocusState): void {
+  private clearErrorPause(state: AgentFollowState): void {
     state.consecutiveErrors = 0;
     state.pausedByError = false;
-    state.awaitingFocusTurnOutcome = false;
+    state.awaitingFollowTurnOutcome = false;
   }
 
-  private armTimer(agentId: string, state: AgentFocusState): void {
+  private armTimer(agentId: string, state: AgentFollowState): void {
     if (this.stopped || state.busy || state.syncing || state.pausedByError || state.channels.size === 0) return;
     this.cancelTimer(state);
     const generation = state.generation;
@@ -162,7 +162,7 @@ export class ChannelFocusWatchdog {
 
   private async handleTimerFired(
     agentId: string,
-    state: AgentFocusState,
+    state: AgentFollowState,
     generation: number,
     firedStep: number,
     idleMs: number,
@@ -181,10 +181,10 @@ export class ChannelFocusWatchdog {
     state.timer = null;
     state.syncing = true;
 
-    if (this.options.syncAgentFocus) {
-      let synced: readonly DaemonFocusedChannelEntry[] | null = null;
+    if (this.options.syncAgentFollow) {
+      let synced: readonly DaemonFollowedChannelEntry[] | null = null;
       try {
-        synced = await this.options.syncAgentFocus(agentId);
+        synced = await this.options.syncAgentFollow(agentId);
       } catch {
         synced = null;
       }
@@ -225,15 +225,15 @@ export class ChannelFocusWatchdog {
       return;
     }
 
-    const focusedList = [...state.channels.values()];
+    const followedList = [...state.channels.values()];
     state.backoffStep = Math.min(firedStep + 1, this.scheduleMs.length - 1);
-    state.awaitingFocusTurnOutcome = true;
+    state.awaitingFollowTurnOutcome = true;
 
     let deliveryFailed = false;
     try {
       const delivery = this.options.deliver(agentId, {
-        id: `${agentId}:focus:${this.now()}:${firedStep}`,
-        text: buildFocusPrompt(focusedList, idleMs),
+        id: `${agentId}:follow:${this.now()}:${firedStep}`,
+        text: buildFollowPrompt(followedList, idleMs),
       });
       const resolved = await Promise.resolve(delivery);
       if (resolved === false) deliveryFailed = true;
@@ -242,7 +242,7 @@ export class ChannelFocusWatchdog {
     }
 
     if (deliveryFailed && this.agents.get(agentId) === state) {
-      this.recordFocusError(state);
+      this.recordFollowError(state);
     }
 
     if (
@@ -259,7 +259,7 @@ export class ChannelFocusWatchdog {
     }
   }
 
-  hydrateAll(snapshot: Readonly<Record<string, readonly DaemonFocusedChannelEntry[]>>): void {
+  hydrateAll(snapshot: Readonly<Record<string, readonly DaemonFollowedChannelEntry[]>>): void {
     if (this.stopped) return;
     const present = new Set(Object.keys(snapshot));
     for (const [agentId, state] of this.agents) {
@@ -297,26 +297,26 @@ export class ChannelFocusWatchdog {
     }
   }
 
-  applyMutation(input: ChannelFocusMutation): void {
+  applyMutation(input: ChannelFollowMutation): void {
     if (this.stopped) return;
     const channel = input.channel.trim();
     if (!channel) return;
     const state = this.getOrCreate(input.agentId);
 
-    if (input.state === "focused") {
+    if (input.state === "following") {
       const existingKey = findMatchingKey(state.channels, {
         channelId: input.channelId,
         channel,
       });
-      const wasFocused = existingKey !== undefined;
+      const wasFollowing = existingKey !== undefined;
       if (existingKey) state.channels.delete(existingKey);
-      const entry: DaemonFocusedChannelEntry = {
+      const entry: DaemonFollowedChannelEntry = {
         channelId: input.channelId ?? "",
         channel,
         updatedAt: new Date(this.now()).toISOString(),
       };
       state.channels.set(entryKey(entry), entry);
-      if (!wasFocused) {
+      if (!wasFollowing) {
         state.backoffStep = 0;
         this.clearErrorPause(state);
         state.syncing = false;
@@ -369,8 +369,8 @@ export class ChannelFocusWatchdog {
       }
       return;
     }
-    if (!state.awaitingFocusTurnOutcome) return;
-    this.recordFocusError(state);
+    if (!state.awaitingFollowTurnOutcome) return;
+    this.recordFollowError(state);
   }
 
   observeIncomingChannelMessage(agentId: string, channel: string, channelId?: string): void {
@@ -406,12 +406,12 @@ export class ChannelFocusWatchdog {
     this.agents.delete(agentId);
   }
 
-  hasFocusedChannels(agentId: string): boolean {
+  hasFollowedChannels(agentId: string): boolean {
     const state = this.agents.get(agentId);
     return Boolean(state && state.channels.size > 0);
   }
 
-  getFocusedChannels(agentId: string): DaemonFocusedChannelEntry[] {
+  getFollowedChannels(agentId: string): DaemonFollowedChannelEntry[] {
     const state = this.agents.get(agentId);
     return state ? [...state.channels.values()] : [];
   }

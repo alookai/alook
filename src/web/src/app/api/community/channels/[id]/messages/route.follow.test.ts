@@ -15,9 +15,9 @@ const mockGetReadState = vi.fn()
 const mockGetCommunityMessageReplay = vi.fn()
 const mockCreateCommunityMessage = vi.fn()
 const mockCreateMessageWithThread = vi.fn()
-const mockHasBotChannelFocus = vi.fn()
-const mockBuildSetBotChannelFocusStatement = vi.fn()
-const mockBuildClearBotChannelFocusStatement = vi.fn()
+const mockHasBotChannelFollow = vi.fn()
+const mockBuildSetBotChannelFollowStatement = vi.fn()
+const mockBuildClearBotChannelFollowStatement = vi.fn()
 
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
@@ -41,11 +41,11 @@ vi.mock("@alook/shared", async () => {
         ...actual.queries.communityReadState,
         getReadState: (...args: unknown[]) => mockGetReadState(...args),
       },
-      communityBotFocus: {
-        ...actual.queries.communityBotFocus,
-        hasBotChannelFocus: (...args: unknown[]) => mockHasBotChannelFocus(...args),
-        buildSetBotChannelFocusStatement: (...args: unknown[]) => mockBuildSetBotChannelFocusStatement(...args),
-        buildClearBotChannelFocusStatement: (...args: unknown[]) => mockBuildClearBotChannelFocusStatement(...args),
+      communityBotFollow: {
+        ...actual.queries.communityBotFollow,
+        hasBotChannelFollow: (...args: unknown[]) => mockHasBotChannelFollow(...args),
+        buildSetBotChannelFollowStatement: (...args: unknown[]) => mockBuildSetBotChannelFollowStatement(...args),
+        buildClearBotChannelFollowStatement: (...args: unknown[]) => mockBuildClearBotChannelFollowStatement(...args),
       },
     },
   }
@@ -79,7 +79,7 @@ const post = (body: unknown) =>
     body: JSON.stringify(body),
   })
 
-describe("POST /api/community/channels/resolve/messages channel focus transitions", () => {
+describe("POST /api/community/channels/resolve/messages channel follow transitions", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockResolveTargetForMember.mockResolvedValue({ channelId: "ch_1" })
@@ -91,9 +91,9 @@ describe("POST /api/community/channels/resolve/messages channel focus transition
     mockGetReadState.mockResolvedValue({ lastReadSeq: 5 })
     mockHasDeliverableUnreadForAgentScope.mockResolvedValue(false)
     mockGetCommunityMessageReplay.mockResolvedValue(null)
-    mockHasBotChannelFocus.mockResolvedValue(false)
-    mockBuildSetBotChannelFocusStatement.mockReturnValue({ kind: "set_focus_stmt" })
-    mockBuildClearBotChannelFocusStatement.mockReturnValue({ kind: "clear_focus_stmt" })
+    mockHasBotChannelFollow.mockResolvedValue(false)
+    mockBuildSetBotChannelFollowStatement.mockReturnValue({ kind: "set_follow_stmt" })
+    mockBuildClearBotChannelFollowStatement.mockReturnValue({ kind: "clear_follow_stmt" })
     mockCreateCommunityMessage.mockResolvedValue({
       ok: true,
       row: { id: "msg_6", seq: 6, content: "claimed", channelRef: "/Alook#5620/gus-infra" },
@@ -101,86 +101,86 @@ describe("POST /api/community/channels/resolve/messages channel focus transition
     })
   })
 
-  it("commits start-focus atomically in the message batch and returns focus metadata", async () => {
+  it("commits --follow atomically in the message batch and returns follow metadata", async () => {
     const res = await POST(post({
       channel: "/Alook#5620/gus-infra",
       content: { text: "starting" },
-      focus: "start",
+      follow: "start",
       nonce: "n1",
     }), ctx)
 
     expect(res.status).toBe(200)
-    expect(mockBuildSetBotChannelFocusStatement).toHaveBeenCalledWith(expect.anything(), {
+    expect(mockBuildSetBotChannelFollowStatement).toHaveBeenCalledWith(expect.anything(), {
       botId: "bot_1",
       channelId: "ch_1",
     })
     const createArg = mockCreateCommunityMessage.mock.calls[0]?.[0] as { extraStatementsForMessage?: (id: string) => unknown[] }
-    expect(createArg.extraStatementsForMessage?.("msg_6")).toEqual([{ kind: "set_focus_stmt" }])
+    expect(createArg.extraStatementsForMessage?.("msg_6")).toEqual([{ kind: "set_follow_stmt" }])
     expect(await res.json()).toMatchObject({
       state: "sent",
-      focus: { state: "focused", channelId: "ch_1", channel: "/Alook#5620/gus-infra" },
+      follow: { state: "following", channelId: "ch_1", channel: "/Alook#5620/gus-infra" },
     })
   })
 
-  it("rejects repeated --start-focus with 409 already_focused without sending a message", async () => {
-    mockHasBotChannelFocus.mockResolvedValueOnce(true)
+  it("rejects repeated --follow with 409 already_following without sending a message", async () => {
+    mockHasBotChannelFollow.mockResolvedValueOnce(true)
     const res = await POST(post({
       channel: "/Alook#5620/gus-infra",
       content: { text: "duplicate start" },
-      focus: "start",
+      follow: "start",
       nonce: "n2",
     }), ctx)
 
     expect(res.status).toBe(409)
-    expect(await res.json()).toMatchObject({ code: "already_focused" })
+    expect(await res.json()).toMatchObject({ code: "already_following" })
     expect(mockCreateCommunityMessage).not.toHaveBeenCalled()
   })
 
-  it("rejects --end-focus on an unfocused channel with 409 not_focused without sending a message", async () => {
-    mockHasBotChannelFocus.mockResolvedValueOnce(false)
+  it("rejects --unfollow on an unfollowed channel with 409 not_following without sending a message", async () => {
+    mockHasBotChannelFollow.mockResolvedValueOnce(false)
     const res = await POST(post({
       channel: "/Alook#5620/gus-infra",
-      content: { text: "ending unfocused" },
-      focus: "end",
+      content: { text: "ending unfollowed" },
+      follow: "end",
       nonce: "n3",
     }), ctx)
 
     expect(res.status).toBe(409)
-    expect(await res.json()).toMatchObject({ code: "not_focused" })
+    expect(await res.json()).toMatchObject({ code: "not_following" })
     expect(mockCreateCommunityMessage).not.toHaveBeenCalled()
   })
 
-  it("commits end-focus atomically when channel is currently focused", async () => {
-    mockHasBotChannelFocus.mockResolvedValueOnce(true)
+  it("commits --unfollow atomically when channel is currently followed", async () => {
+    mockHasBotChannelFollow.mockResolvedValueOnce(true)
     const res = await POST(post({
       channel: "/Alook#5620/gus-infra",
       content: { text: "done" },
-      focus: "end",
+      follow: "end",
       nonce: "n4",
     }), ctx)
 
     expect(res.status).toBe(200)
-    expect(mockBuildClearBotChannelFocusStatement).toHaveBeenCalledWith(expect.anything(), {
+    expect(mockBuildClearBotChannelFollowStatement).toHaveBeenCalledWith(expect.anything(), {
       botId: "bot_1",
       channelId: "ch_1",
     })
     expect(await res.json()).toMatchObject({
       state: "sent",
-      focus: { state: "unfocused", channelId: "ch_1", channel: "/Alook#5620/gus-infra" },
+      follow: { state: "unfollowed", channelId: "ch_1", channel: "/Alook#5620/gus-infra" },
     })
   })
 
-  it("preserves same-nonce dedup replay even when focus row already exists", async () => {
+  it("preserves same-nonce dedup replay even when follow row already exists", async () => {
     mockGetCommunityMessageReplay.mockResolvedValueOnce({
       row: { id: "msg_6", seq: 6, content: "starting", channelRef: "/Alook#5620/gus-infra" },
       attachments: [],
     })
-    mockHasBotChannelFocus.mockResolvedValueOnce(true)
+    mockHasBotChannelFollow.mockResolvedValueOnce(true)
 
     const res = await POST(post({
       channel: "/Alook#5620/gus-infra",
       content: { text: "starting" },
-      focus: "start",
+      follow: "start",
       nonce: "n1",
     }), ctx)
 
@@ -188,29 +188,29 @@ describe("POST /api/community/channels/resolve/messages channel focus transition
     expect(await res.json()).toMatchObject({
       state: "sent",
       deduped: true,
-      focus: { state: "focused", channelId: "ch_1", channel: "/Alook#5620/gus-infra" },
+      follow: { state: "following", channelId: "ch_1", channel: "/Alook#5620/gus-infra" },
     })
-    expect(mockHasBotChannelFocus).not.toHaveBeenCalled()
+    expect(mockHasBotChannelFollow).not.toHaveBeenCalled()
   })
 
-  it("does not mutate focus when send is blocked for unaligned unread messages", async () => {
+  it("does not mutate follow when send is blocked for unaligned unread messages", async () => {
     mockGetLatestSeqForScope.mockResolvedValueOnce(9)
     mockHasDeliverableUnreadForAgentScope.mockResolvedValueOnce(true)
 
     const res = await POST(post({
       channel: "/Alook#5620/gus-infra",
       content: { text: "unaligned" },
-      focus: "start",
+      follow: "start",
       nonce: "n5",
     }), ctx)
 
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ state: "blocked", reason: "unaligned" })
-    expect(mockHasBotChannelFocus).not.toHaveBeenCalled()
+    expect(mockHasBotChannelFollow).not.toHaveBeenCalled()
     expect(mockCreateCommunityMessage).not.toHaveBeenCalled()
   })
 
-  it("focuses the newly created post thread atomically in the forum batch, preserves same-nonce replay, and rejects --end-focus on forum", async () => {
+  it("follows the newly created post thread atomically in the forum batch, preserves same-nonce replay, and rejects --unfollow on forum", async () => {
     mockRequireMessageSurfaceAccess.mockResolvedValue({
       ok: true,
       value: { surface: "channel", channel: { id: "forum_1", serverId: "srv_1", type: "forum", parentChannelId: null } },
@@ -226,25 +226,25 @@ describe("POST /api/community/channels/resolve/messages channel focus transition
     const startRes = await POST(post({
       channel: "/Alook#5620/gus-issues",
       content: { text: "Post title" },
-      focus: "start",
+      follow: "start",
       nonce: "n6",
     }), ctx)
     expect(startRes.status).toBe(200)
     const forumCreateArg = mockCreateMessageWithThread.mock.calls[0]?.[0] as {
       extraStatementsForThread?: (threadId: string) => unknown[]
     }
-    expect(forumCreateArg.extraStatementsForThread?.("thread_10")).toEqual([{ kind: "set_focus_stmt" }])
-    expect(mockBuildSetBotChannelFocusStatement).toHaveBeenCalledWith(expect.anything(), {
+    expect(forumCreateArg.extraStatementsForThread?.("thread_10")).toEqual([{ kind: "set_follow_stmt" }])
+    expect(mockBuildSetBotChannelFollowStatement).toHaveBeenCalledWith(expect.anything(), {
       botId: "bot_1",
       channelId: "thread_10",
     })
     expect(await startRes.json()).toMatchObject({
       state: "sent",
-      focus: { state: "focused", channelId: "thread_10", channel: "/Alook#5620/gus-issues/#10" },
+      follow: { state: "following", channelId: "thread_10", channel: "/Alook#5620/gus-issues/#10" },
     })
 
-    // Same-nonce retry on a forum opener replays cleanly without re-inserting focus.
-    mockBuildSetBotChannelFocusStatement.mockClear()
+    // Same-nonce retry on a forum opener replays cleanly without re-inserting follow.
+    mockBuildSetBotChannelFollowStatement.mockClear()
     mockGetCommunityMessageReplay.mockResolvedValueOnce({
       row: { id: "msg_10", seq: 10, content: "Post title", channelRef: "/Alook#5620/gus-issues" },
       attachments: [],
@@ -258,24 +258,24 @@ describe("POST /api/community/channels/resolve/messages channel focus transition
     const replayRes = await POST(post({
       channel: "/Alook#5620/gus-issues",
       content: { text: "Post title" },
-      focus: "start",
+      follow: "start",
       nonce: "n6",
     }), ctx)
     expect(replayRes.status).toBe(200)
     expect(await replayRes.json()).toMatchObject({
       state: "sent",
       deduped: true,
-      focus: { state: "focused", channelId: "thread_10", channel: "/Alook#5620/gus-issues/#10" },
+      follow: { state: "following", channelId: "thread_10", channel: "/Alook#5620/gus-issues/#10" },
     })
-    expect(mockBuildSetBotChannelFocusStatement).not.toHaveBeenCalled()
+    expect(mockBuildSetBotChannelFollowStatement).not.toHaveBeenCalled()
 
     const endRes = await POST(post({
       channel: "/Alook#5620/gus-issues",
       content: { text: "Post title" },
-      focus: "end",
+      follow: "end",
       nonce: "n7",
     }), ctx)
     expect(endRes.status).toBe(409)
-    expect(await endRes.json()).toMatchObject({ code: "not_focused" })
+    expect(await endRes.json()).toMatchObject({ code: "not_following" })
   })
 })

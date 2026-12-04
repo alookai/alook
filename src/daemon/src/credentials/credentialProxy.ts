@@ -9,7 +9,7 @@ import {
 import {
   createAnnotatePiiTransform,
   createIngestLocalWakesTransform,
-  createSyncChannelFocusTransform,
+  createSyncChannelFollowTransform,
   pipeJsonResponse,
   type JsonResponseTransform,
 } from "./jsonResponsePipeline.js";
@@ -47,9 +47,9 @@ const DEFAULT_UPSTREAM_MAX_FREE_SOCKETS = 8;
 
 export type LocalExternalSendAttachment = CachedSelfUploadAttachment;
 
-export interface LocalChannelFocusMutationInput {
+export interface LocalChannelFollowMutationInput {
   agentId: string;
-  state: "focused" | "unfocused";
+  state: "following" | "unfollowed";
   channel: string;
   channelId?: string;
 }
@@ -229,7 +229,7 @@ export interface CredentialProxyOptions {
     operation?: string | null,
     sendTarget?: ProxySendTarget,
   ) => void;
-  onChannelFocusMutation?: (input: LocalChannelFocusMutationInput) => void;
+  onChannelFollowMutation?: (input: LocalChannelFollowMutationInput) => void;
   onLocalExternalSend?: (input: {
     agentId: string;
     externalRef: string;
@@ -564,7 +564,7 @@ export async function startCredentialProxy(
   const memoryCommit = localServices?.memory?.commit ?? options.onMemoryCommit;
   const memoryCommitResetError = localServices?.memory?.onResetError ?? options.onMemoryCommitResetError;
   const piiProxy = localServices?.pii ?? options.pii;
-  const applyFocusMutation = localServices?.focus?.applyMutation ?? options.onChannelFocusMutation;
+  const applyFollowMutation = localServices?.follow?.applyMutation ?? options.onChannelFollowMutation;
   const localExternalSend = localServices?.im?.sendExternalReply ?? options.onLocalExternalSend;
   const machineService = localServices?.machine;
   const selfMachineId = localServices?.machineId ?? machineService?.machineId;
@@ -888,11 +888,11 @@ export async function startCredentialProxy(
 
       const responseTransforms: JsonResponseTransform[] = [];
       const responseHeaderTransforms: Array<(headers: http.OutgoingHttpHeaders, statusCode: number) => void> = [];
-      if (declaredResponseTransforms.includes("syncChannelFocus")) {
+      if (declaredResponseTransforms.includes("syncChannelFollow")) {
         responseTransforms.push(
-          createSyncChannelFocusTransform({
+          createSyncChannelFollowTransform({
             agentId: reg.agentId,
-            applyFocusMutation,
+            applyFollowMutation,
           }),
         );
       }

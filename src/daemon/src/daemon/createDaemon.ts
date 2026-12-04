@@ -46,7 +46,7 @@ import {
   MAX_INLINE_UNREAD_MESSAGES,
 } from "../manager/unreadDelivery.js";
 import { formatHandle } from "@alook/shared/lib/discriminator";
-import { isProviderQuotaBackend, makeRuntimeConfig, resolveModelConfig, tokenUsageCapability, type DaemonFocusedChannelEntry, type DaemonFocusListResponse, type DaemonImTriggerConfig, type DiagnosticCollectCommand } from "@alook/shared";
+import { isProviderQuotaBackend, makeRuntimeConfig, resolveModelConfig, tokenUsageCapability, type DaemonFollowedChannelEntry, type DaemonFollowListResponse, type DaemonImTriggerConfig, type DiagnosticCollectCommand } from "@alook/shared";
 import { createBuiltinAgentDriverSdk, readBuiltinProviderQuota, supportsBuiltinQuotaPolling } from "@alook/agent-driver/host";
 import type { BuiltinBackendId, ProviderQuotaObservation } from "@alook/agent-driver";
 import type { HostAgentActivity, ProviderQuotaSnapshot } from "@alook/shared";
@@ -57,9 +57,9 @@ import {
 import { createSelfUpdateCommandListener } from "./selfUpdateCommand.js";
 import { createMachineStopCommandListener } from "./machineStopCommand.js";
 import {
-  ChannelFocusWatchdog,
-  type ChannelFocusWatchdogOptions,
-} from "./channelFocusWatchdog.js";
+  ChannelFollowWatchdog,
+  type ChannelFollowWatchdogOptions,
+} from "./channelFollowWatchdog.js";
 import { createDaemonAgentDriverHost } from "../manager/agentDriverHost.js";
 import { syncWorkspaceGuides } from "../drivers/workspaceGuides.js";
 import { toAgentBackendSelection } from "../runtimeConfig.js";
@@ -293,8 +293,8 @@ export interface CreateDaemonOptions {
   onStopRequested?: () => void;
   /** Fixed-code failure callback used when diagnostics is not available. */
   reportDiagnosticFailure?: (failure: DiagnosticFailureReport) => void | Promise<void>;
-  /** Injectable daemon-local channel focus clock; tests only, defaults to Node timers. */
-  channelFocusClock?: Pick<ChannelFocusWatchdogOptions, "now" | "setTimer" | "clearTimer" | "scheduleMs" | "maxConsecutiveErrors">;
+  /** Injectable daemon-local channel follow clock; tests only, defaults to Node timers. */
+  channelFollowClock?: Pick<ChannelFollowWatchdogOptions, "now" | "setTimer" | "clearTimer" | "scheduleMs" | "maxConsecutiveErrors">;
   providerQuotaReader?: (backend: BuiltinBackendId) => Promise<ProviderQuotaObservation | null>;
   /** Called after one continuous 7-day window with no new message and no working agent. */
   onSelfSleep?: () => void;
@@ -583,7 +583,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       reportAgentActivity({ agentId, state: "idle" });
     }
   };
-  let focusWatchdogRef: ChannelFocusWatchdog | null = null;
+  let followWatchdogRef: ChannelFollowWatchdog | null = null;
   const recoveryPath = opts.daemonDir ? join(opts.daemonDir, "interrupted-turns.json") : undefined;
   let interruptedTurns: z.infer<typeof interruptedTurn>[] = [];
   const localMessageEpochs = new Map<string, number>();
@@ -717,8 +717,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       sendExternalReply: ({ agentId, externalRef, text, attachments }) =>
         imConnectorManager.sendExternalReply(agentId, externalRef, text, attachments),
     },
-    focus: {
-      applyMutation: (input) => focusWatchdogRef?.applyMutation(input),
+    follow: {
+      applyMutation: (input) => followWatchdogRef?.applyMutation(input),
     },
     memory: {
       commit: ({ agentId, launchId }, input) => {
@@ -1140,22 +1140,22 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }
   }
 
-  async function fetchBotFocusesHttp(
+  async function fetchBotFollowsHttp(
     botId?: string,
-  ): Promise<Record<string, DaemonFocusedChannelEntry[]> | null> {
+  ): Promise<Record<string, DaemonFollowedChannelEntry[]> | null> {
     try {
       const query = botId ? `?botId=${encodeURIComponent(botId)}` : "";
-      const res = await fetch(`${opts.serverUrl}/api/community/daemon/focus${query}`, {
+      const res = await fetch(`${opts.serverUrl}/api/community/daemon/follow${query}`, {
         method: "GET",
         headers: { authorization: `Bearer ${opts.machineKey}` },
         signal: AbortSignal.any([stopAbort.signal, AbortSignal.timeout(5_000)]),
       });
       if (!res.ok) return null;
-      const json = (await res.json()) as Partial<DaemonFocusListResponse>;
-      if (!json || typeof json.focuses !== "object" || json.focuses === null || Array.isArray(json.focuses)) {
+      const json = (await res.json()) as Partial<DaemonFollowListResponse>;
+      if (!json || typeof json.follows !== "object" || json.follows === null || Array.isArray(json.follows)) {
         return null;
       }
-      return json.focuses;
+      return json.follows;
     } catch {
       return null;
     }
@@ -1165,10 +1165,10 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     const myRestoreEpoch = ++restoreEpoch;
     const startLocalEpochs = new Map(localMessageEpochs);
     const startWakeEpochs = new Map(serverWakeEpochs);
-    const [warmed, resync, focusSnapshot] = await Promise.all([
+    const [warmed, resync, followSnapshot] = await Promise.all([
       coldStartWarmup(),
       resyncPendingWakes(),
-      fetchBotFocusesHttp(),
+      fetchBotFollowsHttp(),
     ]);
     if (!warmed || stopping || myRestoreEpoch !== restoreEpoch) return;
     const recovered = new Set<string>();
@@ -1202,12 +1202,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
         log.warn("marked reconnect recovery failed", { agentId, error: String(error) });
       }
     }
-    if (!stopping && myRestoreEpoch === restoreEpoch && focusSnapshot) {
+    if (!stopping && myRestoreEpoch === restoreEpoch && followSnapshot) {
       const agentsSnapshot = manager.snapshot().agents;
-      for (const agentId of Object.keys(focusSnapshot)) {
-        focusWatchdogRef?.observeAgentActivity(agentId, isAgentBusy(agentsSnapshot[agentId]));
+      for (const agentId of Object.keys(followSnapshot)) {
+        followWatchdogRef?.observeAgentActivity(agentId, isAgentBusy(agentsSnapshot[agentId]));
       }
-      focusWatchdogRef?.hydrateAll(focusSnapshot);
+      followWatchdogRef?.hydrateAll(followSnapshot);
     }
   }
 
@@ -1490,7 +1490,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onAgentActivity: (info) => {
       if (stopping) return;
       selfSleepScheduler?.observeAgentActivity(info.agentId, info.state === "running");
-      focusWatchdogRef?.observeAgentActivity(info.agentId, info.state !== "idle");
+      followWatchdogRef?.observeAgentActivity(info.agentId, info.state !== "idle");
       void activeRuntimeTracker.observeActivity(info.agentId, info.state, {
         backendId: managerRef?.agentBackendId(info.agentId) ?? null,
         model: managerRef?.agentCurrentModel(info.agentId) ?? null,
@@ -1520,7 +1520,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onTurnCompleted: ({ agentId, ok }) => {
       if (!stopping) {
         emitTypingStopsForActiveScopes(agentId);
-        focusWatchdogRef?.observeTurnOutcome(agentId, ok);
+        followWatchdogRef?.observeTurnOutcome(agentId, ok);
       }
     },
     onTokenUsageStatus: ({ agentId, backendId, status }) => { tokenUsageAvailability.set(agentId, { backendId, status }); reportTelemetryForIdleAgent(agentId); },
@@ -1546,7 +1546,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onBotAuditEvent: (agentId, event, context) => {
       emitBotAuditEvent(agentId, event, context);
       if (event.kind === "error") {
-        focusWatchdogRef?.observeTurnOutcome(agentId, false);
+        followWatchdogRef?.observeTurnOutcome(agentId, false);
       }
     },
     // Idle hibernation / stall-recovery stops the subprocess without a
@@ -1604,7 +1604,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       }
       const typingChannels = resolveInlinedTypingChannels(formatted.ackCursors, fallbackTypingChannels);
       for (const cursor of formatted.ackCursors) {
-        focusWatchdogRef?.observeIncomingChannelMessage(agentId, cursor.channel, cursor.channelId);
+        followWatchdogRef?.observeIncomingChannelMessage(agentId, cursor.channel, cursor.channelId);
       }
       return {
         kind: "deliver",
@@ -1623,7 +1623,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   });
   managerRef = manager;
   manager.start();
-  focusWatchdogRef = new ChannelFocusWatchdog({
+  followWatchdogRef = new ChannelFollowWatchdog({
     deliver: (agentId, message) => {
       if (manager.snapshot().agents[agentId]) {
         manager.deliver(agentId, message);
@@ -1631,12 +1631,12 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       }
       return deliverLocalMessage(agentId, message);
     },
-    syncAgentFocus: async (agentId) => {
-      const snapshot = await fetchBotFocusesHttp(agentId);
+    syncAgentFollow: async (agentId) => {
+      const snapshot = await fetchBotFollowsHttp(agentId);
       if (!snapshot) return null;
       return snapshot[agentId] ?? [];
     },
-    ...opts.channelFocusClock,
+    ...opts.channelFollowClock,
   });
 
   // Periodic `daemon status` snapshot (batch E2): the daemon has no IPC, so it
@@ -1769,7 +1769,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
   channel.onWakeDesiredAdvance((cmd) => {
     serverWakeEpochs.set(cmd.agentId, (serverWakeEpochs.get(cmd.agentId) ?? 0) + 1);
     selfSleepScheduler?.observeMessage();
-    focusWatchdogRef?.observeIncomingChannelMessage(cmd.agentId, cmd.unreadNotice.channel);
+    followWatchdogRef?.observeIncomingChannelMessage(cmd.agentId, cmd.unreadNotice.channel);
   });
   channel.onCommand((cmd) => {
     if (
@@ -1786,7 +1786,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     localMessageEpochs.set(agentId, (localMessageEpochs.get(agentId) ?? 0) + 1);
     try { clearInterruptedTurn(agentId); }
     catch { interruptedTurns = interruptedTurns.filter(record => record.agentId !== agentId); log.warn("interrupted turn cancellation persistence failed"); }
-    focusWatchdogRef?.clearAgent(agentId);
+    followWatchdogRef?.clearAgent(agentId);
   });
   channel.onCommand((cmd) => {
     handleBotFrame(cmd);
@@ -1890,7 +1890,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       });
       manager.beginShutdown();
       selfSleepScheduler?.stop();
-      focusWatchdogRef?.stop();
+      followWatchdogRef?.stop();
 
       for (const agentId of [...typingHeartbeats.keys()]) {
         try { emitTypingStopsAndClear(agentId); } catch (error) { failures.push(error); }

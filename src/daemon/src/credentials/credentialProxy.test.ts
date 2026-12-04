@@ -11,7 +11,7 @@ import {
   type RunningProxy,
 } from "./credentialProxy";
 import { createProxyServerApi } from "../cli/proxyServerApi";
-import { ChannelFocusWatchdog } from "../daemon/channelFocusWatchdog";
+import { ChannelFollowWatchdog } from "../daemon/channelFollowWatchdog";
 
 const REAL_KEY = "sk_real_SUPER_SECRET";
 
@@ -1648,11 +1648,11 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     }
   });
 
-  it("syncs channel focus on 2xx message send and strips internal channelId before returning to CLI", async () => {
+  it("syncs channel follow on 2xx message send and strips internal channelId before returning to CLI", async () => {
     let responseBody = JSON.stringify({
       state: "sent",
       message: { seq: "#7", channel: "/s#0001/c1", sender: "@a", content: { text: "ok" }, time: "" },
-      focus: { state: "focused", channelId: "ch_secret_id", channel: "/s#0001/c1" },
+      follow: { state: "following", channelId: "ch_secret_id", channel: "/s#0001/c1" },
     });
     const seen: string[] = [];
     const server = http.createServer((req, res) => {
@@ -1668,52 +1668,52 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     const addr = server.address() as { port: number };
     upstreamClose = () => new Promise<void>((r) => server.close(() => r()));
 
-    const watchdog = new ChannelFocusWatchdog({ deliver: vi.fn() });
-    const onChannelFocusMutation = vi.fn((input: { agentId: string; state: "focused" | "unfocused"; channel: string; channelId?: string }) =>
+    const watchdog = new ChannelFollowWatchdog({ deliver: vi.fn() });
+    const onChannelFollowMutation = vi.fn((input: { agentId: string; state: "following" | "unfollowed"; channel: string; channelId?: string }) =>
       watchdog.applyMutation(input));
 
     const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
-    proxy = await startCredentialProxy(broker, { onChannelFocusMutation });
-    const reg = broker.mint("agent-focus", "l", ["send", "read"], REAL_KEY);
+    proxy = await startCredentialProxy(broker, { onChannelFollowMutation });
+    const reg = broker.mint("agent-follow", "l", ["send", "read"], REAL_KEY);
     const api = createProxyServerApi({ proxyUrl: proxy.url, voucher: reg.voucher });
 
     try {
       const startRes = await api.send({
-        agentId: "agent-focus",
+        agentId: "agent-follow",
         channel: "/s#0001/c1",
         content: { text: "claiming" },
-        focus: "start",
+        follow: "start",
       });
-      expect(JSON.parse(seen[0]!)).toMatchObject({ focus: "start" });
+      expect(JSON.parse(seen[0]!)).toMatchObject({ follow: "start" });
       expect(startRes).toMatchObject({
         state: "sent",
-        focus: { state: "focused", channel: "/s#0001/c1" },
+        follow: { state: "following", channel: "/s#0001/c1" },
       });
-      expect((startRes as { focus?: Record<string, unknown> }).focus?.channelId).toBeUndefined();
-      expect(onChannelFocusMutation).toHaveBeenCalledWith({
-        agentId: "agent-focus",
-        state: "focused",
+      expect((startRes as { follow?: Record<string, unknown> }).follow?.channelId).toBeUndefined();
+      expect(onChannelFollowMutation).toHaveBeenCalledWith({
+        agentId: "agent-follow",
+        state: "following",
         channelId: "ch_secret_id",
         channel: "/s#0001/c1",
       });
-      expect(watchdog.hasFocusedChannels("agent-focus")).toBe(true);
+      expect(watchdog.hasFollowedChannels("agent-follow")).toBe(true);
 
       responseBody = JSON.stringify({
         state: "sent",
         message: { seq: "#8", channel: "/s#0001/c1", sender: "@a", content: { text: "done" }, time: "" },
-        focus: { state: "unfocused", channelId: "ch_secret_id", channel: "/s#0001/c1" },
+        follow: { state: "unfollowed", channelId: "ch_secret_id", channel: "/s#0001/c1" },
       });
       const endRes = await api.send({
-        agentId: "agent-focus",
+        agentId: "agent-follow",
         channel: "/s#0001/c1",
         content: { text: "done" },
-        focus: "end",
+        follow: "end",
       });
       expect(endRes).toMatchObject({
         state: "sent",
-        focus: { state: "unfocused", channel: "/s#0001/c1" },
+        follow: { state: "unfollowed", channel: "/s#0001/c1" },
       });
-      expect(watchdog.hasFocusedChannels("agent-focus")).toBe(false);
+      expect(watchdog.hasFollowedChannels("agent-follow")).toBe(false);
     } finally {
       watchdog.stop();
     }

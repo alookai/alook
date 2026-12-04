@@ -99,7 +99,7 @@ describe("Step 1.1: Declarative PROXY_ROUTE_TABLE fail-closed invariants", () =>
 });
 
 describe("Step 1.2: Composable JsonResponsePipeline", () => {
-  it("composes syncChannelFocus and annotatePii in a single pass, syncing focus and stripping internal channelId", async () => {
+  it("composes syncChannelFollow and annotatePii in a single pass, syncing follow state and stripping internal channelId", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pipeline-pii-"));
     cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
     const piiStore = new PiiStore(path.join(dir, "state"));
@@ -111,17 +111,17 @@ describe("Step 1.2: Composable JsonResponsePipeline", () => {
         JSON.stringify({
           state: "sent",
           message: { channel: "/team#1234/general", seq: "#42" },
-          focus: { state: "focused", channelId: "ch_internal_1", channel: "/team#1234/general" },
+          follow: { state: "following", channelId: "ch_internal_1", channel: "/team#1234/general" },
         }),
       );
     });
-    const focusSpy = vi.fn();
+    const followSpy = vi.fn();
     const broker = new CredentialBroker({ upstreamBaseUrl: upstream.url, voucherDir: path.join(dir, "vouchers") });
     const proxy = await startCredentialProxy(broker, {
       localServices: {
         pii: piiStore,
-        focus: {
-          applyMutation: focusSpy,
+        follow: {
+          applyMutation: followSpy,
         },
       },
     });
@@ -137,7 +137,7 @@ describe("Step 1.2: Composable JsonResponsePipeline", () => {
       body: JSON.stringify({
         channel: "/team#1234/general",
         content: { text: "Contact alice@example.com ASAP" },
-        focus: "start",
+        follow: "start",
       }),
     });
 
@@ -147,12 +147,12 @@ describe("Step 1.2: Composable JsonResponsePipeline", () => {
     expect(json).toEqual({
       state: "sent",
       message: { channel: "/team#1234/general", seq: "#42" },
-      focus: { state: "focused", channel: "/team#1234/general" },
+      follow: { state: "following", channel: "/team#1234/general" },
       pii: { triggeredFilters: [{ id: "builtin.emails", name: "Email addresses" }] },
     });
-    expect(focusSpy).toHaveBeenCalledExactlyOnceWith({
+    expect(followSpy).toHaveBeenCalledExactlyOnceWith({
       agentId: "bot-a",
-      state: "focused",
+      state: "following",
       channelId: "ch_internal_1",
       channel: "/team#1234/general",
     });

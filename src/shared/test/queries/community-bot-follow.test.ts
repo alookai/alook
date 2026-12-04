@@ -5,7 +5,7 @@ import Sqlite from "better-sqlite3"
 import { drizzle } from "drizzle-orm/better-sqlite3"
 import { describe, expect, it } from "vitest"
 import type { Database } from "../../src/db"
-import * as q from "../../src/db/queries/community/bot-focus"
+import * as q from "../../src/db/queries/community/bot-follow"
 
 const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), "../../../web/migrations")
 
@@ -77,45 +77,45 @@ function seedFixture(sqlite: Sqlite.Database) {
   `)
 }
 
-describe("communityBotFocus queries (real migrations)", () => {
+describe("communityBotFollow queries (real migrations)", () => {
   it("supports set, has, duplicate PK rejection, clear, and FK cascade on channel/bot delete", async () => {
     const { sqlite, db } = openMigratedSqlite()
     try {
       seedFixture(sqlite)
-      expect(await q.hasBotChannelFocus(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(false)
+      expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(false)
 
-      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:01:00.000Z" })
-      expect(await q.hasBotChannelFocus(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(true)
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:01:00.000Z" })
+      expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(true)
 
       await expect(
-        q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:02:00.000Z" }),
+        q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:02:00.000Z" }),
       ).rejects.toThrow(/UNIQUE constraint failed/)
 
-      await q.buildClearBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_pub" })
-      expect(await q.hasBotChannelFocus(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(false)
+      await q.buildClearBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub" })
+      expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(false)
 
-      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_priv" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_priv" })
       sqlite.prepare("DELETE FROM community_channel WHERE id = ?").run("ch_priv")
-      expect(await q.hasBotChannelFocus(db, { botId: "bot_1", channelId: "ch_priv" })).toBe(false)
+      expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_priv" })).toBe(false)
     } finally {
       sqlite.close()
     }
   })
 
-  it("lists readable focused channels scoped by machineId and optional botId across text, thread, DM, and group DM", async () => {
+  it("lists readable followed channels scoped by machineId and optional botId across text, thread, DM, and group DM", async () => {
     const { sqlite, db } = openMigratedSqlite()
     try {
       seedFixture(sqlite)
-      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:01:00.000Z" })
-      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_thread", now: "2026-12-04T06:02:00.000Z" })
-      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_dm", now: "2026-12-04T06:03:00.000Z" })
-      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_group", now: "2026-12-04T06:04:00.000Z" })
-      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_1", channelId: "ch_priv", now: "2026-12-04T06:05:00.000Z" })
-      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_2", channelId: "ch_priv", now: "2026-12-04T06:06:00.000Z" })
-      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_inactive", channelId: "ch_pub", now: "2026-12-04T06:07:00.000Z" })
-      await q.buildSetBotChannelFocusStatement(db, { botId: "bot_other_machine", channelId: "ch_pub", now: "2026-12-04T06:08:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:01:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_thread", now: "2026-12-04T06:02:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_dm", now: "2026-12-04T06:03:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_group", now: "2026-12-04T06:04:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_priv", now: "2026-12-04T06:05:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_2", channelId: "ch_priv", now: "2026-12-04T06:06:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_inactive", channelId: "ch_pub", now: "2026-12-04T06:07:00.000Z" })
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_other_machine", channelId: "ch_pub", now: "2026-12-04T06:08:00.000Z" })
 
-      const all = await q.listBotChannelFocusesForMachine(db, "machine_1")
+      const all = await q.listBotChannelFollowsForMachine(db, "machine_1")
       expect(Object.keys(all)).toEqual(["bot_1"])
       expect(all.bot_1?.map((e) => e.channel)).toEqual([
         "/Alook#5620/gus-infra",
@@ -128,9 +128,9 @@ describe("communityBotFocus queries (real migrations)", () => {
       expect(all.bot_inactive).toBeUndefined()
       expect(all.bot_other_machine).toBeUndefined()
 
-      // Removing private-channel access hides the stale focus row immediately.
+      // Removing private-channel access hides the stale follow row immediately.
       sqlite.prepare("DELETE FROM community_channel_member WHERE id = ?").run("cm_priv_1")
-      const single = await q.listBotChannelFocusesForMachine(db, "machine_1", { botId: "bot_1" })
+      const single = await q.listBotChannelFollowsForMachine(db, "machine_1", { botId: "bot_1" })
       expect(single.bot_1?.map((e) => e.channel)).toEqual([
         "/Alook#5620/gus-infra",
         "/Alook#5620/gus-infra/#2608",
@@ -140,7 +140,7 @@ describe("communityBotFocus queries (real migrations)", () => {
 
       // Archiving a thread excludes it immediately without affecting its unarchived parent.
       sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = ?").run("ch_thread")
-      const afterThreadArchive = await q.listBotChannelFocusesForMachine(db, "machine_1", { botId: "bot_1" })
+      const afterThreadArchive = await q.listBotChannelFollowsForMachine(db, "machine_1", { botId: "bot_1" })
       expect(afterThreadArchive.bot_1?.map((e) => e.channel)).toEqual([
         "/Alook#5620/gus-infra",
         "/.dm/Alice#0001",
@@ -150,30 +150,30 @@ describe("communityBotFocus queries (real migrations)", () => {
       // Archiving a parent channel excludes both the parent and its child threads.
       sqlite.prepare("UPDATE community_channel SET archived = 0 WHERE id = ?").run("ch_thread")
       sqlite.prepare("UPDATE community_channel SET archived = 1 WHERE id = ?").run("ch_pub")
-      const afterParentArchive = await q.listBotChannelFocusesForMachine(db, "machine_1", { botId: "bot_1" })
+      const afterParentArchive = await q.listBotChannelFollowsForMachine(db, "machine_1", { botId: "bot_1" })
       expect(afterParentArchive.bot_1?.map((e) => e.channel)).toEqual([
         "/.dm/Alice#0001",
         "/.group/ch_group",
       ])
 
       // Querying a bot from another machine returns empty list for that botId.
-      const foreign = await q.listBotChannelFocusesForMachine(db, "machine_1", { botId: "bot_other_machine" })
+      const foreign = await q.listBotChannelFollowsForMachine(db, "machine_1", { botId: "bot_other_machine" })
       expect(foreign).toEqual({ bot_other_machine: [] })
     } finally {
       sqlite.close()
     }
   })
 
-  it("uses indexed lookup plans with no full table scans on focus and FK cascade", () => {
+  it("uses indexed lookup plans with no full table scans on follow and FK cascade", () => {
     const { sqlite } = openMigratedSqlite()
     try {
       const lookupPlan = sqlite
-        .prepare("EXPLAIN QUERY PLAN SELECT channel_id FROM community_bot_channel_focus WHERE bot_id = ? AND channel_id = ? LIMIT 1")
+        .prepare("EXPLAIN QUERY PLAN SELECT channel_id FROM community_bot_channel_follow WHERE bot_id = ? AND channel_id = ? LIMIT 1")
         .all("bot_1", "ch_pub") as Array<{ detail: string }>
       expect(lookupPlan.some((row) => row.detail.includes("SCAN"))).toBe(false)
 
       const channelDeletePlan = sqlite
-        .prepare("EXPLAIN QUERY PLAN SELECT bot_id FROM community_bot_channel_focus WHERE channel_id = ?")
+        .prepare("EXPLAIN QUERY PLAN SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = ?")
         .all("ch_pub") as Array<{ detail: string }>
       expect(channelDeletePlan.some((row) => row.detail.includes("SCAN"))).toBe(false)
     } finally {

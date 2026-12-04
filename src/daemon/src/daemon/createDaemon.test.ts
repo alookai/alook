@@ -43,7 +43,7 @@ import {
   type DaemonSelfSleepClock,
 } from "./daemonSelfSleep";
 import { createTimelineRecorder, readRecentEntries } from "../timeline/index.js";
-import { ChannelFocusWatchdog } from "./channelFocusWatchdog";
+import { ChannelFollowWatchdog } from "./channelFollowWatchdog";
 
 const timelineSweepHarness = vi.hoisted(() => {
   let implementation: (workingDirectoryBase: string) => Promise<unknown> =
@@ -397,18 +397,18 @@ function daemonSessionFactory(
 }
 
 describe("daemon durable local work", () => {
-  it("keeps unread wake delivery working when focus observation throws unexpectedly", async () => {
+  it("keeps unread wake delivery working when follow observation throws unexpectedly", async () => {
     const root = mkdtempSync(join(tmpdir(), "daemon-recover-io-"));
     startupSweepDirs.push(root);
     mkdirSync(join(root, "a"));
     const sockets: FakeSocket[] = [];
     const starts = vi.fn();
-    vi.spyOn(ChannelFocusWatchdog.prototype, "observeIncomingChannelMessage").mockImplementation(() => {
-      throw new Error("unexpected focus error");
+    vi.spyOn(ChannelFollowWatchdog.prototype, "observeIncomingChannelMessage").mockImplementation(() => {
+      throw new Error("unexpected follow error");
     });
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
       if (String(input).includes("/daemon/bots")) return Response.json({ bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }] });
-      if (String(input).includes("/daemon/focus")) return Response.json({ focuses: {} });
+      if (String(input).includes("/daemon/follow")) return Response.json({ follows: {} });
       if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
       return Response.json({ attempted: 0 });
     }));
@@ -450,24 +450,24 @@ describe("daemon durable local work", () => {
     } finally { release(); await daemon.stop(); }
   });
 
-  it("hydrates server-persisted focused channels on daemon restart/reconnect and verifies before waking", async () => {
-    const root = mkdtempSync(join(tmpdir(), "daemon-recover-focus-"));
+  it("hydrates server-persisted followed channels on daemon restart/reconnect and verifies before waking", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-recover-follow-"));
     startupSweepDirs.push(root);
     mkdirSync(join(root, "a"));
     const sockets: FakeSocket[] = [];
     const starts: string[] = [];
     const timers: Array<{ callback: () => void; delay: number; cancelled: boolean }> = [];
     let now = 1000;
-    let serverFocuses: Array<{ channelId: string; channel: string; updatedAt: string }> = [
+    let serverFollows: Array<{ channelId: string; channel: string; updatedAt: string }> = [
       { channelId: "ch_1", channel: "/demo#1234/general", updatedAt: "2026-12-04T06:00:00.000Z" },
     ];
-    const focusFetchUrls: string[] = [];
+    const followFetchUrls: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "a", name: "A", discriminator: "0001", runtime: "codex" }] });
-      if (url.includes("/daemon/focus")) {
-        focusFetchUrls.push(url);
-        return Response.json({ focuses: { a: serverFocuses } });
+      if (url.includes("/daemon/follow")) {
+        followFetchUrls.push(url);
+        return Response.json({ follows: { a: serverFollows } });
       }
       if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
       return Response.json({ attempted: 0 });
@@ -476,7 +476,7 @@ describe("daemon durable local work", () => {
     const daemon = await createDaemon({
       daemonDir: root,
       workingDirectoryBase: root,
-      machineKey: "cmk_focus_restart",
+      machineKey: "cmk_follow_restart",
       serverUrl: "http://server.invalid",
       serverWsUrl: "ws://x",
       webSocketFactory: factory(sockets) as never,
@@ -488,7 +488,7 @@ describe("daemon durable local work", () => {
         return s;
       },
       capabilities: ["send"],
-      channelFocusClock: {
+      channelFollowClock: {
         now: () => now,
         setTimer: (callback, delay) => {
           const timer = { callback, delay, cancelled: false };
@@ -505,18 +505,18 @@ describe("daemon durable local work", () => {
       sockets[0].emit("open");
       await vi.waitFor(() => expect(timers).toHaveLength(1));
       expect(timers[0]!.delay).toBe(60_000);
-      expect(focusFetchUrls[0]).toBe("http://server.invalid/api/community/daemon/focus");
+      expect(followFetchUrls[0]).toBe("http://server.invalid/api/community/daemon/follow");
 
       timers[0]!.callback();
       await vi.waitFor(() => expect(starts).toHaveLength(1));
       expect(starts[0]).toContain("/demo#1234/general");
-      expect(focusFetchUrls[1]).toBe("http://server.invalid/api/community/daemon/focus?botId=a");
+      expect(followFetchUrls[1]).toBe("http://server.invalid/api/community/daemon/follow?botId=a");
 
       // While bot is still busy, no second timer is armed.
       expect(timers).toHaveLength(1);
 
-      // Once turn completes and bot becomes idle, next timer arms at 5m; if server focus is now empty, wake is skipped.
-      serverFocuses = [];
+      // Once turn completes and bot becomes idle, next timer arms at 5m; if server follow is now empty, wake is skipped.
+      serverFollows = [];
       await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(timers).toHaveLength(2));
       expect(timers[1]!.delay).toBe(5 * 60_000);
@@ -1368,7 +1368,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
   }, 30_000);
 
-  it("routes focus watchdog expiry through the manager, resets on focused wake, and stops on agent:stop/daemon stop", async () => {
+  it("routes follow watchdog expiry through the manager, resets on followed wake, and stops on agent:stop/daemon stop", async () => {
     const realFetch = globalThis.fetch;
     const sockets: FakeSocket[] = [];
     const timers: Array<{ callback: () => void; delay: number; cancelled: boolean }> = [];
@@ -1391,9 +1391,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (url.includes("/daemon/bots")) {
         return Response.json({ bots: [{ id: "bot_1", name: "Bot", discriminator: "0001", runtime: "mock" }] });
       }
-      if (url.includes("/daemon/focus")) {
+      if (url.includes("/daemon/follow")) {
         return Response.json({
-          focuses: {
+          follows: {
             bot_1: [{ channelId: "c1", channel: "/demo#1234/general", updatedAt: "2026-12-04T06:00:00.000Z" }],
           },
         });
@@ -1403,7 +1403,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 
     const sessions: DaemonFakeSession[] = [];
     const daemon = await createDaemon({
-      machineKey: "cmk_focus",
+      machineKey: "cmk_follow",
       serverUrl: "http://server.invalid",
       serverWsUrl: "ws://x",
       webSocketFactory: factory(sockets) as never,
@@ -1415,7 +1415,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         return s;
       },
       capabilities: ["send"],
-      channelFocusClock: {
+      channelFollowClock: {
         now: () => now,
         setTimer: (callback, delay) => {
           const timer = { callback, delay, cancelled: false, unref() {} };
@@ -1434,25 +1434,25 @@ for await (const line of createInterface({ input: process.stdin })) {
       frame.type === "agent_wake_ack" && frame.launchId === launchId && frame.status === "ok");
     const stopAcked = () => sentFrames().some((frame) =>
       frame.type === "agent_stopped_ack" && frame.agentId === "bot_1" && frame.status === "ok");
-    const focusDeliveries = () => deliver.mock.calls.filter(([, message]) =>
-      typeof message.id === "string" && message.id.includes(":focus:"));
+    const followDeliveries = () => deliver.mock.calls.filter(([, message]) =>
+      typeof message.id === "string" && message.id.includes(":follow:"));
 
     try {
       sockets[0]!.emit("open");
       await vi.waitFor(() => expect(timers.length).toBeGreaterThanOrEqual(1));
       expect(timers[0]!.delay).toBe(60_000);
 
-      // First watchdog fire -> delivers focus prompt; after turn ends, arms at 5m.
+      // First watchdog fire -> delivers follow prompt; after turn ends, arms at 5m.
       timers[0]!.callback();
-      await vi.waitFor(() => expect(focusDeliveries()).toHaveLength(1));
-      expect(focusDeliveries()[0]).toEqual(["bot_1", expect.objectContaining({
+      await vi.waitFor(() => expect(followDeliveries()).toHaveLength(1));
+      expect(followDeliveries()[0]).toEqual(["bot_1", expect.objectContaining({
         text: expect.stringContaining("/demo#1234/general"),
       })]);
       await vi.waitFor(() => expect(sessions).toHaveLength(1));
       await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(timers.at(-1)?.delay).toBe(5 * 60_000));
 
-      // Incoming wake on focused channel resets backoff back to 1m once idle again.
+      // Incoming wake on followed channel resets backoff back to 1m once idle again.
       sockets[0]!.emit("message", JSON.stringify({
         type: "agent:wake",
         agentId: "bot_1",
@@ -1464,14 +1464,14 @@ for await (const line of createInterface({ input: process.stdin })) {
       await sessions[0]!.fire("runtime_event", { kind: "turn_end" });
       await vi.waitFor(() => expect(timers.at(-1)?.delay).toBe(60_000));
 
-      // agent:stop cancels local focus timer.
+      // agent:stop cancels local follow timer.
       const beforeStopTimer = timers.at(-1)!;
       sockets[0]!.emit("message", JSON.stringify({ type: "agent:stop", agentId: "bot_1" }));
       await vi.waitFor(() => expect(stopAcked()).toBe(true));
       expect(beforeStopTimer.cancelled).toBe(true);
 
       await daemon.stop();
-      expect(focusDeliveries()).toHaveLength(1);
+      expect(followDeliveries()).toHaveLength(1);
     } finally {
       // stop is idempotent enough for the failure path and keeps the loopback
       // server from leaking if an assertion above throws early.
@@ -1479,7 +1479,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
   });
 
-  it("trips the 3-consecutive-error focus circuit breaker on failed turn_completed events without resetting on onTurnCompleted", async () => {
+  it("trips the 3-consecutive-error follow circuit breaker on failed turn_completed events without resetting on onTurnCompleted", async () => {
     const realFetch = globalThis.fetch;
     const sockets: FakeSocket[] = [];
     const timers: Array<{ callback: () => void; delay: number; cancelled: boolean }> = [];
@@ -1492,9 +1492,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (url.includes("/daemon/bots")) {
         return Response.json({ bots: [{ id: "bot_err", name: "BotErr", discriminator: "0002", runtime: "mock" }] });
       }
-      if (url.includes("/daemon/focus")) {
+      if (url.includes("/daemon/follow")) {
         return Response.json({
-          focuses: {
+          follows: {
             bot_err: [{ channelId: "c1", channel: "/demo#1234/general", updatedAt: "2026-12-04T06:00:00.000Z" }],
           },
         });
@@ -1504,7 +1504,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 
     const sessions: DaemonFakeSession[] = [];
     const daemon = await createDaemon({
-      machineKey: "cmk_focus_err",
+      machineKey: "cmk_follow_err",
       serverUrl: "http://server.invalid",
       serverWsUrl: "ws://x",
       webSocketFactory: factory(sockets) as never,
@@ -1516,7 +1516,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         return s;
       },
       capabilities: ["send"],
-      channelFocusClock: {
+      channelFollowClock: {
         now: () => now,
         setTimer: (callback, delay) => {
           const timer = { callback, delay, cancelled: false, unref() {} };
@@ -1530,8 +1530,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       },
     });
 
-    const focusDeliveries = () => deliver.mock.calls.filter(([, message]) =>
-      typeof message.id === "string" && message.id.includes(":focus:"));
+    const followDeliveries = () => deliver.mock.calls.filter(([, message]) =>
+      typeof message.id === "string" && message.id.includes(":follow:"));
     const activeTimers = () => timers.filter((timer) => !timer.cancelled);
     const fireFailedTurn = async (turnId: string) => {
       await sessions[0]!.fire("agent_event", {
@@ -1554,7 +1554,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       const t1 = activeTimers()[0]!;
       t1.cancelled = true;
       t1.callback();
-      await vi.waitFor(() => expect(focusDeliveries()).toHaveLength(1));
+      await vi.waitFor(() => expect(followDeliveries()).toHaveLength(1));
       await vi.waitFor(() => expect(sessions).toHaveLength(1));
       await fireFailedTurn("fail-1");
       await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
@@ -1564,7 +1564,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       const t2 = activeTimers()[0]!;
       t2.cancelled = true;
       t2.callback();
-      await vi.waitFor(() => expect(focusDeliveries()).toHaveLength(2));
+      await vi.waitFor(() => expect(followDeliveries()).toHaveLength(2));
       await fireFailedTurn("fail-2");
       await vi.waitFor(() => expect(activeTimers()).toHaveLength(1));
       expect(activeTimers()[0]!.delay).toBe(15 * 60_000);
@@ -1573,11 +1573,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       const t3 = activeTimers()[0]!;
       t3.cancelled = true;
       t3.callback();
-      await vi.waitFor(() => expect(focusDeliveries()).toHaveLength(3));
+      await vi.waitFor(() => expect(followDeliveries()).toHaveLength(3));
       await fireFailedTurn("fail-3");
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(activeTimers()).toHaveLength(0);
-      expect(focusDeliveries()).toHaveLength(3);
+      expect(followDeliveries()).toHaveLength(3);
 
       // Clean turn after an incoming wake clears the circuit breaker and re-arms at 1m.
       sockets[0]!.emit("message", JSON.stringify({

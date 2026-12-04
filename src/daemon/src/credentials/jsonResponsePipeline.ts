@@ -125,11 +125,11 @@ export function pipeJsonResponse(
   });
 }
 
-export function createSyncChannelFocusTransform(args: {
+export function createSyncChannelFollowTransform(args: {
   agentId: string;
-  applyFocusMutation?: (input: {
+  applyFollowMutation?: (input: {
     agentId: string;
-    state: "focused" | "unfocused";
+    state: "following" | "unfollowed";
     channel: string;
     channelId?: string;
   }) => void;
@@ -137,36 +137,36 @@ export function createSyncChannelFocusTransform(args: {
   return (ctx) => {
     if (
       ctx.body.state !== "sent"
-      || !ctx.body.focus
-      || typeof ctx.body.focus !== "object"
-      || Array.isArray(ctx.body.focus)
+      || !ctx.body.follow
+      || typeof ctx.body.follow !== "object"
+      || Array.isArray(ctx.body.follow)
     ) {
       return;
     }
-    const rawFocus = ctx.body.focus as {
+    const rawFollow = ctx.body.follow as {
       state?: unknown;
       channel?: unknown;
       channelId?: unknown;
     };
-    const state = rawFocus.state === "focused" || rawFocus.state === "unfocused" ? rawFocus.state : null;
-    const channel = typeof rawFocus.channel === "string" && rawFocus.channel.trim().length > 0
-      ? rawFocus.channel.trim()
+    const state = rawFollow.state === "following" || rawFollow.state === "unfollowed" ? rawFollow.state : null;
+    const channel = typeof rawFollow.channel === "string" && rawFollow.channel.trim().length > 0
+      ? rawFollow.channel.trim()
       : null;
-    const channelId = typeof rawFocus.channelId === "string" && rawFocus.channelId.trim().length > 0
-      ? rawFocus.channelId.trim()
+    const channelId = typeof rawFollow.channelId === "string" && rawFollow.channelId.trim().length > 0
+      ? rawFollow.channelId.trim()
       : undefined;
     if (state && channel) {
-      args.applyFocusMutation?.({
+      args.applyFollowMutation?.({
         agentId: args.agentId,
         state,
         channel,
         ...(channelId ? { channelId } : {}),
       });
     }
-    if ("channelId" in rawFocus) {
-      const publicFocus: Record<string, unknown> = { ...rawFocus };
-      delete publicFocus.channelId;
-      ctx.body = { ...ctx.body, focus: publicFocus };
+    if ("channelId" in rawFollow) {
+      const publicFollow: Record<string, unknown> = { ...rawFollow };
+      delete publicFollow.channelId;
+      ctx.body = { ...ctx.body, follow: publicFollow };
       ctx.bodyModified = true;
     }
   };

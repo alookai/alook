@@ -676,8 +676,8 @@ export const communityMessageTag = sqliteTable(
   ]
 );
 
-export const communityBotChannelFocus = sqliteTable(
-  "community_bot_channel_focus",
+export const communityBotChannelFollow = sqliteTable(
+  "community_bot_channel_follow",
   {
     botId: text("bot_id")
       .notNull()
@@ -694,6 +694,6 @@ export const communityBotChannelFocus = sqliteTable(
   },
   (t) => [
     primaryKey({ columns: [t.botId, t.channelId] }),
-    index("idx_community_bot_channel_focus_channel_id").on(t.channelId),
+    index("idx_community_bot_channel_follow_channel_id").on(t.channelId),
   ]
 );

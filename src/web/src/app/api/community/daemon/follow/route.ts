@@ -11,9 +11,9 @@ export const GET = withAuth(machineAuthPolicy, async (req, ctx) => {
     return NextResponse.json({ error: "invalid botId" }, { status: 400 })
   }
   const db = getPrimaryDb(ctx.env.DB)
-  const focuses = await withD1Retry(
-    () => queries.communityBotFocus.listBotChannelFocusesForMachine(db, ctx.machineId, { botId }),
-    { route: "community/daemon/focus" },
+  const follows = await withD1Retry(
+    () => queries.communityBotFollow.listBotChannelFollowsForMachine(db, ctx.machineId, { botId }),
+    { route: "community/daemon/follow" },
   )
-  return NextResponse.json({ focuses })
+  return NextResponse.json({ follows })
 })

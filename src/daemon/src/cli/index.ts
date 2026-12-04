@@ -310,8 +310,8 @@ async function dispatchSend(
   }
   const sent = `${res.message.channel}${res.message.seq}`;
   const pii = { ...(res.pii?.triggeredFilters.length ? { pii: res.pii } : {}), ...(res.message.content.pages?.length ? { pages: res.message.content.pages } : {}) };
-  const focus = res.focus ? { focus: { state: res.focus.state, channel: res.focus.channel } } : {};
-  return { sent, ...pii, ...focus };
+  const follow = res.follow ? { follow: { state: res.follow.state, channel: res.follow.channel } } : {};
+  return { sent, ...pii, ...follow };
 }
 
 export type LocalPageCoverCapturer = (directory: string, options?: LocalPagePreviewOptions) => Promise<LocalPagePreviewResult>;
@@ -349,18 +349,18 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
   const externalRef = (opts.externalRef as string | undefined)?.trim();
   const attachmentIds = Array.isArray(opts.attachment) ? (opts.attachment as string[]) : [];
 
-  const startFocus = opts.startFocus === true;
-  const endFocus = opts.endFocus === true;
-  if (startFocus && endFocus) {
-    throw new CliError("message send: --start-focus and --end-focus are mutually exclusive");
+  const startFollow = opts.follow === true;
+  const endFollow = opts.unfollow === true;
+  if (startFollow && endFollow) {
+    throw new CliError("message send: --follow and --unfollow are mutually exclusive");
   }
-  const focus = startFocus ? "start" : endFocus ? "end" : undefined;
+  const follow = startFollow ? "start" : endFollow ? "end" : undefined;
 
   if (externalRef && channel) {
     throw new CliError("message send: --external-ref and --target are mutually exclusive");
   }
   if (externalRef) {
-    if (focus) throw new CliError("message send: cannot combine --external-ref with --start-focus or --end-focus");
+    if (follow) throw new CliError("message send: cannot combine --external-ref with --follow or --unfollow");
     if (opts.ask === true) throw new CliError("message send: cannot combine --external-ref with --ask");
     if (opts.page) throw new CliError("message send: cannot combine --external-ref with --page");
     if (opts.reply !== undefined && opts.reply !== "") throw new CliError("message send: cannot combine --external-ref with --reply");
@@ -443,7 +443,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
       question: validated.data,
       replyToSeq,
       nonce,
-      ...(focus ? { focus } : {}),
+      ...(follow ? { follow } : {}),
       ...(opts.force === true ? { force: true } : {}),
     });
   }
@@ -484,7 +484,7 @@ async function cmdMessageSend(opts: Record<string, unknown>, stdin: CliInputStre
     attachments: attachmentIds.length > 0 ? attachmentIds : undefined,
     replyToSeq,
     nonce,
-    ...(focus ? { focus } : {}),
+    ...(follow ? { follow } : {}),
     ...(opts.force === true ? { force: true } : {}),
   });
 }
@@ -939,12 +939,12 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--force", "bypass duplicate detection only; channel alignment and other send checks still apply")
     .option("--reply <msg_ref|seq>", 'reply to a message in --target by msg_ref (e.g. "/demo#1234/general#37")')
     .option(
-      "--start-focus",
-      "add this channel to your server-persisted focused set after send commits (errors 409 if already focused)",
+      "--follow",
+      "add this channel to your server-persisted followed set after send commits (errors 409 if already followed)",
     )
     .option(
-      "--end-focus",
-      "remove this channel from your server-persisted focused set after send commits (errors 409 if not focused)",
+      "--unfollow",
+      "remove this channel from your server-persisted followed set after send commits (errors 409 if not followed)",
     )
     .exitOverride()
     .configureOutput({ writeOut: () => {}, writeErr: () => {} })
@@ -1596,7 +1596,7 @@ export async function main(argv = process.argv.slice(2), io: CliIo = {}): Promis
       } else if (err.code === "commander.unknownOption" && err.message.includes("--remind-after")) {
         printEnvelope({
           error: err.message,
-          hint: "--remind-after was replaced by optional --start-focus and --end-focus flags; omit both to leave focus unchanged.",
+          hint: "--remind-after was replaced by --follow and --unfollow flags; omit both to leave follow state unchanged.",
         });
       } else {
         printEnvelope({ error: err.message });

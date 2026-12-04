@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { flattenError } from "zod"
-import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, type AgentWakeCommand, type CommunityContract, type SendFocusResult } from "@alook/shared"
+import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, type AgentWakeCommand, type CommunityContract, type SendFollowResult } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { mapPostedMessageForApi, readCommunityMessageProfiles } from "./message-payload"
 import { checkRateLimit } from "@/lib/rate-limit"
@@ -222,10 +222,10 @@ export async function handleBotSend(
       ...(expectedSeq !== undefined ? { expectedSeq } : {}),
       source: "cli",
       ...(pagePublication ? { embeds: pagePublication.embeds, extraStatementsForMessage: pagePublication.statements } : {}),
-      ...(body.focus === "start"
+      ...(body.follow === "start"
         ? {
             extraStatementsForThread: (threadId: string) => [
-              queries.communityBotFocus.buildSetBotChannelFocusStatement(db, {
+              queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
                 botId: botUserId,
                 channelId: threadId,
               }),
@@ -234,25 +234,25 @@ export async function handleBotSend(
         : {}),
     })
 
-  const buildChannelFocusResult = (
-    focusChannelId: string,
-    focusChannelRef: string,
-  ): SendFocusResult | undefined => {
-    if (!body.focus) return undefined
+  const buildChannelFollowResult = (
+    followChannelId: string,
+    followChannelRef: string,
+  ): SendFollowResult | undefined => {
+    if (!body.follow) return undefined
     return {
-      state: body.focus === "start" ? "focused" : "unfocused",
-      channelId: focusChannelId,
-      channel: focusChannelRef,
+      state: body.follow === "start" ? "following" : "unfollowed",
+      channelId: followChannelId,
+      channel: followChannelRef,
     }
   }
-  const buildForumFocusResult = (
+  const buildForumFollowResult = (
     threadId: string,
     messageChannel: string,
     messageSeq: string,
-  ): SendFocusResult | undefined => {
-    if (body.focus !== "start") return undefined
+  ): SendFollowResult | undefined => {
+    if (body.follow !== "start") return undefined
     return {
-      state: "focused",
+      state: "following",
       channelId: threadId,
       channel: `${messageChannel}/${messageSeq}`,
     }
@@ -270,19 +270,19 @@ export async function handleBotSend(
       const created = await createForumOpener(target.serverId)
       if (!created.ok) return NextResponse.json({ error: created.error }, { status: created.status })
       const message = await queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId)
-      const focus = buildForumFocusResult(created.thread.id, message.channel, message.seq)
+      const follow = buildForumFollowResult(created.thread.id, message.channel, message.seq)
       return NextResponse.json({
         state: "sent",
         message,
         threadId: created.thread.id,
         deduped: created.deduped,
-        ...(focus ? { focus } : {}),
+        ...(follow ? { follow } : {}),
       })
     }
     const orderedAttachments = replay.attachments.map((a) => ({ id: a.id, filename: a.filename, contentType: a.contentType, size: a.size }))
     const message = await queries.communityAgentInbox.toAgentMessage(db, replay.row, botUserId, orderedAttachments)
-    const focus = buildChannelFocusResult(channelId, message.channel)
-    return NextResponse.json({ state: "sent", message, deduped: true, ...(focus ? { focus } : {}) })
+    const follow = buildChannelFollowResult(channelId, message.channel)
+    return NextResponse.json({ state: "sent", message, deduped: true, ...(follow ? { follow } : {}) })
   }
   const replay = await replayResponse()
   if (replay) return replay
@@ -333,39 +333,39 @@ export async function handleBotSend(
     }
   }
 
-  if (body.focus) {
+  if (body.follow) {
     if (target.kind === "forum") {
-      if (body.focus === "end") {
+      if (body.follow === "end") {
         return NextResponse.json(
           {
-            error: "cannot end focus on a forum channel",
-            code: "not_focused",
-            hint: "Forum posts live in threads. Pass --end-focus on the post thread /<server>/<forum>/#N.",
+            error: "cannot unfollow a forum channel",
+            code: "not_following",
+            hint: "Forum posts live in threads. Pass --unfollow on the post thread /<server>/<forum>/#N.",
           },
           { status: 409 },
         )
       }
     } else {
-      const currentlyFocused = await withD1Retry(
-        () => queries.communityBotFocus.hasBotChannelFocus(db, { botId: botUserId, channelId }),
-        { route: "community/messages:focus-check" },
+      const currentlyFollowing = await withD1Retry(
+        () => queries.communityBotFollow.hasBotChannelFollow(db, { botId: botUserId, channelId }),
+        { route: "community/messages:follow-check" },
       )
-      if (body.focus === "start" && currentlyFocused) {
+      if (body.follow === "start" && currentlyFollowing) {
         return NextResponse.json(
           {
-            error: "channel is already focused",
-            code: "already_focused",
-            hint: "This channel is already focused. Resend without --start-focus, or pass --end-focus when work is done.",
+            error: "channel is already followed",
+            code: "already_following",
+            hint: "This channel is already being followed. Resend without --follow, or pass --unfollow when work is done.",
           },
           { status: 409 },
         )
       }
-      if (body.focus === "end" && !currentlyFocused) {
+      if (body.follow === "end" && !currentlyFollowing) {
         return NextResponse.json(
           {
-            error: "channel is not focused",
-            code: "not_focused",
-            hint: "This channel is not currently focused. Verify the target ref (for example, thread vs parent channel) or resend without --end-focus.",
+            error: "channel is not followed",
+            code: "not_following",
+            hint: "This channel is not currently being followed. Verify the target ref (for example, thread vs parent channel) or resend without --unfollow.",
           },
           { status: 409 },
         )
@@ -411,13 +411,13 @@ export async function handleBotSend(
       queries.communityAgentInbox.toAgentMessage(db, created.message, botUserId),
       created.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, created.message.id, options.localMachineId),
     ])
-    const focus = buildForumFocusResult(created.thread.id, message.channel, message.seq)
+    const follow = buildForumFollowResult(created.thread.id, message.channel, message.seq)
     return NextResponse.json({
       state: "sent",
       message,
       threadId: created.thread.id,
       deduped: created.deduped,
-      ...(focus ? { focus } : {}),
+      ...(follow ? { follow } : {}),
       ...(localWakes ? { localWakes } : {}),
     })
   }
@@ -436,17 +436,17 @@ export async function handleBotSend(
     resolvedReplyMessage = replyTarget
   }
 
-  const focusStatements = body.focus
+  const followStatements = body.follow
     ? [
-        body.focus === "start"
-          ? queries.communityBotFocus.buildSetBotChannelFocusStatement(db, { botId: botUserId, channelId })
-          : queries.communityBotFocus.buildClearBotChannelFocusStatement(db, { botId: botUserId, channelId }),
+        body.follow === "start"
+          ? queries.communityBotFollow.buildSetBotChannelFollowStatement(db, { botId: botUserId, channelId })
+          : queries.communityBotFollow.buildClearBotChannelFollowStatement(db, { botId: botUserId, channelId }),
       ]
     : []
-  const extraStatementsForMessage = pagePublication || focusStatements.length > 0
+  const extraStatementsForMessage = pagePublication || followStatements.length > 0
     ? (messageId: string) => [
         ...(pagePublication ? pagePublication.statements(messageId) : []),
-        ...focusStatements,
+        ...followStatements,
       ]
     : undefined
 
@@ -475,15 +475,15 @@ export async function handleBotSend(
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err)
     if (
-      body.focus === "start"
+      body.follow === "start"
       && errMsg.includes("UNIQUE constraint failed")
-      && errMsg.includes("community_bot_channel_focus")
+      && errMsg.includes("community_bot_channel_follow")
     ) {
       return NextResponse.json(
         {
-          error: "channel is already focused",
-          code: "already_focused",
-          hint: "This channel is already focused. Resend without --start-focus, or pass --end-focus when work is done.",
+          error: "channel is already followed",
+          code: "already_following",
+          hint: "This channel is already being followed. Resend without --follow, or pass --unfollow when work is done.",
         },
         { status: 409 },
       )
@@ -506,12 +506,12 @@ export async function handleBotSend(
     queries.communityAgentInbox.toAgentMessage(db, result.row, botUserId, orderedAttachments),
     result.deduped ? Promise.resolve(undefined) : resolveBotLocalWakes(db, botUserId, result.row.id, options.localMachineId),
   ])
-  const focus = buildChannelFocusResult(channelId, message.channel)
+  const follow = buildChannelFollowResult(channelId, message.channel)
   return NextResponse.json({
     state: "sent",
     message,
     deduped: result.deduped,
-    ...(focus ? { focus } : {}),
+    ...(follow ? { follow } : {}),
     ...(localWakes ? { localWakes } : {}),
   })
 }

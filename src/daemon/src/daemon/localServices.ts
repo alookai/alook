@@ -12,10 +12,10 @@ export interface LocalMemoryService {
   onResetError?: (agentId: string, error: unknown) => void;
 }
 
-export interface LocalChannelFocusService {
+export interface LocalChannelFollowService {
   applyMutation: (input: {
     agentId: string;
-    state: "focused" | "unfocused";
+    state: "following" | "unfollowed";
     channel: string;
     channelId?: string;
   }) => void;
@@ -46,7 +46,7 @@ export interface DaemonLocalServices {
   machine: LocalMachineService;
   pii: PiiProxy;
   im: LocalImService;
-  focus: LocalChannelFocusService;
+  follow: LocalChannelFollowService;
   memory: LocalMemoryService;
   selfUploads: LocalSelfUploadCache;
   waitInFlightAcks?: (agentId: string) => Promise<void> | void;

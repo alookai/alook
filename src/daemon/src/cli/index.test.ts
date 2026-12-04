@@ -320,65 +320,65 @@ describe("channel alignment (message send)", () => {
   });
 });
 
-describe("message send --start-focus / --end-focus", () => {
+describe("message send --follow / --unfollow", () => {
   const ok = {
     state: "sent" as const,
     message: { seq: "#7", channel: "/s#0042/general/#3", sender: "@a", content: { text: "hi" }, time: "" },
   };
 
-  it("omits focus when neither flag is passed", async () => {
+  it("omits follow when neither flag is passed", async () => {
     const send = vi.fn(async () => ok);
     setApiForTesting(stubApi({ send }));
     await mainWithStdin(["message", "send", "--target", "/s#0042/general/#3", "--stdin"]);
-    expect(send).toHaveBeenCalledWith(expect.not.objectContaining({ focus: expect.anything() }));
+    expect(send).toHaveBeenCalledWith(expect.not.objectContaining({ follow: expect.anything() }));
     expect(parseEnvelope(cap.lines())).toEqual({
       success: { sent: "/s#0042/general/#3#7" },
     });
   });
 
-  it("forwards focus=start and focus=end and surfaces public focus state without internal channelId", async () => {
-    const send = vi.fn(async (req: { focus?: "start" | "end" }) => ({
+  it("forwards follow=start and follow=end and surfaces public follow state without internal channelId", async () => {
+    const send = vi.fn(async (req: { follow?: "start" | "end" }) => ({
       ...ok,
-      focus: {
-        state: req.focus === "start" ? ("focused" as const) : ("unfocused" as const),
+      follow: {
+        state: req.follow === "start" ? ("following" as const) : ("unfollowed" as const),
         channel: "/s#0042/general/#3",
         channelId: "internal_ch_123",
       },
     }));
     setApiForTesting(stubApi({ send }));
 
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general/#3", "--start-focus", "--stdin"]);
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ focus: "start" }));
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general/#3", "--follow", "--stdin"]);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ follow: "start" }));
     expect(parseEnvelope(cap.lines())).toEqual({
       success: {
         sent: "/s#0042/general/#3#7",
-        focus: { state: "focused", channel: "/s#0042/general/#3" },
+        follow: { state: "following", channel: "/s#0042/general/#3" },
       },
     });
 
     cap.lines().length = 0;
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general/#3", "--end-focus", "--stdin"]);
-    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ focus: "end" }));
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general/#3", "--unfollow", "--stdin"]);
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ follow: "end" }));
     expect(parseEnvelope(cap.lines())).toEqual({
       success: {
         sent: "/s#0042/general/#3#7",
-        focus: { state: "unfocused", channel: "/s#0042/general/#3" },
+        follow: { state: "unfollowed", channel: "/s#0042/general/#3" },
       },
     });
   });
 
-  it("rejects combining --start-focus and --end-focus before calling the API", async () => {
+  it("rejects combining --follow and --unfollow before calling the API", async () => {
     const send = vi.fn(async () => ok);
     setApiForTesting(stubApi({ send }));
-    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--start-focus", "--end-focus", "--stdin"]);
+    await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--follow", "--unfollow", "--stdin"]);
     expect(parseEnvelope(cap.lines()).error).toContain("mutually exclusive");
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("rejects combining --external-ref with --start-focus or --end-focus", async () => {
+  it("rejects combining --external-ref with --follow or --unfollow", async () => {
     const externalSend = vi.fn();
     setApiForTesting(stubApi({ externalSend }));
-    await mainWithStdin(["message", "send", "--external-ref", "ext_tg_1", "--start-focus", "--stdin"], "hi");
+    await mainWithStdin(["message", "send", "--external-ref", "ext_tg_1", "--follow", "--stdin"], "hi");
     expect(parseEnvelope(cap.lines()).error).toContain("--external-ref");
     expect(externalSend).not.toHaveBeenCalled();
   });
@@ -389,15 +389,15 @@ describe("message send --start-focus / --end-focus", () => {
     await mainWithStdin(["message", "send", "--target", "/s#0042/general", "--remind-after", "0", "--stdin"]);
     const env = parseEnvelope(cap.lines());
     expect(env.error).toContain("--remind-after");
-    expect(env.hint).toContain("--start-focus");
+    expect(env.hint).toContain("--follow");
     expect(send).not.toHaveBeenCalled();
   });
 
-  it("documents --start-focus and --end-focus in command help", async () => {
+  it("documents --follow and --unfollow in command help", async () => {
     await main(["message", "send", "-h"]);
     const output = cap.lines().join("");
-    expect(output).toContain("--start-focus");
-    expect(output).toContain("--end-focus");
+    expect(output).toContain("--follow");
+    expect(output).toContain("--unfollow");
     expect(output).not.toContain("--remind-after");
   });
 
@@ -2701,8 +2701,8 @@ it("uploads a Page via page upload and attaches only its id on message send, ret
     expect(upload).toHaveBeenCalledOnce();
     expect(pageCreate).toHaveBeenCalledWith({ archiveAttachmentId: "archive-id" });
     expect(pageCover).toHaveBeenCalledWith({ id: "page_existing", data: new Uint8Array(png), contentType: "image/png" });
-    expect(await mainWithStdin(["message", "send", "--page", "page_existing", "--target", "/s#0042/general", "--start-focus", "--stdin"], "Review this Page")).toBe(0);
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ page: { id: "page_existing" }, content: { text: "Review this Page" }, focus: "start", nonce: expect.any(String) }));
+    expect(await mainWithStdin(["message", "send", "--page", "page_existing", "--target", "/s#0042/general", "--follow", "--stdin"], "Review this Page")).toBe(0);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ page: { id: "page_existing" }, content: { text: "Review this Page" }, follow: "start", nonce: expect.any(String) }));
   } finally { await fs.rm(folder, { recursive: true, force: true }); }
 });
 

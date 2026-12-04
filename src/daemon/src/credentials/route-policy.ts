@@ -28,7 +28,7 @@ export type LocalHandlerId =
 
 export type PreForwardHook = "waitInFlightAcks";
 export type RequestTransform = "piiSend" | "piiExternalSend";
-export type ResponseTransform = "syncChannelFocus" | "annotatePii" | "ingestLocalWakes";
+export type ResponseTransform = "syncChannelFollow" | "annotatePii" | "ingestLocalWakes";
 export type ResponseObserver = "inboxPull" | "inboxAck" | "selfUploadCache";
 
 export interface LocalityPredicateContext {
@@ -244,7 +244,7 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
     auditOperation: "send",
     preForward: ["waitInFlightAcks"],
     requestTransform: "piiSend",
-    responseTransform: ["syncChannelFocus", "annotatePii", "ingestLocalWakes"],
+    responseTransform: ["syncChannelFollow", "annotatePii", "ingestLocalWakes"],
     locality: { kind: "cloud_only" },
   },
   {
