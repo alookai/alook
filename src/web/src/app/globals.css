@@ -453,11 +453,15 @@
   --community-composer-inline-end: 0.75rem;
   --community-composer-top-radius: 1.5rem;
   --guide-flight-ease: cubic-bezier(0.45, 0, 0.2, 1);
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-in: cubic-bezier(0.8, 0, 0.8, 0.2);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
-  --motion-sheet-enter: 380ms;
-  --motion-sheet-exit: 260ms;
+  --motion-fast: 120ms;
+  --motion-regular: 180ms;
+  --motion-panel: 260ms;
+  --motion-sheet-enter: 280ms;
+  --motion-sheet-exit: 220ms;
   --background: oklch(1 0 0);
   --app-bg: var(--background);
   --app-frame: var(--sidebar);
@@ -3866,7 +3870,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 @keyframes alook-popup-in {
   from {
     opacity: 0;
-    transform: scale(0.84);
+    transform: scale(0.94);
   }
   to {
     opacity: 1;
@@ -3881,7 +3885,62 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
   to {
     opacity: 0;
-    transform: scale(0.88);
+    transform: scale(0.96);
+  }
+}
+
+@keyframes alook-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes alook-dialog-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.98);
+  }
+}
+
+@keyframes alook-tray-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes alook-float-up-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes alook-check-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.75);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
@@ -4036,8 +4095,38 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
 
   [data-slot="sheet-content"][data-side="bottom"][data-closed] {
-    animation: alook-sheet-out-bottom var(--motion-sheet-exit, 260ms) cubic-bezier(0.32, 0.72, 0, 1) both;
+    animation: alook-sheet-out-bottom var(--motion-sheet-exit, 220ms) cubic-bezier(0.32, 0.72, 0, 1) both;
   }
+
+  [data-alook-dialog-overlay][data-open] {
+    animation: alook-sheet-overlay-in var(--motion-regular, 180ms) ease-out both;
+  }
+
+  [data-alook-dialog-overlay][data-closed] {
+    animation: alook-sheet-overlay-out 140ms ease-out both;
+  }
+
+  [data-alook-dialog-motion][data-open] {
+    animation: alook-dialog-in var(--motion-regular, 180ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+  }
+
+  [data-alook-dialog-motion][data-closed] {
+    animation: alook-dialog-out 140ms var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+  }
+}
+
+.alook-tray-enter {
+  transform-origin: top right;
+  animation: alook-tray-in var(--motion-regular, 180ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+}
+
+.alook-float-up-enter {
+  transform-origin: bottom left;
+  animation: alook-float-up-in 160ms var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
+}
+
+.alook-check-pop {
+  animation: alook-check-pop var(--motion-fast, 120ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
 }
 
 .alook-lightbox-overlay {
@@ -4063,11 +4152,11 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 }
 
 [data-alook-popup-motion]:not([data-alook-userbar-popover]):not([data-alook-profile-card-popover])[data-open] {
-  animation: alook-popup-in 240ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation: alook-popup-in var(--motion-regular, 180ms) var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
 }
 
 [data-alook-popup-motion]:not([data-alook-userbar-popover]):not([data-alook-profile-card-popover])[data-closed] {
-  animation: alook-popup-out 160ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation: alook-popup-out 140ms var(--ease-standard, cubic-bezier(0.2, 0, 0, 1)) both;
 }
 
 [data-alook-profile-card-popover][data-open] {
@@ -4138,8 +4227,21 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
 
   [data-slot="sheet-content"][data-closed],
-  [data-slot="sheet-overlay"][data-closed] {
+  [data-slot="sheet-overlay"][data-closed],
+  [data-alook-dialog-motion][data-closed],
+  [data-alook-dialog-overlay][data-closed] {
     animation: alook-reduced-fade-out 150ms ease-out both;
+  }
+
+  [data-alook-dialog-motion][data-open],
+  [data-alook-dialog-overlay][data-open],
+  .alook-tray-enter,
+  .alook-float-up-enter {
+    animation: alook-reduced-fade-in 150ms ease-out both;
+  }
+
+  .alook-check-pop {
+    animation: none;
   }
 
   .alook-rail-active-tab,

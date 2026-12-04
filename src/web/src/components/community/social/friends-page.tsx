@@ -649,10 +649,10 @@ export function FriendsPage({
                               </button>
                               <div className="flex gap-2">
                                 <IconButton variant="secondary" size="icon" disabled={actionPending} onClick={() => { void incomingActions.act(item, "accept") }} className="size-11 rounded-full sm:size-8" tooltip="Accept" aria-label={`Accept ${p.name}'s friend request`}>
-                                  {actionPending && item.action === "accept" ? <LoaderCircle className="size-4 animate-spin" /> : <Check className={actionPending ? "size-4" : "size-4 text-status-online"} />}
+                                  {actionPending && item.action === "accept" ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : <Check className={actionPending ? "size-4" : "size-4 text-status-online"} />}
                                 </IconButton>
                                 <IconButton variant="secondary" size="icon" disabled={actionPending} onClick={() => { void incomingActions.act(item, "reject") }} className="size-11 rounded-full text-destructive sm:size-8" tooltip="Reject" aria-label={`Reject ${p.name}'s friend request`}>
-                                  {actionPending && item.action === "reject" ? <LoaderCircle className="size-4 animate-spin" /> : <X className="size-4" />}
+                                  {actionPending && item.action === "reject" ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : <X className="size-4" />}
                                 </IconButton>
                               </div>
                             </div>

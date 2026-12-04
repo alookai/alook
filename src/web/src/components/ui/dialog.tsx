@@ -35,9 +35,10 @@ function DialogOverlay({
   return (
     <SwipeBackdrop
       data-slot="dialog-overlay"
+      data-alook-dialog-overlay=""
       className={cn(
         appBackdropClassName,
-        "fixed inset-0 z-50 duration-150 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
+        "fixed inset-0 z-50",
         className
       )}
       {...props}
@@ -86,9 +87,9 @@ function DialogContent({
       <SwipeViewport className="app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport fixed z-50">
       <SwipePopup
         data-slot="dialog-content"
+        data-alook-dialog-motion={disableContentAnimation ? undefined : ""}
         className={cn(
           "app-safe-popup scrollbar-none fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 outline-none sm:max-w-sm",
-          !disableContentAnimation && "duration-150 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
         {...props}

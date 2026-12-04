@@ -136,7 +136,7 @@ function ComposerAccessoryRailView({
               layout === "centered" ? "col-start-3" : "col-start-2",
             )}
           >
-            {newPending ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin" />
+            {newPending ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
               : <ArrowUp aria-hidden="true" className="size-3.5 shrink-0" />}
             <span>New</span>
           </Button>

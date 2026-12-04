@@ -619,7 +619,7 @@ const ForumSidebarThreadRow = memo(function ForumSidebarThreadRow({
       event.stopPropagation()
     },
     className: [
-      "relative ml-4 flex w-[calc(100%-1rem)] min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+      "relative ml-4 flex w-[calc(100%-1rem)] min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
       active
         ? "bg-sidebar-accent text-foreground"
         : muted

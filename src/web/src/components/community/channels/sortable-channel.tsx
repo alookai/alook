@@ -32,7 +32,7 @@ export const PendingChannelRow = memo(function PendingChannelRow({ ch }: { ch: C
       className="group relative flex h-8 w-full cursor-default items-center gap-2 rounded-md px-2 text-sm text-muted-foreground opacity-60 select-none"
     >
       <span className="grid size-5 shrink-0 place-items-center opacity-70">
-        <Loader2 className="size-4 animate-spin" />
+        <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
       </span>
       <span className="truncate font-semibold">{ch.name}</span>
     </div>
@@ -125,7 +125,7 @@ export const SortableChannel = memo(function SortableChannel({
     },
     onClickCapture: (event: React.MouseEvent) => { if (suppressClick()) { event.preventDefault(); event.stopPropagation() } },
     className: [
-      "group relative flex h-8 w-full cursor-pointer touch-manipulation items-center gap-2 rounded-md px-2 text-sm select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+      "group relative flex h-8 w-full cursor-pointer touch-manipulation items-center gap-2 rounded-md px-2 text-sm transition-colors duration-150 select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
       canReorder ? "active:cursor-grabbing" : "",
       active
         ? "bg-sidebar-accent text-foreground"
