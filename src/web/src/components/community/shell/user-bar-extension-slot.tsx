@@ -216,8 +216,9 @@ function DaemonUpdateExtension({
       {(!updating || retry || availableCount > 0) && (
         <Button
           type="button"
+          size="lg"
           data-testid={tid.daemonUpdateAction}
-          className="h-11 self-end px-3 sm:h-9 sm:px-2"
+          className="self-end px-3 sm:px-2"
           onClick={onRequestUpdate}
         >
           {retry ? "Retry" : "Update"}

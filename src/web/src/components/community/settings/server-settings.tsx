@@ -179,7 +179,7 @@ function SettingsOverview({ serverId, serverIcon, onUploadIcon, editor, captureS
           <Button variant="ghost" size="sm"
             type="button"
             onClick={onUploadIcon}
-            className="flex min-h-11 items-center gap-2 rounded-full border border-border/50 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-8"
+            className="flex min-h-8 items-center gap-2 rounded-full border border-border/50 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           >
             <Camera className="size-3.5" /> Change icon
           </Button>
@@ -207,8 +207,8 @@ function SettingsOverview({ serverId, serverIcon, onUploadIcon, editor, captureS
           />
         </div>
         <div className="flex items-center justify-start gap-2">
-          <Button variant="ghost" size="sm" className="h-11 sm:h-8" onClick={cancel} disabled={!dirty}>Cancel</Button>
-          <Button size="sm" className="h-11 sm:h-8" onClick={save} disabled={!dirty || namePreview.invalid || editor.pending}>Save changes</Button>
+          <Button variant="ghost" onClick={cancel} disabled={!dirty}>Cancel</Button>
+          <Button onClick={save} disabled={!dirty || namePreview.invalid || editor.pending}>Save changes</Button>
         </div>
       </section>
 
@@ -219,7 +219,7 @@ function SettingsOverview({ serverId, serverIcon, onUploadIcon, editor, captureS
         <p className="text-sm leading-6 text-muted-foreground">
           Deleting this server is permanent and cannot be undone. All channels, messages, and members will be permanently removed.
         </p>
-        <Button variant="destructive" size="sm" className="h-11 sm:h-8" onClick={onRequestDelete}><Trash2 className="size-4" /> Delete Server</Button>
+        <Button variant="destructive" onClick={onRequestDelete}><Trash2 className="size-4" /> Delete Server</Button>
       </section>
     </div>
   )
@@ -315,7 +315,7 @@ export function SettingsMembers({ members, loading, known, failed, retrying, onR
                   <DropdownMenu>
                     <DropdownMenuTrigger
                       disabled={!onSetRole}
-                      render={<Badge variant="secondary" className="min-h-11 cursor-pointer gap-1 sm:min-h-6" render={<button type="button" />} />}
+                      render={<Badge variant="secondary" className="relative min-h-6 cursor-pointer gap-1 max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-2.5 max-sm:after:content-['']" render={<button type="button" />} />}
                     >
                       <Shield className="size-3.5" /> {capitalize(m.role)}
                     </DropdownMenuTrigger>
@@ -334,7 +334,7 @@ export function SettingsMembers({ members, loading, known, failed, retrying, onR
                   </DropdownMenu>
                 )}
                 {m.role !== "owner" && (
-                  <IconButton disabled={!onKickMember} variant="ghost" size="icon-sm" className="size-11 text-muted-foreground hover:text-destructive sm:size-7" tooltip="Remove member" onClick={() => setRemovingMember(m)}><Trash2 className="size-4" /></IconButton>
+                  <IconButton disabled={!onKickMember} variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" tooltip="Remove member" onClick={() => setRemovingMember(m)}><Trash2 className="size-4" /></IconButton>
                 )}
               </div>
             </div>
@@ -382,8 +382,8 @@ function SettingsInvites({ invites, loading, onRevokeInvite, onCopyInvite }: {
             <div data-testid={tid.inviteToken} className="truncate font-mono text-sm">{iv.code}</div>
             <div className="text-xs text-muted-foreground" suppressHydrationWarning>by {iv.by} · {iv.uses}{iv.maxUses ? ` / ${iv.maxUses}` : ""} uses · {iv.expiresAt ? `expires ${formatRelativeTime(iv.expiresAt)}` : "never expires"}</div>
           </div>
-          <Button disabled={!onCopyInvite} variant="secondary" size="sm" className="h-11 sm:h-8" data-testid={tid.inviteCopy} onClick={() => onCopyInvite?.(iv.code)}>Copy</Button>
-          <IconButton disabled={!onRevokeInvite} variant="ghost" size="icon-sm" className="size-11 text-muted-foreground hover:text-destructive sm:size-8" tooltip="Revoke invite" onClick={() => setRevokingCode(iv.code)}><X className="size-4" /></IconButton>
+          <Button disabled={!onCopyInvite} variant="secondary" size="sm" data-testid={tid.inviteCopy} onClick={() => onCopyInvite?.(iv.code)}>Copy</Button>
+          <IconButton disabled={!onRevokeInvite} variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" tooltip="Revoke invite" onClick={() => setRevokingCode(iv.code)}><X className="size-4" /></IconButton>
         </div>
       ))}
       <ConfirmDialog
@@ -448,9 +448,9 @@ export function SettingsNotifications({ serverId, level, onSetLevel }: { serverI
       </div>
       {bots.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-1" aria-label="Notification actor">
-          <Button size="sm" className="h-11 sm:h-8" variant={botId === null ? "secondary" : "ghost"} onClick={() => setBotId(null)}>You</Button>
+          <Button size="sm" variant={botId === null ? "secondary" : "ghost"} onClick={() => setBotId(null)}>You</Button>
           {bots.map((bot) => (
-            <Button key={bot.id} size="sm" className="h-11 sm:h-8" variant={botId === bot.id ? "secondary" : "ghost"} onClick={() => setBotId(bot.id)}>{bot.name}</Button>
+            <Button key={bot.id} size="sm" variant={botId === bot.id ? "secondary" : "ghost"} onClick={() => setBotId(bot.id)}>{bot.name}</Button>
           ))}
         </div>
       )}
@@ -498,8 +498,8 @@ function SettingsMembersSkeleton({ showSearch }: { showSearch: boolean }) {
                 <Skeleton className="h-4 w-2/5 rounded" />
                 <Skeleton className="h-3 w-16 rounded" />
               </div>
-              <Skeleton className="h-11 w-16 rounded-full sm:h-6" />
-              <Skeleton className="size-11 shrink-0 rounded-md sm:size-7" />
+              <Skeleton className="h-6 w-16 rounded-full" />
+              <Skeleton className="size-7 shrink-0 rounded-md" />
             </div>
           ))}
         </div>
@@ -518,7 +518,7 @@ function SettingsInvitesSkeleton() {
             <Skeleton className="h-4 w-1/2 rounded" />
             <Skeleton className="h-3 w-3/4 rounded" />
           </div>
-          <Skeleton className="h-8 w-16 rounded-md" />
+          <Skeleton className="h-7 w-14 rounded-md" />
           <Skeleton className="size-7 shrink-0 rounded-md" />
         </div>
       ))}

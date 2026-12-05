@@ -135,8 +135,8 @@ function CommunityBootstrap({ children, viewerId }: { children: ReactNode; viewe
         {failed ? <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8" role="alert">
           <p>Could not load your profile.</p>
           {projection.isError
-            ? <Button className="h-11 sm:h-9" onClick={() => window.location.reload()}>Reload</Button>
-            : <Button className="h-11 sm:h-9" disabled={isFetching} onClick={() => { void refetch() }}>Try again</Button>}
+            ? <Button size="lg" onClick={() => window.location.reload()}>Reload</Button>
+            : <Button size="lg" disabled={isFetching} onClick={() => { void refetch() }}>Try again</Button>}
         </div> : undefined}
       </CommunitySessionPendingFrame>
     )

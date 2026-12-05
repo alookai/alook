@@ -88,17 +88,17 @@ export function BotApprovalCard({ approval, readOnly }: { approval: FriendApprov
       {header}
       <div className="flex gap-2">
         <Button
-          size="sm"
-          className="h-11 flex-1 sm:h-9"
+          size="lg"
+          className="flex-1"
           onClick={() => onDecide("approve")}
           disabled={decide.isPending}
         >
           Approve
         </Button>
         <Button
-          size="sm"
+          size="lg"
           variant="destructive"
-          className="h-11 flex-1 sm:h-9"
+          className="flex-1"
           onClick={() => onDecide("deny")}
           disabled={decide.isPending}
         >

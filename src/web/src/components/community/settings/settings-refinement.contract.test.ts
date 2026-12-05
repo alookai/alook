@@ -35,8 +35,8 @@ describe("settings refinement", () => {
     // Width is the shared SettingsShellPanel column (QA #20); the rhythm stays.
     expect(user).toContain("w-full space-y-8")
     expect(server).toContain("w-full space-y-8")
-    expect(user).toContain('className="h-11 sm:h-8"')
-    expect(server).toContain('className="h-11 sm:h-8"')
+    expect(user).not.toContain('className="h-11 sm:h-8"')
+    expect(server).not.toContain('className="h-11 sm:h-8"')
     expect(user).not.toContain("rounded-lg border p-4")
   })
 
@@ -58,15 +58,15 @@ describe("settings refinement", () => {
     expect(user).not.toContain("text-muted-foreground/70")
   })
 
-  it("keeps settings and log controls at least 44px tall on mobile", () => {
+  it("keeps settings and log controls mobile-accessible without inflating compact button visuals", () => {
     const server = readSettings("server-settings.tsx")
     const activity = readSettings("../bots/bot-activity-modal.tsx")
     const confirm = readSettings("../../ui/confirm-dialog.tsx")
 
     expect(server).toContain("grid size-11 shrink-0")
-    expect(server).toContain("size-11 text-muted-foreground hover:text-destructive")
+    expect(server).toContain('size="icon-sm" className="text-muted-foreground hover:text-destructive"')
     expect(activity).toContain("min-h-11 rounded-md")
-    expect(confirm.match(/className="h-11 sm:h-7"/g)).toHaveLength(2)
+    expect(confirm).not.toContain("h-11")
   })
 
   it("labels the theme choices as a semantic group via shared ui/field without merging button names", () => {

@@ -267,7 +267,8 @@ export function ScheduleDetailSheet({
         <Button
           type="button"
           variant="outline"
-          className="h-11 w-full sm:h-9 sm:w-auto"
+          size="lg"
+          className="w-full sm:w-auto"
           disabled={askingBot}
           aria-busy={askingBot}
           onClick={() => {

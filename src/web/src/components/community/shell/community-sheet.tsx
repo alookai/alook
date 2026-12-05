@@ -205,7 +205,7 @@ function CommunitySheetContent({
         {children}
       </SheetBody>
       {footerContent != null && (
-        <SheetFooter className="flex-row items-center justify-end **:data-[slot=button]:min-h-11 sm:**:data-[slot=button]:min-h-0">
+        <SheetFooter className="flex-row items-center justify-end">
           {footerContent}
         </SheetFooter>
       )}

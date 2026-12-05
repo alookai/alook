@@ -78,7 +78,8 @@ describe("CommunityWsReconnectBoundary", () => {
     expect(status).toHaveTextContent("You can still read messages already loaded here.")
     expect(renderer.container.querySelector(".contents")).not.toHaveAttribute("inert")
     const retry = screen.getByTestId(tid.wsRetry)
-    expect(retry).toHaveClass("h-11", "sm:h-9")
+    expect(retry).toHaveAttribute("data-size", "lg")
+    expect(retry).toHaveClass("h-9", "max-sm:after:-inset-y-1", "max-sm:after:inset-x-0")
     fireEvent.click(retry)
     expect(reconnectNow).toHaveBeenCalledOnce()
 

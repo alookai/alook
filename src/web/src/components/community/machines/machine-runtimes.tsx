@@ -157,7 +157,7 @@ function UnhealthyRuntimePopoverChip({
                 size="sm"
                 aria-expanded={detailsOpen}
                 onClick={() => setDetailsOpen((open) => !open)}
-                className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+                className="-ml-2 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
               >
                 <ChevronDown
                   aria-hidden
@@ -178,8 +178,7 @@ function UnhealthyRuntimePopoverChip({
           <Button
             type="button"
             variant="outline"
-            size="sm"
-            className="h-11 w-full gap-1.5 sm:h-8"
+            className="w-full gap-1.5"
             onClick={() => void copyFixPrompt()}
           >
             {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}

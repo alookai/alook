@@ -524,10 +524,9 @@ function OpenArtifactSheetSurface({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
                   data-testid={tid.openArtifactRetry}
                   onClick={handleRetry}
-                  className="min-h-11 gap-1.5 sm:min-h-8"
+                  className="gap-1.5"
                 >
                   <RefreshCw className="size-3.5" aria-hidden="true" />
                   <span>Retry</span>
@@ -536,9 +535,7 @@ function OpenArtifactSheetSurface({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 onClick={onConfirmClose}
-                className="min-h-11 sm:min-h-8"
               >
                 Close
               </Button>
@@ -565,10 +562,9 @@ function OpenArtifactSheetSurface({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 data-testid={tid.openArtifactRetry}
                 onClick={handleRetry}
-                className="min-h-11 gap-1.5 sm:min-h-8"
+                className="gap-1.5"
               >
                 <RefreshCw className="size-3.5" aria-hidden="true" />
                 <span>Retry</span>
@@ -576,9 +572,7 @@ function OpenArtifactSheetSurface({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
                 onClick={onConfirmClose}
-                className="min-h-11 sm:min-h-8"
               >
                 Close
               </Button>
@@ -604,9 +598,7 @@ function OpenArtifactSheetSurface({
             <Button
               type="button"
               variant="outline"
-              size="sm"
               onClick={onConfirmClose}
-              className="min-h-11 sm:min-h-8"
             >
               Close
             </Button>

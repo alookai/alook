@@ -264,8 +264,7 @@ export function OnboardingMachineDialog({
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="h-11 gap-1.5 sm:h-8"
+                    className="gap-1.5"
                     onClick={() => void copyFixPrompt()}
                   >
                     {copiedFixPrompt ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
@@ -280,7 +279,7 @@ export function OnboardingMachineDialog({
                       size="sm"
                       aria-expanded={detailsOpen}
                       onClick={() => setDetailsOpen((open) => !open)}
-                      className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+                      className="-ml-2 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
                     >
                       <ChevronDown
                         aria-hidden
@@ -307,8 +306,7 @@ export function OnboardingMachineDialog({
                         key={runtime.id}
                         type="button"
                         variant="outline"
-                        size="sm"
-                        className="h-11 gap-2 sm:h-8"
+                        className="gap-2"
                         onClick={() => onSwitchHarness(runtime.id)}
                       >
                         <ProviderLogo provider={runtime.id} className="size-3.5" />

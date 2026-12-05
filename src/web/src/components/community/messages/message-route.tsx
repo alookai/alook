@@ -77,8 +77,8 @@ export function MessageRoute({ messageId }: { messageId: string }) {
     <div data-slot="empty-state-icon" className="grid size-14 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground"><AlertCircle className="size-7" aria-hidden /></div>
     <p role="alert" data-testid={tid.messageRouteAlert(messageId)} className="text-sm text-muted-foreground">{unavailable ? "This conversation is unavailable." : "Could not open this conversation."}</p>
     <div className="flex gap-2">
-      {!unavailable && <Button variant="outline" className="h-11 sm:h-9" disabled={query.isFetching} onClick={() => void query.refetch()}>{query.isFetching ? "Retrying…" : "Retry"}</Button>}
-      <Button className="h-11 sm:h-9" onClick={openInbox}>Open Inbox</Button>
+      {!unavailable && <Button variant="outline" size="lg" disabled={query.isFetching} onClick={() => void query.refetch()}>{query.isFetching ? "Retrying…" : "Retry"}</Button>}
+      <Button size="lg" onClick={openInbox}>Open Inbox</Button>
     </div>
   </main>
 }

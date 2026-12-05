@@ -194,8 +194,7 @@ export function ServerSetupRequestCard({
           )}
           <div className="flex justify-start gap-2" aria-busy={decide.isPending}>
             <Button
-              size="sm"
-              className="h-11 sm:h-9"
+              size="lg"
               disabled={decide.isPending}
               data-testid={tid.serverSetupApprove}
               onClick={() => submit("approve")}
@@ -203,9 +202,8 @@ export function ServerSetupRequestCard({
               {decide.isPending && decide.variables?.decision === "approve" ? "Creating…" : "Create server"}
             </Button>
             <Button
-              size="sm"
+              size="lg"
               variant="ghost"
-              className="h-11 sm:h-9"
               disabled={decide.isPending}
               data-testid={tid.serverSetupDecline}
               onClick={() => submit("decline")}

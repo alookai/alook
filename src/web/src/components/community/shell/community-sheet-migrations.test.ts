@@ -89,7 +89,8 @@ describe("CommunitySheet migrations", () => {
     const source = rawContractInput2
     expect(source).toContain("footer={(requestClose)")
     expect(source).toContain("onClick={requestClose}")
-    expect(source).toContain('className="min-h-11!"')
+    expect(source).toContain('<Button variant="secondary" onClick={requestClose}>')
+    expect(source).not.toContain("min-h-11")
     expect(source).not.toContain("CommunitySheetClose")
   })
 })

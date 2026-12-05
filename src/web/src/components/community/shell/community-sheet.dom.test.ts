@@ -133,7 +133,7 @@ describe("CommunitySheet contracts", () => {
     expect(header.querySelectorAll('[class="flex min-w-0 items-start gap-3"]')).toHaveLength(0)
     expect(renderer.getAllByRole("button", { name: "Close" })).toHaveLength(1)
     expect(sheetProps.get("sheet-body")?.className).toBe("body-policy")
-    expect(sheetProps.get("sheet-footer")?.className).toContain(
+    expect(sheetProps.get("sheet-footer")?.className).not.toContain(
       "**:data-[slot=button]:min-h-11",
     )
     expect(sheetProps.get("sheet-footer")?.className).toContain("flex-row")
