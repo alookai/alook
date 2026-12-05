@@ -136,6 +136,7 @@ export function useMessageListVirtualizer({
   const [initialObserved] = useState(() => {
     const observed = heightCache.getInitialObservedScrollRect?.(scopeKey) ?? null
     return {
+      hasObserved: observed !== null,
       rect: observed ? { width: observed.width, height: observed.height } : MESSAGE_LIST_INITIAL_RECT,
       widthBucket: observed ? heightCache.normalizeViewportWidthBucket(observed.width) : undefined,
     }
@@ -306,41 +307,27 @@ export function useMessageListVirtualizer({
   )
 
   const observeRect = useCallback(
-    (instance: Virtualizer<HTMLDivElement, HTMLElement>, cb: (rect: { width: number; height: number }) => void) => (
-      observeCommunityVirtualizerRect(
-        instance,
-        (rect) => {
-          cb(rect)
-        },
-        (rawRect) => {
-          const isVisible = rawRect.width > 0 && rawRect.height > 0
-          if (!isVisible) {
-            wasHiddenRef.current = true
-            return
-          }
-          heightCacheRef.current.recordObservedScrollRect?.(scopeKeyRef.current, rawRect.width, rawRect.height)
-          const nextBucket = heightCacheRef.current.normalizeViewportWidthBucket(rawRect.width)
-          const isInitialObservation = !hasObservedInitialRectRef.current
-          hasObservedInitialRectRef.current = true
-          const prevBucket = viewportWidthBucketRef.current
-          viewportWidthBucketRef.current = nextBucket
-          if (isInitialObservation) {
-            const allItemsMounted = instance.getVirtualItems().length >= itemsRef.current.length
-            if (prevBucket === nextBucket || allItemsMounted) {
-              prevWidthBucketRef.current = nextBucket
-            } else {
-              if (prevBucket !== undefined) {
-                prevWidthBucketRef.current = prevBucket
-              }
-              setViewportWidthBucket((prev) => {
-                if (prev === nextBucket) {
-                  setRemeasureRevision((rev) => rev + 1)
-                  return prev
-                }
-                return nextBucket
-              })
+    (instance: Virtualizer<HTMLDivElement, HTMLElement>, cb: (rect: { width: number; height: number }) => void) => {
+      const handleRawRect = (rawRect: { width: number; height: number }) => {
+        const isVisible = rawRect.width > 0 && rawRect.height > 0
+        if (!isVisible) {
+          wasHiddenRef.current = true
+          return
+        }
+        heightCacheRef.current.recordObservedScrollRect?.(scopeKeyRef.current, rawRect.width, rawRect.height)
+        const nextBucket = heightCacheRef.current.normalizeViewportWidthBucket(rawRect.width)
+        const isInitialObservation = !hasObservedInitialRectRef.current
+        hasObservedInitialRectRef.current = true
+        const prevBucket = viewportWidthBucketRef.current
+        viewportWidthBucketRef.current = nextBucket
+        if (isInitialObservation) {
+          const allItemsMounted = instance.getVirtualItems().length >= itemsRef.current.length
+          if (prevBucket === nextBucket || allItemsMounted) {
+            prevWidthBucketRef.current = nextBucket
+          } else {
+            if (prevBucket !== undefined) {
+              prevWidthBucketRef.current = prevBucket
             }
-          } else if (prevBucket !== nextBucket) {
             setViewportWidthBucket((prev) => {
               if (prev === nextBucket) {
                 setRemeasureRevision((rev) => rev + 1)
@@ -349,15 +336,65 @@ export function useMessageListVirtualizer({
               return nextBucket
             })
           }
-          if (wasHiddenRef.current || hasUnmeasuredMountedRef.current) {
-            wasHiddenRef.current = false
-            hasUnmeasuredMountedRef.current = false
-            setRemeasureRevision((prev) => prev + 1)
+        } else if (prevBucket !== nextBucket) {
+          setViewportWidthBucket((prev) => {
+            if (prev === nextBucket) {
+              setRemeasureRevision((rev) => rev + 1)
+              return prev
+            }
+            return nextBucket
+          })
+        }
+        if (wasHiddenRef.current || hasUnmeasuredMountedRef.current) {
+          wasHiddenRef.current = false
+          hasUnmeasuredMountedRef.current = false
+          setRemeasureRevision((prev) => prev + 1)
+        }
+      }
+
+      const element = instance.scrollElement
+      const targetWindow = instance.targetWindow
+      // On warm switches where we already have an observed scroll rect for this
+      // window width, seed from that rect without forcing a synchronous
+      // clientWidth/clientHeight UpdateLayoutTree on mount; ResizeObserver
+      // immediately verifies the live contentRect before paint.
+      if (initialObserved.hasObserved && element && targetWindow?.ResizeObserver) {
+        let lastDeliveredWidth = initialObserved.rect.width
+        let lastDeliveredHeight = initialObserved.rect.height
+        hasObservedInitialRectRef.current = true
+        prevWidthBucketRef.current = initialObserved.widthBucket
+        cb(initialObserved.rect)
+        const fallback = instance.options.initialRect
+        const observer = new targetWindow.ResizeObserver((entries) => {
+          const box = entries[0]?.contentRect
+          const rawRect = box
+            ? { width: Math.round(box.width), height: Math.round(box.height) }
+            : { width: Math.round(element.clientWidth), height: Math.round(element.clientHeight) }
+          handleRawRect(rawRect)
+          const effective = rawRect.height <= 0 && fallback && fallback.height > 0
+            ? { width: rawRect.width > 0 ? rawRect.width : fallback.width, height: fallback.height }
+            : rawRect
+          if (effective.width !== lastDeliveredWidth || effective.height !== lastDeliveredHeight) {
+            lastDeliveredWidth = effective.width
+            lastDeliveredHeight = effective.height
+            cb(effective)
           }
+        })
+        observer.observe(element)
+        return () => {
+          observer.disconnect()
+        }
+      }
+
+      return observeCommunityVirtualizerRect(
+        instance,
+        (rect) => {
+          cb(rect)
         },
+        handleRawRect,
       )
-    ),
-    [],
+    },
+    [initialObserved],
   )
 
   const initialOffset = useCallback(() => {

@@ -365,6 +365,7 @@ export function useComposerController(
   )
   const editor = useEditor({
     immediatelyRender: false,
+    editable: active,
     extensions,
     editorProps,
     onCreate: ({ editor: createdEditor }) => {
@@ -394,7 +395,9 @@ export function useComposerController(
   })
   useLayoutEffect(() => {
     protocol.setState((state) => ({ ...state, active }))
-    editor?.setEditable(active, false)
+    if (editor && editor.isEditable !== active) {
+      editor.setEditable(active, false)
+    }
     if (!active) {
       clearTypingTimer()
       isComposingAtom.set(false)
@@ -428,10 +431,16 @@ export function useComposerController(
     }
   }, [bindEditor, editor])
   useLayoutEffect(() => {
-    editor?.view?.dom?.setAttribute("aria-label", resolvedPlaceholder)
+    const dom = editor?.view?.dom
+    if (dom && dom.getAttribute?.("aria-label") !== resolvedPlaceholder) {
+      dom.setAttribute("aria-label", resolvedPlaceholder)
+    }
   }, [editor, resolvedPlaceholder])
   useLayoutEffect(() => {
-    editor?.view?.dom?.setAttribute("enterkeyhint", enterKeyHint)
+    const dom = editor?.view?.dom
+    if (dom && dom.getAttribute?.("enterkeyhint") !== enterKeyHint) {
+      dom.setAttribute("enterkeyhint", enterKeyHint)
+    }
   }, [editor, enterKeyHint])
 
   const hydratedScopeRef = useRef<{ editor: Editor | null; draftKey: string | undefined }>({
@@ -461,10 +470,14 @@ export function useComposerController(
       })
     } else if (switchedWhileMounted) {
       resetPopups(editor)
-      suppressSuggestions(() => {
-        editor.commands.clearContent(false)
+      if (!editor.isEmpty) {
+        suppressSuggestions(() => {
+          editor.commands.clearContent(false)
+          syncDocState(editor, { bareEmpty: true, sendable: false })
+        })
+      } else {
         syncDocState(editor, { bareEmpty: true, sendable: false })
-      })
+      }
     }
     return () => {
       flushComposerDraft(draftKey)

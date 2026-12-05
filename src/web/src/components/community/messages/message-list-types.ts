@@ -87,6 +87,7 @@ export type MessageListProps = {
   localSubmitVersion?: number
   unreadCount?: number
   hoverCapable?: boolean
+  embedded?: boolean
 }
 
 export type ResolvedMessageListProps = MessageListProps & {

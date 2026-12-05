@@ -919,4 +919,56 @@ describe("MessageList virtualized scroll integration", () => {
     expect(firstVisibleMessageId(root)).toBe("m0")
     view.unmount()
   })
+
+  it("skips redundant syncLayout DOM reads on unchanged following rerenders and isolates embedded height scopes", () => {
+    const messages = makeMessages(40)
+    const renderList = (embedded = false, extraMessages = messages) => React.createElement(MessageList, {
+      channelId: "chan-sync-noop",
+      channel: "general",
+      messages: extraMessages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+      embedded,
+    })
+
+    const view = render(renderList(false))
+    resize()
+    const root = view.getByTestId(tid.messageScroller)
+    const originalClientHeight = Object.getOwnPropertyDescriptor(root, "clientHeight")
+      ?? Object.getOwnPropertyDescriptor(Object.getPrototypeOf(root), "clientHeight")
+    let clientHeightReads = 0
+    Object.defineProperty(root, "clientHeight", {
+      configurable: true,
+      get() {
+        clientHeightReads += 1
+        return originalClientHeight?.get ? Number(originalClientHeight.get.call(this)) : 600
+      },
+    })
+
+    clientHeightReads = 0
+    // Re-render with a new array reference but identical items and virtualizer totalSize.
+    view.rerender(renderList(false, [...messages]))
+    expect(clientHeightReads).toBe(0)
+
+    // Appending a new message must still reconcile scroll to the new tail.
+    const extended = [...messages, {
+      id: "m40",
+      type: "chat" as const,
+      seq: 41,
+      authorId: "u1",
+      authorName: "Alice",
+      content: "Appended message",
+      createdAt: new Date(1_700_000_000_000 + 40 * 1000).toISOString(),
+    }]
+    view.rerender(renderList(false, extended))
+    expect(clientHeightReads).toBeGreaterThan(0)
+
+    // Embedded split-view render should mount cleanly without colliding with full-width cache scope.
+    const embeddedView = render(renderList(true, extended))
+    resize()
+    expect(embeddedView.getAllByTestId(tid.messageScroller).length).toBeGreaterThan(0)
+    embeddedView.unmount()
+    view.unmount()
+  })
 })

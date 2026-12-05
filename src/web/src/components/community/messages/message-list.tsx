@@ -114,10 +114,13 @@ function VirtualizedMessageRows({
     || resolvedProps.newDividerBefore,
   )
   const getScrollElement = useCallback(() => controller.scrollRef.current, [controller.scrollRef])
+  const heightCacheScopeKey = resolvedProps.embedded
+    ? `${controller.scopeKey}:embedded`
+    : controller.scopeKey
   const { virtualizer, measureRowElement } = useMessageListVirtualizer({
     getScrollElement,
     items: controller.items,
-    scopeKey: controller.scopeKey,
+    scopeKey: heightCacheScopeKey,
     tailPaddingEnd: controller.tailPaddingEnd,
     heightCache: MESSAGE_LIST_HEIGHT_CACHE,
     scrollBridgeControl: controller.scrollBridgeControl,
