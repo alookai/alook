@@ -70,6 +70,15 @@ function createDatabase() {
       added_by TEXT,
       added_at TEXT NOT NULL
     );
+    CREATE TABLE community_message_mark (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL REFERENCES community_channel(id) ON DELETE CASCADE,
+      message_id TEXT NOT NULL,
+      note TEXT,
+      updated_at TEXT,
+      created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'
+    );
   `);
   const db = drizzle(sqlite) as any;
   let lastBatchParamCounts: number[] = [];

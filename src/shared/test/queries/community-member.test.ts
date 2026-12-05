@@ -1,6 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
 import * as memberQueries from "../../src/db/queries/community/member";
-import { communityServer, communityServerMember } from "../../src/db/community-schema";
+import {
+  communityCategory,
+  communityChannel,
+  communityChannelMember,
+  communityMessage,
+  communityMessageMark,
+  communityServer,
+  communityServerMember,
+} from "../../src/db/community-schema";
 import { user } from "../../src/db/schema";
 import { createMigratedDb } from "../helpers/migrated-db";
 import {
@@ -80,7 +88,7 @@ function createTerminalWhereMock(rows: any[]) {
 
 
 describe("removeMemberAndOwnerBots", () => {
-  it("batches rail cleanup with target and bot deletes and returns the removed target", async () => {
+  it("batches rail, channel membership, and mark cleanup with target and bot deletes and returns the removed target", async () => {
     const handoffStatement: any = {};
     handoffStatement.set = vi.fn(() => handoffStatement);
     handoffStatement.where = vi.fn(() => handoffStatement);
@@ -91,6 +99,8 @@ describe("removeMemberAndOwnerBots", () => {
     emptyFolderStatement.where = vi.fn(() => emptyFolderStatement);
     const channelMembershipStatement: any = {};
     channelMembershipStatement.where = vi.fn(() => channelMembershipStatement);
+    const messageMarkStatement: any = {};
+    messageMarkStatement.where = vi.fn(() => messageMarkStatement);
     const targetStatement: any = {};
     targetStatement.where = vi.fn(() => targetStatement);
     targetStatement.returning = vi.fn(() => targetStatement);
@@ -105,12 +115,14 @@ describe("removeMemberAndOwnerBots", () => {
         .mockReturnValueOnce(emptyFolderStatement)
         .mockReturnValueOnce(targetStatement)
         .mockReturnValueOnce(channelMembershipStatement)
+        .mockReturnValueOnce(messageMarkStatement)
         .mockReturnValueOnce(botsStatement),
       batch: vi.fn().mockResolvedValue([
         [],
         { rowsAffected: 3 },
         { rowsAffected: 2 },
         { rowsAffected: 4 },
+        { rowsAffected: 5 },
         [{ id: "mem_1" }],
         { rowsAffected: 2 },
       ]),
@@ -129,9 +141,99 @@ describe("removeMemberAndOwnerBots", () => {
       cleanupStatement,
       emptyFolderStatement,
       channelMembershipStatement,
+      messageMarkStatement,
       targetStatement,
       botsStatement,
     ]);
+  });
+
+  it("cleans marks for the removed member and cascaded owner bots across top-level channels and child threads in that server only", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "owner", name: "Owner", email: "owner@example.test" },
+        { id: "bot", name: "Bot", email: "bot@example.test", isBot: true, ownerUserId: "owner" },
+        { id: "peer", name: "Peer", email: "peer@example.test" },
+      ]).run();
+      await db.insert(communityServer).values([
+        { id: "srv-leave", name: "Leaving", ownerId: "peer" },
+        { id: "srv-keep", name: "Keeping", ownerId: "peer" },
+      ]).run();
+      await db.insert(communityServerMember).values([
+        { id: "mem-owner-leave", serverId: "srv-leave", userId: "owner", role: "member" },
+        { id: "mem-bot-leave", serverId: "srv-leave", userId: "bot", role: "member" },
+        { id: "mem-peer-leave", serverId: "srv-leave", userId: "peer", role: "owner" },
+        { id: "mem-owner-keep", serverId: "srv-keep", userId: "owner", role: "member" },
+        { id: "mem-bot-keep", serverId: "srv-keep", userId: "bot", role: "member" },
+      ]).run();
+      await db.insert(communityCategory).values({
+        id: "cat-private",
+        serverId: "srv-leave",
+        name: "Private",
+        private: 1,
+      }).run();
+      await db.insert(communityChannel).values([
+        { id: "ch-leave-pub", serverId: "srv-leave", name: "general", type: "text" },
+        { id: "ch-leave-priv", serverId: "srv-leave", categoryId: "cat-private", name: "secret", type: "text", creatorId: "peer" },
+        { id: "ch-keep-pub", serverId: "srv-keep", name: "keep", type: "text" },
+        { id: "ch-dm", serverId: null, name: null, type: "dm" },
+      ]).run();
+      await db.insert(communityMessage).values([
+        { id: "msg-leave-pub", channelId: "ch-leave-pub", authorId: "peer", seq: 1, content: "public" },
+        { id: "msg-leave-priv", channelId: "ch-leave-priv", authorId: "peer", seq: 1, content: "private" },
+        { id: "msg-keep-pub", channelId: "ch-keep-pub", authorId: "peer", seq: 1, content: "keep" },
+        { id: "msg-dm", channelId: "ch-dm", authorId: "owner", seq: 1, content: "dm" },
+      ]).run();
+      await db.insert(communityChannel).values([
+        { id: "th-leave-pub", serverId: "srv-leave", parentChannelId: "ch-leave-pub", parentMessageId: "msg-leave-pub", type: "thread" },
+        { id: "th-leave-priv", serverId: "srv-leave", parentChannelId: "ch-leave-priv", parentMessageId: "msg-leave-priv", type: "thread" },
+      ]).run();
+      await db.insert(communityMessage).values([
+        { id: "msg-th-pub", channelId: "th-leave-pub", authorId: "peer", seq: 1, content: "thread public" },
+        { id: "msg-th-priv", channelId: "th-leave-priv", authorId: "peer", seq: 1, content: "thread private" },
+      ]).run();
+      await db.insert(communityChannelMember).values([
+        { id: "cm-owner-priv", channelId: "ch-leave-priv", userId: "owner", relation: "access" },
+        { id: "cm-bot-priv", channelId: "ch-leave-priv", userId: "bot", relation: "access" },
+        { id: "cm-owner-dm", channelId: "ch-dm", userId: "owner", relation: "access" },
+        { id: "cm-bot-dm", channelId: "ch-dm", userId: "bot", relation: "access" },
+      ]).run();
+      await db.insert(communityMessageMark).values([
+        { id: "mk-owner-leave-pub", userId: "owner", channelId: "ch-leave-pub", messageId: "msg-leave-pub" },
+        { id: "mk-owner-leave-th", userId: "owner", channelId: "th-leave-pub", messageId: "msg-th-pub" },
+        { id: "mk-bot-leave-priv", userId: "bot", channelId: "ch-leave-priv", messageId: "msg-leave-priv" },
+        { id: "mk-bot-leave-th", userId: "bot", channelId: "th-leave-priv", messageId: "msg-th-priv" },
+        { id: "mk-peer-leave-pub", userId: "peer", channelId: "ch-leave-pub", messageId: "msg-leave-pub" },
+        { id: "mk-peer-leave-th", userId: "peer", channelId: "th-leave-priv", messageId: "msg-th-priv" },
+        { id: "mk-owner-keep", userId: "owner", channelId: "ch-keep-pub", messageId: "msg-keep-pub" },
+        { id: "mk-bot-keep", userId: "bot", channelId: "ch-keep-pub", messageId: "msg-keep-pub" },
+        { id: "mk-owner-dm", userId: "owner", channelId: "ch-dm", messageId: "msg-dm" },
+        { id: "mk-bot-dm", userId: "bot", channelId: "ch-dm", messageId: "msg-dm" },
+      ]).run();
+
+      const removed = await memberQueries.removeMemberAndOwnerBots(
+        db,
+        "mem-owner-leave",
+        "srv-leave",
+        "owner",
+        ["bot"],
+      );
+      expect(removed).toMatchObject({ id: "mem-owner-leave", serverId: "srv-leave", userId: "owner" });
+
+      const remainingMarkIds = (
+        sqlite.prepare("SELECT id FROM community_message_mark ORDER BY id").all() as Array<{ id: string }>
+      ).map((row) => row.id);
+      expect(remainingMarkIds).toEqual([
+        "mk-bot-dm",
+        "mk-bot-keep",
+        "mk-owner-dm",
+        "mk-owner-keep",
+        "mk-peer-leave-pub",
+        "mk-peer-leave-th",
+      ]);
+    } finally {
+      sqlite.close();
+    }
   });
 });
 

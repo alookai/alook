@@ -2,6 +2,7 @@ import { eq, and, ne, inArray, count, asc, or, gt, gte, isNull, notExists, sql }
 import {
   communityChannel,
   communityChannelMember,
+  communityMessageMark,
   communityServerFolder,
   communityServerFolderItem,
   communityServerMember,
@@ -84,12 +85,21 @@ export async function removeMemberAndOwnerBots(
       ),
     )
     .returning();
+  const serverChannelIds = db
+    .select({ id: communityChannel.id })
+    .from(communityChannel)
+    .where(eq(communityChannel.serverId, serverId));
   const cleanupChannelMemberships = db
     .delete(communityChannelMember)
     .where(and(
-      inArray(communityChannelMember.channelId, db.select({ id: communityChannel.id })
-        .from(communityChannel).where(eq(communityChannel.serverId, serverId))),
+      inArray(communityChannelMember.channelId, serverChannelIds),
       inArray(communityChannelMember.userId, jsonTextSet(db, removedUserIds)),
+    ));
+  const cleanupMessageMarks = db
+    .delete(communityMessageMark)
+    .where(and(
+      inArray(communityMessageMark.channelId, serverChannelIds),
+      inArray(communityMessageMark.userId, jsonTextSet(db, removedUserIds)),
     ));
   const removeBots = removeOwnerBotsFromServerStatement(db, serverId, botUserIds);
   const results = (await db.batch([
@@ -97,10 +107,11 @@ export async function removeMemberAndOwnerBots(
     cleanupFolderItems,
     cleanupEmptyFolders,
     cleanupChannelMemberships,
+    cleanupMessageMarks,
     removeTarget,
     removeBots,
   ] as any)) as any[];
-  return (results[4] as Array<typeof communityServerMember.$inferSelect>)[0] ?? null;
+  return (results[5] as Array<typeof communityServerMember.$inferSelect>)[0] ?? null;
 }
 
 export async function updateRole(db: Database, memberId: string, role: string) {

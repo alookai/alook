@@ -264,6 +264,9 @@
     "key": "src/shared/src/db/queries/community/channel.ts:deleteChannelMemberAndChildParticipants:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel.ts:deleteChannelMemberAndChildParticipants:inArray:2"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel.ts:filterChannelReadableUserIds:inArray:1"
   },
   {
@@ -463,6 +466,12 @@
   },
   {
     "key": "src/shared/src/db/queries/community/member.ts:removeMemberAndOwnerBots:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member.ts:removeMemberAndOwnerBots:inArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member.ts:removeMemberAndOwnerBots:inArray:5"
   },
   {
     "key": "src/shared/src/db/queries/community/members-resolver.ts:resolveScopeMembers:inArray:1"

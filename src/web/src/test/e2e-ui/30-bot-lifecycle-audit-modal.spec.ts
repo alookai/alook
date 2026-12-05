@@ -118,14 +118,18 @@ let caseJourneyFailure2Present = false
         m: { authorName: string; content: string; createdAt: string }
       }>
     }>("alice", `/api/community/bots/${botId}/marks`)
-    expect(authoritativeMarks.marked).toHaveLength(5)
+    expect(authoritativeMarks.marked).toHaveLength(4)
     expect(authoritativeMarks.marked.some((mark) => mark.m.authorName === botName)).toBe(true)
     expect(authoritativeMarks.marked).toContainEqual(expect.objectContaining({
       note: `Progress note ${suffix}`,
     }))
-    expect(authoritativeMarks.marked).toContainEqual(expect.objectContaining({
+    expect(authoritativeMarks.marked).not.toContainEqual(expect.objectContaining({
       server: staleServer!.name,
+    }))
+    expect(authoritativeMarks.marked).not.toContainEqual(expect.objectContaining({
       channel: staleChannelName,
+    }))
+    expect(authoritativeMarks.marked).not.toContainEqual(expect.objectContaining({
       m: expect.objectContaining({ content: `Persisted stale mark ${suffix}` }),
     }))
 
@@ -145,7 +149,7 @@ let caseJourneyFailure2Present = false
     await expect(sticker).toHaveAttribute("aria-label", "Bot log")
     await expect(sticker.getByRole("tab")).toHaveCount(0)
     await expect(alice.page.locator(`[data-testid^="${tid.botMarkStickerRow("")}"]`))
-      .toHaveCount(5)
+      .toHaveCount(4)
     const [profileBox, stickerBox] = await Promise.all([
       alice.page.getByTestId(tid.profileCard).boundingBox(),
       sticker.boundingBox(),
@@ -159,6 +163,8 @@ let caseJourneyFailure2Present = false
     await expect(sticker).toContainText(`Long marked task ${suffix}`)
     await expect(sticker).toContainText(`Progress note ${suffix}`)
     await expect(sticker).not.toContainText("**Long marked task")
+    await expect(sticker).not.toContainText(`Persisted stale mark ${suffix}`)
+    await expect(sticker).not.toContainText(staleChannelName)
     const markedBody = sticker.locator("[data-community-message-body]").filter({ hasText: `Long marked task ${suffix}` })
     await expect(markedBody).toHaveCount(1)
     await expect(markedBody.locator('[data-streamdown="strong"]')).toHaveText(`Long marked task ${suffix}`)
@@ -210,7 +216,8 @@ let caseJourneyFailure2Present = false
     expect(mobileStickerGeometry.scrollWidth).toBeLessThanOrEqual(mobileStickerGeometry.clientWidth)
     expect(mobileStickerGeometry.right).toBeLessThanOrEqual(375)
     await expect(alice.page.locator(`[data-testid^="${tid.botMarkStickerRow("")}"]`))
-      .toHaveCount(5)
+      .toHaveCount(4)
+    await expect(sticker).not.toContainText(`Persisted stale mark ${suffix}`)
     await attachPageScreenshot(testInfo, "bot-mark-sticker-marks-mobile-dark", alice.page)
     const header = sticker.locator("header")
     await expect(header.locator("time")).toHaveCount(0)
