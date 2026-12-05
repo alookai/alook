@@ -95,6 +95,7 @@ function SortableServerImpl({
       />
       {preview && preview !== "combine" && <span data-slot="community-server-rail-insert" className={`pointer-events-none absolute inset-x-2 z-10 h-0.5 rounded-full bg-primary ${preview === "reorder-before" ? "-top-1 -translate-y-1/2" : "-bottom-1 translate-y-1/2"}`} />}
       <div
+        data-rail-active-tab-box=""
         className={[
           "relative size-10 transition-[border-radius,background-color,border-color,opacity,transform] duration-150",
           preview === "combine" && !combineWith ? "rounded-xl ring-2 ring-primary ring-offset-2 ring-offset-(--app-frame)" : "",

@@ -33,12 +33,14 @@ function RailFolderImpl({ folderId, name, open, active, unread, onToggle, folder
       <TooltipTrigger render={<div ref={rootRef} data-rail-active-tab-target={active ? "folder" : undefined} className="group relative flex h-10 w-full justify-center" />}>
         {dnd && <RailDndBinding dnd={dnd} entity={{ kind: "folder", id: folderId }} element={rootRef} handle={buttonRef} />}
         <RailIndicator active={active} unread={unread} hidden={dragging || open} testId={tid.serverRailFolderIndicator(folderId)} />
-        <button ref={buttonRef} data-testid={tid.serverRailFolder(folderId)} aria-label={name} aria-expanded={open}
-          aria-describedby={dragDescriptionId} data-dragging={dragging || undefined}
-          onClick={onToggle} onContextMenu={(event) => event.preventDefault()} style={{ opacity: dragging ? 0.3 : 1 }}
-          className="absolute left-1/2 top-1/2 grid size-11 -translate-x-1/2 -translate-y-1/2 cursor-pointer place-items-center rounded-xl text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing [-webkit-touch-callout:none]">
-          <RailFolderIcon open={open} folderServers={folderServers} />
-        </button>
+        <div data-rail-active-tab-box="" className="relative size-10 shrink-0">
+          <button ref={buttonRef} data-testid={tid.serverRailFolder(folderId)} aria-label={name} aria-expanded={open}
+            aria-describedby={dragDescriptionId} data-dragging={dragging || undefined}
+            onClick={onToggle} onContextMenu={(event) => event.preventDefault()} style={{ opacity: dragging ? 0.3 : 1 }}
+            className="absolute left-1/2 top-1/2 grid size-11 -translate-x-1/2 -translate-y-1/2 cursor-pointer place-items-center rounded-xl text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing [-webkit-touch-callout:none]">
+            <RailFolderIcon open={open} folderServers={folderServers} />
+          </button>
+        </div>
       </TooltipTrigger>
       <TooltipContent side="right" sideOffset={8}>{name}</TooltipContent>
     </Tooltip>

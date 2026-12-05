@@ -397,6 +397,7 @@ function ServerRailContent({
         >
           <AnimatedAlookLogo className="size-10" characterOnly={characterOnly} />
         </CommunityNavigationLink>
+        <span aria-hidden="true" data-rail-active-tab-box="" className="pointer-events-none absolute inset-y-0 left-1/2 w-10 -translate-x-1/2" />
       </TooltipTrigger>
       <TooltipContent side="right" sideOffset={8}>Home</TooltipContent>
     </Tooltip>
