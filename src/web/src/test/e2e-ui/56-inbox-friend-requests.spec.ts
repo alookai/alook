@@ -176,6 +176,7 @@ test.describe("actionable Inbox friend requests", () => {
       await expect(requestRow).toBeVisible()
       await expect(dmRow).toBeVisible()
       await expect(serverRow).toBeVisible()
+      await waitForElementMotion(bob.page.getByTestId(tid.inboxUnreadDeck))
 
       const [requestBox, dmBox, serverBox] = await Promise.all([
         requestRow.boundingBox(),

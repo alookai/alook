@@ -112,12 +112,12 @@
 }
 
 .deckContainer {
-  padding: 60px 16px 4px;
+  padding: 72px 16px 4px;
 }
 
 @media (min-width: 640px) {
   .deckContainer {
-    padding: 76px 32px 4px;
+    padding: 86px 32px 4px;
   }
 }
 
@@ -126,16 +126,16 @@
   --deck-next-p: 0;
   --deck-prev-p: 0;
   --fan-x1: 11px;
-  --fan-y1: -36px;
-  --fan-r1: 2.4deg;
+  --fan-y1: -44px;
+  --fan-r1: 2.5deg;
   --fan-s1: 0.95;
   --fan-x2: 20px;
-  --fan-y2: -68px;
-  --fan-r2: 4.5deg;
+  --fan-y2: -78px;
+  --fan-r2: 4.8deg;
   --fan-s2: 0.9;
   --fan-x3: 28px;
-  --fan-y3: -96px;
-  --fan-r3: 6.5deg;
+  --fan-y3: -108px;
+  --fan-r3: 6.8deg;
   --fan-s3: 0.855;
   --fan-b1: 0.965;
   --fan-b2: 0.92;
@@ -152,17 +152,17 @@
 
 @media (min-width: 640px) {
   .deckViewport {
-    --fan-x1: 18px;
-    --fan-y1: -44px;
-    --fan-r1: 2.8deg;
+    --fan-x1: 20px;
+    --fan-y1: -50px;
+    --fan-r1: 3deg;
     --fan-s1: 0.955;
-    --fan-x2: 34px;
-    --fan-y2: -82px;
-    --fan-r2: 5.2deg;
+    --fan-x2: 36px;
+    --fan-y2: -90px;
+    --fan-r2: 5.5deg;
     --fan-s2: 0.905;
-    --fan-x3: 48px;
-    --fan-y3: -116px;
-    --fan-r3: 7.4deg;
+    --fan-x3: 50px;
+    --fan-y3: -128px;
+    --fan-r3: 7.8deg;
     --fan-s3: 0.86;
     height: min(
       25.5rem,

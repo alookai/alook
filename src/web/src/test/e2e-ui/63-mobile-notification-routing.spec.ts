@@ -248,10 +248,13 @@ test.describe("mobile notification chat routes (native bridge simulation)", () =
         window as typeof window & { __mobileNotificationQa: Bridge }
       ).__mobileNotificationQa.dismissed)).toEqual([activation.notificationId])
       const inboxHref = page.url()
-      await page.getByRole("link", { name: /^Friends(?:, \d+ new requests)?$/ }).click()
-      await expect(page).toHaveURL(`${WEB_URL}/c/me/friends`)
+      const friendsLink = page.getByRole("link", { name: /^Friends(?:, \d+ new requests)?$/ })
+      await friendsLink.click()
+      await expect(page).toHaveURL(`${WEB_URL}/c/me`)
       await expect(page.getByTestId(tid.inboxTrigger)).toHaveAttribute("aria-expanded", "false")
       await expect(page.getByTestId(tid.userBarExtension)).toHaveCount(0)
+      await friendsLink.click()
+      await expect(page).toHaveURL(`${WEB_URL}/c/me/friends`)
       await expect.poll(() => page.evaluate(() => (
         window as typeof window & { __mobileNotificationQa: Bridge }
       ).__mobileNotificationQa.dismissed)).toEqual([activation.notificationId])

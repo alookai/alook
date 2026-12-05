@@ -723,7 +723,7 @@ export function InboxUnreadCardDeck<T>({
                           event.stopPropagation()
                           activatePeek()
                         }}
-                        className="pointer-events-auto absolute inset-x-0 top-0 z-10 h-10 cursor-pointer rounded-t-3xl bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="pointer-events-auto absolute inset-x-0 top-0 z-10 h-7 cursor-pointer rounded-t-3xl bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       />
                     )}
                   </>
