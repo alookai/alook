@@ -1024,7 +1024,22 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     const state = managerRef?.agentActivity(agentId);
     if (state) reportAgentActivity({ agentId, state });
   }
+  function followedTypingScopes(agentId: string): TypingChannelScope[] {
+    const followed = followWatchdogRef?.getFollowedChannels(agentId) ?? [];
+    return followed
+      .map((entry) => ({ channelId: entry.channelId.trim(), channel: entry.channel }))
+      .filter((entry) => entry.channelId.length > 0);
+  }
+  function activateFollowedTypingChannels(agentId: string): void {
+    const scopes = followedTypingScopes(agentId);
+    if (scopes.length > 0) activateTypingChannels(agentId, scopes);
+  }
   function emitTypingHeartbeatTick(agentId: string): void {
+    if (managerRef?.agentActivity(agentId) === "running") {
+      for (const scope of followedTypingScopes(agentId)) {
+        typingTracker.add(agentId, scope.channelId, scope.channel);
+      }
+    }
     const entries = typingTracker.snapshotEntries(agentId);
     const nowMs = Date.now();
     const isConcurrent = typingTracker.isConcurrent(agentId);
@@ -1081,6 +1096,14 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     // `clearTypingIndicator` on `community:message.create` is immediately
     // superseded without waiting for the next 5s heartbeat tick.
     channel.reportAgentTyping?.({ agentId, channelId });
+  }
+  function emitTypingStopsForUnfollowedScopes(agentId: string): void {
+    for (const channelId of typingTracker.snapshot(agentId)) {
+      if (followWatchdogRef?.findFollowedChannel(agentId, { channelId })) continue;
+      if (typingTracker.remove(agentId, channelId)) {
+        channel.reportAgentTypingStop?.({ agentId, channelId });
+      }
+    }
   }
   function emitTypingStopsForActiveScopes(agentId: string): void {
     for (const channelId of typingTracker.snapshot(agentId)) {
@@ -1238,6 +1261,18 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       fetchBotFollowsHttp(),
     ]);
     if (!warmed || stopping || myRestoreEpoch !== restoreEpoch) return;
+    if (followSnapshot) {
+      const agentsSnapshot = manager.snapshot().agents;
+      for (const agentId of Object.keys(followSnapshot)) {
+        followWatchdogRef?.observeAgentActivity(agentId, isAgentBusy(agentsSnapshot[agentId]));
+      }
+      followWatchdogRef?.hydrateAll(followSnapshot);
+      for (const agentId of Object.keys(followSnapshot)) {
+        if (manager.agentActivity(agentId) === "running") {
+          activateFollowedTypingChannels(agentId);
+        }
+      }
+    }
     const recovered = new Set<string>();
     for (const record of [...interruptedTurns]) {
       if (stopping || myRestoreEpoch !== restoreEpoch) return;
@@ -1268,13 +1303,6 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       } catch (error) {
         log.warn("marked reconnect recovery failed", { agentId, error: String(error) });
       }
-    }
-    if (!stopping && myRestoreEpoch === restoreEpoch && followSnapshot) {
-      const agentsSnapshot = manager.snapshot().agents;
-      for (const agentId of Object.keys(followSnapshot)) {
-        followWatchdogRef?.observeAgentActivity(agentId, isAgentBusy(agentsSnapshot[agentId]));
-      }
-      followWatchdogRef?.hydrateAll(followSnapshot);
     }
   }
 
@@ -1576,16 +1604,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       // restarting the interval + firing a duplicate immediate frame.
       if (info.state === "starting" || info.state === "running") {
         router?.markLocallyStarted(info.agentId);
-        if (info.state === "running" && !typingTracker.hasAny(info.agentId)) {
-          const followed = followWatchdogRef?.getFollowedChannels(info.agentId) ?? [];
-          if (followed.length > 0) {
-            activateTypingChannels(
-              info.agentId,
-              followed
-                .map((entry) => ({ channelId: entry.channelId.trim(), channel: entry.channel }))
-                .filter((entry) => entry.channelId.length > 0),
-            );
-          }
+        if (info.state === "running") {
+          activateFollowedTypingChannels(info.agentId);
         }
         if (!typingHeartbeats.has(info.agentId)) {
           startTypingHeartbeat(info.agentId);
@@ -1597,7 +1617,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     onTypingChannelsActivated: ({ agentId, channels }) => activateTypingChannels(agentId, channels),
     onTurnCompleted: ({ agentId, ok }) => {
       if (!stopping) {
-        emitTypingStopsForActiveScopes(agentId);
+        emitTypingStopsForUnfollowedScopes(agentId);
         followWatchdogRef?.observeTurnOutcome(agentId, ok);
       }
     },
