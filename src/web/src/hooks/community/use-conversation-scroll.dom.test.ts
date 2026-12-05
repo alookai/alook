@@ -6,6 +6,7 @@ import {
   message,
   mount,
   resize,
+  resizeMeasureBeforeScroll,
   restoreMessageScrollFixture,
   runFrames,
   scrollFixture,
@@ -2051,6 +2052,66 @@ describe("useConversationScroll", () => {
       fireEvent.wheel(h.root, { deltaY: -24 })
       fireEvent.wheel(h.root, { deltaY: -24 })
       expect(rectSpy).not.toHaveBeenCalled()
+    } finally {
+      h.view.unmount()
+    }
+  })
+
+  it("detaches instead of snapping back when scrollHeight changes or ResizeObserver fires during an upward scroll in following mode", () => {
+    const h = mount()
+    try {
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      const bottomBeforeGrowth = h.root.scrollHeight - h.root.clientHeight
+      expect(Math.abs(h.root.scrollTop - bottomBeforeGrowth)).toBeLessThanOrEqual(1)
+
+      scrollFixture.bodyHeights.set("m12", 260)
+      resize()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop).toBeLessThanOrEqual(1)
+
+      scrollFixture.bodyHeights.set("m12", 100)
+      act(() => {
+        h.root.scrollTop = Math.max(0, h.root.scrollHeight - h.root.clientHeight)
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      resize()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop).toBeLessThanOrEqual(1)
+
+      scrollFixture.bodyHeights.set("m0", 240)
+      act(() => {
+        h.root.scrollTop = 0
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      runFrames()
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      expect(h.root.scrollTop).toBe(0)
+
+      act(() => {
+        h.root.scrollTo({ top: h.root.scrollHeight })
+      })
+      resize()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+      expect(h.root.scrollHeight - h.root.clientHeight - h.root.scrollTop).toBeLessThanOrEqual(1)
+
+      scrollFixture.bodyHeights.set("m1", 260)
+      h.root.scrollTop = 0
+      resizeMeasureBeforeScroll(0)
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      expect(h.root.scrollTop).toBe(0)
+
+      act(() => {
+        h.root.scrollTo({ top: h.root.scrollHeight })
+      })
+      resize()
+      expect(scrollFixture.latest.followingTail).toBe(true)
+
+      h.root.scrollTop = 0
+      act(() => {
+        scrollFixture.latest.scrollBridgeControl.notifyTotalSizeChanged()
+      })
+      expect(scrollFixture.latest.followingTail).toBe(false)
+      expect(h.root.scrollTop).toBe(0)
     } finally {
       h.view.unmount()
     }

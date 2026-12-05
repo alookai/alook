@@ -315,6 +315,19 @@ function createScrollEngine(
     lastGeometry = { clientHeight: root.clientHeight, clientWidth: root.clientWidth, scrollHeight: root.scrollHeight, scrollTop: root.scrollTop, tailPaddingEnd: props.tailPaddingEnd }
   }
 
+  const isUpwardScrollAwayFromTail = (root: HTMLDivElement, prevGeo: GeometrySnapshot | null): boolean => {
+    if (!initialSettled || hiddenResumeFollowing !== null || !prevGeo) return false
+    if (writeFence && (writeFence.smooth || Math.abs(root.scrollTop - writeFence.top) <= PROGRAMMATIC_FENCE_TOLERANCE_PX)) return false
+    return (
+      prevGeo.clientHeight === root.clientHeight
+      && prevGeo.clientWidth === root.clientWidth
+      && prevGeo.tailPaddingEnd === props.tailPaddingEnd
+      && root.scrollHeight > root.clientHeight + 1
+      && root.scrollTop < prevGeo.scrollTop - 0.5
+      && distanceFromEnd(root) > CONVERSATION_TAIL_SPACE_PX
+    )
+  }
+
   const writeScrollTopToRoot = (root: HTMLDivElement, top: number, smooth: boolean, syncVirtualizer: boolean) => {
     const clamped = clampScrollTop(root, top)
     if (smooth) {
@@ -432,6 +445,11 @@ function createScrollEngine(
 
     if (state.mode === "following") {
       if (props.hasMoreNewer && props.dataState === "ready" && initialSettled) { snapshotGeometry(root); syncIndicators(false); return true }
+      if ((trigger === "content-resize" || trigger === "layout-append") && isUpwardScrollAwayFromTail(root, prevGeo)) {
+        detach(true, "user")
+        snapshotGeometry(root)
+        return true
+      }
       if (trigger === "footer-resize" || trigger === "viewport-resize" || trigger === "keyboard-settle" || trigger === "content-resize") {
         writeScrollTop(clampScrollTop(root, maxScroll - state.tailOffsetPx), false)
       } else {
@@ -607,6 +625,11 @@ function createScrollEngine(
       if (props.hasMoreNewer && props.dataState === "ready" && initialSettled) return
       const root = getRoot()
       if (!root || root.clientHeight <= 0 || root.clientWidth <= 0) return
+      if (isUpwardScrollAwayFromTail(root, lastGeometry)) {
+        detach(true, "user")
+        snapshotGeometry(root)
+        return
+      }
       const maxScroll = Math.max(0, root.scrollHeight - root.clientHeight)
       const target = Math.max(0, maxScroll - state.tailOffsetPx)
       if (Math.abs(root.scrollTop - target) > 0.5) {
@@ -916,7 +939,7 @@ function createScrollEngine(
           scheduleScrollBookkeeping(false, false); return
         }
         const shChanged = !!prevGeo && prevGeo.scrollHeight !== root.scrollHeight
-        if (shChanged && state.mode === "following" && !(props.hasMoreNewer && props.dataState === "ready" && initialSettled)) {
+        if (shChanged && state.mode === "following" && !isUpwardScrollAwayFromTail(root, prevGeo) && !(props.hasMoreNewer && props.dataState === "ready" && initialSettled)) {
           reconcileScroll("content-resize"); scheduleScrollBookkeeping(false, false); return
         }
         if (Math.abs(delta) > 0.5) {
