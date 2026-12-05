@@ -129,6 +129,9 @@ function VirtualizedMessageRows({
     pinnedMessageIds,
     transientPinKey,
     hasInitialPositionTarget,
+    deferWarmScrollAttach: !hasInitialPositionTarget
+      && !resolvedProps.preserveInitialPresentation
+      && resolvedProps.positionDataState !== "pending",
   })
 
   const bindContainer = useCallback((node: HTMLDivElement | null) => {

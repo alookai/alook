@@ -693,6 +693,8 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     const scopeKey = "test:warm-observe-rect"
     recordObservedScrollRect(scopeKey, 446, 700)
     const stableItems = makeInitialItems(false)
+    const lastMessage = stableItems.findLast((item) => item.kind === "message")!
+    recordMeasuredItemSize(scopeKey, lastMessage.key, 93, 446)
     const control = createMockScrollBridgeControl()
     let scrollerClientWidthReads = 0
 
@@ -750,35 +752,67 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       )
     }
 
-    const view = render(<CountingWarmHarness />)
-    expect(scrollerClientWidthReads).toBe(0)
-
-    const scroller = view.getByTestId("scroller")
-    const observerRecord = roInstances.find((inst) => inst.targets.has(scroller))
-    expect(observerRecord).toBeDefined()
-
-    act(() => {
-      observerRecord!.callback(
-        [{ target: scroller, contentRect: { width: 446, height: 700 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
-        {} as ResizeObserver,
-      )
+    const rafCallbacks = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++
+      rafCallbacks.set(id, cb)
+      return id
     })
-    expect(scrollerClientWidthReads).toBe(0)
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id)
+    })
 
-    act(() => {
-      observerRecord!.callback(
-        [{ target: scroller, contentRect: { width: 0, height: 0 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
-        {} as ResizeObserver,
-      )
-    })
-    act(() => {
-      observerRecord!.callback(
-        [{ target: scroller, contentRect: { width: 640, height: 720 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
-        {} as ResizeObserver,
-      )
-    })
-    expect(getInitialObservedScrollRect(scopeKey)).toMatchObject({ width: 640, height: 720 })
-    view.unmount()
+    try {
+      const view = render(<CountingWarmHarness />)
+      expect(scrollerClientWidthReads).toBe(0)
+
+      const scroller = view.getByTestId("scroller")
+      // On Frame 1, warm virtualizer defers attaching scrollElement until rAF
+      // so `_willUpdate()` skips synchronous scrollTop / scrollHeight reads.
+      expect(roInstances.find((inst) => inst.targets.has(scroller))).toBeUndefined()
+
+      act(() => {
+        const queued = [...rafCallbacks.values()]
+        rafCallbacks.clear()
+        for (const cb of queued) cb(performance.now())
+      })
+      expect(scrollerClientWidthReads).toBe(0)
+
+      const observerRecord = roInstances.find((inst) => inst.targets.has(scroller))
+      expect(observerRecord).toBeDefined()
+
+      act(() => {
+        observerRecord!.callback(
+          [{ target: scroller, contentRect: { width: 446, height: 700 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+      })
+      expect(scrollerClientWidthReads).toBe(0)
+
+      act(() => {
+        observerRecord!.callback(
+          [{ target: scroller, contentRect: { width: 0, height: 0 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+      })
+      act(() => {
+        observerRecord!.callback(
+          [{ target: scroller, contentRect: { width: 640, height: 720 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+      })
+      expect(getInitialObservedScrollRect(scopeKey)).toMatchObject({ width: 640, height: 720 })
+      view.unmount()
+
+      // Unmounting before the deferred rAF fires cancels the pending frame cleanly.
+      const cancelledView = render(<CountingWarmHarness />)
+      cancelledView.unmount()
+      expect(cancelRafSpy).toHaveBeenCalled()
+    } finally {
+      rafSpy.mockRestore()
+      cancelRafSpy.mockRestore()
+    }
   })
 
   it("mounts cold scopes directly at the estimated tail when a viewport scroll rect is already observed and pre-positions rows during commit", () => {
