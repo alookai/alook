@@ -150,10 +150,23 @@ function SheetHeader({ className, ...props }: React.ComponentProps<"div">) {
 function SheetBody({
   className,
   viewportClassName,
+  scrollable = true,
   children,
   ref,
   ...props
-}: React.ComponentProps<"div"> & { viewportClassName?: string }) {
+}: React.ComponentProps<"div"> & { viewportClassName?: string; scrollable?: boolean }) {
+  if (!scrollable) {
+    return (
+      <div
+        ref={ref}
+        data-slot="sheet-body"
+        className={cn("min-h-0 flex-1 overflow-hidden", viewportClassName, className)}
+        {...props}
+      >
+        {children}
+      </div>
+    )
+  }
   return (
     <ScrollAreaRoot className="min-h-0 flex-1 overflow-hidden">
       <ScrollAreaViewport

@@ -214,4 +214,9 @@ describe("CommunitySheet contracts", () => {
       .map((button) => button.getAttribute("data-action")))
       .toEqual(["cancel", "primary"])
   })
+
+  it("forwards bodyScrollable to SheetBody so self-scrolling panels avoid nested ScrollAreas", () => {
+    renderSheet({ bodyScrollable: false })
+    expect(sheetProps.get("sheet-body")?.scrollable).toBe(false)
+  })
 })
