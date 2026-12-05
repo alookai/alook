@@ -289,7 +289,7 @@ describe("Per-block unified actions and fullscreen modals", () => {
     vi.unstubAllGlobals()
   })
 
-  it("HTML Preview exposes overflow-only Expand and Fullscreen modal with minimal Close", () => {
+  it("HTML Preview defaults to expanded, exposes overflow-only Collapse/Expand, caps expanded height at 2000px, and opens Fullscreen modal", () => {
     const view = renderCommunity(
       <MessageBlockActionsContext value={true}>
         <div data-slot="scroll-area-viewport" data-testid="html-viewport">
@@ -302,35 +302,41 @@ describe("Per-block unified actions and fullscreen modals", () => {
     fireEvent(window, new Event("resize"))
 
     const frame = view.getByTestId(tid.htmlPreviewFrame("html-1")) as HTMLIFrameElement
+    const previewRoot = view.getByTestId(tid.htmlPreview("html-1"))
     dispatchFrameMessage(frame, { type: "alook-html-height", height: 200 })
     dispatchFrameMessage(frame, { type: "alook-html-ready" })
 
-    // Short HTML preview: Fullscreen only, no Expand, no Copy
+    expect(previewRoot).toHaveAttribute("data-expanded", "true")
+    expect(frame.style.height).toBe("200px")
+    expect(view.queryByRole("button", { name: "Collapse preview" })).toBeNull()
     expect(view.queryByRole("button", { name: "Expand preview" })).toBeNull()
     expect(view.queryByRole("button", { name: /copy/i })).toBeNull()
     expect(view.getByRole("button", { name: "View fullscreen" })).toBeInTheDocument()
 
-    // Overflowing HTML preview: Expand appears and expands inline height
     dispatchFrameMessage(frame, { type: "alook-html-height", height: 900 })
-    dispatchFrameMessage(frame, { type: "alook-html-scroll", scrollTop: 0, scrollHeight: 900, clientHeight: 300 })
-    expect(frame.style.height).toBe("300px")
-    const expandButton = view.getByRole("button", { name: "Expand preview" })
-    expect(expandButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
-    fireEvent.click(expandButton)
+    dispatchFrameMessage(frame, { type: "alook-html-scroll", scrollTop: 0, scrollHeight: 900, clientHeight: 900 })
     expect(frame.style.height).toBe("900px")
     const collapseButton = view.getByRole("button", { name: "Collapse preview" })
     expect(collapseButton).toHaveAttribute("aria-pressed", "true")
     expect(collapseButton.querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
 
-    // Collapse restores capped height
     fireEvent.click(collapseButton)
+    expect(previewRoot).not.toHaveAttribute("data-expanded")
     expect(frame.style.height).toBe("300px")
+    const expandButton = view.getByRole("button", { name: "Expand preview" })
+    expect(expandButton).toHaveAttribute("aria-pressed", "false")
+    expect(expandButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
 
-    const previewRoot = view.getByTestId(tid.htmlPreview("html-1"))
+    fireEvent.click(expandButton)
+    expect(frame.style.height).toBe("900px")
+
+    dispatchFrameMessage(frame, { type: "alook-html-height", height: 2800 })
+    dispatchFrameMessage(frame, { type: "alook-html-scroll", scrollTop: 0, scrollHeight: 2800, clientHeight: 2000 })
+    expect(frame.style.height).toBe("2000px")
+
     expect(previewRoot.className).toContain("overflow-clip")
     expect(previewRoot.className).not.toContain("overflow-hidden")
 
-    // Fullscreen modal contains minimal Close toolbar only and transparent frame container
     fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
     const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="html"]')!
     expect(modal).not.toBeNull()
@@ -393,23 +399,31 @@ describe("Per-block unified actions and fullscreen modals", () => {
     expect(markdownPayload).toContain("| Feature | Owner |")
     expect(markdownPayload).toContain("| Scroll | Web |")
 
-    // Expand hidden when not overflowing
+    expect(wrapper).toHaveAttribute("data-expanded", "true")
+    expect(scrollBox.style.maxHeight).toBe("")
+    expect(view.queryByRole("button", { name: "Collapse table" })).toBeNull()
     expect(view.queryByRole("button", { name: "Expand table" })).toBeNull()
 
-    // Simulate vertical overflow -> Expand appears and removes 300px cap
     Object.defineProperties(scrollBox, {
-      clientHeight: { configurable: true, value: 300 },
+      clientHeight: { configurable: true, value: 640 },
       scrollHeight: { configurable: true, value: 640 },
     })
     act(() => { triggerResizeObservers() })
-    const expandButton = view.getByRole("button", { name: "Expand table" })
-    expect(expandButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
-    expect(scrollBox.style.maxHeight).toBe("300px")
-    fireEvent.click(expandButton)
-    expect(scrollBox.style.maxHeight).toBe("")
     const collapseTableButton = view.getByRole("button", { name: "Collapse table" })
-    expect(collapseTableButton).toBeInTheDocument()
+    expect(collapseTableButton).toHaveAttribute("aria-pressed", "true")
     expect(collapseTableButton.querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
+    expect(scrollBox.style.maxHeight).toBe("")
+
+    fireEvent.click(collapseTableButton)
+    expect(wrapper).not.toHaveAttribute("data-expanded")
+    expect(scrollBox.style.maxHeight).toBe("300px")
+    const expandButton = view.getByRole("button", { name: "Expand table" })
+    expect(expandButton).toHaveAttribute("aria-pressed", "false")
+    expect(expandButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
+
+    fireEvent.click(expandButton)
+    expect(wrapper).toHaveAttribute("data-expanded", "true")
+    expect(scrollBox.style.maxHeight).toBe("")
 
     // Fullscreen opens cohesive TableBlockSheet with Wrap, Copy, and Close controls
     fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
@@ -570,10 +584,12 @@ describe("Per-block unified actions and fullscreen modals", () => {
       expect(view.getByRole("button", { name: "Copied" })).toBeInTheDocument()
     })
 
-    // Simulate overflow on the first code block body
     const codeBodies = Array.from(view.container.querySelectorAll<HTMLElement>('[data-streamdown="code-block-body"]'))
     expect(codeBodies).toHaveLength(2)
+    expect(codeBodies[0]!.closest('[data-expanded="true"]')).toBeNull()
+    expect(codeBodies[1]!.closest('[data-expanded="true"]')).toBeNull()
     expect(view.queryByRole("button", { name: "Expand code" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Collapse code" })).toBeNull()
     Object.defineProperties(codeBodies[0]!, {
       clientHeight: { configurable: true, value: 448 },
       scrollHeight: { configurable: true, value: 920 },
@@ -697,21 +713,33 @@ describe("Per-block unified actions and fullscreen modals", () => {
       expect(view.getByRole("button", { name: "Copied" })).toBeInTheDocument()
     })
 
-    // Overflow triggers Expand
     const mermaidViewport = view.container.querySelector<HTMLElement>('[data-streamdown="mermaid"]')!
+    const mermaidBlock = view.container.querySelector<HTMLElement>('[data-streamdown="mermaid-block"]')!
+    expect(mermaidBlock).toHaveAttribute("data-expanded", "true")
+    expect(mermaidViewport.className).toContain("max-h-none")
+    expect(view.queryByRole("button", { name: "Collapse diagram" })).toBeNull()
     expect(view.queryByRole("button", { name: "Expand diagram" })).toBeNull()
+
     Object.defineProperties(mermaidViewport, {
-      clientHeight: { configurable: true, value: 384 },
+      clientHeight: { configurable: true, value: 720 },
       scrollHeight: { configurable: true, value: 720 },
     })
     act(() => { triggerResizeObservers() })
-    const expandDiagramButton = view.getByRole("button", { name: "Expand diagram" })
-    expect(expandDiagramButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
-    fireEvent.click(expandDiagramButton)
-    expect(mermaidViewport.className).toContain("max-h-none")
-    expect(view.getByRole("button", { name: "Collapse diagram" }).querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
+    const collapseDiagramButton = view.getByRole("button", { name: "Collapse diagram" })
+    expect(collapseDiagramButton).toHaveAttribute("aria-pressed", "true")
+    expect(collapseDiagramButton.querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
 
-    const mermaidBlock = view.container.querySelector<HTMLElement>('[data-streamdown="mermaid-block"]')!
+    fireEvent.click(collapseDiagramButton)
+    expect(mermaidBlock).not.toHaveAttribute("data-expanded")
+    expect(mermaidViewport.className).toContain("max-h-96")
+    const expandDiagramButton = view.getByRole("button", { name: "Expand diagram" })
+    expect(expandDiagramButton).toHaveAttribute("aria-pressed", "false")
+    expect(expandDiagramButton.querySelector("svg.lucide-chevrons-up-down")).not.toBeNull()
+
+    fireEvent.click(expandDiagramButton)
+    expect(mermaidBlock).toHaveAttribute("data-expanded", "true")
+    expect(mermaidViewport.className).toContain("max-h-none")
+
     expect(mermaidBlock.className).toContain("overflow-clip")
     expect(mermaidBlock.className).not.toContain("overflow-hidden")
 
@@ -739,7 +767,7 @@ describe("Per-block unified actions and fullscreen modals", () => {
     expect(canvas).toHaveAttribute("data-zoom-scale", "1")
   })
 
-  it("persists expanded state across unmount/remount, deletes on collapse, and enforces the 200-entry LRU cap", () => {
+  it("persists collapsed overrides for default-expanded blocks and expanded overrides for default-collapsed blocks across remount with a 200-entry LRU cap", async () => {
     installControlledResizeObserver()
     const seed = Array.from({ length: 200 }, (_, i) => `seed:code:o${i}`)
     window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(seed))
@@ -752,56 +780,135 @@ describe("Per-block unified actions and fullscreen modals", () => {
     )
     const scrollBox = first.container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
     Object.defineProperties(scrollBox, {
-      clientHeight: { configurable: true, value: 300 },
+      clientHeight: { configurable: true, value: 640 },
       scrollHeight: { configurable: true, value: 640 },
     })
     act(() => { triggerResizeObservers() })
 
-    fireEvent.click(first.getByRole("button", { name: "Expand table" }))
-    const storedAfterExpand = JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]") as string[]
-    expect(storedAfterExpand).toHaveLength(200)
-    expect(storedAfterExpand[0]).toBe("seed:code:o1")
-    expect(storedAfterExpand.at(-1)).toMatch(/^msg-42:table:/)
+    expect(first.container.querySelector('[data-streamdown="table-wrapper"]')).toHaveAttribute("data-expanded", "true")
+    fireEvent.click(first.getByRole("button", { name: "Collapse table" }))
+    const storedAfterCollapse = JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]") as string[]
+    expect(storedAfterCollapse).toHaveLength(200)
+    expect(storedAfterCollapse[0]).toBe("seed:code:o1")
+    expect(storedAfterCollapse.at(-1)).toMatch(/^!collapsed:msg-42:table:/)
 
-    // Unmount and remount -> expanded state is restored immediately
     first.unmount()
     const remounted = renderCommunity(
       <MessageBlockActionsContext value={true}>
         <MessageBodyView messageId="msg-42" plugins={{}} text={tableMd} />
       </MessageBlockActionsContext>,
     )
-    expect(remounted.container.querySelector('[data-streamdown="table-wrapper"]')).toHaveAttribute("data-expanded", "true")
-    expect(remounted.getByRole("button", { name: "Collapse table" })).toBeInTheDocument()
+    const remountedScroll = remounted.container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    Object.defineProperties(remountedScroll, {
+      clientHeight: { configurable: true, value: 300 },
+      scrollHeight: { configurable: true, value: 640 },
+    })
+    act(() => { triggerResizeObservers() })
+    expect(remounted.container.querySelector('[data-streamdown="table-wrapper"]')).not.toHaveAttribute("data-expanded")
+    expect(remountedScroll.style.maxHeight).toBe("300px")
+    expect(remounted.getByRole("button", { name: "Expand table" })).toBeInTheDocument()
 
-    // Collapsing deletes the key from localStorage
-    fireEvent.click(remounted.getByRole("button", { name: "Collapse table" }))
-    const storedAfterCollapse = JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]") as string[]
-    expect(storedAfterCollapse.some((key) => key.startsWith("msg-42:table:"))).toBe(false)
+    fireEvent.click(remounted.getByRole("button", { name: "Expand table" }))
+    const storedAfterReexpand = JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]") as string[]
+    expect(storedAfterReexpand.some((key) => key.includes("msg-42:table:"))).toBe(false)
     remounted.unmount()
 
-    // HTML Preview persists under html:${attachment.id}
-    const htmlFirst = renderCommunity(
+    window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["html:html-1"]))
+    const htmlLegacy = renderCommunity(
       <MessageBlockActionsContext value={true}>
         <div data-slot="scroll-area-viewport" data-testid="html-vp-persist">
           <HtmlAttachmentPreview attachment={htmlAttachment} />
         </div>
       </MessageBlockActionsContext>,
     )
-    Object.defineProperty(htmlFirst.getByTestId("html-vp-persist"), "clientHeight", { configurable: true, value: 600 })
+    Object.defineProperty(htmlLegacy.getByTestId("html-vp-persist"), "clientHeight", { configurable: true, value: 600 })
     fireEvent(window, new Event("resize"))
-    const frame1 = htmlFirst.getByTestId(tid.htmlPreviewFrame("html-1")) as HTMLIFrameElement
+    const frame1 = htmlLegacy.getByTestId(tid.htmlPreviewFrame("html-1")) as HTMLIFrameElement
     dispatchFrameMessage(frame1, { type: "alook-html-height", height: 900 })
     dispatchFrameMessage(frame1, { type: "alook-html-ready" })
-    fireEvent.click(htmlFirst.getByRole("button", { name: "Expand preview" }))
-    expect(JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]")).toContain("html:html-1")
-    htmlFirst.unmount()
+    expect(htmlLegacy.getByTestId(tid.htmlPreview("html-1"))).toHaveAttribute("data-expanded", "true")
+    fireEvent.click(htmlLegacy.getByRole("button", { name: "Collapse preview" }))
+    expect(JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]")).toEqual(["!collapsed:html:html-1"])
+    htmlLegacy.unmount()
 
-    const htmlSecond = renderCommunity(
+    const htmlRemounted = renderCommunity(
       <MessageBlockActionsContext value={true}>
-        <HtmlAttachmentPreview attachment={htmlAttachment} />
+        <div data-slot="scroll-area-viewport" data-testid="html-vp-remount">
+          <HtmlAttachmentPreview attachment={htmlAttachment} />
+        </div>
       </MessageBlockActionsContext>,
     )
-    expect(htmlSecond.getByTestId(tid.htmlPreview("html-1"))).toHaveAttribute("data-expanded", "true")
+    Object.defineProperty(htmlRemounted.getByTestId("html-vp-remount"), "clientHeight", { configurable: true, value: 600 })
+    fireEvent(window, new Event("resize"))
+    const frame2 = htmlRemounted.getByTestId(tid.htmlPreviewFrame("html-1")) as HTMLIFrameElement
+    dispatchFrameMessage(frame2, { type: "alook-html-height", height: 900 })
+    dispatchFrameMessage(frame2, { type: "alook-html-ready" })
+    expect(htmlRemounted.getByTestId(tid.htmlPreview("html-1"))).not.toHaveAttribute("data-expanded")
+    expect(frame2.style.height).toBe("300px")
+    fireEvent.click(htmlRemounted.getByRole("button", { name: "Expand preview" }))
+    expect(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)).toBeNull()
+    htmlRemounted.unmount()
+
+    const mockMermaidPlugin: DiagramPlugin = {
+      name: "mermaid",
+      type: "diagram",
+      language: "mermaid",
+      getMermaid: () => ({
+        initialize: () => {},
+        render: async () => ({ svg: '<svg viewBox="0 0 200 600"><rect width="200" height="600" /></svg>' }),
+      }),
+    }
+    const mermaidMd = "```mermaid\nflowchart TD\n  A --> B\n```"
+    const mermaidFirst = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <MessageBodyView messageId="msg-42" plugins={{ mermaid: mockMermaidPlugin }} text={mermaidMd} />
+      </MessageBlockActionsContext>,
+    )
+    await waitFor(() => expect(mermaidFirst.container.querySelector('[data-streamdown="mermaid"] svg')).not.toBeNull())
+    const mermaidVp1 = mermaidFirst.container.querySelector<HTMLElement>('[data-streamdown="mermaid"]')!
+    Object.defineProperties(mermaidVp1, {
+      clientHeight: { configurable: true, value: 600 },
+      scrollHeight: { configurable: true, value: 600 },
+    })
+    act(() => { triggerResizeObservers() })
+    fireEvent.click(mermaidFirst.getByRole("button", { name: "Collapse diagram" }))
+    expect(JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]")[0]).toMatch(/^!collapsed:msg-42:mermaid:/)
+    mermaidFirst.unmount()
+
+    const mermaidSecond = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <MessageBodyView messageId="msg-42" plugins={{ mermaid: mockMermaidPlugin }} text={mermaidMd} />
+      </MessageBlockActionsContext>,
+    )
+    expect(mermaidSecond.container.querySelector('[data-streamdown="mermaid-block"]')).not.toHaveAttribute("data-expanded")
+    expect(mermaidSecond.container.querySelector<HTMLElement>('[data-streamdown="mermaid"]')?.className).toContain("max-h-96")
+    mermaidSecond.unmount()
+
+    window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
+    const codeMd = "```ts\nconst ok = true\n```"
+    const codeFirst = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <MessageBodyView messageId="msg-43" plugins={{}} text={codeMd} />
+      </MessageBlockActionsContext>,
+    )
+    const codeBody = codeFirst.container.querySelector<HTMLElement>('[data-streamdown="code-block-body"]')!
+    Object.defineProperties(codeBody, {
+      clientHeight: { configurable: true, value: 448 },
+      scrollHeight: { configurable: true, value: 920 },
+    })
+    act(() => { triggerResizeObservers() })
+    fireEvent.click(codeFirst.getByRole("button", { name: "Expand code" }))
+    expect(JSON.parse(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY) ?? "[]")[0]).toMatch(/^msg-43:code:/)
+    codeFirst.unmount()
+
+    const codeSecond = renderCommunity(
+      <MessageBlockActionsContext value={true}>
+        <MessageBodyView messageId="msg-43" plugins={{}} text={codeMd} />
+      </MessageBlockActionsContext>,
+    )
+    expect(codeSecond.container.querySelector('[data-message-block-wrapper="code"]')).toHaveAttribute("data-expanded", "true")
+    fireEvent.click(codeSecond.getByRole("button", { name: "Collapse code" }))
+    expect(window.localStorage.getItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)).toBeNull()
   })
 })
 
@@ -847,12 +954,12 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     expect(serverPill.className).toContain("overflow-hidden")
   })
 
-  it("caches localStorage once across usePersistedBlockExpanded reads and refreshes on storage events", () => {
+  it("caches localStorage once across usePersistedBlockExpanded reads and refreshes both default-collapsed and default-expanded blocks on storage events", () => {
     window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["block-a"]))
     const getItemSpy = vi.spyOn(Storage.prototype, "getItem")
 
-    function Probe({ id }: { id: string }) {
-      const [expanded] = usePersistedBlockExpanded(id)
+    function Probe({ id, defaultExpanded = false }: { id: string; defaultExpanded?: boolean }) {
+      const [expanded] = usePersistedBlockExpanded(id, { defaultExpanded })
       return <span data-testid={`probe-${id}`}>{expanded ? "open" : "closed"}</span>
     }
 
@@ -860,32 +967,43 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
       <>
         <Probe id="block-a" />
         <Probe id="block-b" />
-        <Probe id="block-c" />
+        <Probe id="rich-a" defaultExpanded />
+        <Probe id="rich-b" defaultExpanded />
       </>,
     )
 
     expect(view.getByTestId("probe-block-a").textContent).toBe("open")
     expect(view.getByTestId("probe-block-b").textContent).toBe("closed")
+    expect(view.getByTestId("probe-rich-a").textContent).toBe("open")
+    expect(view.getByTestId("probe-rich-b").textContent).toBe("open")
     expect(getItemSpy).toHaveBeenCalledTimes(1)
 
-    // Rerendering does not re-read localStorage.
     view.rerender(
       <>
         <Probe id="block-a" />
         <Probe id="block-b" />
-        <Probe id="block-c" />
+        <Probe id="rich-a" defaultExpanded />
+        <Probe id="rich-b" defaultExpanded />
       </>,
     )
     expect(getItemSpy).toHaveBeenCalledTimes(1)
 
-    // Cross-tab storage event refreshes the cached set.
-    window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["block-b"]))
+    window.localStorage.setItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY, JSON.stringify(["block-b", "!collapsed:rich-a"]))
     act(() => {
       window.dispatchEvent(new StorageEvent("storage", { key: MESSAGE_BLOCK_EXPANDED_STORAGE_KEY }))
     })
     expect(view.getByTestId("probe-block-a").textContent).toBe("closed")
     expect(view.getByTestId("probe-block-b").textContent).toBe("open")
+    expect(view.getByTestId("probe-rich-a").textContent).toBe("closed")
+    expect(view.getByTestId("probe-rich-b").textContent).toBe("open")
     expect(getItemSpy).toHaveBeenCalledTimes(2)
+
+    window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY)
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: MESSAGE_BLOCK_EXPANDED_STORAGE_KEY }))
+    })
+    expect(view.getByTestId("probe-block-b").textContent).toBe("closed")
+    expect(view.getByTestId("probe-rich-a").textContent).toBe("open")
   })
 
   it("in share mode, Mermaid disables htmlLabels, exposes data-share-pending while loading, caches SVG across remounts, lifts max-h-96, and hides block action bars", async () => {

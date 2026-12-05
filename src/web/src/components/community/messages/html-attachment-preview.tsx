@@ -104,7 +104,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
   const { height: naturalHeight, recordHeight } = useHtmlPreviewHeight(owner, id, attachment.url)
   const root = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
-  const [expanded, setExpanded] = usePersistedBlockExpanded(`html:${id}`)
+  const [expanded, setExpanded] = usePersistedBlockExpanded(`html:${id}`, { defaultExpanded: true })
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const {
     attachRoot,
@@ -186,7 +186,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
               <Quote />
             </MessageBlockActionButton>
           )}
-          {(canExpand || expanded) && (
+          {canExpand && (
             <MessageBlockActionButton
               label={expanded ? "Collapse preview" : "Expand preview"}
               pressed={expanded}

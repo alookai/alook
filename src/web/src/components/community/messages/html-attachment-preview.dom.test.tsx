@@ -11,6 +11,7 @@ import { tid } from "@/lib/community/testids"
 import { fileDownloadKey } from "@/lib/file-download"
 import { readHtmlPreviewMemoryHeight } from "@/lib/community/html-preview-height-cache"
 import { buildHtmlPreviewScrollFadeMask } from "@/hooks/community/use-html-preview-viewport"
+import { MESSAGE_BLOCK_EXPANDED_STORAGE_KEY } from "@/hooks/community/use-message-block-actions"
 import { NATIVE_MOBILE_BACK_EVENT, useNativeMobileBack } from "@/hooks/community/use-native-mobile-back"
 
 const opener = vi.hoisted(() => ({ message: {} }))
@@ -37,7 +38,7 @@ function BackListener({ replacePath }: { replacePath: (path: string) => void }) 
   useNativeMobileBack({ dismissShellOverlay: () => false, parentPath: "/c/me", replacePath })
   return null
 }
-afterEach(() => { for (const owner of owners.splice(0)) owner.queryClient.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); theme.resolvedTheme = "light"; vi.useRealTimers() })
+afterEach(() => { window.localStorage.removeItem(MESSAGE_BLOCK_EXPANDED_STORAGE_KEY); for (const owner of owners.splice(0)) owner.queryClient.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); theme.resolvedTheme = "light"; vi.useRealTimers() })
 
 describe("HTML attachment frame", () => {
   it("keeps the filename out of content without host actions or hidden download controls", () => {
@@ -49,7 +50,7 @@ describe("HTML attachment frame", () => {
     expect(view.getByTestId(tid.htmlPreview("a1"))).not.toHaveAttribute("aria-modal")
     expect(view.getByTestId(tid.htmlPreview("a1"))).toHaveAccessibleName(file.name)
   })
-  it("keeps one opaque-origin frame and clamps valid current-frame measurements to half viewport height", () => {
+  it("keeps one opaque-origin frame, caps expanded height at 2000px by default, and clamps to half viewport height when collapsed", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_VERSION", "1.2.3")
     const originalInnerHeight = window.innerHeight
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 })
@@ -69,12 +70,14 @@ describe("HTML attachment frame", () => {
       frameMessage(frame, { type: "alook-html-height", height: 123.4 })
       expect(frame.style.height).toBe("124px")
       frameMessage(frame, { type: "alook-html-height", height: 999999 })
-      expect(frame.style.height).toBe("450px")
+      expect(frame.style.height).toBe("2000px")
       expect(readHtmlPreviewMemoryHeight(view.owner.queryClient, "a1")).toBe(2000)
-      frameMessage(frame, { type: "alook-html-height", height: 1 })
-      expect(frame.style.height).toBe("80px")
       frameMessage(frame, { type: "alook-html-ready" })
       expect(view.getByTestId(tid.htmlPreview("a1"))).toHaveAttribute("data-html-preview-status", "ready")
+      fireEvent.click(view.getByRole("button", { name: "Collapse preview" }))
+      expect(frame.style.height).toBe("450px")
+      frameMessage(frame, { type: "alook-html-height", height: 1 })
+      expect(frame.style.height).toBe("80px")
     } finally {
       Object.defineProperty(window, "innerHeight", { configurable: true, value: originalInnerHeight })
     }
@@ -252,7 +255,7 @@ describe("HTML attachment frame", () => {
     expect(withFontSheet).toHaveLength(1)
     expect(withFontSheet[0]?.fontSheet).toBe(fontCss)
   })
-  it("synchronously restores cached naturalHeight on remount and dynamically re-clamps on viewport resize", () => {
+  it("synchronously restores cached naturalHeight on remount and dynamically re-clamps collapsed height on viewport resize", () => {
     const originalInnerHeight = window.innerHeight
     Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 })
     try {
@@ -260,8 +263,12 @@ describe("HTML attachment frame", () => {
       const frame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
       expect(frame.style.height).toBe("320px")
       frameMessage(frame, { type: "alook-html-height", height: 642 })
-      expect(frame.style.height).toBe("400px")
+      frameMessage(frame, { type: "alook-html-ready" })
+      expect(frame.style.height).toBe("642px")
       expect(readHtmlPreviewMemoryHeight(view.owner.queryClient, "a1")).toBe(642)
+
+      fireEvent.click(view.getByRole("button", { name: "Collapse preview" }))
+      expect(frame.style.height).toBe("400px")
 
       Object.defineProperty(window, "innerHeight", { configurable: true, value: 1600 })
       fireEvent(window, new Event("resize"))
@@ -276,7 +283,7 @@ describe("HTML attachment frame", () => {
     }
   })
 
-  it("caps preview height from the nearest scroll-area viewport, applies dynamic scroll-fade, and drives scroll-to from the outer overlay scrollbar", () => {
+  it("renders expanded up to 2000px by default, caps collapsed height from the nearest scroll-area viewport, applies dynamic scroll-fade, and drives scroll-to from the outer overlay scrollbar", () => {
     vi.useFakeTimers()
     const view = setup(
       <div data-slot="scroll-area-viewport" data-testid="inbox-viewport">
@@ -296,8 +303,15 @@ describe("HTML attachment frame", () => {
     expect(frame.style.height).toBe("220px")
     expect(frame).toHaveAttribute("data-scroll-fade", "none")
     expect(preview.querySelector('[data-slot="html-preview-scrollbar"]')).toBeNull()
+    expect(view.queryByRole("button", { name: "Collapse preview" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Expand preview" })).toBeNull()
 
     frameMessage(frame, { type: "alook-html-height", height: 2000 })
+    expect(frame.style.height).toBe("2000px")
+    const collapseButton = view.getByRole("button", { name: "Collapse preview" })
+    expect(collapseButton).toHaveAttribute("aria-pressed", "true")
+    fireEvent.click(collapseButton)
+
     frameMessage(frame, { type: "alook-html-scroll", scrollTop: 0, scrollHeight: 2400, clientHeight: 300 })
     expect(frame.style.height).toBe("300px")
     expect(frame).toHaveAttribute("data-scroll-fade", "bottom")
@@ -354,8 +368,12 @@ describe("HTML attachment frame", () => {
 
     const frame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
     frameMessage(frame, { type: "alook-html-height", height: 1200 })
-    expect(frame.style.height).toBe("250px")
+    frameMessage(frame, { type: "alook-html-ready" })
+    expect(frame.style.height).toBe("1200px")
     expect(readHtmlPreviewMemoryHeight(view.owner.queryClient, "a1")).toBe(1200)
+
+    fireEvent.click(view.getByRole("button", { name: "Collapse preview" }))
+    expect(frame.style.height).toBe("250px")
   })
 })
 

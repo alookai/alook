@@ -119,7 +119,7 @@ export const HtmlPreview: Story = {
         </div>
       </div>
       <div className="flex flex-col gap-2">
-        <div className="text-xs font-medium text-muted-foreground">Tall HTML preview (Expand + Fullscreen)</div>
+        <div className="text-xs font-medium text-muted-foreground">Tall HTML preview (Collapse + Fullscreen)</div>
         <ScrollArea className="h-115 rounded-lg border border-border" contentClassName="p-2">
           <HtmlAttachmentPreview attachment={tallHtml} />
         </ScrollArea>

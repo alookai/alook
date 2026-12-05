@@ -498,6 +498,9 @@ export function MarkdownBlockquote({
   )
 }
 
+const TABLE_COLLAPSED_MAX_HEIGHT_PX = 300
+const MERMAID_COLLAPSED_MAX_HEIGHT_PX = 384
+
 export function MarkdownTableBlock({
   children,
   className,
@@ -510,11 +513,17 @@ export function MarkdownTableBlock({
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
   const storageKey = resolveBlockStorageKey(messageId, "table", node, extractCodeText(children))
-  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
+  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey, { defaultExpanded: true })
   const effectiveExpanded = expanded || shareMode
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyTable } = useCopyFeedback()
-  const hasOverflow = useBlockVerticalOverflow(scrollRef, effectiveExpanded)
+  const hasOverflow = useBlockVerticalOverflow(
+    scrollRef,
+    effectiveExpanded,
+    undefined,
+    undefined,
+    TABLE_COLLAPSED_MAX_HEIGHT_PX,
+  )
   const hasActionHeader = actionsEnabled && !shareMode
   const oneLineColumns = useMemo(
     () => (shareMode ? [] : classifyInlineTableOneLineColumns(node)),
@@ -564,7 +573,7 @@ export function MarkdownTableBlock({
         >
           {copied ? <Check /> : <Copy />}
         </MessageBlockActionButton>
-        {(hasOverflow || expanded) && (
+        {hasOverflow && (
           <MessageBlockActionButton
             label={expanded ? "Collapse table" : "Expand table"}
             pressed={expanded}
@@ -589,7 +598,7 @@ export function MarkdownTableBlock({
             ? { maxHeight: "none", overflow: "visible" }
             : effectiveExpanded
               ? undefined
-              : { maxHeight: "300px" },
+              : { maxHeight: `${TABLE_COLLAPSED_MAX_HEIGHT_PX}px` },
         }}
         contentClassName={shareMode ? "w-full min-w-0" : "min-w-fit"}
       >
@@ -827,12 +836,18 @@ function MarkdownMermaidBlock({
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const { onQuoteBlock } = useMessageBlockActions()
   const shareMode = useIsShareImage()
-  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
+  const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey, { defaultExpanded: true })
   const effectiveExpanded = expanded || shareMode
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
   const { svg, error, loading, retry } = useMermaidDiagram(plugin, chart, shareMode)
-  const hasOverflow = useBlockVerticalOverflow(viewportRef, effectiveExpanded, undefined, svg ?? chart)
+  const hasOverflow = useBlockVerticalOverflow(
+    viewportRef,
+    effectiveExpanded,
+    undefined,
+    svg ?? chart,
+    MERMAID_COLLAPSED_MAX_HEIGHT_PX,
+  )
   const markup = useMemo(() => (svg ? { __html: svg } : null), [svg])
 
   return (
@@ -866,7 +881,7 @@ function MarkdownMermaidBlock({
         >
           {copied ? <Check /> : <Copy />}
         </MessageBlockActionButton>
-        {(hasOverflow || expanded) && (
+        {hasOverflow && (
           <MessageBlockActionButton
             label={expanded ? "Collapse diagram" : "Expand diagram"}
             pressed={expanded}
