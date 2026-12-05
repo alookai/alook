@@ -17,6 +17,9 @@ vi.mock("@tiptap/react", () => ({
     createElement("div", { ...props, "data-editor-content": "" }),
 }))
 vi.mock("@/components/icons/lucide", () => ({
+  Camera: (props: Record<string, unknown>) => createElement("span", { ...props, "data-camera-icon": "" }),
+  CheckIcon: (props: Record<string, unknown>) => createElement("span", { ...props, "data-check-icon": "" }),
+  ChevronRightIcon: (props: Record<string, unknown>) => createElement("span", { ...props, "data-chevron-right-icon": "" }),
   FileIcon: (props: Record<string, unknown>) => createElement("span", { ...props, "data-file-icon": "" }),
   ImageIcon: (props: Record<string, unknown>) =>
     createElement("span", { ...props, "data-image-icon": "" }),
@@ -48,6 +51,7 @@ vi.mock("./composer-suggestion-popups", () => ({
 import {
   ComposerSkeleton,
   ComposerView,
+  shouldShowMobileAttachmentMenu,
   type ComposerViewProps,
 } from "./composer-view"
 import type { PendingFile } from "@/hooks/use-file-attachments"
@@ -819,6 +823,110 @@ describe("ComposerView", () => {
     } finally {
       if (matchMediaDescriptor) Object.defineProperty(window, "matchMedia", matchMediaDescriptor)
       else Reflect.deleteProperty(window, "matchMedia")
+    }
+  })
+
+  it("detects Android user agents for mobile attachment menu without activating on iOS or Desktop", () => {
+    expect(shouldShowMobileAttachmentMenu("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")).toBe(true)
+    expect(shouldShowMobileAttachmentMenu("Mozilla/5.0 (Linux; Android 15; Pixel 9; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36")).toBe(true)
+    expect(shouldShowMobileAttachmentMenu("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148")).toBe(false)
+    expect(shouldShowMobileAttachmentMenu("Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1")).toBe(false)
+    expect(shouldShowMobileAttachmentMenu("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")).toBe(false)
+    expect(shouldShowMobileAttachmentMenu("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")).toBe(false)
+    expect(shouldShowMobileAttachmentMenu("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")).toBe(false)
+  })
+
+  it.each([
+    { label: "Desktop", ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36" },
+    { label: "iOS", ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148" },
+  ])("triggers file picker directly on $label without rendering the Android attachment menu", ({ ua }) => {
+    const uaDescriptor = Object.getOwnPropertyDescriptor(window.navigator, "userAgent")
+    Object.defineProperty(window.navigator, "userAgent", { configurable: true, value: ua })
+    try {
+      const onUploadFile = vi.fn()
+      const view = render(createElement(ComposerView, baseProps({ onUploadFile })))
+      expect(view.container.querySelectorAll('input[type="file"]')).toHaveLength(1)
+      expect(view.container.querySelector('[data-slot="composer-camera-input"]')).toBeNull()
+      expect(view.container.querySelector('[data-slot="composer-photo-library-input"]')).toBeNull()
+
+      fireEvent.click(view.getByTestId(tid.composerAttach))
+      expect(onUploadFile).toHaveBeenCalledOnce()
+      expect(document.querySelector('[data-slot="composer-attach-menu"]')).toBeNull()
+      view.unmount()
+    } finally {
+      if (uaDescriptor) Object.defineProperty(window.navigator, "userAgent", uaDescriptor)
+      else Reflect.deleteProperty(window.navigator, "userAgent")
+    }
+  })
+
+  it("opens a 3-item attachment menu on Android wired to dedicated camera, photo library, and general file inputs", async () => {
+    const uaDescriptor = Object.getOwnPropertyDescriptor(window.navigator, "userAgent")
+    Object.defineProperty(window.navigator, "userAgent", {
+      configurable: true,
+      value: "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36",
+    })
+    try {
+      const user = setupUser()
+      const onUploadFile = vi.fn()
+      const onFileSelect = vi.fn()
+      const view = render(createElement(ComposerView, baseProps({ onUploadFile, onFileSelect })))
+
+      const generalInput = view.getByTestId(tid.composerFileInput) as HTMLInputElement
+      const cameraInput = view.container.querySelector<HTMLInputElement>('[data-slot="composer-camera-input"]')!
+      const photoLibraryInput = view.container.querySelector<HTMLInputElement>('[data-slot="composer-photo-library-input"]')!
+      expect(generalInput).toHaveAttribute("multiple")
+      expect(cameraInput).toHaveAttribute("accept", "image/*")
+      expect(cameraInput).toHaveAttribute("capture", "environment")
+      expect(cameraInput).not.toHaveAttribute("multiple")
+      expect(photoLibraryInput).toHaveAttribute("accept", "image/*,video/*")
+      expect(photoLibraryInput).toHaveAttribute("multiple")
+      expect(photoLibraryInput).not.toHaveAttribute("capture")
+
+      const cameraClick = vi.spyOn(cameraInput, "click").mockImplementation(() => {})
+      const photoLibraryClick = vi.spyOn(photoLibraryInput, "click").mockImplementation(() => {})
+
+      const attachButton = view.getByTestId(tid.composerAttach)
+      await user.click(attachButton)
+      expect(onUploadFile).not.toHaveBeenCalled()
+
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="composer-attach-menu"]')).not.toBeNull()
+      })
+      expect(view.getByRole("menuitem", { name: "Take photo" })).toBeInTheDocument()
+      expect(view.getByRole("menuitem", { name: "Photo library" })).toBeInTheDocument()
+      expect(view.getByRole("menuitem", { name: "Choose files" })).toBeInTheDocument()
+
+      await user.click(view.getByRole("menuitem", { name: "Take photo" }))
+      expect(cameraClick).toHaveBeenCalledOnce()
+
+      const photoFile = new File(["img"], "camera.jpg", { type: "image/jpeg" })
+      fireEvent.change(cameraInput, { target: { files: [photoFile] } })
+      expect(onFileSelect).toHaveBeenCalledTimes(1)
+      expect(cameraInput.value).toBe("")
+
+      await user.click(attachButton)
+      await waitFor(() => {
+        expect(view.getByRole("menuitem", { name: "Photo library" })).toBeInTheDocument()
+      })
+      await user.click(view.getByRole("menuitem", { name: "Photo library" }))
+      expect(photoLibraryClick).toHaveBeenCalledOnce()
+
+      const videoFile = new File(["vid"], "clip.mp4", { type: "video/mp4" })
+      fireEvent.change(photoLibraryInput, { target: { files: [photoFile, videoFile] } })
+      expect(onFileSelect).toHaveBeenCalledTimes(2)
+      expect(photoLibraryInput.value).toBe("")
+
+      await user.click(attachButton)
+      await waitFor(() => {
+        expect(view.getByRole("menuitem", { name: "Choose files" })).toBeInTheDocument()
+      })
+      await user.click(view.getByRole("menuitem", { name: "Choose files" }))
+      expect(onUploadFile).toHaveBeenCalledOnce()
+
+      view.unmount()
+    } finally {
+      if (uaDescriptor) Object.defineProperty(window.navigator, "userAgent", uaDescriptor)
+      else Reflect.deleteProperty(window.navigator, "userAgent")
     }
   })
 })
