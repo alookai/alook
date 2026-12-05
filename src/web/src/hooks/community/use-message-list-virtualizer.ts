@@ -165,6 +165,7 @@ export function useMessageListVirtualizer({
   const isInitialMountCommitRef = useRef(true)
   const premeasuredBatchRef = useRef<{
     sizes: Map<HTMLElement, number>
+    estimatedNodes?: Set<HTMLElement>
     scrollWidth: number
     scrollVisible: boolean
   } | null>(null)
@@ -283,21 +284,23 @@ export function useMessageListVirtualizer({
         ;({ size, measured } = measureCommunityVirtualizerElementWithStatus(element, entry, instance))
       }
       if (measured) {
-        const rectWidth = instance.scrollRect?.width
-        const rectHeight = instance.scrollRect?.height
-        const scrollVisible = batch
-          ? batch.scrollVisible
-          : entry
-            ? (rectWidth === undefined || rectWidth > 0) && (rectHeight === undefined || rectHeight > 0)
-            : (() => {
-                const scrollEl = getScrollElement()
-                return !scrollEl || (scrollEl.clientWidth > 0 && scrollEl.clientHeight > 0)
-              })()
-        if (scrollVisible && item && size > 0) {
-          const width = batch
-            ? (rectWidth || viewportWidthBucketRef.current || batch.scrollWidth)
-            : (rectWidth || viewportWidthBucketRef.current || getScrollElement()?.clientWidth)
-          pendingMeasuredRef.current.push({ scopeKey, itemKey: item.key, size, width })
+        if (!batch?.estimatedNodes?.has(element)) {
+          const rectWidth = instance.scrollRect?.width
+          const rectHeight = instance.scrollRect?.height
+          const scrollVisible = batch
+            ? batch.scrollVisible
+            : entry
+              ? (rectWidth === undefined || rectWidth > 0) && (rectHeight === undefined || rectHeight > 0)
+              : (() => {
+                  const scrollEl = getScrollElement()
+                  return !scrollEl || (scrollEl.clientWidth > 0 && scrollEl.clientHeight > 0)
+                })()
+          if (scrollVisible && item && size > 0) {
+            const width = batch
+              ? (rectWidth || viewportWidthBucketRef.current || batch.scrollWidth)
+              : (rectWidth || viewportWidthBucketRef.current || getScrollElement()?.clientWidth)
+            pendingMeasuredRef.current.push({ scopeKey, itemKey: item.key, size, width })
+          }
         }
       } else if (size > 0) {
         hasUnmeasuredMountedRef.current = true
@@ -592,19 +595,31 @@ export function useMessageListVirtualizer({
       }
       const widthBucket = viewportWidthBucketRef.current
       const getCached = heightCacheRef.current.getCachedItemSize
+      const canDeferInitialMountRead = isInitialMount
+        && initialObserved.hasObserved
+        && !wasHiddenRef.current
+        && scrollVisible
+        && typeof ResizeObserver !== "undefined"
       const premeasuredSizes = new Map<HTMLElement, number>()
+      const estimatedNodes = canDeferInitialMountRead ? new Set<HTMLElement>() : undefined
       const connected: HTMLElement[] = []
       for (let i = 0; i < pendingNodes.length; i += 1) {
         const node = pendingNodes[i]!
         if (!node.isConnected || premeasuredSizes.has(node)) continue
         let size: number | undefined
-        if (isInitialMount && initialObserved.hasObserved && !wasHiddenRef.current && scrollVisible && widthBucket !== undefined && getCached) {
+        if (canDeferInitialMountRead) {
           const idx = Number(node.getAttribute(virtualizer.options.indexAttribute))
           const item = Number.isInteger(idx) ? itemsRef.current[idx] : undefined
-          if (item && item.kind === "message") {
-            const cached = getCached(scopeKeyRef.current, item.key, widthBucket)
+          if (item) {
+            const cached = widthBucket !== undefined ? getCached?.(scopeKeyRef.current, item.key, widthBucket) : undefined
             if (cached !== undefined && cached > 0) {
               size = cached
+            } else {
+              const estimated = virtualizer.options.estimateSize(idx)
+              if (estimated > 0) {
+                size = estimated
+                estimatedNodes?.add(node)
+              }
             }
           }
         }
@@ -613,7 +628,12 @@ export function useMessageListVirtualizer({
       }
       if (connected.length > 0) {
         suppressSizeNotifyRef.current = true
-        premeasuredBatchRef.current = { sizes: premeasuredSizes, scrollWidth: rootWidth, scrollVisible }
+        premeasuredBatchRef.current = {
+          sizes: premeasuredSizes,
+          estimatedNodes,
+          scrollWidth: rootWidth,
+          scrollVisible,
+        }
         try {
           for (let i = 0; i < connected.length; i += 1) {
             const node = connected[i]!
