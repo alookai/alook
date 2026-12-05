@@ -85,8 +85,9 @@ describe("useMessageBlockScrollFade — DOM lifecycle", () => {
     )
   }
 
-  it("targets only table inner scroll containers and code-block bodies, leaving actions unmasked", () => {
+  it("targets only table inner scroll containers and code-block bodies, leaving actions unmasked", async () => {
     const view = render(<Fixture />)
+    await Promise.resolve()
     const root = view.container.querySelector<HTMLElement>("[data-community-message-body]")!
     const tableScroll = view.getByTestId("table-scroll")
     const codeScroll = view.getByTestId("code-scroll")

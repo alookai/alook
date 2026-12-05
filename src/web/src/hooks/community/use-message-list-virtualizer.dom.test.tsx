@@ -626,8 +626,8 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       expect(warmRowOffsetHeightReads).toBe(0)
       zeroReadWarmView.unmount()
 
-      // Even when items start empty on Render 1 (e.g. cold channel loading on an
-      // already-observed viewport), the first row batch skips offsetHeight reads.
+      // Even when items start empty on Render 1, a warm scope's first row batch
+      // (including hidden 0px leading) skips offsetHeight reads.
       function DelayedBatchHarness({ delayedItems }: { delayedItems: FlatItem[] }) {
         const scrollerRef = useRef<HTMLDivElement | null>(null)
         const bindScroller = useCallback((node: HTMLDivElement | null) => {
@@ -638,7 +638,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
         const { virtualizer, measureRowElement } = useMessageListVirtualizer({
           getScrollElement,
           items: delayedItems,
-          scopeKey: "test:cold-scope-on-observed-viewport",
+          scopeKey,
           tailPaddingEnd: 0,
           heightCache: HEIGHT_CACHE,
           scrollBridgeControl: control,

@@ -82,7 +82,7 @@ export function collectMessageScrollableBlocks(root: HTMLElement): HTMLElement[]
   return [...targets]
 }
 
-function syncElementScrollFade(element: HTMLElement): ScrollFadeAxes {
+function readElementScrollFade(element: HTMLElement): ScrollFadeAxes {
   const rtl = typeof getComputedStyle === "function" && getComputedStyle(element).direction === "rtl"
   const y = computeVerticalScrollFade({
     scrollTop: element.scrollTop,
@@ -95,13 +95,47 @@ function syncElementScrollFade(element: HTMLElement): ScrollFadeAxes {
     clientWidth: element.clientWidth,
     rtl,
   })
-  if (element.getAttribute("data-scroll-fade-y") !== y) {
-    element.setAttribute("data-scroll-fade-y", y)
-  }
-  if (element.getAttribute("data-scroll-fade-x") !== x) {
-    element.setAttribute("data-scroll-fade-x", x)
-  }
   return { y, x }
+}
+
+function writeElementScrollFade(element: HTMLElement, axes: ScrollFadeAxes): void {
+  if (element.getAttribute("data-scroll-fade-y") !== axes.y) {
+    element.setAttribute("data-scroll-fade-y", axes.y)
+  }
+  if (element.getAttribute("data-scroll-fade-x") !== axes.x) {
+    element.setAttribute("data-scroll-fade-x", axes.x)
+  }
+}
+
+function syncElementScrollFade(element: HTMLElement): ScrollFadeAxes {
+  const axes = readElementScrollFade(element)
+  writeElementScrollFade(element, axes)
+  return axes
+}
+
+// Batch initial mount scroll-fade syncs across all mounted message blocks so
+// Chromium performs one layout read pass followed by one attribute write pass
+// instead of N interleaved Read-Write forced layouts across message rows.
+const pendingInitialFadeSync = new Set<HTMLElement>()
+let initialFadeFlushScheduled = false
+
+function scheduleInitialScrollFadeSync(element: HTMLElement): void {
+  pendingInitialFadeSync.add(element)
+  if (initialFadeFlushScheduled) return
+  initialFadeFlushScheduled = true
+  queueMicrotask(() => {
+    initialFadeFlushScheduled = false
+    const batch: Array<{ element: HTMLElement; axes: ScrollFadeAxes }> = []
+    for (const target of pendingInitialFadeSync) {
+      if (!target.isConnected) continue
+      batch.push({ element: target, axes: readElementScrollFade(target) })
+    }
+    pendingInitialFadeSync.clear()
+    for (let i = 0; i < batch.length; i += 1) {
+      const entry = batch[i]!
+      writeElementScrollFade(entry.element, entry.axes)
+    }
+  })
 }
 
 export function useMessageBlockScrollFade(
@@ -176,11 +210,12 @@ export function useMessageBlockScrollFade(
         bindChild(target)
       }
       mutationObserver?.observe(target, { childList: true })
-      syncElementScrollFade(target)
+      scheduleInitialScrollFadeSync(target)
     }
 
     return () => {
       for (const [target, handleScroll] of scrollListeners) {
+        pendingInitialFadeSync.delete(target)
         target.removeEventListener("scroll", handleScroll)
       }
       resizeObserver?.disconnect()
