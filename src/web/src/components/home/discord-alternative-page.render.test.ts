@@ -40,7 +40,7 @@ describe("DiscordAlternativePage render", () => {
 
       const heroLinks = Array.from(hero!.querySelectorAll("a"))
       expect(heroLinks.some(link => link.getAttribute("href") === (isLoggedIn ? "/c/me" : "/sign-in"))).toBe(true)
-      expect(heroLinks.some(link => link.getAttribute("href") === "#value" && link.textContent?.includes("See how it works"))).toBe(true)
+      expect(heroLinks.some(link => link.getAttribute("href") === "#workspace" && link.textContent?.includes("See how it works"))).toBe(true)
       expect(heroLinks.some(link => link.getAttribute("href")?.includes("github.com"))).toBe(false)
 
       expect(doc.querySelector("#workspace-heading")?.textContent).toContain("Feels like Discord")
@@ -57,7 +57,7 @@ describe("DiscordAlternativePage render", () => {
       expect(faqSchema.mainEntity[0].name).toBe(DISCORD_ALTERNATIVE_FAQS[0].question)
 
       const closing = doc.querySelector('[data-testid="landing-closing"]')
-      expect(closing?.querySelector("h2")?.textContent).toContain("Discord alternative")
+      expect(closing?.querySelector("h2")?.textContent).toContain("Keep the channels.")
     } finally {
       dom.window.close()
     }

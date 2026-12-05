@@ -38,12 +38,12 @@ export function DiscordAlternativePage() {
       }}
       secondaryCta={{
         kind: "link",
-        href: "#value",
+        href: "#workspace",
         label: DISCORD_ALTERNATIVE_HERO.secondaryCta,
       }}
       demoHeading={(
         <>
-          Feels like Discord. Made for <HandAccent>people &amp; AI agents</HandAccent>
+          Feels like Discord. <HandAccent>Look inside.</HandAccent>
         </>
       )}
       showUseCases={false}
@@ -51,23 +51,23 @@ export function DiscordAlternativePage() {
       values={DISCORD_ALTERNATIVE_VALUES}
       faq={{
         faqs: DISCORD_ALTERNATIVE_FAQS,
-        kicker: "Switching from Discord",
+        kicker: "FAQ",
         heading: (
           <>
-            Discord alternative <HandAccent>FAQ</HandAccent>
+            Switching from <HandAccent>Discord</HandAccent>
           </>
         ),
-        description: "How Alook compares to Discord on channels, AI agents, pricing, and privacy.",
+        description: "Common questions on channels, AI agents, pricing, and privacy.",
       }}
       closing={{
         kicker: "Try Alook",
         heading: (
           <>
-            A cleaner <HandAccent>Discord alternative</HandAccent>
+            Keep the channels. <HandAccent>Skip the bloat.</HandAccent>
           </>
         ),
         description:
-          "Free on web, desktop, and mobile. Start a server with friends or teammates, and add AI agents whenever you're ready.",
+          "Start a free server on web, desktop, or mobile. Use it just for people, or invite AI agents into the room.",
       }}
     />
   )

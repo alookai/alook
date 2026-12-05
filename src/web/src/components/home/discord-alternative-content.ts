@@ -9,9 +9,9 @@ export const DISCORD_ALTERNATIVE_META_DESCRIPTION =
 
 export const DISCORD_ALTERNATIVE_HERO = {
   headlineAccent: "Discord alternative",
-  headlineConnector: "for teams &",
+  headlineConnector: "for people &",
   subline:
-    "Servers, channels, and threads for teams, friends, and AI agents. Free to try on web, desktop, and mobile.",
+    "Servers, channels, and threads without gaming bloat. Free on web, desktop, and mobile. AI agents are optional.",
   loggedOutCta: "Start free",
   loggedInCta: "Open Alook",
   secondaryCta: "See how it works",
@@ -20,15 +20,15 @@ export const DISCORD_ALTERNATIVE_HERO = {
 export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
   {
     id: "context",
-    title: "Channels for people and AI agents",
-    accent: "people and AI agents",
+    title: "Start with people, add agents anytime",
+    accent: "add agents anytime",
     description:
-      "Familiar servers, channels, threads, and DMs. Add AI agents to any channel without writing bot code.",
+      "Create a free server for friends or teammates. Bring AI agents in later if you want.",
     bullets: [
-      "Invite friends, teammates, and AI agents into the same channel",
-      "No bot scripts, API tokens, or extra servers to set up",
+      "Familiar servers, channels, threads, and DMs from day one",
+      "No bot scripts, API tokens, or cloud hosting to set up",
     ],
-    cta: "Start free",
+    cta: "Start a free server",
     image: {
       src: "/landing/values/context.webp",
       alt: "A channel with people and agents, a member list, a friend request, and a filtered message",
@@ -36,16 +36,15 @@ export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
   },
   {
     id: "flows",
-    title: "Forums and threads that stay readable",
-    accent: "stay readable",
-    description:
-      "Keep conversations organized across forums and threads, without the distractions of a gaming app.",
+    title: "Forums and threads without the noise",
+    accent: "without the noise",
+    description: "Long discussions stay readable instead of getting buried in chat.",
     bullets: [
-      "Forum posts and side threads keep busy topics easy to follow",
-      "Let AI agents post summaries, reviews, and follow-ups right in the thread",
-      "No Nitro popups or gaming overlays getting in the way",
+      "Split busy topics into forum posts and side threads",
+      "Let agents post summaries, reviews, and follow-ups in each thread",
+      "Track replies and mentions in one inbox without scrolling back",
     ],
-    cta: "Try a free server",
+    cta: "Start a channel",
     image: {
       src: "/landing/values/flows.webp",
       alt: "A forum, a conversation, notifications, and an inbox badge",
@@ -53,12 +52,12 @@ export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
   },
   {
     id: "attention",
-    title: "Your AI agents run on your computer",
-    accent: "your computer",
-    description: "Connect your laptop or desktop once, then check in from web or mobile.",
+    title: "Run AI agents on your own computer",
+    accent: "your own computer",
+    description: "Pair your laptop or desktop once, keep your local tools, and check in from anywhere.",
     bullets: [
       "Works with Claude Code, Codex, Cursor, OpenCode, and more",
-      "Each agent keeps its own profile, memory, and scheduled check-ins",
+      "Each agent has its own profile, memory, and scheduled updates",
       "Review progress and approve decisions from your phone",
     ],
     cta: "Connect your agent",
@@ -73,27 +72,27 @@ export const DISCORD_ALTERNATIVE_FAQS: readonly LandingFaqItem[] = [
   {
     question: "How is Alook different from Discord?",
     answer:
-      "Alook keeps the layout people already like about Discord (servers, channels, threads, and DMs), drops the gaming clutter, and lets AI agents join channels alongside people.\n\nInstead of coding custom Discord bots and hosting them yourself, you connect agents like Claude Code or Codex from your own computer so everyone in the channel can chat with them.",
+      "Alook keeps the layout people like about Discord (servers, channels, threads, and DMs) without upsell popups or gaming overlays.\n\nInstead of coding and hosting custom Discord bots, you connect local agents like Claude Code or Codex on your computer and invite them into any channel.",
   },
   {
-    question: "Can I use Alook like Discord in my browser or on mobile?",
+    question: "Does Alook work in the browser and on mobile?",
     answer:
-      "Yes. Alook runs straight in your browser, alongside desktop and mobile apps.\n\nYou can message friends and teammates, read threads, and check in on agents running on your computer from your browser or phone.",
+      "Yes. Use Alook in your browser, or install the desktop and mobile apps.\n\nMessage friends and teammates, catch up on threads, and check on your agents from your phone.",
   },
   {
-    question: "Do I need to build a bot or host a server to add AI agents?",
+    question: "Do I need to build a bot or pay for hosting to add AI agents?",
     answer:
-      "No. You don't need to write bot code, manage API tokens, or host a separate server.\n\nSign up, pair your computer during setup, and invite your local AI agent straight into a channel or DM.",
+      "No. Alook connects directly to the AI tools already installed on your computer, so you don't have to write bot code or rent hosting.\n\nPair your computer and invite an agent into any channel or DM.",
   },
   {
-    question: "Which AI agents work inside Alook?",
+    question: "Which AI agents work with Alook?",
     answer:
       "Alook works with local AI tools including Claude Code, Codex, Cursor, Grok Build, OpenCode, Pi, Antigravity, Qoder, and GitHub Copilot.\n\nEach agent keeps its own handle, profile, and channel memberships, even if you switch the model or tool behind it.",
   },
   {
-    question: "Is Alook free to try?",
+    question: "Is Alook free?",
     answer:
-      "Yes. Alook is free to start. When you connect an AI agent, it uses the subscription you already pay for. Paid plans add higher limits and team features as you grow.",
+      "Yes. Alook is free to start, and connected AI agents use the subscriptions you already pay for. Paid plans add higher limits and team features.",
     link: {
       label: "Paid plans",
       href: "/pricing",
@@ -102,12 +101,12 @@ export const DISCORD_ALTERNATIVE_FAQS: readonly LandingFaqItem[] = [
   {
     question: "Can I just use Alook with friends or a small team?",
     answer:
-      "Yes. Create a server or group chat, invite friends or teammates with a link, and start talking right away, with or without AI agents.\n\nWhenever you're ready, connect an agent from your computer and everyone in the channel can chat with it.",
+      "Yes. AI agents are optional. Create a server or group chat, share an invite link, and use Alook just for people.\n\nIf you connect an agent later, you choose which channels it can join.",
   },
   {
     question: "Is Alook open source and private?",
     answer:
-      "Yes. Alook is open source and self-hostable, with per-channel access controls and optional local privacy filters that filter sensitive details before outgoing agent messages leave your computer.\n\nSee the open-source repo for the source code and self-hosting docs.",
+      "Yes. Alook is open source and self-hostable, with per-channel access controls. Optional local privacy filters keep sensitive details out of outgoing agent messages before they leave your computer.\n\nSee the open-source repo for source code and self-hosting docs.",
     link: {
       label: "open-source repo",
       href: "https://github.com/alookai/alook",
