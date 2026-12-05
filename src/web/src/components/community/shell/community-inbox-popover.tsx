@@ -1,4 +1,5 @@
 
+import { CheckCheck } from "lucide-react"
 import { AlertCircle, ArrowUpRight, Bookmark, Check, Inbox, LoaderCircle, X } from "@/components/icons/lucide";
 import { messagePreviewText, type CommunityChannelResource } from "@alook/shared"
 import { toast } from "sonner"
@@ -461,8 +462,6 @@ function UnreadsTab({
   onOpenProfile,
   renderUnreadMessages,
   onMarkChannelRead,
-  onMarkAllRead,
-  hasMessageUnread,
   onReplyChannel,
   onToggleReactionMessage,
   onReactMessage,
@@ -503,8 +502,6 @@ function UnreadsTab({
   onOpenProfile?: OpenProfile
   renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
   onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
-  onMarkAllRead?: () => void
-  hasMessageUnread?: boolean
   onReplyChannel?: (
     channelId: string,
     content: string,
@@ -1117,19 +1114,6 @@ function UnreadsTab({
     })()
   )
 
-  const markAllAction = onMarkAllRead && hasMessageUnread ? (
-    <span className={cn("pointer-events-auto inline-flex rounded-full", styles.floatingPill)}>
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={onMarkAllRead}
-        className="h-7 rounded-full border-0! bg-transparent! px-3 text-xs font-medium text-foreground/85 shadow-none! transition active:scale-[0.97] hover:bg-transparent! hover:text-foreground"
-      >
-        Mark all read
-      </Button>
-    </span>
-  ) : null
-
   return (
     <div ref={unreadsHostRef} data-testid={tid.inboxTabScroll("unreads")} className="pointer-events-none relative flex min-h-0 flex-col justify-end overflow-visible">
       {friendRequests.length > 0 && (
@@ -1219,16 +1203,14 @@ function UnreadsTab({
       {error && nothingUnread && (
         <div className="pointer-events-none flex flex-wrap items-center justify-center gap-2 py-0.5">
           <AttentionLoadError onRetry={onRetry} retrying={retrying} />
-          {markAllAction}
         </div>
       )}
       {!loading && !error && nothingUnread && (
         <div className="pointer-events-none flex flex-wrap items-center justify-center gap-2 py-0.5">
-          <InboxEmptyPill icon={Inbox} label="Caught up" />
-          {markAllAction}
+          <InboxEmptyPill icon={Check} label="Caught up" />
         </div>
       )}
-      {unreadEntries.length > 0 ? (
+      {unreadEntries.length > 0 && (
         <InboxUnreadCardDeck
           items={unreadEntries}
           getKey={getUnreadEntryKey}
@@ -1236,16 +1218,11 @@ function UnreadsTab({
           onActiveIndexChange={handleActiveIndexChange}
           promotedKey={promotedKey}
           activeSlotRef={bindActiveUnreadSlot}
-          footerAction={markAllAction}
           renderCard={(entry, meta) => renderUnreadEntry(entry, {
             isActive: meta.isActive,
             isPreviewOnly: meta.isPreviewOnly,
           })}
         />
-      ) : !nothingUnread && markAllAction && (
-        <div className="pointer-events-none flex shrink-0 items-center justify-center pt-2 pb-0.5">
-          {markAllAction}
-        </div>
       )}
     </div>
   )
@@ -1617,6 +1594,7 @@ export const InboxPopover = memo(function InboxPopover({
   const hasMessageUnread = hasUnreads || hasMentions
   const [internalTab, setInternalTab] = useState<InboxTab>(activeTab ?? "unreads")
   const currentTab = activeTab ?? internalTab
+  const showMarkAllRead = currentTab === "unreads" && Boolean(onMarkAllRead) && hasMessageUnread
   const selectTab = useCallback((tab: InboxTab) => {
     if (activeTab === undefined) setInternalTab(tab)
     onActiveTabChange?.(tab)
@@ -1642,8 +1620,6 @@ export const InboxPopover = memo(function InboxPopover({
           mentions={mentions}
           renderUnreadMessages={renderUnreadMessages}
           onMarkChannelRead={onMarkChannelRead}
-          onMarkAllRead={onMarkAllRead}
-          hasMessageUnread={hasMessageUnread}
           onReplyChannel={onReplyChannel}
           onToggleReactionMessage={onToggleReactionMessage}
           onReactMessage={onReactMessage}
@@ -1695,6 +1671,7 @@ export const InboxPopover = memo(function InboxPopover({
         data-slot="inbox-header"
         className={cn(
           "pointer-events-auto mx-auto flex w-fit max-w-full shrink-0 items-center gap-2.5 rounded-full py-1 pl-3.5 pr-1.5",
+          styles.inboxHeader,
           styles.floatingPill,
         )}
       >
@@ -1723,6 +1700,17 @@ export const InboxPopover = memo(function InboxPopover({
           </TabsTrigger>
           <TabsTrigger value="marked">Marked</TabsTrigger>
         </TabsList>
+        {showMarkAllRead && (
+          <IconButton
+            variant="ghost"
+            size="icon-sm"
+            tooltip="Mark all read"
+            onClick={onMarkAllRead}
+            className="relative size-8 shrink-0 rounded-full text-muted-foreground hover:bg-foreground/7 hover:text-foreground dark:hover:bg-foreground/9 after:absolute after:-inset-1.5 after:rounded-full sm:after:hidden"
+          >
+            <CheckCheck aria-hidden="true" className="size-4" />
+          </IconButton>
+        )}
       </div>
     </Tabs>
   )
