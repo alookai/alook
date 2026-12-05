@@ -1,6 +1,19 @@
-import React from "react"
-import { describe, expect, it, vi } from "vitest"
-import { fireEvent, render } from "@/test/react-dom-harness"
+import React, { useState } from "react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import type { TiptapEditorHTMLElement } from "@tiptap/react"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
+import { CommunityDbProvider } from "@/lib/community-db/projections"
+import { ingestAttentionSnapshot } from "@/lib/community-db/sync"
+import { useInboxAttention } from "@/hooks/community/use-inbox"
+import { tid } from "@/lib/community/testids"
+import {
+  channelResourceFixture,
+  fullResourceBundleFixture,
+  serverResourceFixture,
+} from "@/test/community-resource-fixtures"
+import { InboxPopover, type InboxTab } from "./community-inbox-popover"
 import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
 
 function dispatchPointer(
@@ -238,5 +251,285 @@ describe("InboxUnreadCardDeck", () => {
     expect(viewport).toHaveAttribute("data-deck-dir", "next")
     dispatchPointer(viewport, "pointercancel", { clientX: 60, clientY: 202, pointerId: 21 })
     expect(viewport).not.toHaveAttribute("data-deck-dir")
+  })
+
+  it("keeps mounted card slot DOM nodes in place when sibling cards reorder ahead of the active card", () => {
+    const onActiveIndexChange = vi.fn()
+    const renderDeck = (items: typeof ITEMS, activeIndex: number) => (
+      <InboxUnreadCardDeck
+        items={items}
+        getKey={(item) => item.id}
+        activeIndex={activeIndex}
+        onActiveIndexChange={onActiveIndexChange}
+        renderCard={(item) => (
+          <article data-testid={`card-${item.id}`}>
+            <input data-testid={`input-${item.id}`} />
+          </article>
+        )}
+      />
+    )
+
+    const initial = [ITEMS[0]!, ITEMS[1]!, ITEMS[2]!]
+    const view = render(renderDeck(initial, 0))
+    const activeSlot = view.getByTestId("card-c1").closest("[data-deck-slot]")!
+    const viewport = activeSlot.parentElement!
+    const activeInput = view.getByTestId("input-c1") as HTMLInputElement
+    activeInput.value = "draft reply"
+    activeInput.focus()
+
+    let activeSlotDetachCount = 0
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const removed of record.removedNodes) {
+          if (removed === activeSlot) activeSlotDetachCount += 1
+        }
+      }
+    })
+    observer.observe(viewport, { childList: true })
+
+    try {
+      // c2 receives a newer unread and jumps ahead of c1 -> [c2, c1, c3], activeIndex moves 0 -> 1.
+      view.rerender(renderDeck([ITEMS[1]!, ITEMS[0]!, ITEMS[2]!], 1))
+      expect(view.getByTestId("card-c1").closest("[data-deck-slot]")).toBe(activeSlot)
+      expect(activeSlot).toHaveAttribute("data-deck-slot", "0")
+      expect(view.getByTestId("card-c2").closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "-1")
+      expect(view.getByTestId("card-c3").closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "1")
+      expect(activeSlotDetachCount).toBe(0)
+      expect(document.activeElement).toBe(activeInput)
+      expect(activeInput.value).toBe("draft reply")
+
+      // c3 also receives a newer unread and jumps ahead of both -> [c3, c2, c1], activeIndex moves 1 -> 2.
+      view.rerender(renderDeck([ITEMS[2]!, ITEMS[1]!, ITEMS[0]!], 2))
+      expect(activeSlot).toHaveAttribute("data-deck-slot", "0")
+      expect(view.getByTestId("card-c2").closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "-1")
+      expect(view.getByTestId("card-c3").closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "-2")
+      expect(activeSlotDetachCount).toBe(0)
+      expect(document.activeElement).toBe(activeInput)
+      expect(activeInput.value).toBe("draft reply")
+    } finally {
+      observer.disconnect()
+    }
+  })
+})
+
+function liveAttentionSnapshot(
+  channels: Array<{ id: string; name: string; lastMessageAt: string; seq: number; unreadCount: number }>,
+) {
+  const server = serverResourceFixture({
+    id: "server-1",
+    name: "Alook",
+    discriminator: "5620",
+    ownerId: "viewer",
+  })
+  const channelResources = channels.map((channel) =>
+    channelResourceFixture({
+      id: channel.id,
+      serverId: "server-1",
+      name: channel.name,
+      type: "text",
+      lastMessageAt: channel.lastMessageAt,
+    }),
+  )
+  return {
+    scopes: channels.map((channel) => ({
+      scopeId: channel.id,
+      channelId: channel.id,
+      serverId: "server-1",
+      parentChannelId: null,
+      ordinaryUnread: true,
+      lastUnreadSeq: channel.seq,
+      lastAttentionSeq: null,
+      attentionCount: 0,
+      unreadCount: channel.unreadCount,
+    })),
+    items: [],
+    limit: 100,
+    truncated: false,
+    resources: fullResourceBundleFixture("viewer", [server], channelResources),
+    included: {
+      servers: [],
+      channels: channels.map((channel) => ({
+        id: channel.id,
+        serverId: "server-1",
+        name: channel.name,
+        type: "text" as const,
+        parentChannelId: null,
+        parentMessageId: null,
+        creatorId: null,
+        archived: false,
+        lastMessageAt: channel.lastMessageAt,
+      })),
+      dms: [],
+      profiles: [],
+      messages: [],
+    },
+  }
+}
+
+describe("Inbox Unreads live reply stability", () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    localStorage.clear()
+  })
+
+  it("preserves draft, focus, and slot DOM node across reordered unreads, new unreads, tab switches, and clears draft on send", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    const registry = createCommunityDbRegistry(queryClient, "viewer")
+    await registry.preload()
+    const unregister = registerCommunityDbRegistry(registry)
+    registry.runtime.ws.actions.reset()
+    registry.runtime.ws.actions.activateProfileAccount("viewer")
+
+    const onReplyChannel = vi.fn().mockResolvedValue(undefined)
+    let setTabRef: ((tab: InboxTab) => void) | null = null
+
+    function Harness() {
+      const attention = useInboxAttention()
+      const [tab, setTab] = useState<InboxTab>("unreads")
+      setTabRef = setTab
+      return (
+        <InboxPopover
+          unreads={attention.servers}
+          unreadDms={attention.dms}
+          mentions={attention.mentions}
+          todos={attention.todos}
+          marked={[]}
+          hasProjectedUnreads={attention.hasUnread}
+          hasProjectedMentions={attention.hasMention}
+          activeTab={tab}
+          onActiveTabChange={setTab}
+          onReplyChannel={onReplyChannel}
+        />
+      )
+    }
+
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <CommunityDbProvider registry={registry}>
+          <Harness />
+        </CommunityDbProvider>
+      </QueryClientProvider>,
+    )
+
+    try {
+      act(() => {
+        ingestAttentionSnapshot(registry, liveAttentionSnapshot([
+          { id: "ch_a", name: "alpha", lastMessageAt: "2026-12-05T05:00:00.000Z", seq: 4, unreadCount: 1 },
+          { id: "ch_b", name: "beta", lastMessageAt: "2026-12-05T04:59:00.000Z", seq: 2, unreadCount: 1 },
+        ]))
+      })
+
+      const editable = await waitFor(() => {
+        const wrapper = view.getByTestId(tid.inboxReplyInput("ch_a"))
+        const tiptap = wrapper.querySelector<TiptapEditorHTMLElement>(".tiptap")
+        expect(tiptap?.editor).toBeDefined()
+        return tiptap!
+      })
+
+      const activeSlot = view.getByTestId(tid.inboxUnreadCard("ch_a")).closest("[data-deck-slot]")!
+      const viewport = activeSlot.parentElement!
+      let activeSlotDetachCount = 0
+      const observer = new MutationObserver((records) => {
+        for (const record of records) {
+          for (const removed of record.removedNodes) {
+            if (removed === activeSlot) activeSlotDetachCount += 1
+          }
+        }
+      })
+      observer.observe(viewport, { childList: true })
+
+      try {
+        act(() => {
+          editable.focus()
+          editable.editor!.commands.insertContent("replying to alpha")
+        })
+        expect(editable.textContent).toBe("replying to alpha")
+        expect(document.activeElement).toBe(editable)
+
+        // Existing channel ch_b behind ch_a receives a newer unread -> [ch_a, ch_b] reorders to [ch_b, ch_a].
+        act(() => {
+          ingestAttentionSnapshot(registry, liveAttentionSnapshot([
+            { id: "ch_a", name: "alpha", lastMessageAt: "2026-12-05T05:00:00.000Z", seq: 4, unreadCount: 1 },
+            { id: "ch_b", name: "beta", lastMessageAt: "2026-12-05T05:05:00.000Z", seq: 3, unreadCount: 2 },
+          ]))
+        })
+        await waitFor(() => {
+          expect(view.getByTestId(tid.inboxUnreadCard("ch_b")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "-1")
+        })
+        expect(activeSlot).toHaveAttribute("data-deck-slot", "0")
+        expect(activeSlotDetachCount).toBe(0)
+        expect(editable.textContent).toBe("replying to alpha")
+        expect(document.activeElement).toBe(editable)
+
+        // Brand new channel ch_c arrives ahead of ch_b and ch_a.
+        act(() => {
+          ingestAttentionSnapshot(registry, liveAttentionSnapshot([
+            { id: "ch_a", name: "alpha", lastMessageAt: "2026-12-05T05:00:00.000Z", seq: 4, unreadCount: 1 },
+            { id: "ch_b", name: "beta", lastMessageAt: "2026-12-05T05:05:00.000Z", seq: 3, unreadCount: 2 },
+            { id: "ch_c", name: "gamma", lastMessageAt: "2026-12-05T05:06:00.000Z", seq: 1, unreadCount: 1 },
+          ]))
+        })
+        await waitFor(() => {
+          expect(view.getByTestId(tid.inboxUnreadCard("ch_c")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "-2")
+        })
+        expect(activeSlot).toHaveAttribute("data-deck-slot", "0")
+        expect(activeSlotDetachCount).toBe(0)
+        expect(editable.textContent).toBe("replying to alpha")
+
+        // Same channel ch_a receives another unread message.
+        act(() => {
+          ingestAttentionSnapshot(registry, liveAttentionSnapshot([
+            { id: "ch_a", name: "alpha", lastMessageAt: "2026-12-05T05:07:00.000Z", seq: 5, unreadCount: 2 },
+            { id: "ch_b", name: "beta", lastMessageAt: "2026-12-05T05:05:00.000Z", seq: 3, unreadCount: 2 },
+            { id: "ch_c", name: "gamma", lastMessageAt: "2026-12-05T05:06:00.000Z", seq: 1, unreadCount: 1 },
+          ]))
+        })
+        await waitFor(() => {
+          expect(view.getByTestId(tid.inboxUnreadCard("ch_a")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
+          expect(view.getByTestId(tid.inboxUnreadCard("ch_c")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "1")
+        })
+        expect(activeSlotDetachCount).toBe(0)
+        expect(editable.textContent).toBe("replying to alpha")
+        expect(document.activeElement).toBe(editable)
+      } finally {
+        observer.disconnect()
+      }
+
+      // Switching tabs unmounts UnreadsTab; returning restores the persisted draft for ch_a.
+      act(() => {
+        setTabRef?.("marked")
+      })
+      await waitFor(() => {
+        expect(view.queryByTestId(tid.inboxUnreadCard("ch_a"))).toBeNull()
+      })
+      act(() => {
+        setTabRef?.("unreads")
+      })
+      const restoredEditable = await waitFor(() => {
+        const wrapper = view.getByTestId(tid.inboxReplyInput("ch_a"))
+        const tiptap = wrapper.querySelector<TiptapEditorHTMLElement>(".tiptap")
+        expect(tiptap?.textContent).toBe("replying to alpha")
+        return tiptap!
+      })
+
+      // Sending clears the composer and persisted draft.
+      const sendButton = view.getByTestId(tid.inboxReplySend("ch_a"))
+      await act(async () => {
+        fireEvent.click(sendButton)
+      })
+      await waitFor(() => {
+        expect(onReplyChannel).toHaveBeenCalledWith("ch_a", "replying to alpha", expect.any(String))
+        expect(restoredEditable.textContent).toBe("")
+      })
+      expect(localStorage.getItem("c-composer-draft:viewer:inbox/ch_a")).toBeNull()
+    } finally {
+      view.unmount()
+      unregister()
+    }
   })
 })

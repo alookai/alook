@@ -162,4 +162,55 @@ describe("InboxReplyComposer mention roster resolution", () => {
     expect(mocks.composerProps?.mentionCandidates).toBeUndefined()
     noRegView.unmount()
   })
+
+  it("scopes composer draftKey per inbox channel and keeps replyingTo object identity stable across rerenders", () => {
+    const replyingTo = {
+      id: "m_1",
+      authorId: "u_evan",
+      authorName: "Evan You",
+      text: "Check the card stack",
+    }
+    const view = render(
+      <InboxReplyComposer
+        {...baseProps()}
+        channelId="ch_pub"
+        serverId="s1"
+        viewerUserId="u_me"
+        channelType="text"
+        context="channel"
+        replyingTo={replyingTo}
+      />,
+    )
+    expect(mocks.composerProps?.draftKey).toBe("inbox/ch_pub")
+    const firstReplyingTo = mocks.composerProps?.replyingTo
+    expect(firstReplyingTo).toEqual({
+      authorId: "u_evan",
+      authorName: "Evan You",
+      text: "Check the card stack",
+    })
+
+    // Rerendering with the same replyingTo reference (e.g. when a new unread arrives) must not allocate a new object.
+    view.rerender(
+      <InboxReplyComposer
+        {...baseProps()}
+        channelId="ch_pub"
+        serverId="s1"
+        viewerUserId="u_me"
+        channelType="text"
+        context="channel"
+        replyingTo={replyingTo}
+      />,
+    )
+    expect(mocks.composerProps?.replyingTo).toBe(firstReplyingTo)
+
+    // Omitting channelId leaves draftKey undefined.
+    view.rerender(
+      <InboxReplyComposer
+        {...baseProps()}
+        context="dm"
+      />,
+    )
+    expect(mocks.composerProps?.draftKey).toBeUndefined()
+    view.unmount()
+  })
 })
