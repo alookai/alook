@@ -3,6 +3,7 @@
 import {
   useCallback,
   useRef,
+  useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -519,12 +520,38 @@ export function InboxUnreadCardDeck<T>({
     }
   }, [animateToStep, hasNext, hasPrev, items.length])
 
+  const [mountedKeys, setMountedKeys] = useState<string[]>([])
   const slots: Array<{ index: number; slot: DeckSlotOffset }> = []
   if (clampedIndex > 1) slots.push({ index: clampedIndex - 2, slot: -2 })
   if (clampedIndex > 0) slots.push({ index: clampedIndex - 1, slot: -1 })
   if (clampedIndex < items.length) slots.push({ index: clampedIndex, slot: 0 })
   if (clampedIndex + 1 < items.length) slots.push({ index: clampedIndex + 1, slot: 1 })
   if (clampedIndex + 2 < items.length) slots.push({ index: clampedIndex + 2, slot: 2 })
+
+  const visibleByKey = new Map<string, { index: number; slot: DeckSlotOffset; item: T }>()
+  const visibleOrder: string[] = []
+  for (const { index, slot } of slots) {
+    const item = items[index]
+    if (!item) continue
+    const key = getKey(item)
+    if (visibleByKey.has(key)) continue
+    visibleByKey.set(key, { index, slot, item })
+    visibleOrder.push(key)
+  }
+
+  const nextMountedKeys: string[] = []
+  for (const key of mountedKeys) {
+    if (visibleByKey.has(key)) nextMountedKeys.push(key)
+  }
+  for (const key of visibleOrder) {
+    if (!nextMountedKeys.includes(key)) nextMountedKeys.push(key)
+  }
+  if (
+    nextMountedKeys.length !== mountedKeys.length
+    || nextMountedKeys.some((key, index) => mountedKeys[index] !== key)
+  ) {
+    setMountedKeys(nextMountedKeys)
+  }
 
   const isFanned = items.length > 1
   const dotWindow = computeDotWindow(items.length, clampedIndex)
@@ -554,10 +581,10 @@ export function InboxUnreadCardDeck<T>({
           onPointerCancel={(event) => finishGesture(event, true)}
           onClickCapture={onClickCapture}
         >
-          {slots.map(({ index, slot }) => {
-            const item = items[index]
-            if (!item) return null
-            const key = getKey(item)
+          {nextMountedKeys.map((key) => {
+            const entry = visibleByKey.get(key)
+            if (!entry) return null
+            const { index, slot, item } = entry
             const isActive = slot === 0
             const isPromoted = isActive && promotedKey === key
             return (

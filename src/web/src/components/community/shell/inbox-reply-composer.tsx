@@ -202,6 +202,17 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
       [onCancelReply, onSend, replyingTo?.id],
     )
 
+    const composerReplyingTo = useMemo(() => (
+      replyingTo
+        ? {
+            authorId: replyingTo.authorId,
+            authorName: replyingTo.authorName,
+            text: replyingTo.text,
+          }
+        : undefined
+    ), [replyingTo])
+    const draftKey = channelId ? `inbox/${channelId}` : undefined
+
     return (
       <ConversationActivityContext.Provider value={!disabled}>
         <div
@@ -217,14 +228,11 @@ const InboxReplyComposerInner = forwardRef<ComposerHandle, InboxReplyComposerPro
             channel={channel}
             channelType={channelType}
             context={context}
+            draftKey={draftKey}
             members={resolvedMembers}
             mentionCandidates={mentionCandidates}
             placeholder={placeholder}
-            replyingTo={replyingTo ? {
-              authorId: replyingTo.authorId,
-              authorName: replyingTo.authorName,
-              text: replyingTo.text,
-            } : undefined}
+            replyingTo={composerReplyingTo}
             onCancelReply={replyingTo ? handleCancelReply : undefined}
             onDraftChange={handleDraftChange}
             onAcceptSend={handleAcceptSend}
