@@ -99,6 +99,7 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
           collisionPadding={8}
           sticky
           collisionAvoidance={{ side: "shift", align: "shift", fallbackAxisSide: "none" }}
+          className={displayed.inbox ? "pointer-events-none" : undefined}
         >
           <PopoverPopup
             ref={popoverRef}

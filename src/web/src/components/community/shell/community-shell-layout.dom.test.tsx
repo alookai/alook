@@ -209,7 +209,8 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
     await act(async () => {
       layoutMocks.onResizeCapture?.({ inPixels: 260, asPercentage: 22 })
     })
-    expect(shellBody.style.getPropertyValue("--community-desktop-sidebar-width")).toBe("260px")
+    // Mid-drag avoids churning the inherited shellBody CSS variable while keeping UserBar 1:1
+    expect(shellBody.style.getPropertyValue("--community-desktop-sidebar-width")).toBe("359.7px")
     expect(userBar.style.getPropertyValue("--community-desktop-user-bar-width")).toBe("318px")
 
     await act(async () => {
@@ -217,6 +218,54 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
     })
     expect(shellBody.hasAttribute("data-community-sidebar-resizing")).toBe(false)
     expect(shellBody.getAttribute("data-community-sidebar-locked")).toBe("true")
+    expect(shellBody.style.getPropertyValue("--community-desktop-sidebar-width")).toBe("260px")
+    expect(userBar.style.getPropertyValue("--community-desktop-user-bar-width")).toBe("318px")
+
+    // Subsequent re-renders keep the committed dragged UserBar width instead of reverting to page-load layout
+    await act(async () => {
+      view.rerender(createElement(CommunityShellLayout, {
+        breakpoint: "desktop",
+        surface: "detail",
+        rail: createElement("div", null, "rail"),
+        sidebar: createElement("div", null, "sidebar-next"),
+        main: createElement("div", null, "main-next"),
+        userBar: createElement("div", null, "userbar-unread"),
+      }))
+    })
+    expect(userBar.style.getPropertyValue("--community-desktop-user-bar-width")).toBe("318px")
+
+    // Off-center pointerdown within the react-resizable-panels hit margin (±4px) also unlocks resize
+    handle.getBoundingClientRect = () => ({
+      left: 260,
+      right: 261,
+      top: 0,
+      bottom: 800,
+      width: 1,
+      height: 800,
+      x: 260,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    await act(async () => {
+      fireEvent.pointerDown(shellBody, { clientX: 264, clientY: 300, pointerType: "mouse" })
+    })
+    expect(shellBody.getAttribute("data-community-sidebar-resizing")).toBe("true")
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerup"))
+    })
+    expect(shellBody.hasAttribute("data-community-sidebar-resizing")).toBe(false)
+
+    // Portaled overlays (e.g. Inbox cards) outside shellBody that overlap the handle X must not unlock resize
+    const externalOverlay = document.createElement("div")
+    document.body.appendChild(externalOverlay)
+    try {
+      await act(async () => {
+        fireEvent.pointerDown(externalOverlay, { clientX: 261, clientY: 300, pointerType: "mouse" })
+      })
+      expect(shellBody.hasAttribute("data-community-sidebar-resizing")).toBe(false)
+    } finally {
+      externalOverlay.remove()
+    }
 
     view.unmount()
   })

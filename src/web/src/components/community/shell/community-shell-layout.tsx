@@ -274,17 +274,64 @@ export function CommunityShellLayout({
   const committedBreakpointRef = useRef<Breakpoint>(breakpoint)
   const renderedBreakpointRef = useRef<Breakpoint>(breakpoint)
   const desktopSidebarWidthRef = useRef<number | undefined>(undefined)
+  const isResizingRef = useRef(false)
   const pendingDesktopRestoreRef = useRef<PendingDesktopRestore | null>(null)
   const hydratedLayoutAppliedRef = useRef(false)
+  const [committedDesktopSidebarWidth, setCommittedDesktopSidebarWidth] = useState<number | null>(null)
 
-  const setDesktopSidebarResizing = useCallback((active: boolean) => {
-    const body = shellBodyRef.current
-    if (!body) return
-    if (active) body.setAttribute("data-community-sidebar-resizing", "true")
-    else body.removeAttribute("data-community-sidebar-resizing")
+  const setDesktopUserBarWidth = useCallback((sidebarWidth: number) => {
+    userBarOverlayRef.current?.style.setProperty(
+      "--community-desktop-user-bar-width",
+      `${desktopUserBarOverlayWidth(sidebarWidth)}px`,
+    )
   }, [])
 
+  const applyDesktopSidebarWidth = useCallback((sidebarWidth: number) => {
+    if (!Number.isFinite(sidebarWidth) || sidebarWidth <= 0) return
+    const clampedWidth = Math.min(
+      COMMUNITY_SIDEBAR_MAX_WIDTH,
+      Math.max(COMMUNITY_SIDEBAR_MIN_WIDTH, sidebarWidth),
+    )
+    desktopSidebarWidthRef.current = clampedWidth
+    setDesktopUserBarWidth(clampedWidth)
+    setCommittedDesktopSidebarWidth((current) => (current === clampedWidth ? current : clampedWidth))
+    const body = shellBodyRef.current
+    if (body) {
+      body.style.setProperty("--community-desktop-sidebar-width", `${clampedWidth}px`)
+      if (
+        renderedBreakpointRef.current === "desktop"
+        && pendingDesktopRestoreRef.current === null
+      ) {
+        body.setAttribute("data-community-sidebar-locked", "true")
+      }
+    }
+  }, [setDesktopUserBarWidth])
+
+  const setDesktopSidebarResizing = useCallback((active: boolean) => {
+    const wasResizing = isResizingRef.current
+    isResizingRef.current = active
+    const body = shellBodyRef.current
+    if (!body) return
+    if (active) {
+      body.setAttribute("data-community-sidebar-resizing", "true")
+      return
+    }
+    if (
+      wasResizing
+      && renderedBreakpointRef.current === "desktop"
+      && pendingDesktopRestoreRef.current === null
+    ) {
+      const measured = sidebarPanelRef.current?.getBoundingClientRect().width
+      const settledWidth = measured && measured > 0
+        ? measured
+        : desktopSidebarWidthRef.current
+      if (settledWidth !== undefined) applyDesktopSidebarWidth(settledWidth)
+    }
+    body.removeAttribute("data-community-sidebar-resizing")
+  }, [applyDesktopSidebarWidth])
+
   const clearDesktopSidebarLock = useCallback(() => {
+    isResizingRef.current = false
     const body = shellBodyRef.current
     if (!body) return
     body.removeAttribute("data-community-sidebar-locked")
@@ -320,38 +367,23 @@ export function CommunityShellLayout({
     }
   }, [breakpoint, clearDesktopSidebarLock, persistedSidebarPercentage])
 
-  const setDesktopUserBarWidth = useCallback((sidebarWidth: number) => {
-    userBarOverlayRef.current?.style.setProperty(
-      "--community-desktop-user-bar-width",
-      `${desktopUserBarOverlayWidth(sidebarWidth)}px`,
-    )
-  }, [])
-
-  const applyDesktopSidebarWidth = useCallback((sidebarWidth: number) => {
-    if (!Number.isFinite(sidebarWidth) || sidebarWidth <= 0) return
-    const clampedWidth = Math.min(
-      COMMUNITY_SIDEBAR_MAX_WIDTH,
-      Math.max(COMMUNITY_SIDEBAR_MIN_WIDTH, sidebarWidth),
-    )
-    desktopSidebarWidthRef.current = clampedWidth
-    setDesktopUserBarWidth(clampedWidth)
-    const body = shellBodyRef.current
-    if (body) {
-      body.style.setProperty("--community-desktop-sidebar-width", `${clampedWidth}px`)
-      if (
-        renderedBreakpointRef.current === "desktop"
-        && pendingDesktopRestoreRef.current === null
-      ) {
-        body.setAttribute("data-community-sidebar-locked", "true")
-      }
-    }
-  }, [setDesktopUserBarWidth])
-
   const syncDesktopUserBarWidth = useCallback((size: PanelSize) => {
     if (
       renderedBreakpointRef.current !== "desktop"
       || pendingDesktopRestoreRef.current !== null
     ) return
+    if (isResizingRef.current) {
+      const rawWidth = size.inPixels
+      if (!Number.isFinite(rawWidth) || rawWidth <= 0) return
+      const clampedWidth = Math.min(
+        COMMUNITY_SIDEBAR_MAX_WIDTH,
+        Math.max(COMMUNITY_SIDEBAR_MIN_WIDTH, rawWidth),
+      )
+      if (desktopSidebarWidthRef.current === clampedWidth) return
+      desktopSidebarWidthRef.current = clampedWidth
+      setDesktopUserBarWidth(clampedWidth)
+      return
+    }
     const measuredSidebarWidth = sidebarPanelRef.current?.getBoundingClientRect().width
     const sidebarWidth = measuredSidebarWidth && measuredSidebarWidth > 0
       ? measuredSidebarWidth
@@ -362,7 +394,7 @@ export function CommunityShellLayout({
       && shellBodyRef.current?.getAttribute("data-community-sidebar-locked") === "true"
     ) return
     applyDesktopSidebarWidth(sidebarWidth)
-  }, [applyDesktopSidebarWidth])
+  }, [applyDesktopSidebarWidth, setDesktopUserBarWidth])
 
   const persistDoubleClickReset = useCallback(() => {
     const sidebarPanelHandle = sidebarPanelHandleRef.current
@@ -404,7 +436,19 @@ export function CommunityShellLayout({
       }
       setDesktopSidebarResizing(false)
     }
-    const onPointerDown = () => {
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      let hit = target instanceof Node && resizeHandle.contains(target)
+      if (!hit && target instanceof Node && shellBodyRef.current?.contains(target)) {
+        const rect = resizeHandle.getBoundingClientRect()
+        const hitPadding = event.pointerType === "touch" ? 16 : 6
+        hit = rect.height > 0
+          && event.clientX >= rect.left - hitPadding
+          && event.clientX <= rect.right + hitPadding
+          && event.clientY >= rect.top
+          && event.clientY <= rect.bottom
+      }
+      if (!hit) return
       setDesktopSidebarResizing(true)
       window.addEventListener("pointerup", endResize, { once: true })
       window.addEventListener("pointercancel", endResize, { once: true })
@@ -422,13 +466,13 @@ export function CommunityShellLayout({
         keyTimer = window.setTimeout(endResize, 150)
       }
     }
-    resizeHandle.addEventListener("pointerdown", onPointerDown, true)
+    document.addEventListener("pointerdown", onPointerDown, true)
     resizeHandle.addEventListener("keydown", onKeyDown, true)
     resizeHandle.addEventListener("blur", endResize)
     return () => {
       document.removeEventListener("dblclick", onDoubleClick, true)
       if (keyTimer !== null) clearTimeout(keyTimer)
-      resizeHandle.removeEventListener("pointerdown", onPointerDown, true)
+      document.removeEventListener("pointerdown", onPointerDown, true)
       resizeHandle.removeEventListener("keydown", onKeyDown, true)
       resizeHandle.removeEventListener("blur", endResize)
       window.removeEventListener("pointerup", endResize)
@@ -626,12 +670,14 @@ export function CommunityShellLayout({
   const mainMobileHidden = isMobileList || (isInitial && surface === "list")
   const showUserBar = isDesktop || isMobileList || isInitial || preserveHiddenMobileModules
 
-  const initialUserBarStyle = {
-    "--community-desktop-user-bar-width": desktopUserBarInitialOverlayCssWidth(
-      persistedSidebarPercentage,
-    ),
+  const resolvedDesktopUserBarWidth = committedDesktopSidebarWidth !== null
+    ? `${desktopUserBarOverlayWidth(committedDesktopSidebarWidth)}px`
+    : desktopUserBarInitialOverlayCssWidth(persistedSidebarPercentage)
+
+  const initialUserBarStyle = useMemo(() => ({
+    "--community-desktop-user-bar-width": resolvedDesktopUserBarWidth,
     marginLeft: -COMMUNITY_RAIL_WIDTH,
-  } as CSSProperties
+  } as CSSProperties), [resolvedDesktopUserBarWidth])
 
   return (
     <>
