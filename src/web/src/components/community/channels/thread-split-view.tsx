@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useLayoutEffect, useRef, type CSSProperties, type ReactNode, type RefCallback } from "react"
+import { useCallback, useLayoutEffect, useRef, type CSSProperties, type ReactNode, type RefCallback, type RefObject } from "react"
 import { useDefaultLayout, type GroupImperativeHandle, type Layout, type LayoutChangedMeta } from "react-resizable-panels"
 import { useHydratedClient } from "@/components/community/shell/use-hydrated-client"
 import { useSplitPanelRevealMotion } from "@/hooks/use-surface-continuity-motion"
@@ -49,27 +49,8 @@ export function ThreadSplitView({
   onResumeParentRead?: () => void
   revealScopeKey?: string
 }) {
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
-    id: "community-thread-split-layout",
-    onlySaveAfterUserInteractions: true,
-    storage: threadSplitLayoutStorage,
-  })
-  const hydratedClient = useHydratedClient()
-  const groupRef = useRef<GroupImperativeHandle | null>(null)
-  const hydratedLayoutAppliedRef = useRef(false)
-  const restorePersistedLayout = useCallback(() => {
-    if (!hydratedClient || !split || resolvingParent || hydratedLayoutAppliedRef.current
-      || !defaultLayout || !groupRef.current) return
-    if (Object.keys(groupRef.current.getLayout()).length === 0) return
-    hydratedLayoutAppliedRef.current = true
-    groupRef.current.setLayout(defaultLayout)
-  }, [defaultLayout, hydratedClient, resolvingParent, split])
-  useLayoutEffect(restorePersistedLayout, [restorePersistedLayout])
-  const handleLayoutChanged = useCallback((layout: Layout, meta: LayoutChangedMeta) => {
-    restorePersistedLayout()
-    onLayoutChanged(layout, meta)
-  }, [onLayoutChanged, restorePersistedLayout])
   const isThread = conversationSubtype === "thread"
+  const needsSplitGroup = isThread || conversationSubtype === "unknown" || split || layoutPending
   const resumeParentRead = parentReadPaused ? onResumeParentRead : undefined
   const threadSectionRef = useRef<HTMLElement | null>(null)
   useSplitPanelRevealMotion({
@@ -96,79 +77,152 @@ export function ThreadSplitView({
       <div aria-hidden data-thread-split-probe="" className={styles.modeProbe}>
         <span ref={modeMarkerRef} className={styles.modeMarker} />
       </div>
-      <ResizablePanelGroup
-        id="community-thread-split-layout"
-        orientation="horizontal"
-        groupRef={groupRef}
-        defaultLayout={hydratedClient ? defaultLayout : undefined}
-        onLayoutChanged={split && !resolvingParent ? handleLayoutChanged : undefined}
-        disabled={!split || resolvingParent}
-        aria-hidden={resolvingParent || undefined}
-        inert={resolvingParent || undefined}
-        className={cn("min-h-0 flex-1", resolvingParent && "invisible", !split && !layoutPending && [
-          "*:data-[layout-hidden=true]:flex-none!",
-          "*:data-[layout-hidden=true]:w-0!",
-          "*:data-[layout-hidden=true]:min-w-0!",
-          "*:data-[layout-hidden=true]:max-w-0!",
-          "*:data-[layout-hidden=true]:overflow-hidden!",
-          "*:data-[layout-active=true]:flex-1!",
-          "*:data-[layout-active=true]:min-w-0!",
-          "*:data-[layout-active=true]:max-w-none!",
-        ])}
-      >
-        <ResizablePanel
-          id="parent"
-          defaultSize="56%"
-          minSize={THREAD_SPLIT_PARENT_MIN_WIDTH}
-          disabled={!split || resolvingParent}
-          data-layout-hidden={!split && !layoutPending || undefined}
-          style={THREAD_SPLIT_PANEL_STYLE}
-          className="flex min-h-0 min-w-0 flex-col"
-        >
-          {(split || layoutPending) && <section
-            data-testid={tid.threadSplitParent}
-            data-thread-parent
-            data-read-observation-paused={parentReadPaused || undefined}
-            onPointerDownCapture={resumeParentRead}
-            onWheelCapture={resumeParentRead}
-            onKeyDownCapture={resumeParentRead}
-            inert={!split}
-            aria-hidden={!split || undefined}
-            aria-label="Parent conversation"
-            className="flex min-h-0 min-w-0 flex-1 flex-col"
-          >
-            {parent}
-          </section>}
-        </ResizablePanel>
-        {(split && !resolvingParent || layoutPending) && <ResizableHandle
-          aria-label="Resize thread panel"
-          disabled={!split || resolvingParent}
-          className="bg-border/60"
-        />}
-        <ResizablePanel
-          id="thread"
-          defaultSize="44%"
-          minSize={THREAD_SPLIT_PANEL_MIN_WIDTH}
-          maxSize={THREAD_SPLIT_PANEL_MAX_WIDTH}
-          disabled={!split || resolvingParent}
-          data-layout-active={!split && !layoutPending || undefined}
-          style={THREAD_SPLIT_PANEL_STYLE}
-          className="flex min-h-0 min-w-0 flex-col bg-background"
+      {needsSplitGroup ? (
+        <ThreadSplitPanelGroup
+          split={split}
+          layoutPending={layoutPending}
+          resolvingParent={resolvingParent}
+          isThread={isThread}
+          parentReadPaused={parentReadPaused}
+          resumeParentRead={resumeParentRead}
+          parent={parent}
+          thread={thread}
+          threadSectionRef={threadSectionRef}
+        />
+      ) : (
+        <div
+          aria-hidden={resolvingParent || undefined}
+          inert={resolvingParent || undefined}
+          className={cn("flex min-h-0 min-w-0 flex-1 flex-col bg-background", resolvingParent && "invisible")}
         >
           <section
             ref={threadSectionRef}
-            data-alook={isThread ? "thread-panel" : undefined}
-            data-testid={isThread ? tid.threadSplitPanel : undefined}
-            aria-label={isThread ? split ? "Thread panel" : "Thread" : "Conversation"}
+            aria-label="Conversation"
             className="flex min-h-0 min-w-0 flex-1 flex-col"
           >
             {thread}
           </section>
-        </ResizablePanel>
-      </ResizablePanelGroup>
+        </div>
+      )}
       {resolvingParent && <div className="absolute inset-0 flex min-h-0 flex-col">
         <ConversationResolutionPendingFrame />
       </div>}
     </main>
+  )
+}
+
+function ThreadSplitPanelGroup({
+  split,
+  layoutPending,
+  resolvingParent,
+  isThread,
+  parentReadPaused,
+  resumeParentRead,
+  parent,
+  thread,
+  threadSectionRef,
+}: {
+  split: boolean
+  layoutPending: boolean
+  resolvingParent: boolean
+  isThread: boolean
+  parentReadPaused: boolean
+  resumeParentRead?: () => void
+  parent: ReactNode
+  thread: ReactNode
+  threadSectionRef: RefObject<HTMLElement | null>
+}) {
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+    id: "community-thread-split-layout",
+    onlySaveAfterUserInteractions: true,
+    storage: threadSplitLayoutStorage,
+  })
+  const hydratedClient = useHydratedClient()
+  const groupRef = useRef<GroupImperativeHandle | null>(null)
+  const hydratedLayoutAppliedRef = useRef(false)
+  const restorePersistedLayout = useCallback(() => {
+    if (!hydratedClient || !split || resolvingParent || hydratedLayoutAppliedRef.current
+      || !defaultLayout || !groupRef.current) return
+    if (Object.keys(groupRef.current.getLayout()).length === 0) return
+    hydratedLayoutAppliedRef.current = true
+    groupRef.current.setLayout(defaultLayout)
+  }, [defaultLayout, hydratedClient, resolvingParent, split])
+  useLayoutEffect(restorePersistedLayout, [restorePersistedLayout])
+  const handleLayoutChanged = useCallback((layout: Layout, meta: LayoutChangedMeta) => {
+    restorePersistedLayout()
+    onLayoutChanged(layout, meta)
+  }, [onLayoutChanged, restorePersistedLayout])
+
+  return (
+    <ResizablePanelGroup
+      id="community-thread-split-layout"
+      orientation="horizontal"
+      groupRef={groupRef}
+      defaultLayout={hydratedClient ? defaultLayout : undefined}
+      onLayoutChanged={split && !resolvingParent ? handleLayoutChanged : undefined}
+      disabled={!split || resolvingParent}
+      aria-hidden={resolvingParent || undefined}
+      inert={resolvingParent || undefined}
+      className={cn("min-h-0 flex-1", resolvingParent && "invisible", !split && !layoutPending && [
+        "*:data-[layout-hidden=true]:flex-none!",
+        "*:data-[layout-hidden=true]:w-0!",
+        "*:data-[layout-hidden=true]:min-w-0!",
+        "*:data-[layout-hidden=true]:max-w-0!",
+        "*:data-[layout-hidden=true]:overflow-hidden!",
+        "*:data-[layout-active=true]:flex-1!",
+        "*:data-[layout-active=true]:min-w-0!",
+        "*:data-[layout-active=true]:max-w-none!",
+      ])}
+    >
+      <ResizablePanel
+        id="parent"
+        defaultSize="56%"
+        minSize={THREAD_SPLIT_PARENT_MIN_WIDTH}
+        disabled={!split || resolvingParent}
+        data-layout-hidden={!split && !layoutPending || undefined}
+        style={THREAD_SPLIT_PANEL_STYLE}
+        className="flex min-h-0 min-w-0 flex-col"
+      >
+        {(split || layoutPending) && <section
+          data-testid={tid.threadSplitParent}
+          data-thread-parent
+          data-read-observation-paused={parentReadPaused || undefined}
+          onPointerDownCapture={resumeParentRead}
+          onWheelCapture={resumeParentRead}
+          onKeyDownCapture={resumeParentRead}
+          inert={!split}
+          aria-hidden={!split || undefined}
+          aria-label="Parent conversation"
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
+        >
+          {parent}
+        </section>}
+      </ResizablePanel>
+      {(split && !resolvingParent || layoutPending) && <ResizableHandle
+        aria-label="Resize thread panel"
+        disabled={!split || resolvingParent}
+        className="bg-border/60"
+      />}
+      <ResizablePanel
+        id="thread"
+        defaultSize="44%"
+        minSize={THREAD_SPLIT_PANEL_MIN_WIDTH}
+        maxSize={THREAD_SPLIT_PANEL_MAX_WIDTH}
+        disabled={!split || resolvingParent}
+        data-layout-active={!split && !layoutPending || undefined}
+        style={THREAD_SPLIT_PANEL_STYLE}
+        className="flex min-h-0 min-w-0 flex-col bg-background"
+      >
+        <section
+          ref={threadSectionRef}
+          data-alook={isThread ? "thread-panel" : undefined}
+          data-testid={isThread ? tid.threadSplitPanel : undefined}
+          aria-label={isThread ? split ? "Thread panel" : "Thread" : "Conversation"}
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
+        >
+          {thread}
+        </section>
+      </ResizablePanel>
+    </ResizablePanelGroup>
   )
 }

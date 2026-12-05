@@ -320,4 +320,29 @@ describe("ThreadSplitView", () => {
       HTMLElement.prototype.animate = originalAnimate
     }
   })
+
+  it("skips ResizablePanelGroup for ordinary text and forum channels when not split or pending", () => {
+    mocks.useDefaultLayout.mockClear()
+    const renderer = render(createElement(ThreadSplitView, {
+      split: false,
+      conversationSubtype: "text",
+      parent: null,
+      thread: createElement("span", null, "Text channel content"),
+    }))
+    expect(screen.queryByTestId("panel-group")).not.toBeInTheDocument()
+    expect(mocks.useDefaultLayout).not.toHaveBeenCalled()
+    expect(screen.getByLabelText("Conversation")).toBeVisible()
+    expect(screen.getByText("Text channel content")).toBeVisible()
+
+    renderer.rerender(createElement(ThreadSplitView, {
+      split: false,
+      conversationSubtype: "forum",
+      parent: null,
+      thread: createElement("span", null, "Forum channel content"),
+    }))
+    expect(screen.queryByTestId("panel-group")).not.toBeInTheDocument()
+    expect(mocks.useDefaultLayout).not.toHaveBeenCalled()
+    expect(screen.getByText("Forum channel content")).toBeVisible()
+    renderer.unmount()
+  })
 })
