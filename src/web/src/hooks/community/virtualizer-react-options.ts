@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useState, type RefObject } from "react"
 import { measureElement, observeElementRect, type Rect, type Virtualizer } from "@tanstack/react-virtual"
 
 export const COMMUNITY_VIRTUALIZER_REACT_OPTIONS = {
@@ -64,4 +65,24 @@ export function observeCommunityVirtualizerRect<TScrollElement extends Element, 
     }
     cb(rect)
   })
+}
+
+/**
+ * Defers returning a virtualizer scroll element by one animation frame so
+ * `@tanstack/virtual-core`'s `_willUpdate` skips its unconditional synchronous
+ * `_elementMaxScrollOffset()` (`scrollHeight - clientHeight`) read during the
+ * initial mount `useLayoutEffect` (for example while an enclosing Sheet opens).
+ * Frame 1 still renders visible rows immediately from `initialRect`, and the
+ * virtualizer attaches scroll/ResizeObserver listeners on the next frame once
+ * browser layout is already clean.
+ */
+export function useDeferredVirtualizerScrollElement<T extends Element>(
+  scrollRef: RefObject<T | null>,
+): () => T | null {
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setReady(true))
+    return () => cancelAnimationFrame(id)
+  }, [])
+  return useCallback(() => (ready ? scrollRef.current : null), [ready, scrollRef])
 }
