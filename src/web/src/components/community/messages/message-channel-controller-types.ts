@@ -48,6 +48,7 @@ export type MessageChannelControllerValue = {
   scrollTargetId: string | null
   setScrollTargetId: (targetId: string | null) => void
   consumeScrollTarget: (targetId: string) => void
+  onUserTakeover?: () => void
   contextTarget: MessageContextTarget | null
   setContextTarget: (target: MessageContextTarget | null) => void
   openContextId: (id: string) => void

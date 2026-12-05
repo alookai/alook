@@ -5,6 +5,7 @@ import {
   useVirtualizer,
   type Range,
   type ReactVirtualizer,
+  type VirtualItem,
   type Virtualizer,
 } from "@tanstack/react-virtual"
 import type { FlatItem } from "@/lib/community/message-list-items"
@@ -173,12 +174,23 @@ export function useMessageListVirtualizer({
     pending.length = 0
   }, [])
 
+  const shouldAdjustItemSizeChange = useCallback(
+    (item: VirtualItem, delta: number) => {
+      if (isRemeasuringRef.current) return false
+      return scrollBridgeControlRef.current?.shouldAdjustScrollPositionOnItemSizeChange(item, delta) ?? false
+    },
+    [],
+  )
+
   const measureElement = useCallback(
     (
       element: HTMLElement,
       entry: ResizeObserverEntry | undefined,
       instance: Virtualizer<HTMLDivElement, HTMLElement>,
     ) => {
+      if (instance.shouldAdjustScrollPositionOnItemSizeChange !== shouldAdjustItemSizeChange) {
+        instance.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustItemSizeChange
+      }
       const { size, measured } = measureCommunityVirtualizerElementWithStatus(element, entry, instance)
       if (measured) {
         const scrollEl = getScrollElement()
@@ -196,7 +208,7 @@ export function useMessageListVirtualizer({
       }
       return size
     },
-    [getScrollElement, items, scopeKey, viewportWidthBucket],
+    [getScrollElement, items, scopeKey, shouldAdjustItemSizeChange, viewportWidthBucket],
   )
 
   const observeRect = useCallback(
@@ -225,12 +237,18 @@ export function useMessageListVirtualizer({
     [],
   )
 
+  const initialOffset = useCallback(() => getScrollElement()?.scrollTop ?? 0, [getScrollElement])
+
   const observeOffset = useCallback(
     (
       instance: Virtualizer<HTMLDivElement, HTMLElement>,
       cb: (offset: number, isScrolling: boolean) => void,
     ) => {
       syncOffsetCbRef.current = cb
+      const scrollEl = instance.scrollElement
+      if (scrollEl && scrollEl.scrollTop > 0 && (instance.scrollOffset === null || Math.abs(instance.scrollOffset - scrollEl.scrollTop) > 0.5)) {
+        cb(scrollEl.scrollTop, false)
+      }
       const unsub = observeElementOffset(instance, (offset) => cb(offset, false))
       return () => {
         if (syncOffsetCbRef.current === cb) syncOffsetCbRef.current = null
@@ -244,16 +262,26 @@ export function useMessageListVirtualizer({
     (
       offset: number,
       options: { adjustments?: number; behavior?: ScrollBehavior },
-      _instance: Virtualizer<HTMLDivElement, HTMLElement>,
+      instance: Virtualizer<HTMLDivElement, HTMLElement>,
     ) => {
-      const target = offset + (options.adjustments ?? 0)
+      const root = getScrollElement()
+      const adjustment = options.adjustments ?? 0
+      const target = adjustment !== 0 && root ? root.scrollTop + adjustment : offset + adjustment
+      if (adjustment === 0 && root && Math.abs(root.scrollTop - target) <= 0.5) {
+        return
+      }
       const control = scrollBridgeControlRef.current
       if (control) {
         control.writeFencedScrollTop(target, options.behavior)
-        return
+      } else if (root) {
+        root.scrollTop = target
       }
-      const root = getScrollElement()
-      if (root) root.scrollTop = target
+      if (adjustment !== 0 && root) {
+        const written = root.scrollTop
+        if (Math.abs((instance.scrollOffset ?? offset) + adjustment - written) > 0.5) {
+          syncOffsetCbRef.current?.(written, false)
+        }
+      }
     },
     [getScrollElement],
   )
@@ -310,6 +338,7 @@ export function useMessageListVirtualizer({
     directDomUpdatesMode: "position",
     count: items.length,
     initialRect: MESSAGE_LIST_INITIAL_RECT,
+    initialOffset,
     getScrollElement,
     getItemKey,
     estimateSize,
@@ -326,14 +355,11 @@ export function useMessageListVirtualizer({
   })
 
   useLayoutEffect(() => {
-    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, delta) => {
-      if (isRemeasuringRef.current) return false
-      return scrollBridgeControlRef.current?.shouldAdjustScrollPositionOnItemSizeChange(item, delta) ?? false
-    }
+    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustItemSizeChange
     return () => {
       virtualizer.shouldAdjustScrollPositionOnItemSizeChange = undefined
     }
-  }, [virtualizer])
+  }, [shouldAdjustItemSizeChange, virtualizer])
 
   useLayoutEffect(() => {
     const prevBucket = prevWidthBucketRef.current

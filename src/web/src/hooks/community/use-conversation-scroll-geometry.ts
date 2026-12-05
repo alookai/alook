@@ -143,6 +143,27 @@ export function computeLoadedBelowCount(
   return computeBelowCount(items, lastVisible)
 }
 
+export function captureBridgeAnchor(
+  root: HTMLDivElement | null,
+  items: FlatItem[],
+  bridge?: VirtualizerScrollBridge,
+): ReadingAnchor | null {
+  if (!root || root.clientHeight <= 0 || !bridge) return null
+  const listTopOffset = bridge.getListTopOffset()
+  const idx = bridge.findFirstMessageAtOrBelow(root.scrollTop - listTopOffset)
+  if (idx === null) return null
+  const item = items[idx]
+  const bounds = bridge.getItemBounds(idx)
+  if (!item || item.kind !== "message" || !bounds) return null
+  const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
+  return {
+    anchorId: item.m.id,
+    anchorKey: item.key,
+    viewportOffset: (listTopOffset + bounds.start + padTop) - root.scrollTop,
+    firstMessageKey: firstMessageKeyOf(items),
+  }
+}
+
 export function captureVisibleAnchor(
   root: HTMLDivElement | null,
   items: FlatItem[],
@@ -159,22 +180,7 @@ export function captureVisibleAnchor(
       : findMessageIndex(items, id)
     return { anchorId: id, anchorKey: idx !== null ? items[idx].key : null, viewportOffset: top - viewport.top, firstMessageKey }
   }
-  const fallbackFromBridge = (): ReadingAnchor | null => {
-    if (!bridge) return null
-    const listTopOffset = bridge.getListTopOffset()
-    const idx = bridge.findFirstMessageAtOrBelow(root.scrollTop - listTopOffset)
-    if (idx === null) return null
-    const item = items[idx]
-    const bounds = bridge.getItemBounds(idx)
-    if (!item || item.kind !== "message" || !bounds) return null
-    const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
-    return {
-      anchorId: item.m.id,
-      anchorKey: item.key,
-      viewportOffset: (listTopOffset + bounds.start + padTop) - root.scrollTop,
-      firstMessageKey,
-    }
-  }
+  const fallbackFromBridge = (): ReadingAnchor | null => captureBridgeAnchor(root, items, bridge)
   const rowsEl = findMessageRowsContainer(root)
   if (rowsEl && rowsEl.children.length > 0) {
     const range = findIndexedRowRange(rowsEl.children)

@@ -5,6 +5,7 @@ import {
   bodyTop,
   installMessageScrollFixture,
   resize,
+  resizeMeasureBeforeScroll,
   restoreMessageScrollFixture,
   runFrames,
   scrollFixture,
@@ -69,6 +70,23 @@ function firstVisibleMessageId(root: HTMLElement): string {
   })
   if (!el?.dataset.msgId) throw new Error("Expected at least one visible mounted message")
   return el.dataset.msgId
+}
+
+function messageAtViewportTop(root: HTMLElement): string {
+  const viewport = root.getBoundingClientRect()
+  const nodes = Array.from(root.querySelectorAll<HTMLElement>("[data-msg-id]"))
+  let lastAtOrAbove: HTMLElement | null = null
+  for (const node of nodes) {
+    const rect = node.getBoundingClientRect()
+    if (rect.top <= viewport.top + 1) {
+      lastAtOrAbove = node
+    } else {
+      break
+    }
+  }
+  const chosen = lastAtOrAbove ?? nodes[0]
+  if (!chosen?.dataset.msgId) throw new Error("Expected at least one mounted message")
+  return chosen.dataset.msgId
 }
 
 beforeEach(() => {
@@ -717,6 +735,156 @@ describe("MessageList virtualized scroll integration", () => {
       }
     }
     expect(positiveTopCount).toBeGreaterThan(0)
+    view.unmount()
+  })
+
+  it("does not snap back to a stale pre-scroll anchor when ResizeObserver or live append runs before bookkeeping rAF", () => {
+    for (let i = 0; i < 250; i += 1) {
+      scrollFixture.bodyHeights.set(`m${i}`, 240)
+    }
+    const onReadingMessage = vi.fn()
+    let messages = makeMessages(250)
+    const renderList = () => React.createElement(MessageList, {
+      channelId: "chan-fast-desktop-scroll",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onReadingMessage,
+      onOpenThread: vi.fn(),
+    })
+    const view = render(renderList())
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    // Detach near tail so detached anchor settles near m247.
+    fireEvent.wheel(root, { deltaY: -200 })
+    act(() => root.scrollTo({ top: root.scrollTop - 200 }))
+    runFrames()
+    onReadingMessage.mockClear()
+
+    // Fast desktop wheel scroll upward across dozens of messages.
+    const intendedTop = Math.max(0, root.scrollTop - 5000)
+    fireEvent.wheel(root, { deltaY: -1200 })
+    act(() => {
+      root.scrollTop = intendedTop
+      root.dispatchEvent(new Event("scroll"))
+    })
+    const msgAfterScroll = messageAtViewportTop(root)
+    const msgTopAfterScroll = bodyTop(root, msgAfterScroll)
+
+    resizeMeasureBeforeScroll(0)
+    expect(firstVisibleMessageId(root)).toBe(msgAfterScroll)
+    expect(Math.abs(bodyTop(root, msgAfterScroll) - msgTopAfterScroll)).toBeLessThanOrEqual(1)
+
+    const nextIntendedTop = Math.max(0, root.scrollTop - 3000)
+    fireEvent.wheel(root, { deltaY: -900 })
+    act(() => {
+      root.scrollTop = nextIntendedTop
+      root.dispatchEvent(new Event("scroll"))
+    })
+    const topAfterSecondScroll = root.scrollTop
+    const msgAfterSecondScroll = messageAtViewportTop(root)
+    const msgTopAfterSecondScroll = bodyTop(root, msgAfterSecondScroll)
+    messages = [...messages, makeMessage(250)]
+    view.rerender(renderList())
+    expect(Math.abs(root.scrollTop - topAfterSecondScroll)).toBeLessThanOrEqual(1)
+    expect(Math.abs(bodyTop(root, msgAfterSecondScroll) - msgTopAfterSecondScroll)).toBeLessThanOrEqual(1)
+
+    runFrames()
+    expect(onReadingMessage).toHaveBeenCalledWith(firstVisibleMessageId(root))
+    view.unmount()
+  })
+
+  it("preserves the newly scrolled-to message when an older page prepends before bookkeeping rAF", () => {
+    for (let i = 0; i < 280; i += 1) {
+      scrollFixture.bodyHeights.set(`m${i}`, 180)
+    }
+    let messages = makeMessages(250, 30)
+    const renderList = () => React.createElement(MessageList, {
+      channelId: "chan-scroll-prepend-race",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: true,
+      onOpenThread: vi.fn(),
+    })
+    const view = render(renderList())
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    const midTop = Math.floor((root.scrollHeight - root.clientHeight) * 0.4)
+    fireEvent.wheel(root, { deltaY: -400 })
+    act(() => root.scrollTo({ top: midTop }))
+    runFrames()
+
+    const intendedTop = Math.max(0, root.scrollTop - 3000)
+    fireEvent.wheel(root, { deltaY: -1000 })
+    act(() => {
+      root.scrollTop = intendedTop
+      root.dispatchEvent(new Event("scroll"))
+    })
+    const scrolledToId = messageAtViewportTop(root)
+    const scrolledToTop = bodyTop(root, scrolledToId)
+
+    messages = [...makeMessages(30, 0), ...messages]
+    view.rerender(renderList())
+    resize()
+
+    expect(root.querySelector(`[data-msg-id="${scrolledToId}"]`)).not.toBeNull()
+    expect(firstVisibleMessageId(root)).toBe(scrolledToId)
+    expect(Math.abs(bodyTop(root, scrolledToId) - scrolledToTop)).toBeLessThanOrEqual(2)
+    view.unmount()
+  })
+
+  it("anchors measureElement size adjustments to live root.scrollTop when virtualizer scrollOffset lags", () => {
+    for (let i = 0; i < 250; i += 1) {
+      scrollFixture.bodyHeights.set(`m${i}`, 100)
+    }
+    let messages = makeMessages(250)
+    const renderList = () => React.createElement(MessageList, {
+      channelId: "chan-lagging-virtualizer-offset",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    })
+    const view = render(renderList())
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    const midTop = Math.floor((root.scrollHeight - root.clientHeight) * 0.5)
+    fireEvent.wheel(root, { deltaY: -400 })
+    act(() => root.scrollTo({ top: midTop }))
+    resize()
+    resize()
+    const settledMidTop = root.scrollTop
+
+    const roughMovedTop = Math.min(root.scrollHeight - root.clientHeight, settledMidTop + 2500)
+    act(() => root.scrollTo({ top: roughMovedTop }))
+    resize()
+    resize()
+    resize()
+    const movedTop = root.scrollTop
+    fireEvent.wheel(root, { deltaY: -400 })
+    act(() => root.scrollTo({ top: settledMidTop }))
+    resize()
+    resize()
+    expect(Math.abs(root.scrollTop - settledMidTop)).toBeLessThanOrEqual(2)
+
+    // Advance live root.scrollTop before virtualizer receives a scroll event,
+    // then grow a mounted row strictly above the viewport on an items update.
+    root.scrollTop = movedTop
+    const rowsEl = root.querySelector<HTMLElement>("[data-message-rows]")!
+    const grownId = rowsEl.querySelector<HTMLElement>("[data-msg-id]")!.dataset.msgId!
+    scrollFixture.bodyHeights.set(grownId, 180)
+    messages = messages.map((m) => (m.id === grownId ? { ...m, content: `${m.content} expanded` } : m))
+    view.rerender(renderList())
+
+    // Must adjust relative to live movedTop (+80), never teleport back near settledMidTop (+80).
+    expect(Math.abs(root.scrollTop - (movedTop + 80))).toBeLessThanOrEqual(1)
     view.unmount()
   })
 })

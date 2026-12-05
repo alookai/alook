@@ -14,7 +14,7 @@ import { messageScrollBehavior } from "@/lib/community/message-scroll-behavior"
 import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
 import {
   PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX,
-  canScrollableDescendantScrollUp, captureVisibleAnchor, clampScrollTop, computeLoadedBelowCount,
+  canScrollableDescendantScrollUp, captureBridgeAnchor, captureVisibleAnchor, clampScrollTop, computeLoadedBelowCount,
   computeNewDividerVisibility, computeTargetScrollTop, distanceFromEnd, findMessageIndex, findMountScrollTargetIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isInteractiveKeyboardTarget,
   isInteractiveScrollTarget, measureMessageRow, messageContentBounds, subscribeDocumentVisibility,
@@ -262,6 +262,7 @@ function createScrollEngine(
     hiddenResumeFollowing = null
     epoch += 1
     const nextReason = state.mode === "detached" && state.reason === "new-boundary" && reason === "user" ? "new-boundary" : reason
+    scrollBookkeepingNeedsAnchor = false
     state = { mode: "detached", reason: nextReason, anchor: captureVisibleAnchor(getRoot(), props.items, props.viewportInsetEnd, props.virtualizerBridge) }
     initialSettled = true
     entryResolved = true
@@ -322,6 +323,9 @@ function createScrollEngine(
       writeFence = { top: clamped, generation: fenceGeneration, at: performance.now(), smooth: effective === "smooth" }
       if (typeof root.scrollTo === "function") root.scrollTo({ top: clamped, behavior: effective })
       else root.scrollTop = clamped
+      if (syncVirtualizer && (effective !== "smooth" || Math.abs(root.scrollTop - clamped) <= 1)) {
+        props.virtualizerBridge?.syncScrollOffset(root.scrollTop)
+      }
     } else if (Math.abs(root.scrollTop - clamped) > 0.5) {
       root.scrollTop = clamped
       fenceGeneration += 1
@@ -442,6 +446,7 @@ function createScrollEngine(
       const deltaInsetPx = opts?.deltaInsetPx ?? 0
       const clampedGrowth = !!prevGeo && deltaInsetPx < 0 && root.clientHeight > prevGeo.clientHeight && prevGeo.scrollTop > maxScroll && Math.abs(root.scrollTop - maxScroll) <= 1
       writeScrollTop((clampedGrowth ? prevGeo.scrollTop : root.scrollTop) + deltaInsetPx, false)
+      scrollBookkeepingNeedsAnchor = false
       state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
       syncIndicators(false)
       return true
@@ -494,7 +499,16 @@ function createScrollEngine(
       && !prepended
     if (pureVerticalResize && prevGeo) {
       writeScrollTop(Math.min(prevGeo.scrollTop, maxScroll), false)
+      scrollBookkeepingNeedsAnchor = false
       state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
+      syncIndicators(false)
+      return true
+    }
+
+    if (scrollBookkeepingNeedsAnchor && !prepended && trigger !== "layout-prepend") {
+      if (scrollBookkeepingRafId === null) scrollBookkeepingNeedsAnchor = false
+      state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
+      snapshotGeometry(root)
       syncIndicators(false)
       return true
     }
@@ -572,7 +586,11 @@ function createScrollEngine(
     writeFencedScrollTop(top, behavior) {
       const root = getRoot()
       if (!root || !props.visible || root.clientHeight <= 0) return
+      const externalMove = !writeFence && !!lastGeometry && Math.abs(root.scrollTop - lastGeometry.scrollTop) > 1
       writeScrollTopToRoot(root, top, behavior === "smooth", false)
+      if (externalMove && state.mode === "detached" && behavior !== "smooth") {
+        scrollBookkeepingNeedsAnchor = true
+      }
     },
     getMode: () => state.mode,
     getAnchorKey: () => (state.mode === "detached" ? state.anchor?.anchorKey ?? null : null),
@@ -922,7 +940,13 @@ function createScrollEngine(
           if (delta > 0) tryReattach(true, false)
           const cur = getState()
           if (cur.mode === "detached") {
-            if (cur.anchor && delta !== 0) {
+            if (moved && props.virtualizerBridge) {
+              const bridgeAnchor = captureBridgeAnchor(root, props.items, props.virtualizerBridge)
+              if (bridgeAnchor) cur.anchor = bridgeAnchor
+              else if (cur.anchor && delta !== 0) {
+                cur.anchor = { ...cur.anchor, viewportOffset: cur.anchor.viewportOffset - delta }
+              }
+            } else if (cur.anchor && delta !== 0) {
               cur.anchor = { ...cur.anchor, viewportOffset: cur.anchor.viewportOffset - delta }
             }
             if (moved) needsAnchor = true
