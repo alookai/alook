@@ -30,7 +30,51 @@ type ScopeHeightEntry = {
   heights: Map<string, number>
 }
 
+export type ObservedScrollRect = {
+  width: number
+  height: number
+  innerWidth: number
+}
+
+const MAX_OBSERVED_SCROLL_RECT_SCOPES = 32
 const scopeCache = new Map<string, ScopeHeightEntry>()
+const observedScrollRectByScope = new Map<string, ObservedScrollRect>()
+let lastObservedScrollRect: ObservedScrollRect | null = null
+
+function getCurrentWindowInnerWidth(): number {
+  return typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 0
+}
+
+export function getInitialObservedScrollRect(scopeKey: string): ObservedScrollRect | null {
+  const innerWidth = getCurrentWindowInnerWidth()
+  const scoped = observedScrollRectByScope.get(scopeKey)
+  if (scoped && scoped.innerWidth === innerWidth) {
+    return scoped
+  }
+  if (lastObservedScrollRect && lastObservedScrollRect.innerWidth === innerWidth) {
+    return lastObservedScrollRect
+  }
+  return null
+}
+
+export function recordObservedScrollRect(scopeKey: string, width: number, height: number): void {
+  const roundedWidth = Math.round(width)
+  const roundedHeight = Math.round(height)
+  if (roundedWidth <= 0 || roundedHeight <= 0) return
+  const entry: ObservedScrollRect = {
+    width: roundedWidth,
+    height: roundedHeight,
+    innerWidth: getCurrentWindowInnerWidth(),
+  }
+  lastObservedScrollRect = entry
+  observedScrollRectByScope.delete(scopeKey)
+  observedScrollRectByScope.set(scopeKey, entry)
+  while (observedScrollRectByScope.size > MAX_OBSERVED_SCROLL_RECT_SCOPES) {
+    const oldest = observedScrollRectByScope.keys().next().value
+    if (oldest === undefined) break
+    observedScrollRectByScope.delete(oldest)
+  }
+}
 
 export function normalizeViewportWidthBucket(viewportWidth?: number): number {
   const effective = viewportWidth && Number.isFinite(viewportWidth) && viewportWidth > 0
@@ -218,4 +262,6 @@ export function resolveItemSize(
 
 export function clearMessageListHeightCache(): void {
   scopeCache.clear()
+  observedScrollRectByScope.clear()
+  lastObservedScrollRect = null
 }

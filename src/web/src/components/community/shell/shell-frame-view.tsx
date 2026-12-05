@@ -80,6 +80,10 @@ export function ShellFrameView({
   const sidebarRailOrderIndex = targetSidebar.kind === "server"
     ? (rail.railProps.servers?.findIndex((server) => server.id === targetSidebar.serverId) ?? -1)
     : -1
+  const mainKind = checkpoint.main.kind
+  const mainHref = checkpoint.main.kind === "keep" ? "" : checkpoint.main.href
+  const mainDmId = checkpoint.main.kind === "dm-route" ? checkpoint.main.dmId : ""
+  const mainModule = checkpoint.main.kind === "module-route" ? checkpoint.main.module : null
   const mainSurfaceKey = checkpoint.targetHref.split("?")[0] ?? checkpoint.targetHref
   useSurfaceContinuityMotion({
     ref: sidebarMotionRef,
@@ -96,7 +100,7 @@ export function ShellFrameView({
     offsetPx: 4,
     durationMs: 160,
     startOpacity: 0.84,
-    enabled: breakpoint === "desktop" && checkpoint.main.kind !== "target-skeleton",
+    enabled: breakpoint === "desktop" && mainKind !== "target-skeleton",
   })
   const { runningBots } = useRunningOwnedBots()
   const inboxActive = userBarExtension.active === "inbox"
@@ -182,20 +186,25 @@ export function ShellFrameView({
     userBarExtension,
   ])
 
-  const main = checkpoint.main.kind === "dm-route" ? (
-    <DmRoute key={`${profile.currentUser.id}/${checkpoint.main.dmId}`} dmId={checkpoint.main.dmId}
-      routeCommitted={routeCommitted} />
-  ) : checkpoint.main.kind === "server-route" || checkpoint.main.kind === "module-route" ? (
-    <CommunityModuleRoute key={`${profile.currentUser.id}/${checkpoint.main.kind === "server-route"
-      ? `server:${communityServerId(checkpoint.main.href)}`
-      : checkpoint.main.module}`} href={checkpoint.main.href} routeCommitted={routeCommitted} />
-  ) : checkpoint.main.kind === "keep" ? children : (
-    <CommunityPendingFrame href={checkpoint.targetHref} reserveBackSlot={surface === "detail"} />
-  )
+  const main = useMemo(() => {
+    const content = mainKind === "dm-route" ? (
+      <DmRoute key={`${profile.currentUser.id}/${mainDmId}`} dmId={mainDmId}
+        routeCommitted={routeCommitted} />
+    ) : mainKind === "server-route" || (mainKind === "module-route" && mainModule) ? (
+      <CommunityModuleRoute key={`${profile.currentUser.id}/${mainKind === "server-route"
+        ? `server:${communityServerId(mainHref)}`
+        : mainModule}`} href={mainHref} routeCommitted={routeCommitted} />
+    ) : mainKind === "keep" ? children : (
+      <CommunityPendingFrame href={checkpoint.targetHref} reserveBackSlot={surface === "detail"} />
+    )
+    const isMeDetail = surface === "detail" && checkpoint.targetHref.startsWith("/c/me/")
+    return isMeDetail
+      ? <MobilePage key={checkpoint.targetHref.split("?")[0]} parentPath="/c/me">{content}</MobilePage>
+      : content
+  }, [children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, profile.currentUser.id, routeCommitted, surface])
   if (modulePlan.route === "community-root-redirect") {
     return <CommunitySessionPendingFrame pathname={contentHref}>{main}</CommunitySessionPendingFrame>
   }
-  const meDetail = surface === "detail" && checkpoint.targetHref.startsWith("/c/me/")
   return (
     <CommunityShellLayout
       breakpoint={breakpoint}
@@ -223,9 +232,7 @@ export function ShellFrameView({
       </>}
       main={(
         <div ref={mainMotionRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {meDetail
-            ? <MobilePage key={checkpoint.targetHref.split("?")[0]} parentPath="/c/me">{main}</MobilePage>
-            : main}
+          {main}
         </div>
       )}
       userBar={(

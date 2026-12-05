@@ -206,7 +206,10 @@ export function CommunityShellLayout({
     && entryState.breakpoint === "mobile" && entryState.surface === "list"
   const entryHandled = breakpoint === "mobile" && surface === "detail"
     && (enteringDetail || entryState.motionKey === motionKey && entryState.handled)
-  if (entryState.breakpoint !== breakpoint || entryState.surface !== surface || entryState.motionKey !== motionKey) {
+  const shouldSyncEntryState = breakpoint === "mobile"
+    ? (entryState.breakpoint !== breakpoint || entryState.surface !== surface || entryState.motionKey !== motionKey)
+    : (entryState.breakpoint === "mobile" || entryState.handled)
+  if (shouldSyncEntryState) {
     setEntryState({ breakpoint, surface, motionKey, handled: entryHandled })
   }
 

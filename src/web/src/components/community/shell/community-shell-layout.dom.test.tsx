@@ -10,6 +10,7 @@ const layoutMocks = vi.hoisted(() => ({
   clampedSidebarWidth: 280,
   defaultLayout: undefined as { sidebar: number; main: number } | undefined,
   onResizeCapture: null as ((size: { inPixels: number; asPercentage: number }) => void) | null,
+  groupRenderCount: 0,
 }))
 
 vi.mock("react-resizable-panels", () => ({
@@ -21,6 +22,7 @@ vi.mock("react-resizable-panels", () => ({
 
 vi.mock("@/components/ui/resizable", () => ({
   ResizablePanelGroup: ({ children, groupRef }: Record<string, unknown>) => {
+    layoutMocks.groupRenderCount += 1
     useLayoutEffect(() => {
       const ref = groupRef as { current: unknown } | undefined
       if (!ref) return
@@ -118,6 +120,7 @@ beforeEach(() => {
   layoutMocks.clampedGroupWidth = 1200
   layoutMocks.clampedSidebarWidth = 360
   layoutMocks.defaultLayout = { sidebar: 30, main: 70 }
+  layoutMocks.groupRenderCount = 0
   layoutMocks.onResizeCapture = null
 })
 
@@ -266,6 +269,28 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
     } finally {
       externalOverlay.remove()
     }
+
+    view.unmount()
+  })
+
+  it("does not trigger extra render passes when desktop motionKey changes", () => {
+    const baseProps = {
+      breakpoint: "desktop" as Breakpoint,
+      surface: "detail" as const,
+      rail: createElement("div", null, "rail"),
+      sidebar: createElement("div", null, "sidebar"),
+      main: createElement("div", null, "main"),
+      userBar: createElement("div", null, "userbar"),
+    }
+
+    const view = render(createElement(CommunityShellLayout, { ...baseProps, motionKey: "/c/channels/s1/c1" }))
+    const initialCount = layoutMocks.groupRenderCount
+
+    view.rerender(createElement(CommunityShellLayout, { ...baseProps, motionKey: "/c/channels/s1/c2" }))
+    expect(layoutMocks.groupRenderCount).toBe(initialCount + 1)
+
+    view.rerender(createElement(CommunityShellLayout, { ...baseProps, motionKey: "/c/channels/s1/c3" }))
+    expect(layoutMocks.groupRenderCount).toBe(initialCount + 2)
 
     view.unmount()
   })

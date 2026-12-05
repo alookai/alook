@@ -1,5 +1,16 @@
-import { QueryClient } from "@tanstack/react-query"
+import { notifyManager, QueryClient } from "@tanstack/react-query"
 import { PERSIST_MAX_AGE_MS } from "@/lib/query-persister"
+
+let microtaskSchedulerConfigured = false
+
+function ensureMicrotaskNotifyScheduler(): void {
+  if (microtaskSchedulerConfigured) return
+  if (typeof window === "undefined" || typeof queueMicrotask !== "function") return
+  microtaskSchedulerConfigured = true
+  notifyManager.setScheduler((callback) => {
+    queueMicrotask(callback)
+  })
+}
 
 /**
  * Factory for a QueryClient with app defaults.
@@ -16,6 +27,7 @@ import { PERSIST_MAX_AGE_MS } from "@/lib/query-persister"
  * caches for anything the user hasn't touched in the current session.
  */
 export function createQueryClient(): QueryClient {
+  ensureMicrotaskNotifyScheduler()
   return new QueryClient({
     defaultOptions: {
       queries: {

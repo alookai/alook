@@ -22,6 +22,9 @@ type MessageListHeightCacheAdapter = {
   normalizeViewportWidthBucket: (viewportWidth?: number) => number
   recordMeasuredItemSize: (scopeKey: string, itemKey: string, size: number, viewportWidth?: number) => void
   resolveItemSize: (scopeKey: string, item: FlatItem, viewportWidth?: number) => number
+  getCachedItemSize?: (scopeKey: string, itemKey: string, viewportWidth?: number) => number | undefined
+  getInitialObservedScrollRect?: (scopeKey: string) => { width: number; height: number } | null
+  recordObservedScrollRect?: (scopeKey: string, width: number, height: number) => void
 }
 
 const MESSAGE_LIST_OVERSCAN = 8
@@ -64,6 +67,7 @@ export type UseMessageListVirtualizerOptions = {
   bridgeProxy?: VirtualizerBridgeProxy
   pinnedMessageIds?: readonly (string | null | undefined)[]
   transientPinKey?: string | null
+  hasInitialPositionTarget?: boolean
 }
 
 function areStringArraysEqual(left: readonly string[], right: readonly string[]): boolean {
@@ -72,6 +76,49 @@ function areStringArraysEqual(left: readonly string[], right: readonly string[])
     if (left[i] !== right[i]) return false
   }
   return true
+}
+
+function isFlatItemLayoutEquivalent(prev: FlatItem, next: FlatItem): boolean {
+  if (prev === next) return true
+  if (prev.kind !== next.kind || prev.key !== next.key) return false
+  switch (prev.kind) {
+    case "message":
+      return next.kind === "message"
+        && prev.m === next.m
+        && prev.paddingTop === next.paddingTop
+        && prev.paddingBottom === next.paddingBottom
+    case "leading":
+      return next.kind === "leading" && prev.hidden === next.hidden
+    case "trailing":
+      return next.kind === "trailing"
+    case "divider":
+      return next.kind === "divider"
+        && prev.dateLabel === next.dateLabel
+        && prev.newDivider === next.newDivider
+    case "private_event":
+      return next.kind === "private_event"
+        && prev.event === next.event
+        && prev.paddingTop === next.paddingTop
+        && prev.paddingBottom === next.paddingBottom
+    case "private_event_fold":
+      return next.kind === "private_event_fold"
+        && prev.count === next.count
+        && prev.expanded === next.expanded
+        && prev.paddingTop === next.paddingTop
+        && prev.paddingBottom === next.paddingBottom
+    case "bot_error_fold":
+      return next.kind === "bot_error_fold"
+        && prev.count === next.count
+        && prev.expanded === next.expanded
+        && prev.collapseAll === next.collapseAll
+        && prev.paddingTop === next.paddingTop
+        && prev.paddingBottom === next.paddingBottom
+  }
+}
+
+export type UseMessageListVirtualizerResult = {
+  virtualizer: ReactVirtualizer<HTMLDivElement, HTMLElement>
+  measureRowElement: (node: HTMLElement | null) => void
 }
 
 export function useMessageListVirtualizer({
@@ -84,32 +131,57 @@ export function useMessageListVirtualizer({
   bridgeProxy,
   pinnedMessageIds = EMPTY_KEYS,
   transientPinKey = null,
-}: UseMessageListVirtualizerOptions): ReactVirtualizer<HTMLDivElement, HTMLElement> {
-  const [viewportWidthBucket, setViewportWidthBucket] = useState<number | undefined>(undefined)
+  hasInitialPositionTarget = false,
+}: UseMessageListVirtualizerOptions): UseMessageListVirtualizerResult {
+  const [initialObserved] = useState(() => {
+    const observed = heightCache.getInitialObservedScrollRect?.(scopeKey) ?? null
+    return {
+      rect: observed ? { width: observed.width, height: observed.height } : MESSAGE_LIST_INITIAL_RECT,
+      widthBucket: observed ? heightCache.normalizeViewportWidthBucket(observed.width) : undefined,
+    }
+  })
+  const [viewportWidthBucket, setViewportWidthBucket] = useState<number | undefined>(initialObserved.widthBucket)
   const [remeasureRevision, setRemeasureRevision] = useState(0)
   const [explicitTransientPins, setExplicitTransientPins] = useState<readonly string[]>(EMPTY_KEYS)
   const syncOffsetCbRef = useRef<((offset: number, isScrolling: boolean) => void) | null>(null)
   const scrollBridgeControlRef = useRef<ScrollBridgeControl | undefined>(scrollBridgeControl)
   const itemsRef = useRef<FlatItem[]>(items)
   const scopeKeyRef = useRef<string>(scopeKey)
-  const viewportWidthBucketRef = useRef<number | undefined>(viewportWidthBucket)
+  const viewportWidthBucketRef = useRef<number | undefined>(initialObserved.widthBucket)
   const heightCacheRef = useRef<MessageListHeightCacheAdapter>(heightCache)
   const lastTotalSizeRef = useRef<number>(-1)
   const prevWidthBucketRef = useRef<number | undefined>(undefined)
+  const hasObservedInitialRectRef = useRef(false)
   const prevRemeasureRevisionRef = useRef(0)
   const prevItemsRef = useRef<FlatItem[]>(items)
   const wasHiddenRef = useRef(false)
   const hasUnmeasuredMountedRef = useRef(false)
   const isRemeasuringRef = useRef(false)
-  const pendingMeasuredRef = useRef<Array<{ scopeKey: string; itemKey: string; size: number; width: number | undefined }>>([])
+  const suppressSizeNotifyRef = useRef(false)
+  const isCommittingRowsRef = useRef(true)
+  const renderGenerationRef = useRef(0)
+  const pendingMountNodesRef = useRef<HTMLElement[]>([])
+  const premeasuredBatchRef = useRef<{
+    sizes: Map<HTMLElement, number>
+    scrollWidth: number
+    scrollVisible: boolean
+  } | null>(null)
+  const pendingMeasuredRef = useRef<Array<{
+    scopeKey: string
+    itemKey: string
+    size: number
+    width: number | undefined
+  }>>([])
+  renderGenerationRef.current += 1
+  const renderGeneration = renderGenerationRef.current
+  isCommittingRowsRef.current = true
 
   useLayoutEffect(() => {
     scrollBridgeControlRef.current = scrollBridgeControl
     itemsRef.current = items
     scopeKeyRef.current = scopeKey
-    viewportWidthBucketRef.current = viewportWidthBucket
     heightCacheRef.current = heightCache
-  }, [heightCache, items, scopeKey, scrollBridgeControl, viewportWidthBucket])
+  }, [heightCache, items, scopeKey, scrollBridgeControl])
 
   const { indexByKey, indexByMessageId } = useMemo(() => {
     const byKey = new Map<string, number>()
@@ -158,7 +230,7 @@ export function useMessageListVirtualizer({
     (index: number) => {
       const item = items[index]
       if (!item) return 72
-      return heightCache.resolveItemSize(scopeKey, item, viewportWidthBucket)
+      return heightCache.resolveItemSize(scopeKey, item, viewportWidthBucketRef.current ?? viewportWidthBucket)
     },
     [heightCache, items, scopeKey, viewportWidthBucket],
   )
@@ -191,24 +263,46 @@ export function useMessageListVirtualizer({
       if (instance.shouldAdjustScrollPositionOnItemSizeChange !== shouldAdjustItemSizeChange) {
         instance.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustItemSizeChange
       }
-      const { size, measured } = measureCommunityVirtualizerElementWithStatus(element, entry, instance)
+      const index = Number(element.getAttribute(instance.options.indexAttribute))
+      const item = Number.isInteger(index) ? items[index] : undefined
+      const batch = !entry ? premeasuredBatchRef.current : null
+      const premeasuredSize = batch?.sizes.get(element)
+      let size: number
+      let measured: boolean
+      if (premeasuredSize !== undefined) {
+        if (premeasuredSize > 0) {
+          size = premeasuredSize
+          measured = true
+        } else {
+          size = Number.isInteger(index) ? instance.options.estimateSize(index) : premeasuredSize
+          measured = false
+        }
+      } else {
+        ;({ size, measured } = measureCommunityVirtualizerElementWithStatus(element, entry, instance))
+      }
       if (measured) {
-        const scrollEl = getScrollElement()
-        const scrollVisible = !scrollEl || (scrollEl.clientWidth > 0 && scrollEl.clientHeight > 0)
-        const index = Number(element.getAttribute(instance.options.indexAttribute))
-        if (scrollVisible && Number.isInteger(index)) {
-          const item = items[index]
-          if (item && size > 0) {
-            const width = scrollEl?.clientWidth || instance.scrollRect?.width || viewportWidthBucket
-            pendingMeasuredRef.current.push({ scopeKey, itemKey: item.key, size, width })
-          }
+        const rectWidth = instance.scrollRect?.width
+        const rectHeight = instance.scrollRect?.height
+        const scrollVisible = batch
+          ? batch.scrollVisible
+          : entry
+            ? (rectWidth === undefined || rectWidth > 0) && (rectHeight === undefined || rectHeight > 0)
+            : (() => {
+                const scrollEl = getScrollElement()
+                return !scrollEl || (scrollEl.clientWidth > 0 && scrollEl.clientHeight > 0)
+              })()
+        if (scrollVisible && item && size > 0) {
+          const width = batch
+            ? (rectWidth || viewportWidthBucketRef.current || batch.scrollWidth)
+            : (rectWidth || viewportWidthBucketRef.current || getScrollElement()?.clientWidth)
+          pendingMeasuredRef.current.push({ scopeKey, itemKey: item.key, size, width })
         }
       } else if (size > 0) {
         hasUnmeasuredMountedRef.current = true
       }
       return size
     },
-    [getScrollElement, items, scopeKey, shouldAdjustItemSizeChange, viewportWidthBucket],
+    [getScrollElement, items, scopeKey, shouldAdjustItemSizeChange],
   )
 
   const observeRect = useCallback(
@@ -224,8 +318,37 @@ export function useMessageListVirtualizer({
             wasHiddenRef.current = true
             return
           }
+          heightCacheRef.current.recordObservedScrollRect?.(scopeKeyRef.current, rawRect.width, rawRect.height)
           const nextBucket = heightCacheRef.current.normalizeViewportWidthBucket(rawRect.width)
-          setViewportWidthBucket((prev) => (prev === nextBucket ? prev : nextBucket))
+          const isInitialObservation = !hasObservedInitialRectRef.current
+          hasObservedInitialRectRef.current = true
+          const prevBucket = viewportWidthBucketRef.current
+          viewportWidthBucketRef.current = nextBucket
+          if (isInitialObservation) {
+            const allItemsMounted = instance.getVirtualItems().length >= itemsRef.current.length
+            if (prevBucket === nextBucket || allItemsMounted) {
+              prevWidthBucketRef.current = nextBucket
+            } else {
+              if (prevBucket !== undefined) {
+                prevWidthBucketRef.current = prevBucket
+              }
+              setViewportWidthBucket((prev) => {
+                if (prev === nextBucket) {
+                  setRemeasureRevision((rev) => rev + 1)
+                  return prev
+                }
+                return nextBucket
+              })
+            }
+          } else if (prevBucket !== nextBucket) {
+            setViewportWidthBucket((prev) => {
+              if (prev === nextBucket) {
+                setRemeasureRevision((rev) => rev + 1)
+                return prev
+              }
+              return nextBucket
+            })
+          }
           if (wasHiddenRef.current || hasUnmeasuredMountedRef.current) {
             wasHiddenRef.current = false
             hasUnmeasuredMountedRef.current = false
@@ -237,7 +360,46 @@ export function useMessageListVirtualizer({
     [],
   )
 
-  const initialOffset = useCallback(() => getScrollElement()?.scrollTop ?? 0, [getScrollElement])
+  const initialOffset = useCallback(() => {
+    const currentTop = getScrollElement()?.scrollTop ?? 0
+    if (currentTop > 0 || hasInitialPositionTarget || items.length === 0) {
+      return currentTop
+    }
+    const widthBucket = initialObserved.widthBucket
+    const getCached = heightCache.getCachedItemSize
+    if (widthBucket === undefined || !getCached) {
+      return 0
+    }
+    // On warm switches where this scope already has cached heights at the live
+    // width bucket, mount directly at the bottom instead of mounting top rows
+    // on Commit 1 and replacing them with bottom rows on Commit 2.
+    let firstMsg: FlatItem | undefined
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i]?.kind === "message") {
+        firstMsg = items[i]
+        break
+      }
+    }
+    let lastMsg: FlatItem | undefined
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      if (items[i]?.kind === "message") {
+        lastMsg = items[i]
+        break
+      }
+    }
+    if (!firstMsg || !lastMsg) return 0
+    if (
+      getCached(scopeKey, firstMsg.key, widthBucket) === undefined
+      || getCached(scopeKey, lastMsg.key, widthBucket) === undefined
+    ) {
+      return 0
+    }
+    let total = tailPaddingEnd
+    for (let i = 0; i < items.length; i += 1) {
+      total += heightCache.resolveItemSize(scopeKey, items[i]!, widthBucket)
+    }
+    return Math.max(0, total - initialObserved.rect.height)
+  }, [getScrollElement, hasInitialPositionTarget, heightCache, initialObserved, items, scopeKey, tailPaddingEnd])
 
   const observeOffset = useCallback(
     (
@@ -322,22 +484,26 @@ export function useMessageListVirtualizer({
     [pinnedIndexes],
   )
 
-  const handleChange = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {
-    flushPendingMeasured()
-    if (isRemeasuringRef.current) return
+  const flushTotalSizeNotification = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {
     const nextTotalSize = instance.getTotalSize()
     if (lastTotalSizeRef.current !== nextTotalSize) {
       lastTotalSizeRef.current = nextTotalSize
       scrollBridgeControlRef.current?.notifyTotalSizeChanged()
     }
-  }, [flushPendingMeasured])
+  }, [])
+
+  const handleChange = useCallback((instance: Virtualizer<HTMLDivElement, HTMLElement>) => {
+    flushPendingMeasured()
+    if (isRemeasuringRef.current || suppressSizeNotifyRef.current || isCommittingRowsRef.current) return
+    flushTotalSizeNotification(instance)
+  }, [flushPendingMeasured, flushTotalSizeNotification])
 
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLElement>({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
     directDomUpdatesMode: "position",
     count: items.length,
-    initialRect: MESSAGE_LIST_INITIAL_RECT,
+    initialRect: initialObserved.rect,
     initialOffset,
     getScrollElement,
     getItemKey,
@@ -354,6 +520,63 @@ export function useMessageListVirtualizer({
     paddingEnd: tailPaddingEnd,
   })
 
+  const measureRowElement = useCallback(
+    (node: HTMLElement | null) => {
+      if (node !== null && isCommittingRowsRef.current) {
+        pendingMountNodesRef.current.push(node)
+        return
+      }
+      virtualizer.measureElement(node)
+    },
+    [virtualizer],
+  )
+
+  useLayoutEffect(() => {
+    isCommittingRowsRef.current = false
+    const pendingNodes = pendingMountNodesRef.current
+    if (pendingNodes.length > 0) {
+      pendingMountNodesRef.current = []
+      // Pure read phase: read every newly mounted row before any virtualizer
+      // style writes so Chromium performs one layout pass instead of N.
+      // Reuse the live scrollRect reported by observeRect to avoid an extra
+      // root.clientWidth/clientHeight forced layout on mount and scroll.
+      const observedRect = virtualizer.scrollRect
+      const hasObservedRect = Boolean(observedRect && observedRect.width > 0 && observedRect.height > 0)
+      let rootWidth = hasObservedRect ? observedRect!.width : 0
+      let scrollVisible = hasObservedRect
+      if (!hasObservedRect) {
+        const root = getScrollElement()
+        rootWidth = root ? root.clientWidth : 0
+        const rootHeight = root ? root.clientHeight : 0
+        scrollVisible = !root || (rootWidth > 0 && rootHeight > 0)
+      }
+      const premeasuredSizes = new Map<HTMLElement, number>()
+      const connected: HTMLElement[] = []
+      for (let i = 0; i < pendingNodes.length; i += 1) {
+        const node = pendingNodes[i]!
+        if (!node.isConnected || premeasuredSizes.has(node)) continue
+        premeasuredSizes.set(node, readCommunityVirtualizerElementSize(node, undefined, virtualizer))
+        connected.push(node)
+      }
+      if (connected.length > 0) {
+        suppressSizeNotifyRef.current = true
+        premeasuredBatchRef.current = { sizes: premeasuredSizes, scrollWidth: rootWidth, scrollVisible }
+        try {
+          for (let i = 0; i < connected.length; i += 1) {
+            const node = connected[i]!
+            if (!node.isConnected) continue
+            virtualizer.measureElement(node)
+          }
+          flushPendingMeasured()
+        } finally {
+          premeasuredBatchRef.current = null
+          suppressSizeNotifyRef.current = false
+        }
+      }
+    }
+    flushTotalSizeNotification(virtualizer)
+  }, [flushPendingMeasured, flushTotalSizeNotification, getScrollElement, renderGeneration, virtualizer])
+
   useLayoutEffect(() => {
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustItemSizeChange
     return () => {
@@ -362,43 +585,60 @@ export function useMessageListVirtualizer({
   }, [shouldAdjustItemSizeChange, virtualizer])
 
   useLayoutEffect(() => {
+    const liveWidthBucket = viewportWidthBucketRef.current
     const prevBucket = prevWidthBucketRef.current
     const prevRevision = prevRemeasureRevisionRef.current
     const prevItems = prevItemsRef.current
-    prevWidthBucketRef.current = viewportWidthBucket
+    prevWidthBucketRef.current = liveWidthBucket
     prevRemeasureRevisionRef.current = remeasureRevision
     prevItemsRef.current = items
 
     const widthBucketChanged = prevBucket !== undefined
-      && viewportWidthBucket !== undefined
-      && prevBucket !== viewportWidthBucket
+      && liveWidthBucket !== undefined
+      && prevBucket !== liveWidthBucket
     const restoredFromHidden = prevRevision !== remeasureRevision
     const itemsChanged = prevItems !== items
     if (!widthBucketChanged && !restoredFromHidden && !itemsChanged) return
-
-    const root = getScrollElement()
-    if (!root || root.clientWidth <= 0 || root.clientHeight <= 0) {
-      wasHiddenRef.current = true
-      return
-    }
 
     const connectedNodes = Array.from(virtualizer.elementsCache.values())
       .filter((node) => node.isConnected)
       .sort((a, b) => virtualizer.indexFromElement(a) - virtualizer.indexFromElement(b))
 
     if (widthBucketChanged || restoredFromHidden) {
+      const root = getScrollElement()
+      const rootWidth = root ? root.clientWidth : 0
+      const rootHeight = root ? root.clientHeight : 0
+      if (!root || rootWidth <= 0 || rootHeight <= 0) {
+        wasHiddenRef.current = true
+        return
+      }
+
+      // Pure read phase before virtualizer.measure() / measureElement() writes
+      // eliminates interleaved Read-Write forced synchronous layouts on width resize.
+      const premeasuredSizes = new Map<HTMLElement, number>()
+      const nodesToMeasure: HTMLElement[] = []
+      for (let i = 0; i < connectedNodes.length; i += 1) {
+        const node = connectedNodes[i]!
+        if (!node.isConnected) continue
+        const liveSize = readCommunityVirtualizerElementSize(node, undefined, virtualizer)
+        if (liveSize > 0) {
+          premeasuredSizes.set(node, liveSize)
+          nodesToMeasure.push(node)
+        }
+      }
+
       isRemeasuringRef.current = true
+      premeasuredBatchRef.current = { sizes: premeasuredSizes, scrollWidth: rootWidth, scrollVisible: true }
       try {
         virtualizer.measure()
-        for (let i = 0; i < connectedNodes.length; i += 1) {
-          const node = connectedNodes[i]!
+        for (let i = 0; i < nodesToMeasure.length; i += 1) {
+          const node = nodesToMeasure[i]!
           if (!node.isConnected) continue
-          if (readCommunityVirtualizerElementSize(node, undefined, virtualizer) > 0) {
-            virtualizer.measureElement(node)
-          }
+          virtualizer.measureElement(node)
         }
         flushPendingMeasured()
       } finally {
+        premeasuredBatchRef.current = null
         isRemeasuringRef.current = false
       }
 
@@ -410,28 +650,65 @@ export function useMessageListVirtualizer({
       return
     }
 
-    const changedNodes: HTMLElement[] = []
+    // Pure JS equivalence filter before touching root.clientWidth/clientHeight
+    // avoids forced synchronous layouts when items gets a new array identity
+    // without layout-affecting row changes.
+    const prevItemsByKey = new Map<string, FlatItem>()
+    for (let i = 0; i < prevItems.length; i += 1) {
+      const prevItem = prevItems[i]!
+      prevItemsByKey.set(prevItem.key, prevItem)
+    }
+
+    const candidateNodes: Array<{ node: HTMLElement; index: number; key: string | number | bigint }> = []
     for (let i = 0; i < connectedNodes.length; i += 1) {
       const node = connectedNodes[i]!
       const index = virtualizer.indexFromElement(node)
       if (!Number.isInteger(index) || index < 0 || index >= items.length) continue
+      const item = items[index]!
       const key = virtualizer.options.getItemKey(index)
       if (virtualizer.elementsCache.get(key) !== node) continue
+      const prevItem = prevItemsByKey.get(item.key)
+      if (prevItem && isFlatItemLayoutEquivalent(prevItem, item)) continue
+      candidateNodes.push({ node, index, key })
+    }
+    if (candidateNodes.length === 0) return
+
+    const root = getScrollElement()
+    const rootWidth = root ? root.clientWidth : 0
+    const rootHeight = root ? root.clientHeight : 0
+    if (!root || rootWidth <= 0 || rootHeight <= 0) {
+      wasHiddenRef.current = true
+      return
+    }
+
+    const changedNodes: HTMLElement[] = []
+    const changedSizes = new Map<HTMLElement, number>()
+    for (let i = 0; i < candidateNodes.length; i += 1) {
+      const { node, index, key } = candidateNodes[i]!
       const cachedSize = virtualizer.itemSizeCache.get(key) ?? virtualizer.measurementsCache[index]?.size
       const liveSize = readCommunityVirtualizerElementSize(node, undefined, virtualizer)
       if (liveSize > 0 && cachedSize !== liveSize) {
         changedNodes.push(node)
+        changedSizes.set(node, liveSize)
       }
     }
     if (changedNodes.length === 0) return
 
-    for (let i = 0; i < changedNodes.length; i += 1) {
-      const node = changedNodes[i]!
-      if (!node.isConnected) continue
-      virtualizer.measureElement(node)
+    suppressSizeNotifyRef.current = true
+    premeasuredBatchRef.current = { sizes: changedSizes, scrollWidth: rootWidth, scrollVisible: true }
+    try {
+      for (let i = 0; i < changedNodes.length; i += 1) {
+        const node = changedNodes[i]!
+        if (!node.isConnected) continue
+        virtualizer.measureElement(node)
+      }
+      flushPendingMeasured()
+    } finally {
+      premeasuredBatchRef.current = null
+      suppressSizeNotifyRef.current = false
     }
-    flushPendingMeasured()
-  }, [flushPendingMeasured, getScrollElement, items, remeasureRevision, viewportWidthBucket, virtualizer])
+    flushTotalSizeNotification(virtualizer)
+  }, [flushPendingMeasured, flushTotalSizeNotification, getScrollElement, items, remeasureRevision, viewportWidthBucket, virtualizer])
 
   useLayoutEffect(() => {
     if (!bridgeProxy) return
@@ -528,5 +805,5 @@ export function useMessageListVirtualizer({
     }
   }, [bridgeProxy, getScrollElement, virtualizer])
 
-  return virtualizer
+  return { virtualizer, measureRowElement }
 }

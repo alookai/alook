@@ -8,7 +8,9 @@ import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } f
 import { useMessageListController, type MessageListController } from "./message-list-controller"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { useMessageSelectionQuote } from "@/hooks/community/use-message-selection-quote"
-import { firstMessageKeyOf } from "@/hooks/community/use-conversation-scroll-geometry"
+import {
+  firstMessageKeyOf,
+} from "@/hooks/community/use-conversation-scroll-geometry"
 import {
   createVirtualizerBridgeProxy,
   useMessageListVirtualizer,
@@ -19,8 +21,11 @@ import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { useConversationFooterSlot } from "./conversation-footer-shell"
 import type { MessageListProps, ResolvedMessageListProps } from "./message-list-types"
 import {
+  getCachedItemSize,
+  getInitialObservedScrollRect,
   normalizeViewportWidthBucket,
   recordMeasuredItemSize,
+  recordObservedScrollRect,
   resolveItemSize,
 } from "./message-list-height-cache"
 import { renderMessageListRow } from "./message-list-row"
@@ -76,6 +81,9 @@ const MESSAGE_LIST_HEIGHT_CACHE = {
   normalizeViewportWidthBucket,
   recordMeasuredItemSize,
   resolveItemSize,
+  getCachedItemSize,
+  getInitialObservedScrollRect,
+  recordObservedScrollRect,
 }
 
 function VirtualizedMessageRows({
@@ -99,8 +107,14 @@ function VirtualizedMessageRows({
     () => [activeSelectionMessageId, selectionQuoteMessageId, overlayPinnedMessageId],
     [activeSelectionMessageId, overlayPinnedMessageId, selectionQuoteMessageId],
   )
+  const hasInitialPositionTarget = Boolean(
+    resolvedProps.initialPositionMessageId
+    || resolvedProps.scrollToMessageId
+    || resolvedProps.newBoundary?.target
+    || resolvedProps.newDividerBefore,
+  )
   const getScrollElement = useCallback(() => controller.scrollRef.current, [controller.scrollRef])
-  const virtualizer = useMessageListVirtualizer({
+  const { virtualizer, measureRowElement } = useMessageListVirtualizer({
     getScrollElement,
     items: controller.items,
     scopeKey: controller.scopeKey,
@@ -110,6 +124,7 @@ function VirtualizedMessageRows({
     bridgeProxy,
     pinnedMessageIds,
     transientPinKey,
+    hasInitialPositionTarget,
   })
 
   const bindContainer = useCallback((node: HTMLDivElement | null) => {
@@ -131,7 +146,7 @@ function VirtualizedMessageRows({
           <div
             key={virtualRow.key}
             data-index={virtualRow.index}
-            ref={virtualizer.measureElement}
+            ref={measureRowElement}
             className="message-virtual-row absolute left-0 w-full"
           >
             {renderMessageListRow(item, resolvedProps, controller)}

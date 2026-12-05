@@ -2650,6 +2650,7 @@
         "ChannelRouteFrame",
         "ChannelRouteLayer",
         "ChannelTargetPane",
+        "DeferredSplitParentMount",
         "QualifiedThreadSurface"
       ],
       "kind": "composition",

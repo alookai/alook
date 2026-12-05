@@ -168,7 +168,9 @@ test.describe("actionable Inbox friend requests", () => {
       await seedMessage("alice", channelId, `Friend request channel unread ${stamp}`)
       await seedDmMessage("alice", dmId, `Friend request DM unread ${stamp}`)
 
-      await expectInboxUnreadCount(bob.page)
+      await expect(
+        bob.page.getByTestId(tid.inboxTrigger).locator('[data-slot="inbox-unread-indicator"]'),
+      ).toHaveAttribute("data-count", "3")
       await bob.page.getByTestId(tid.inboxTrigger).click()
       const requestRow = bob.page.getByTestId(tid.inboxFriendRequest(friendshipId))
       const dmRow = bob.page.getByTestId(tid.inboxUnreadDm(dmId))
@@ -177,16 +179,15 @@ test.describe("actionable Inbox friend requests", () => {
       await expect(dmRow).toBeVisible()
       await expect(serverRow).toBeVisible()
 
-      const [requestBox, dmBox, serverBox] = await Promise.all([
-        requestRow.boundingBox(),
-        dmRow.boundingBox(),
-        serverRow.boundingBox(),
-      ])
-      expect(requestBox).not.toBeNull()
-      expect(dmBox).not.toBeNull()
-      expect(serverBox).not.toBeNull()
-      expect(requestBox!.y).toBeLessThan(serverBox!.y)
-      expect(serverBox!.y).toBeLessThan(dmBox!.y)
+      await expect.poll(async () => {
+        const [requestBox, dmBox, serverBox] = await Promise.all([
+          requestRow.boundingBox(),
+          dmRow.boundingBox(),
+          serverRow.boundingBox(),
+        ])
+        if (!requestBox || !dmBox || !serverBox) return false
+        return requestBox.y < serverBox.y && serverBox.y < dmBox.y
+      }).toBe(true)
       await expect(bob.page.locator('[data-deck-slot="0"]').getByTestId(tid.inboxUnreadDm(dmId))).toBeVisible()
       await expect(bob.page.locator('[data-deck-slot="1"]').getByTestId(tid.inboxUnreadChannel(channelId))).toBeVisible()
 
