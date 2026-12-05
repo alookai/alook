@@ -271,12 +271,38 @@ function createScrollEngine(
     }
   }
 
+  const captureAutomaticBridgeAnchor = (): ReadingAnchor | null => {
+    const bridge = props.virtualizerBridge
+    if (!bridge || !lastGeometry || lastGeometry.clientHeight <= 0) return null
+    const listTopOffset = Math.max(0, lastGeometry.clientHeight - bridge.getTotalSize())
+    const contentOffset = lastGeometry.scrollTop - listTopOffset + 1
+    const idx = bridge.findFirstMessageAtOrBelow(contentOffset)
+    if (idx === null) return null
+    const item = props.items[idx]
+    const bounds = bridge.getItemBounds(idx)
+    if (!item || item.kind !== "message" || !bounds) return null
+    const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
+    const bottomLimit = lastGeometry.clientHeight - props.viewportInsetEnd - 1
+    const topInViewport = listTopOffset + bounds.start + padTop - lastGeometry.scrollTop
+    const bottomInViewport = listTopOffset + bounds.end - lastGeometry.scrollTop
+    if (bottomInViewport <= 1 || topInViewport >= bottomLimit) return null
+    return {
+      anchorId: item.m.id,
+      anchorKey: item.key,
+      viewportOffset: topInViewport,
+      firstMessageKey: firstMessageKeyOf(props.items),
+    }
+  }
+
   const reportReadingMessage = (automatic = false, knownAnchor?: ReadingAnchor | null) => {
     const root = getRoot()
     if (!props.onReadingMessage || !root || !props.visible || !props.active || props.dataState !== "ready" || !readReady || state.mode === "jumping") return
     const content = root.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
     if (content && content.getAttribute(READ_POSITION_READY_ATTR) === "false") return
-    const anchor = knownAnchor !== undefined ? knownAnchor : captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
+    const anchor = knownAnchor !== undefined
+      ? knownAnchor
+      : (automatic ? captureAutomaticBridgeAnchor() : null)
+        ?? captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
     if (!anchor?.anchorId) return
     if (automatic) automaticReadingEpoch = epoch
     const last = lastReportedReading
