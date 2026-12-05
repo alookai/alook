@@ -15,7 +15,7 @@ import { GithubOutboundLink } from "@/components/github-outbound-link";
 import { HeroScrollCue } from "./hero-scroll-cue";
 import { AnimatedAlookLogo } from "@/components/community/shell/animated-alook-logo";
 
-type HeroSecondaryCta =
+export type HeroSecondaryCta =
   | { href: string; label: string; kind?: "link" }
   | { kind: "github"; label: string };
 

@@ -38,6 +38,7 @@ describe("sitemap", () => {
     const urls = entries.map((entry) => entry.url);
 
     expect(urls).toContain("https://alook.ai");
+    expect(urls).toContain("https://alook.ai/discord-alternative");
     expect(urls).toContain("https://alook.ai/templates");
     expect(urls).toContain("https://alook.ai/pricing");
     expect(urls).toContain("https://alook.ai/download");

@@ -5,12 +5,12 @@ import { cn } from "@/lib/utils"
 import { DocumentNavigationLink } from "./document-navigation-link"
 
 import Image from "next/image"
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useRef, useState, type ReactNode } from "react"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
-import { HeroSection } from "./hero-section"
+import { HeroSection, type HeroSecondaryCta } from "./hero-section"
 import { PaperFlurry } from "./landing-sky"
-import { HomepageFaq } from "./homepage-faq"
+import { HomepageFaq, LandingFaqSection, type LandingFaqItem } from "./homepage-faq"
 import { LandingTestimonials } from "./landing-testimonials"
 import { LandingUseCases } from "./landing-use-cases"
 import { LandingFeatureGallery } from "./landing-feature-gallery"
@@ -18,7 +18,7 @@ import { MarketingNav } from "./marketing-nav"
 import { LandingInteractiveDemo } from "./landing-interactive-demo"
 import { LandingValueSections } from "./landing-value-sections"
 import { LandingFooter } from "./landing-footer"
-import { LANDING_HERO } from "./landing-content"
+import { LANDING_HERO, type LandingValue } from "./landing-content"
 import { LandingHeroBackendBadge } from "./landing-hero-backend-badge"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { ThemeToggle } from "@/components/theme-toggle"
@@ -34,17 +34,80 @@ const CLOSING_COMPANIONS = [
   { seed: "Gus", className: styles.closingCompanionRight },
 ] as const
 
+type LandingPageShellProps = {
+  isLoggedIn: boolean
+  hero?: {
+    headline: ReactNode
+    subline: ReactNode
+    loggedOutCta: string
+    loggedInCta: string
+  }
+  secondaryCta: HeroSecondaryCta | null
+  demoHeading?: ReactNode
+  showUseCases?: boolean
+  valuesBeforeTestimonials?: boolean
+  values?: readonly LandingValue[]
+  faq?: {
+    faqs: readonly LandingFaqItem[]
+    kicker: string
+    heading: ReactNode
+    description: string
+  }
+  closing?: {
+    kicker: string
+    heading: ReactNode
+    description: string
+  }
+}
+
 export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
+  return (
+    <LandingPageShell
+      isLoggedIn={isLoggedIn}
+      secondaryCta={{ kind: "github", label: LANDING_HERO.secondaryCta }}
+    />
+  )
+}
+
+export function LandingPageShell({
+  isLoggedIn,
+  hero,
+  secondaryCta,
+  demoHeading,
+  showUseCases = true,
+  valuesBeforeTestimonials = false,
+  values,
+  faq,
+  closing,
+}: LandingPageShellProps) {
   const page = useRef<HTMLElement>(null)
   useLandingScrollSnap(page)
   const [heroReady, setHeroReady] = useState(false)
   const handleHeroReady = useCallback(() => setHeroReady(true), [])
+  const loggedOutCta = hero?.loggedOutCta ?? LANDING_HERO.loggedOutCta
+  const loggedInCta = hero?.loggedInCta ?? LANDING_HERO.loggedInCta
+  const ctaLabel = isLoggedIn ? loggedInCta : loggedOutCta
+  const heroHeadline = hero?.headline ?? (
+    <>
+      <span className={styles.landingHeroLead}>
+        <HandAccent className={styles.landingHeroAccent}>{LANDING_HERO.headlineAccent}</HandAccent>{" "}
+        <span className={styles.landingHeroHumans}>{LANDING_HERO.headlineLead}</span>
+      </span>
+      <br />
+      <span className={styles.landingHeroTail}>
+        {LANDING_HERO.headlineConnector}{" "}
+        <LandingHeroBackendBadge />
+      </span>
+    </>
+  )
+  const valueSections = <LandingValueSections isLoggedIn={isLoggedIn} values={values} />
+
   return (
     <main ref={page} className={`landing ${styles.page}`}>
       <MarketingNav
         isLoggedIn={isLoggedIn}
         showTemplates={false}
-        ctaLabel={isLoggedIn ? LANDING_HERO.loggedInCta : LANDING_HERO.loggedOutCta}
+        ctaLabel={ctaLabel}
         homeHref="/"
         revealAfterHero
         collapseLinksOnMobile
@@ -58,20 +121,8 @@ export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
         desktopSplit
         nextSectionId="workspace"
         isLoggedIn={isLoggedIn}
-        headline={(
-          <>
-            <span className={styles.landingHeroLead}>
-              <HandAccent className={styles.landingHeroAccent}>{LANDING_HERO.headlineAccent}</HandAccent>{" "}
-              <span className={styles.landingHeroHumans}>{LANDING_HERO.headlineLead}</span>
-            </span>
-            <br />
-            <span className={styles.landingHeroTail}>
-              {LANDING_HERO.headlineConnector}{" "}
-              <LandingHeroBackendBadge />
-            </span>
-          </>
-        )}
-        subline={LANDING_HERO.subline}
+        headline={heroHeadline}
+        subline={hero ? hero.subline : LANDING_HERO.subline}
         headlineClassName={styles.landingHeroHeadline}
         headlineStyle={{
           lineHeight: 1.1,
@@ -83,8 +134,8 @@ export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
         largeCtas
         showCommunityLinks={false}
         showMobileDesktopHint={false}
-        primaryCtaLabel={isLoggedIn ? LANDING_HERO.loggedInCta : LANDING_HERO.loggedOutCta}
-        secondaryCta={{ kind: "github", label: LANDING_HERO.secondaryCta }}
+        primaryCtaLabel={ctaLabel}
+        secondaryCta={secondaryCta}
         testId="landing-hero"
         highlightPrimaryCta
         artworkDecoration={<PaperFlurry />}
@@ -95,24 +146,41 @@ export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
         <ThemeToggle />
       </div>
 
-      <LandingInteractiveDemo heroReady={heroReady} />
+      <LandingInteractiveDemo heroReady={heroReady} heading={demoHeading} />
 
-      <LandingUseCases isLoggedIn={isLoggedIn} />
+      {showUseCases && <LandingUseCases isLoggedIn={isLoggedIn} />}
 
-      <LandingTestimonials />
-
-      <LandingValueSections isLoggedIn={isLoggedIn} />
+      {valuesBeforeTestimonials ? (
+        <>
+          {valueSections}
+          <LandingTestimonials />
+        </>
+      ) : (
+        <>
+          <LandingTestimonials />
+          {valueSections}
+        </>
+      )}
 
       <LandingFeatureGallery isLoggedIn={isLoggedIn} />
 
-      <HomepageFaq />
+      {faq ? (
+        <LandingFaqSection
+          faqs={faq.faqs}
+          kicker={faq.kicker}
+          heading={faq.heading}
+          description={faq.description}
+        />
+      ) : (
+        <HomepageFaq />
+      )}
 
       <section className={styles.closingSection} data-testid="landing-closing">
         <div data-slot="landing-closing" className={styles.closingCta} data-landing-scroll-anchor>
           <div className={styles.closingCopy}>
-          <p className={styles.kicker}>Ready to share</p>
-          <h2>Bring your team into the <HandAccent>conversation</HandAccent></h2>
-          <p>Connect your agent and invite a teammate.</p>
+          <p className={styles.kicker}>{closing?.kicker ?? "Ready to share"}</p>
+          <h2>{closing?.heading ?? <>Bring your team into the <HandAccent>conversation</HandAccent></>}</h2>
+          <p>{closing?.description ?? "Connect your agent and invite a teammate."}</p>
           <div className={styles.closingGathering} data-testid="landing-closing-companions">
             {CLOSING_COMPANIONS.map((companion) => (
               <span
@@ -134,7 +202,7 @@ export function LandingPage({ isLoggedIn }: { isLoggedIn: boolean }) {
               data-testid="landing-closing-open"
               onClick={event => trackLandingCtaClicked({ cta_name: isLoggedIn ? "closing_open_app" : "closing_get_started" }, event)}
             >
-              {isLoggedIn ? LANDING_HERO.loggedInCta : LANDING_HERO.loggedOutCta}{" "}
+              {ctaLabel}{" "}
               <span aria-hidden>↗</span>
             </DocumentNavigationLink>
           </div>
