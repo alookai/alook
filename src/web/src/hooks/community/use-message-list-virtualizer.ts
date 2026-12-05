@@ -622,7 +622,7 @@ export function useMessageListVirtualizer({
               size = cached
             } else {
               const estimated = virtualizer.options.estimateSize(idx)
-              if (estimated > 0) {
+              if (Number.isFinite(estimated) && estimated >= 0) {
                 size = estimated
                 estimatedNodes?.add(node)
               }

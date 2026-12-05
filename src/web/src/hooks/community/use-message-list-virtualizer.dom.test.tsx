@@ -669,8 +669,12 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
           </div>
         )
       }
+      const delayedItemsWithHiddenLeading: FlatItem[] = [
+        { kind: "leading", key: "rail:leading", hidden: true },
+        ...manyItems,
+      ]
       const delayedView = render(<DelayedBatchHarness delayedItems={[]} />)
-      delayedView.rerender(<DelayedBatchHarness delayedItems={manyItems} />)
+      delayedView.rerender(<DelayedBatchHarness delayedItems={delayedItemsWithHiddenLeading} />)
       expect(warmRowOffsetHeightReads).toBe(0)
       delayedView.unmount()
     } finally {
