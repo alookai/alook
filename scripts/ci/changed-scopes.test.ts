@@ -364,26 +364,24 @@ describe("canonical execution plan", () => {
     expect(projectPlan(mixed).e2e_matrix).not.toContain('"all"')
   })
 
-  it("scopes server-rail, shell-layout, channels, bots, settings, and marketing UI PRs without full E2E or backend E2E", () => {
-    for (const [path, expectedSpec] of [
-      ["src/web/src/components/community/shell/server-rail.tsx", "37-server-rail-dnd.spec.ts"],
-      ["src/web/src/hooks/use-server-rail-active-tab.ts", "40-account-unread-and-rail.spec.ts"],
-      ["src/web/src/components/community/shell/community-shell-layout.tsx", "45-desktop-thread-split-view.spec.ts"],
-      ["src/web/src/components/community/channels/dm-view.tsx", "65-group-dm.spec.ts"],
-      ["src/web/src/components/community/bots/bot-list-card.tsx", "30-bot-lifecycle-audit-modal.spec.ts"],
-      ["src/web/src/components/community/settings/create-server-dialog.tsx", "06-channel-member-admin.spec.ts"],
-      ["src/web/src/app/discord-alternative/page.tsx", "19-marketing-seo.spec.ts"],
-      ["src/web/src/lib/root-sitemap.ts", "19-marketing-seo.spec.ts"],
-    ]) {
-      const result = plan([path])
-      expect(result.full, path).toBe(false)
-      expect(result.ui.specs, path).not.toContain("all")
-      expect(result.ui.specs, path).toContain(expectedSpec)
-      expect(result.ui.specs, path).not.toContain("54-blog-multizone.spec.ts")
-      expect(result.jobs.e2e, path).toBe(false)
-      expect(result.jobs.app_packed_artifact, path).toBe(false)
-      expect(result.jobs.db_query_check, path).toBe(false)
-    }
+  it.each([
+    ["src/web/src/components/community/shell/server-rail.tsx", "37-server-rail-dnd.spec.ts"],
+    ["src/web/src/hooks/use-server-rail-active-tab.ts", "40-account-unread-and-rail.spec.ts"],
+    ["src/web/src/components/community/shell/community-shell-layout.tsx", "45-desktop-thread-split-view.spec.ts"],
+    ["src/web/src/components/community/channels/dm-view.tsx", "65-group-dm.spec.ts"],
+    ["src/web/src/components/community/bots/bot-list-card.tsx", "30-bot-lifecycle-audit-modal.spec.ts"],
+    ["src/web/src/components/community/settings/create-server-dialog.tsx", "06-channel-member-admin.spec.ts"],
+    ["src/web/src/app/discord-alternative/page.tsx", "19-marketing-seo.spec.ts"],
+    ["src/web/src/lib/root-sitemap.ts", "19-marketing-seo.spec.ts"],
+  ])("scopes %s without full E2E or backend E2E", (path, expectedSpec) => {
+    const result = plan([path])
+    expect(result.full, path).toBe(false)
+    expect(result.ui.specs, path).not.toContain("all")
+    expect(result.ui.specs, path).toContain(expectedSpec)
+    expect(result.ui.specs, path).not.toContain("54-blog-multizone.spec.ts")
+    expect(result.jobs.e2e, path).toBe(false)
+    expect(result.jobs.app_packed_artifact, path).toBe(false)
+    expect(result.jobs.db_query_check, path).toBe(false)
   })
 
   it("skips Storybook on backend-only Web API changes while keeping backend E2E, DB check, and packed app verification", () => {
@@ -466,17 +464,23 @@ describe("canonical execution plan", () => {
     expect(plan(["src/web/blog/src/content/example.mdx"], { mainSmoke: true }).ui.specs).toEqual(manifest.ui.contracts.blog)
   })
 
-  it("preserves full fallback and explicit release/manual regression instead of labelling it smoke", () => {
-    for (const options of [{ forceFull: true }, { mainSmoke: true, fallbackReason: "diff failed" }]) {
-      const result = plan(["src/web/src/components/home/hero.tsx"], options)
-      expect(result.execution_mode).toBe("full")
-      expect(result.ui.specs).toEqual(["all"])
-      expect(result.suites.integration).toContain("web")
-      expect(result.suites.smoke).toEqual([])
-    }
-    for (const path of ["unknown/runtime.ts", "scripts/ci/changed-scopes.mjs", "pnpm-lock.yaml"]) {
-      expect(plan([path], { mainSmoke: true }).execution_mode).toBe("full")
-    }
+  it.each([
+    ["forceFull", { forceFull: true }],
+    ["fallbackReason", { mainSmoke: true, fallbackReason: "diff failed" }],
+  ])("preserves full fallback for %s instead of labelling it smoke", (_label, options) => {
+    const result = plan(["src/web/src/components/home/hero.tsx"], options)
+    expect(result.execution_mode).toBe("full")
+    expect(result.ui.specs).toEqual(["all"])
+    expect(result.suites.integration).toContain("web")
+    expect(result.suites.smoke).toEqual([])
+  })
+
+  it.each([
+    "unknown/runtime.ts",
+    "scripts/ci/changed-scopes.mjs",
+    "pnpm-lock.yaml",
+  ])("preserves full fallback on main smoke for %s", (path) => {
+    expect(plan([path], { mainSmoke: true }).execution_mode).toBe("full")
   })
 
   it("rejects a correctly rehashed plan that drops smoke or claims an inconsistent execution mode", () => {
@@ -531,8 +535,15 @@ describe("canonical execution plan", () => {
     expect(result.paths).toEqual(["src/benchmark/index.ts", "src/web/auth/index.ts"])
   })
 
-  it("keeps unknown, policy, empty and explicit full changes fail-closed", () => {
-    for (const path of ["src/benchmark-other/new.mjs", "unknown/code.js", ".github/workflows/ci.yml"]) expect(plan([path, "src/benchmark/src/runner.mjs"]).full).toBe(true)
+  it.each([
+    "src/benchmark-other/new.mjs",
+    "unknown/code.js",
+    ".github/workflows/ci.yml",
+  ])("keeps %s mixed with benchmark changes fail-closed", (path) => {
+    expect(plan([path, "src/benchmark/src/runner.mjs"]).full).toBe(true)
+  })
+
+  it("keeps empty, explicit full, fallback, and non-product smoke changes fail-closed", () => {
     expect(plan([]).full).toBe(true)
     expect(plan(["src/benchmark/src/runner.mjs"], { forceFull: true }).full).toBe(true)
     expect(plan(["src/benchmark/src/runner.mjs"], { fallbackReason: "diff failed" }).full).toBe(true)
@@ -692,25 +703,25 @@ describe("canonical execution plan", () => {
     expect(result.jobs.rust).toBe(false)
   })
 
-  it("fails closed for CI policy, root config, unknown paths, empty diffs, and force full", () => {
-    for (const paths of [
-      [".github/workflows/ci.yml"],
-      ["pnpm-lock.yaml"],
-      ["docs/architecture.png"],
-      [".claude/settings.json"],
-      ["src/future-package/src/index.ts"],
-      ["unexpected/file.txt"],
-      [],
-    ]) {
-      const result = plan(paths)
-      expect(result.full, paths.join(",") || "empty").toBe(true)
-      expect(result.ui.specs).toEqual(["all"])
-      expect(result.suites.integration).toEqual(["daemon", "web"])
-      expect(result.suites.windows).toEqual(["agent-driver", "app", "daemon", "shared"])
-    }
+  it.each([
+    [[".github/workflows/ci.yml"], "policy_change"],
+    [["pnpm-lock.yaml"], undefined],
+    [["docs/architecture.png"], undefined],
+    [[".claude/settings.json"], undefined],
+    [["src/future-package/src/index.ts"], undefined],
+    [["unexpected/file.txt"], undefined],
+    [[], undefined],
+  ] as const)("fails closed for %j", (paths, expectedReason) => {
+    const result = plan([...paths])
+    expect(result.full, paths.join(",") || "empty").toBe(true)
+    expect(result.ui.specs).toEqual(["all"])
+    expect(result.suites.integration).toEqual(["daemon", "web"])
+    expect(result.suites.windows).toEqual(["agent-driver", "app", "daemon", "shared"])
+    if (expectedReason) expect(result.full_reason).toBe(expectedReason)
+  })
 
+  it("fails closed when forceFull is requested on docs-only changes", () => {
     expect(plan(["README.md"], { forceFull: true }).full).toBe(true)
-    expect(plan([".github/workflows/ci.yml"]).full_reason).toBe("policy_change")
   })
 
   it("keeps Markdown-only changes empty and mixed content fail-closed", () => {
@@ -723,10 +734,12 @@ describe("canonical execution plan", () => {
     expect(mixed.full_reason).toBe("mixed_content")
   })
 
-  it("preserves the packed app contract for package-local Markdown", () => {
-    expect(plan(["src/app/README.md"]).jobs.app_packed_artifact).toBe(true)
-    expect(plan(["src/daemon/README.md"]).jobs.app_packed_artifact).toBe(true)
-    expect(plan(["src/shared/README.md"]).jobs.app_packed_artifact).toBe(true)
+  it.each([
+    "src/app/README.md",
+    "src/daemon/README.md",
+    "src/shared/README.md",
+  ])("preserves the packed app contract for package-local Markdown %s", (path) => {
+    expect(plan([path]).jobs.app_packed_artifact).toBe(true)
   })
 
   it("takes a monotonic union for multiple paths", () => {
@@ -1346,37 +1359,41 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(nonDesktop.jobs.rust).toBe(false)
   })
 
-  it("matches source-scanning CI contract tests incrementally without widening unrelated paths", () => {
+  it.each([
+    [
+      "src/web/src/components/community/messages/example.tsx",
+      [
+        "scripts/ci/canonical-ref-contract.test.ts",
+        "scripts/ci/community-architecture-contract.test.ts",
+        "scripts/ci/web-view-effect-contract.test.ts",
+      ],
+    ],
+    ["src/web/blog/src/app/page.tsx", ["scripts/ci/web-view-effect-contract.test.ts"]],
+    [
+      "src/shared/src/db/queries/messages.ts",
+      [
+        "scripts/ci/canonical-ref-contract.test.ts",
+        "scripts/ci/d1-dynamic-bind-contract.test.ts",
+      ],
+    ],
+    [
+      "src/web/eslint.config.mjs",
+      [
+        "scripts/ci/canonical-ref-contract.test.ts",
+        "scripts/ci/eslint-deprecation.test.ts",
+      ],
+    ],
+    ["src/daemon/src/config.ts", []],
+    ["README.md", []],
+  ])("matches source-scanning CI contract tests incrementally for %s", (path, expectedContracts) => {
+    const result = plan([path])
+    expect(result.full).toBe(false)
+    expect(result.suites.ci_contracts).toEqual(expectedContracts)
+    expect(projectPlan(result).ci_contract_tests).toBe(JSON.stringify(expectedContracts))
+  })
+
+  it("drops incremental CI contract tests on main smoke and rejects tampered contract lists", () => {
     const communityView = plan(["src/web/src/components/community/messages/example.tsx"])
-    expect(communityView.full).toBe(false)
-    expect(communityView.suites.ci_contracts).toEqual([
-      "scripts/ci/canonical-ref-contract.test.ts",
-      "scripts/ci/community-architecture-contract.test.ts",
-      "scripts/ci/web-view-effect-contract.test.ts",
-    ])
-    expect(projectPlan(communityView).ci_contract_tests).toBe(JSON.stringify(communityView.suites.ci_contracts))
-
-    const blogView = plan(["src/web/blog/src/app/page.tsx"])
-    expect(blogView.suites.ci_contracts).toEqual(["scripts/ci/web-view-effect-contract.test.ts"])
-
-    const dbQuery = plan(["src/shared/src/db/queries/messages.ts"])
-    expect(dbQuery.suites.ci_contracts).toEqual([
-      "scripts/ci/canonical-ref-contract.test.ts",
-      "scripts/ci/d1-dynamic-bind-contract.test.ts",
-    ])
-
-    const eslintConfig = plan(["src/web/eslint.config.mjs"])
-    expect(eslintConfig.suites.ci_contracts).toEqual([
-      "scripts/ci/canonical-ref-contract.test.ts",
-      "scripts/ci/eslint-deprecation.test.ts",
-    ])
-
-    const unrelatedDaemon = plan(["src/daemon/src/config.ts"])
-    expect(unrelatedDaemon.suites.ci_contracts).toEqual([])
-
-    const docsOnly = plan(["README.md"])
-    expect(docsOnly.suites.ci_contracts).toEqual([])
-
     const mainSmoke = plan(["src/web/src/components/community/messages/example.tsx"], { mainSmoke: true })
     expect(mainSmoke.suites.ci_contracts).toEqual([])
 
