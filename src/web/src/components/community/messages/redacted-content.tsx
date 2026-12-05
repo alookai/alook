@@ -89,7 +89,7 @@ function RedactedCodeBlock({
   content: ReactNode
 }) {
   const messageId = useMessageMarkdownId()
-  const { onQuoteBlock } = useMessageBlockActions()
+  const { enabled: actionsEnabled, onQuoteBlock } = useMessageBlockActions()
   const shareMode = useIsShareImage()
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const storageKey = messageId ? `${messageId}:code:h${hashBlockContent(`${language}\0${text}`)}` : null
@@ -97,6 +97,7 @@ function RedactedCodeBlock({
   const effectiveExpanded = expanded || shareMode
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
+  const hasActionHeader = actionsEnabled && !shareMode
   const hasOverflow = useBlockVerticalOverflow(
     wrapperRef,
     effectiveExpanded,
@@ -109,9 +110,15 @@ function RedactedCodeBlock({
       ref={wrapperRef}
       data-message-block-wrapper="code"
       data-expanded={effectiveExpanded ? "true" : undefined}
-      className="group/block relative my-2"
+      data-has-action-header={hasActionHeader ? "true" : undefined}
+      className={hasActionHeader
+        ? "group/block relative my-2 overflow-clip rounded-md border border-(--code-block-border,oklch(1_0_0/8%)) bg-(--code-block-bg,#24292e)"
+        : "group/block relative my-2"}
     >
       <MessageBlockActionBar
+        placement="header"
+        tone="code"
+        leading={language.trim() || "text"}
         ariaLabel="Code block actions"
         data-streamdown="code-block-actions"
         visible={copied}

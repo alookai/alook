@@ -466,6 +466,6 @@ describe("ThreadOpener image attachment layout", () => {
         viewerUserId: "viewer_1",
       }))
     })
-    expect(renderer!.container.querySelectorAll('[data-slot="message-block-action-bar-sticky"]')).toHaveLength(2)
+    expect(renderer!.container.querySelectorAll('[data-slot="message-block-action-bar-header"]')).toHaveLength(2)
   })
 })

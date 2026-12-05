@@ -524,7 +524,7 @@ describe("MessageBody — long Markdown and table fullscreen", () => {
     expect(fullscreenTable!.textContent).toContain("LAST_TABLE")
 
     act(() => {
-      fireEvent.click(screen.getByRole("button", { name: "Close", exact: true }))
+      fireEvent.click(screen.getByRole("button", { name: "Close table preview", exact: true }))
     })
     expect(document.querySelector('[data-message-block-fullscreen="table"]')).toBeNull()
     expect(renderer!.container.querySelector('[data-streamdown="table"]')).not.toBeNull()

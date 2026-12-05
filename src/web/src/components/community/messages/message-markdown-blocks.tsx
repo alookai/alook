@@ -57,6 +57,10 @@ import { useUiHandlers } from "@/stores/community"
 import { ChannelRefPill } from "./channel-ref-pill"
 import { CodeBlockSheet } from "./code-block-sheet"
 import {
+  classifyInlineTableOneLineColumns,
+  TableBlockSheet,
+} from "./table-block-sheet"
+import {
   MessageBlockActionBar,
   MessageBlockActionButton,
   useMessageBlockActions,
@@ -318,10 +322,11 @@ function MarkdownBlockquoteView({
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
   const effectiveExpanded = expanded || shareMode
   const hasOverflow = useBlockVerticalOverflow(contentRef, effectiveExpanded, undefined, contentText)
-  const collapsedOverflow = !effectiveExpanded && hasOverflow
   const { onClick: forwardedOnClick, title: forwardedTitle, ...blockquoteProps } = rest
 
-  const handleClick = onJump
+  const canClickToExpand = !onJump && !effectiveExpanded && hasOverflow
+
+  const handleClick = onJump || canClickToExpand
     ? (event: React.MouseEvent<HTMLQuoteElement>) => {
         forwardedOnClick?.(event)
         if (event.defaultPrevented) return
@@ -333,7 +338,11 @@ function MarkdownBlockquoteView({
         if (target?.closest(INTERACTIVE_QUOTE_DESCENDANT_SELECTOR)) {
           return
         }
-        onJump()
+        if (onJump) {
+          onJump()
+        } else {
+          setExpanded(true)
+        }
       }
     : forwardedOnClick
 
@@ -348,25 +357,11 @@ function MarkdownBlockquoteView({
       onClick={handleClick}
       className={cn(
         "group/block relative my-1 flex flex-col rounded-lg border border-border/80 bg-muted/55 px-3 py-2 text-muted-foreground not-italic",
-        onJump && "cursor-pointer transition-colors duration-150 hover:border-border hover:bg-muted/75 motion-reduce:transition-none",
+        (onJump || canClickToExpand) && "cursor-pointer transition-colors duration-150 hover:border-border hover:bg-muted/75 motion-reduce:transition-none",
         className,
       )}
       {...blockquoteProps}
     >
-      {(hasOverflow || expanded) && !shareMode && (
-        <MessageBlockActionBar ariaLabel="Quote actions">
-          <MessageBlockActionButton
-            label={expanded ? "Collapse quote" : "Expand quote"}
-            pressed={expanded}
-            onClick={(event) => {
-              event.stopPropagation()
-              setExpanded((prev) => !prev)
-            }}
-          >
-            {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
-          </MessageBlockActionButton>
-        </MessageBlockActionBar>
-      )}
       <div className="flex min-w-0 items-start gap-2">
         <Quote
           aria-hidden="true"
@@ -378,17 +373,25 @@ function MarkdownBlockquoteView({
           data-slot="message-blockquote-content"
           className={cn(
             "min-w-0 flex-1 overflow-hidden",
-            !effectiveExpanded && "max-h-10",
+            !effectiveExpanded && "line-clamp-2 max-h-10",
           )}
-          style={collapsedOverflow
-            ? {
-                maskImage: "linear-gradient(to bottom, black 55%, transparent 100%)",
-                WebkitMaskImage: "linear-gradient(to bottom, black 55%, transparent 100%)",
-              }
-            : undefined}
         >
           {bodyChildren}
         </div>
+        {(hasOverflow || expanded) && !shareMode && (
+          <MessageBlockActionBar placement="inline" visible ariaLabel="Quote actions" className="-mr-1 -mt-0.5">
+            <MessageBlockActionButton
+              label={expanded ? "Collapse quote" : "Expand quote"}
+              pressed={expanded}
+              onClick={(event) => {
+                event.stopPropagation()
+                setExpanded((prev) => !prev)
+              }}
+            >
+              {expanded ? <ChevronsDownUp /> : <ChevronsUpDown />}
+            </MessageBlockActionButton>
+          </MessageBlockActionBar>
+        )}
       </div>
     </blockquote>
   )
@@ -502,7 +505,7 @@ export function MarkdownTableBlock({
   ...rest
 }: ComponentProps<"table"> & ExtraProps) {
   const { messageId } = useContext(MessageMarkdownContext)
-  const { onQuoteBlock } = useMessageBlockActions()
+  const { enabled: actionsEnabled, onQuoteBlock } = useMessageBlockActions()
   const shareMode = useIsShareImage()
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const tableRef = useRef<HTMLTableElement | null>(null)
@@ -512,6 +515,11 @@ export function MarkdownTableBlock({
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyTable } = useCopyFeedback()
   const hasOverflow = useBlockVerticalOverflow(scrollRef, effectiveExpanded)
+  const hasActionHeader = actionsEnabled && !shareMode
+  const oneLineColumns = useMemo(
+    () => (shareMode ? [] : classifyInlineTableOneLineColumns(node)),
+    [node, shareMode],
+  )
 
   const handleCopy = () => {
     const table = tableRef.current
@@ -534,9 +542,14 @@ export function MarkdownTableBlock({
     <div
       data-streamdown="table-wrapper"
       data-expanded={effectiveExpanded ? "true" : undefined}
+      data-has-action-header={hasActionHeader ? "true" : undefined}
       className="group/block relative my-3 flex flex-col"
     >
-      <MessageBlockActionBar ariaLabel="Table actions" visible={copied}>
+      <MessageBlockActionBar
+        placement="header"
+        ariaLabel="Table actions"
+        visible={copied}
+      >
         {onQuoteBlock && (
           <MessageBlockActionButton
             label="Quote block"
@@ -583,6 +596,7 @@ export function MarkdownTableBlock({
         <table
           ref={tableRef}
           data-streamdown="table"
+          data-one-line-columns={oneLineColumns.length > 0 ? oneLineColumns.join(" ") : undefined}
           className={cn(
             "w-full border-collapse",
             shareMode && "max-w-full table-auto [&_td]:whitespace-normal [&_td]:wrap-anywhere [&_th]:whitespace-normal [&_th]:wrap-anywhere",
@@ -594,33 +608,12 @@ export function MarkdownTableBlock({
         </table>
       </ScrollArea>
 
-      <MessageBlockFullscreenModal
+      <TableBlockSheet
         open={fullscreenOpen}
         onOpenChange={setFullscreenOpen}
-        title="Table"
-        blockKind="table"
-        data-streamdown="table-fullscreen"
       >
-        <ScrollArea
-          orientation="both"
-          className="size-full min-h-0 flex-1"
-          viewportProps={{
-            onClick: (event) => {
-              if (!(event.target instanceof Element && event.target.closest('[data-streamdown="table"]'))) {
-                setFullscreenOpen(false)
-              }
-            },
-          }}
-          contentClassName="p-6 pt-14"
-        >
-          <table
-            data-streamdown="table"
-            className="w-max min-w-full border-collapse"
-          >
-            {children}
-          </table>
-        </ScrollArea>
-      </MessageBlockFullscreenModal>
+        {children}
+      </TableBlockSheet>
     </div>
   )
 }
@@ -644,13 +637,14 @@ function MarkdownCodeBlock({
   storageKey: string | null
   rest: Record<string, unknown>
 }) {
-  const { onQuoteBlock } = useMessageBlockActions()
+  const { enabled: actionsEnabled, onQuoteBlock } = useMessageBlockActions()
   const shareMode = useIsShareImage()
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const [expanded, setExpanded] = usePersistedBlockExpanded(storageKey)
   const effectiveExpanded = expanded || shareMode
   const [fullscreenOpen, setFullscreenOpen] = useState(false)
   const { copied, copyText } = useCopyFeedback()
+  const hasActionHeader = actionsEnabled && !shareMode
   const hasOverflow = useBlockVerticalOverflow(
     wrapperRef,
     effectiveExpanded,
@@ -663,9 +657,16 @@ function MarkdownCodeBlock({
       ref={wrapperRef}
       data-message-block-wrapper="code"
       data-expanded={effectiveExpanded ? "true" : undefined}
-      className="group/block relative my-2"
+      data-has-action-header={hasActionHeader ? "true" : undefined}
+      className={cn(
+        "group/block relative my-2",
+        hasActionHeader && "overflow-clip rounded-md border border-(--code-block-border,oklch(1_0_0/8%)) bg-(--code-block-bg,#24292e)",
+      )}
     >
       <MessageBlockActionBar
+        placement="header"
+        tone="code"
+        leading={language.trim() || "text"}
         ariaLabel="Code block actions"
         data-streamdown="code-block-actions"
         visible={copied}
@@ -840,14 +841,13 @@ function MarkdownMermaidBlock({
       data-expanded={effectiveExpanded ? "true" : undefined}
       className="group/block relative my-2 flex w-full flex-col overflow-clip rounded-md border border-border bg-background"
     >
-      <div className="pointer-events-none absolute top-1.5 left-2.5 z-5 font-mono text-xs text-muted-foreground opacity-0 transition-opacity duration-150 group-hover/block:opacity-50 motion-reduce:transition-none">
-        mermaid
-      </div>
-
       <MessageBlockActionBar
+        placement="header"
+        leading={<span className="font-mono">mermaid</span>}
         ariaLabel="Diagram actions"
         data-streamdown="mermaid-block-actions"
         visible={copied}
+        className="border-b border-border/60 bg-muted/35 px-3 pb-0"
       >
         {onQuoteBlock && (
           <MessageBlockActionButton

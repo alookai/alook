@@ -25,6 +25,21 @@ const tallHtml = {
   contentType: "text/html",
 }
 
+const metricsTableMarkdown = [
+  "| Period | Impressions | Clicks | CTR | CPC | Spend | Conv. | ROAS |",
+  "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+  "| Yesterday (12-04) | 201 | 13 | 6.47% | $3.94 | $51.22 | 1 | 2.4x |",
+  "| Today (to 09:30) | 93 | 8 | 8.60% | $3.96 | $31.65 | 0 | — |",
+  "| Month to date | 346 | 22 | 6.36% | $3.93 | $86.43 | 1 | 1.9x |",
+].join("\n")
+
+const longQuoteMarkdown = [
+  "> First line of a quoted specification explaining how block actions stay out of the way on both desktop and mobile viewports.",
+  "> Second line continuing the rationale for keeping headers, code lines, and quoted prose completely unobstructed.",
+  "> Third line confirming that clicking the trailing expand icon reveals the full passage without triggering quote jump.",
+  "> Fourth line verifying smooth collapse back to two lines with a bottom fade.",
+].join("\n")
+
 const tableMarkdown = [
   "| Module | Owner | Channel | Server | Latency p95 | Notes |",
   "| --- | --- | --- | --- | --- | --- |",
@@ -116,7 +131,9 @@ export const HtmlPreview: Story = {
 export const Table: Story = {
   render: () => (
     <div className="flex flex-col gap-6">
+      <MessageBody text={metricsTableMarkdown} />
       <MessageBody text={tableMarkdown} />
+      <MessageBody text={longQuoteMarkdown} />
       <div className="flex flex-col gap-2">
         <div className="text-xs font-medium text-muted-foreground">Narrow fixed-layout cells with inline ref pills</div>
         <table className="w-80 table-fixed border-collapse border border-border text-sm">
@@ -160,7 +177,7 @@ export const AllBlocks: Story = {
       <ScrollArea className="h-110 rounded-lg border border-border" contentClassName="p-3">
         <HtmlAttachmentPreview attachment={tallHtml} />
       </ScrollArea>
-      <MessageBody text={[tableMarkdown, "", codeMarkdown, "", mermaidMarkdown].join("\n")} />
+      <MessageBody text={[metricsTableMarkdown, "", tableMarkdown, "", longQuoteMarkdown, "", codeMarkdown, "", mermaidMarkdown].join("\n")} />
     </div>
   ),
 }
