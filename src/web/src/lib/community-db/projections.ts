@@ -111,15 +111,24 @@ function useProjectionRecovery(registry: CommunityDbRegistry | null, result: {
   }, [recover, registry, result.collection])
 }
 
-function useCollectionQuery<N extends CommunityCollectionName>(name: N, where?: CollectionWhere<N>, enabled = true) {
+function useCollectionQuery<N extends CommunityCollectionName>(
+  name: N,
+  where?: CollectionWhere<N>,
+  enabled = true,
+  filterKey?: readonly unknown[],
+) {
   const registry = useOptionalCommunityDbRegistry()
-  const result = useLiveQuery(communityCollectionQuery(registry, name, where, enabled))
+  const result = useLiveQuery(communityCollectionQuery(registry, name, where, enabled, filterKey))
   useProjectionRecovery(registry, result)
   return { ...result, registry, isError: result.isLoadingError || result.isCrashed || result.isSyncError, data: result.data as CommunityCollectionRows[N][] | undefined }
 }
 
-function useCollectionRows<N extends CommunityCollectionName>(name: N, where?: CollectionWhere<N>) {
-  const { data } = useCollectionQuery(name, where)
+function useCollectionRows<N extends CommunityCollectionName>(
+  name: N,
+  where?: CollectionWhere<N>,
+  filterKey?: readonly unknown[],
+) {
+  const { data } = useCollectionQuery(name, where, true, filterKey)
   return data
 }
 
@@ -143,27 +152,40 @@ function useStableIds(ids?: readonly string[]): readonly string[] | undefined {
 }
 
 function useServerRows(serverId?: string) {
-  return useCollectionRows("servers", ({ row }) => serverId === undefined ? eq(1, 1) : eq(row.id, serverId))
+  return useCollectionRows(
+    "servers",
+    ({ row }) => serverId === undefined ? eq(1, 1) : eq(row.id, serverId),
+    ["by-id", serverId ?? "__all__"],
+  )
 }
 function useViewerServerMembershipRows(viewerId: string | null | undefined) {
   return useCollectionQuery(
     "serverMemberships",
     ({ row }) => and(eq(row.viewer, true), eq(row.userId, viewerId ?? "")),
     !!viewerId,
+    ["viewer", viewerId ?? ""],
   ).data
 }
 function useFolderRows() { return useCollectionRows("folders") }
 function useFolderItemRows() { return useCollectionRows("folderItems") }
 function useNotificationSettingRows() { return useCollectionRows("notificationSettings") }
 function useChannelRows(serverId?: string, type?: ChannelRow["type"]) {
-  return useCollectionRows("channels", ({ row }) => and(
-    serverId === undefined ? eq(1, 1) : eq(row.serverId, serverId),
-    type === undefined ? eq(1, 1) : eq(row.type, type),
-  ))
+  return useCollectionRows(
+    "channels",
+    ({ row }) => and(
+      serverId === undefined ? eq(1, 1) : eq(row.serverId, serverId),
+      type === undefined ? eq(1, 1) : eq(row.type, type),
+    ),
+    ["by-server-type", serverId ?? "__all__", type ?? "__all__"],
+  )
 }
 function useChannelMembershipRows(channelIds?: readonly string[]) {
   const stableIds = useStableIds(channelIds)
-  return useCollectionRows("channelMemberships", ({ row }) => stableIds === undefined ? eq(1, 1) : inArray(row.channelId, [...stableIds]))
+  return useCollectionRows(
+    "channelMemberships",
+    ({ row }) => stableIds === undefined ? eq(1, 1) : inArray(row.channelId, [...stableIds]),
+    ["by-channels", stableIds === undefined ? "__all__" : stableIds.join("\0")],
+  )
 }
 
 export function useServerRailStructure() {
@@ -266,9 +288,9 @@ export function useServerTreeProjection(serverId: string | null) {
   }), [queryClient, serverId])
   const snapshot = useSyncExternalStore(subscribe, read, read)
   const directory = useMemo(() => readServerDirectoryWindow(snapshot), [snapshot])
-  const servers = useCollectionQuery("servers", ({ row }) => eq(row.id, serverId ?? ""))
-  const categories = useCollectionQuery("categories", ({ row }) => eq(row.serverId, serverId ?? ""))
-  const channels = useCollectionQuery("channels", ({ row }) => eq(row.serverId, serverId ?? ""))
+  const servers = useCollectionQuery("servers", ({ row }) => eq(row.id, serverId ?? ""), true, ["by-id", serverId ?? ""])
+  const categories = useCollectionQuery("categories", ({ row }) => eq(row.serverId, serverId ?? ""), true, ["by-server", serverId ?? ""])
+  const channels = useCollectionQuery("channels", ({ row }) => eq(row.serverId, serverId ?? ""), true, ["by-server", serverId ?? ""])
   const attention = useServerAttentionScopes(serverId)
   const ready = servers.isReady && categories.isReady && channels.isReady
   const rows = { servers: servers.data, categories: categories.data, channels: channels.data }
@@ -341,7 +363,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
   const includePresence = options?.includePresence ?? true
   const registry = useOptionalCommunityDbRegistry()
   const previewProfiles = useCommunityPreviewProfiles()
-  const channels = useCollectionRows("channels", ({ row }) => inArray(row.type, ["dm", "group_dm"]))
+  const channels = useCollectionRows("channels", ({ row }) => inArray(row.type, ["dm", "group_dm"]), ["dm-types"])
   const channelIds = useMemo(() => (channels ?? []).map((channel) => channel.id), [channels])
   const channelMemberships = useChannelMembershipRows(channelIds)
   const peerUserIds = useMemo(() => {
@@ -369,7 +391,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
     return result
   }, [channelMemberships, channels, registry?.accountId])
   const stablePeerUserIds = useStableIds(peerUserIds) ?? []
-  const profiles = useCollectionQuery("profiles", ({ row }) => inArray(row.id, [...stablePeerUserIds])).data
+  const profiles = useCollectionQuery("profiles", ({ row }) => inArray(row.id, [...stablePeerUserIds]), true, ["by-ids", stablePeerUserIds.join("\0")]).data
   const livePresence = useSelector(
     registry?.runtime.ws ?? absentPresence,
     (state) => !includePresence || previewProfiles
@@ -476,7 +498,7 @@ export function useDmProjection(options?: { includePresence?: boolean }) {
 }
 
 export function useRouteChannelProjection(channelId: string | null) {
-  const result = useCollectionQuery("channels", ({ row }) => eq(row.id, channelId ?? ""))
+  const result = useCollectionQuery("channels", ({ row }) => eq(row.id, channelId ?? ""), true, ["by-id", channelId ?? ""])
   return useMemo(() => {
     if (!channelId || !result.data) return undefined
     return result.data.find((row) => row.id === channelId)
@@ -517,20 +539,26 @@ function useCollectionById<N extends "categories" | "channels" | "servers">(name
 export function useCanonicalChannelsById(): ReadonlyMap<string, ChannelRow> { return useCollectionById("channels") }
 
 export function useChildChannelsByParentId(parentChannelId: string | null | undefined, enabled = true): ReadonlyMap<string, ChannelRow> {
-  const { data } = useCollectionQuery("channels", ({ row }) => eq(row.parentChannelId, parentChannelId ?? ""), enabled && !!parentChannelId)
+  const { data } = useCollectionQuery("channels", ({ row }) => eq(row.parentChannelId, parentChannelId ?? ""), enabled && !!parentChannelId, ["by-parent", parentChannelId ?? ""])
   return useMemo(() => new Map((data ?? []).map((row) => [row.id, row])), [data])
 }
 
 export function useChannelsByIds(channelIds: readonly string[], enabled = true): ReadonlyMap<string, ChannelRow> {
   const stableIds = useStableIds(channelIds) ?? []
-  const { data } = useCollectionQuery("channels", ({ row }) => inArray(row.id, [...stableIds]), enabled && stableIds.length > 0)
+  const { data } = useCollectionQuery("channels", ({ row }) => inArray(row.id, [...stableIds]), enabled && stableIds.length > 0, ["by-ids", stableIds.join("\0")])
   return useMemo(() => new Map((data ?? []).map((row) => [row.id, row])), [data])
 }
 
 export function useCanonicalCategoriesById() { return useCollectionById("categories") }
 
 export function useFriendshipProjection(ids?: readonly string[]) {
-  return useCollectionQuery("friendships", ({ row }) => ids === undefined ? eq(1, 1) : inArray(row.id, [...ids]))
+  const stableIds = useStableIds(ids)
+  return useCollectionQuery(
+    "friendships",
+    ({ row }) => stableIds === undefined ? eq(1, 1) : inArray(row.id, [...stableIds]),
+    true,
+    ["by-ids", stableIds === undefined ? "__all__" : stableIds.join("\0")],
+  )
 }
 
 export function useFriendshipRows(ids?: readonly string[]) {
@@ -590,6 +618,7 @@ export function useCanonicalIdentitiesProjection(userIds?: readonly string[], en
     "profiles",
     ({ row }) => stableIds === undefined ? eq(1, 1) : inArray(row.id, [...stableIds]),
     enabled,
+    ["by-ids", stableIds === undefined ? "__all__" : stableIds.join("\0")],
   )
   const resourceProfiles: ReadonlyMap<string, CommunityResourceProfile> = useMemo(
     () => new Map((projection.data ?? []).map(profile => [profile.id, profile])),
@@ -794,6 +823,7 @@ export function useCanonicalProfilesProjection(userIds?: readonly string[], enab
     "profiles",
     ({ row }) => stableIds === undefined ? eq(1, 1) : inArray(row.id, [...stableIds]),
     active,
+    ["by-ids", stableIds === undefined ? "__all__" : stableIds.join("\0")],
   )
   const { registry } = projection
   const resourceProfiles: ReadonlyMap<string, CommunityResourceProfile> = useMemo(() => new Map((projection.data ?? []).map(profile => [profile.id, profile])), [projection.data])
@@ -836,7 +866,7 @@ export function getMemberReadState(
 
 export function useServerMemberProjection(serverId: string | null, userIds: readonly string[]) {
   const stableIds = useStableIds(userIds) ?? []
-  return useCollectionQuery("serverMemberships", ({ row }) => and(eq(row.serverId, serverId), inArray(row.userId, [...stableIds])), !!serverId)
+  return useCollectionQuery("serverMemberships", ({ row }) => and(eq(row.serverId, serverId), inArray(row.userId, [...stableIds])), !!serverId, ["by-server-users", serverId ?? "", stableIds.join("\0")])
 }
 
 export function useServerMemberRows(serverId: string | null, userIds: readonly string[]) {
@@ -845,7 +875,7 @@ export function useServerMemberRows(serverId: string | null, userIds: readonly s
 }
 
 export function useChannelRosterProjection(channelId: string, relation: "access" | "notify") {
-  return useCollectionQuery("channelMemberships", ({ row }) => and(eq(row.channelId, channelId), eq(row.relation, relation)), !!channelId)
+  return useCollectionQuery("channelMemberships", ({ row }) => and(eq(row.channelId, channelId), eq(row.relation, relation)), !!channelId, ["by-channel-relation", channelId, relation])
 }
 
 export function useChannelRosterRows(channelId: string, relation: "access" | "notify") {
@@ -855,7 +885,7 @@ export function useChannelRosterRows(channelId: string, relation: "access" | "no
 
 export function useCanonicalCommunityProfile(userId: string | null | undefined) {
   const preview = useCommunityPreviewProfiles()
-  const { registry, data } = useCollectionQuery("profiles", ({ row }) => eq(row.id, userId), !!userId)
+  const { registry, data } = useCollectionQuery("profiles", ({ row }) => eq(row.id, userId), !!userId, ["by-id", userId ?? ""])
   const profile = data?.[0]
   const presence = useSelector(registry?.runtime.ws ?? absentPresence, (state) => userId ? state.presenceByUserId.get(userId) : undefined)
   return useMemo(() => {
@@ -872,12 +902,12 @@ export function useAttentionScopes(): readonly AttentionScopeRow[] {
 }
 
 export function useServerAttentionScopes(serverId: string | null, enabled = true): readonly AttentionScopeRow[] {
-  const { data } = useCollectionQuery("attentionScopes", ({ row }) => eq(row.serverId, serverId ?? ""), enabled && !!serverId)
+  const { data } = useCollectionQuery("attentionScopes", ({ row }) => eq(row.serverId, serverId ?? ""), enabled && !!serverId, ["by-server", serverId ?? ""])
   return data ?? EMPTY_ATTENTION_SCOPES
 }
 
 export function useDmAttentionScopes(enabled = true): readonly AttentionScopeRow[] {
-  const { data } = useCollectionQuery("attentionScopes", ({ row }) => isNull(row.serverId), enabled)
+  const { data } = useCollectionQuery("attentionScopes", ({ row }) => isNull(row.serverId), enabled, ["dm"])
   return data ?? EMPTY_ATTENTION_SCOPES
 }
 
@@ -907,13 +937,15 @@ export function useChannelRefDirectoryProjection(): ChannelRefDirectory | undefi
 }
 
 function useForumSidebarRows(serverId: string) {
-  const serverProjection = useCollectionQuery("servers", ({ row }) => eq(row.id, serverId))
-  const channelProjection = useCollectionQuery("channels", ({ row }) => eq(row.serverId, serverId))
+  const serverProjection = useCollectionQuery("servers", ({ row }) => eq(row.id, serverId), true, ["by-id", serverId])
+  const channelProjection = useCollectionQuery("channels", ({ row }) => eq(row.serverId, serverId), true, ["by-server", serverId])
   const channels = channelProjection.data
   const channelIds = useMemo(() => (channels ?? []).map(row => row.id), [channels])
-  const membershipProjection = useCollectionQuery("channelMemberships", ({ row }) => inArray(row.channelId, channelIds))
+  const stableChannelIds = useStableIds(channelIds) ?? []
+  const membershipProjection = useCollectionQuery("channelMemberships", ({ row }) => inArray(row.channelId, [...stableChannelIds]), true, ["by-channels", stableChannelIds.join("\0")])
   const openerIds = useMemo(() => (channels ?? []).flatMap(row => row.parentMessageId ? [row.parentMessageId] : []), [channels])
-  const messageProjection = useCollectionQuery("messages", ({ row }) => inArray(row.id, openerIds))
+  const stableOpenerIds = useStableIds(openerIds) ?? []
+  const messageProjection = useCollectionQuery("messages", ({ row }) => inArray(row.id, [...stableOpenerIds]), true, ["by-ids", stableOpenerIds.join("\0")])
   const ready = serverProjection.isReady && channelProjection.isReady && membershipProjection.isReady && messageProjection.isReady
   return { registry: channelProjection.registry, ready, servers: serverProjection.data, channels,
     channelMemberships: membershipProjection.data, messages: messageProjection.data, attention: useServerAttentionScopes(serverId) }
@@ -939,7 +971,7 @@ export function useServerSidebarProjection(
 }
 
 export function useChannelReadStateProjection(channelId: string | null) {
-  const read = useCollectionQuery("readStates", ({ row }) => eq(row.channelId, channelId ?? ""), !!channelId)
+  const read = useCollectionQuery("readStates", ({ row }) => eq(row.channelId, channelId ?? ""), !!channelId, ["by-channel", channelId ?? ""])
   const clock = useCollectionRows("readStateClock")
   return { readState: read.data?.[0], hasSnapshot: (clock?.[0]?.revision ?? -1) >= 0 }
 }

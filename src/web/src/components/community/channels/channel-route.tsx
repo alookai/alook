@@ -1,7 +1,7 @@
 "use client"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ComponentProps } from "react"
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSearchParams } from "next/navigation"
 import { toastApiError } from "@/lib/api/client"
@@ -113,7 +113,12 @@ function ChannelRouteLayer({ serverParam, channelId, targetHref, routeCommitted 
     if (resume && captured.scope === scope) return
     if (!entryIntent && routeAnchorSeq === null && routeCommitted && captured.scope === scope) return
     const next = intentAnchorSeq !== undefined ? intentAnchorSeq : routeAnchorSeq
-    setCaptured(current => current.scope === scope && current.anchorSeq === next ? current : { scope, anchorSeq: next })
+    setCaptured(current => (
+      (current.scope === scope && current.anchorSeq === next)
+      || (current.anchorSeq === null && next === null)
+        ? current
+        : { scope, anchorSeq: next }
+    ))
   }, [resume, scope, captured.scope, entryIntent, intentAnchorSeq, routeAnchorSeq, routeCommitted, setCaptured])
   const routeModel = useChannelRouteModel(serverId, serverParam, channelId, currentUser.id, anchorSeq, searchParams.get("tag"))
   const content = <ChannelRouteFrame key={JSON.stringify([currentUser.id, serverId])}
@@ -152,7 +157,11 @@ function ChannelRouteFrame(target: RouteTarget) {
   const [parentReadEntry, setParentReadEntry] = useState({ channelId, inboxOpener, activated: false })
   // The exact opener can be claimed before the parent list reports its first intersections.
   // Keep the pause for this entry after the handoff removes its URL parameter.
-  if (parentReadEntry.channelId !== channelId || inboxOpener && parentReadEntry.inboxOpener?.nonce !== inboxOpener.nonce) {
+  const needsParentReadReset = (
+    parentReadEntry.channelId !== channelId
+    && (parentReadEntry.inboxOpener !== null || parentReadEntry.activated || inboxOpener !== null)
+  ) || Boolean(inboxOpener && parentReadEntry.inboxOpener?.nonce !== inboxOpener.nonce)
+  if (needsParentReadReset) {
     setParentReadEntry({ channelId, inboxOpener, activated: false })
   }
   const parentReadPaused = parentReadEntry.channelId === channelId
@@ -195,6 +204,15 @@ function ChannelRouteFrame(target: RouteTarget) {
     && !resolvingParent
     && (target.routeCommitted || (target.resume && routeModel.isForum && routeModel.routeHydrated)),
   )
+  const splitParentChannel = split && parent ? parent : null
+  const renderSplitParent = useCallback((parentChannel: NonNullable<typeof parent>) => (
+    <ThreadSplitParentSurface
+      key={JSON.stringify([currentUser.id, serverId, parentChannel.id])}
+      serverId={serverId} serverParam={serverParam} server={server} channel={parentChannel}
+      viewer={currentUser} onNavigateParent={navigateServerRoot}
+      channelRefCandidates={channelRefCandidates} uiHandlers={uiHandlers}
+      onOpenChild={enterThread} onOpenProfile={openProfile} onIdentity={onParentIdentity} />
+  ), [channelRefCandidates, currentUser, enterThread, navigateServerRoot, onParentIdentity, openProfile, server, serverId, serverParam, uiHandlers])
   return <div data-community-target-href={targetHref} className="flex min-h-0 min-w-0 flex-1 flex-col max-sm:fixed max-sm:inset-0 max-sm:z-20 max-sm:bg-background">
     <ServerMemberProvider serverId={serverId} currentUserId={currentUser.id} enabled={shareServerMembers}>
       <ThreadSplitView
@@ -202,15 +220,24 @@ function ChannelRouteFrame(target: RouteTarget) {
         split={split} layoutPending={layoutPending} resolvingParent={resolvingLayout || resolvingParent} conversationSubtype={isThread ? "thread" : routeModel.skeletonSubtype}
         revealScopeKey={parent?.id ?? channelId}
         parentReadPaused={parentReadPaused} onResumeParentRead={resumeParentRead}
-        parent={split && parent ? <ThreadSplitParentSurface
-          key={JSON.stringify([currentUser.id, serverId, parent.id])}
-          serverId={serverId} serverParam={serverParam} server={server} channel={parent}
-          viewer={currentUser} onNavigateParent={navigateServerRoot}
-          channelRefCandidates={channelRefCandidates} uiHandlers={uiHandlers}
-          onOpenChild={enterThread} onOpenProfile={openProfile} onIdentity={onParentIdentity} /> : null}
+        parent={splitParentChannel ? <DeferredSplitParentMount parent={splitParentChannel} renderParent={renderSplitParent} /> : null}
         thread={pane} />
     </ServerMemberProvider>
   </div>
+}
+
+function DeferredSplitParentMount<TParent>({
+  parent,
+  renderParent,
+}: {
+  parent: TParent
+  renderParent: (parent: TParent) => ReactNode
+}) {
+  // Defer mounting the background parent pane to a concurrent transition on
+  // initial mount so opening a thread paints the foreground thread on frame 1
+  // instead of mounting two full conversation trees inside one click frame.
+  const ready = useDeferredValue(true, false)
+  return ready ? renderParent(parent) : null
 }
 
 function QualifiedThreadSurface({ routeLifecycle, ...props }: ComponentProps<typeof ThreadChannelSurface> & {

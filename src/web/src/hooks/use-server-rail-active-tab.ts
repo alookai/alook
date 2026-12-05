@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { useEffect, useRef, useState, type RefObject } from "react"
 
 export type RailActiveTabGeometry = {
   readonly top: number
@@ -96,7 +96,9 @@ export function useServerRailActiveTab({
   const [geometry, setGeometry] = useState<RailActiveTabGeometry | null>(null)
   const prevStateRef = useRef<{ activeKey: string; layoutKey: string; kind: string } | null>(null)
 
-  useLayoutEffect(() => {
+  // Measure post-paint so switching servers never forces a synchronous
+  // getBoundingClientRect() layout + second ServerRail render inside the click LoAF.
+  useEffect(() => {
     const nav = navRef.current
     if (!nav) return
     const next = measureActiveTab(nav, scrollRef.current)

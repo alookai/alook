@@ -104,6 +104,7 @@ export function CommunityMentionList({
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+    enabled: Boolean(virtualized && geometry && command),
     count: virtualized && geometry && command ? items.length : 0,
     getScrollElement: () => listRef.current,
     estimateSize: (index) => (
@@ -262,6 +263,7 @@ export function ChannelRefList({
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+    enabled: Boolean(virtualized && geometry && visible),
     count: virtualized && geometry && visible ? items.length : 0,
     getScrollElement: () => listRef.current,
     estimateSize: () => CHANNEL_REF_ROW_ESTIMATE,

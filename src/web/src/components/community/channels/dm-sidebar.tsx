@@ -140,6 +140,7 @@ export const DmSidebar = memo(function DmSidebar({
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+    enabled: dms.length > 0,
     count: dms.length,
     getScrollElement: () => viewportRef.current,
     estimateSize: () => DM_ROW_ESTIMATE,

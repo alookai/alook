@@ -4,11 +4,13 @@ import {
   clearMessageListHeightCache,
   estimateFlatItemSize,
   getCachedItemSize,
+  getInitialObservedScrollRect,
   HEIGHT_CACHE_WIDTH_BUCKET_PX,
   MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE,
   MAX_HEIGHT_CACHE_SCOPES,
   normalizeViewportWidthBucket,
   recordMeasuredItemSize,
+  recordObservedScrollRect,
   resolveItemSize,
 } from "./message-list-height-cache"
 
@@ -166,5 +168,31 @@ describe("message-list-height-cache", () => {
     recordMeasuredItemSize("chan-resolve", item.key, 184, 640)
     expect(resolveItemSize("chan-resolve", item, 640)).toBe(184)
     expect(resolveItemSize("chan-resolve", item, 800)).toBe(estimateFlatItemSize(item, 800))
+  })
+
+  it("remembers observed scroll rects per scope with LRU eviction and clears on reset", () => {
+    expect(getInitialObservedScrollRect("chan-a")).toBeNull()
+
+    recordObservedScrollRect("chan-a", 0, 600)
+    expect(getInitialObservedScrollRect("chan-a")).toBeNull()
+
+    recordObservedScrollRect("chan-a", 912.4, 670.2)
+    expect(getInitialObservedScrollRect("chan-a")).toMatchObject({ width: 912, height: 670 })
+    expect(getInitialObservedScrollRect("chan-b")).toMatchObject({ width: 912, height: 670 })
+
+    recordObservedScrollRect("thread-1", 460, 670)
+    expect(getInitialObservedScrollRect("chan-a")).toMatchObject({ width: 912, height: 670 })
+    expect(getInitialObservedScrollRect("thread-1")).toMatchObject({ width: 460, height: 670 })
+
+    for (let i = 0; i < MAX_HEIGHT_CACHE_SCOPES + 4; i += 1) {
+      recordObservedScrollRect(`scope-rect-${i}`, 800 + i, 600)
+    }
+    expect(getInitialObservedScrollRect("chan-a")).toMatchObject({
+      width: 800 + MAX_HEIGHT_CACHE_SCOPES + 3,
+      height: 600,
+    })
+
+    clearMessageListHeightCache()
+    expect(getInitialObservedScrollRect("chan-a")).toBeNull()
   })
 })

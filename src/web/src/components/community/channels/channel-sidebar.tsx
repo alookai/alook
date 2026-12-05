@@ -234,6 +234,7 @@ function ChannelSidebarContent({
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const sidebarVirtualizer = useVirtualizer({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+    enabled: shouldVirtualize,
     count: shouldVirtualize ? flatEntries.length : 0,
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => {
