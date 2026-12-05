@@ -5,7 +5,10 @@ import {
   analyzeListScaling,
   analyzeNavigationLeak,
   analyzeResizeGeometry,
+  analyzeSidebarDragGeometry,
   analyzeLiveCssom,
+  isTimingOnlyFailure,
+  selectMedianTimingAnalysis,
 } from './trace-analyzer.mjs'
 
 const BENCH_PASSWORD = 'PerfBenchPassword123!'
@@ -27,6 +30,7 @@ export const ALL_DECLARED_SURFACES = [
   'server_switch',
   'dm_switch',
   'window_resize',
+  'sidebar_drag_resize',
   'forum_channel',
   'member_sidebar',
   'mobile_viewport',
@@ -371,7 +375,7 @@ async function drainPerfBuffers(page) {
   })
 }
 
-async function withCdpTrace(cdp, page, scenario, fn) {
+async function runSingleCdpTrace(cdp, page, scenario, fn) {
   const events = []
   const onData = ({ value }) => { if (Array.isArray(value)) events.push(...value) }
   cdp.on('Tracing.dataCollected', onData)
@@ -409,6 +413,28 @@ async function withCdpTrace(cdp, page, scenario, fn) {
     layoutShifts: shifts,
   })
   return { result, analysis }
+}
+
+async function withCdpTrace(cdp, page, scenario, fn, options = {}) {
+  const { confirmTimingBreach = true, beforeRetry = null } = options
+  const first = await runSingleCdpTrace(cdp, page, scenario, fn)
+  if (!confirmTimingBreach || !isTimingOnlyFailure(first.analysis)) {
+    return first
+  }
+
+  // Re-run only pure wall-clock timing breaches (LoAF > 200ms / forcedLayout > 50ms)
+  // twice more and take the median so transient shared-runner CPU spikes do not flake
+  // unrelated PRs while deterministic count/geometry errors fail immediately on attempt 1.
+  const samples = [first.analysis]
+  let lastResult = first.result
+  for (let retry = 0; retry < 2; retry++) {
+    if (typeof beforeRetry === 'function') await beforeRetry()
+    await settleFrames(page, 3)
+    const next = await runSingleCdpTrace(cdp, page, scenario, fn)
+    lastResult = next.result
+    samples.push(next.analysis)
+  }
+  return { result: lastResult, analysis: selectMedianTimingAnalysis(samples) }
 }
 
 async function sampleCdpMetrics(cdp) {
@@ -501,6 +527,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
   const leakProbes = []
   let cssomAnalysis = null
   let resizeGeometry = null
+  let sidebarDragGeometry = null
   const runtimeErrors = []
 
   page.on('pageerror', err => runtimeErrors.push(`pageerror: ${err.message}`))
@@ -669,15 +696,25 @@ export async function runRuntimeProbe({ root, webUrl }) {
     {
       const editor = page.locator('[data-testid="community-composer-input"]').first()
       if (await editor.count()) {
+        const clearComposer = async () => {
+          await editor.click()
+          await page.keyboard.press('Meta+A').catch(() => {})
+          await page.keyboard.press('Control+A').catch(() => {})
+          await page.keyboard.press('Backspace').catch(() => {})
+        }
         await editor.click()
-        const { analysis } = await withCdpTrace(cdp, page, 'composer_typing', async () => {
-          await page.keyboard.type('Checking O(1) style recalc!', { delay: 12 })
-          await settleFrames(page, 2)
-        })
+        const { analysis } = await withCdpTrace(
+          cdp,
+          page,
+          'composer_typing',
+          async () => {
+            await page.keyboard.type('Checking O(1) style recalc!', { delay: 12 })
+            await settleFrames(page, 2)
+          },
+          { beforeRetry: clearComposer },
+        )
         scenarioTraces.push(analysis)
-        await page.keyboard.press('Meta+A').catch(() => {})
-        await page.keyboard.press('Control+A').catch(() => {})
-        await page.keyboard.press('Backspace').catch(() => {})
+        await clearComposer()
       }
     }
 
@@ -876,6 +913,134 @@ export async function runRuntimeProbe({ root, webUrl }) {
       resizeGeometry = analyzeResizeGeometry({ sidebarBounceMaxPx, shellTopDriftPx, userBarDesyncMaxPx })
     }
 
+    // 13b. Traced sidebar_drag_resize (toggle Inbox first, then off-center ±3px hit-zone drag + post-drag channel-switch UserBar check)
+    {
+      const handleLoc = page.locator('[data-alook="app-surface"] [data-slot="resizable-handle"]:visible').first()
+      if (await handleLoc.count()) {
+        coveredSurfaces.add('sidebar_drag_resize')
+        // Exercise open/close Inbox immediately before sidebar drag to catch Inbox overlay/pointer-capture regressions
+        const inboxTrigger = page.locator('[data-testid="community-inbox-trigger"]').first()
+        if (await inboxTrigger.count()) {
+          await inboxTrigger.click()
+          await page.locator('[data-testid="community-inbox-tab-list"]').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
+          await settleFrames(page, 2)
+          await page.keyboard.press('Escape')
+          await page.locator('[data-testid="community-inbox-tab-list"]').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+          await settleFrames(page, 2)
+        }
+        const readSidebarUserBar = () => page.evaluate(() => {
+          const sb = document.querySelector('[data-alook="shell-sidebar"]')?.getBoundingClientRect()
+          const ub = document.querySelector('[data-testid="community-user-bar"]')?.getBoundingClientRect()
+          return {
+            sidebarW: sb ? sb.width : 0,
+            sidebarRight: sb ? sb.right : 0,
+            userBarRight: ub ? ub.right : 0,
+          }
+        })
+        const initGeom = await readSidebarUserBar()
+        const baselineOffset = initGeom.userBarRight - initGeom.sidebarRight
+        let widthAfterForward = initGeom.sidebarW
+        let widthAfterReturn = initGeom.sidebarW
+        let dragUserBarDesyncMaxPx = 0
+        let postSwitchUserBarDesyncPx = 0
+
+        // Engage pointerdown + first pointermove before tracing so react-resizable-panels's
+        // one-time global cursor stylesheet (`*, *:hover { cursor: ew-resize !important }`)
+        // and body user-select lock do not mask per-frame pointermove regressions.
+        // Keep the total forward drag (+36px) strictly inside the sidebar's unclamped
+        // maxSize headroom (~+43px) so react-resizable-panels does not swap the global
+        // cursor rule (`ew-resize` -> `w-resize`) at the clamp boundary mid-trace.
+        const box1 = await handleLoc.boundingBox()
+        let dragStartX = 0
+        let dragStartY = 0
+        if (box1) {
+          dragStartX = Math.round(box1.x + box1.width / 2 + 3)
+          dragStartY = Math.round(box1.y + box1.height / 2)
+          await page.mouse.move(dragStartX, dragStartY)
+          await page.mouse.down()
+          await page.mouse.move(dragStartX + 4, dragStartY)
+          await settleFrames(page, 2)
+        }
+        const { analysis } = await withCdpTrace(cdp, page, 'sidebar_drag_resize', async () => {
+          if (box1) {
+            for (let step = 2; step <= 9; step++) {
+              await page.mouse.move(dragStartX + step * 4, dragStartY)
+              await settleFrames(page, 1)
+              if (step % 4 === 0) {
+                const g = await readSidebarUserBar()
+                dragUserBarDesyncMaxPx = Math.max(dragUserBarDesyncMaxPx, Math.abs((g.userBarRight - g.sidebarRight) - baselineOffset))
+              }
+            }
+            const afterFwd = await readSidebarUserBar()
+            widthAfterForward = afterFwd.sidebarW
+            dragUserBarDesyncMaxPx = Math.max(dragUserBarDesyncMaxPx, Math.abs((afterFwd.userBarRight - afterFwd.sidebarRight) - baselineOffset))
+          }
+        }, { confirmTimingBreach: false })
+        await page.mouse.up()
+        await settleFrames(page, 2)
+        const settledFwd = await readSidebarUserBar()
+        widthAfterForward = settledFwd.sidebarW
+        dragUserBarDesyncMaxPx = Math.max(dragUserBarDesyncMaxPx, Math.abs((settledFwd.userBarRight - settledFwd.sidebarRight) - baselineOffset))
+
+        // Return off-center (-3px) drag to verify opposite hit-zone edge also unlocks & resizes cleanly
+        const box2 = await handleLoc.boundingBox()
+        if (box2) {
+          const startX = Math.round(box2.x + box2.width / 2 - 3)
+          const startY = Math.round(box2.y + box2.height / 2)
+          await page.mouse.move(startX, startY)
+          await page.mouse.down()
+          for (let step = 1; step <= 8; step++) {
+            await page.mouse.move(startX - step * 4, startY)
+            await settleFrames(page, 1)
+            if (step % 4 === 0) {
+              const g = await readSidebarUserBar()
+              dragUserBarDesyncMaxPx = Math.max(dragUserBarDesyncMaxPx, Math.abs((g.userBarRight - g.sidebarRight) - baselineOffset))
+            }
+          }
+          await page.mouse.up()
+          await settleFrames(page, 2)
+          const afterRet = await readSidebarUserBar()
+          widthAfterReturn = afterRet.sidebarW
+          dragUserBarDesyncMaxPx = Math.max(dragUserBarDesyncMaxPx, Math.abs((afterRet.userBarRight - afterRet.sidebarRight) - baselineOffset))
+        }
+
+        // Trigger Inbox toggle + channel-switch re-renders after drag to catch UserBar snap-back desync
+        if (await inboxTrigger.count()) {
+          await inboxTrigger.click()
+          await page.locator('[data-testid="community-inbox-tab-list"]').waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
+          await settleFrames(page, 2)
+          const afterInboxOpen = await readSidebarUserBar()
+          postSwitchUserBarDesyncPx = Math.max(postSwitchUserBarDesyncPx, Math.abs((afterInboxOpen.userBarRight - afterInboxOpen.sidebarRight) - baselineOffset))
+          await page.keyboard.press('Escape')
+          await page.locator('[data-testid="community-inbox-tab-list"]').waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+          await settleFrames(page, 2)
+          const afterInboxClose = await readSidebarUserBar()
+          postSwitchUserBarDesyncPx = Math.max(postSwitchUserBarDesyncPx, Math.abs((afterInboxClose.userBarRight - afterInboxClose.sidebarRight) - baselineOffset))
+        }
+
+        await page.locator(`[data-testid="community-channel-row-${dataset.serverA.betaCh}"]`).click()
+        await waitForPainted(page, dataset.serverA.betaCh, 5)
+        await settleFrames(page, 2)
+        const afterSwitch1 = await readSidebarUserBar()
+        postSwitchUserBarDesyncPx = Math.max(postSwitchUserBarDesyncPx, Math.abs((afterSwitch1.userBarRight - afterSwitch1.sidebarRight) - baselineOffset))
+
+        await page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]`).click()
+        await waitForPainted(page, dataset.serverA.largeCh, 5)
+        await settleFrames(page, 2)
+        const afterSwitch2 = await readSidebarUserBar()
+        postSwitchUserBarDesyncPx = Math.max(postSwitchUserBarDesyncPx, Math.abs((afterSwitch2.userBarRight - afterSwitch2.sidebarRight) - baselineOffset))
+
+        scenarioTraces.push(analysis)
+        sidebarDragGeometry = analyzeSidebarDragGeometry({
+          edgeDragDeltaPx: widthAfterForward - initGeom.sidebarW,
+          returnDragDeltaPx: widthAfterForward - widthAfterReturn,
+          expectedMinDeltaPx: 20,
+          userBarDesyncMaxPx: dragUserBarDesyncMaxPx,
+          postSwitchUserBarDesyncPx,
+        })
+      }
+    }
+
     // 14. Traced member_sidebar_toggle
     {
       const memberBtn = page.locator('header button[aria-label="Member list"]:visible').first()
@@ -979,6 +1144,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
     scalingProbes,
     leakProbes,
     resizeGeometry,
+    sidebarDragGeometry,
     scenarioTraces,
     surfaceCoverage: {
       declared: ALL_DECLARED_SURFACES.length,

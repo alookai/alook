@@ -5,7 +5,10 @@ import {
   analyzeListScaling,
   analyzeNavigationLeak,
   analyzeResizeGeometry,
+  analyzeSidebarDragGeometry,
   analyzeLiveCssom,
+  isTimingOnlyFailure,
+  selectMedianTimingAnalysis,
 } from './trace-analyzer.mjs'
 
 test('catches forced synchronous layout with exact JS stack trace and ignores normal frame commits', () => {
@@ -185,8 +188,8 @@ test('attributes LoAF forced-layout stalls, INP breaches, CLS shifts, resize bou
     'runtime-loaf-inp-breach',
     'runtime-layout-shift',
   ])
-  assert.equal(traceRes.hazards[0].severity, 'warning')
-  assert.equal(traceRes.hazards[1].severity, 'warning')
+  assert.equal(traceRes.hazards[0].severity, 'error')
+  assert.equal(traceRes.hazards[1].severity, 'error')
   assert.equal(traceRes.hazards[2].severity, 'error')
 
   const resizeRes = analyzeResizeGeometry({ sidebarBounceMaxPx: 72.52, shellTopDriftPx: 0, userBarDesyncMaxPx: 3.5 })
@@ -204,4 +207,120 @@ test('attributes LoAF forced-layout stalls, INP breaches, CLS shifts, resize bou
     'runtime-cssom-root-has',
     'runtime-cssom-leaked-container-query',
   ])
+})
+
+test('blocks switch forced-reflow loops, timer storms, switch/drag INP breaches, and sidebar drag regressions as errors', () => {
+  const loopEvents = Array.from({ length: 6 }, () => ({
+    ph: 'X',
+    name: 'UpdateLayoutTree',
+    dur: 3200,
+    args: {
+      elementCount: 45,
+      beginData: {
+        stackTrace: [
+          { functionName: 'measureElement', url: 'http://localhost:3000/_next/static/chunks/virt.js', lineNumber: 12, columnNumber: 4 },
+        ],
+      },
+    },
+  }))
+  const timerEvents = Array.from({ length: 120 }, () => ({ ph: 'X', name: 'TimerFire', dur: 150 }))
+
+  const switchRes = analyzeScenarioTrace({
+    scenario: 'warm_server_switch',
+    totalDomNodes: 1100,
+    traceEvents: [...loopEvents, ...timerEvents],
+    loafEntries: [{ duration: 245, blockingDuration: 195, scripts: [] }],
+  })
+  const switchRules = new Map(switchRes.hazards.map(h => [h.ruleId, h.severity]))
+  assert.equal(switchRules.get('runtime-forced-reflow-loop'), 'error')
+  assert.equal(switchRules.get('runtime-loaf-inp-breach'), 'error')
+  assert.equal(switchRules.get('runtime-timer-fire-storm'), 'error')
+  assert.equal(switchRes.metrics.timerFireCount, 120)
+
+  const dragTrace = analyzeScenarioTrace({
+    scenario: 'sidebar_drag_resize',
+    totalDomNodes: 1000,
+    traceEvents: [
+      {
+        ph: 'X',
+        name: 'UpdateLayoutTree',
+        dur: 8000,
+        args: {
+          elementCount: 600,
+          beginData: {
+            stackTrace: [
+              { functionName: 'syncDesktopUserBarWidth', url: 'http://localhost:3000/_next/static/chunks/shell.js', lineNumber: 20, columnNumber: 2 },
+            ],
+          },
+        },
+      },
+    ],
+    loafEntries: [{ duration: 215, blockingDuration: 165, scripts: [] }],
+  })
+  const dragRules = new Map(dragTrace.hazards.map(h => [h.ruleId, h.severity]))
+  assert.equal(dragRules.get('runtime-forced-synchronous-layout'), 'error')
+  assert.equal(dragRules.get('runtime-style-recalc-blast-radius'), 'error')
+  assert.equal(dragRules.get('runtime-loaf-inp-breach'), 'error')
+
+  const stuckDrag = analyzeSidebarDragGeometry({
+    edgeDragDeltaPx: 0,
+    returnDragDeltaPx: 0,
+    userBarDesyncMaxPx: 0,
+    postSwitchUserBarDesyncPx: 42,
+  })
+  assert.deepEqual(stuckDrag.hazards.map(h => h.ruleId), [
+    'runtime-sidebar-drag-stuck',
+    'runtime-sidebar-drag-userbar-desync',
+  ])
+  assert.ok(stuckDrag.hazards.every(h => h.severity === 'error'))
+
+  const cleanDrag = analyzeSidebarDragGeometry({
+    edgeDragDeltaPx: 55,
+    returnDragDeltaPx: 38,
+    userBarDesyncMaxPx: 0.5,
+    postSwitchUserBarDesyncPx: 0.25,
+  })
+  assert.equal(cleanDrag.hazards.length, 0)
+})
+
+test('confirm-on-timing-breach median suppresses 1/3 runner spikes while blocking 2/3 regressions and all deterministic errors', () => {
+  const passSample = analyzeScenarioTrace({
+    scenario: 'member_sidebar_toggle',
+    totalDomNodes: 1000,
+    traceEvents: [],
+    loafEntries: [{ duration: 72, blockingDuration: 22, scripts: [] }],
+  })
+  const timingSpike = analyzeScenarioTrace({
+    scenario: 'member_sidebar_toggle',
+    totalDomNodes: 1000,
+    traceEvents: [],
+    loafEntries: [{
+      duration: 108,
+      blockingDuration: 58,
+      scripts: [{ invoker: 'click', invokerType: 'event-listener', sourceURL: '/a.js', sourceFunctionName: 'toggle', duration: 90, forcedStyleAndLayoutDuration: 56 }],
+    }],
+  })
+  const detFail = analyzeScenarioTrace({
+    scenario: 'warm_channel_switch',
+    totalDomNodes: 1000,
+    traceEvents: Array.from({ length: 120 }, () => ({ ph: 'X', name: 'TimerFire', dur: 100 })),
+    loafEntries: [{ duration: 220, blockingDuration: 170, scripts: [] }],
+  })
+
+  assert.equal(isTimingOnlyFailure(passSample), false)
+  assert.equal(isTimingOnlyFailure(timingSpike), true)
+  assert.equal(isTimingOnlyFailure(detFail), false)
+
+  // 1/3 transient spike -> median passes cleanly
+  const transient = selectMedianTimingAnalysis([timingSpike, passSample, passSample])
+  assert.equal(transient.hazards.length, 0)
+  assert.equal(transient.confirmationSamples.length, 3)
+
+  // 2/3 sustained breach -> median still hard-fails as error
+  const sustained = selectMedianTimingAnalysis([timingSpike, passSample, timingSpike])
+  assert.equal(sustained.hazards.some(h => h.ruleId === 'runtime-loaf-forced-layout-stall' && h.severity === 'error'), true)
+
+  // Deterministic error on any attempt is NEVER masked by median selection
+  const neverMasked = selectMedianTimingAnalysis([passSample, detFail, passSample])
+  assert.equal(neverMasked.hazards.some(h => h.ruleId === 'runtime-timer-fire-storm' && h.severity === 'error'), true)
 })

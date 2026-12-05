@@ -61,3 +61,43 @@ test('marks run failed when static or runtime error hazards exist and includes a
   assert.match(md, /src\/web\/src\/app\/globals\.css:12/)
   assert.match(md, /css-root-has-selector/)
 })
+
+test('fails run and renders markdown section when sidebarDragGeometry reports error hazards', () => {
+  const report = buildReport({
+    head: 'deadbeef',
+    css: { filesScanned: 1, totalRules: 1, hasSelectors: [], containerQueries: [], containerDeclarations: [], hazards: [] },
+    source: { filesScanned: 1, mutationObservers: [], resizeObservers: [], layoutReadSites: [], hazards: [] },
+    runtime: {
+      webUrl: 'http://localhost:3160',
+      runtimeErrors: [],
+      cssomAnalysis: { route: '/c', rootHasCount: 0, leakedContainerCount: 0, hazards: [] },
+      scalingProbes: [],
+      leakProbes: [],
+      resizeGeometry: { sidebarBounceMaxPx: 0, shellTopDriftPx: 0, userBarDesyncMaxPx: 0, hazards: [] },
+      sidebarDragGeometry: {
+        edgeDragDeltaPx: 0,
+        returnDragDeltaPx: 0,
+        userBarDesyncMaxPx: 32,
+        postSwitchUserBarDesyncPx: 40,
+        hazards: [
+          {
+            ruleId: 'runtime-sidebar-drag-stuck',
+            severity: 'error',
+            reason: 'Off-center sidebar handle drag failed to resize sidebar.',
+          },
+        ],
+      },
+      scenarioTraces: [],
+      surfaceCoverage: {
+        declared: ALL_DECLARED_SURFACES.length,
+        covered: [...ALL_DECLARED_SURFACES],
+        uncovered: [],
+        coveragePercent: 100,
+      },
+    },
+  })
+  assert.equal(report.outcome, 'failed')
+  const md = markdownReport(report)
+  assert.match(md, /Sidebar Drag & Post-Drag UserBar Alignment/)
+  assert.match(md, /runtime-sidebar-drag-stuck/)
+})

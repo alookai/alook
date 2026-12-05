@@ -65,3 +65,70 @@ export function Indicator({ open }: { open: boolean }) {
   ])
   assert.deepEqual(res.hazards.map(h => h.line), [3, 4, 8])
 })
+
+test('catches synchronous layout reads and root CSS variable writes inside onResize callbacks', () => {
+  const tsx = `
+import { useCallback, useRef } from "react"
+export function BadShell() {
+  const shellBodyRef = useRef<HTMLDivElement>(null)
+  const sidebarRef = useRef<HTMLDivElement>(null)
+  const applyWidth = useCallback((w: number) => {
+    shellBodyRef.current?.style.setProperty("--community-desktop-sidebar-width", \`\${w}px\`)
+  }, [])
+  const onSidebarResize = useCallback(() => {
+    const w = sidebarRef.current?.getBoundingClientRect().width ?? 0
+    applyWidth(w)
+  }, [applyWidth])
+  return <ResizablePanel onResize={onSidebarResize} />
+}
+export function GoodShell() {
+  const shellBodyRef = useRef<HTMLDivElement>(null)
+  const userBarRef = useRef<HTMLDivElement>(null)
+  const isResizingRef = useRef(false)
+  const onSidebarResize = useCallback((size: { inPixels: number }) => {
+    if (isResizingRef.current) {
+      userBarRef.current?.style.setProperty("--local-width", \`\${size.inPixels}px\`)
+      return
+    }
+    shellBodyRef.current?.style.setProperty("--settled-width", \`\${size.inPixels}px\`)
+  }, [])
+  return <ResizablePanel onResize={onSidebarResize} />
+}
+`
+  const res = analyzeSourceContent('src/web/src/components/shell.tsx', tsx)
+  assert.deepEqual(res.hazards.map(h => h.ruleId), [
+    'ts-sync-layout-read-in-resize-callback',
+    'ts-root-css-var-in-resize-callback',
+  ])
+})
+
+test('catches synchronous layout reads and root CSS variable writes inside pointermove listeners while allowing viewport resize geometry reads', () => {
+  const tsx = `
+import { useEffect, useRef } from "react"
+export function DragListeners() {
+  const shellBodyRef = useRef<HTMLDivElement>(null)
+  const boxRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const onMove = () => {
+      const w = boxRef.current?.getBoundingClientRect().width ?? 0
+      shellBodyRef.current?.style.setProperty("--sidebar-w", \`\${w}px\`)
+    }
+    const onViewportResize = () => {
+      boxRef.current?.getBoundingClientRect()
+    }
+    window.addEventListener("pointermove", onMove)
+    window.addEventListener("resize", onViewportResize)
+    return () => {
+      window.removeEventListener("pointermove", onMove)
+      window.removeEventListener("resize", onViewportResize)
+    }
+  }, [])
+  return null
+}
+`
+  const res = analyzeSourceContent('src/web/src/components/drag-listeners.tsx', tsx)
+  assert.deepEqual(res.hazards.map(h => h.ruleId), [
+    'ts-sync-layout-read-in-resize-callback',
+    'ts-root-css-var-in-resize-callback',
+  ])
+})
