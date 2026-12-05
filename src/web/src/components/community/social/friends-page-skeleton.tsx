@@ -13,8 +13,8 @@ export function FriendsPageSkeleton({
       aria-label="Loading friends"
       className="flex min-h-0 min-w-0 flex-1 flex-col gap-2"
     >
-      <div className="shrink-0 px-4">
-        <header data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex min-h-12 items-center gap-2 border-b border-border/40 pt-4 pb-2.5`}>
+      <div className="shrink-0 px-4 max-sm:border-b max-sm:border-border/40">
+        <header data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex h-12 items-center gap-2 sm:h-auto sm:min-h-12 sm:border-b sm:border-border/40 sm:pt-4 sm:pb-2.5`}>
           {reserveBackSlot && (
             <Skeleton data-slot="loading-back-placeholder" aria-hidden className="size-7 shrink-0 rounded-md sm:hidden" />
           )}

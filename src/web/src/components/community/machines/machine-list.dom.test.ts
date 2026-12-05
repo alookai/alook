@@ -466,14 +466,14 @@ describe("machine daemon update UI", () => {
       .toHaveClass("overflow-y-auto", "scrollbar-none")
     expect(renderer.container.querySelector('[data-slot="scroll-area-content"]'))
       .toHaveClass("flex", "flex-col", "gap-6", "p-6")
-    expect(withExactClass(renderer.container,
-      "flex flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between"))
-      .toHaveLength(1)
-    expect(withExactClass(renderer.container, "flex min-w-0 flex-col gap-1")).toHaveLength(1)
-    expect(withExactClass(renderer.container, "w-full sm:w-fit sm:shrink-0")).toHaveLength(1)
+    expect(renderer.container.querySelector('[data-slot="community-machines-heading"]')?.className)
+      .toBe("flex items-center justify-between gap-4")
+    expect(renderer.container.querySelector('[data-slot="community-machines-heading-copy"]')?.className)
+      .toBe("flex min-w-0 flex-1 flex-col gap-1")
+    expect(renderer.container.querySelector('[data-slot="community-machines-heading-action"]')?.className)
+      .toBe("w-fit shrink-0")
     expect(withExactClass(renderer.container, "flex flex-col gap-3")).toHaveLength(1)
-    expect(withExactClass(renderer.container,
-      "h-11 w-full rounded-md sm:h-9 sm:w-36")).toHaveLength(1)
+    expect(withExactClass(renderer.container, "h-8 w-36 rounded-md")).toHaveLength(1)
   })
 
   it("uses the same responsive header footprint after Machines load", async () => {
@@ -481,15 +481,12 @@ describe("machine daemon update UI", () => {
     const renderer = render(React.createElement(MachineList))
 
     const heading = renderer.container.querySelector('[data-slot="community-machines-heading"]')!
-    expect(heading.className).toBe(
-      "flex flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between",
-    )
+    expect(heading.className).toBe("flex items-center justify-between gap-4")
     expect(renderer.container.querySelector('[data-slot="community-machines-heading-copy"]')?.className)
-      .toBe("flex min-w-0 flex-col gap-1")
+      .toBe("flex min-w-0 flex-1 flex-col gap-1")
     expect(renderer.container.querySelector('[data-slot="community-machines-heading-action"]')?.className)
-      .toBe("w-full sm:w-fit sm:shrink-0")
-    expect(renderer.getByTestId(tid.machinePairOpen).className)
-      .toBe("min-h-11 w-full sm:min-h-9 sm:w-auto")
+      .toBe("w-fit shrink-0")
+    expect(renderer.getByTestId(tid.machinePairOpen).className).toBe("")
   })
 
   it("turns a loading Back request into an inert skeleton slot", () => {

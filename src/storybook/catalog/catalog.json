@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 399,
+    "composition": 400,
     "environment": 14,
     "direct": 178,
     "nonvisual": 34
@@ -2257,6 +2257,7 @@
       "application": "Web",
       "candidates": [
         "BotPiiPanel",
+        "BotPiiSkeleton",
         "BotPiiWorkspace"
       ],
       "kind": "composition",
@@ -3274,6 +3275,29 @@
         }
       ],
       "reason": "The authored story mounts GroupDmAvatar directly across empty, single, pair, and 2x2 collage sizes."
+    },
+    {
+      "source": "src/web/src/components/community/home-mobile-header.tsx",
+      "application": "Web",
+      "candidates": [
+        "HomeMobileHeader"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-community-shell--bots-empty",
+          "region": "Shared mobile header bar with Back button and page title used by My Bots, Machines, and Privacy"
+        },
+        {
+          "story": "web-pages-community-shell--machines-empty",
+          "region": "Shared mobile header bar on Machines route"
+        },
+        {
+          "story": "web-pages-community-shell--privacy-empty",
+          "region": "Shared mobile header bar on Privacy route"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/image-crop-dialog.tsx",

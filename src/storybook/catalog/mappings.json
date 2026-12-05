@@ -1174,6 +1174,24 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/home-mobile-header.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-community-shell--bots-empty",
+        "region": "Shared mobile header bar with Back button and page title used by My Bots, Machines, and Privacy"
+      },
+      {
+        "story": "web-pages-community-shell--machines-empty",
+        "region": "Shared mobile header bar on Machines route"
+      },
+      {
+        "story": "web-pages-community-shell--privacy-empty",
+        "region": "Shared mobile header bar on Privacy route"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/machines/guide-me-avatar-motion.tsx": {
     "kind": "composition",
     "examples": [

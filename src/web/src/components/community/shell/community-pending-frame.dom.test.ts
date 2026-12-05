@@ -18,6 +18,12 @@ vi.mock("@/components/community/bots/bot-list-view", () => ({
     "data-reserve-back-slot": String(Boolean(reserveBackSlot)),
   }),
 }))
+vi.mock("@/components/community/bots/bot-pii-panel", () => ({
+  BotPiiSkeleton: ({ reserveBackSlot }: { reserveBackSlot?: boolean }) => createElement("div", {
+    "data-testid": "privacy-skeleton",
+    "data-reserve-back-slot": String(Boolean(reserveBackSlot)),
+  }),
+}))
 vi.mock("@/components/community/social/friends-page-skeleton", () => ({
   FriendsPageSkeleton: ({ reserveBackSlot }: { reserveBackSlot?: boolean }) => createElement("div", {
     "data-testid": "friends-skeleton",
@@ -73,7 +79,7 @@ describe("CommunityPendingFrame", () => {
     expect(rendered.container.querySelectorAll("header, button, a, form, textarea")).toHaveLength(0)
   })
 
-  it.each(["/c/me/dm_1", "/c/me/machines", "/c/me/bots", "/c/me/friends"])(
+  it.each(["/c/me/dm_1", "/c/me/machines", "/c/me/bots", "/c/me/friends", "/c/me/privacy"])(
     "keeps the known layout for %s", (href) => {
       const rendered = renderFrame(href)
       expect(rendered.container.querySelector('[aria-label="Resolving community route"]'))
@@ -88,6 +94,10 @@ describe("CommunityPendingFrame", () => {
 
     rendered = renderFrame("/c/me/bots")
     expect(screen.getByTestId("bot-skeleton")).toHaveAttribute("data-reserve-back-slot", "true")
+    rendered.unmount()
+
+    rendered = renderFrame("/c/me/privacy")
+    expect(screen.getByTestId("privacy-skeleton")).toHaveAttribute("data-reserve-back-slot", "true")
     rendered.unmount()
 
     renderFrame("/c/me/friends#new")
