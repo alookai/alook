@@ -8,6 +8,7 @@ export function buildReport({ head, css, source, runtime = null }) {
     for (const p of runtime.scalingProbes ?? []) runtimeHazards.push(...p.hazards)
     for (const p of runtime.leakProbes ?? []) runtimeHazards.push(...p.hazards)
     if (runtime.resizeGeometry?.hazards) runtimeHazards.push(...runtime.resizeGeometry.hazards)
+    if (runtime.sidebarDragGeometry?.hazards) runtimeHazards.push(...runtime.sidebarDragGeometry.hazards)
     for (const t of runtime.scenarioTraces ?? []) runtimeHazards.push(...t.hazards)
   }
 
@@ -125,6 +126,17 @@ export function markdownReport(report) {
       )
     }
 
+    if (report.runtime.sidebarDragGeometry) {
+      const d = report.runtime.sidebarDragGeometry
+      lines.push(
+        '### Sidebar Drag & Post-Drag UserBar Alignment',
+        `- Off-center handle drag Δ: forward **${d.edgeDragDeltaPx}px**, return **${d.returnDragDeltaPx}px** (invariant: ≥ 20px)`,
+        `- Mid-drag UserBar desync max: **${d.userBarDesyncMaxPx}px** (invariant: ≤ 1px)`,
+        `- Post-drag channel-switch UserBar desync max: **${d.postSwitchUserBarDesyncPx}px** (invariant: ≤ 1px)`,
+        '',
+      )
+    }
+
     if (report.runtime.leakProbes?.length) {
       lines.push('### Repeated-Cycle Navigation Leak Probes', '', '| Cycle | Samples (Nodes) | Samples (Listeners) | Net ΔNodes | Net ΔListeners |', '|---|---|---|---:|---:|')
       for (const p of report.runtime.leakProbes) {
@@ -137,12 +149,12 @@ export function markdownReport(report) {
       lines.push(
         '### Blink Trace Metrics by Scenario',
         '',
-        '| Scenario | DOM | Max Style Recalc Els | Max Dirty Layout Objs | Forced Reflow Sites | Max LoAF (ms) | CLS |',
-        '|---|---:|---:|---:|---:|---:|---:|',
+        '| Scenario | DOM | Max Style Recalc Els | Max Dirty Layout Objs | Forced Reflow Sites | TimerFire | Max LoAF (ms) | CLS |',
+        '|---|---:|---:|---:|---:|---:|---:|---:|',
       )
       for (const t of report.runtime.scenarioTraces) {
         const m = t.metrics
-        lines.push(`| \`${t.scenario}\` | ${m.totalDomNodes} | ${m.recalcMaxElements} | ${m.layoutMaxDirtyObjects} | ${m.forcedReflowSites} | ${m.maxLoafMs} | ${m.clsScore} |`)
+        lines.push(`| \`${t.scenario}\` | ${m.totalDomNodes} | ${m.recalcMaxElements} | ${m.layoutMaxDirtyObjects} | ${m.forcedReflowSites} | ${m.timerFireCount ?? 0} | ${m.maxLoafMs} | ${m.clsScore} |`)
       }
       lines.push('')
 

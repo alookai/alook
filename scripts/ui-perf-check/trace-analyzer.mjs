@@ -13,12 +13,84 @@ export const LOCAL_O1_SCENARIOS = new Set([
   'message_hover_sweep',
   'composer_typing',
   'message_click',
+  'sidebar_drag_resize',
 ])
 
 export const ZERO_FULL_LAYOUT_SCENARIOS = new Set([
   'message_hover_sweep',
   'composer_typing',
 ])
+
+export const SWITCH_SCENARIOS = new Set([
+  'warm_channel_switch',
+  'warm_server_switch',
+  'warm_dm_switch',
+])
+
+export const FORCED_REFLOW_LOOP_SCENARIOS = new Set([
+  ...SWITCH_SCENARIOS,
+])
+
+export const FORCED_REFLOW_LOOP_MIN_COUNT = 6
+export const SWITCH_TIMER_FIRE_STORM_MAX = 100
+
+export const TIMING_ONLY_HAZARD_RULES = new Set([
+  'runtime-loaf-inp-breach',
+  'runtime-loaf-forced-layout-stall',
+])
+
+export function isTimingOnlyFailure(analysis) {
+  const errors = (analysis?.hazards ?? []).filter(h => h.severity === 'error')
+  return errors.length > 0 && errors.every(h => TIMING_ONLY_HAZARD_RULES.has(h.ruleId))
+}
+
+function maxForcedLayoutOf(analysis) {
+  const loafs = analysis?.loafs ?? []
+  return loafs.length ? Math.max(...loafs.map(l => Number(l.totalForcedLayoutMs ?? 0))) : 0
+}
+
+/**
+ * Confirm-on-timing-breach median selector (3 samples).
+ * - Never masks deterministic (non-timing) errors on any attempt.
+ * - For pure wall-clock LoAF/forced-layout timing breaches, selects the median
+ *   sample ordered by (hasTimingError, maxLoafMs, maxForcedLayoutMs):
+ *   1/3 transient runner spikes pass; >= 2/3 sustained breaches still hard-fail.
+ */
+export function selectMedianTimingAnalysis(samples) {
+  if (!Array.isArray(samples) || samples.length === 0) return null
+  if (samples.length === 1) return samples[0]
+
+  const detFail = samples.find(a =>
+    (a?.hazards ?? []).some(h => h.severity === 'error' && !TIMING_ONLY_HAZARD_RULES.has(h.ruleId)),
+  )
+  const score = (a) => {
+    const hasTimingErr = (a?.hazards ?? []).some(
+      h => h.severity === 'error' && TIMING_ONLY_HAZARD_RULES.has(h.ruleId),
+    ) ? 1 : 0
+    return [
+      hasTimingErr,
+      Number(a?.metrics?.maxLoafMs ?? 0),
+      maxForcedLayoutOf(a),
+    ]
+  }
+  const sorted = [...samples].sort((a, b) => {
+    const sa = score(a)
+    const sb = score(b)
+    for (let i = 0; i < sa.length; i++) {
+      if (sa[i] !== sb[i]) return sa[i] - sb[i]
+    }
+    return 0
+  })
+  const chosen = detFail ?? sorted[Math.floor(sorted.length / 2)]
+  return {
+    ...chosen,
+    confirmationSamples: samples.map(s => ({
+      maxLoafMs: round2(Number(s?.metrics?.maxLoafMs ?? 0)),
+      maxForcedLayoutMs: round2(maxForcedLayoutOf(s)),
+      errorCount: (s?.hazards ?? []).filter(h => h.severity === 'error').length,
+    })),
+  }
+}
 
 function round2(n) {
   return Math.round(n * 100) / 100
@@ -67,9 +139,15 @@ export function analyzeScenarioTrace({
   let layoutTotalMs = 0
   let layoutMaxDirtyObjects = 0
   let layoutMaxTotalObjects = 0
+  let timerFireCount = 0
 
   for (const ev of traceEvents) {
-    if (!ev || ev.ph !== 'X') continue
+    if (!ev) continue
+    if ((ev.ph === 'X' || ev.ph === 'B') && ev.name === 'TimerFire') {
+      timerFireCount += 1
+      continue
+    }
+    if (ev.ph !== 'X') continue
     const durMs = typeof ev.dur === 'number' ? ev.dur / 1000 : 0
 
     if (ev.name === 'UpdateLayoutTree') {
@@ -199,22 +277,39 @@ export function analyzeScenarioTrace({
     }))
 
   for (const group of forcedReflowGroups.values()) {
-    if (!group.isLocalBlast) continue
-    hazards.push({
-      ruleId: 'runtime-forced-synchronous-layout',
-      category: 'forced-reflow',
-      severity: 'error',
-      scenario,
-      eventName: group.eventName,
-      count: group.count,
-      totalMs: group.totalMs,
-      maxMs: group.maxMs,
-      maxElements: group.maxElements ?? null,
-      maxDirtyObjects: group.maxDirtyObjects ?? null,
-      topFrame: group.topFrame,
-      stack: group.stack,
-      reason: `JavaScript forced full-tree synchronous ${group.eventName} ${group.count}x (max ${group.maxElements ?? group.maxDirtyObjects} nodes, max ${group.maxMs}ms, total ${group.totalMs}ms) during O(1) interaction "${scenario}" from ${group.topFrame}.`,
-    })
+    if (group.isLocalBlast) {
+      hazards.push({
+        ruleId: 'runtime-forced-synchronous-layout',
+        category: 'forced-reflow',
+        severity: 'error',
+        scenario,
+        eventName: group.eventName,
+        count: group.count,
+        totalMs: group.totalMs,
+        maxMs: group.maxMs,
+        maxElements: group.maxElements ?? null,
+        maxDirtyObjects: group.maxDirtyObjects ?? null,
+        topFrame: group.topFrame,
+        stack: group.stack,
+        reason: `JavaScript forced full-tree synchronous ${group.eventName} ${group.count}x (max ${group.maxElements ?? group.maxDirtyObjects} nodes, max ${group.maxMs}ms, total ${group.totalMs}ms) during O(1) interaction "${scenario}" from ${group.topFrame}.`,
+      })
+    } else if (FORCED_REFLOW_LOOP_SCENARIOS.has(scenario) && group.count >= FORCED_REFLOW_LOOP_MIN_COUNT) {
+      hazards.push({
+        ruleId: 'runtime-forced-reflow-loop',
+        category: 'forced-reflow',
+        severity: 'error',
+        scenario,
+        eventName: group.eventName,
+        count: group.count,
+        totalMs: group.totalMs,
+        maxMs: group.maxMs,
+        maxElements: group.maxElements ?? null,
+        maxDirtyObjects: group.maxDirtyObjects ?? null,
+        topFrame: group.topFrame,
+        stack: group.stack,
+        reason: `JavaScript forced synchronous ${group.eventName} ${group.count}x in a loop (max ${group.maxMs}ms, total ${group.totalMs}ms) during "${scenario}" from ${group.topFrame} — per-row/per-frame layout thrashing.`,
+      })
+    }
   }
 
   // 2. O(1) Local Interaction Style Recalc Blast Radius (UI Full Table Scan)
@@ -285,7 +380,7 @@ export function analyzeScenarioTrace({
       hazards.push({
         ruleId: 'runtime-loaf-forced-layout-stall',
         category: 'forced-reflow',
-        severity: 'warning',
+        severity: 'error',
         scenario,
         frameDurationMs: duration,
         forcedStyleAndLayoutMs: totalForcedLayoutMs,
@@ -298,7 +393,7 @@ export function analyzeScenarioTrace({
       hazards.push({
         ruleId: 'runtime-loaf-inp-breach',
         category: 'main-thread-blocking',
-        severity: 'warning',
+        severity: 'error',
         scenario,
         frameDurationMs: duration,
         blockingDurationMs: blockingDuration,
@@ -307,6 +402,19 @@ export function analyzeScenarioTrace({
         reason: `Animation frame took ${duration}ms (> 200ms Google Web Vitals INP threshold) during "${scenario}" (${topScript ? `${topScript.invoker} -> ${topScript.sourceFunctionName} @ ${topScript.sourceURL}` : 'unattributed'}).`,
       })
     }
+  }
+
+  // 4b. Main-thread timer storm during warm switches (e.g. setTimeout(0) bursts)
+  if (SWITCH_SCENARIOS.has(scenario) && timerFireCount > SWITCH_TIMER_FIRE_STORM_MAX) {
+    hazards.push({
+      ruleId: 'runtime-timer-fire-storm',
+      category: 'main-thread-blocking',
+      severity: 'error',
+      scenario,
+      timerFireCount,
+      threshold: SWITCH_TIMER_FIRE_STORM_MAX,
+      reason: `Warm switch "${scenario}" fired ${timerFireCount} JS timers (> ${SWITCH_TIMER_FIRE_STORM_MAX} across the 2-switch window) — excessive setTimeout scheduling storm.`,
+    })
   }
 
   // 5. Unexpected Layout Shifts (CLS)
@@ -340,6 +448,7 @@ export function analyzeScenarioTrace({
       layoutMaxDirtyObjects,
       layoutMaxTotalObjects,
       forcedReflowSites: forcedReflowGroups.size,
+      timerFireCount,
       loafCount: attributedLoafs.length,
       maxLoafMs: attributedLoafs.length ? Math.max(...attributedLoafs.map(l => l.duration)) : 0,
       clsScore,
@@ -502,6 +611,52 @@ export function analyzeResizeGeometry({ sidebarBounceMaxPx = 0, shellTopDriftPx 
     sidebarBounceMaxPx: round2(sidebarBounceMaxPx),
     shellTopDriftPx: round2(shellTopDriftPx),
     userBarDesyncMaxPx: round2(userBarDesyncMaxPx),
+    hazards,
+  }
+}
+
+/**
+ * Interactive sidebar drag geometry & post-drag channel-switch UserBar alignment invariant.
+ * Proves off-center handle hit-zone drags actually unlock & move the sidebar and UserBar
+ * stays locked within <= 1px during drag AND after subsequent channel-switch re-renders.
+ */
+export function analyzeSidebarDragGeometry({
+  edgeDragDeltaPx = 0,
+  returnDragDeltaPx = 0,
+  expectedMinDeltaPx = 20,
+  userBarDesyncMaxPx = 0,
+  postSwitchUserBarDesyncPx = 0,
+}) {
+  const hazards = []
+  const absEdge = Math.abs(edgeDragDeltaPx)
+  const absReturn = Math.abs(returnDragDeltaPx)
+  if (absEdge < expectedMinDeltaPx || absReturn < expectedMinDeltaPx) {
+    hazards.push({
+      ruleId: 'runtime-sidebar-drag-stuck',
+      category: 'interaction-responsiveness',
+      severity: 'error',
+      edgeDragDeltaPx: round2(edgeDragDeltaPx),
+      returnDragDeltaPx: round2(returnDragDeltaPx),
+      expectedMinDeltaPx,
+      reason: `Off-center sidebar handle drag failed to resize sidebar (forward Δ=${round2(edgeDragDeltaPx)}px, return Δ=${round2(returnDragDeltaPx)}px; expected ≥ ${expectedMinDeltaPx}px) — handle hit-zone locked.`,
+    })
+  }
+  const worstDesync = Math.max(userBarDesyncMaxPx, postSwitchUserBarDesyncPx)
+  if (worstDesync > 1) {
+    hazards.push({
+      ruleId: 'runtime-sidebar-drag-userbar-desync',
+      category: 'layout-stability',
+      severity: 'error',
+      userBarDesyncMaxPx: round2(userBarDesyncMaxPx),
+      postSwitchUserBarDesyncPx: round2(postSwitchUserBarDesyncPx),
+      reason: `Sidebar drag / post-drag channel switch caused ${round2(worstDesync)}px UserBar/sidebar right-edge drift (mid-drag=${round2(userBarDesyncMaxPx)}px, post-switch=${round2(postSwitchUserBarDesyncPx)}px; invariant: ≤ 1px).`,
+    })
+  }
+  return {
+    edgeDragDeltaPx: round2(edgeDragDeltaPx),
+    returnDragDeltaPx: round2(returnDragDeltaPx),
+    userBarDesyncMaxPx: round2(userBarDesyncMaxPx),
+    postSwitchUserBarDesyncPx: round2(postSwitchUserBarDesyncPx),
     hazards,
   }
 }

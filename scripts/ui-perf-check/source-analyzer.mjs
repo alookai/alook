@@ -169,6 +169,146 @@ function containsDirectCall(fnNode, targetFnNames) {
   return found
 }
 
+function unwrapCallbackExpr(expr) {
+  if (!expr) return null
+  if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) return expr
+  if (ts.isCallExpression(expr)) {
+    const callee = expr.expression.getText()
+    if (/^(?:React\.)?useCallback$/.test(callee) && expr.arguments.length >= 1) {
+      return unwrapCallbackExpr(expr.arguments[0])
+    }
+  }
+  return null
+}
+
+function findNearestEnclosingScope(node) {
+  for (let cur = node.parent; cur; cur = cur.parent) {
+    if (
+      ts.isFunctionDeclaration(cur) ||
+      ts.isArrowFunction(cur) ||
+      ts.isFunctionExpression(cur) ||
+      ts.isMethodDeclaration(cur) ||
+      ts.isSourceFile(cur)
+    ) {
+      return cur
+    }
+  }
+  return null
+}
+
+function isAncestorOf(ancestor, node) {
+  for (let cur = node; cur; cur = cur.parent) {
+    if (cur === ancestor) return true
+  }
+  return false
+}
+
+function resolveLocalFn(localFns, name, usageNode) {
+  const candidates = localFns.get(name)
+  if (!candidates || candidates.length === 0) return null
+  if (candidates.length === 1) return candidates[0].fn
+  for (let cur = usageNode; cur; cur = cur.parent) {
+    const match = candidates.find(c => c.scope === cur)
+    if (match) return match.fn
+  }
+  const containing = candidates.find(c => c.scope && isAncestorOf(c.scope, usageNode))
+  return containing ? containing.fn : candidates[0].fn
+}
+
+function isResizingEarlyReturnIf(stmt) {
+  if (!ts.isIfStatement(stmt)) return false
+  const condText = stmt.expression.getText()
+  if (!/resiz/i.test(condText)) return false
+  const thenBlock = stmt.thenStatement
+  if (ts.isReturnStatement(thenBlock)) return true
+  if (ts.isBlock(thenBlock)) {
+    return thenBlock.statements.some(s => ts.isReturnStatement(s))
+  }
+  return false
+}
+
+function collectOnResizeHazards(sf, filePath, fnNode, localFns, hazards, seen, { checkSyncReads = true } = {}, visitedFns = new Set(), depth = 0) {
+  if (!fnNode || !fnNode.body || depth > 2 || visitedFns.has(fnNode)) return
+  visitedFns.add(fnNode)
+
+  const rootContainerRe = /^(?:document\.documentElement|document\.body|shellBodyRef\.current|shellRef\.current|rootRef\.current|body|shellBody|shellRoot)$/
+
+  function walk(n) {
+    if (ts.isBlock(n)) {
+      for (const stmt of n.statements) {
+        if (isResizingEarlyReturnIf(stmt)) {
+          // Inspect the active-resize branch itself, then stop: statements after an active-resize early return do not run on drag frames.
+          walk(stmt.thenStatement)
+          return
+        }
+        walk(stmt)
+      }
+      return
+    }
+    if (ts.isCallExpression(n)) {
+      const callee = n.expression.getText()
+      if (/^(?:window\.)?(?:requestAnimationFrame|setTimeout|queueMicrotask)$/.test(callee)) {
+        return
+      }
+      const base = callee.replace(/^(?:window|globalThis)\./, '')
+      if (checkSyncReads && (base === 'getComputedStyle' || base.endsWith('.getBoundingClientRect'))) {
+        const line = lineOf(sf, n)
+        const key = `sync-read:${line}:${base}`
+        if (!seen.has(key)) {
+          seen.add(key)
+          hazards.push({
+            ruleId: 'ts-sync-layout-read-in-resize-callback',
+            category: 'forced-reflow',
+            severity: 'error',
+            file: filePath,
+            line,
+            target: base,
+            reason: `Synchronous ${base}() inside high-frequency drag/onResize callback forces synchronous layout on every drag pixel.`,
+          })
+        }
+      }
+
+      if (
+        ts.isPropertyAccessExpression(n.expression) &&
+        n.expression.name.text === 'setProperty' &&
+        n.arguments.length >= 1 &&
+        (ts.isStringLiteral(n.arguments[0]) || ts.isNoSubstitutionTemplateLiteral(n.arguments[0])) &&
+        n.arguments[0].text.startsWith('--')
+      ) {
+        const styleTarget = n.expression.expression.getText().replace(/\s+/g, '')
+        const containerExpr = styleTarget.replace(/\??\.style$/, '')
+        if (rootContainerRe.test(containerExpr)) {
+          const propName = n.arguments[0].text
+          const line = lineOf(sf, n)
+          const key = `root-var:${line}:${propName}`
+          if (!seen.has(key)) {
+            seen.add(key)
+            hazards.push({
+              ruleId: 'ts-root-css-var-in-resize-callback',
+              category: 'cssom-invalidation',
+              severity: 'error',
+              file: filePath,
+              line,
+              target: `${containerExpr}.style.setProperty("${propName}", ...)`,
+              reason: `Writing inherited CSS custom property "${propName}" onto root/shell container "${containerExpr}" inside resize/drag callback triggers full-tree style recalculation on every frame.`,
+            })
+          }
+        }
+      }
+
+      if (ts.isIdentifier(n.expression)) {
+        const targetFn = resolveLocalFn(localFns, n.expression.text, n)
+        if (targetFn) {
+          collectOnResizeHazards(sf, filePath, targetFn, localFns, hazards, seen, { checkSyncReads }, visitedFns, depth + 1)
+        }
+      }
+    }
+    ts.forEachChild(n, walk)
+  }
+
+  walk(fnNode.body)
+}
+
 export function analyzeSourceContent(filePath, content) {
   const scriptKind = filePath.endsWith('.tsx')
     ? ts.ScriptKind.TSX
@@ -189,9 +329,25 @@ export function analyzeSourceContent(filePath, content) {
   const rootAliases = new Map()
   // Track identifiers assigned `new MutationObserver(cb)`
   const mutationObserverVars = new Map()
+  // Track local functions/callbacks for onResize inspection
+  const localFns = new Map()
+  const onResizeHandlers = []
+  const seenResizeHazards = new Set()
+  const HIGH_FREQ_DRAG_EVENTS = new Set(['pointermove', 'mousemove', 'touchmove'])
+
+  function registerLocalFn(name, fnNode, declNode) {
+    const scope = findNearestEnclosingScope(declNode)
+    if (!localFns.has(name)) localFns.set(name, [])
+    localFns.get(name).push({ fn: fnNode, scope })
+  }
 
   function visit(node) {
+    if (ts.isFunctionDeclaration(node) && node.name) {
+      registerLocalFn(node.name.text, node, node)
+    }
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const fn = unwrapCallbackExpr(node.initializer)
+      if (fn) registerLocalFn(node.name.text, fn, node)
       const initText = node.initializer.getText().replace(/\s+/g, '')
       if (
         initText === 'document' ||
@@ -334,6 +490,25 @@ export function analyzeSourceContent(filePath, content) {
       }
     }
 
+    // Collect JSX onResize={...} and high-frequency addEventListener("pointermove"|"mousemove"|"touchmove"|"resize", ...) handlers
+    if (ts.isJsxAttribute(node) && node.name.getText() === 'onResize' && node.initializer && ts.isJsxExpression(node.initializer) && node.initializer.expression) {
+      onResizeHandlers.push({ expr: node.initializer.expression, checkSyncReads: true })
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'addEventListener' &&
+      node.arguments.length >= 2 &&
+      (ts.isStringLiteral(node.arguments[0]) || ts.isNoSubstitutionTemplateLiteral(node.arguments[0]))
+    ) {
+      const evt = node.arguments[0].text
+      if (HIGH_FREQ_DRAG_EVENTS.has(evt)) {
+        onResizeHandlers.push({ expr: node.arguments[1], checkSyncReads: true })
+      } else if (evt === 'resize') {
+        onResizeHandlers.push({ expr: node.arguments[1], checkSyncReads: false })
+      }
+    }
+
     // Check JSX className, cva()/cn() calls, and string constants holding class lists for transition-all
     if (ts.isJsxAttribute(node) && node.name.getText() === 'className' && node.initializer) {
       const classStrings = []
@@ -357,6 +532,17 @@ export function analyzeSourceContent(filePath, content) {
   }
 
   visit(sf)
+  for (const { expr, checkSyncReads } of onResizeHandlers) {
+    const inlineFn = unwrapCallbackExpr(expr)
+    if (inlineFn) {
+      collectOnResizeHazards(sf, filePath, inlineFn, localFns, hazards, seenResizeHazards, { checkSyncReads })
+    } else if (ts.isIdentifier(expr)) {
+      const targetFn = resolveLocalFn(localFns, expr.text, expr)
+      if (targetFn) {
+        collectOnResizeHazards(sf, filePath, targetFn, localFns, hazards, seenResizeHazards, { checkSyncReads })
+      }
+    }
+  }
   return {
     file: filePath,
     hazards,
