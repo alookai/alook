@@ -159,14 +159,14 @@ describe("UserBar", () => {
     expect(desktopMediaBlock).toMatch(/\.actionTarget\s*\{[^}]*width:\s*28px[^}]*height:\s*28px/)
   })
 
-  it("joins the mobile Inbox and Profile to the user bar without seam radii", () => {
+  it("keeps mobile UserBar rounded for frameless Inbox while joining Profile without seam radii", () => {
     const openHtml = renderToStaticMarkup(createElement(UserBar, {
       breakpoint: "mobile",
       user: { id: "u1", name: "User", avatar: "U" },
       inboxOpen: true,
     }))
     expect(openHtml).toContain(
-      `class="${styles.base} flex items-center gap-3 border border-border/40 bg-muted px-2 rounded-b-xl"`,
+      `class="${styles.base} flex items-center gap-3 border border-border/40 bg-muted px-2 rounded-xl"`,
     )
 
     const closedHtml = renderToStaticMarkup(createElement(UserBar, {

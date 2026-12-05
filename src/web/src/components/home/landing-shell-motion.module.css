@@ -219,14 +219,14 @@
   left: 12px;
   display: flex;
   width: 380px;
-  height: 372px;
+  max-height: 412px;
   flex-direction: column;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
-  background: var(--popover);
+  justify-content: flex-end;
+  overflow: visible;
+  border: 0;
+  background: transparent;
   color: var(--popover-foreground);
-  box-shadow: var(--shadow-md);
+  box-shadow: none;
   animation: inbox-enter 320ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 

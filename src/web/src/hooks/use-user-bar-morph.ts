@@ -96,31 +96,49 @@ export function useUserBarMorph({
     let duration: number
 
     if (justOpened) {
-      const pillRect = captureFlightRect(anchorRef.current)
-      const isTall = panelRect.height > 400
-      const rawRatio = pillRect ? pillRect.width / panelRect.width : 0.8
-      const sx = isTall
-        ? Math.max(0.68, Math.min(0.86, rawRatio))
-        : Math.max(0.76, Math.min(0.84, rawRatio))
-      const sy = isTall ? 0.56 : 0.64
-      const gapY = pillRect
-        ? Math.max(16, Math.min(28, pillRect.top - (panelRect.top + panelRect.height) + 18))
-        : 22
-      keyframes = [
-        {
-          transform: `translate3d(0, ${gapY.toFixed(1)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`,
-          opacity: 0,
-        },
-        {
-          opacity: 1,
-          offset: 0.3,
-        },
-        {
-          transform: "translate3d(0, 0, 0) scale(1, 1)",
-          opacity: 1,
-        },
-      ]
-      duration = isTall ? 340 : OPEN_DURATION_MS
+      if (modeKey === "inbox") {
+        keyframes = [
+          {
+            transform: "translate3d(20px, 22px, 0) scale(0.76, 0.56)",
+            opacity: 0,
+          },
+          {
+            opacity: 1,
+            offset: 0.3,
+          },
+          {
+            transform: "translate3d(0, 0, 0) scale(1, 1)",
+            opacity: 1,
+          },
+        ]
+        duration = 340
+      } else {
+        const pillRect = captureFlightRect(anchorRef.current)
+        const isTall = panelRect.height > 400
+        const rawRatio = pillRect ? pillRect.width / panelRect.width : 0.8
+        const sx = isTall
+          ? Math.max(0.68, Math.min(0.86, rawRatio))
+          : Math.max(0.76, Math.min(0.84, rawRatio))
+        const sy = isTall ? 0.56 : 0.64
+        const gapY = pillRect
+          ? Math.max(16, Math.min(28, pillRect.top - (panelRect.top + panelRect.height) + 18))
+          : 22
+        keyframes = [
+          {
+            transform: `translate3d(0, ${gapY.toFixed(1)}px, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`,
+            opacity: 0,
+          },
+          {
+            opacity: 1,
+            offset: 0.3,
+          },
+          {
+            transform: "translate3d(0, 0, 0) scale(1, 1)",
+            opacity: 1,
+          },
+        ]
+        duration = isTall ? 340 : OPEN_DURATION_MS
+      }
     } else if (prevRect) {
       const sx = Math.max(0.55, Math.min(1.6, prevRect.width / panelRect.width))
       const sy = Math.max(0.45, Math.min(2.2, prevRect.height / panelRect.height))

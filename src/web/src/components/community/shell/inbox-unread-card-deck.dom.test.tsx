@@ -532,4 +532,85 @@ describe("Inbox Unreads live reply stability", () => {
       unregister()
     }
   })
+
+  it("renders a non-interactive rear overflow tail card and 1/N counter only when more than 3 cards exist", () => {
+    const threeItems = ITEMS.slice(0, 3)
+    const sixItems = [
+      ...ITEMS,
+      { id: "c5", label: "release-room" },
+      { id: "c6", label: "web-bugs" },
+    ]
+    const view = render(
+      <InboxUnreadCardDeck
+        items={threeItems}
+        getKey={(item) => item.id}
+        activeIndex={0}
+        onActiveIndexChange={vi.fn()}
+        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
+      />,
+    )
+
+    expect(view.container.querySelector('[data-deck-slot="3"]')).toBeNull()
+    expect(view.getByTestId("community-inbox-deck-dots")).not.toHaveTextContent("1/3")
+
+    view.rerender(
+      <InboxUnreadCardDeck
+        items={sixItems}
+        getKey={(item) => item.id}
+        activeIndex={0}
+        onActiveIndexChange={vi.fn()}
+        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
+      />,
+    )
+
+    const nextTail = view.container.querySelector('[data-slot="inbox-deck-overflow-next"]')
+    expect(nextTail).not.toBeNull()
+    expect(nextTail).toHaveTextContent("and 3 more")
+    expect(nextTail?.querySelector("button")).toBeNull()
+    expect(view.container.querySelector('[data-deck-slot="3"]')).toHaveAttribute("aria-hidden", "true")
+    expect(view.getByTestId("community-inbox-deck-dots")).toHaveTextContent("1/6")
+
+    // Move to the end of the stack -> rear overflow shifts to slot -3
+    view.rerender(
+      <InboxUnreadCardDeck
+        items={sixItems}
+        getKey={(item) => item.id}
+        activeIndex={5}
+        onActiveIndexChange={vi.fn()}
+        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
+      />,
+    )
+
+    const prevTail = view.container.querySelector('[data-slot="inbox-deck-overflow-prev"]')
+    expect(prevTail).not.toBeNull()
+    expect(prevTail).toHaveTextContent("and 3 more")
+    expect(view.container.querySelector('[data-slot="inbox-deck-overflow-next"]')).toBeNull()
+    expect(view.getByTestId("community-inbox-deck-dots")).toHaveTextContent("6/6")
+  })
+
+  it("makes full exposed back slots (±1 and ±2) hoverable and clickable without dead zones", () => {
+    const onActiveIndexChange = vi.fn()
+    const view = render(
+      <InboxUnreadCardDeck
+        items={ITEMS}
+        getKey={(item) => item.id}
+        activeIndex={0}
+        onActiveIndexChange={onActiveIndexChange}
+        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
+      />,
+    )
+    const viewport = view.getByTestId("community-inbox-unread-deck").querySelector<HTMLElement>("[data-deck-phase]")!
+    const slot1 = view.container.querySelector<HTMLElement>('[data-deck-slot="1"]')!
+    const slot2 = view.container.querySelector<HTMLElement>('[data-deck-slot="2"]')!
+
+    fireEvent.mouseEnter(slot1)
+    expect(viewport).toHaveAttribute("data-deck-hover", "next")
+    fireEvent.mouseLeave(slot1)
+    expect(viewport).not.toHaveAttribute("data-deck-hover")
+
+    fireEvent.mouseEnter(slot2)
+    expect(viewport).toHaveAttribute("data-deck-hover", "next-2")
+    fireEvent.click(slot2)
+    expect(onActiveIndexChange).toHaveBeenCalledWith(2)
+  })
 })

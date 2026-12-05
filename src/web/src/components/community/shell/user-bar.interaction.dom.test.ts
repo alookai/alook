@@ -563,11 +563,50 @@ describe("UserBar Inbox switching", () => {
       const drawer = view.container.querySelector<HTMLElement>('[data-slot="user-bar-swipe"]')!
       const slot = view.getByTestId(tid.userBarExtension)
       expect(drawer.style.marginBottom).toBe(`max(0px, calc(var(--alook-keyboard-progress, 0px) - ${expectedHeight}))`)
-      expect(slot.style.height).toContain(`max(0px, calc(${expectedHeight} - var(--alook-keyboard-progress, 0px)))`)
+      expect(slot.style.maxHeight).toContain(`max(0px, calc(${expectedHeight} - var(--alook-keyboard-progress, 0px)))`)
     } finally {
       userAgent.mockRestore()
       if (bridge) Object.defineProperty(window, "__TAURI__", bridge)
       else Reflect.deleteProperty(window, "__TAURI__")
+    }
+  })
+
+  it("shows the Inbox hover tooltip only while Inbox is closed", async () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("hover: hover"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+    try {
+      const user = setupUser()
+      const inbox = createElement("span", null, "Inbox content")
+      const makeProps = (inboxOpen: boolean) => ({
+        breakpoint: "desktop" as const,
+        user: { id: "u1", name: "User", avatar: "U" },
+        inbox,
+        hasUnread: false,
+        inboxOpen,
+      })
+      const view = render(createElement(UserBar, makeProps(false)))
+      const trigger = view.getByTestId(tid.inboxTrigger)
+
+      await user.hover(trigger)
+      await waitFor(() => {
+        expect(screen.getByText("Inbox")).toBeInTheDocument()
+      })
+
+      view.rerender(createElement(UserBar, makeProps(true)))
+      await waitFor(() => {
+        expect(screen.queryByText("Inbox")).toBeNull()
+      })
+    } finally {
+      window.matchMedia = originalMatchMedia
     }
   })
 })

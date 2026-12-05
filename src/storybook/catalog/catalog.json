@@ -5437,17 +5437,14 @@
       "application": "Web",
       "candidates": [
         "AttentionLoadError",
-        "InboxCard",
         "InboxDeckCountPill",
         "InboxDmCardIdentity",
+        "InboxEmptyPill",
         "InboxIconAction",
         "InboxPopover",
-        "InboxRowsSkeleton",
-        "InboxScrollBody",
         "InboxServerCardIdentity",
         "InboxUnreadsSkeleton",
         "MarkedTab",
-        "ResizeObserverConstructor",
         "UnreadDeckCard",
         "UnreadsTab"
       ],

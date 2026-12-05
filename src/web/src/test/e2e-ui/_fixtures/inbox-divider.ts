@@ -47,10 +47,12 @@ export async function expectSeamlessInboxCard(card: Locator) {
         }
         return Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3)
       }
-      const sticky = element.parentElement!
-      const surface = getComputedStyle(sticky).backgroundColor
+      const cardSurface = element.closest("article") ?? element.parentElement!
+      const body = element.nextElementSibling ?? element.parentElement?.nextElementSibling
+      if (!body) throw new Error("missing inbox card body sibling")
+      const surface = getComputedStyle(cardSurface).backgroundColor
       const headerColor = paint(surface, getComputedStyle(element).backgroundColor)
-      const bodyColor = paint(surface, getComputedStyle(sticky.nextElementSibling!).backgroundColor)
+      const bodyColor = paint(surface, getComputedStyle(body).backgroundColor)
       return {
         headerColor,
         bodyColor,

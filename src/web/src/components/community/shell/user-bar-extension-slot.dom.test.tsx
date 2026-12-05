@@ -78,7 +78,7 @@ describe("UserBarExtensionSlot", () => {
     expect(renderer.getByText("Profile")).toBeInTheDocument()
   })
 
-  it("renders only the active Inbox occupant in the bounded joined surface", () => {
+  it("renders only the active Inbox occupant in the frameless bounded Dock surface", () => {
     const renderer = render(createElement(UserBarExtensionSlot, {
       active: "inbox",
       inbox: createElement("div", { "data-testid": "inbox-content" }, "Inbox content"),
@@ -93,10 +93,13 @@ describe("UserBarExtensionSlot", () => {
     expect(slot).toHaveAttribute("role", "dialog")
     expect(slot).toHaveAttribute("aria-modal", "false")
     expect(slot).toHaveAttribute("data-extension", "inbox")
-    expect(slot.style.height).toContain("35rem")
+    expect(slot.className).toContain("bg-transparent")
+    expect(slot.className).toContain("border-0")
+    expect(slot.className).toContain("overflow-visible")
+    expect(slot.style.height).toBe("")
     expect(slot.style.maxHeight).toContain("35rem")
-    expect(slot.style.height).toContain("var(--app-native-window-height, 100dvh) * 0.75")
-    expect(slot.style.height).toContain("max(0px, calc(60px - var(--alook-keyboard-progress, 0px)))")
+    expect(slot.style.maxHeight).toContain("var(--app-native-window-height, 100dvh) * 0.75")
+    expect(slot.style.maxHeight).toContain("max(0px, calc(60px - var(--alook-keyboard-progress, 0px)))")
     expect(renderer.getByTestId("inbox-content")).toBeInTheDocument()
     expect(renderer.queryByTestId("profile-content")).not.toBeInTheDocument()
     expect(renderer.queryByTestId(tid.daemonUpdateNotice)).not.toBeInTheDocument()
@@ -112,10 +115,10 @@ describe("UserBarExtensionSlot", () => {
       onRequestUpdate: vi.fn(),
       presentation: "popup",
     }))
-    expect(slot.style.height).toContain("40rem")
+    expect(slot.style.height).toBe("")
     expect(slot.style.maxHeight).toContain("40rem")
-    expect(slot.style.height).toContain("--app-popup-user-bar-clearance")
-    expect(slot.style.height).toContain("1rem")
+    expect(slot.style.maxHeight).toContain("--app-popup-user-bar-clearance")
+    expect(slot.style.maxHeight).toContain("1rem")
   })
 
   it.each([
@@ -279,5 +282,5 @@ it("reclaims covered compact native-mobile UserBar clearance when legacy keyboar
     userBarHeightCss: "52px",
   }))
   const slot = view.getByTestId(tid.userBarExtension)
-  expect(slot.style.height).toContain("max(0px, calc(52px - var(--alook-keyboard-progress, 0px)))")
+  expect(slot.style.maxHeight).toContain("max(0px, calc(52px - var(--alook-keyboard-progress, 0px)))")
 })

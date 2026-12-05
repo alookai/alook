@@ -21,8 +21,6 @@ import { MessageOverlayHostProvider } from "../messages/message-overlay-host"
 import type { OpenProfile } from "../social/profile-types"
 import { Avatar } from "../avatar"
 import { GroupDmAvatar } from "../group-dm-avatar"
-import { EmptyState } from "../empty-state"
-import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import type {
   InboxChannelReplyOptions,
   InboxFriendRequest,
@@ -49,186 +47,23 @@ import { cn } from "@/lib/utils"
 import { readCommunityProfile } from "@/lib/community/profile-read"
 import { avatarInitial } from "@/lib/community/avatar"
 import { flattenMessageItems } from "@/lib/community/message-list-items"
+import { useInboxCardExit } from "@/hooks/use-inbox-card-exit"
 import styles from "./community-inbox-popover.module.css"
 import {
-  Fragment,
   memo,
   useCallback,
   useMemo,
-  useState,
-  useLayoutEffect,
   useRef,
+  useState,
   type ComponentProps,
-  type KeyboardEvent,
-  type RefObject,
   type ReactNode,
-  type UIEvent,
 } from "react"
-import { useVirtualizer } from "@tanstack/react-virtual"
-import { InboxStickyHeaderProvider, useInboxStickyHeader } from "@/hooks/community/use-inbox-sticky-header"
-import {
-  COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
-  measureCommunityVirtualizerElement,
-  observeCommunityVirtualizerRect,
-} from "@/hooks/community/virtualizer-react-options"
 
 const EMPTY_MENTIONS: Mention[] = []
-const INBOX_VIRTUALIZE_THRESHOLD = 25
-const INBOX_VIRTUALIZER_INITIAL_RECT = { width: 380, height: 600 }
-const INBOX_MARKED_CARD_ESTIMATE = 136
 
 type UnreadChannel = UnreadServer["channels"][number]
 type UnreadChild = UnreadChannel["children"][number]
 export type InboxTab = "unreads" | "marked"
-
-function focusedScrollTargetInside(container: HTMLElement): HTMLElement | null {
-  const active = container.ownerDocument.activeElement
-  if (!(active instanceof HTMLElement) || !container.contains(active)) return null
-  if (!active.matches("input, textarea, [contenteditable='true']")) return null
-  const enclosing =
-    active.closest<HTMLElement>('[data-slot="inbox-card-footer"]')
-    ?? active.closest<HTMLElement>('[data-slot="inbox-reply-composer"]')
-    ?? active.closest<HTMLElement>("form")
-  return enclosing && container.contains(enclosing) ? enclosing : active
-}
-
-function scrollTargetIntoContainer(container: HTMLElement, target: HTMLElement, margin = 12) {
-  const containerRect = container.getBoundingClientRect()
-  const targetRect = target.getBoundingClientRect()
-  if (containerRect.height <= 0 || targetRect.height <= 0) return
-  const bottomLimit = containerRect.bottom - margin
-  const topLimit = containerRect.top + margin
-  if (targetRect.bottom > bottomLimit) {
-    container.scrollTop += targetRect.bottom - bottomLimit
-  } else if (targetRect.top < topLimit) {
-    container.scrollTop -= topLimit - targetRect.top
-  }
-}
-
-function InboxScrollBody({
-  tab,
-  viewportRef,
-  getScrollOffset,
-  onScrollOffsetChange,
-  children,
-}: {
-  tab: InboxTab
-  viewportRef?: RefObject<HTMLDivElement | null>
-  getScrollOffset?: (tab: InboxTab) => number
-  onScrollOffsetChange?: (tab: InboxTab, scrollTop: number) => void
-  children: ReactNode
-}) {
-  const ref = useRef<HTMLDivElement>(null)
-  const contentRef = useRef<HTMLDivElement>(null)
-  const pointerScrollRef = useRef(false)
-  const transientScrollRef = useRef(false)
-  const attachViewport = useCallback((node: HTMLDivElement | null) => {
-    ref.current = node
-    if (viewportRef) viewportRef.current = node
-  }, [viewportRef])
-  useLayoutEffect(() => {
-    const element = ref.current
-    if (!element) return
-    const restore = () => {
-      const focused = focusedScrollTargetInside(element)
-      if (focused) {
-        const beforeScrollTop = element.scrollTop
-        scrollTargetIntoContainer(element, focused)
-        if (element.scrollTop !== beforeScrollTop) {
-          onScrollOffsetChange?.(tab, element.scrollTop)
-        }
-        return
-      }
-      if (getScrollOffset) element.scrollTop = getScrollOffset(tab)
-    }
-    if (getScrollOffset) element.scrollTop = getScrollOffset(tab)
-    const window = element.ownerDocument.defaultView
-    const ResizeObserverConstructor = window?.ResizeObserver
-    const observer = ResizeObserverConstructor
-      ? new ResizeObserverConstructor(restore)
-      : null
-    let observing = false
-    let settled = !getScrollOffset
-    const attachObserver = () => {
-      if (!observer || observing) return
-      observing = true
-      observer.observe(element)
-      if (contentRef.current) observer.observe(contentRef.current)
-    }
-    const detachObserver = () => {
-      if (!observer || !observing) return
-      observing = false
-      observer.disconnect()
-    }
-    if (!settled || focusedScrollTargetInside(element)) attachObserver()
-    let secondFrame: number | null = null
-    const firstFrame = getScrollOffset
-      ? window?.requestAnimationFrame(() => {
-        restore()
-        secondFrame = window.requestAnimationFrame(() => {
-          restore()
-          settled = true
-          if (!focusedScrollTargetInside(element)) detachObserver()
-        })
-      }) ?? null
-      : null
-    const onFocusIn = () => {
-      if (focusedScrollTargetInside(element)) attachObserver()
-    }
-    const onFocusOut = () => {
-      queueMicrotask(() => {
-        if (settled && !focusedScrollTargetInside(element)) detachObserver()
-      })
-    }
-    element.addEventListener("focusin", onFocusIn)
-    element.addEventListener("focusout", onFocusOut)
-    return () => {
-      detachObserver()
-      element.removeEventListener("focusin", onFocusIn)
-      element.removeEventListener("focusout", onFocusOut)
-      if (firstFrame !== null) window?.cancelAnimationFrame(firstFrame)
-      if (secondFrame !== null) window?.cancelAnimationFrame(secondFrame)
-    }
-  }, [getScrollOffset, onScrollOffsetChange, tab])
-  const onScroll = (event: UIEvent<HTMLDivElement>) => {
-    const next = event.currentTarget.scrollTop
-    const previous = getScrollOffset?.(tab) ?? 0
-    if (
-      next >= previous
-      || pointerScrollRef.current
-      || transientScrollRef.current
-    ) {
-      onScrollOffsetChange?.(tab, next)
-    }
-    transientScrollRef.current = false
-  }
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (["ArrowDown", "ArrowUp", "End", "Home", "PageDown", "PageUp", " "].includes(event.key)) {
-      transientScrollRef.current = true
-    }
-  }
-  return (
-    <InboxStickyHeaderProvider>
-      <ScrollAreaRoot className="h-full">
-        <ScrollAreaViewport
-          ref={attachViewport}
-          data-testid={tid.inboxTabScroll(tab)}
-          // Column so an empty state (Caught up, No mentions) centres in the body (QA #36).
-          className="flex h-full flex-col overflow-x-hidden overflow-y-auto"
-          onScroll={onScroll}
-          onWheel={() => { transientScrollRef.current = true }}
-          onKeyDown={onKeyDown}
-          onPointerDown={() => { pointerScrollRef.current = true }}
-          onPointerUp={() => { pointerScrollRef.current = false }}
-          onPointerCancel={() => { pointerScrollRef.current = false }}
-        >
-          <ScrollAreaContent ref={contentRef} className="flex min-h-full flex-1 flex-col px-3 pb-3">{children}</ScrollAreaContent>
-        </ScrollAreaViewport>
-        <ScrollBar orientation="vertical" />
-      </ScrollAreaRoot>
-    </InboxStickyHeaderProvider>
-  )
-}
 
 function InboxDeckCountPill({ count }: { count: number }) {
   const displayCount = useRetainedInboxCount(count)
@@ -361,44 +196,6 @@ function InboxDmCardIdentity({ name, avatar, userId, discriminator, groupMembers
         )}
       </span>
     </>
-  )
-}
-
-function InboxCard({ testId, identity, actions, feedback, footer, animatePreview, children }: {
-  testId: string
-  identity: ReactNode
-  actions: ReactNode
-  feedback?: ReactNode
-  footer?: ReactNode
-  animatePreview?: boolean
-  children: ReactNode
-}) {
-  const stickyRef = useRef<HTMLDivElement>(null)
-  const previewRef = useRef<HTMLDivElement>(null)
-  const hasPreview = Boolean(children)
-  const hasBody = hasPreview || Boolean(feedback) || Boolean(footer)
-
-  useInboxStickyHeader(stickyRef, previewRef, hasPreview)
-
-  return (
-    <article data-testid={testId} className="mb-2 isolate min-w-0 rounded-xl text-card-foreground">
-      <div ref={stickyRef} className={hasBody ? "sticky top-0 z-10 bg-popover" : undefined}>
-        <header data-slot="inbox-card-header" data-expanded={hasBody ? "true" : "false"} className={cn(
-          "relative isolate flex min-w-0 items-center justify-between gap-2 px-3 transition-colors duration-150 motion-reduce:transition-none sm:px-3.5",
-          !hasBody && "hover:text-accent-foreground before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:opacity-0 before:transition-opacity before:duration-150 hover:before:opacity-100 motion-reduce:before:transition-none",
-          styles.cardSurface,
-          hasBody ? "rounded-t-xl pt-2 pb-3 sm:pt-2.5 sm:pb-3" : "rounded-xl py-2 sm:py-2.5",
-        )}>
-          <div className="min-w-0 flex-1">{identity}</div>
-          {actions}
-        </header>
-      </div>
-      {hasBody && <div className={cn("min-w-0 overflow-clip rounded-b-xl pb-2", styles.cardSurface)}>
-        {feedback}
-        {hasPreview && <div ref={previewRef} data-slot="inbox-card-preview" className={cn(styles.preview, animatePreview && styles.previewEnter)}>{children}</div>}
-        {footer && <div data-slot="inbox-card-footer" className="min-w-0 px-3 pt-2 pb-1 sm:px-3.5">{footer}</div>}
-      </div>}
-    </article>
   )
 }
 
@@ -597,9 +394,48 @@ function UnreadDeckCard({
   )
 }
 
+function InboxEmptyPill({ icon: Icon, label }: { icon: typeof Inbox; label: string }) {
+  return (
+    <div
+      data-slot="inbox-empty-pill"
+      className={cn(
+        "pointer-events-auto inline-flex h-8 shrink-0 items-center gap-2 rounded-full px-3.5 text-xs font-medium text-muted-foreground",
+        styles.floatingPill,
+        styles.emptyPillReveal,
+      )}
+    >
+      <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+      <span>{label}</span>
+    </div>
+  )
+}
+
 function AttentionLoadError({ onRetry, retrying = false }: { onRetry?: () => void; retrying?: boolean }) {
-  if (onRetry) return <ConversationResolutionErrorFrame as="div" title="Couldn't load Inbox" retrying={retrying} onRetry={onRetry} />
-  return <div role="alert" className="flex flex-1 flex-col"><EmptyState icon={AlertCircle} label="Couldn't load Inbox" /></div>
+  return (
+    <div
+      role="alert"
+      className={cn(
+        "pointer-events-auto mx-auto inline-flex max-w-full items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium text-destructive",
+        styles.floatingPill,
+      )}
+    >
+      <AlertCircle aria-hidden="true" className="size-3.5 shrink-0" />
+      <span>Couldn&apos;t load Inbox</span>
+      {onRetry && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={retrying}
+          aria-label={retrying ? "Retrying…" : undefined}
+          onClick={onRetry}
+          className="h-6 rounded-full px-2 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
+        >
+          {retrying ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : "Retry"}
+        </Button>
+      )}
+    </div>
+  )
 }
 
 function UnreadsTab({
@@ -945,6 +781,14 @@ function UnreadsTab({
   }, [latchActiveSelection, onReplyChannel])
 
   const nothingUnread = friendRequests.length === 0 && unreadEntries.length === 0
+  const unreadsHostRef = useRef<HTMLDivElement>(null)
+  const getUnreadEntryKey = useCallback((entry: UnreadRowEntry) => entry.key, [])
+  const bindActiveUnreadSlot = useInboxCardExit({
+    hostRef: unreadsHostRef,
+    items: unreadEntries,
+    getKey: getUnreadEntryKey,
+    activeKey: activeEntry?.key ?? null,
+  })
 
   const renderUnreadEntry = (
     entry: UnreadRowEntry,
@@ -1273,33 +1117,33 @@ function UnreadsTab({
     })()
   )
 
+  const markAllAction = onMarkAllRead && hasMessageUnread ? (
+    <span className={cn("pointer-events-auto inline-flex rounded-full", styles.floatingPill)}>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onMarkAllRead}
+        className="h-7 rounded-full border-0! bg-transparent! px-3 text-xs font-medium text-foreground/85 shadow-none! transition active:scale-[0.97] hover:bg-transparent! hover:text-foreground"
+      >
+        Mark all read
+      </Button>
+    </span>
+  ) : null
+
   return (
-    <div data-testid={tid.inboxTabScroll("unreads")} className="flex min-h-0 flex-1 flex-col">
-      {onMarkAllRead && (
-        <div className="flex shrink-0 items-center justify-start px-3 pb-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onMarkAllRead}
-            disabled={!hasMessageUnread}
-            className="h-auto px-1 py-0.5 text-xs font-medium text-primary hover:bg-transparent hover:underline disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline"
-          >
-            Mark all read
-          </Button>
-        </div>
-      )}
+    <div ref={unreadsHostRef} data-testid={tid.inboxTabScroll("unreads")} className="pointer-events-none relative flex min-h-0 flex-col justify-end overflow-visible">
       {friendRequests.length > 0 && (
-        <ScrollAreaRoot className="mb-2 max-h-36 shrink-0 overflow-hidden">
+        <ScrollAreaRoot className="pointer-events-auto mb-2 max-h-36 shrink-0 overflow-hidden">
           <ScrollAreaViewport className="max-h-36 overflow-x-hidden overflow-y-auto">
-            <ScrollAreaContent className="flex flex-col gap-1.5 px-3">
-              <div className="px-1 text-xs font-medium text-muted-foreground">
+            <ScrollAreaContent className="flex flex-col gap-1.5 px-1.5 py-1">
+              <div className={cn("w-fit rounded-full px-2.5 py-0.5 text-xs font-medium text-muted-foreground", styles.floatingPill)}>
                 Friend requests — {friendRequests.length}
               </div>
               {friendRequests.map((item) => {
                 const request = item.row
                 if (request.pendingIdentity) {
                   return (
-                    <div key={request.id} data-testid={tid.inboxFriendRequest(request.id)} className={cn("flex items-center gap-2 rounded-xl px-3 py-2 sm:px-3.5", styles.cardSurface)}>
+                    <div key={request.id} data-testid={tid.inboxFriendRequest(request.id)} className={cn("flex items-center gap-2 rounded-2xl px-3 py-2 sm:px-3.5", styles.floatingPill)}>
                       <Skeleton className="size-8 shrink-0 rounded-full" />
                       <div className="flex min-w-0 flex-1 flex-col gap-2">
                         <Skeleton className="h-3.5 w-28 rounded" />
@@ -1317,7 +1161,7 @@ function UnreadsTab({
                 key={request.id}
                 data-testid={tid.inboxFriendRequest(request.id)}
                 aria-busy={pending || undefined}
-                className={cn("rounded-xl px-3 py-1.5 transition-colors duration-150 motion-reduce:transition-none sm:px-3.5 sm:py-2", styles.cardSurface)}
+                className={cn("rounded-2xl px-3 py-1.5 transition-colors duration-150 motion-reduce:transition-none sm:px-3.5 sm:py-2", styles.floatingPill)}
               >
                 <div className="flex items-center gap-2">
                   <button
@@ -1373,27 +1217,35 @@ function UnreadsTab({
       )}
       {loading && nothingUnread && <InboxUnreadsSkeleton />}
       {error && nothingUnread && (
-        <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
+        <div className="pointer-events-none flex flex-wrap items-center justify-center gap-2 py-0.5">
           <AttentionLoadError onRetry={onRetry} retrying={retrying} />
+          {markAllAction}
         </div>
       )}
       {!loading && !error && nothingUnread && (
-        <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
-          <EmptyState icon={Inbox} label="Caught up" />
+        <div className="pointer-events-none flex flex-wrap items-center justify-center gap-2 py-0.5">
+          <InboxEmptyPill icon={Inbox} label="Caught up" />
+          {markAllAction}
         </div>
       )}
-      {unreadEntries.length > 0 && (
+      {unreadEntries.length > 0 ? (
         <InboxUnreadCardDeck
           items={unreadEntries}
-          getKey={(entry) => entry.key}
+          getKey={getUnreadEntryKey}
           activeIndex={activeIndex}
           onActiveIndexChange={handleActiveIndexChange}
           promotedKey={promotedKey}
+          activeSlotRef={bindActiveUnreadSlot}
+          footerAction={markAllAction}
           renderCard={(entry, meta) => renderUnreadEntry(entry, {
             isActive: meta.isActive,
             isPreviewOnly: meta.isPreviewOnly,
           })}
         />
+      ) : !nothingUnread && markAllAction && (
+        <div className="pointer-events-none flex shrink-0 items-center justify-center pt-2 pb-0.5">
+          {markAllAction}
+        </div>
       )}
     </div>
   )
@@ -1413,8 +1265,6 @@ function MarkedTab({
   onPreviewAttachment,
   onOpenPage,
   directory,
-  getScrollOffset,
-  onScrollOffsetChange,
 }: {
   marked: Marked[]
   loading?: boolean
@@ -1429,31 +1279,60 @@ function MarkedTab({
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
   directory: InboxCardDirectory
-  getScrollOffset?: (tab: InboxTab) => number
-  onScrollOffsetChange?: (tab: InboxTab, scrollTop: number) => void
 }) {
-  const viewportRef = useRef<HTMLDivElement>(null)
-  const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
-  const markedVirtualized = marked.length > INBOX_VIRTUALIZE_THRESHOLD
-  const getMarkedItemKey = useCallback(
-    (index: number) => marked[index]?.id ?? index,
-    [marked],
-  )
-  // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
-  const markedVirtualizer = useVirtualizer({
-    ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
-    directDomUpdatesMode: "position",
-    count: markedVirtualized ? marked.length : 0,
-    getScrollElement: () => viewportRef.current,
-    getItemKey: getMarkedItemKey,
-    estimateSize: () => INBOX_MARKED_CARD_ESTIMATE,
-    overscan: 6,
-    initialRect: INBOX_VIRTUALIZER_INITIAL_RECT,
-    measureElement: measureCommunityVirtualizerElement,
-    observeElementRect: observeCommunityVirtualizerRect,
+  const [selection, setSelection] = useState<{
+    key: string | null
+    fallbackIndex: number
+    promotedKey: string | null
+  }>({
+    key: null,
+    fallbackIndex: 0,
+    promotedKey: null,
   })
-  const markedVirtualItems = markedVirtualized ? markedVirtualizer.getVirtualItems() : []
-  const renderMarkedCard = (mk: Marked) => {
+  const peersByChannel = useMemo(() => new Map(directory.dms?.map(dm => [dm.id, dm])), [directory.dms])
+  const matchedIndex = selection.key
+    ? marked.findIndex((item) => item.id === selection.key)
+    : -1
+  const activeIndex = marked.length === 0
+    ? 0
+    : matchedIndex !== -1
+      ? matchedIndex
+      : Math.max(0, Math.min(selection.fallbackIndex, marked.length - 1))
+  const activeEntry = marked[activeIndex] ?? null
+  if (marked.length === 0) {
+    if (selection.key !== null || selection.fallbackIndex !== 0 || selection.promotedKey !== null) {
+      setSelection({ key: null, fallbackIndex: 0, promotedKey: null })
+    }
+  } else if (activeEntry) {
+    if (selection.key === null) {
+      setSelection({ key: activeEntry.id, fallbackIndex: activeIndex, promotedKey: null })
+    } else if (matchedIndex === -1) {
+      setSelection({ key: activeEntry.id, fallbackIndex: activeIndex, promotedKey: activeEntry.id })
+    } else if (selection.fallbackIndex !== matchedIndex) {
+      setSelection({ key: activeEntry.id, fallbackIndex: matchedIndex, promotedKey: selection.promotedKey })
+    }
+  }
+  const promotedKey = activeEntry && selection.promotedKey === activeEntry.id ? activeEntry.id : null
+  const markedHostRef = useRef<HTMLDivElement>(null)
+  const getMarkedKey = useCallback((item: Marked) => item.id, [])
+  const bindActiveMarkedSlot = useInboxCardExit({
+    hostRef: markedHostRef,
+    items: marked,
+    getKey: getMarkedKey,
+    activeKey: activeEntry?.id ?? null,
+  })
+
+  const handleActiveIndexChange = useCallback((nextIndex: number) => {
+    const clamped = Math.max(0, Math.min(nextIndex, Math.max(0, marked.length - 1)))
+    const nextEntry = marked[clamped]
+    setSelection({
+      key: nextEntry?.id ?? null,
+      fallbackIndex: clamped,
+      promotedKey: null,
+    })
+  }, [marked])
+
+  const renderMarkedCard = (mk: Marked, meta: { isActive: boolean; isPreviewOnly: boolean }) => {
     const channel = directory.channels.get(mk.channelId)
     const server = mk.serverId ? directory.servers.get(mk.serverId) : undefined
     const peer = peersByChannel.get(mk.channelId)
@@ -1463,85 +1342,117 @@ function MarkedTab({
     const isOtherAuthorInDm = !mk.serverId && Boolean(peer?.userId && mk.m.authorId && mk.m.authorId !== peer.userId)
     const continuation = !mk.serverId && !isGroupDm && !isOtherAuthorInDm
     return (
-      <InboxCard testId={tid.inboxMarkedCard(mk.id)}
-        identity={(
-          <Badge
-            variant={open ? "outline" : "ghost"}
-            style={open ? identityStickerStyle : undefined}
-            className={cn(identityActionClassName, expandedIdentityActionClassName, !open && "cursor-default px-0")}
-            render={<button type="button" onClick={open} disabled={!open} />}
-          >
-            {mk.serverId
-              ? <InboxServerCardIdentity name={name} kind={channel?.type === "dm" || channel?.type === "group_dm" ? undefined : channel?.type}
-                  location={channelLocation(directory, mk.channelId, mk.parentChannelId)}
-                  server={{ serverId: mk.serverId, serverName: server?.name ?? mk.server, serverIcon: server?.icon }}
-                  showJumpCue={Boolean(open)} />
-              : <InboxDmCardIdentity name={name} avatar={peer?.avatar ?? avatarInitial(name)}
-                  userId={peer?.userId ?? mk.channelId} discriminator={peer?.discriminator}
-                  groupMembers={isGroupDm ? (peer?.memberPreviews ?? []) : undefined}
-                  showJumpCue={Boolean(open)} />}
-          </Badge>
+      <article
+        data-testid={tid.inboxMarkedCard(mk.id)}
+        data-slot="inbox-deck-card"
+        className={cn(
+          "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl text-card-foreground",
+          styles.deckCard,
         )}
-        actions={onUnmark ? (
-          <InboxIconAction
-            tooltip="Unmark"
-            data-testid={tid.inboxUnmark(mk.m.id)}
-            className="-me-1.5 text-muted-foreground hover:text-foreground sm:-me-1"
-            onClick={() => onUnmark(mk.m.id)}
-          >
-            <X className="size-4" />
-          </InboxIconAction>
-        ) : null}
       >
-        <div data-slot="inbox-card-messages" className="min-w-0 px-3 sm:px-3.5">
-          <InboxMessagePreview
-            message={{ ...mk.m, grouped: false }}
-            continuation={continuation}
-            first
-            onOpen={open}
-            viewerUserId={viewerUserId}
-            onSubmitDecisionCard={onSubmitDecisionCard
-              ? (messageId, content, nonce) => onSubmitDecisionCard(mk.channelId, messageId, content, nonce)
-              : undefined}
-            onPreviewImage={onPreviewImage}
-            onPreviewAttachment={onPreviewAttachment}
-            onOpenPage={onOpenPage}
-          />
-        </div>
-      </InboxCard>
+        <header
+          data-slot="inbox-card-header"
+          data-expanded="true"
+          className="flex min-w-0 shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5"
+        >
+          <div className="min-w-0 flex-1">
+            <Badge
+              variant={open ? "outline" : "ghost"}
+              style={open ? identityStickerStyle : undefined}
+              className={cn(identityActionClassName, expandedIdentityActionClassName, !open && "cursor-default px-0")}
+              render={<button type="button" tabIndex={meta.isActive ? undefined : -1} onClick={open} disabled={!open} />}
+            >
+              {mk.serverId
+                ? <InboxServerCardIdentity name={name} kind={channel?.type === "dm" || channel?.type === "group_dm" ? undefined : channel?.type}
+                    location={channelLocation(directory, mk.channelId, mk.parentChannelId)}
+                    server={{ serverId: mk.serverId, serverName: server?.name ?? mk.server, serverIcon: server?.icon }}
+                    showJumpCue={Boolean(open)} />
+                : <InboxDmCardIdentity name={name} avatar={peer?.avatar ?? avatarInitial(name)}
+                    userId={peer?.userId ?? mk.channelId} discriminator={peer?.discriminator}
+                    groupMembers={isGroupDm ? (peer?.memberPreviews ?? []) : undefined}
+                    showJumpCue={Boolean(open)} />}
+            </Badge>
+          </div>
+          {onUnmark && (
+            <IconButton
+              variant="secondary"
+              size="icon"
+              tabIndex={meta.isActive ? undefined : -1}
+              tooltip="Unmark"
+              data-testid={tid.inboxUnmark(mk.m.id)}
+              className="relative size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-inset"
+              onClick={() => onUnmark(mk.m.id)}
+            >
+              <X className="size-4" />
+            </IconButton>
+          )}
+        </header>
+        <ScrollAreaRoot
+          data-slot="inbox-card-preview"
+          className="min-h-0 flex-1 overflow-hidden"
+        >
+          <ScrollAreaViewport
+            className={cn(
+              "h-full overflow-x-hidden overflow-y-auto",
+              styles.deckCardScroll,
+            )}
+          >
+            <ScrollAreaContent className="px-3.5 pt-0.5 pb-2">
+              {!meta.isPreviewOnly && (
+                <div data-slot="inbox-card-messages" className="min-w-0">
+                  <InboxMessagePreview
+                    message={{ ...mk.m, grouped: false }}
+                    continuation={continuation}
+                    first
+                    onOpen={open}
+                    viewerUserId={viewerUserId}
+                    onSubmitDecisionCard={onSubmitDecisionCard
+                      ? (messageId, content, nonce) => onSubmitDecisionCard(mk.channelId, messageId, content, nonce)
+                      : undefined}
+                    onPreviewImage={onPreviewImage}
+                    onPreviewAttachment={onPreviewAttachment}
+                    onOpenPage={onOpenPage}
+                  />
+                </div>
+              )}
+            </ScrollAreaContent>
+          </ScrollAreaViewport>
+          {meta.isActive && <ScrollBar orientation="vertical" className="right-1 py-2" />}
+        </ScrollAreaRoot>
+      </article>
     )
   }
+
   return (
-    <InboxScrollBody tab="marked" viewportRef={viewportRef} getScrollOffset={getScrollOffset} onScrollOffsetChange={onScrollOffsetChange}>
-      {loading && marked.length === 0 && <InboxRowsSkeleton />}
-      {error && marked.length === 0 && <AttentionLoadError onRetry={onRetry} retrying={retrying} />}
-      {!loading && !error && marked.length === 0 && <EmptyState icon={Bookmark} label="No marked messages" description="Mark important messages from any chat to find them here later." />}
-      {marked.length > 0 && (
-        markedVirtualized ? (
-          <div ref={markedVirtualizer.containerRef} className="relative w-full" style={{ height: markedVirtualizer.getTotalSize() }}>
-            {markedVirtualItems.map((virtualItem) => {
-              const mk = marked[virtualItem.index]
-              if (!mk) return null
-              return (
-                <div
-                  key={mk.id}
-                  data-index={virtualItem.index}
-                  ref={markedVirtualizer.measureElement}
-                  className="flow-root"
-                  style={{ position: "absolute", top: virtualItem.start, left: 0, width: "100%" }}
-                >
-                  {renderMarkedCard(mk)}
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          marked.map((mk) => (
-            <Fragment key={mk.id}>{renderMarkedCard(mk)}</Fragment>
-          ))
-        )
+    <div ref={markedHostRef} data-testid={tid.inboxTabScroll("marked")} className="pointer-events-none relative flex min-h-0 flex-col justify-end overflow-visible">
+      {loading && marked.length === 0 && <InboxUnreadsSkeleton showComposer={false} />}
+      {error && marked.length === 0 && (
+        <div className="pointer-events-none flex items-center justify-center py-0.5">
+          <AttentionLoadError onRetry={onRetry} retrying={retrying} />
+        </div>
       )}
-    </InboxScrollBody>
+      {!loading && !error && marked.length === 0 && (
+        <div className="pointer-events-none flex items-center justify-center py-0.5">
+          <InboxEmptyPill icon={Bookmark} label="No marked messages" />
+        </div>
+      )}
+      {marked.length > 0 && (
+        <InboxUnreadCardDeck
+          items={marked}
+          getKey={getMarkedKey}
+          activeIndex={activeIndex}
+          onActiveIndexChange={handleActiveIndexChange}
+          promotedKey={promotedKey}
+          activeSlotRef={bindActiveMarkedSlot}
+          itemLabel="marked message"
+          compact
+          renderCard={(mk, meta) => renderMarkedCard(mk, {
+            isActive: meta.isActive,
+            isPreviewOnly: meta.isPreviewOnly,
+          })}
+        />
+      )}
+    </div>
   )
 }
 
@@ -1583,8 +1494,8 @@ export const InboxPopover = memo(function InboxPopover({
   onMarkAllRead,
   activeTab,
   onActiveTabChange,
-  getScrollOffset,
-  onScrollOffsetChange,
+  getScrollOffset: _getScrollOffset,
+  onScrollOffsetChange: _onScrollOffsetChange,
   renderUnreadMessages,
   onMarkChannelRead,
   onReplyChannel,
@@ -1717,39 +1628,12 @@ export const InboxPopover = memo(function InboxPopover({
       onValueChange={(value) => {
         selectTab(value as InboxTab)
       }}
-      className={surface === "desktop" ? "flex h-160 flex-col gap-0" : "flex h-full min-h-0 flex-col gap-0"}
+      className={cn(
+        "pointer-events-none flex min-h-0 flex-col justify-end gap-2",
+        surface === "desktop" && "max-h-160",
+      )}
     >
-      <div
-        data-slot="inbox-header"
-        className="flex shrink-0 items-center justify-between gap-2 px-3 pt-2.5 pb-1.5"
-      >
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Inbox className="size-4.5 shrink-0 sm:size-5" />
-          <h2 className="text-base font-semibold leading-none sm:text-lg">Inbox</h2>
-        </div>
-        <TabsList
-          data-testid={tid.inboxTabList}
-          variant="line"
-          className={cn(styles.headerTabs, "min-w-0 shrink")}
-        >
-          <TabsTrigger value="unreads">
-            <span className="inline-flex items-center gap-1.5">
-              Unreads
-              {todos.length > 0 ? (
-                <TabsCount
-                  aria-label={`${todos.length}${todosTruncated ? "+" : ""} pending ${todos.length === 1 && !todosTruncated ? "question" : "questions"}`}
-                >
-                  {todosTruncated ? `${todos.length}+` : todos.length}
-                </TabsCount>
-              ) : showUnreadDot ? (
-                <span className="size-1.5 rounded-full bg-primary" />
-              ) : null}
-            </span>
-          </TabsTrigger>
-          <TabsTrigger value="marked">Marked</TabsTrigger>
-        </TabsList>
-      </div>
-      <TabsContent value="unreads" className="flex min-h-0 flex-1 flex-col pt-1">
+      <TabsContent value="unreads" className="pointer-events-none flex min-h-0 flex-col justify-end">
         <UnreadsTab
           friendRequests={friendRequests}
           todos={todos}
@@ -1790,7 +1674,7 @@ export const InboxPopover = memo(function InboxPopover({
           directory={directory}
         />
       </TabsContent>
-      <TabsContent value="marked" className="flex min-h-0 flex-1 flex-col pt-1">
+      <TabsContent value="marked" className="pointer-events-none flex min-h-0 flex-col justify-end">
         <MarkedTab
           marked={marked}
           loading={markedLoading}
@@ -1805,48 +1689,62 @@ export const InboxPopover = memo(function InboxPopover({
           onPreviewAttachment={onPreviewAttachment}
           onOpenPage={onOpenPage}
           directory={directory}
-          getScrollOffset={getScrollOffset}
-          onScrollOffsetChange={onScrollOffsetChange}
         />
       </TabsContent>
+      <div
+        data-slot="inbox-header"
+        className={cn(
+          "pointer-events-auto mx-auto flex w-fit max-w-full shrink-0 items-center gap-2.5 rounded-full py-1 pl-3.5 pr-1.5",
+          styles.floatingPill,
+        )}
+      >
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Inbox className="size-4 shrink-0 text-muted-foreground" />
+          <h2 className="text-sm font-semibold leading-none tracking-tight text-foreground">Inbox</h2>
+        </div>
+        <TabsList
+          data-testid={tid.inboxTabList}
+          variant="default"
+          className={cn(styles.headerTabs, "min-w-0 shrink")}
+        >
+          <TabsTrigger value="unreads">
+            <span className="inline-flex items-center gap-1.5">
+              Unreads
+              {todos.length > 0 ? (
+                <TabsCount
+                  aria-label={`${todos.length}${todosTruncated ? "+" : ""} pending ${todos.length === 1 && !todosTruncated ? "question" : "questions"}`}
+                >
+                  {todosTruncated ? `${todos.length}+` : todos.length}
+                </TabsCount>
+              ) : showUnreadDot ? (
+                <span className="size-1.5 rounded-full bg-primary" />
+              ) : null}
+            </span>
+          </TabsTrigger>
+          <TabsTrigger value="marked">Marked</TabsTrigger>
+        </TabsList>
+      </div>
     </Tabs>
   )
 })
 
-function InboxRowsSkeleton() {
-  return (
-    <div className="flex flex-col gap-2.5">
-      {Array.from({ length: 3 }).map((_, i) => (
-        <div key={i} className={cn("rounded-xl px-3 py-2.5 sm:px-3.5", styles.cardSurface)}>
-          <div className="flex items-center gap-2">
-            <Skeleton className={cn("size-8 shrink-0", i % 2 === 0 ? "rounded-full" : "rounded-lg")} />
-            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-              <Skeleton className="h-3.5 w-2/5 rounded" />
-              {i % 2 !== 0 && <Skeleton className="h-2.5 w-1/4 rounded" />}
-            </div>
-          </div>
-          <div className="mt-2 flex items-start gap-2">
-            <div className="w-8 shrink-0" />
-            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-              <Skeleton className="h-3 w-11/12 rounded" />
-              <Skeleton className="h-3 w-3/5 rounded" />
-            </div>
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function InboxUnreadsSkeleton() {
+function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: boolean }) {
   return (
     <div
       role="status"
       aria-label="Loading unread channels"
-      className="relative flex min-h-0 flex-1 flex-col overflow-x-clip"
+      className="pointer-events-none relative flex min-h-0 flex-col overflow-visible"
     >
-      <div className={cn("relative flex min-h-0 flex-1 flex-col", styles.deckFanned)}>
-        <div className="relative min-h-0 flex-1">
+      <div className={cn("relative flex min-h-0 flex-col", styles.deckFanMany)}>
+        <div className={cn(styles.deckViewport, !showComposer && styles.deckViewportCompact, "w-full shrink-0")}>
+          <div
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute inset-0 overflow-hidden rounded-3xl",
+              styles.deckCard,
+              styles.deckSkeletonFar,
+            )}
+          />
           <div
             aria-hidden="true"
             className={cn(
@@ -1857,7 +1755,7 @@ function InboxUnreadsSkeleton() {
           />
           <div
             className={cn(
-              "relative flex h-full min-h-0 flex-col overflow-hidden rounded-3xl",
+              "pointer-events-auto relative flex h-full min-h-0 flex-col overflow-hidden rounded-3xl",
               styles.deckCard,
             )}
           >
@@ -1902,14 +1800,16 @@ function InboxUnreadsSkeleton() {
                 </div>
               </div>
             </div>
-            <div className="shrink-0 px-3 pt-1 pb-3">
-              <Skeleton className="h-11 w-full rounded-full opacity-75" />
-            </div>
+            {showComposer && (
+              <div className="shrink-0 px-3 pt-1 pb-3">
+                <Skeleton className="h-11 w-full rounded-full opacity-75" />
+              </div>
+            )}
           </div>
         </div>
       </div>
-      <div aria-hidden="true" className="flex shrink-0 items-center justify-center pt-0.5 pb-2.5">
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-foreground/6 px-2.5 py-1.5 dark:bg-white/8">
+      <div aria-hidden="true" className="flex shrink-0 items-center justify-center pt-2 pb-0.5">
+        <div className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-2", styles.floatingPill)}>
           <Skeleton className="size-1.5 rounded-full" />
           <Skeleton className="size-1.5 rounded-full opacity-50" />
           <Skeleton className="size-1.5 rounded-full opacity-35" />

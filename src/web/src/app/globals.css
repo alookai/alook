@@ -3658,7 +3658,7 @@ body {
 }
 
 .community-user-bar-drawer-viewport {
-  clip-path: inset(-24px -24px 0 -24px);
+  clip-path: inset(-64px -32px 0 -32px);
 }
 
 .community-user-bar-drawer {
@@ -3674,6 +3674,28 @@ body {
 
 .community-user-bar-drawer[data-ending-style] {
   transition-duration: 240ms;
+}
+
+.community-user-bar-drawer[data-inbox="true"] {
+  padding-bottom: 0.5rem;
+  transform-origin: 82% 100%;
+  transform: translate3d(0, 0, 0) scale(1, 1);
+  opacity: 1;
+  transition:
+    transform 340ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 140ms ease-out;
+}
+
+.community-user-bar-drawer[data-inbox="true"][data-starting-style],
+.community-user-bar-drawer[data-inbox="true"][data-ending-style] {
+  transform: translate3d(18px, 22px, 0) scale(0.76, 0.56);
+  opacity: 0;
+}
+
+.community-user-bar-drawer[data-inbox="true"][data-ending-style] {
+  transition:
+    transform 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 180ms ease-out;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4152,6 +4174,17 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
 }
 
+@keyframes alook-inbox-dock-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(20px, 20px, 0) scale(0.76, 0.56);
+  }
+}
+
 @keyframes alook-reduced-fade-in {
   from {
     opacity: 0;
@@ -4356,6 +4389,11 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   animation: alook-userbar-morph-out 220ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
+[data-alook-userbar-popover][data-inbox="true"][data-closed] {
+  transform-origin: 80% 100%;
+  animation: alook-inbox-dock-out 220ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .alook-lightbox-overlay {
     animation: alook-reduced-fade-in 150ms ease-out both;
@@ -4382,7 +4420,8 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 
   [data-alook-popup-motion]:not([data-alook-userbar-popover])[data-closed],
   [data-alook-profile-card-popover][data-closed],
-  [data-alook-userbar-popover][data-closed] {
+  [data-alook-userbar-popover][data-closed],
+  [data-alook-userbar-popover][data-inbox="true"][data-closed] {
     animation: alook-reduced-fade-out 150ms ease-out both;
   }
 

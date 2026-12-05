@@ -555,7 +555,7 @@ describe("InboxPopover friend requests", () => {
     expect(onOpenFriendRequests).toHaveBeenCalledTimes(1)
   })
 
-  it("keeps request-only state out of Caught up while Mark all stays disabled", () => {
+  it("keeps request-only state out of Caught up while hiding Mark all read", () => {
     const renderer = render(React.createElement(InboxPopover, {
       friendRequests: [friendRequest],
       unreads: [],
@@ -567,7 +567,7 @@ describe("InboxPopover friend requests", () => {
       onMarkAllRead: vi.fn(),
     }))
     expect(renderer.queryByText("Caught up")).toBeNull()
-    expect(renderer.getByRole("button", { name: "Mark all read" })).toBeDisabled()
+    expect(renderer.queryByRole("button", { name: "Mark all read" })).toBeNull()
   })
 
   it("renders a pending tombstone and an accessible retryable error", () => {
@@ -800,25 +800,36 @@ describe("InboxPopover DM rows", () => {
 })
 
 describe("InboxPopover responsive continuity", () => {
-  it("keeps active tab controlled and reports independent scroll offsets", () => {
+  it("keeps active tab controlled and notifies when Marked tab is selected", () => {
     const onActiveTabChange = vi.fn()
     const onMarkedTabSelected = vi.fn()
-    let markedOffset = 73
-    const onScrollOffsetChange = vi.fn((tab: string, scrollTop: number) => {
-      if (tab === "marked") markedOffset = scrollTop
-    })
     const renderer = render(React.createElement(InboxPopover, {
       unreads: [],
       unreadDms: [],
       mentions: [],
-      marked: [],
+      marked: [
+        {
+          id: "mk-1",
+          server: "Studio",
+          serverId: "s1",
+          channel: "general",
+          channelId: "ch1",
+          m: { id: "m1", seq: 1, type: "chat", authorName: "Alice", content: "First marked" },
+        },
+        {
+          id: "mk-2",
+          server: "Studio",
+          serverId: "s1",
+          channel: "design",
+          channelId: "ch2",
+          m: { id: "m2", seq: 2, type: "chat", authorName: "Bob", content: "Second marked" },
+        },
+      ],
       hasProjectedUnreads: false,
       hasProjectedMentions: false,
       activeTab: "marked",
       onActiveTabChange,
       onMarkedTabSelected,
-      getScrollOffset: (tab) => tab === "marked" ? markedOffset : 0,
-      onScrollOffsetChange,
       surface: "mobile",
     }))
 
@@ -831,23 +842,15 @@ describe("InboxPopover responsive continuity", () => {
     expect(onActiveTabChange).toHaveBeenCalledWith("marked")
     expect(onMarkedTabSelected).toHaveBeenCalledOnce()
 
-    const markedScroll = renderer.getByTestId(tid.inboxTabScroll("marked"))
-    markedScroll.scrollTop = 91
-    fireEvent.scroll(markedScroll)
-    expect(onScrollOffsetChange).toHaveBeenCalledWith("marked", 91)
-    onScrollOffsetChange.mockClear()
-    markedScroll.scrollTop = 42
-    fireEvent.scroll(markedScroll)
-    expect(onScrollOffsetChange).not.toHaveBeenCalled()
-    fireEvent.wheel(markedScroll)
-    fireEvent.scroll(markedScroll)
-    expect(onScrollOffsetChange).toHaveBeenCalledWith("marked", 42)
+    const markedPanel = renderer.getByTestId(tid.inboxTabScroll("marked"))
+    expect(markedPanel.querySelector(`[data-testid="${tid.inboxMarkedCard("mk-1")}"]`)).not.toBeNull()
+    expect(markedPanel.querySelector(`[data-testid="${tid.inboxMarkedCard("mk-2")}"]`)).not.toBeNull()
     expect(renderer.getByTestId(tid.inboxTabList)).toBeInTheDocument()
     expect(renderer.container.querySelector("h2")).toBeInTheDocument()
   })
 
-  it("does not reserve extension header space for a shell close button", () => {
-    const renderer = render(React.createElement(InboxPopover, {
+  it("does not reserve extension header space for a shell close button and hides Mark all read when empty", () => {
+    const emptyRenderer = render(React.createElement(InboxPopover, {
       unreads: [],
       unreadDms: [],
       mentions: [],
@@ -858,13 +861,25 @@ describe("InboxPopover responsive continuity", () => {
       surface: "extension",
     }))
 
-    const header = renderer.container.querySelector('[data-slot="inbox-header"]')
+    const header = emptyRenderer.container.querySelector('[data-slot="inbox-header"]')
     expect(header).toBeInTheDocument()
     expect(header?.querySelector("h2")).toBeInTheDocument()
-    expect(header?.contains(renderer.getByTestId(tid.inboxTabList))).toBe(true)
-    expect(renderer.container.querySelector('[data-slot="separator"]')).toBeNull()
-    const markAll = renderer.getByRole("button", { name: "Mark all read" })
-    expect(renderer.getByTestId(tid.inboxTabScroll("unreads")).contains(markAll)).toBe(true)
+    expect(header?.contains(emptyRenderer.getByTestId(tid.inboxTabList))).toBe(true)
+    expect(emptyRenderer.container.querySelector('[data-slot="separator"]')).toBeNull()
+    expect(emptyRenderer.queryByRole("button", { name: "Mark all read" })).toBeNull()
+
+    emptyRenderer.rerender(React.createElement(InboxPopover, {
+      unreads: unreadFixture(),
+      unreadDms: [],
+      mentions: [],
+      marked: [],
+      hasProjectedUnreads: true,
+      hasProjectedMentions: false,
+      onMarkAllRead: vi.fn(),
+      surface: "extension",
+    }))
+    const markAll = emptyRenderer.getByRole("button", { name: "Mark all read" })
+    expect(emptyRenderer.getByTestId(tid.inboxTabScroll("unreads")).contains(markAll)).toBe(true)
     expect(header?.contains(markAll)).toBe(false)
   })
 
@@ -1721,83 +1736,55 @@ describe("InboxPopover inline reply in Unreads", () => {
     }
   })
 
-  it("disconnects InboxScrollBody ResizeObserver after initial two-frame settle when unfocused", async () => {
-    const activeObservers = new Set<{ cb: () => void }>()
-    let disconnectCount = 0
-    const originalResizeObserver = window.ResizeObserver
-    class TrackingResizeObserver {
-      private entry: { cb: () => void }
-      constructor(cb: ResizeObserverCallback) {
-        this.entry = { cb: () => cb([], this as unknown as ResizeObserver) }
-      }
-      observe() { activeObservers.add(this.entry) }
-      unobserve() {}
-      disconnect() {
-        disconnectCount += 1
-        activeObservers.delete(this.entry)
-      }
-    }
-    window.ResizeObserver = TrackingResizeObserver as unknown as typeof ResizeObserver
-
-    const rafCallbacks = new Map<number, FrameRequestCallback>()
-    let nextRafId = 0
-    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
-      const id = ++nextRafId
-      rafCallbacks.set(id, cb)
-      return id
+  it("renders Marked messages in the fanned card deck and promotes cleanly when unmarked", () => {
+    const markedItems: Marked[] = [
+      {
+        id: "mk-a",
+        server: "Studio",
+        serverId: "s1",
+        channel: "general",
+        channelId: "c1",
+        m: { id: "ma", seq: 1, type: "chat", authorName: "Alice", content: "First saved note" },
+      },
+      {
+        id: "mk-b",
+        server: "Studio",
+        serverId: "s1",
+        channel: "design",
+        channelId: "c2",
+        m: { id: "mb", seq: 2, type: "chat", authorName: "Bob", content: "Second saved note" },
+      },
+    ]
+    const onUnmark = vi.fn()
+    const makeProps = (marked: Marked[]) => ({
+      unreads: [],
+      unreadDms: [],
+      mentions: [],
+      todos: [],
+      marked,
+      hasProjectedUnreads: false,
+      hasProjectedMentions: false,
+      activeTab: "marked" as const,
+      onUnmark,
+      surface: "extension" as const,
     })
-    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id: number) => {
-      rafCallbacks.delete(id)
-    })
 
-    const getScrollOffset = vi.fn(() => 120)
-    let view: ReturnType<typeof render> | null = null
-    try {
-      view = render(
-        React.createElement(InboxPopover, {
-          unreads: [],
-          unreadDms: [],
-          mentions: [],
-          todos: [],
-          marked: [],
-          friendRequests: [],
-          loading: false,
-          hasProjectedUnreads: false,
-          hasProjectedMentions: false,
-          activeTab: "unreads",
-          onActiveTabChange: vi.fn(),
-          getScrollOffset,
-          onScrollOffsetChange: vi.fn(),
-          surface: "extension",
-        }),
-      )
+    const view = renderInboxMessages(React.createElement(InboxPopover, makeProps(markedItems)))
+    const markedTab = view.getByTestId(tid.inboxTabScroll("marked"))
+    expect(markedTab.querySelector(`[data-testid="${tid.inboxDeckDots}"]`)).toHaveAttribute(
+      "aria-label",
+      "Marked card 1 of 2",
+    )
 
-      let flushedFrames = 0
-      while (rafCallbacks.size > 0 && flushedFrames < 4) {
-        const batch = [...rafCallbacks.entries()]
-        rafCallbacks.clear()
-        flushedFrames += 1
-        await act(async () => {
-          for (const [, cb] of batch) cb(flushedFrames * 16)
-        })
-      }
+    fireEvent.click(view.getByTestId(tid.inboxUnmark("ma")))
+    expect(onUnmark).toHaveBeenCalledWith("ma")
 
-      expect(flushedFrames).toBeGreaterThanOrEqual(2)
-      expect(disconnectCount).toBeGreaterThanOrEqual(1)
-      const callsAfterSettle = getScrollOffset.mock.calls.length
+    view.rerender(React.createElement(InboxPopover, makeProps([markedItems[1]!])))
+    expect(view.queryByTestId(tid.inboxMarkedCard("mk-a"))).toBeNull()
+    expect(view.getByTestId(tid.inboxMarkedCard("mk-b"))).toBeInTheDocument()
 
-      await act(async () => {
-        for (let i = 0; i < 5; i += 1) {
-          for (const obs of activeObservers) obs.cb()
-        }
-      })
-      expect(getScrollOffset.mock.calls.length - callsAfterSettle).toBe(0)
-    } finally {
-      view?.unmount()
-      rafSpy.mockRestore()
-      cancelRafSpy.mockRestore()
-      window.ResizeObserver = originalResizeObserver
-    }
+    view.rerender(React.createElement(InboxPopover, makeProps([])))
+    expect(view.getByText("No marked messages")).toBeInTheDocument()
   })
 
   it("virtualizes large Marked and Unreads lists while sharing a single sticky-header ResizeObserver", () => {

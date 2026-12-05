@@ -114,7 +114,7 @@ test.describe("actionable Inbox friend requests", () => {
       await expect(row).toBeVisible()
       await expect(bob.page.getByText("Friend requests — 1", { exact: true })).toBeVisible()
       await expect(bob.page.getByText("Caught up", { exact: true })).toHaveCount(0)
-      await expect(bob.page.getByRole("button", { name: "Mark all read" })).toBeDisabled()
+      await expect(bob.page.getByRole("button", { name: "Mark all read" })).toHaveCount(0)
 
       await trigger.click()
       await expectInboxUnreadCount(bob.page)
@@ -185,14 +185,16 @@ test.describe("actionable Inbox friend requests", () => {
       expect(requestBox).not.toBeNull()
       expect(dmBox).not.toBeNull()
       expect(serverBox).not.toBeNull()
-      expect(requestBox!.y).toBeLessThan(dmBox!.y)
-      expect(dmBox!.y).toBeLessThan(serverBox!.y)
+      expect(requestBox!.y).toBeLessThan(serverBox!.y)
+      expect(serverBox!.y).toBeLessThan(dmBox!.y)
+      await expect(bob.page.locator('[data-deck-slot="0"]').getByTestId(tid.inboxUnreadDm(dmId))).toBeVisible()
+      await expect(bob.page.locator('[data-deck-slot="1"]').getByTestId(tid.inboxUnreadChannel(channelId))).toBeVisible()
 
       await bob.page.getByRole("button", { name: "Mark all read" }).click()
       await expect(requestRow).toBeVisible()
       await expect(dmRow).toHaveCount(0)
       await expect(serverRow).toHaveCount(0)
-      await expect(bob.page.getByRole("button", { name: "Mark all read" })).toBeDisabled()
+      await expect(bob.page.getByRole("button", { name: "Mark all read" })).toHaveCount(0)
       await expectInboxUnreadCount(bob.page)
     } finally {
       await seedCancelFriendRequest("carol", friendshipId)

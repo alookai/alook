@@ -65,7 +65,7 @@ function rubberBandOffset(dx: number): number {
   return Math.sign(dx) * 26 * (1 - Math.exp(-Math.abs(dx) / 140))
 }
 
-type DeckSlotOffset = -2 | -1 | 0 | 1 | 2
+type DeckSlotOffset = -3 | -2 | -1 | 0 | 1 | 2 | 3
 
 type InboxUnreadCardDeckProps<T> = {
   items: readonly T[]
@@ -82,6 +82,10 @@ type InboxUnreadCardDeckProps<T> = {
     },
   ) => ReactNode
   promotedKey?: string | null
+  footerAction?: ReactNode
+  itemLabel?: string
+  compact?: boolean
+  activeSlotRef?: (node: HTMLDivElement | null) => void
   className?: string
 }
 
@@ -101,8 +105,13 @@ export function InboxUnreadCardDeck<T>({
   onActiveIndexChange,
   renderCard,
   promotedKey,
+  footerAction,
+  itemLabel = "unread channel",
+  compact = false,
+  activeSlotRef,
   className,
 }: InboxUnreadCardDeckProps<T>) {
+  const [entering, setEntering] = useState(true)
   const viewportRef = useRef<HTMLDivElement>(null)
   const dotsPillRef = useRef<HTMLDivElement>(null)
   const suppressClickRef = useRef(false)
@@ -254,6 +263,7 @@ export function InboxUnreadCardDeck<T>({
   }, [])
 
   const animateToStep = useCallback((direction: "next" | "prev" | "cancel", fromGesture = false) => {
+    setEntering(false)
     const el = viewportRef.current
     const measuredWidth = el?.clientWidth ?? 0
     const nextIndex = direction === "next"
@@ -522,11 +532,13 @@ export function InboxUnreadCardDeck<T>({
 
   const [mountedKeys, setMountedKeys] = useState<string[]>([])
   const slots: Array<{ index: number; slot: DeckSlotOffset }> = []
+  if (clampedIndex > 2) slots.push({ index: clampedIndex - 3, slot: -3 })
   if (clampedIndex > 1) slots.push({ index: clampedIndex - 2, slot: -2 })
   if (clampedIndex > 0) slots.push({ index: clampedIndex - 1, slot: -1 })
   if (clampedIndex < items.length) slots.push({ index: clampedIndex, slot: 0 })
   if (clampedIndex + 1 < items.length) slots.push({ index: clampedIndex + 1, slot: 1 })
   if (clampedIndex + 2 < items.length) slots.push({ index: clampedIndex + 2, slot: 2 })
+  if (clampedIndex + 3 < items.length) slots.push({ index: clampedIndex + 3, slot: 3 })
 
   const visibleByKey = new Map<string, { index: number; slot: DeckSlotOffset; item: T }>()
   const visibleOrder: string[] = []
@@ -554,28 +566,53 @@ export function InboxUnreadCardDeck<T>({
   }
 
   const isFanned = items.length > 1
+  const fanDepth = Math.max(
+    Math.min(3, clampedIndex),
+    Math.min(3, Math.max(0, items.length - 1 - clampedIndex)),
+  )
+  const hiddenAfter = Math.max(0, items.length - 1 - clampedIndex - 2)
+  const hiddenBefore = Math.max(0, clampedIndex - 2)
   const dotWindow = computeDotWindow(items.length, clampedIndex)
+  const showFooterRow = isFanned || Boolean(footerAction)
 
   return (
     <div
       data-testid={tid.inboxUnreadDeck}
       data-slot="inbox-unread-deck"
       data-base-ui-swipe-ignore=""
-      className={cn("relative flex min-h-0 flex-1 flex-col overflow-x-clip", className)}
+      className={cn("pointer-events-none relative flex min-h-0 flex-col overflow-visible", className)}
       onKeyDown={onKeyDown}
     >
       <div
         className={cn(
-          "relative flex min-h-0 flex-1 flex-col",
+          "pointer-events-none relative flex min-h-0 flex-col overflow-visible",
           styles.deckContainer,
-          isFanned ? styles.deckFanned : styles.deckSingle,
+          fanDepth >= 3
+            ? styles.deckFanDeep
+            : fanDepth === 2
+              ? styles.deckFanMany
+              : fanDepth === 1
+                ? styles.deckFanOne
+                : styles.deckSingle,
         )}
       >
         <div
           ref={bindViewport}
           data-deck-phase="idle"
-          className={cn(styles.deckViewport, "min-h-0 flex-1")}
-          onPointerDown={onPointerDown}
+          data-deck-entering={entering ? "true" : undefined}
+          className={cn(styles.deckViewport, compact && styles.deckViewportCompact, "pointer-events-none w-full shrink-0")}
+          onAnimationEnd={(event) => {
+            if (!entering) return
+            const target = event.target as HTMLElement | null
+            const slotAttr = target?.getAttribute("data-deck-slot")
+            if (slotAttr !== null && Math.abs(Number(slotAttr)) >= fanDepth) {
+              setEntering(false)
+            }
+          }}
+          onPointerDown={(event) => {
+            if (entering) setEntering(false)
+            onPointerDown(event)
+          }}
           onPointerMove={onPointerMove}
           onPointerUp={(event) => finishGesture(event, false)}
           onPointerCancel={(event) => finishGesture(event, true)}
@@ -587,98 +624,189 @@ export function InboxUnreadCardDeck<T>({
             const { index, slot, item } = entry
             const isActive = slot === 0
             const isPromoted = isActive && promotedKey === key
+            const isRearRim = slot === 3 || slot === -3
+            const isInteractivePeek = slot === 1 || slot === -1 || slot === 2 || slot === -2
+            const tailCount = slot === 3 ? hiddenAfter : slot === -3 ? hiddenBefore : 0
+            const hoverKey = slot === 1
+              ? "next"
+              : slot === -1
+                ? "prev"
+                : slot === 2
+                  ? "next-2"
+                  : slot === -2
+                    ? "prev-2"
+                    : null
+            const activatePeek = () => {
+              viewportRef.current?.removeAttribute("data-deck-hover")
+              if (settlingRef.current) return
+              if (slot === 1) animateToStep("next")
+              else if (slot === -1) animateToStep("prev")
+              else {
+                setEntering(false)
+                onActiveIndexChange(index)
+              }
+            }
+            const handlePeekEnter = () => {
+              if (hoverKey) viewportRef.current?.setAttribute("data-deck-hover", hoverKey)
+            }
+            const handlePeekLeave = () => {
+              if (hoverKey && viewportRef.current?.getAttribute("data-deck-hover") === hoverKey) {
+                viewportRef.current.removeAttribute("data-deck-hover")
+              }
+            }
+            const peekTestId = slot === 1
+              ? tid.inboxDeckNext
+              : slot === -1
+                ? tid.inboxDeckPrev
+                : undefined
+            const peekAriaLabel = slot === 1
+              ? `Next ${itemLabel}`
+              : slot === -1
+                ? `Previous ${itemLabel}`
+                : `${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1} of ${items.length}`
             return (
               <div
                 key={key}
+                ref={isActive ? activeSlotRef : undefined}
                 data-deck-slot={slot}
                 data-deck-active={isActive ? "true" : "false"}
-                aria-hidden={!isActive || undefined}
-                inert={!isActive}
+                aria-hidden={isRearRim || undefined}
+                inert={isRearRim || undefined}
+                onMouseEnter={isInteractivePeek ? handlePeekEnter : undefined}
+                onMouseLeave={isInteractivePeek ? handlePeekLeave : undefined}
+                onClick={isInteractivePeek ? activatePeek : undefined}
                 className={cn(
                   styles.deckSlot,
-                  !isActive && "pointer-events-none select-none",
+                  isActive
+                    ? "pointer-events-auto"
+                    : isInteractivePeek
+                      ? "pointer-events-auto cursor-pointer select-none"
+                      : "pointer-events-none select-none",
                   isPromoted && styles.deckCardPromote,
                 )}
               >
-                {renderCard(item, {
-                  index,
-                  slot,
-                  isActive,
-                  isPreviewOnly: slot === 2 || slot === -2,
-                })}
+                {isRearRim ? (
+                  <div
+                    data-slot={slot === 3 ? "inbox-deck-overflow-next" : "inbox-deck-overflow-prev"}
+                    className={cn(
+                      "flex h-full w-full flex-col items-stretch justify-start rounded-3xl text-left",
+                      styles.deckTailCard,
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "flex w-full items-center gap-2.5 border-b border-dashed border-current/15 px-4 pt-2 pb-1.5",
+                        styles.deckTailHeader,
+                        slot === -3 && "flex-row-reverse",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "font-brand shrink-0 text-lg font-semibold leading-none tracking-tight whitespace-nowrap",
+                          styles.deckTailScript,
+                        )}
+                      >
+                        and {tailCount} more
+                      </span>
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      aria-hidden={isInteractivePeek || undefined}
+                      inert={isInteractivePeek || undefined}
+                      className={isInteractivePeek ? "pointer-events-none h-full w-full" : "h-full w-full"}
+                    >
+                      {renderCard(item, {
+                        index,
+                        slot,
+                        isActive,
+                        isPreviewOnly: slot === 2 || slot === -2,
+                      })}
+                    </div>
+                    {isInteractivePeek && (
+                      <button
+                        type="button"
+                        data-testid={peekTestId}
+                        aria-label={peekAriaLabel}
+                        onMouseEnter={handlePeekEnter}
+                        onMouseLeave={handlePeekLeave}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          activatePeek()
+                        }}
+                        className="pointer-events-auto absolute inset-x-0 top-0 z-10 h-10 cursor-pointer rounded-t-3xl bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                    )}
+                  </>
+                )}
               </div>
             )
           })}
-          {hasPrev && (
-            <button
-              type="button"
-              data-testid={tid.inboxDeckPrev}
-              aria-label="Previous unread channel"
-              onClick={() => {
-                if (!settlingRef.current) animateToStep("prev")
-              }}
-              className="absolute inset-y-2 -left-7 z-20 w-7 cursor-pointer rounded-l-3xl bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          )}
-          {hasNext && (
-            <button
-              type="button"
-              data-testid={tid.inboxDeckNext}
-              aria-label="Next unread channel"
-              onClick={() => {
-                if (!settlingRef.current) animateToStep("next")
-              }}
-              className="absolute inset-y-2 -right-7 z-20 w-7 cursor-pointer rounded-r-3xl bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          )}
         </div>
       </div>
-      {isFanned && (
-        <div
-          data-testid={tid.inboxDeckDots}
-          data-slot="inbox-deck-dots"
-          aria-label={`Unread card ${clampedIndex + 1} of ${items.length}`}
-          className="flex shrink-0 items-center justify-center pt-0.5 pb-2.5"
-        >
-          <div
-            ref={dotsPillRef}
-            onPointerDown={onScrubPointerDown}
-            onPointerMove={onScrubPointerMove}
-            onPointerUp={finishScrub}
-            onPointerCancel={finishScrub}
-            onClickCapture={onScrubClickCapture}
-            className="inline-flex touch-none items-center gap-1.5 rounded-full bg-foreground/6 px-2.5 py-1.5 transition duration-150 motion-reduce:transition-none data-[scrubbing=true]:scale-105 data-[scrubbing=true]:bg-foreground/12 dark:bg-white/8 dark:data-[scrubbing=true]:bg-white/14"
-          >
-            {items.slice(dotWindow.start, dotWindow.end).map((item, offset) => {
-              const index = dotWindow.start + offset
-              const active = index === clampedIndex
-              const edgeClipped =
-                (offset === 0 && dotWindow.start > 0)
-                || (offset === dotWindow.end - dotWindow.start - 1 && dotWindow.end < items.length)
-              return (
-                <button
-                  key={getKey(item)}
-                  type="button"
-                  aria-label={`Unread channel ${index + 1} of ${items.length}`}
-                  aria-current={active ? "true" : undefined}
-                  onClick={() => {
-                    if (settlingRef.current || index === clampedIndex) return
-                    if (index === clampedIndex + 1) animateToStep("next")
-                    else if (index === clampedIndex - 1) animateToStep("prev")
-                    else onActiveIndexChange(index)
-                  }}
-                  className={cn(
-                    "cursor-pointer rounded-full transition duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    active
-                      ? "size-1.5 scale-110 bg-foreground/85 dark:bg-white/90"
-                      : edgeClipped
-                        ? "size-1 bg-foreground/22 hover:bg-foreground/40 dark:bg-white/22 dark:hover:bg-white/40"
-                        : "size-1.5 bg-foreground/25 hover:bg-foreground/45 dark:bg-white/25 dark:hover:bg-white/45",
-                  )}
-                />
-              )
-            })}
-          </div>
+      {showFooterRow && (
+        <div className="pointer-events-none flex shrink-0 items-center justify-center gap-2 pt-2 pb-0.5">
+          {isFanned && (
+            <div
+              data-testid={tid.inboxDeckDots}
+              data-slot="inbox-deck-dots"
+              aria-label={`${itemLabel === "unread channel" ? "Unread card" : "Marked card"} ${clampedIndex + 1} of ${items.length}`}
+              className="pointer-events-auto flex shrink-0 items-center"
+            >
+              <div
+                ref={dotsPillRef}
+                onPointerDown={onScrubPointerDown}
+                onPointerMove={onScrubPointerMove}
+                onPointerUp={finishScrub}
+                onPointerCancel={finishScrub}
+                onClickCapture={onScrubClickCapture}
+                className={cn(
+                  "inline-flex touch-none items-center gap-1.5 rounded-full px-3 py-2 transition duration-150 motion-reduce:transition-none data-[scrubbing=true]:scale-105",
+                  styles.floatingPill,
+                )}
+              >
+                {items.slice(dotWindow.start, dotWindow.end).map((item, offset) => {
+                  const index = dotWindow.start + offset
+                  const active = index === clampedIndex
+                  const edgeClipped =
+                    (offset === 0 && dotWindow.start > 0)
+                    || (offset === dotWindow.end - dotWindow.start - 1 && dotWindow.end < items.length)
+                  return (
+                    <button
+                      key={getKey(item)}
+                      type="button"
+                      aria-label={`${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1} of ${items.length}`}
+                      aria-current={active ? "true" : undefined}
+                      onClick={() => {
+                        if (settlingRef.current || index === clampedIndex) return
+                        if (index === clampedIndex + 1) animateToStep("next")
+                        else if (index === clampedIndex - 1) animateToStep("prev")
+                        else onActiveIndexChange(index)
+                      }}
+                      className={cn(
+                        "cursor-pointer rounded-full transition duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        active
+                          ? "size-1.5 scale-115 bg-foreground/85 dark:bg-white/90"
+                          : edgeClipped
+                            ? "size-1 bg-foreground/25 hover:bg-foreground/45 dark:bg-white/25 dark:hover:bg-white/45"
+                            : "size-1.5 bg-foreground/28 hover:bg-foreground/50 dark:bg-white/28 dark:hover:bg-white/50",
+                      )}
+                    />
+                  )
+                })}
+                {items.length > 3 && (
+                  <span
+                    aria-hidden="true"
+                    className="ml-1 text-xs font-medium leading-none tabular-nums text-muted-foreground"
+                  >
+                    {clampedIndex + 1}/{items.length}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+          {footerAction}
         </div>
       )}
     </div>
