@@ -3,7 +3,7 @@
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useEffect, useRef } from "react"
-import { safeRedirectPath } from "@/lib/safe-redirect"
+import { safeNativeAppRedirectPath } from "@/lib/safe-redirect"
 import { isTauri, type NativeOauthProvider } from "@alook/shared"
 import { SiApple, SiGithub, SiGoogle } from "@icons-pack/react-simple-icons"
 import { Loader2 } from "@/components/icons/lucide";
@@ -105,7 +105,7 @@ export function SocialSignIn({
       )
       return
     }
-    const redirectPath = safeRedirectPath(postLoginUrl)
+    const redirectPath = safeNativeAppRedirectPath(postLoginUrl)
     if (nativeOauth) nativeOauth.start(provider, redirectPath)
     else if (controller.current) void controller.current.start(provider, redirectPath)
   }

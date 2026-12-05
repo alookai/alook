@@ -355,6 +355,20 @@ fn navigation_allowed_for(url: &Url, development: bool, windows_startup: bool) -
     )
 }
 
+fn matches_path_segment(path: &str, prefix: &str) -> bool {
+    path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn is_allowed_app_path(path: &str) -> bool {
+    matches_path_segment(path, "/c")
+        || matches_path_segment(path, "/sign-in")
+        || matches_path_segment(path, "/auth")
+        || matches_path_segment(path, "/api/auth")
+}
+
 fn navigation_allowed_with_transports(
     url: &Url,
     development: bool,
@@ -365,9 +379,11 @@ fn navigation_allowed_with_transports(
         return false;
     }
 
+    let allowed_path = is_allowed_app_path(url.path());
     let production = url.scheme() == "https"
         && url.host_str() == Some("alook.ai")
-        && url.port_or_known_default() == Some(443);
+        && url.port_or_known_default() == Some(443)
+        && allowed_path;
     let recovery = url.query().is_none()
         && matches!(url.path(), BOOTSTRAP_PATH | RECOVERY_PATH)
         && ((url.scheme() == SCHEME
@@ -380,7 +396,8 @@ fn navigation_allowed_with_transports(
     let local_development = development
         && url.scheme() == "http"
         && url.host_str() == Some("localhost")
-        && url.port() == Some(3000);
+        && url.port() == Some(3000)
+        && allowed_path;
 
     production || recovery || local_development || (windows_startup && is_mapped_bootstrap_url(url))
 }
@@ -1678,8 +1695,9 @@ fn recovery_html_for(development: bool) -> String {
       message.textContent=originalMessage;
       try{
         const parsed=new URL(candidate);
+        const allowedPath=p=>p==="/c"||p.startsWith("/c/")||p==="/sign-in"||p.startsWith("/sign-in/")||p==="/auth"||p.startsWith("/auth/")||p==="/api/auth"||p.startsWith("/api/auth/");
         const allowedOrigin=parsed.origin==="https://alook.ai"||(devAllowed&&parsed.origin==="http://localhost:3000");
-        if((parsed.protocol==="http:"||parsed.protocol==="https:")&&parsed.hostname!=="alook-recovery.localhost"&&allowedOrigin&&!parsed.username&&!parsed.password)target=candidate;
+        if((parsed.protocol==="http:"||parsed.protocol==="https:")&&parsed.hostname!=="alook-recovery.localhost"&&allowedOrigin&&allowedPath(parsed.pathname)&&!parsed.username&&!parsed.password)target=candidate;
       }catch(_error){}
       if(params.get("reason")==="initialization")target="";
       if(!target)surface.setAttribute("aria-disabled","true");
@@ -2236,9 +2254,16 @@ for(const state of ['loading','complete']) {
     #[test]
     fn main_navigation_policy_is_fail_closed() {
         for target in [
-            "https://alook.ai/",
+            "https://alook.ai/c",
+            "https://alook.ai/c/me",
             "https://alook.ai/c/channel?after=1#message-2",
+            "https://alook.ai/c/invite/token123",
             "https://alook.ai:443/c",
+            "https://alook.ai/sign-in",
+            "https://alook.ai/sign-in?redirect=%2Fc%2Fme",
+            "https://alook.ai/auth/native/start?attempt=abc",
+            "https://alook.ai/auth/native/callback?attempt=abc",
+            "https://alook.ai/api/auth/callback/github",
             "alook-recovery://localhost/bootstrap",
             "alook-recovery://localhost/network-error#target=https%3A%2F%2Falook.ai%2Fc",
         ] {
@@ -2269,6 +2294,23 @@ for(const state of ['loading','complete']) {
         );
 
         for target in [
+            "https://alook.ai/",
+            "https://alook.ai/pricing",
+            "https://alook.ai/download",
+            "https://alook.ai/terms",
+            "https://alook.ai/privacy",
+            "https://alook.ai/blog",
+            "https://alook.ai/blog/post",
+            "https://alook.ai/agents",
+            "https://alook.ai/compare",
+            "https://alook.ai/discord-alternative",
+            "https://alook.ai/c-fake",
+            "https://alook.ai/c/../pricing",
+            "https://alook.ai/c/%2e%2e/pricing",
+            "https://alook.ai/sign-in-fake",
+            "https://alook.ai/auth-fake",
+            "https://alook.ai/api/auth-fake",
+            "https://alook.ai/api/health",
             "http://alook.ai/c",
             "https://alook.ai.evil.test/c",
             "https://user@alook.ai/c",
@@ -2287,14 +2329,36 @@ for(const state of ['loading','complete']) {
             );
         }
 
-        assert!(navigation_allowed(
-            &Url::parse("http://localhost:3000/c").unwrap(),
-            true,
-        ));
-        assert!(!navigation_allowed(
-            &Url::parse("http://127.0.0.1:3000/c").unwrap(),
-            true,
-        ));
+        for target in [
+            "http://localhost:3000/c",
+            "http://localhost:3000/c/me",
+            "http://localhost:3000/sign-in",
+            "http://localhost:3000/auth/native/start?attempt=abc",
+            "http://localhost:3000/api/auth/callback/github",
+        ] {
+            assert!(
+                navigation_allowed(&Url::parse(target).unwrap(), true),
+                "dev rejected {target}"
+            );
+        }
+
+        for target in [
+            "http://localhost:3000/",
+            "http://localhost:3000/pricing",
+            "http://localhost:3000/download",
+            "http://localhost:3000/terms",
+            "http://localhost:3000/privacy",
+            "http://localhost:3000/blog",
+            "http://localhost:3000/discord-alternative",
+            "http://localhost:3000/c-fake",
+            "http://localhost:3000/c/../pricing",
+            "http://127.0.0.1:3000/c",
+        ] {
+            assert!(
+                !navigation_allowed(&Url::parse(target).unwrap(), true),
+                "dev accepted {target}"
+            );
+        }
     }
 
     #[test]
@@ -2898,11 +2962,14 @@ assert.equal(session.message.textContent, 'Network connection failed. Click to r
 session.emit('surface', 'click');
 assert.deepEqual(session.replacements, ['https://alook.ai/c', 'https://alook.ai/c']);
 
-// 2. Untrusted origins and localhost in production fail closed
+// 2. Untrusted origins, disallowed public paths, and localhost in production fail closed
 for (const hash of [
   '#target=https%3A%2F%2Fevil.example%2Fc&attempt=1',
   '#target=http%3A%2F%2Flocalhost%3A3000%2Fc&attempt=1',
   '#target=https%3A%2F%2Fuser%40alook.ai%2Fc&attempt=1',
+  '#target=https%3A%2F%2Falook.ai%2F&attempt=1',
+  '#target=https%3A%2F%2Falook.ai%2Fpricing&attempt=1',
+  '#target=https%3A%2F%2Falook.ai%2Fc-fake&attempt=1',
 ]) {
   const blocked = run(prodScript, hash);
   assert.equal(blocked.attrs['aria-disabled'], 'true');

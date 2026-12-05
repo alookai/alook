@@ -1,17 +1,26 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { isTauri } from "@alook/shared/mode";
 import technostalgia from "@/components/brand/technostalgia.module.css";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { TypewriterVisual } from "@/components/typewriter-visual";
+import { useHydratedClient } from "@/hooks/use-hydrated-client";
+import { resolveErrorHomeHref } from "@/lib/native-app-routes";
 
 export function ErrorContent({
 	reset,
 	hardHomeNavigation = false,
+	homeHref,
 }: {
 	reset: () => void;
 	hardHomeNavigation?: boolean;
+	homeHref?: string;
 }) {
+	const pathname = usePathname();
+	const hydrated = useHydratedClient();
+	const resolvedHomeHref = resolveErrorHomeHref(homeHref, pathname, hydrated && isTauri());
 	const homeClassName = buttonVariants({ variant: "secondary", size: "lg", className: "h-11 px-5" });
 
 	return (
@@ -60,11 +69,9 @@ export function ErrorContent({
 					Try again
 				</Button>
 				{hardHomeNavigation ? (
-					// This component also renders inside the independently routed Blog Worker.
-					// eslint-disable-next-line @next/next/no-html-link-for-pages
-					<a href="/" data-variant="secondary" data-size="lg" className={homeClassName}>Go home</a>
+					<a href={resolvedHomeHref} data-variant="secondary" data-size="lg" className={homeClassName}>Go home</a>
 				) : (
-					<Link href="/" data-variant="secondary" data-size="lg" className={homeClassName}>Go home</Link>
+					<Link href={resolvedHomeHref} data-variant="secondary" data-size="lg" className={homeClassName}>Go home</Link>
 				)}
 			</div>
 		</div>

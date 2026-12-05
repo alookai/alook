@@ -1,0 +1,13 @@
+"use client";
+
+import { ErrorContent } from "@/components/error-content";
+import { NATIVE_APP_HOME_PATH } from "@/lib/native-app-routes";
+
+export default function CommunityError({
+	reset,
+}: {
+	error: Error & { digest?: string };
+	reset: () => void;
+}) {
+	return <ErrorContent reset={reset} homeHref={NATIVE_APP_HOME_PATH} />;
+}

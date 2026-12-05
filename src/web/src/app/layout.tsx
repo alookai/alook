@@ -9,6 +9,7 @@ import { MessageNotificationToaster } from "@/components/ui/toast";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { MockNetworkBanner } from "@/components/mock-network-banner";
 import { NativeKeyboardSync } from "@/hooks/use-native-keyboard";
+import { NativeRouteContainmentGuard } from "@/hooks/use-native-route-guard";
 import { TauriThemeSync } from "@/components/tauri-theme-sync";
 import { ThemeColorSync } from "@/components/theme-color-sync";
 import { ServiceWorkerRegistration } from "@/components/service-worker-registration";
@@ -71,7 +72,7 @@ export default function RootLayout({
               <NativeKeyboardSync />
               <MessageNotificationToaster />
               <TooltipProvider>
-                {children}
+                <NativeRouteContainmentGuard>{children}</NativeRouteContainmentGuard>
               </TooltipProvider>
               <ToasterProvider />
               <AnalyticsConsent />

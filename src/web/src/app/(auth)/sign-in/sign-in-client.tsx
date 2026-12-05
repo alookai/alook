@@ -37,16 +37,19 @@ import { DEV_PASSWORD, isTauri } from "@alook/shared"
 import { ArrowLeft, CircleCheck, Mail } from "@/components/icons/lucide";
 import Image from "next/image"
 import { useNativeOauth } from "@/hooks/use-native-oauth"
-import { safeRedirectPath } from "@/lib/safe-redirect"
+import { safeNativeAppRedirectPath, safeRedirectPath } from "@/lib/safe-redirect"
+import { NATIVE_APP_HOME_PATH } from "@/lib/native-app-routes"
 import { cn } from "@/lib/utils"
 
 // Default post-login landing when no explicit `?redirect=` is present. Points
 // at the community home (/c/me); the old `/workspaces` target was the legacy
 // (v0) workspace surface being retired.
-const DEFAULT_POST_LOGIN = "/c/me"
+const DEFAULT_POST_LOGIN = NATIVE_APP_HOME_PATH
 
 function safeRedirectUrl(redirect: string | null): string {
-  return safeRedirectPath(redirect, DEFAULT_POST_LOGIN)
+  return isTauri()
+    ? safeNativeAppRedirectPath(redirect, DEFAULT_POST_LOGIN)
+    : safeRedirectPath(redirect, DEFAULT_POST_LOGIN)
 }
 
 function readClientLastLoginMethod(): LoginMethod | null {
