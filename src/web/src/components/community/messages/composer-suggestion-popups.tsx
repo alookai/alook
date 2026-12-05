@@ -1,6 +1,7 @@
 import { observeVisibilitySentinel } from "@/lib/observe-visibility-sentinel"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
 import { memo, useCallback, useEffect, useRef } from "react"
 import { createPortal } from "react-dom"
 import { useVirtualizer } from "@tanstack/react-virtual"
@@ -208,20 +209,35 @@ function MentionStatus({
   status: Exclude<MentionCandidatePresentation["status"], "ready">
   hasItems: boolean
 }) {
-  const label = status === "error"
-    ? "Couldn’t load members"
-    : status === "empty"
-      ? "No matching members"
-      : status === "loading-more" && hasItems
-        ? "Loading more…"
-        : "Loading members…"
+  if (status === "error" || status === "empty") {
+    return (
+      <div
+        data-testid={tid.mentionStatus}
+        data-state={status}
+        className="px-2 py-2 text-xs text-muted-foreground"
+      >
+        {status === "error" ? "Couldn’t load members" : "No matching members"}
+      </div>
+    )
+  }
+  const label = status === "loading-more" && hasItems ? "Loading more…" : "Loading members…"
+  const widths = status === "loading-more" && hasItems ? ["w-24"] : ["w-28", "w-24", "w-20"]
   return (
     <div
       data-testid={tid.mentionStatus}
       data-state={status}
-      className="px-2 py-2 text-xs text-muted-foreground"
+      role="status"
+      aria-label={label.replace(/…$/, "")}
+      aria-busy="true"
+      className="space-y-1 px-1.5 py-1"
     >
-      {label}
+      <span className="sr-only">{label}</span>
+      {widths.map((width, index) => (
+        <div key={index} aria-hidden="true" className="flex items-center gap-2 rounded-md px-1.5 py-1.5">
+          <Skeleton className="size-6 shrink-0 rounded-full" />
+          <Skeleton className={`h-3.5 ${width} rounded`} />
+        </div>
+      ))}
     </div>
   )
 }
@@ -333,18 +349,33 @@ function ChannelRefStatus({
 }: {
   status: Exclude<ChannelRefCandidatePresentation["status"], "ready">
 }) {
-  const label = status === "error"
-    ? "Couldn’t load channels"
-    : status === "empty"
-      ? "No matching channels"
-      : "Loading channels…"
+  if (status === "error" || status === "empty") {
+    return (
+      <div
+        data-testid={tid.channelRefStatus}
+        data-state={status}
+        className="px-2 py-2 text-xs text-muted-foreground"
+      >
+        {status === "error" ? "Couldn’t load channels" : "No matching channels"}
+      </div>
+    )
+  }
   return (
     <div
       data-testid={tid.channelRefStatus}
       data-state={status}
-      className="px-2 py-2 text-xs text-muted-foreground"
+      role="status"
+      aria-label="Loading channels"
+      aria-busy="true"
+      className="space-y-1 px-1.5 py-1"
     >
-      {label}
+      <span className="sr-only">Loading channels…</span>
+      {["w-28", "w-24", "w-20"].map((width, index) => (
+        <div key={index} aria-hidden="true" className="flex items-center gap-2 rounded-md px-1.5 py-1.5">
+          <Skeleton className="size-4 shrink-0 rounded" />
+          <Skeleton className={`h-3.5 ${width} rounded`} />
+        </div>
+      ))}
     </div>
   )
 }

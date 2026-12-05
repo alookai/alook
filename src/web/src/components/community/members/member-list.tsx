@@ -317,8 +317,18 @@ export function MemberList({
               )}
             />
             {hasMore && (
-              <div ref={sentinelRef} className="py-3 text-center text-xs text-muted-foreground">
-                {loadingMore ? "Loading…" : ""}
+              <div ref={sentinelRef} className="py-2">
+                {loadingMore && (
+                  <div role="status" aria-label="Loading more members" aria-busy="true" className="space-y-1">
+                    <span className="sr-only">Loading…</span>
+                    {[0, 1].map((i) => (
+                      <div key={i} aria-hidden="true" className="flex items-center gap-2.5 rounded-md px-1.5 py-1.5">
+                        <Skeleton className="size-8 shrink-0 rounded-full" />
+                        <Skeleton className={i === 0 ? "h-3.5 w-3/5 rounded" : "h-3.5 w-2/5 rounded"} />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

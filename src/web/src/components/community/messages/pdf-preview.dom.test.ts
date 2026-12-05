@@ -107,6 +107,19 @@ describe("resolvePdfCanvasLayout", () => {
 })
 
 describe("PdfPreview", () => {
+  it("renders a document skeleton with sr-only status while the PDF is loading", () => {
+    pdfMock.getDocument.mockReturnValue({
+      promise: new Promise(() => {}),
+      destroy: vi.fn().mockResolvedValue(undefined),
+    })
+    const renderer = render(React.createElement(PdfPreview, { data: new Uint8Array([37, 80, 68, 70]) }))
+    const status = renderer.container.querySelector('[data-testid="community-pdf-preview-status"]')!
+    expect(status).toHaveAttribute("role", "status")
+    expect(status).toHaveAttribute("aria-busy", "true")
+    expect(status.querySelector(".sr-only")).toHaveTextContent("Loading PDF…")
+    expect(status.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(4)
+  })
+
   it("loads owned bytes in one worker and lazily renders every visible page", async () => {
     const pages = [page(), page(800, 600)]
     const document = documentWithPages(pages)

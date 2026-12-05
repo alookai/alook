@@ -280,8 +280,12 @@ describe("Composer suggestion popups", () => {
       state,
       presentation: { status: "loading" },
     }))
-    expect(renderer.container.querySelector('[data-state="loading"]')?.textContent)
-      .toBe("Loading members…")
+    const loadingStatus = renderer.container.querySelector('[data-state="loading"]')!
+    expect(loadingStatus).toHaveAttribute("role", "status")
+    expect(loadingStatus).toHaveAttribute("aria-busy", "true")
+    expect(loadingStatus.textContent).toBe("Loading members…")
+    expect(loadingStatus.querySelector(".sr-only")).toHaveTextContent("Loading members…")
+    expect(loadingStatus.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(4)
 
     for (const [status, label] of [
       ["empty", "No matching members"],
@@ -292,8 +296,14 @@ describe("Composer suggestion popups", () => {
         state,
         presentation: { status },
       }))
-      expect(renderer.container.querySelector(`[data-state="${status}"]`)?.textContent)
-        .toBe(label)
+      const statusNode = renderer.container.querySelector(`[data-state="${status}"]`)!
+      expect(statusNode.textContent).toBe(label)
+      if (status === "loading-more") {
+        expect(statusNode.querySelector(".sr-only")).toHaveTextContent(label)
+        expect(statusNode.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(2)
+      } else {
+        expect(statusNode.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0)
+      }
     }
   })
 
@@ -311,9 +321,13 @@ describe("Composer suggestion popups", () => {
     expect(renderer.container.querySelector(
       '[data-testid="community-channel-ref-popup"]',
     )).not.toBeNull()
-    expect(renderer.container.querySelector(
+    const channelLoading = renderer.container.querySelector(
       '[data-testid="community-channel-ref-status"][data-state="loading"]',
-    )?.textContent).toBe("Loading channels…")
+    )!
+    expect(channelLoading).toHaveAttribute("role", "status")
+    expect(channelLoading.textContent).toBe("Loading channels…")
+    expect(channelLoading.querySelector(".sr-only")).toHaveTextContent("Loading channels…")
+    expect(channelLoading.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(4)
 
     for (const [status, label] of [
       ["empty", "No matching channels"],

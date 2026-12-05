@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useId, useMemo } from "react"
-import { LoaderCircle } from "@/components/icons/lucide";
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   modelSelectState,
   modelNameFromSelect,
@@ -154,10 +154,14 @@ export function ModelField({
           className={cn("flex flex-col overflow-y-hidden **:[[role=listbox]]:flex **:[[role=listbox]]:min-h-0 **:[[role=listbox]]:flex-col", menu && "max-h-none")}
         >
           {discovery?.isPending && (
-            <p role="status" className="flex shrink-0 items-center gap-2 px-2 py-2 text-xs text-muted-foreground">
-              <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
-              Loading models…
-            </p>
+            <div role="status" aria-label="Loading models" aria-busy="true" className="shrink-0 space-y-1 px-2 py-1.5">
+              <span className="sr-only">Loading models…</span>
+              {["w-32", "w-24", "w-28"].map((width, index) => (
+                <div key={index} aria-hidden="true" className="flex h-8 items-center rounded-md px-1.5">
+                  <Skeleton className={`h-3.5 ${width} rounded`} />
+                </div>
+              ))}
+            </div>
           )}
           {discovery?.error && (
             <div className="flex shrink-0 items-center gap-2 px-2 py-2">

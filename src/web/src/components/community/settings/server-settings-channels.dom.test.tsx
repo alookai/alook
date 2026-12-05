@@ -49,9 +49,13 @@ describe("read-only channel metadata", () => {
     expect(query.refetch).not.toHaveBeenCalled()
   })
 
-  it("distinguishes an unresolved request from an empty list", () => {
+  it("distinguishes an unresolved request from an empty list using a grouped skeleton", () => {
     const rendered = render(createElement(ServerSettingsChannels, { serverId: "server-1" }))
-    expect(screen.getByRole("status")).toHaveTextContent("Loading channels…")
+    const status = screen.getByRole("status", { name: "Loading channels" })
+    expect(status).toHaveAttribute("aria-busy", "true")
+    expect(status).toHaveTextContent("Loading channels…")
+    expect(status.querySelector(".sr-only")).toHaveTextContent("Loading channels…")
+    expect(status.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(10)
     query.channels = []
     rendered.rerender(createElement(ServerSettingsChannels, { serverId: "server-1" }))
     expect(screen.getByText("No channels yet.")).toBeVisible()

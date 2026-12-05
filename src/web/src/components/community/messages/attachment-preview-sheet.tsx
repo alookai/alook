@@ -10,6 +10,7 @@ import dynamic from "next/dynamic"
 import { FileWarning } from "lucide-react";
 import { CircleCheck, Download, Loader2, RefreshCw } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { cn } from "@/lib/utils"
 import { MessageBody } from "./message-body"
@@ -34,10 +35,17 @@ const CodePreview = dynamic(
       <div
         data-testid={tid.codePreview}
         role="status"
-        className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground"
+        aria-label="Loading syntax highlighter"
+        aria-busy="true"
+        className="flex min-h-40 flex-col gap-2.5 p-4"
       >
-        <Loader2 className="size-4 animate-spin" />
-        Loading syntax highlighter…
+        <span className="sr-only">Loading syntax highlighter…</span>
+        {["w-2/5", "w-3/4", "w-3/5", "w-4/5", "w-1/2", "w-2/3"].map((width, index) => (
+          <div key={index} aria-hidden="true" className="flex items-center gap-3">
+            <Skeleton className="h-3.5 w-6 shrink-0 rounded" />
+            <Skeleton className={`h-3.5 ${width} rounded`} />
+          </div>
+        ))}
       </div>
     ),
   },
@@ -51,10 +59,18 @@ const PdfPreview = dynamic(
       <div
         data-testid={tid.pdfPreviewStatus}
         role="status"
-        className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground"
+        aria-label="Loading PDF renderer"
+        aria-busy="true"
+        className="flex min-h-40 flex-col items-center p-4"
       >
-        <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
-        Loading PDF renderer…
+        <span className="sr-only">Loading PDF renderer…</span>
+        <div aria-hidden="true" className="w-full max-w-2xl space-y-3 rounded-lg border border-border/60 bg-background p-6">
+          <Skeleton className="h-5 w-1/3 rounded" />
+          <Skeleton className="h-3.5 w-full rounded" />
+          <Skeleton className="h-3.5 w-11/12 rounded" />
+          <Skeleton className="h-3.5 w-4/5 rounded" />
+          <Skeleton className="mt-4 h-32 w-full rounded-md" />
+        </div>
       </div>
     ),
   },
@@ -247,9 +263,31 @@ export function AttachmentPreviewSheet({
       }
     >
       {preview.status === "loading" && (
-        <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-          Loading preview…
+        <div
+          role="status"
+          aria-label="Loading preview"
+          aria-busy="true"
+          className="flex min-h-40 flex-col p-4"
+        >
+          <span className="sr-only">Loading preview…</span>
+          {presentation?.previewKind === "pdf" ? (
+            <div aria-hidden="true" className="mx-auto w-full max-w-2xl space-y-3 rounded-lg border border-border/60 bg-background p-6">
+              <Skeleton className="h-5 w-1/3 rounded" />
+              <Skeleton className="h-3.5 w-full rounded" />
+              <Skeleton className="h-3.5 w-11/12 rounded" />
+              <Skeleton className="h-3.5 w-4/5 rounded" />
+              <Skeleton className="mt-4 h-32 w-full rounded-md" />
+            </div>
+          ) : (
+            <div aria-hidden="true" className="space-y-2.5">
+              {["w-2/5", "w-3/4", "w-3/5", "w-4/5", "w-1/2", "w-2/3"].map((width, index) => (
+                <div key={index} className="flex items-center gap-3">
+                  <Skeleton className="h-3.5 w-6 shrink-0 rounded" />
+                  <Skeleton className={`h-3.5 ${width} rounded`} />
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
       {preview.status === "error" && (

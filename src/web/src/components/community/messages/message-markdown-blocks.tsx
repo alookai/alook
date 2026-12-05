@@ -33,6 +33,7 @@ import {
   RotateCcwIcon,
 } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { IconButton } from "@/components/ui/icon-button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
@@ -909,10 +910,22 @@ function MarkdownMermaidBlock({
         {loading && !markup && (
           <div
             role="status"
+            aria-label="Loading diagram"
+            aria-busy="true"
             data-share-pending="true"
-            className="flex items-center justify-center py-8 text-sm text-muted-foreground"
+            className="flex flex-col items-center justify-center py-6"
           >
-            Loading diagram…
+            <span className="sr-only">Loading diagram…</span>
+            <div aria-hidden="true" className="flex w-full max-w-sm flex-col items-center gap-3">
+              <Skeleton className="h-9 w-36 rounded-lg" />
+              <Skeleton className="h-4 w-0.5 rounded-full" />
+              <div className="flex w-full items-center justify-center gap-4">
+                <Skeleton className="h-10 w-28 rounded-lg" />
+                <Skeleton className="h-10 w-28 rounded-lg" />
+              </div>
+              <Skeleton className="h-4 w-0.5 rounded-full" />
+              <Skeleton className="h-9 w-40 rounded-lg" />
+            </div>
           </div>
         )}
         {error && !markup && (

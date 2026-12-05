@@ -3836,7 +3836,8 @@
       "application": "Web",
       "candidates": [
         "EmojiPicker",
-        "EmojiPickerPopover"
+        "EmojiPickerPopover",
+        "EmojiPickerSkeleton"
       ],
       "kind": "composition",
       "examples": [
@@ -5336,7 +5337,8 @@
       "source": "src/web/src/components/community/settings/server-settings-channels.tsx",
       "application": "Web",
       "candidates": [
-        "ServerSettingsChannels"
+        "ServerSettingsChannels",
+        "ServerSettingsChannelsSkeleton"
       ],
       "kind": "composition",
       "examples": [

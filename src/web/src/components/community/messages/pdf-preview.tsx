@@ -4,8 +4,8 @@ import { EmptyState } from "../empty-state"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react"
 import { FileWarning } from "lucide-react";
-import { Loader2 } from "@/components/icons/lucide";
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   getDocument,
   GlobalWorkerOptions,
@@ -179,9 +179,18 @@ function PdfPage({
       style={{ aspectRatio }}
     >
       {status === "loading" && (
-        <div className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
-          Loading page {pageNumber}…
+        <div
+          role="status"
+          aria-label={`Loading page ${pageNumber}`}
+          aria-busy="true"
+          className="absolute inset-0 flex flex-col gap-3 p-6"
+        >
+          <span className="sr-only">Loading page {pageNumber}…</span>
+          <Skeleton aria-hidden="true" className="h-5 w-1/3 rounded" />
+          <Skeleton aria-hidden="true" className="h-3.5 w-full rounded" />
+          <Skeleton aria-hidden="true" className="h-3.5 w-11/12 rounded" />
+          <Skeleton aria-hidden="true" className="h-3.5 w-4/5 rounded" />
+          <Skeleton aria-hidden="true" className="mt-2 flex-1 rounded-md" />
         </div>
       )}
       {status === "error" && (
@@ -273,10 +282,20 @@ export function PdfPreview({ data }: { data: Uint8Array<ArrayBuffer> }) {
         <div
           data-testid={tid.pdfPreviewStatus}
           role="status"
-          className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground"
+          aria-label="Loading PDF"
+          aria-busy="true"
+          className="p-4"
         >
-          <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />
-          Loading PDF…
+          <span className="sr-only">Loading PDF…</span>
+          <div aria-hidden="true" className="mx-auto flex w-full max-w-5xl flex-col gap-4">
+            <div className="aspect-8.5/11 w-full space-y-3 rounded-lg bg-background p-6 shadow-(--e1)">
+              <Skeleton className="h-5 w-1/3 rounded" />
+              <Skeleton className="h-3.5 w-full rounded" />
+              <Skeleton className="h-3.5 w-11/12 rounded" />
+              <Skeleton className="h-3.5 w-4/5 rounded" />
+              <Skeleton className="mt-4 h-1/2 w-full rounded-md" />
+            </div>
+          </div>
         </div>
       )}
       {state.status === "error" && (

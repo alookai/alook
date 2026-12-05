@@ -4,6 +4,7 @@ import { useMemo } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { ChevronDown, Hash, Lock } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { EntityIcon } from "../entity-icon"
 import { EmptyState } from "../empty-state"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
@@ -50,7 +51,7 @@ export function ServerSettingsChannels({ serverId }: { serverId: string }) {
           <Button variant="ghost" size="sm" className="h-11 sm:h-8" onClick={retry} disabled={isFetching}>Retry</Button>
         </div>
       )}
-      {!channels && !isError && <p role="status" className="text-sm text-muted-foreground">Loading channels…</p>}
+      {!channels && !isError && <ServerSettingsChannelsSkeleton />}
       {channels?.length === 0 && <EmptyState icon={Hash} label="No channels yet." />}
       {groupedChannels && groupedChannels.map(([id, group]) => (
         <section key={id} aria-label={`Group: ${group.name}`} className="mb-4">
@@ -88,6 +89,43 @@ export function ServerSettingsChannels({ serverId }: { serverId: string }) {
             ))}
           </ul>}
         </section>
+      ))}
+    </div>
+  )
+}
+
+const CHANNEL_SKELETON_GROUPS = [
+  { headerWidth: "w-24", rows: ["w-28", "w-36", "w-24"] },
+  { headerWidth: "w-28", rows: ["w-32", "w-24"] },
+] as const
+
+function ServerSettingsChannelsSkeleton() {
+  return (
+    <div role="status" aria-label="Loading channels" aria-busy="true" className="space-y-4">
+      <span className="sr-only">Loading channels…</span>
+      {CHANNEL_SKELETON_GROUPS.map((group, groupIndex) => (
+        <div key={groupIndex} aria-hidden="true" className="mb-4">
+          <div className="flex min-h-11 w-full items-center gap-1 rounded px-1 py-1 sm:min-h-0">
+            <Skeleton className="size-3 shrink-0 rounded-sm" />
+            <Skeleton className={`h-3.5 ${group.headerWidth} rounded`} />
+            <div className="flex-1" />
+            <Skeleton className="size-3 shrink-0 rounded-sm" />
+          </div>
+          <ul className="space-y-1 rounded-md">
+            {group.rows.map((nameWidth, rowIndex) => (
+              <li key={rowIndex}>
+                <div className="flex min-h-8 w-full flex-wrap items-center gap-2 rounded-md px-2 py-1">
+                  <Skeleton className="size-5 shrink-0 rounded" />
+                  <Skeleton className={`h-4 ${nameWidth} rounded`} />
+                  <div className="flex w-full min-w-0 items-center gap-2 pl-7 sm:ml-auto sm:w-auto sm:pl-0">
+                    <Skeleton className="h-5 w-24 rounded-full" />
+                    <Skeleton className="h-3.5 w-28 shrink-0 rounded" />
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
       ))}
     </div>
   )

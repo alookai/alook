@@ -12,7 +12,6 @@ import {
   File,
   FileText,
   Globe,
-  Loader2,
   Lock,
   Maximize,
   Minimize,
@@ -25,6 +24,7 @@ import { PageLoadingOverlay } from "@/components/community/pages/page-loading-ov
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   Sheet,
   SheetContent,
@@ -115,9 +115,10 @@ function PageSharePopover({ pageId }: { pageId: string }) {
           </div>
 
           {loading && !share && (
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-              <span>Loading…</span>
+            <div role="status" aria-label="Loading share settings" aria-busy="true" className="flex flex-col gap-2">
+              <span className="sr-only">Loading…</span>
+              <Skeleton aria-hidden="true" className="h-8 w-full rounded-md" />
+              <Skeleton aria-hidden="true" className="h-8 w-full rounded-md" />
             </div>
           )}
 
