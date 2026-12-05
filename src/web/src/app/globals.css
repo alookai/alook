@@ -3677,23 +3677,24 @@ body {
 }
 
 .community-user-bar-drawer[data-inbox="true"] {
+  padding-bottom: 0.5rem;
   transform-origin: 82% 100%;
   transform: translate3d(0, 0, 0) scale(1, 1);
   opacity: 1;
   transition:
-    transform 280ms cubic-bezier(0.22, 1.12, 0.36, 1),
-    opacity 200ms ease-out;
+    transform 340ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 140ms ease-out;
 }
 
 .community-user-bar-drawer[data-inbox="true"][data-starting-style],
 .community-user-bar-drawer[data-inbox="true"][data-ending-style] {
-  transform: translate3d(18px, 20px, 0) scale(0.8, 0.68);
+  transform: translate3d(18px, 22px, 0) scale(0.76, 0.56);
   opacity: 0;
 }
 
 .community-user-bar-drawer[data-inbox="true"][data-ending-style] {
   transition:
-    transform 210ms cubic-bezier(0.32, 0.72, 0, 1),
+    transform 220ms cubic-bezier(0.32, 0.72, 0, 1),
     opacity 180ms ease-out;
 }
 
@@ -4180,7 +4181,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
   to {
     opacity: 0;
-    transform: translate3d(20px, 18px, 0) scale(0.8, 0.68);
+    transform: translate3d(20px, 20px, 0) scale(0.76, 0.56);
   }
 }
 

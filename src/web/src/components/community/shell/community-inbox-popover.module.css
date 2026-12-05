@@ -63,15 +63,15 @@
 }
 
 .deckContainer {
-  transition: padding 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: padding-top 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .deckSingle {
-  padding: 2px 2px 4px;
+  padding: 2px 16px 4px;
 }
 
 .deckFanOne {
-  padding: 36px 10px 4px;
+  padding: 36px 16px 4px;
 }
 
 .deckFanMany {
@@ -79,16 +79,16 @@
 }
 
 .deckFanDeep {
-  padding: 90px 18px 4px;
+  padding: 90px 16px 4px;
 }
 
 @media (min-width: 640px) {
   .deckSingle {
-    padding: 2px 4px 4px;
+    padding: 2px 32px 4px;
   }
 
   .deckFanOne {
-    padding: 46px 20px 4px;
+    padding: 46px 32px 4px;
   }
 
   .deckFanMany {
@@ -96,7 +96,7 @@
   }
 
   .deckFanDeep {
-    padding: 112px 36px 4px;
+    padding: 112px 32px 4px;
   }
 }
 

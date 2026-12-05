@@ -99,7 +99,7 @@ export function useUserBarMorph({
       if (modeKey === "inbox") {
         keyframes = [
           {
-            transform: "translate3d(20px, 18px, 0) scale(0.8, 0.68)",
+            transform: "translate3d(20px, 22px, 0) scale(0.76, 0.56)",
             opacity: 0,
           },
           {
@@ -107,16 +107,11 @@ export function useUserBarMorph({
             offset: 0.3,
           },
           {
-            transform: "translate3d(-2px, -2px, 0) scale(1.012, 1.015)",
-            opacity: 1,
-            offset: 0.72,
-          },
-          {
             transform: "translate3d(0, 0, 0) scale(1, 1)",
             opacity: 1,
           },
         ]
-        duration = 280
+        duration = 340
       } else {
         const pillRect = captureFlightRect(anchorRef.current)
         const isTall = panelRect.height > 400

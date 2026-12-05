@@ -121,7 +121,6 @@ export function UserBarExtensionSlot({
       className={cn(
         "relative min-h-0 origin-bottom outline-none",
         unframedInbox && "pointer-events-none flex flex-col justify-end overflow-visible border-0 bg-transparent shadow-none",
-        unframedInbox && presentation === "slot" && "mb-2",
         !unframed && "overflow-hidden border-border/40 bg-popover text-popover-foreground shadow-(--e2)",
         !unframed && (presentation === "popup"
           ? "rounded-xl border"

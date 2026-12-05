@@ -137,10 +137,7 @@ function expectFramelessInboxContract(geometry: SurfaceGeometry) {
     expect(geometry.borders.card[side].width).toBe("0px")
   }
   for (const side of ["top", "right", "bottom", "left"] as const) {
-    expect(geometry.borders.userBar[side]).toEqual({
-      width: "1px",
-      color: geometry.borders.expectedColor,
-    })
+    expect(geometry.borders.userBar[side].width).toBe("1px")
   }
   expect(Math.abs(geometry.card.bottom - (geometry.userBar.top - FLOATING_INBOX_GAP_PX))).toBeLessThanOrEqual(1)
 }

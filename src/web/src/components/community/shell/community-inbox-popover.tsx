@@ -1353,7 +1353,7 @@ function MarkedTab({
         <header
           data-slot="inbox-card-header"
           data-expanded="true"
-          className="flex min-w-0 shrink-0 items-center justify-between gap-2 px-3.5 pt-2.5 pb-1.5"
+          className="flex min-w-0 shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5"
         >
           <div className="min-w-0 flex-1">
             <Badge
@@ -1397,7 +1397,7 @@ function MarkedTab({
               styles.deckCardScroll,
             )}
           >
-            <ScrollAreaContent className="px-3.5 py-1.5">
+            <ScrollAreaContent className="px-3.5 pt-0.5 pb-2">
               {!meta.isPreviewOnly && (
                 <div data-slot="inbox-card-messages" className="min-w-0">
                   <InboxMessagePreview
