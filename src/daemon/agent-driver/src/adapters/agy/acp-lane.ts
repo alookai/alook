@@ -159,10 +159,19 @@ function toChildProgressMap(
   return map;
 }
 
+function isDaemonToolInput(rawInput: unknown): boolean {
+  const input = record(rawInput);
+  return input?.IsDaemon === true || input?.isDaemon === true;
+}
+
+function isTerminalToolStatus(status: unknown): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled" || status === "canceled";
+}
+
 export class AgyAcpLane implements RuntimeLane {
   private readonly events = new EventEmitter();
   private readonly pending = new Map<number, PendingRequest>();
-  private readonly toolCalls = new Map<string, { name: string; owner?: string }>();
+  private readonly toolCalls = new Map<string, { name: string; owner?: string; daemon: boolean }>();
   private readonly completedTools = new Set<string>();
   private unownedContent = false;
   private postTurnSettleUntil: number | null = null;
@@ -1016,9 +1025,13 @@ export class AgyAcpLane implements RuntimeLane {
         }
         if (this.completedTools.has(update.toolCallId)) return;
         let tool = this.toolCalls.get(update.toolCallId);
+        const daemon = isDaemonToolInput(update.rawInput);
         if (!tool) {
-          tool = { name: typeof update.name === "string" ? update.name : update.title,
-            owner: this.contentOwner };
+          tool = {
+            name: typeof update.name === "string" ? update.name : update.title,
+            owner: this.contentOwner,
+            daemon,
+          };
           this.toolCalls.set(update.toolCallId, tool);
           const sessionScoped = this.isSessionScopedEvent(tool.owner);
           if (sessionScoped) this.emitSessionProgress("session_tool_call");
@@ -1026,18 +1039,25 @@ export class AgyAcpLane implements RuntimeLane {
             kind: "tool_call", callId: update.toolCallId, name: tool.name, input: update.rawInput,
             ...(sessionScoped ? { attribution: { scope: "session" as const } } : {}),
           } satisfies AdapterEvent);
-        } else if (update.status !== "completed" && update.status !== "failed") {
-          if (this.isSessionScopedEvent(tool.owner)) this.emitSessionProgress("session_tool_update");
+        } else {
+          if (daemon) tool.daemon = true;
+          if (!isTerminalToolStatus(update.status) && this.isSessionScopedEvent(tool.owner)) {
+            this.emitSessionProgress("session_tool_update");
+          }
         }
         this.observeOutsideWork();
-        if (update.status === "completed" || update.status === "failed") this.finishTool(update, tool);
+        if (isTerminalToolStatus(update.status)) this.finishTool(update, tool);
         return;
       }
       case "tool_call_update": {
         if (typeof update.toolCallId !== "string") return;
         const tool = this.toolCalls.get(update.toolCallId);
         if (!tool) return;
-        if (update.status === "completed" || update.status === "failed") {
+        if (isDaemonToolInput(update.rawInput) && !tool.daemon) {
+          tool.daemon = true;
+          this.publishActivity();
+        }
+        if (isTerminalToolStatus(update.status)) {
           this.finishTool(update, tool);
         } else if (this.isSessionScopedEvent(tool.owner)) {
           this.emitSessionProgress("session_tool_update");
@@ -1060,7 +1080,7 @@ export class AgyAcpLane implements RuntimeLane {
     }
   }
 
-  private finishTool(update: JsonRecord, tool: { name: string; owner?: string }): void {
+  private finishTool(update: JsonRecord, tool: { name: string; owner?: string; daemon: boolean }): void {
     this.toolCalls.delete(update.toolCallId as string);
     this.completedTools.add(update.toolCallId as string);
     if (this.completedTools.size > 4096) this.completedTools.delete(this.completedTools.values().next().value!);
@@ -1072,7 +1092,7 @@ export class AgyAcpLane implements RuntimeLane {
     this.observeOutsideWork();
     this.events.emit("runtime_event", {
       kind: "tool_output", callId: update.toolCallId as string, name: tool.name,
-      outcome: update.status === "failed" ? "failed" : "success", output: update.rawOutput ?? update.content,
+      outcome: update.status === "completed" ? "success" : "failed", output: update.rawOutput ?? update.content,
       ...(sessionScoped ? { attribution: { scope: "session" as const } } : {}),
     } satisfies AdapterEvent);
   }
@@ -1120,9 +1140,16 @@ export class AgyAcpLane implements RuntimeLane {
     return this.toolCalls.size > 0;
   }
 
+  private hasPendingActiveTools(): boolean {
+    for (const tool of this.toolCalls.values()) {
+      if (!tool.daemon) return true;
+    }
+    return false;
+  }
+
   private publishActivity(): void {
     if (!this.ready || this.requestedStopReason || this.processTerminal) return;
-    const status = this.hasPendingTools() ? "running" : this.nativeActivity;
+    const status = this.hasPendingActiveTools() ? "running" : this.nativeActivity;
     if (status === this.publishedActivity) return;
     this.publishedActivity = status;
     this.events.emit("runtime_event", { kind: "session_activity", observation: { status, source: "agy.native" } } satisfies AdapterEvent);

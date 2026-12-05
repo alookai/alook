@@ -550,12 +550,12 @@ describe("Antigravity CLI native ACP", () => {
     } finally { await f.lane.stop(); }
   });
 
-  it("keeps late tools alive across roots and emits their result only as session activity", async () => {
+  it("keeps late non-daemon tools alive across roots and emits their result only as session activity", async () => {
     vi.mocked(NativeSessionActivityReader.prototype.activity).mockResolvedValue("idle");
     const f = fixture();
     try {
       await f.lane.start({ text: "first" });
-      f.update({ sessionUpdate: "tool_call", toolCallId: "background", title: "run_command", status: "in_progress", rawInput: { IsDaemon: true } });
+      f.update({ sessionUpdate: "tool_call", toolCallId: "background", title: "run_command", status: "in_progress", rawInput: { WaitMsBeforeAsync: 5000 } });
       await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
       await vi.waitFor(() => expect(endings(f.events)).toHaveLength(1));
       expect(f.events.filter(event => event.kind === "session_activity").at(-1)).toMatchObject({ observation: { status: "running" } });
@@ -571,6 +571,91 @@ describe("Antigravity CLI native ACP", () => {
       await f.respond(f.prompts[1]!, { stopReason: "end_turn" });
       await vi.waitFor(() => expect(endings(f.events)).toHaveLength(2));
       expect(f.events.filter(event => event.kind === "session_activity").at(-1)).toMatchObject({ observation: { status: "idle" } });
+    } finally { await f.lane.stop(); }
+  });
+
+  it("does not stick session_activity on running for IsDaemon support processes while still attributing late exit output", async () => {
+    const read = vi.mocked(NativeSessionActivityReader.prototype.activity);
+    read.mockResolvedValue("idle");
+    const f = fixture({ pollMs: 5 });
+    try {
+      await f.lane.start({ text: "start preview server" });
+      f.update({
+        sessionUpdate: "tool_call",
+        toolCallId: "daemon_dev_server",
+        title: "run_command",
+        status: "in_progress",
+        rawInput: { CommandLine: "pnpm exec next dev -p 3095", IsDaemon: true },
+      });
+      await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
+      await vi.waitFor(() => expect(endings(f.events)).toHaveLength(1));
+      await vi.waitFor(() =>
+        expect(f.events.filter(event => event.kind === "session_activity").at(-1)).toMatchObject({
+          observation: { status: "idle" },
+        }),
+      );
+
+      // If native summary later reports running (e.g. model wakes on daemon exit), activity reflects running then idle.
+      read.mockResolvedValue("running");
+      await vi.waitFor(() =>
+        expect(f.events.filter(event => event.kind === "session_activity").at(-1)).toMatchObject({
+          observation: { status: "running" },
+        }),
+      );
+      const offset = f.events.length;
+      f.update({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "daemon_dev_server",
+        status: "failed",
+        content: [{ type: "text", text: "EADDRINUSE" }],
+      });
+      f.update({ sessionUpdate: "tool_call_update", toolCallId: "daemon_dev_server", status: "failed" });
+      expect(f.events.slice(offset).filter(event => event.kind === "tool_output")).toEqual([
+        expect.objectContaining({
+          callId: "daemon_dev_server",
+          outcome: "failed",
+          attribution: { scope: "session" },
+          output: [{ type: "text", text: "EADDRINUSE" }],
+        }),
+      ]);
+      read.mockResolvedValue("idle");
+      await vi.waitFor(() =>
+        expect(f.events.filter(event => event.kind === "session_activity").at(-1)).toMatchObject({
+          observation: { status: "idle" },
+        }),
+      );
+    } finally { await f.lane.stop(); }
+  });
+
+  it("clears pending tools on cancelled and canceled terminal updates so session_activity returns to idle", async () => {
+    vi.mocked(NativeSessionActivityReader.prototype.activity).mockResolvedValue("idle");
+    const f = fixture({ pollMs: 5 });
+    try {
+      await f.lane.start({ text: "run check" });
+      f.update({ sessionUpdate: "tool_call", toolCallId: "t_cancelled", title: "run_command", status: "in_progress" });
+      f.update({ sessionUpdate: "tool_call", toolCallId: "t_canceled", title: "run_command", status: "in_progress" });
+      await f.respond(f.prompts[0]!, { stopReason: "end_turn" });
+      await vi.waitFor(() => expect(endings(f.events)).toHaveLength(1));
+      expect(f.events.filter(event => event.kind === "session_activity").at(-1)).toMatchObject({
+        observation: { status: "running" },
+      });
+
+      f.update({ sessionUpdate: "tool_call_update", toolCallId: "t_cancelled", status: "cancelled" });
+      f.update({ sessionUpdate: "tool_call_update", toolCallId: "t_canceled", status: "canceled" });
+      expect(
+        f.events.filter(event => event.kind === "tool_output").map(event => ({
+          callId: event.callId,
+          outcome: event.outcome,
+        })),
+      ).toEqual([
+        { callId: "t_cancelled", outcome: "failed" },
+        { callId: "t_canceled", outcome: "failed" },
+      ]);
+      await vi.waitFor(() =>
+        expect(f.events.filter(event => event.kind === "session_activity").at(-1)).toMatchObject({
+          observation: { status: "idle" },
+        }),
+      );
     } finally { await f.lane.stop(); }
   });
 
