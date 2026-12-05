@@ -30,9 +30,11 @@ function measureActiveTab(
 ): MeasuredActiveTab | null {
   const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
   if (!target) return null
-  const iconBox = target.querySelector<HTMLElement>(
-    "[data-rail-drag-preview], [data-testid='community-home-button'], [data-slot='community-rail-folder-backdrop']",
-  ) ?? target
+  const iconBox = target.querySelector<HTMLElement>("[data-rail-active-tab-box]")
+    ?? target.querySelector<HTMLElement>(
+      "[data-rail-drag-preview], [data-testid='community-home-button'], [data-slot='community-rail-folder-backdrop']",
+    )
+    ?? target
   const navRect = nav.getBoundingClientRect()
   if (navRect.height <= 0) return null
 
@@ -41,7 +43,8 @@ function measureActiveTab(
 
   const drawer = target.closest<HTMLElement>("[data-rail-folder-drawer]")
   const folderSurface = drawer?.closest<HTMLElement>("[data-slot='community-rail-folder-surface']")
-  const folderHeader = folderSurface?.querySelector<HTMLElement>("[data-rail-drag-preview]")
+  const folderHeader = folderSurface?.querySelector<HTMLElement>("[data-rail-active-tab-box]")
+    ?? folderSurface?.querySelector<HTMLElement>("[data-rail-drag-preview]")
   if (drawer && folderHeader) {
     const headerRect = folderHeader.getBoundingClientRect()
     const drawerRect = drawer.getBoundingClientRect()

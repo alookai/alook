@@ -94,4 +94,70 @@ describe("useServerRailActiveTab", () => {
       folderTransition: true,
     })
   })
+
+  it("measures the untransformed active-tab box instead of a hover-lifted or pressed drag preview", () => {
+    let latest: RailActiveTabGeometry | null = null
+
+    function Harness({ activeId }: { activeId: "s1" | "s2" }) {
+      const navRef = useRef<HTMLElement>(null)
+      const scrollRef = useRef<HTMLDivElement>(null)
+      latest = useServerRailActiveTab({
+        navRef,
+        scrollRef,
+        activeKey: activeId,
+      })
+      return (
+        <nav ref={navRef} data-testid="nav">
+          <div ref={scrollRef} data-testid="scroll">
+            <div data-rail-active-tab-target={activeId === "s1" ? "server" : undefined}>
+              <div data-rail-active-tab-box="" data-testid="box-s1">
+                <a data-testid="community-server-icon-s1">
+                  <div data-rail-drag-preview="" data-testid="preview-s1" />
+                </a>
+              </div>
+            </div>
+            <div data-rail-active-tab-target={activeId === "s2" ? "server" : undefined}>
+              <div data-rail-active-tab-box="" data-testid="box-s2">
+                <a data-testid="community-server-icon-s2">
+                  <div data-rail-drag-preview="" data-testid="preview-s2" />
+                </a>
+              </div>
+            </div>
+          </div>
+        </nav>
+      )
+    }
+
+    const view = render(<Harness activeId="s1" />)
+    const nav = view.getByTestId("nav")
+    const scroll = view.getByTestId("scroll")
+    const box1 = view.getByTestId("box-s1")
+    const preview1 = view.getByTestId("preview-s1")
+    const box2 = view.getByTestId("box-s2")
+    const preview2 = view.getByTestId("preview-s2")
+
+    vi.spyOn(nav, "getBoundingClientRect").mockReturnValue(rect(0, 0, 56, 600))
+    vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(rect(60, 0, 56, 540))
+    vi.spyOn(box1, "getBoundingClientRect").mockReturnValue(rect(72, 8, 40, 40))
+    vi.spyOn(preview1, "getBoundingClientRect").mockReturnValue(rect(72, 8, 40, 40))
+    // Simulate desktop mouse hover lift (-1px) still mid-transition when clicking s2
+    vi.spyOn(box2, "getBoundingClientRect").mockReturnValue(rect(120, 8, 40, 40))
+    vi.spyOn(preview2, "getBoundingClientRect").mockReturnValue(rect(119, 8, 40, 40))
+
+    act(() => {
+      window.dispatchEvent(new Event("resize"))
+    })
+    expect(latest).toMatchObject({ top: 68, left: 4, height: 48, visible: true })
+
+    // Switching to s2 must land at 116px (120 - 4), not 115px (119 - 4)
+    view.rerender(<Harness activeId="s2" />)
+    expect(latest).toMatchObject({ top: 116, left: 4, height: 48, visible: true, animate: true })
+
+    // Even if preview2 is pressed downward (+1.5px) on pointerdown, layout sync stays anchored at 116px
+    vi.spyOn(preview2, "getBoundingClientRect").mockReturnValue(rect(121.5, 8, 40, 40))
+    act(() => {
+      window.dispatchEvent(new Event("resize"))
+    })
+    expect(latest).toMatchObject({ top: 116, left: 4, height: 48, visible: true })
+  })
 })

@@ -195,6 +195,20 @@ describe("SortableServer stable menu trigger", () => {
     expect(dragPreview.querySelectorAll(`[data-testid="${tid.railUnreadBadge("a")}"]`))
       .toHaveLength(0)
   })
+
+  it("places the active-tab measurement box outside the transformed server icon link", () => {
+    const result = renderServer(true)
+
+    const target = result.container.querySelector<HTMLElement>("[data-rail-active-tab-target='server']")!
+    const activeTabBox = target.querySelector<HTMLElement>("[data-rail-active-tab-box]")!
+    const button = result.button()
+    const dragPreview = result.container.querySelector<HTMLElement>("[data-rail-drag-preview]")!
+
+    expect(activeTabBox).toHaveClass("size-10")
+    expect(activeTabBox.contains(button)).toBe(true)
+    expect(activeTabBox).not.toBe(dragPreview)
+    expect(button.contains(activeTabBox)).toBe(false)
+  })
 })
 
 vi.mock("next/link", async () => ({ default: (await import("@/test/community-link-mock")).CommunityLinkMock }))
