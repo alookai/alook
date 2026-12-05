@@ -5,6 +5,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import {
   computeDuplicateNames,
+  estimateMemberListItemSize,
   hasMemberMenu,
   measureMemberListElement,
   observeMemberListRect,
@@ -205,5 +206,25 @@ describe("MemberList mount-time forced-reflow avoidance", () => {
 
     scrollMemberListElement(120, {}, mkInstance(0))
     expect(scrollTo).toHaveBeenCalledTimes(2)
+  })
+
+  it("estimateMemberListItemSize avoids Frame-1 overlap for single-line and secondary-text member rows", () => {
+    expect(estimateMemberListItemSize(undefined)).toBe(48)
+    expect(estimateMemberListItemSize({ kind: "header", label: "Online", count: 2, key: "header:Online" })).toBe(32)
+    expect(estimateMemberListItemSize({ kind: "row", key: "row:m1", member: member("m1", "Alex") })).toBe(48)
+    expect(
+      estimateMemberListItemSize({
+        kind: "row",
+        key: "row:m2",
+        member: { ...member("m2", "Bob"), sub: "In a meeting" },
+      }),
+    ).toBe(52)
+    expect(
+      estimateMemberListItemSize({
+        kind: "row",
+        key: "row:m3",
+        member: { ...member("m3", "Cara"), statusEmoji: "🎯", statusText: "Focusing" },
+      }),
+    ).toBe(52)
   })
 })
