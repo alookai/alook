@@ -849,7 +849,8 @@ describe("InboxPopover responsive continuity", () => {
     expect(renderer.container.querySelector("h2")).toBeInTheDocument()
   })
 
-  it("does not reserve extension header space for a shell close button and hides Mark all read when empty", () => {
+  it("does not reserve extension header space for a shell close button and renders Mark all read inside the Inbox Dock when unreads exist", () => {
+    const onMarkAllRead = vi.fn()
     const emptyRenderer = render(React.createElement(InboxPopover, {
       unreads: [],
       unreadDms: [],
@@ -857,7 +858,7 @@ describe("InboxPopover responsive continuity", () => {
       marked: [],
       hasProjectedUnreads: false,
       hasProjectedMentions: false,
-      onMarkAllRead: vi.fn(),
+      onMarkAllRead,
       surface: "extension",
     }))
 
@@ -875,33 +876,51 @@ describe("InboxPopover responsive continuity", () => {
       marked: [],
       hasProjectedUnreads: true,
       hasProjectedMentions: false,
-      onMarkAllRead: vi.fn(),
+      onMarkAllRead,
       surface: "extension",
     }))
     const markAll = emptyRenderer.getByRole("button", { name: "Mark all read" })
-    expect(emptyRenderer.getByTestId(tid.inboxTabScroll("unreads")).contains(markAll)).toBe(true)
-    expect(header?.contains(markAll)).toBe(false)
+    expect(header?.contains(markAll)).toBe(true)
+    expect(header?.lastElementChild).toBe(markAll)
+    expect(markAll.querySelector("svg.lucide-check-check")).not.toBeNull()
+    expect(emptyRenderer.getByTestId(tid.inboxTabScroll("unreads")).contains(markAll)).toBe(false)
+    fireEvent.click(markAll)
+    expect(onMarkAllRead).toHaveBeenCalledTimes(1)
   })
 
-  it("renders Mark all read only inside the Unreads tab content and exposes only Unreads and Marked tabs", () => {
+  it("renders Mark all read at the right end of the Inbox Dock only on the Unreads tab and exposes only Unreads and Marked tabs", () => {
+    const onMarkAllRead = vi.fn()
     const renderer = render(React.createElement(InboxPopover, {
       unreads: unreadFixture(),
       unreadDms: [],
       mentions: [],
       marked: [],
+      activeTab: "unreads",
       hasProjectedUnreads: true,
       hasProjectedMentions: false,
-      onMarkAllRead: vi.fn(),
+      onMarkAllRead,
     }))
 
     const markAllButtons = renderer.getAllByRole("button", { name: "Mark all read" })
     expect(markAllButtons).toHaveLength(1)
     const markAll = markAllButtons[0]!
-    expect(renderer.container.querySelector('tabs-content[value="unreads"]')?.contains(markAll)).toBe(true)
+    expect(renderer.container.querySelector('[data-slot="inbox-header"]')?.contains(markAll)).toBe(true)
+    expect(renderer.container.querySelector('tabs-content[value="unreads"]')?.contains(markAll)).toBe(false)
     expect(renderer.container.querySelector('tabs-content[value="todo"]')).toBeNull()
     expect(renderer.container.querySelector('tabs-content[value="marked"]')?.contains(markAll)).toBe(false)
-    expect(renderer.container.querySelector('[data-slot="inbox-header"]')?.contains(markAll)).toBe(false)
     expect(renderer.queryByRole("tab", { name: /Questions/i })).toBeNull()
+
+    renderer.rerender(React.createElement(InboxPopover, {
+      unreads: unreadFixture(),
+      unreadDms: [],
+      mentions: [],
+      marked: [],
+      activeTab: "marked",
+      hasProjectedUnreads: true,
+      hasProjectedMentions: false,
+      onMarkAllRead,
+    }))
+    expect(renderer.queryByRole("button", { name: "Mark all read" })).toBeNull()
   })
 })
 
@@ -985,7 +1004,7 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
     expect(onOpenTodo).toHaveBeenCalledExactlyOnceWith(todo)
   })
 
-  it("renders Caught up when there are neither pending questions nor unreads", () => {
+  it("renders Caught up with a Check icon (distinct from the Dock Inbox icon) when there are neither pending questions nor unreads", () => {
     const renderer = render(React.createElement(InboxPopover, {
       unreads: [],
       unreadDms: [],
@@ -997,7 +1016,14 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
       hasProjectedMentions: false,
     }))
 
-    expect(renderer.getByText("Caught up")).toBeInTheDocument()
+    const emptyPill = renderer.container.querySelector('[data-slot="inbox-empty-pill"]')
+    expect(emptyPill).toBeInTheDocument()
+    expect(emptyPill).toHaveTextContent("Caught up")
+    const emptySvg = emptyPill?.querySelector("svg")
+    const dockSvg = renderer.container.querySelector('[data-slot="inbox-header"] svg')
+    expect(emptySvg).not.toBeNull()
+    expect(dockSvg).not.toBeNull()
+    expect(emptySvg?.innerHTML).not.toBe(dockSvg?.innerHTML)
   })
 
   it("renders a plus suffix on the Todo badge when pending questions are truncated", () => {

@@ -176,8 +176,8 @@
 
 /* Dark keys: the plastic reflection becomes neon scatter. Light comes
  * from inside the key and bleeds outward; the face stays dark glass. */
-.theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"]) {
+.theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]),
+[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]) {
   --neon: 140 160 200;
   border-width: 1px;
   border-color: rgb(var(--neon) / 50%);
@@ -192,8 +192,8 @@
   text-shadow: 0 0 8px rgb(var(--neon) / 55%);
 }
 
-.theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="default"],
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="default"] {
+.theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"]),
+[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"]) {
   --neon: 91 124 255;
   --tn-neon-inner: 35%;
   --tn-neon-edge: 70%;
@@ -220,15 +220,15 @@
   text-shadow: none;
 }
 
-.theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="destructive"],
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="destructive"] {
+.theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]),
+[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
   border-color: #d29a8b;
   --neon: 255 125 110;
   color: #ffd9d2;
 }
 
-.theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"])::before,
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"])::before {
+.theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"])::before,
+[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"])::before {
   background: linear-gradient(var(--tn-key-reflection, rgb(255 255 255 / 16%)), transparent);
 }
 
@@ -257,12 +257,12 @@
 /* Tailwind's `absolute` / `fixed` are matched as class tokens: a bare `.absolute`
  * here would be hashed by CSS modules and never match, turning positioned keys
  * (the composer send) into in-flow ones. */
-.theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [class~="absolute"], [class~="fixed"]) {
+.theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"], [class~="absolute"], [class~="fixed"]) {
   position: relative;
   isolation: isolate;
 }
 
-.theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"])::before {
+.theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"])::before {
   position: absolute;
   z-index: -1;
   top: 2px;
@@ -275,11 +275,11 @@
   pointer-events: none;
 }
 
-.theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"]):active::before {
+.theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]):active::before {
   opacity: 0.55;
 }
 
-.theme :is(button, a)[data-variant][data-size^="icon"]:not([data-variant="ghost"], [data-variant="link"])::before {
+.theme :is(button, a)[data-variant][data-size^="icon"]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"])::before {
   right: 5px;
   left: 5px;
 }
@@ -301,7 +301,7 @@
 
 /* Raised variants are keycaps. Ghost/link keep caller typography, color,
  * surfaces and focus rings so business states survive the theme. */
-.theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"]) {
+.theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]) {
   border-width: 0;
   border-radius: 999px;
   background: var(--tn-spec), linear-gradient(#e6dccb, var(--tn-plastic) 62%, #c3b190);
@@ -317,11 +317,11 @@
     filter 140ms ease-out;
 }
 
-.theme :is(button, a)[data-variant]:hover {
+.theme :is(button, a)[data-variant]:not([data-slot="badge"]):hover {
   filter: brightness(1.04);
 }
 
-.theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], :disabled, [aria-disabled="true"], [data-disabled]):active {
+.theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
   transform: translateY(var(--tn-key-depth));
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 35%),
@@ -329,7 +329,7 @@
     0 0 0 var(--tn-plastic-side);
 }
 
-.theme :is(button, a)[data-variant][data-variant="default"] {
+.theme :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"]) {
   background: linear-gradient(rgb(255 255 255 / 16%), transparent 45%), linear-gradient(#5f88cc, #4a76bd 55%, #3d65a8);
   color: #fff;
   box-shadow:
@@ -339,7 +339,7 @@
   text-shadow: 0 1px 0 rgb(15 30 70 / 45%);
 }
 
-.theme :is(button, a)[data-variant][data-variant="default"]:not(:disabled):active {
+.theme :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"], :disabled):active {
   box-shadow:
     inset 0 2px 0 rgb(255 255 255 / 30%),
     inset 0 -1px 0 rgb(20 40 80 / 18%),
@@ -371,7 +371,7 @@
     0 0 0 #b56100;
 }
 
-.theme :is(button, a)[data-variant][data-variant="destructive"] {
+.theme :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
   background: var(--tn-spec), linear-gradient(#f9e6df, #f2d3c8);
   color: #8f3424;
   box-shadow: 0 var(--tn-key-depth) 0 #d9a595;
@@ -1209,8 +1209,8 @@
 }
 
 /* Dark keys: no visible border, same as light. The neon lives in the glow. */
-.theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"]) {
+.theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]),
+[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]) {
   border-width: 0 !important;
 }
 
@@ -2297,16 +2297,16 @@
   --tc: var(--tn-blue-side);
 }
 
-.theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"]) {
+.theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]),
+[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]) {
   box-shadow:
     inset 0 0 10px rgb(var(--neon) / var(--tn-neon-inner, 20%)),
     0 var(--tn-key-depth) 0 rgb(var(--neon) / var(--tn-neon-edge, 38%)),
     0 calc(var(--tn-key-depth) + 2px) 10px rgb(var(--neon) / var(--tn-neon-spill, 22%)) !important;
 }
 
-.theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], :disabled, [aria-disabled="true"], [data-disabled]):active,
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], :disabled, [aria-disabled="true"], [data-disabled]):active {
+.theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active,
+[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
   box-shadow: inset 0 2px 5px rgb(0 0 0 / 65%), inset 0 1px 0 rgb(var(--neon) / 20%) !important;
   text-shadow: none !important;
 }
@@ -2767,7 +2767,7 @@
 .theme [data-slot="skeleton"][class~="size-12"][class~="rounded-full"] { border-radius: 14px !important; }
 
 /* #7 small pill keys: labels keep clear of the rounded ends */
-.theme :is(button, a)[data-variant]:is([data-size="sm"], :not([data-size])):not([data-variant="ghost"], [data-variant="link"], [class~="px-0"], [class*="w-11"]) {
+.theme :is(button, a)[data-variant]:is([data-size="sm"], :not([data-size])):not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"], [class~="px-0"], [class*="w-11"]) {
   padding-inline: max(12px, 0.75rem) !important;
 }
 .theme :is(button, a)[data-variant][data-size^="icon"] { padding-inline: 0 !important; }
@@ -3237,14 +3237,14 @@
 }
 
 /* White labels must remain readable through the primary key's reflection. */
-:global(html[data-community-shell-active]:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]) :is(button, a)[data-variant="default"] {
+:global(html[data-community-shell-active]:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]) :is(button, a)[data-variant="default"]:not([data-slot="badge"]) {
   --tn-blue-side: #1d365d;
   background:
     linear-gradient(rgb(255 255 255 / 8%), transparent 45%),
     linear-gradient(#284d80, #254776 55%, #203f6b);
 }
 
-:global(html[data-community-shell-active]:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]) :is(button, a)[data-variant="default"]::before {
+:global(html[data-community-shell-active]:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]) :is(button, a)[data-variant="default"]:not([data-slot="badge"])::before {
   background: linear-gradient(rgb(255 255 255 / 12%), rgb(255 255 255 / 2%));
 }
 
@@ -3262,8 +3262,8 @@
 }
 
 /* Keep the dark primary label clear of the internal light, as well as its base. */
-:global(html.dark[data-community-shell-active]) :global(body).theme :is(button, a)[data-variant="default"],
-:global(html[data-community-shell-active]) :global(body).theme[data-tn-mode="dark"] :is(button, a)[data-variant="default"] {
+:global(html.dark[data-community-shell-active]) :global(body).theme :is(button, a)[data-variant="default"]:not([data-slot="badge"]),
+:global(html[data-community-shell-active]) :global(body).theme[data-tn-mode="dark"] :is(button, a)[data-variant="default"]:not([data-slot="badge"]) {
   --tn-neon-inner: 18%;
   --tn-key-reflection: rgb(131 160 255 / 6%);
   background:

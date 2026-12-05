@@ -82,7 +82,6 @@ type InboxUnreadCardDeckProps<T> = {
     },
   ) => ReactNode
   promotedKey?: string | null
-  footerAction?: ReactNode
   itemLabel?: string
   compact?: boolean
   activeSlotRef?: (node: HTMLDivElement | null) => void
@@ -105,7 +104,6 @@ export function InboxUnreadCardDeck<T>({
   onActiveIndexChange,
   renderCard,
   promotedKey,
-  footerAction,
   itemLabel = "unread channel",
   compact = false,
   activeSlotRef,
@@ -573,7 +571,7 @@ export function InboxUnreadCardDeck<T>({
   const hiddenAfter = Math.max(0, items.length - 1 - clampedIndex - 2)
   const hiddenBefore = Math.max(0, clampedIndex - 2)
   const dotWindow = computeDotWindow(items.length, clampedIndex)
-  const showFooterRow = isFanned || Boolean(footerAction)
+  const showFooterRow = isFanned
 
   return (
     <div
@@ -806,7 +804,6 @@ export function InboxUnreadCardDeck<T>({
               </div>
             </div>
           )}
-          {footerAction}
         </div>
       )}
     </div>

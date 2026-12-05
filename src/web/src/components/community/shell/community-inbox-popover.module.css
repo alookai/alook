@@ -9,11 +9,21 @@
   grid-area: 1 / 1;
 }
 
+.inboxHeader {
+  min-width: 0;
+}
+
 .headerTabs {
   max-width: 100% !important;
 }
 
 @media (max-width: 420px) {
+  .inboxHeader {
+    gap: 8px;
+    padding-left: 12px;
+    padding-right: 4px;
+  }
+
   .headerTabs :global([data-slot="tabs-trigger"]) {
     padding-inline: 10px !important;
     font-size: 0.8125rem;
@@ -21,6 +31,12 @@
 }
 
 @media (max-width: 360px) {
+  .inboxHeader {
+    gap: 6px;
+    padding-left: 10px;
+    padding-right: 4px;
+  }
+
   .headerTabs :global([data-slot="tabs-trigger"]) {
     padding-inline: 8px !important;
     font-size: 0.75rem;
