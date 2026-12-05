@@ -52,7 +52,11 @@ describe("ModelField with the real Select", () => {
     render(<ModelField runtime={runtime} value="gemini-3.1-pro-high" onChange={onChange}
       discovery={{ isPending: true, error: null, onOpenChange: vi.fn(), retry: vi.fn() }} />)
     await act(async () => { fireEvent.click(screen.getByTestId("bot-model-select")) })
-    expect(screen.getByRole("status")).toHaveTextContent("Loading models…")
+    const status = screen.getByRole("status", { name: "Loading models" })
+    expect(status).toHaveAttribute("aria-busy", "true")
+    expect(status).toHaveTextContent("Loading models…")
+    expect(status.querySelector(".sr-only")).toHaveTextContent("Loading models…")
+    expect(status.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(3)
     expect(screen.getByTestId("bot-model-select")).toHaveTextContent("gemini-3.1-pro-high")
     expect(screen.getByRole("option", { name: "Default (Antigravity's own default)" })).toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()

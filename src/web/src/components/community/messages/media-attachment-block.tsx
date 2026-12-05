@@ -6,6 +6,7 @@ import { flushSync } from "react-dom"
 import { FileAudio, FileVideo } from "lucide-react";
 import { CircleCheck, Download, LoaderCircle, Pause, Play, RefreshCw, Square } from "@/components/icons/lucide";
 import { IconButton } from "@/components/ui/icon-button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { tid } from "@/lib/community/testids"
 import type { FileAttachment } from "@/lib/community/models/message"
 import { AttachmentContextMenu } from "./attachment-context-menu"
@@ -176,13 +177,16 @@ export function MediaAttachmentBlock({
             </button>
           )}
           {mounted && status === "loading" && (
-            <span
-              data-testid={tid.mediaStatus(attachment.name)}
-              role="status"
-              className="absolute top-2 left-2 rounded-md bg-background/90 p-2 text-xs text-muted-foreground"
-            >
-              Loading media…
-            </span>
+            <div className="pointer-events-none absolute inset-0">
+              <Skeleton aria-hidden="true" className="size-full rounded-none" />
+              <span
+                data-testid={tid.mediaStatus(attachment.name)}
+                role="status"
+                className="sr-only"
+              >
+                Loading media…
+              </span>
+            </div>
           )}
         </div>
       )}

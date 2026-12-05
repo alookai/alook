@@ -1030,7 +1030,12 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
     )
 
     expect(first.container.querySelector('[data-slot="message-block-action-bar-sticky"]')).toBeNull()
-    expect(first.container.querySelector('[data-share-pending="true"]')).not.toBeNull()
+    const pendingMermaid = first.container.querySelector('[data-share-pending="true"]')!
+    expect(pendingMermaid).not.toBeNull()
+    expect(pendingMermaid).toHaveAttribute("role", "status")
+    expect(pendingMermaid).toHaveAttribute("aria-busy", "true")
+    expect(pendingMermaid.querySelector(".sr-only")).toHaveTextContent("Loading diagram…")
+    expect(pendingMermaid.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThanOrEqual(4)
     const viewport = first.container.querySelector<HTMLElement>('[data-streamdown="mermaid"]')!
     expect(viewport.className).toContain("max-h-none")
     expect(viewport.className).not.toContain("max-h-96")

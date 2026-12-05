@@ -205,6 +205,19 @@ describe("MediaAttachmentBlock", () => {
     expect(stop).toBeEnabled()
   })
 
+  it("renders a full-frame skeleton overlay with sr-only status while video media is loading", () => {
+    const pendingPlay = new Promise<void>(() => {})
+    const video = attachment({ name: "clip.mp4", contentType: "video/mp4" })
+    const { renderer } = renderMedia({ item: video, mediaKind: "video", play: vi.fn(() => pendingPlay) })
+
+    fireEvent.click(byTestId(renderer, tid.mediaPlay("clip.mp4")))
+    const status = byTestId(renderer, tid.mediaStatus("clip.mp4"))
+    expect(status).toHaveAttribute("role", "status")
+    expect(status).toHaveClass("sr-only")
+    expect(status).toHaveTextContent("Loading media…")
+    expect(renderer.container.querySelector('[data-slot="skeleton"]')).not.toBeNull()
+  })
+
   it.each(["audio", "video"] as const)("stops %s at the beginning and retains its media and disabled Stop", async (mediaKind) => {
     const item = attachmentFor(mediaKind)
     const { renderer, mediaNode, seek } = renderMedia({ item, mediaKind })
