@@ -521,6 +521,7 @@ export function MessageReactions({
       <div
         ref={reactionGroupRef}
         data-testid={tid.reactionGroup(messageId)}
+        data-message-reaction-strip=""
         className="flex flex-wrap gap-1 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         tabIndex={-1}
         aria-label="Message reactions"

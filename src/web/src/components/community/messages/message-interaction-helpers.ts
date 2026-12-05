@@ -1,6 +1,7 @@
 import type { RenderMsg } from "@/lib/community/models/message"
 
 export const MESSAGE_CONTROL_SELECTOR = "button, a, input, textarea, select, [role=button], [data-message-controls]"
+const MESSAGE_REACTION_STRIP_SELECTOR = "[data-message-reaction-strip]"
 
 export type MessageMenuPointAnchor = {
   getBoundingClientRect: () => DOMRect
@@ -28,6 +29,11 @@ export function messageCanShare(m: RenderMsg, compact?: boolean): boolean {
 export function shouldActivateMessageOverlays(target: EventTarget | null): boolean {
   const element = target as { closest?: (selector: string) => unknown } | null
   return !element?.closest?.(MESSAGE_CONTROL_SELECTOR)
+}
+
+export function isMessageReactionStripTarget(target: EventTarget | null): boolean {
+  const element = target as { closest?: (selector: string) => unknown } | null
+  return Boolean(element?.closest?.(MESSAGE_REACTION_STRIP_SELECTOR))
 }
 
 export function messageEventBelongsToRow(

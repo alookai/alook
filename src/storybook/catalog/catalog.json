@@ -4342,6 +4342,7 @@
       "application": "Web",
       "candidates": [
         "HostedMessageRow",
+        "InlineReactionAddControl",
         "Message",
         "MessageHoverToolbar",
         "MessageImpl",
