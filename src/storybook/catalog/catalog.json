@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 397,
+    "composition": 399,
     "environment": 14,
     "direct": 178,
     "nonvisual": 34
@@ -1126,6 +1126,21 @@
       "reason": "Authenticated profile/bootstrap and live WebSocket boundary. The workbench mounts the original reusable route frame/module leaves under isolated Fixtures; this bootstrap, profile-load failure and transport lifecycle are not accepted."
     },
     {
+      "source": "src/web/src/app/c/error.tsx",
+      "application": "Web",
+      "candidates": [
+        "CommunityError"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--error",
+          "region": "Original ErrorContent leaf scoped to /c/me home target; Next error boundary wiring is not a distinct visual"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/app/c/layout.tsx",
       "application": "Web",
       "candidates": [
@@ -1188,6 +1203,21 @@
         }
       ],
       "reason": "Next route placeholder returns null. CommunityModuleRoute owns the actual painted content shown by the community stories."
+    },
+    {
+      "source": "src/web/src/app/c/not-found.tsx",
+      "application": "Web",
+      "candidates": [
+        "CommunityNotFound"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--not-found",
+          "region": "Original NotFoundContent leaf scoped to /c/me home target; Next metadata is outside the preview"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/app/c/page.tsx",

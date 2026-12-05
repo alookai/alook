@@ -597,4 +597,28 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
       window.cancelAnimationFrame = origCancelRaf
     }
   })
+
+  it.each([
+    ["/", "/c/me"],
+    ["/pricing", "/c/me"],
+    ["/download", "/c/me"],
+    ["/c-fake", "/c/me"],
+    ["/c/../pricing", "/c/me"],
+    ["/c/channels/s1/c1?seq=4", "/c/channels/s1/c1?seq=4"],
+    ["/c", "/c"],
+  ])("restricts native sign-in redirect %s to %s", (rawRedirect, expected) => {
+    mocks.tauri = true
+    mocks.searchParams = new URLSearchParams({ redirect: rawRedirect })
+
+    render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+    expect(screen.getByTestId("social-sign-in-props")).toHaveAttribute("data-post-login-url", expected)
+  })
+
+  it("keeps relative non-/c redirects intact in a regular browser", () => {
+    mocks.tauri = false
+    mocks.searchParams = new URLSearchParams({ redirect: "/pricing" })
+
+    render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+    expect(screen.getByTestId("social-sign-in-props")).toHaveAttribute("data-post-login-url", "/pricing")
+  })
 })

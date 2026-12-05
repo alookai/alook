@@ -32,4 +32,12 @@ describe("shared public error presentation", () => {
     expect(html).toContain('<a href="/"')
     expect(html).not.toContain("data-next-link")
   })
+
+  it.each([
+    ["error", <ErrorContent key="error-c" reset={() => {}} homeHref="/c/me" />],
+    ["not found", <NotFoundContent key="not-found-c" homeHref="/c/me" />],
+  ])("honors explicit /c/me homeHref for community %s boundaries", (_label, component) => {
+    const html = renderToStaticMarkup(component)
+    expect(html).toContain('data-next-link="true" href="/c/me"')
+  })
 })

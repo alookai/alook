@@ -3852,12 +3852,32 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/app/c/error.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--error",
+        "region": "Original ErrorContent leaf scoped to /c/me home target; Next error boundary wiring is not a distinct visual"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
   "src/web/src/app/not-found.tsx": {
     "kind": "composition",
     "examples": [
       {
         "story": "web-pages-public-pages--not-found",
         "region": "Original NotFoundContent leaf; Next metadata is outside the preview"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/app/c/not-found.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--not-found",
+        "region": "Original NotFoundContent leaf scoped to /c/me home target; Next metadata is outside the preview"
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
