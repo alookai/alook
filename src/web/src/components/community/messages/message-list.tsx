@@ -15,6 +15,7 @@ import {
   type VirtualizerBridgeProxy,
 } from "@/hooks/community/use-message-list-virtualizer"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"
+import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { useConversationFooterSlot } from "./conversation-footer-shell"
 import type { MessageListProps, ResolvedMessageListProps } from "./message-list-types"
 import {
@@ -216,6 +217,10 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
     entry: props.positionEntry,
     tailAttached: !props.hasMoreNewer && !props.isFetchingNewer && !props.presentPending,
     viewerId: props.viewerUserId ?? props.positionScope?.proof.viewerId,
+  })
+  useSkeletonRevealMotion({
+    ref: controller.scrollRef,
+    loading: controller.initialPosition.showSkeleton && !(resolvedProps.messages.length === 0 && resolvedProps.initialLoadError),
   })
   const prependPinKey = controller.scrollBridgeControl?.getPrependPinKey(
     resolvedProps.positioningActive !== false,

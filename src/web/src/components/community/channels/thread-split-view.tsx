@@ -3,6 +3,7 @@
 import { useCallback, useLayoutEffect, useRef, type CSSProperties, type ReactNode, type RefCallback } from "react"
 import { useDefaultLayout, type GroupImperativeHandle, type Layout, type LayoutChangedMeta } from "react-resizable-panels"
 import { useHydratedClient } from "@/components/community/shell/use-hydrated-client"
+import { useSplitPanelRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import {
   ResizableHandle,
   ResizablePanel,
@@ -35,6 +36,7 @@ export function ThreadSplitView({
   modeMarkerRef,
   parentReadPaused = false,
   onResumeParentRead,
+  revealScopeKey,
 }: {
   split: boolean
   layoutPending?: boolean
@@ -45,6 +47,7 @@ export function ThreadSplitView({
   modeMarkerRef?: RefCallback<HTMLElement>
   parentReadPaused?: boolean
   onResumeParentRead?: () => void
+  revealScopeKey?: string
 }) {
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: "community-thread-split-layout",
@@ -68,6 +71,14 @@ export function ThreadSplitView({
   }, [onLayoutChanged, restorePersistedLayout])
   const isThread = conversationSubtype === "thread"
   const resumeParentRead = parentReadPaused ? onResumeParentRead : undefined
+  const threadSectionRef = useRef<HTMLElement | null>(null)
+  useSplitPanelRevealMotion({
+    ref: threadSectionRef,
+    open: split,
+    settled: !layoutPending && !resolvingParent,
+    scopeKey: revealScopeKey,
+    enabled: isThread,
+  })
 
   return (
     <main
@@ -145,6 +156,7 @@ export function ThreadSplitView({
           className="flex min-h-0 min-w-0 flex-col bg-background"
         >
           <section
+            ref={threadSectionRef}
             data-alook={isThread ? "thread-panel" : undefined}
             data-testid={isThread ? tid.threadSplitPanel : undefined}
             aria-label={isThread ? split ? "Thread panel" : "Thread" : "Conversation"}

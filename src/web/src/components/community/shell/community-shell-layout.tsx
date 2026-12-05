@@ -128,17 +128,31 @@ export function CommunityShellLayout({
     ? defaultLayout?.sidebar
     : undefined
   const mainContentRef = useRef<HTMLDivElement>(null)
+  const sidebarPanelRef = useRef<HTMLDivElement>(null)
   const animationRef = useRef<Animation | null>(null)
+  const sidebarAnimationRef = useRef<Animation | null>(null)
   const exitRef = useRef<Promise<boolean> | null>(null)
   const exitAnimationRef = useRef<Animation | null>(null)
   const motion = useMemo<MobileEntryMotion>(() => ({
-    pauseEntry: () => { if (!exitRef.current && animationRef.current?.playState === "running") animationRef.current.pause() },
-    resumeEntry: () => { if (!exitRef.current && animationRef.current?.playState === "paused") animationRef.current.play() },
+    pauseEntry: () => {
+      if (!exitRef.current && animationRef.current?.playState === "running") {
+        animationRef.current.pause()
+        sidebarAnimationRef.current?.pause()
+      }
+    },
+    resumeEntry: () => {
+      if (!exitRef.current && animationRef.current?.playState === "paused") {
+        animationRef.current.play()
+        sidebarAnimationRef.current?.play()
+      }
+    },
     isExiting: () => exitRef.current !== null,
     resetExit: () => {
       if (animationRef.current === exitAnimationRef.current) {
         animationRef.current?.cancel()
         animationRef.current = null
+        sidebarAnimationRef.current?.cancel()
+        sidebarAnimationRef.current = null
       }
     },
     exitEntry: () => {
@@ -147,16 +161,38 @@ export function CommunityShellLayout({
       if (!element?.animate) return Promise.resolve(false)
       const transform = getComputedStyle(element).transform
       animationRef.current?.cancel()
+      sidebarAnimationRef.current?.cancel()
+      sidebarAnimationRef.current = null
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      const duration = reduced ? 100 : 240
+      const easing = reduced ? "ease-out" : "cubic-bezier(0.32, 0.72, 0, 1)"
       const animation = element.animate(reduced
         ? [{ opacity: 1 }, { opacity: 0 }]
         : [{ transform }, { transform: "translate3d(100vw, 0, 0)" }], {
-        duration: reduced ? 100 : 240,
-        easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+        duration,
+        easing,
         fill: "forwards",
       })
       animationRef.current = animation
       exitAnimationRef.current = animation
+      const sidebarElement = sidebarPanelRef.current
+      if (!reduced && sidebarElement?.animate) {
+        const sidebarAnim = sidebarElement.animate(
+          [
+            { transform: "translate3d(-24%, 0, 0)", opacity: 0.88 },
+            { transform: "translate3d(0, 0, 0)", opacity: 1 },
+          ],
+          { duration, easing },
+        )
+        sidebarAnimationRef.current = sidebarAnim
+        const clearSidebar = () => {
+          sidebarAnim.removeEventListener?.("finish", clearSidebar)
+          sidebarAnim.removeEventListener?.("cancel", clearSidebar)
+          if (sidebarAnimationRef.current === sidebarAnim) sidebarAnimationRef.current = null
+        }
+        sidebarAnim.addEventListener?.("finish", clearSidebar, { once: true })
+        sidebarAnim.addEventListener?.("cancel", clearSidebar, { once: true })
+      }
       const result = animation.finished.then(() => true, () => false).finally(() => {
         if (exitRef.current === result) exitRef.current = null
       })
@@ -186,24 +222,51 @@ export function CommunityShellLayout({
     const element = mainContentRef.current
     if (!element?.animate) return
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)")
+    const duration = preference.matches ? 100 : 280
+    const easing = preference.matches ? "ease-out" : "cubic-bezier(0.32, 0.72, 0, 1)"
     const animation = element.animate(preference.matches
       ? [{ opacity: 0 }, { opacity: 1 }]
       : [{ transform: "translate3d(100vw, 0, 0)" }, { transform: "translate3d(0, 0, 0)" }], {
-      duration: preference.matches ? 100 : 280,
-      easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+      duration,
+      easing,
     })
     animationRef.current = animation
-    const reduceMotion = () => { if (preference.matches) animationRef.current?.finish() }
+    const sidebarElement = sidebarPanelRef.current
+    if (!preference.matches && sidebarElement?.animate) {
+      sidebarAnimationRef.current?.cancel()
+      const sidebarAnim = sidebarElement.animate(
+        [
+          { transform: "translate3d(0, 0, 0)", opacity: 1 },
+          { transform: "translate3d(-24%, 0, 0)", opacity: 0.88 },
+        ],
+        { duration, easing },
+      )
+      sidebarAnimationRef.current = sidebarAnim
+      const clearSidebar = () => {
+        sidebarAnim.removeEventListener?.("finish", clearSidebar)
+        sidebarAnim.removeEventListener?.("cancel", clearSidebar)
+        if (sidebarAnimationRef.current === sidebarAnim) sidebarAnimationRef.current = null
+      }
+      sidebarAnim.addEventListener?.("finish", clearSidebar, { once: true })
+      sidebarAnim.addEventListener?.("cancel", clearSidebar, { once: true })
+    }
+    const reduceMotion = () => {
+      if (preference.matches) {
+        animationRef.current?.finish()
+        sidebarAnimationRef.current?.finish()
+      }
+    }
     preference.addEventListener?.("change", reduceMotion)
     return () => {
       preference.removeEventListener?.("change", reduceMotion)
       animationRef.current?.cancel()
       animationRef.current = null
+      sidebarAnimationRef.current?.cancel()
+      sidebarAnimationRef.current = null
     }
   }, [breakpoint, surface, motionKey])
 
   const shellBodyRef = useRef<HTMLDivElement>(null)
-  const sidebarPanelRef = useRef<HTMLDivElement>(null)
   const panelGroupHandleRef = useRef<GroupImperativeHandle | null>(null)
   const sidebarPanelHandleRef = useRef<PanelImperativeHandle | null>(null)
   const resizeHandleRef = useRef<HTMLDivElement>(null)

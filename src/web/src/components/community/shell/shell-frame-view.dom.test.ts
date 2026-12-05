@@ -887,9 +887,18 @@ describe("ShellFrameView", () => {
       },
       createElement("main-content"),
     ))
-    expect(animate).toHaveBeenCalledTimes(1)
+    const expectedCalls = reducedMotion ? 1 : 2
+    expect(animate).toHaveBeenCalledTimes(expectedCalls)
     expect(animate.mock.contexts[0]).toBe(renderer.container.querySelector('[data-slot="community-main-panel-content"]'))
-    if (reducedMotion) expect(animate.mock.calls[0][0]).toEqual([{ opacity: 0 }, { opacity: 1 }])
+    if (reducedMotion) {
+      expect(animate.mock.calls[0][0]).toEqual([{ opacity: 0 }, { opacity: 1 }])
+    } else {
+      expect(animate.mock.contexts[1]).toBe(renderer.container.querySelector('[data-slot="community-sidebar-panel-content"]'))
+      expect(animate.mock.calls[1][0]).toEqual([
+        { transform: "translate3d(0, 0, 0)", opacity: 1 },
+        { transform: "translate3d(-24%, 0, 0)", opacity: 0.88 },
+      ])
+    }
     expect(renderer.container.querySelector("[data-channel-loading-frame]")).not.toBeNull()
     expect(mocks.pendingProps).toHaveBeenLastCalledWith(expect.objectContaining({
       href: "/c/channels/s1/c2",
@@ -901,7 +910,7 @@ describe("ShellFrameView", () => {
       { ...common, checkpoint: committedCheckpoint("/c/channels/s1/c2", "detail") },
       createElement("main-content", { "data-href": "/c/channels/s1/c2" }),
     ))
-    expect(animate).toHaveBeenCalledTimes(1)
+    expect(animate).toHaveBeenCalledTimes(expectedCalls)
 
     renderer.rerender(createElement(
       ShellFrameView,
@@ -939,14 +948,14 @@ describe("ShellFrameView", () => {
       },
       createElement("main-content"),
     ))
-    expect(animate).toHaveBeenCalledTimes(1)
+    expect(animate).toHaveBeenCalledTimes(expectedCalls)
 
     renderer.rerender(createElement(
       ShellFrameView,
       { ...common, checkpoint: committedCheckpoint("/c/channels/s1/c2", "detail") },
       createElement("main-content"),
     ))
-    expect(animate).toHaveBeenCalledTimes(1)
+    expect(animate).toHaveBeenCalledTimes(expectedCalls)
     expect(renderer.container.querySelector('[data-testid="sidebar"]')).toBe(sidebarPanel)
     expect(renderer.container.querySelector('[data-testid="main"]')).toBe(mainPanel)
     expect(renderer.container.querySelector('[data-testid="community-channel-sidebar-scroll"]'))

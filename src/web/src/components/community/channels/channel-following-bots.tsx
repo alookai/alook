@@ -352,7 +352,7 @@ export function FollowingBotsTray({
       data-testid={tid.followingBotsTray}
       aria-labelledby={headingId}
       className={cn(
-        "absolute inset-x-3 top-2 z-20 flex flex-col overflow-hidden rounded-2xl bg-popover text-popover-foreground shadow-(--e2) ring-1 ring-foreground/10 sm:inset-x-auto sm:right-3",
+        "alook-tray-enter absolute inset-x-3 top-2 z-20 flex flex-col overflow-hidden rounded-2xl bg-popover text-popover-foreground shadow-(--e2) ring-1 ring-foreground/10 sm:inset-x-auto sm:right-3",
         useMultiColumn ? "sm:w-md" : showTabs ? "sm:w-96" : "sm:w-80",
       )}
     >

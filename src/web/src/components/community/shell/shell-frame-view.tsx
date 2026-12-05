@@ -221,13 +221,13 @@ export function ShellFrameView({
           ? <ChannelSidebarSkeleton targetServerId={checkpoint.sidebar.serverId} />
           : checkpoint.sidebar.kind === "me-skeleton" ? <DmSidebarSkeleton /> : null}
       </>}
-      main={meDetail
-        ? <MobilePage key={checkpoint.targetHref.split("?")[0]} parentPath="/c/me">{main}</MobilePage>
-        : (
-          <div ref={mainMotionRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {main}
-          </div>
-        )}
+      main={(
+        <div ref={mainMotionRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {meDetail
+            ? <MobilePage key={checkpoint.targetHref.split("?")[0]} parentPath="/c/me">{main}</MobilePage>
+            : main}
+        </div>
+      )}
       userBar={(
         <UserBar
           breakpoint={breakpoint}

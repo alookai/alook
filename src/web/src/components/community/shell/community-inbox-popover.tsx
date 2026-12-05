@@ -517,7 +517,7 @@ function UnreadDeckCard({
             disabled={!onMarkChannelRead || throughSeq <= 0 || pending}
             onClick={() => mark(throughSeq)}
           >
-            {pending ? <LoaderCircle className="size-4 animate-spin" /> : <Check className="size-4" />}
+            {pending ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" /> : <Check className="size-4" />}
           </IconButton>
         </div>
       </header>
@@ -1340,7 +1340,7 @@ function UnreadsTab({
                       className="text-muted-foreground"
                     >
                       {pending && item.action === "accept"
-                        ? <LoaderCircle className="size-4 animate-spin" />
+                        ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
                         : <Check className={pending ? "size-4" : "size-4 text-status-online"} />}
                     </InboxIconAction>
                     <InboxIconAction compact
@@ -1352,7 +1352,7 @@ function UnreadsTab({
                       className="text-muted-foreground"
                     >
                       {pending && item.action === "reject"
-                        ? <LoaderCircle className="size-4 animate-spin" />
+                        ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />
                         : <X className="size-4 text-destructive" />}
                     </InboxIconAction>
                   </div>

@@ -7,6 +7,7 @@ import { memo, useCallback, useRef } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { type LucideIcon } from "lucide-react";
 import { Users, Ban, Monitor, Bot, Shield, CalendarDays, MessagesSquare, Plus } from "@/components/icons/lucide";
+import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 import { Avatar } from "../avatar"
 import { GroupDmAvatar } from "../group-dm-avatar"
@@ -53,7 +54,7 @@ const DmSidebarRow = memo(function DmSidebarRow({
       active={active}
       onActivate={handleActivate}
       className={[
-        "flex w-full items-center gap-3 rounded-md px-2 py-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        "flex w-full items-center gap-3 rounded-md px-2 py-2 transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         active ? "bg-sidebar-accent text-foreground" : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
       ].join(" ")}
     >
@@ -106,6 +107,8 @@ export const DmSidebar = memo(function DmSidebar({
   scheduleActive?: boolean
 }) {
   const viewportRef = useRef<HTMLDivElement>(null)
+  const listContentRef = useRef<HTMLDivElement>(null)
+  useSkeletonRevealMotion({ ref: listContentRef, loading: Boolean(loading && dms.length === 0) })
   const isFriendsActive = friendsActive ?? (activeDm === null && !machinesActive && !botsActive && !privacyActive && !scheduleActive)
   const requestCount = compactRequestCount(friendRequestCount)
   const shortcuts: Array<{
@@ -139,7 +142,7 @@ export const DmSidebar = memo(function DmSidebar({
           <span
             aria-hidden
             data-slot="dm-sidebar-shortcut-indicator"
-            className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-9 rounded-md bg-sidebar-accent transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.25,0.8,0.25,1)] motion-reduce:transition-none"
+            className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-9 rounded-md bg-sidebar-accent transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none"
             style={{ transform: `translateY(${Math.max(activeShortcut, 0) * 2.5}rem)`, opacity: activeShortcut < 0 ? 0 : 1 }}
           />
           {shortcuts.map((shortcut) => (
@@ -194,7 +197,7 @@ export const DmSidebar = memo(function DmSidebar({
       </div>
       <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
         <ScrollAreaViewport ref={viewportRef} data-slot="dm-sidebar-list" className="flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto scroll-fade-y scroll-fade-4 px-2 pb-4">
-          <ScrollAreaContent className="flex min-h-full flex-1 flex-col">
+          <ScrollAreaContent ref={listContentRef} className="flex min-h-full flex-1 flex-col">
             {loadError ? (
               <ConversationResolutionErrorFrame as="div" title="Couldn't load direct messages" {...loadError} />
             ) : loading && dms.length === 0 ? (

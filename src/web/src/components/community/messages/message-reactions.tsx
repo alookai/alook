@@ -146,7 +146,7 @@ function ReactionChip({
       aria-pressed={reaction.me}
       aria-haspopup={hoverCapable ? undefined : "dialog"}
       className={[
-        "flex h-6 touch-pan-y select-none items-center gap-1 rounded-md px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [-webkit-touch-callout:none]",
+        "flex h-6 touch-pan-y select-none items-center gap-1 rounded-md px-2 text-sm transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none [-webkit-touch-callout:none]",
         reaction.me ? "border border-primary/50 bg-accent" : "bg-secondary",
       ].join(" ")}
       onPointerDown={(event) => {

@@ -112,12 +112,12 @@ function ComposerAccessoryRailView({
         )}
       >
         {hasTyping && (
-          <div className="col-start-1 h-full min-w-0 max-w-full">
+          <div className="alook-fade-in col-start-1 h-full min-w-0 max-w-full">
             <TypingIndicator names={resolvedTypingNames} className="h-full w-fit max-w-full" />
           </div>
         )}
         {hasScroll && (
-          <div className="col-start-2 h-full min-w-0 max-w-full justify-self-center">
+          <div className="alook-fade-in col-start-2 h-full min-w-0 max-w-full justify-self-center">
             <ScrollControl count={scrollCount} mode={scrollMode} onClick={onScroll} error={scrollError} />
           </div>
         )}
@@ -132,11 +132,11 @@ function ComposerAccessoryRailView({
             disabled={newPending}
             onClick={onNew}
             className={cn(
-              "pointer-events-auto h-full min-w-11 max-w-full gap-1.5 justify-self-end rounded-full border-destructive px-2 text-xs font-medium text-destructive hover:text-destructive",
+              "alook-fade-in pointer-events-auto h-full min-w-11 max-w-full gap-1.5 justify-self-end rounded-full border-destructive px-2 text-xs font-medium text-destructive hover:text-destructive",
               layout === "centered" ? "col-start-3" : "col-start-2",
             )}
           >
-            {newPending ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin" />
+            {newPending ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin motion-reduce:animate-none" />
               : <ArrowUp aria-hidden="true" className="size-3.5 shrink-0" />}
             <span>New</span>
           </Button>
@@ -177,7 +177,7 @@ function SelectionToolbar({
   return (
     <div
       data-testid={tid.messageSelectionToolbar}
-      className="pointer-events-auto flex h-10 w-fit min-w-0 max-w-full items-center gap-1 rounded-full border border-border/60 bg-card p-1 shadow-(--e2) sm:h-auto"
+      className="alook-float-up-enter pointer-events-auto flex h-10 w-fit min-w-0 max-w-full items-center gap-1 rounded-full border border-border/60 bg-card p-1 shadow-(--e2) sm:h-auto"
     >
       <span className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground sm:px-2 sm:text-sm">
         {selectedCount} selected
