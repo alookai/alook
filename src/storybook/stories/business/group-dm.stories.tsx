@@ -4,6 +4,7 @@ import { useState } from "react"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
+import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { CreateGroupDmDialog, GroupDmInviteDialog } from "@/components/community/channels/create-group-dm-dialog"
 import { DmSidebar } from "@/components/community/channels/dm-sidebar"
 import { DateDivider } from "@/components/community/dividers"
@@ -50,7 +51,43 @@ const SAMPLE_DMS: DM[] = [
     status: "online",
     preview: "Looks clean — let's merge once green.",
   },
+  {
+    id: "dm-alli",
+    userId: "u2",
+    kind: "dm",
+    name: "Alli",
+    discriminator: "4402",
+    avatar: "A",
+    avatarVersion: 0,
+    status: "online",
+    preview: "Uploaded the updated sidebar screenshots.",
+    unread: true,
+    lastUnreadSeq: 12,
+  },
+  {
+    id: "dm-owen",
+    userId: "u5",
+    kind: "dm",
+    name: "Owen",
+    discriminator: "2048",
+    avatar: "O",
+    avatarVersion: 0,
+    status: "offline",
+    preview: "Blocked contact",
+  },
 ]
+
+const SAMPLE_BLOCKED_IDS = new Set(["u5"])
+
+const SAMPLE_FOLLOWING_BOTS = {
+  k7m3p9x2: [
+    { id: "u2", name: "Alli", discriminator: "4402", avatar: null, running: true, lastActivityAt: "2026-12-05T10:00:00.000Z" },
+    { id: "u4", name: "Maia", discriminator: "8810", avatar: null, running: true, lastActivityAt: "2026-12-05T10:01:00.000Z" },
+  ],
+  "dm-alice": [
+    { id: "u3", name: "Cecilia", discriminator: "7971", avatar: null, running: true, lastActivityAt: "2026-12-05T10:02:00.000Z" },
+  ],
+}
 
 const meta = {
   title: "Web/Business/Group DM",
@@ -77,18 +114,22 @@ export const CollageAvatars: Story = {
 export const SidebarHeaderAndPill: Story = {
   render: () => (
     <div className="flex flex-wrap items-start gap-8">
-      <div className="flex h-96 w-64 flex-col border border-border bg-sidebar">
-        <DmSidebar
-          dms={SAMPLE_DMS}
-          activeDm="k7m3p9x2"
-          onPickDm={fn()}
-          onCreateGroupDm={fn()}
-          onShowFriends={fn()}
-          onShowMachines={fn()}
-          onShowBots={fn()}
-          onShowSchedule={fn()}
-          onShowPrivacy={fn()}
-        />
+      <div className="flex h-124 w-full max-w-sm flex-col border border-border bg-sidebar sm:w-60">
+        <DmFollowingBotsProvider enabled={false} previewChannels={SAMPLE_FOLLOWING_BOTS}>
+          <DmSidebar
+            dms={SAMPLE_DMS}
+            activeDm="k7m3p9x2"
+            blockedUserIds={SAMPLE_BLOCKED_IDS}
+            onPickDm={fn()}
+            onCreateGroupDm={fn()}
+            onShowFriends={fn()}
+            friendRequestCount={3}
+            onShowMachines={fn()}
+            onShowBots={fn()}
+            onShowSchedule={fn()}
+            onShowPrivacy={fn()}
+          />
+        </DmFollowingBotsProvider>
       </div>
       <div className="flex w-full max-w-lg flex-col gap-4">
         <div className="border border-border bg-background">

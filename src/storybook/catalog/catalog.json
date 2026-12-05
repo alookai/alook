@@ -2568,6 +2568,7 @@
       "candidates": [
         "ChannelRowFollowingBots",
         "DmFollowingBotsProvider",
+        "DmFollowingBotsQueryProvider",
         "FollowingBotRow",
         "FollowingBotsToggleButton",
         "FollowingBotsTray",
