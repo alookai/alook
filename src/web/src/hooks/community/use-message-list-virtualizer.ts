@@ -162,7 +162,8 @@ export function useMessageListVirtualizer({
   const isCommittingRowsRef = useRef(true)
   const renderGenerationRef = useRef(0)
   const pendingMountNodesRef = useRef<HTMLElement[]>([])
-  const isInitialMountCommitRef = useRef(true)
+  const measuredScopeKeyRef = useRef<string | null>(null)
+  const hadPreviousScopeRef = useRef(false)
   const premeasuredBatchRef = useRef<{
     sizes: Map<HTMLElement, number>
     estimatedNodes?: Set<HTMLElement>
@@ -573,16 +574,21 @@ export function useMessageListVirtualizer({
   )
 
   useLayoutEffect(() => {
-    const isInitialMount = isInitialMountCommitRef.current
-    isInitialMountCommitRef.current = false
     isCommittingRowsRef.current = false
     const pendingNodes = pendingMountNodesRef.current
     if (pendingNodes.length > 0) {
       pendingMountNodesRef.current = []
+      const switchedScope = measuredScopeKeyRef.current !== null && measuredScopeKeyRef.current !== scopeKey
+      const isFirstRowBatchForScope = measuredScopeKeyRef.current !== scopeKey
+      if (isFirstRowBatchForScope) {
+        if (switchedScope) hadPreviousScopeRef.current = true
+        measuredScopeKeyRef.current = scopeKey
+      }
       // Pure read phase: read every newly mounted row before any virtualizer
       // style writes so Chromium performs one layout pass instead of N.
-      // On warm initial mounts, reuse cached message heights and let
-      // ResizeObserver verify live borderBoxSize asynchronously before paint.
+      // On the first row batch of an already-observed viewport (or scope switch),
+      // seed from cached/estimated sizes and let ResizeObserver verify live
+      // borderBoxSize asynchronously before paint with zero forced reflow.
       const observedRect = virtualizer.scrollRect
       const hasObservedRect = Boolean(observedRect && observedRect.width > 0 && observedRect.height > 0)
       let rootWidth = hasObservedRect ? observedRect!.width : 0
@@ -595,8 +601,8 @@ export function useMessageListVirtualizer({
       }
       const widthBucket = viewportWidthBucketRef.current
       const getCached = heightCacheRef.current.getCachedItemSize
-      const canDeferInitialMountRead = isInitialMount
-        && initialObserved.hasObserved
+      const canDeferInitialMountRead = isFirstRowBatchForScope
+        && (initialObserved.hasObserved || switchedScope || hadPreviousScopeRef.current)
         && !wasHiddenRef.current
         && scrollVisible
         && typeof ResizeObserver !== "undefined"
@@ -648,7 +654,7 @@ export function useMessageListVirtualizer({
       }
     }
     flushTotalSizeNotification(virtualizer)
-  }, [flushPendingMeasured, flushTotalSizeNotification, getScrollElement, initialObserved.hasObserved, renderGeneration, virtualizer])
+  }, [flushPendingMeasured, flushTotalSizeNotification, getScrollElement, initialObserved.hasObserved, renderGeneration, scopeKey, virtualizer])
 
   useLayoutEffect(() => {
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = shouldAdjustItemSizeChange
@@ -741,7 +747,9 @@ export function useMessageListVirtualizer({
       const key = virtualizer.options.getItemKey(index)
       if (virtualizer.elementsCache.get(key) !== node) continue
       const prevItem = prevItemsByKey.get(item.key)
-      if (prevItem && isFlatItemLayoutEquivalent(prevItem, item)) continue
+      // Newly mounted rows (!prevItem) were already handled by the mount batch
+      // effect above; this pass only re-measures existing rows whose layout inputs changed.
+      if (!prevItem || isFlatItemLayoutEquivalent(prevItem, item)) continue
       candidateNodes.push({ node, index, key })
     }
     if (candidateNodes.length === 0) return

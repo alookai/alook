@@ -625,6 +625,54 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       const zeroReadWarmView = render(<WarmHarness hasInitialPositionTarget={false} />)
       expect(warmRowOffsetHeightReads).toBe(0)
       zeroReadWarmView.unmount()
+
+      // Even when items start empty on Render 1 (e.g. cold channel loading on an
+      // already-observed viewport), the first row batch skips offsetHeight reads.
+      function DelayedBatchHarness({ delayedItems }: { delayedItems: FlatItem[] }) {
+        const scrollerRef = useRef<HTMLDivElement | null>(null)
+        const bindScroller = useCallback((node: HTMLDivElement | null) => {
+          if (node) installScrollerMetrics(node)
+          scrollerRef.current = node
+        }, [])
+        const getScrollElement = useCallback(() => scrollerRef.current, [])
+        const { virtualizer, measureRowElement } = useMessageListVirtualizer({
+          getScrollElement,
+          items: delayedItems,
+          scopeKey: "test:cold-scope-on-observed-viewport",
+          tailPaddingEnd: 0,
+          heightCache: HEIGHT_CACHE,
+          scrollBridgeControl: control,
+        })
+        const bindContainer = useCallback((node: HTMLDivElement | null) => {
+          virtualizer.containerRef(node)
+        }, [virtualizer])
+        const rows = virtualizer.getVirtualItems()
+        return (
+          <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 700, width: 446 }}>
+            <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+              {rows.map((virtualRow) => {
+                const item = delayedItems[virtualRow.index]
+                if (!item) return null
+                return (
+                  <div
+                    key={virtualRow.key}
+                    data-index={virtualRow.index}
+                    data-row-key={item.key}
+                    ref={measureRowElement}
+                    className="absolute left-0 w-full"
+                  >
+                    {item.key}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )
+      }
+      const delayedView = render(<DelayedBatchHarness delayedItems={[]} />)
+      delayedView.rerender(<DelayedBatchHarness delayedItems={manyItems} />)
+      expect(warmRowOffsetHeightReads).toBe(0)
+      delayedView.unmount()
     } finally {
       if (prevOffsetDesc) {
         Object.defineProperty(HTMLElement.prototype, "offsetHeight", prevOffsetDesc)
