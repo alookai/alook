@@ -6,10 +6,14 @@ import { renderCommunity as render } from "@/test/community-owner-harness"
 const projectionCalls = vi.hoisted(() => ({
   profiles: 0,
   identities: 0,
+  lastSheetProps: null as Record<string, unknown> | null,
 }))
 
 vi.mock("./community-sheet", () => ({
-  CommunitySheet: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  CommunitySheet: ({ children, ...props }: { children: React.ReactNode } & Record<string, unknown>) => {
+    projectionCalls.lastSheetProps = props
+    return <div>{children}</div>
+  },
 }))
 vi.mock("@/lib/community-db/projections", async (importOriginal) => {
   const canonical = new Map([
@@ -116,6 +120,34 @@ describe("auxiliary panel read states", () => {
     )
     expect(projectionCalls.profiles).toBe(0)
     expect(projectionCalls.identities).toBe(0)
+    view.unmount()
+  })
+
+  it("disables the outer SheetBody ScrollArea for members while keeping it for pinned and threads", () => {
+    const view = render(
+      <CommunityPanel
+        open
+        onOpenChange={vi.fn()}
+        kind="members"
+        members={[]}
+        pinned={[]}
+        threads={[]}
+        onOpenThread={vi.fn()}
+      />,
+    )
+    expect(projectionCalls.lastSheetProps?.bodyScrollable).toBe(false)
+    view.rerender(
+      <CommunityPanel
+        open
+        onOpenChange={vi.fn()}
+        kind="pinned"
+        members={[]}
+        pinned={[]}
+        threads={[]}
+        onOpenThread={vi.fn()}
+      />,
+    )
+    expect(projectionCalls.lastSheetProps?.bodyScrollable).toBe(true)
     view.unmount()
   })
 })

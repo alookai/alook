@@ -36,6 +36,7 @@ type CommunitySheetProps = {
   children: React.ReactNode
   bodyClassName?: string
   bodyViewportClassName?: string
+  bodyScrollable?: boolean
   bodyRef?: React.Ref<HTMLDivElement>
   desktopWidth?: number
   resizable?: boolean
@@ -56,6 +57,7 @@ export function CommunitySheet({
   children,
   bodyClassName,
   bodyViewportClassName,
+  bodyScrollable,
   bodyRef,
   desktopWidth = COMMUNITY_SHEET_WIDTH,
   resizable = false,
@@ -89,6 +91,7 @@ export function CommunitySheet({
             footer={footer}
             bodyClassName={bodyClassName}
             bodyViewportClassName={bodyViewportClassName}
+            bodyScrollable={bodyScrollable}
             bodyRef={bodyRef}
             desktopWidth={desktopWidth}
             closeLabel={closeLabel}
@@ -108,6 +111,7 @@ export function CommunitySheet({
             footer={footer}
             bodyClassName={bodyClassName}
             bodyViewportClassName={bodyViewportClassName}
+            bodyScrollable={bodyScrollable}
             bodyRef={bodyRef}
             closeLabel={closeLabel}
             contentTestId={contentTestId}
@@ -138,6 +142,7 @@ type CommunitySheetContentProps = Pick<
   | "children"
   | "bodyClassName"
   | "bodyViewportClassName"
+  | "bodyScrollable"
   | "bodyRef"
   | "closeLabel"
   | "contentTestId"
@@ -160,6 +165,7 @@ function CommunitySheetContent({
   children,
   bodyClassName,
   bodyViewportClassName,
+  bodyScrollable,
   bodyRef,
   closeLabel,
   contentTestId,
@@ -201,7 +207,7 @@ function CommunitySheetContent({
           </div>
         )}
       </SheetHeader>
-      <SheetBody ref={bodyRef} data-testid={bodyTestId} className={bodyClassName} viewportClassName={bodyViewportClassName}>
+      <SheetBody ref={bodyRef} data-testid={bodyTestId} className={bodyClassName} viewportClassName={bodyViewportClassName} scrollable={bodyScrollable}>
         {children}
       </SheetBody>
       {footerContent != null && (

@@ -6,7 +6,7 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useMemo, useRef } from "react"
-import { useVirtualizer } from "@tanstack/react-virtual"
+import { elementScroll, useVirtualizer, type Rect, type Virtualizer } from "@tanstack/react-virtual"
 import { Shield, UserMinus, Check, Search, UserPlus, LogOut } from "@/components/icons/lucide";
 import {
   ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
@@ -43,6 +43,63 @@ const SETTABLE_ROLES: Role[] = ["admin", "member"]
 // initial paint uses this. Group headers are shorter than rows.
 const ROW_HEIGHT = 44
 const HEADER_HEIGHT = 32
+const MEMBER_LIST_INITIAL_RECT: Rect = { width: 380, height: 720 }
+
+export function observeMemberListRect<TScrollElement extends Element, TItemElement extends Element>(
+  instance: Virtualizer<TScrollElement, TItemElement>,
+  cb: (rect: Rect) => void,
+) {
+  const element = instance.scrollElement
+  if (!element) return
+  if (typeof ResizeObserver !== "function") {
+    cb(instance.options.initialRect ?? MEMBER_LIST_INITIAL_RECT)
+    return
+  }
+  // Avoid synchronous clientWidth/clientHeight reads inside useLayoutEffect while
+  // the enclosing Sheet/Drawer mounts; ResizeObserver delivers the real viewport
+  // box asynchronously after browser layout with zero forced reflow.
+  const observer = new ResizeObserver((entries) => {
+    const entry = entries[0]
+    if (!entry) return
+    const box = entry.borderBoxSize?.[0]
+    const width = box ? Math.round(box.inlineSize) : Math.round(entry.contentRect.width)
+    const height = box ? Math.round(box.blockSize) : Math.round(entry.contentRect.height)
+    if (width > 0 && height > 0) cb({ width, height })
+  })
+  observer.observe(element, { box: "border-box" })
+  return () => observer.disconnect()
+}
+
+export function measureMemberListElement<TScrollElement extends Element, TItemElement extends Element>(
+  element: TItemElement,
+  entry: ResizeObserverEntry | undefined,
+  instance: Virtualizer<TScrollElement, TItemElement>,
+): number {
+  const box = entry?.borderBoxSize?.[0]
+  if (box) {
+    const measured = Math.round(box.blockSize)
+    if (measured > 0) return measured
+  }
+  // Skip synchronous offsetHeight on initial ref attach (entry === undefined) so
+  // mounting MemberList inside an opening Sheet never triggers a forced full-tree
+  // style/layout flush; ResizeObserver reconciles exact heights after paint.
+  const index = Number(element.getAttribute(instance.options.indexAttribute))
+  return Number.isFinite(index) ? instance.options.estimateSize(index) : ROW_HEIGHT
+}
+
+export function scrollMemberListElement<TScrollElement extends Element, TItemElement extends Element>(
+  offset: number,
+  options: { adjustments?: number; behavior?: ScrollBehavior },
+  instance: Virtualizer<TScrollElement, TItemElement>,
+): void {
+  // On initial mount, Virtualizer._willUpdate calls _scrollToOffset(0) on a fresh
+  // scroll container already at top (scrollOffset null/0). Skip that no-op scrollTo(0)
+  // to avoid an ~18ms forced UpdateLayoutTree while the enclosing Sheet opens.
+  if (offset === 0 && !options.adjustments && (instance.scrollOffset === null || instance.scrollOffset === 0)) {
+    return
+  }
+  elementScroll(offset, options, instance)
+}
 
 type FlatItem =
   | { kind: "header"; label: string; count: number; key: string }
@@ -201,6 +258,10 @@ export function MemberList({
     // node registered under its old numeric index in direct-DOM mode.
     getItemKey,
     estimateSize,
+    initialRect: MEMBER_LIST_INITIAL_RECT,
+    observeElementRect: observeMemberListRect,
+    measureElement: measureMemberListElement,
+    scrollToFn: scrollMemberListElement,
     paddingStart: 16,
     paddingEnd: 16,
     overscan: 8,

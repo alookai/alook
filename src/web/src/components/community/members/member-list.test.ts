@@ -1,9 +1,15 @@
 import resolvedRawInput0 from "./member-list.tsx?raw"
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { computeDuplicateNames, hasMemberMenu } from "./member-list"
+import {
+  computeDuplicateNames,
+  hasMemberMenu,
+  measureMemberListElement,
+  observeMemberListRect,
+  scrollMemberListElement,
+} from "./member-list"
 import type { Member } from "@/lib/community/models/people"
 
 const member = (id: string, name: string, discriminator = "0000"): Member => ({
@@ -90,5 +96,114 @@ describe("member action identity contract", () => {
     expect(source).toContain(
       '<ScrollArea className="min-h-0 flex-1" viewportClassName="scroll-fade-y scroll-fade-4">',
     )
+  })
+})
+
+describe("MemberList mount-time forced-reflow avoidance", () => {
+  it("measureMemberListElement skips synchronous offsetHeight when entry is undefined and uses ResizeObserver borderBoxSize when present", () => {
+    const offsetHeightSpy = vi.fn(() => 52)
+    const element = {
+      getAttribute: (name: string) => (name === "data-index" ? "1" : null),
+      get offsetHeight() {
+        return offsetHeightSpy()
+      },
+    } as unknown as Element
+    const instance = {
+      options: {
+        indexAttribute: "data-index",
+        estimateSize: (idx: number) => (idx === 0 ? 32 : 44),
+      },
+    } as unknown as Parameters<typeof measureMemberListElement>[2]
+
+    // Initial ref attach (entry === undefined): must NOT read offsetHeight
+    expect(measureMemberListElement(element, undefined, instance)).toBe(44)
+    expect(offsetHeightSpy).not.toHaveBeenCalled()
+
+    // ResizeObserver delivery: uses borderBoxSize without reading offsetHeight
+    const entry = {
+      borderBoxSize: [{ blockSize: 51.6, inlineSize: 340 }],
+    } as unknown as ResizeObserverEntry
+    expect(measureMemberListElement(element, entry, instance)).toBe(52)
+    expect(offsetHeightSpy).not.toHaveBeenCalled()
+
+    // Zero borderBoxSize falls back to estimateSize without reading offsetHeight
+    const zeroEntry = {
+      borderBoxSize: [{ blockSize: 0, inlineSize: 340 }],
+    } as unknown as ResizeObserverEntry
+    expect(measureMemberListElement(element, zeroEntry, instance)).toBe(44)
+    expect(offsetHeightSpy).not.toHaveBeenCalled()
+  })
+
+  it("observeMemberListRect relies on ResizeObserver without synchronous clientWidth/clientHeight reads on mount", () => {
+    const clientReadSpy = vi.fn(() => 380)
+    const scrollElement = {
+      get clientWidth() { return clientReadSpy() },
+      get clientHeight() { return clientReadSpy() },
+    } as unknown as Element
+    const cb = vi.fn()
+    let observerCb: ResizeObserverCallback | null = null
+    const disconnect = vi.fn()
+    const observe = vi.fn()
+    const OriginalResizeObserver = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) { observerCb = callback }
+      observe = observe
+      unobserve = vi.fn()
+      disconnect = disconnect
+    } as unknown as typeof ResizeObserver
+
+    try {
+      const cleanup = observeMemberListRect(
+        { scrollElement, options: { initialRect: { width: 380, height: 720 } } } as unknown as Parameters<typeof observeMemberListRect>[0],
+        cb,
+      )
+      expect(clientReadSpy).not.toHaveBeenCalled()
+      expect(observe).toHaveBeenCalledWith(scrollElement, { box: "border-box" })
+      expect(cb).not.toHaveBeenCalled()
+
+      observerCb!(
+        [{ borderBoxSize: [{ inlineSize: 380.2, blockSize: 640.4 }], contentRect: { width: 380, height: 640 } } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      )
+      expect(cb).toHaveBeenCalledWith({ width: 380, height: 640 })
+
+      observerCb!(
+        [{ contentRect: { width: 360.4, height: 600.2 } } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      )
+      expect(cb).toHaveBeenCalledWith({ width: 360, height: 600 })
+
+      cleanup?.()
+      expect(disconnect).toHaveBeenCalledOnce()
+
+      // Fallback when ResizeObserver is unavailable
+      // @ts-expect-error testing non-RO environment
+      globalThis.ResizeObserver = undefined
+      const fallbackCb = vi.fn()
+      observeMemberListRect(
+        { scrollElement, options: { initialRect: { width: 380, height: 720 } } } as unknown as Parameters<typeof observeMemberListRect>[0],
+        fallbackCb,
+      )
+      expect(fallbackCb).toHaveBeenCalledWith({ width: 380, height: 720 })
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver
+    }
+  })
+
+  it("scrollMemberListElement skips no-op mount scrollTo(0) while delegating real scrolls", () => {
+    const scrollTo = vi.fn()
+    const scrollElement = { scrollTo } as unknown as Element
+    const mkInstance = (scrollOffset: number | null) =>
+      ({ scrollElement, scrollOffset, options: { horizontal: false } }) as unknown as Parameters<typeof scrollMemberListElement>[2]
+
+    scrollMemberListElement(0, {}, mkInstance(null))
+    scrollMemberListElement(0, {}, mkInstance(0))
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    scrollMemberListElement(0, {}, mkInstance(240))
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+
+    scrollMemberListElement(120, {}, mkInstance(0))
+    expect(scrollTo).toHaveBeenCalledTimes(2)
   })
 })

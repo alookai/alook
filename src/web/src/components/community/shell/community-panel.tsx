@@ -104,6 +104,7 @@ function CommunityPanelSheet({
       desktopWidth={displayed === "members" ? 380 : undefined}
       bodyClassName={displayed === "members" ? "h-full p-0 sm:p-0" : "flex flex-col"}
       bodyViewportClassName={displayed === "members" ? "overflow-hidden" : undefined}
+      bodyScrollable={displayed !== "members"}
     >
       {renderCommunityPanelBody({ ...props, kind: displayed }, displayed === "members" ? EMPTY_PROFILES : profilesByUserId)}
     </CommunitySheet>
