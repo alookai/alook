@@ -18,14 +18,14 @@ describe("Button", () => {
     )
 
     const cases = [
-      { name: "Extra small", visual: "h-6", y: "max-sm:after:-inset-y-2.5", x: "max-sm:after:inset-x-0", icon: false },
-      { name: "Small", visual: "h-7", y: "max-sm:after:-inset-y-2", x: "max-sm:after:inset-x-0", icon: false },
-      { name: "Default", visual: "h-8", y: "max-sm:after:-inset-y-1.5", x: "max-sm:after:inset-x-0", icon: false },
-      { name: "Large", visual: "h-9", y: "max-sm:after:-inset-y-1", x: "max-sm:after:inset-x-0", icon: false },
-      { name: "Icon xs", visual: "size-6", y: "max-sm:after:-inset-y-2.5", x: "max-sm:after:-inset-x-1", icon: true },
-      { name: "Icon sm", visual: "size-7", y: "max-sm:after:-inset-y-2", x: "max-sm:after:-inset-x-1", icon: true },
-      { name: "Icon default", visual: "size-8", y: "max-sm:after:-inset-y-1.5", x: "max-sm:after:-inset-x-1", icon: true },
-      { name: "Icon lg", visual: "size-9", y: "max-sm:after:-inset-y-1", x: "max-sm:after:-inset-x-1", icon: true },
+      { name: "Extra small", visual: "h-6", y: "max-sm:after:-inset-y-2.5" },
+      { name: "Small", visual: "h-7", y: "max-sm:after:-inset-y-2" },
+      { name: "Default", visual: "h-8", y: "max-sm:after:-inset-y-1.5" },
+      { name: "Large", visual: "h-9", y: "max-sm:after:-inset-y-1" },
+      { name: "Icon xs", visual: "size-6", y: "max-sm:after:-inset-y-2.5" },
+      { name: "Icon sm", visual: "size-7", y: "max-sm:after:-inset-y-2" },
+      { name: "Icon default", visual: "size-8", y: "max-sm:after:-inset-y-1.5" },
+      { name: "Icon lg", visual: "size-9", y: "max-sm:after:-inset-y-1" },
     ] as const
 
     for (const item of cases) {
@@ -33,14 +33,12 @@ describe("Button", () => {
       expect(button).toHaveClass(
         "relative",
         "max-sm:after:absolute",
+        "max-sm:after:inset-x-0",
         "max-sm:after:content-['']",
         item.visual,
         item.y,
-        item.x,
       )
-      if (item.icon) {
-        expect(button).toHaveClass("in-data-[slot=button-group]:max-sm:after:inset-x-0")
-      }
+      expect(button.className).not.toContain("after:-inset-x-")
     }
   })
 
