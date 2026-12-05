@@ -1360,12 +1360,12 @@
   background: transparent !important;
   box-shadow: none !important;
 }
-/* Desktop pop-up only. On mobile the extension joins the user bar into one
- * object, so both keep the app's shared border/40 hairline. */
-.theme [data-testid="community-user-bar-extension"][data-presentation="popup"] {
+/* Desktop pop-up only (excluding frameless Dock Inbox). On mobile the joined
+ * profile/update extension shares the app's border/40 hairline with UserBar. */
+.theme [data-testid="community-user-bar-extension"][data-presentation="popup"]:not([data-extension="inbox"]) {
   border-color: var(--tn-line) !important;
 }
-.theme :is([data-testid="community-user-bar-extension"][data-presentation="popup"], [data-testid="community-profile-running-bots-card"]) {
+.theme :is([data-testid="community-user-bar-extension"][data-presentation="popup"]:not([data-extension="inbox"]), [data-testid="community-profile-running-bots-card"]) {
   border-color: var(--tn-line) !important;
   box-shadow: 0 12px 28px -14px color-mix(in oklab, var(--tn-text) 22%, transparent) !important;
 }

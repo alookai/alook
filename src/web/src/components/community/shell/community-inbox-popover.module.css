@@ -15,21 +15,26 @@
 
 @media (max-width: 420px) {
   .headerTabs :global([data-slot="tabs-trigger"]) {
-    padding-inline: 8px !important;
+    padding-inline: 10px !important;
     font-size: 0.8125rem;
   }
 }
 
 @media (max-width: 360px) {
   .headerTabs :global([data-slot="tabs-trigger"]) {
-    padding-inline: 6px !important;
+    padding-inline: 8px !important;
     font-size: 0.75rem;
   }
 }
 
 .cardSurface {
   background-color: var(--popover);
-  background-color: color-mix(in oklab, var(--popover), var(--popover-foreground) 3.8%);
+  background-color: color-mix(in oklab, var(--popover), white 72%);
+}
+
+:global(.dark) .cardSurface {
+  background-color: var(--popover);
+  background-color: color-mix(in oklab, var(--popover), white 6%);
 }
 
 .cardSurface[data-slot="inbox-card-header"][data-expanded="false"]::before {
@@ -37,25 +42,133 @@
   background-color: color-mix(in oklab, var(--popover), var(--popover-foreground) 7%);
 }
 
+.floatingPill {
+  background-color: var(--popover) !important;
+  background-color: color-mix(in oklab, var(--popover), white 74%) !important;
+  box-shadow:
+    0 12px 28px -10px rgb(46 34 20 / 0.22),
+    0 3px 10px -4px rgb(46 34 20 / 0.12),
+    0 0 0 1px rgb(92 75 56 / 0.13),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.92) !important;
+}
+
+:global(.dark) .floatingPill {
+  background-color: var(--popover) !important;
+  background-color: color-mix(in oklab, var(--popover), white 7.5%) !important;
+  box-shadow:
+    0 14px 30px -10px rgb(0 0 0 / 0.9),
+    0 4px 12px -4px rgb(0 0 0 / 0.65),
+    0 0 0 1px rgb(255 255 255 / 0.12),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.12) !important;
+}
+
 .deckContainer {
-  transition: padding-inline 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: padding 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .deckSingle {
-  padding: 4px 14px 12px;
+  padding: 2px 2px 4px;
 }
 
-.deckFanned {
-  padding: 10px 30px 14px;
+.deckFanOne {
+  padding: 36px 10px 4px;
+}
+
+.deckFanMany {
+  padding: 64px 16px 4px;
+}
+
+.deckFanDeep {
+  padding: 90px 18px 4px;
+}
+
+@media (min-width: 640px) {
+  .deckSingle {
+    padding: 2px 4px 4px;
+  }
+
+  .deckFanOne {
+    padding: 46px 20px 4px;
+  }
+
+  .deckFanMany {
+    padding: 82px 32px 4px;
+  }
+
+  .deckFanDeep {
+    padding: 112px 36px 4px;
+  }
 }
 
 .deckViewport {
   --deck-front-x: 0px;
   --deck-next-p: 0;
   --deck-prev-p: 0;
+  --fan-x1: 11px;
+  --fan-y1: -40px;
+  --fan-r1: 2.5deg;
+  --fan-s1: 0.945;
+  --fan-x2: 20px;
+  --fan-y2: -76px;
+  --fan-r2: 4.8deg;
+  --fan-s2: 0.89;
+  --fan-x3: 29px;
+  --fan-y3: -116px;
+  --fan-r3: 7.2deg;
+  --fan-s3: 0.845;
+  --fan-b1: 0.965;
+  --fan-b2: 0.92;
+  --fan-b3: 1;
   position: relative;
+  height: min(
+    22.5rem,
+    calc(var(--app-native-window-height, 100dvh) * 0.46),
+    max(10rem, calc(var(--app-overlay-safe-height, 100dvh) - 13.5rem))
+  );
   touch-action: pan-y;
   overscroll-behavior: contain;
+}
+
+.deckViewportCompact {
+  height: min(
+    15.5rem,
+    calc(var(--app-native-window-height, 100dvh) * 0.36),
+    max(9.5rem, calc(var(--app-overlay-safe-height, 100dvh) - 15rem))
+  );
+}
+
+@media (min-width: 640px) {
+  .deckViewport {
+    --fan-x1: 20px;
+    --fan-y1: -50px;
+    --fan-r1: 3.1deg;
+    --fan-s1: 0.95;
+    --fan-x2: 38px;
+    --fan-y2: -94px;
+    --fan-r2: 5.8deg;
+    --fan-s2: 0.9;
+    --fan-x3: 54px;
+    --fan-y3: -144px;
+    --fan-r3: 8.4deg;
+    --fan-s3: 0.855;
+    height: min(
+      25.5rem,
+      max(11.5rem, calc(var(--app-overlay-safe-height, 100dvh) - 15rem))
+    );
+  }
+
+  .deckViewportCompact {
+    height: min(
+      17rem,
+      max(10rem, calc(var(--app-overlay-safe-height, 100dvh) - 16rem))
+    );
+  }
+}
+
+:global(.dark) .deckViewport {
+  --fan-b1: 0.86;
+  --fan-b2: 0.74;
+  --fan-b3: 1;
 }
 
 .deckViewport[data-deck-phase="dragging"] .deckCardScroll {
@@ -65,7 +178,7 @@
 .deckSlot {
   position: absolute;
   inset: 0;
-  transform-origin: 50% 92%;
+  transform-origin: 50% 100%;
   backface-visibility: hidden;
   will-change: transform;
 }
@@ -73,70 +186,186 @@
 .deckViewport[data-deck-phase="settling"] .deckSlot {
   transition:
     transform 290ms cubic-bezier(0.22, 1, 0.36, 1),
-    filter 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    filter 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.deckSlot[data-deck-slot="-3"] {
+  z-index: 5;
+  transform: translate3d(
+      calc(var(--fan-x3) * -1 + var(--deck-prev-p) * (var(--fan-x3) - var(--fan-x2))),
+      calc(var(--fan-y3) - var(--deck-prev-p) * (var(--fan-y3) - var(--fan-y2))),
+      0
+    )
+    scale(calc(var(--fan-s3) + var(--deck-prev-p) * (var(--fan-s2) - var(--fan-s3))))
+    rotate(calc(var(--fan-r3) * -1 + var(--deck-prev-p) * (var(--fan-r3) - var(--fan-r2))));
+  filter: brightness(calc(var(--fan-b3) + var(--deck-prev-p) * (var(--fan-b2) - var(--fan-b3))));
 }
 
 .deckSlot[data-deck-slot="-2"] {
   z-index: 10;
   transform: translate3d(
-      calc(-32px + var(--deck-prev-p) * 10px),
-      calc(14px - var(--deck-prev-p) * 8px),
+      calc(var(--fan-x2) * -1 + var(--deck-prev-p) * (var(--fan-x2) - var(--fan-x1))),
+      calc(var(--fan-y2) - var(--deck-prev-p) * (var(--fan-y2) - var(--fan-y1))),
       0
     )
-    scale(calc(0.865 + var(--deck-prev-p) * 0.065))
-    rotate(calc(-6.2deg + var(--deck-prev-p) * 2.6deg));
-  filter: blur(calc(1.8px - var(--deck-prev-p) * 0.9px))
-    brightness(calc(0.84 + var(--deck-prev-p) * 0.09));
+    scale(calc(var(--fan-s2) + var(--deck-prev-p) * (var(--fan-s1) - var(--fan-s2))))
+    rotate(calc(var(--fan-r2) * -1 + var(--deck-prev-p) * (var(--fan-r2) - var(--fan-r1))));
+  filter: brightness(calc(var(--fan-b2) + var(--deck-prev-p) * (var(--fan-b1) - var(--fan-b2))));
 }
 
 .deckSlot[data-deck-slot="-1"] {
   z-index: 20;
   transform: translate3d(
-      calc(-22px + var(--deck-prev-p) * 22px - var(--deck-next-p) * 10px),
-      calc(6px - var(--deck-prev-p) * 6px + var(--deck-next-p) * 8px),
+      calc(
+        var(--fan-x1) * -1
+        + var(--deck-prev-p) * var(--fan-x1)
+        - var(--deck-next-p) * (var(--fan-x2) - var(--fan-x1))
+      ),
+      calc(
+        var(--fan-y1)
+        - var(--deck-prev-p) * var(--fan-y1)
+        + var(--deck-next-p) * (var(--fan-y2) - var(--fan-y1))
+      ),
       0
     )
-    scale(calc(0.93 + var(--deck-prev-p) * 0.07 - var(--deck-next-p) * 0.065))
-    rotate(calc(-3.6deg + var(--deck-prev-p) * 3.6deg - var(--deck-next-p) * 2.6deg));
-  filter: blur(calc(0.9px - var(--deck-prev-p) * 0.9px + var(--deck-next-p) * 0.9px))
-    brightness(calc(0.93 + var(--deck-prev-p) * 0.07 - var(--deck-next-p) * 0.09));
+    scale(
+      calc(
+        var(--fan-s1)
+        + var(--deck-prev-p) * (1 - var(--fan-s1))
+        - var(--deck-next-p) * (var(--fan-s1) - var(--fan-s2))
+      )
+    )
+    rotate(
+      calc(
+        var(--fan-r1) * -1
+        + var(--deck-prev-p) * var(--fan-r1)
+        - var(--deck-next-p) * (var(--fan-r2) - var(--fan-r1))
+      )
+    );
+  filter: brightness(
+    calc(
+      var(--fan-b1)
+      + var(--deck-prev-p) * (1 - var(--fan-b1))
+      - var(--deck-next-p) * (var(--fan-b1) - var(--fan-b2))
+    )
+  );
 }
 
 .deckSlot[data-deck-slot="0"] {
   z-index: 30;
   transform: translate3d(
       var(--deck-front-x),
-      calc((var(--deck-next-p) + var(--deck-prev-p)) * 8px),
+      calc((var(--deck-next-p) + var(--deck-prev-p)) * -10px),
       0
     )
-    scale(calc(1 - (var(--deck-next-p) + var(--deck-prev-p)) * 0.04))
-    rotate(calc(var(--deck-next-p) * -5.4deg + var(--deck-prev-p) * 5.4deg));
+    scale(calc(1 - (var(--deck-next-p) + var(--deck-prev-p)) * 0.045))
+    rotate(calc(var(--deck-next-p) * -4.2deg + var(--deck-prev-p) * 4.2deg));
 }
 
 .deckSlot[data-deck-slot="1"] {
   z-index: 20;
   transform: translate3d(
-      calc(22px - var(--deck-next-p) * 22px + var(--deck-prev-p) * 10px),
-      calc(6px - var(--deck-next-p) * 6px + var(--deck-prev-p) * 8px),
+      calc(
+        var(--fan-x1)
+        - var(--deck-next-p) * var(--fan-x1)
+        + var(--deck-prev-p) * (var(--fan-x2) - var(--fan-x1))
+      ),
+      calc(
+        var(--fan-y1)
+        - var(--deck-next-p) * var(--fan-y1)
+        + var(--deck-prev-p) * (var(--fan-y2) - var(--fan-y1))
+      ),
       0
     )
-    scale(calc(0.93 + var(--deck-next-p) * 0.07 - var(--deck-prev-p) * 0.065))
-    rotate(calc(3.6deg - var(--deck-next-p) * 3.6deg + var(--deck-prev-p) * 2.6deg));
-  filter: blur(calc(0.9px - var(--deck-next-p) * 0.9px + var(--deck-prev-p) * 0.9px))
-    brightness(calc(0.93 + var(--deck-next-p) * 0.07 - var(--deck-prev-p) * 0.09));
+    scale(
+      calc(
+        var(--fan-s1)
+        + var(--deck-next-p) * (1 - var(--fan-s1))
+        - var(--deck-prev-p) * (var(--fan-s1) - var(--fan-s2))
+      )
+    )
+    rotate(
+      calc(
+        var(--fan-r1)
+        - var(--deck-next-p) * var(--fan-r1)
+        + var(--deck-prev-p) * (var(--fan-r2) - var(--fan-r1))
+      )
+    );
+  filter: brightness(
+    calc(
+      var(--fan-b1)
+      + var(--deck-next-p) * (1 - var(--fan-b1))
+      - var(--deck-prev-p) * (var(--fan-b1) - var(--fan-b2))
+    )
+  );
 }
 
 .deckSlot[data-deck-slot="2"] {
   z-index: 10;
   transform: translate3d(
-      calc(32px - var(--deck-next-p) * 10px),
-      calc(14px - var(--deck-next-p) * 8px),
+      calc(var(--fan-x2) - var(--deck-next-p) * (var(--fan-x2) - var(--fan-x1))),
+      calc(var(--fan-y2) - var(--deck-next-p) * (var(--fan-y2) - var(--fan-y1))),
       0
     )
-    scale(calc(0.865 + var(--deck-next-p) * 0.065))
-    rotate(calc(6.2deg - var(--deck-next-p) * 2.6deg));
-  filter: blur(calc(1.8px - var(--deck-next-p) * 0.9px))
-    brightness(calc(0.84 + var(--deck-next-p) * 0.09));
+    scale(calc(var(--fan-s2) + var(--deck-next-p) * (var(--fan-s1) - var(--fan-s2))))
+    rotate(calc(var(--fan-r2) - var(--deck-next-p) * (var(--fan-r2) - var(--fan-r1))));
+  filter: brightness(calc(var(--fan-b2) + var(--deck-next-p) * (var(--fan-b1) - var(--fan-b2))));
+}
+
+.deckSlot[data-deck-slot="3"] {
+  z-index: 5;
+  transform: translate3d(
+      calc(var(--fan-x3) - var(--deck-next-p) * (var(--fan-x3) - var(--fan-x2))),
+      calc(var(--fan-y3) - var(--deck-next-p) * (var(--fan-y3) - var(--fan-y2))),
+      0
+    )
+    scale(calc(var(--fan-s3) + var(--deck-next-p) * (var(--fan-s2) - var(--fan-s3))))
+    rotate(calc(var(--fan-r3) - var(--deck-next-p) * (var(--fan-r3) - var(--fan-r2))));
+  filter: brightness(calc(var(--fan-b3) + var(--deck-next-p) * (var(--fan-b2) - var(--fan-b3))));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="-1"],
+  .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="1"] {
+    transition:
+      transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      filter 160ms ease-out;
+  }
+
+  .deckViewport[data-deck-phase="idle"][data-deck-hover="next"] .deckSlot[data-deck-slot="1"] {
+    transform: translate3d(calc(var(--fan-x1) + 3px), calc(var(--fan-y1) - 7px), 0)
+      scale(calc(var(--fan-s1) + 0.008))
+      rotate(calc(var(--fan-r1) + 0.4deg));
+    filter: brightness(0.99);
+  }
+
+  .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="-2"],
+  .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="2"] {
+    transition:
+      transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      filter 180ms ease;
+  }
+
+  .deckViewport[data-deck-phase="idle"][data-deck-hover="prev"] .deckSlot[data-deck-slot="-1"] {
+    transform: translate3d(calc(var(--fan-x1) * -1 - 3px), calc(var(--fan-y1) - 7px), 0)
+      scale(calc(var(--fan-s1) + 0.008))
+      rotate(calc(var(--fan-r1) * -1 - 0.4deg));
+    filter: brightness(0.99);
+  }
+
+  .deckViewport[data-deck-phase="idle"][data-deck-hover="next-2"] .deckSlot[data-deck-slot="2"] {
+    transform: translate3d(calc(var(--fan-x2) + 4px), calc(var(--fan-y2) - 8px), 0)
+      scale(calc(var(--fan-s2) + 0.01))
+      rotate(calc(var(--fan-r2) + 0.5deg));
+    filter: brightness(0.97);
+  }
+
+  .deckViewport[data-deck-phase="idle"][data-deck-hover="prev-2"] .deckSlot[data-deck-slot="-2"] {
+    transform: translate3d(calc(var(--fan-x2) * -1 - 4px), calc(var(--fan-y2) - 8px), 0)
+      scale(calc(var(--fan-s2) + 0.01))
+      rotate(calc(var(--fan-r2) * -1 - 0.5deg));
+    filter: brightness(0.97);
+  }
 }
 
 /* During horizontal drag, keep the incoming side cleanly stacked above the opposite side */
@@ -146,6 +375,18 @@
 
 .deckViewport[data-deck-dir="prev"] .deckSlot[data-deck-slot="-2"] {
   z-index: 18;
+}
+
+.deckViewport[data-deck-dir="prev"] .deckSlot[data-deck-slot="-3"] {
+  z-index: 5;
+  transform: translate3d(
+      calc(var(--fan-x3) * -1 + var(--deck-prev-p) * (var(--fan-x3) - var(--fan-x2))),
+      calc(var(--fan-y3) - var(--deck-prev-p) * (var(--fan-y3) - var(--fan-y2))),
+      0
+    )
+    scale(calc(var(--fan-s3) + var(--deck-prev-p) * (var(--fan-s2) - var(--fan-s3))))
+    rotate(calc(var(--fan-r3) * -1 + var(--deck-prev-p) * (var(--fan-r3) - var(--fan-r2))));
+  filter: brightness(calc(var(--fan-b3) + var(--deck-prev-p) * (var(--fan-b2) - var(--fan-b3))));
 }
 
 .deckViewport[data-deck-dir="prev"] .deckSlot[data-deck-slot="1"] {
@@ -172,6 +413,10 @@
   z-index: 5;
 }
 
+.deckViewport[data-deck-dir="next"] .deckSlot[data-deck-slot="-3"] {
+  z-index: 5;
+}
+
 /* On commit, incoming card rises cleanly in front while outgoing card tucks into the opposite fan */
 .deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="1"] {
   z-index: 35;
@@ -179,8 +424,10 @@
 
 .deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="0"] {
   z-index: 22;
-  transform: translate3d(-22px, 6px, 0) scale(0.93) rotate(-3.6deg);
-  filter: blur(0.9px) brightness(0.93);
+  transform: translate3d(calc(var(--fan-x1) * -1), var(--fan-y1), 0)
+    scale(var(--fan-s1))
+    rotate(calc(var(--fan-r1) * -1));
+  filter: brightness(var(--fan-b1));
 }
 
 .deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="2"] {
@@ -195,18 +442,36 @@
   z-index: 5;
 }
 
+.deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="-3"] {
+  z-index: 5;
+}
+
 .deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="-1"] {
   z-index: 35;
 }
 
 .deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="0"] {
   z-index: 22;
-  transform: translate3d(22px, 6px, 0) scale(0.93) rotate(3.6deg);
-  filter: blur(0.9px) brightness(0.93);
+  transform: translate3d(var(--fan-x1), var(--fan-y1), 0)
+    scale(var(--fan-s1))
+    rotate(var(--fan-r1));
+  filter: brightness(var(--fan-b1));
 }
 
 .deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="-2"] {
   z-index: 20;
+}
+
+.deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="-3"] {
+  z-index: 5;
+  transform: translate3d(
+      calc(var(--fan-x3) * -1 + var(--deck-prev-p) * (var(--fan-x3) - var(--fan-x2))),
+      calc(var(--fan-y3) - var(--deck-prev-p) * (var(--fan-y3) - var(--fan-y2))),
+      0
+    )
+    scale(calc(var(--fan-s3) + var(--deck-prev-p) * (var(--fan-s2) - var(--fan-s3))))
+    rotate(calc(var(--fan-r3) * -1 + var(--deck-prev-p) * (var(--fan-r3) - var(--fan-r2))));
+  filter: brightness(calc(var(--fan-b3) + var(--deck-prev-p) * (var(--fan-b2) - var(--fan-b3))));
 }
 
 .deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="1"] {
@@ -217,24 +482,141 @@
   z-index: 5;
 }
 
+/* One-shot macOS Dock fan unfurl on open (rear cards fan out behind slot 0 as the stack pops from bottom-right) */
+@keyframes deckFanUnfurlMid {
+  from {
+    transform: translate3d(0, 8px, 0) scale(0.95) rotate(0deg);
+  }
+}
+
+@keyframes deckFanUnfurlBack {
+  from {
+    transform: translate3d(0, 12px, 0) scale(0.92) rotate(0deg);
+  }
+}
+
+.deckViewport[data-deck-entering="true"] .deckSlot[data-deck-slot="-1"],
+.deckViewport[data-deck-entering="true"] .deckSlot[data-deck-slot="1"] {
+  animation: deckFanUnfurlMid 270ms cubic-bezier(0.22, 1, 0.36, 1) 25ms backwards;
+}
+
+.deckViewport[data-deck-entering="true"] .deckSlot[data-deck-slot="-2"],
+.deckViewport[data-deck-entering="true"] .deckSlot[data-deck-slot="2"] {
+  animation: deckFanUnfurlBack 300ms cubic-bezier(0.22, 1, 0.36, 1) 50ms backwards;
+}
+
+.deckViewport[data-deck-entering="true"] .deckSlot[data-deck-slot="-3"],
+.deckViewport[data-deck-entering="true"] .deckSlot[data-deck-slot="3"] {
+  animation: deckFanUnfurlBack 320ms cubic-bezier(0.22, 1, 0.36, 1) 75ms backwards;
+}
+
+/* Reverse-staggered fan tuck-in on close while the outer Dock stack retracts elastically to bottom-right */
+:global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="-3"],
+:global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="3"],
+:global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="-2"],
+:global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="2"],
+:global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="-1"],
+:global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="1"],
+:global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-3"],
+:global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="3"],
+:global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-2"],
+:global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="2"],
+:global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-1"],
+:global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="1"] {
+  transition: transform 190ms cubic-bezier(0.32, 0.72, 0, 1);
+  transform: translate3d(0, 8px, 0) scale(0.95) rotate(0deg) !important;
+}
+
+:global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="-3"],
+:global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="3"],
+:global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-3"],
+:global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="3"] {
+  transition-delay: 0ms;
+}
+
+:global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="-2"],
+:global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="2"],
+:global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-2"],
+:global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="2"] {
+  transition-delay: 18ms;
+}
+
+:global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="-1"],
+:global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="1"],
+:global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-1"],
+:global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="1"] {
+  transition-delay: 36ms;
+}
+
 .deckCard {
   background-color: var(--popover);
-  background-color: color-mix(in oklab, var(--popover), white 62%);
+  background-color: color-mix(in oklab, var(--popover), white 72%);
   box-shadow:
-    0 18px 36px -14px rgb(58 44 28 / 0.18),
-    0 4px 12px -4px rgb(58 44 28 / 0.08),
-    0 0 0 1px rgb(92 75 56 / 0.11),
-    inset 0 1px 0 0 rgb(255 255 255 / 0.85);
+    0 22px 44px -16px rgb(46 34 20 / 0.22),
+    0 8px 18px -6px rgb(46 34 20 / 0.1),
+    0 0 0 1px rgb(92 75 56 / 0.12),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.9);
 }
 
 :global(.dark) .deckCard {
   background-color: var(--popover);
-  background-color: color-mix(in oklab, var(--popover), var(--popover-foreground) 5.8%);
+  background-color: color-mix(in oklab, var(--popover), white 6%);
   box-shadow:
-    0 20px 40px -14px rgb(0 0 0 / 0.85),
-    0 4px 12px -4px rgb(0 0 0 / 0.5),
-    0 0 0 1px rgb(255 255 255 / 0.09),
-    inset 0 1px 0 0 rgb(255 255 255 / 0.1);
+    0 24px 48px -14px rgb(0 0 0 / 0.92),
+    0 8px 20px -6px rgb(0 0 0 / 0.68),
+    0 0 0 1px rgb(255 255 255 / 0.11),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.11);
+}
+
+/* Tactile noisy archival tail card for >3 overflow depth */
+.deckTailCard {
+  position: relative;
+  overflow: hidden;
+  background-color: #ebe2d2;
+  background-color: color-mix(in oklab, var(--popover), #ccbba0 44%);
+  background-image:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='1.15' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.24  0 0 0 0 0.19  0 0 0 0 0.13  0 0 0 0.34 0'/></filter><rect width='100%25' height='100%25' filter='url(%23g)'/></svg>"),
+    radial-gradient(circle, rgb(84 66 44 / 0.14) 0.8px, transparent 1px),
+    linear-gradient(180deg, rgb(255 252 246 / 0.45) 0%, rgb(214 198 172 / 0.22) 100%);
+  background-size: 140px 140px, 10px 10px, 100% 100%;
+  box-shadow:
+    0 18px 36px -14px rgb(46 34 20 / 0.2),
+    0 4px 12px -4px rgb(46 34 20 / 0.1),
+    0 0 0 1px rgb(92 75 56 / 0.18),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.68);
+  color: color-mix(in oklab, var(--foreground) 72%, transparent);
+}
+
+.deckTailHeader::after {
+  content: "";
+  flex: 1 1 0%;
+  min-width: 1rem;
+  height: 1px;
+  border-bottom: 1px dashed currentColor;
+  opacity: 0.25;
+}
+
+.deckTailScript {
+  color: var(--tn-blue, var(--primary));
+}
+
+:global(.dark) .deckTailCard {
+  background-color: #191816;
+  background-image:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='140' height='140'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='1.2' numOctaves='3' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.96  0 0 0 0 0.93  0 0 0 0 0.87  0 0 0 0.22 0'/></filter><rect width='100%25' height='100%25' filter='url(%23g)'/></svg>"),
+    radial-gradient(circle, rgb(255 248 236 / 0.11) 0.8px, transparent 1px),
+    linear-gradient(180deg, rgb(255 255 255 / 0.06) 0%, rgb(0 0 0 / 0.28) 100%);
+  background-size: 140px 140px, 10px 10px, 100% 100%;
+  box-shadow:
+    0 20px 42px -12px rgb(0 0 0 / 0.92),
+    0 6px 16px -6px rgb(0 0 0 / 0.68),
+    0 0 0 1px rgb(255 255 255 / 0.14),
+    inset 0 1px 0 0 rgb(255 255 255 / 0.18);
+  color: rgb(255 250 242 / 0.72);
+}
+
+:global(.dark) .deckTailScript {
+  color: color-mix(in oklab, var(--tn-blue, #7da8f5) 88%, white 12%);
 }
 
 .deckCardScroll {
@@ -248,23 +630,44 @@
   );
 }
 
+.markedScrollMask {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    black 12px,
+    black calc(100% - 12px),
+    transparent 100%
+  );
+}
+
 .deckSkeletonBack {
-  transform-origin: 50% 92%;
-  transform: translate3d(22px, 6px, 0) scale(0.93) rotate(3.6deg);
-  opacity: 0.82;
-  filter: blur(0.9px) brightness(0.95);
+  transform-origin: 50% 94%;
+  transform: translate3d(var(--fan-x1), var(--fan-y1), 0)
+    scale(var(--fan-s1))
+    rotate(var(--fan-r1));
+  filter: brightness(var(--fan-b1));
+}
+
+.deckSkeletonFar {
+  transform-origin: 50% 94%;
+  transform: translate3d(var(--fan-x2), var(--fan-y2), 0)
+    scale(var(--fan-s2))
+    rotate(var(--fan-r2));
+  filter: brightness(var(--fan-b2));
 }
 
 @keyframes deckCardPromote {
   from {
-    opacity: 0.88;
-    transform: translate3d(22px, 6px, 0) scale(0.93) rotate(3.6deg);
-    filter: blur(0.9px) brightness(0.97);
+    opacity: 0.9;
+    transform: translate3d(var(--fan-x1), var(--fan-y1), 0)
+      scale(var(--fan-s1))
+      rotate(var(--fan-r1));
+    filter: brightness(var(--fan-b1));
   }
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
-    filter: blur(0px) brightness(1);
+    filter: brightness(1);
   }
 }
 
@@ -302,12 +705,35 @@
   animation: revealInboxPreview 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+@keyframes emptyPillReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.emptyPillReveal {
+  animation: emptyPillReveal 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .deckContainer,
-  .deckViewport[data-deck-phase="settling"] .deckSlot {
+  .deckViewport[data-deck-phase="settling"] .deckSlot,
+  .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="-1"],
+  .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="1"],
+  .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="-2"],
+  .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="2"],
+  :global([data-alook-userbar-popover][data-closed]) .deckSlot,
+  :global(.community-user-bar-drawer[data-ending-style]) .deckSlot {
     transition: none;
   }
+  .deckViewport[data-deck-entering="true"] .deckSlot,
   .deckCardPromote,
+  .emptyPillReveal,
   .messagesReveal,
   .previewEnter {
     animation: none;

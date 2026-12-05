@@ -57,7 +57,7 @@ export function UserBarExtensionSlot({
   const popupClearance = `var(--app-popup-user-bar-clearance, ${COMMUNITY_USER_BAR_HEIGHT_CSS})`
   const slotClearance = `max(0px, calc(${userBarHeightCss} - var(--alook-keyboard-progress, 0px)))`
   const slotBoundedHeight = `min(28rem, max(0px, calc(var(--app-overlay-safe-height) - ${slotClearance})))`
-  const mobileInboxBoundedHeight = `min(35rem, calc(var(--app-native-window-height, 100dvh) * 0.75), max(0px, calc(var(--app-overlay-safe-height) - ${slotClearance})))`
+  const mobileInboxBoundedHeight = `min(35rem, calc(var(--app-native-window-height, 100dvh) * 0.75), max(0px, calc(var(--app-overlay-safe-height) - ${slotClearance} - 0.5rem)))`
   const popupBoundedHeight = `min(28rem, max(0px, calc(var(--app-overlay-safe-height) - ${popupClearance} - 1rem)))`
   const desktopInboxBoundedHeight = `min(40rem, max(0px, calc(var(--app-overlay-safe-height) - ${popupClearance} - 1rem)))`
   const boundedHeight = presentation === "popup" ? popupBoundedHeight : slotBoundedHeight
@@ -67,6 +67,8 @@ export function UserBarExtensionSlot({
       : mobileInboxBoundedHeight
     : boundedHeight
   const unframedMobileProfile = presentation === "slot" && active === "profile"
+  const unframedInbox = active === "inbox"
+  const unframed = unframedMobileProfile || unframedInbox
 
   useEffect(() => {
     if (!interactive || dismissSuspended) return
@@ -117,19 +119,17 @@ export function UserBarExtensionSlot({
       data-presentation={presentation}
       tabIndex={-1}
       className={cn(
-        "relative min-h-0 origin-bottom",
-        !unframedMobileProfile && "overflow-hidden border-border/40 bg-popover text-popover-foreground shadow-(--e2)",
-        presentation === "popup"
+        "relative min-h-0 origin-bottom outline-none",
+        unframedInbox && "pointer-events-none flex flex-col justify-end overflow-visible border-0 bg-transparent shadow-none",
+        unframedInbox && presentation === "slot" && "mb-2",
+        !unframed && "overflow-hidden border-border/40 bg-popover text-popover-foreground shadow-(--e2)",
+        !unframed && (presentation === "popup"
           ? "rounded-xl border"
-          : !unframedMobileProfile && "rounded-t-xl border-x border-t [clip-path:inset(-2rem_-2rem_0)]",
+          : "rounded-t-xl border-x border-t [clip-path:inset(-2rem_-2rem_0)]"),
         animate && "motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150",
-        active === "inbox" && "flex flex-col",
       )}
       style={{
         maxHeight: activeHeight,
-        height: active === "inbox"
-          ? activeHeight
-          : undefined,
       }}
     >
       {active === "inbox" && inbox}

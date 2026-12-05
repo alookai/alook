@@ -998,11 +998,11 @@
 
 .inboxHost {
   display: flex;
-  height: 460px;
+  min-height: 480px;
   flex-direction: column;
+  justify-content: flex-end;
   margin-bottom: 8px;
-  overflow: hidden;
-  border-radius: 16px;
+  overflow: visible;
 }
 
 /* Empty areas: a faint dot matrix in the area's own colour (#2174, #2175) */

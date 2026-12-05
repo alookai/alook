@@ -76,7 +76,7 @@ export function UserBarExtensionDrawer({
               if (children?.props.focusOnOpen) focusPanel(host, children)
               return false
             }} finalFocus={false}
-              data-slot="user-bar-swipe" className="community-user-bar-drawer" style={{ marginBottom: `max(0px, calc(var(--alook-keyboard-progress, 0px) - ${userBarHeightCss}))` }} inert={!open}>
+              data-slot="user-bar-swipe" data-inbox={content?.props.active === "inbox" ? "true" : undefined} className="community-user-bar-drawer" style={{ marginBottom: `max(0px, calc(var(--alook-keyboard-progress, 0px) - ${userBarHeightCss}))` }} inert={!open}>
               {content && cloneElement(content, { interactive: open, animate: false, focusOnOpen: false })}
             </SwipePopup>
           </SwipeViewport>

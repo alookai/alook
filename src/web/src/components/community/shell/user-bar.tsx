@@ -1,6 +1,5 @@
 "use client"
 
-import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import {
@@ -80,9 +79,10 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
   const [pendingExtensionFocus, setPendingExtensionFocus] = useAtom(useCreateAtom<UserBarExtensionKind>("none"))
   const [popoverDismissNonce, setPopoverDismissNonce] = useState(0)
   const mobile = breakpoint === "mobile"
-  const joinedMobileExtension = mobile && (
-    inboxOpen
-    || Boolean(extension && extension.active !== "none")
+  const joinedMobileExtension = mobile && Boolean(
+    extension
+    && extension.active !== "none"
+    && extension.active !== "inbox",
   )
   const hasOpenExtension = Boolean(
     inboxOpen
@@ -351,7 +351,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
             ? `${baseInboxLabel}, ${effectiveUnreadCount} unread`
             : baseInboxLabel
           return (
-          <Button variant={showUnreadButton ? "unread" : "ghost"} size="icon-sm"
+          <IconButton variant={showUnreadButton ? "unread" : "ghost"} size="icon-sm"
             ref={inboxTriggerRef}
             type="button"
             data-testid={tid.inboxTrigger}
@@ -368,6 +368,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
                 ),
               "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
             )}
+            tooltip={inboxOpen || inboxOpening ? null : "Inbox"}
             aria-label={inboxAriaLabel}
             aria-busy={inboxOpening || undefined}
             aria-describedby={inboxDescriptionId}
@@ -386,7 +387,7 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
               partial={effectivePartial}
               open={Boolean(inboxOpen)}
             />
-          </Button>
+          </IconButton>
           )
         })() : null}
         <IconButton variant="ghost" size="icon-sm"

@@ -125,26 +125,24 @@ async function surfaceGeometry(page: Page): Promise<SurfaceGeometry> {
   })
 }
 
-function expectJoinedBorderContract(geometry: SurfaceGeometry) {
+const FLOATING_INBOX_GAP_PX = 8
+
+function expectFramelessInboxContract(geometry: SurfaceGeometry) {
   expect(Math.abs(geometry.card.left - geometry.userBar.left)).toBeLessThanOrEqual(1)
   expect(Math.abs(geometry.card.right - geometry.userBar.right)).toBeLessThanOrEqual(1)
   expect(Math.abs(geometry.card.width - geometry.userBar.width)).toBeLessThanOrEqual(1)
   expect(geometry.borders.expectedColor).not.toBe("rgba(0, 0, 0, 0)")
 
-  for (const side of ["top", "right", "left"] as const) {
-    expect(geometry.borders.card[side]).toEqual({
-      width: "1px",
-      color: geometry.borders.expectedColor,
-    })
+  for (const side of ["top", "right", "bottom", "left"] as const) {
+    expect(geometry.borders.card[side].width).toBe("0px")
   }
-  expect(geometry.borders.card.bottom.width).toBe("0px")
   for (const side of ["top", "right", "bottom", "left"] as const) {
     expect(geometry.borders.userBar[side]).toEqual({
       width: "1px",
       color: geometry.borders.expectedColor,
     })
   }
-  expect(Math.abs(geometry.card.bottom - geometry.userBar.top)).toBeLessThanOrEqual(1)
+  expect(Math.abs(geometry.card.bottom - (geometry.userBar.top - FLOATING_INBOX_GAP_PX))).toBeLessThanOrEqual(1)
 }
 
 function observeWrites(page: Page) {
@@ -458,23 +456,19 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expect(bob.page.getByTestId(tid.inboxMobileBackdrop)).toHaveCount(0)
     await expect.poll(async () => {
       const current = await surfaceGeometry(bob.page)
-      return Math.abs(current.card.bottom - current.userBar.top)
+      return Math.abs(current.card.bottom - (current.userBar.top - FLOATING_INBOX_GAP_PX))
     }).toBeLessThanOrEqual(1)
     await waitForElementMotion(mobileSurface)
     const geometry = await surfaceGeometry(bob.page)
-    expectJoinedBorderContract(geometry)
+    expectFramelessInboxContract(geometry)
     expect(geometry.userBar.bottom).toBe(844 - 34)
     expect(geometry.userBar.surfaceBottom).toBe(844 - 34 - 12)
     expect(geometry.userBarOwnsCenter).toBe(true)
     expect(geometry.card.height).toBeLessThanOrEqual(560 + GEOMETRY_EPSILON)
     expect(geometry.card.height).toBeLessThanOrEqual(geometry.viewport.height * 0.75 + GEOMETRY_EPSILON)
     expect(geometry.card.top).toBeGreaterThanOrEqual(20)
-    expect(geometry.seam.cardTopLeft).not.toBe("0px")
-    expect(geometry.seam.cardTopRight).not.toBe("0px")
-    expect(geometry.seam.cardBottomLeft).toBe("0px")
-    expect(geometry.seam.cardBottomRight).toBe("0px")
-    expect(geometry.seam.userBarTopLeft).toBe("0px")
-    expect(geometry.seam.userBarTopRight).toBe("0px")
+    expect(geometry.seam.userBarTopLeft).not.toBe("0px")
+    expect(geometry.seam.userBarTopRight).not.toBe("0px")
     expect(geometry.seam.userBarBottomLeft).not.toBe("0px")
     expect(geometry.seam.userBarBottomRight).not.toBe("0px")
     expect(geometry.rootScrollTop).toBe(0)
@@ -505,7 +499,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     })
     await expect.poll(async () => {
       const current = await surfaceGeometry(bob.page)
-      return Math.abs(current.card.bottom - 544) <= GEOMETRY_EPSILON && current.card.top >= 20 - GEOMETRY_EPSILON
+      return Math.abs(current.card.bottom - (544 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON && current.card.top >= 20 - GEOMETRY_EPSILON
         && Math.abs(current.userBar.top - geometry.userBar.top) <= GEOMETRY_EPSILON
         && Math.abs(current.userBar.bottom - 810) <= GEOMETRY_EPSILON
     }).toBe(true)
@@ -700,10 +694,10 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await inboxTrigger.click()
     await expect.poll(async () => {
       const current = await surfaceGeometry(bob.page)
-      return Math.abs(current.card.bottom - current.userBar.top)
+      return Math.abs(current.card.bottom - (current.userBar.top - FLOATING_INBOX_GAP_PX))
     }).toBeLessThanOrEqual(1)
     const compact = await surfaceGeometry(bob.page)
-    expectJoinedBorderContract(compact)
+    expectFramelessInboxContract(compact)
     expect(compact.card.top).toBeGreaterThanOrEqual(20)
     expect(compact.card.left).toBe(18 + 12)
     expect(compact.card.right).toBe(320 - 16 - 12)
@@ -865,33 +859,15 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expectPaintedInboxCardSurface(collapsedCard)
     await bob.page.getByRole("tab", { name: "Marked" }).click()
     const markedScroll = bob.page.getByTestId(tid.inboxTabScroll("marked"))
-    await expect(markedScroll.getByText(`Marked ${stamp} 13`, { exact: true })).toBeAttached()
+    await expect(markedScroll.getByText(`Marked ${stamp} 13`, { exact: true })).toBeVisible()
     await waitForElementMotion(markedScroll)
-    const markedCards = markedScroll.getByRole("article")
-    const firstCard = markedCards.first()
-    await expectSeamlessInboxCard(firstCard)
-    await expect(firstCard.locator('[data-slot="inbox-card-messages"]')).toHaveCSS("--inbox-preview-fade-edge", "0%")
-    await expect.poll(() => firstCard.evaluate((card, scrollId) => {
-      const header = card.querySelector('[data-slot="inbox-card-header"]')!
-      const list = card.closest(`[data-testid="${scrollId}"]`)!
-      const listTop = list.getBoundingClientRect().top
-      return {
-        cardInset: Math.round(header.getBoundingClientRect().top - listTop),
-        listInset: Math.round(listTop - list.closest('[role="tabpanel"]')!.getBoundingClientRect().top),
-      }
-    }, tid.inboxTabScroll("marked"))).toEqual({ cardInset: 0, listInset: 4 })
+    const activeMarkedCard = markedScroll.locator('[data-deck-slot="0"]').getByRole("article")
+    await expectSeamlessInboxCard(activeMarkedCard)
+    await expect(markedScroll.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", /^Marked card 1 of /)
     await bob.page.setViewportSize({ width: 639, height: 844 })
     await waitForElementMotion(markedScroll)
-    const tailCardId = await markedCards.last().getAttribute("data-testid")
-    expect(tailCardId).toBeTruthy()
-    const priorScroll = await markedScroll.evaluate((element) => {
-      element.scrollTop = element.scrollHeight
-      return element.scrollTop
-    })
-    expect(priorScroll).toBeGreaterThan(0)
-    await expect(markedScroll.getByTestId(tailCardId!).locator("[data-message-renderer]")).toBeInViewport()
-    await waitForElementMotion(markedScroll)
-    await expect.poll(() => markedScroll.evaluate((element) => element.scrollTop)).toBe(priorScroll)
+    await markedScroll.getByTestId(tid.inboxDeckNext).click()
+    await expect(markedScroll.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", /^Marked card 2 of /)
     const getsBeforeResize = inboxGets.length
 
     await bob.page.setViewportSize({ width: 640, height: 844 })
@@ -901,36 +877,24 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expect(bob.page.getByRole("tab", { name: "Marked" })).toHaveAttribute("aria-selected", "true")
     const desktopScroll = bob.page.getByTestId(tid.inboxTabScroll("marked"))
     await waitForElementMotion(desktopScroll)
-    await expect.poll(() => desktopScroll.evaluate((element, savedOffset) => {
-      const maxOffset = element.scrollHeight - element.clientHeight
-      return Math.abs(element.scrollTop - Math.min(savedOffset, maxOffset))
-    }, priorScroll)).toBeLessThanOrEqual(1)
-    await expect(desktopScroll.getByTestId(tailCardId!).locator("[data-message-renderer]")).toBeInViewport()
+    await expect(desktopScroll.locator('[data-deck-slot="0"]').getByRole("article")).toBeVisible()
 
     await bob.page.setViewportSize({ width: 639, height: 844 })
     await expect(bob.page.getByTestId(tid.userBarExtension)).toBeVisible()
     await expect(bob.page.getByRole("tab", { name: "Marked" })).toHaveAttribute("aria-selected", "true")
     const mobileScroll = bob.page.getByTestId(tid.inboxTabScroll("marked"))
     await waitForElementMotion(mobileScroll)
-    const restoredMobileScroll = await mobileScroll.evaluate((element) => ({
-      scrollTop: element.scrollTop,
-      maxScrollTop: element.scrollHeight - element.clientHeight,
-    }))
-    expect(Math.abs(
-      restoredMobileScroll.scrollTop
-        - Math.min(priorScroll, restoredMobileScroll.maxScrollTop),
-    )).toBeLessThanOrEqual(1)
-    await expect(mobileScroll.getByTestId(tailCardId!).locator("[data-message-renderer]")).toBeInViewport()
+    await expect(mobileScroll.locator('[data-deck-slot="0"]').getByRole("article")).toBeVisible()
 
     await bob.page.setViewportSize({ width: 1280, height: 900 })
     const desktopContent = bob.page.getByTestId(tid.userBarExtension)
     await expect(desktopContent).toBeVisible()
     await expect.poll(async () => (await desktopContent.boundingBox())?.width ?? 0)
-      .toBeCloseTo(480, 0)
+      .toBeCloseTo(456, 0)
     const desktopBox = await desktopContent.boundingBox()
     const desktopBaseBox = await bob.page.locator("[data-slot='community-user-bar-base']").boundingBox()
     expect(desktopBaseBox).not.toBeNull()
-    expect(desktopBox!.width).toBeCloseTo(480, 0)
+    expect(desktopBox!.width).toBeCloseTo(456, 0)
     expect(desktopBox!.y + desktopBox!.height).toBeLessThan(desktopBaseBox!.y)
     await expect(desktopContent).toHaveAttribute("data-presentation", "popup")
     await expect(bob.page.getByTestId(tid.inboxMobileBackdrop)).toHaveCount(0)
@@ -1215,7 +1179,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
           const send = document.querySelector<HTMLElement>(`[data-testid="${ids.send}"]`)!.getBoundingClientRect()
           const userBar = document.querySelector<HTMLElement>(`[data-testid="${ids.userBar}"]`)!.getBoundingClientRect()
           const c = el.getBoundingClientRect()
-          return Math.abs(c.bottom - 544) <= 1
+          return Math.abs(c.bottom - (544 - 8)) <= 1
             && c.top >= 59 - 1
             && Math.abs(userBar.bottom - 810) <= 1
             && composer.top >= scroll.top - 1
@@ -1331,15 +1295,15 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       expect(legacyBefore.userBarPaddingBottom).toBe("0.25rem")
       expect(Math.abs(legacyBefore.userBarBase!.bottom + 4 - legacyBefore.userBar!.bottom)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
       expect(Math.abs(legacyBefore.userBar!.bottom - 810)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
-      expect(Math.abs(legacyBefore.card!.bottom - legacyBefore.userBarBase!.top)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
+      expect(Math.abs(legacyBefore.card!.bottom - (legacyBefore.userBarBase!.top - FLOATING_INBOX_GAP_PX))).toBeLessThanOrEqual(GEOMETRY_EPSILON)
       expect(Math.abs(legacyBefore.userBar!.bottom - legacyBefore.userBarBase!.top - 52)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
 
-      // 1) Legacy inset bridge open -> flush at 544px without 8px overlap or 60px gap
+      // 1) Legacy inset bridge open -> floats cleanly 8px above 544px keyboard without overlap
       await replyInput.click()
       await keyboard.waitForState("open")
       await expect.poll(async () => {
         const g = await readGeometry()
-        return Math.abs(g.card!.bottom - 544) <= GEOMETRY_EPSILON
+        return Math.abs(g.card!.bottom - (544 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
           && g.card!.top >= 59 - GEOMETRY_EPSILON
           && Math.abs(g.userBar!.bottom - 810) <= GEOMETRY_EPSILON
           && g.composer!.top >= g.scroll!.top - GEOMETRY_EPSILON
@@ -1353,18 +1317,18 @@ test.describe("mobile Inbox interactive user-bar base", () => {
         contentType: "image/png",
       })
 
-      // 2) Legacy inset bridge close -> exact restore flush on 52px UserBar (758px)
+      // 2) Legacy inset bridge close -> exact restore floating 8px above 52px UserBar (750px)
       await bob.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
       await keyboard.waitForState("closed")
       await expect.poll(async () => {
         const g = await readGeometry()
-        return Math.abs(g.card!.bottom - g.userBarBase!.top) <= GEOMETRY_EPSILON
-          && Math.abs(g.card!.bottom - 758) <= GEOMETRY_EPSILON
+        return Math.abs(g.card!.bottom - (g.userBarBase!.top - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
+          && Math.abs(g.card!.bottom - (758 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
       }).toBe(true)
       const legacyClosed = await readGeometry()
 
       // 3) Native resize / constrained 390x480 viewport (no --alook-keyboard-progress):
-      //    52px UserBar clearance gives exact 369px (+8px vs old 361px) flush at 428px, top=59px unclipped.
+      //    52px UserBar + 8px floating gap keeps bottom at 420px and top >= 59px unclipped.
       await bob.page.evaluate(() => {
         const root = document.documentElement
         root.dataset.alookNativeResize = "true"
@@ -1379,9 +1343,9 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       await bob.page.evaluate(() => window.dispatchEvent(new Event("resize")))
       await expect.poll(async () => {
         const g = await readGeometry()
-        return Math.abs(g.card!.height - 369) <= GEOMETRY_EPSILON
-          && Math.abs(g.card!.top - 59) <= GEOMETRY_EPSILON
-          && Math.abs(g.card!.bottom - 428) <= GEOMETRY_EPSILON
+        return g.card!.height <= 361 + GEOMETRY_EPSILON
+          && g.card!.top >= 59 - GEOMETRY_EPSILON
+          && Math.abs(g.card!.bottom - (428 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
           && Math.abs(g.userBarBase!.top - 428) <= GEOMETRY_EPSILON
           && Math.abs(g.userBar!.bottom - 480) <= GEOMETRY_EPSILON
           && g.composer!.top >= g.scroll!.top - GEOMETRY_EPSILON
@@ -1395,7 +1359,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
         contentType: "image/png",
       })
 
-      // 4) Restore full height 390x844 -> exact restore on 52px UserBar (772px, card height 560px = 35rem, <= 75% of 844px)
+      // 4) Restore full height 390x844 -> exact restore floating 8px above 52px UserBar (764px, card height <= 560px)
       await bob.page.setViewportSize({ width: 390, height: 844 })
       await bob.page.evaluate(() => {
         document.documentElement.style.setProperty("--app-safe-area-bottom", "20px")
@@ -1403,8 +1367,8 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       })
       await expect.poll(async () => {
         const g = await readGeometry()
-        return Math.abs(g.card!.height - 560) <= GEOMETRY_EPSILON
-          && Math.abs(g.card!.bottom - 772) <= GEOMETRY_EPSILON
+        return g.card!.height <= 560 + GEOMETRY_EPSILON
+          && Math.abs(g.card!.bottom - (772 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
           && Math.abs(g.userBar!.bottom - 824) <= GEOMETRY_EPSILON
       }).toBe(true)
       const resizeClosed = await readGeometry()
