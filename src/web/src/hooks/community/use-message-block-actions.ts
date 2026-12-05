@@ -514,3 +514,39 @@ export function useDiagramZoom() {
     },
   }
 }
+
+export function useTableScrollHints(
+  hostRef: RefObject<HTMLElement | null>,
+  viewportRef: RefObject<HTMLElement | null>,
+  contentKey?: string,
+): void {
+  useEffect(() => {
+    const host = hostRef.current
+    const viewport = viewportRef.current
+    if (!host || !viewport) return
+
+    const sync = () => {
+      const scrolledX = viewport.scrollLeft > OVERFLOW_EPSILON_PX
+      const scrolledY = viewport.scrollTop > OVERFLOW_EPSILON_PX
+      const hasMoreX = viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - OVERFLOW_EPSILON_PX
+      host.dataset.scrolledX = scrolledX ? "true" : "false"
+      host.dataset.scrolledY = scrolledY ? "true" : "false"
+      host.dataset.hasMoreX = hasMoreX ? "true" : "false"
+    }
+
+    sync()
+    viewport.addEventListener("scroll", sync, { passive: true })
+
+    const resizeObserver = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(sync)
+      : null
+    resizeObserver?.observe(viewport)
+    const contentChild = viewport.firstElementChild
+    if (contentChild) resizeObserver?.observe(contentChild)
+
+    return () => {
+      viewport.removeEventListener("scroll", sync)
+      resizeObserver?.disconnect()
+    }
+  }, [hostRef, viewportRef, contentKey])
+}

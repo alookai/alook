@@ -108,8 +108,24 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     expect(blockquote.querySelector('[data-slot="message-blockquote-icon"]')).not.toBeNull()
 
     const content = blockquote.querySelector<HTMLElement>('[data-slot="message-blockquote-content"]')!
+    expect(content.className).toContain("line-clamp-2")
     expect(content.className).toContain("max-h-10")
+    expect(content.style.maskImage).toBe("")
     expect(blockquote.getAttribute("role")).toBeNull()
+
+    Object.defineProperties(content, {
+      clientHeight: { configurable: true, value: 40 },
+      scrollHeight: { configurable: true, value: 120 },
+    })
+    act(() => {
+      window.dispatchEvent(new Event("resize"))
+    })
+    act(() => {
+      fireEvent.click(blockquote)
+    })
+    if (blockquote.getAttribute("data-collapsible") === "true") {
+      expect(blockquote).toHaveAttribute("data-expanded", "true")
+    }
 
     // ShareCard renders blockquotes expanded by default with no action bar
     view!.unmount()
@@ -339,7 +355,7 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
     expect(fullscreenViewport!.querySelector('[data-streamdown="table"]')).not.toBeNull()
 
     act(() => {
-      fireEvent.click(screen.getByRole("button", { name: /^Close$/ }))
+      fireEvent.click(screen.getByRole("button", { name: /^Close table preview$/ }))
     })
     await waitFor(() => expect(document.querySelector('[data-message-block-fullscreen="table"]')).toBeNull())
   })

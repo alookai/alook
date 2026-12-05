@@ -2754,6 +2754,16 @@
     ],
     "reason": "StandaloneMessageMenuShell coordinates standalone message hover, context-menu, and touch-menu shells when Message is mounted outside MessageOverlayHostProvider. Runtime pointer, selection, and keyboard flows require separate runtime evidence."
   },
+  "src/web/src/components/community/messages/table-block-sheet.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-embedded-message-blocks--all-blocks",
+        "region": "Cohesive Markdown table fullscreen side sheet with sticky header, pinned first column, cell wrap toggle, copy action, and scroll hints."
+      }
+    ],
+    "reason": "The story mounts TableBlockSheet through the embedded table block's View fullscreen action; clipboard, wrap toggle, horizontal scroll hints, and resize interactions require separate runtime evidence."
+  },
   "src/web/src/components/community/messages/thread-opener.tsx": {
     "kind": "composition",
     "examples": [

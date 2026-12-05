@@ -23,6 +23,12 @@ import {
 } from "./message-block-action-bar"
 import { MessageBlockFullscreenModal } from "./message-block-fullscreen-modal"
 import { CodeBlockSheetBody } from "./code-block-sheet"
+import {
+  classifyInlineTableOneLineColumns,
+  formatTableDimensions,
+  measureTableDimensions,
+  TableBlockSheetBody,
+} from "./table-block-sheet"
 import { MessageBodyView } from "./message-body-view"
 import { MessagePaneNavigationProvider } from "./message-pane-navigation"
 import { MessageRow } from "./message-row"
@@ -405,13 +411,131 @@ describe("Per-block unified actions and fullscreen modals", () => {
     expect(collapseTableButton).toBeInTheDocument()
     expect(collapseTableButton.querySelector("svg.lucide-chevrons-down-up")).not.toBeNull()
 
-    // Fullscreen modal has minimal Close only (no copy/download buttons inside modal)
+    // Fullscreen opens cohesive TableBlockSheet with Wrap, Copy, and Close controls
     fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
-    const modal = document.querySelector<HTMLElement>('[data-message-block-fullscreen="table"]')!
-    expect(modal).not.toBeNull()
-    expect(modal.querySelector<HTMLElement>('[data-streamdown="table"]')?.className).not.toContain("bg-background")
-    const modalToolbar = modal.querySelector('[role="toolbar"]')!
-    expect(Array.from(modalToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual(["Close"])
+    const sheet = document.querySelector<HTMLElement>('[data-message-block-fullscreen="table"]')!
+    expect(sheet).not.toBeNull()
+    expect(sheet).toHaveTextContent("Table")
+    expect(sheet).toHaveTextContent("2 rows · 2 cols")
+    expect(sheet.querySelector<HTMLElement>('[data-streamdown="table"]')?.className).not.toContain("bg-background")
+    const sheetBody = sheet.querySelector<HTMLElement>(`[data-testid="${tid.tablePreview}"]`)!
+    expect(sheetBody).toHaveAttribute("data-table-wrap", "false")
+    expect(sheetBody).toHaveAttribute("data-pin-first-col", "false")
+    const sheetToolbar = sheet.querySelector('[role="toolbar"]')!
+    expect(Array.from(sheetToolbar.querySelectorAll("button")).map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Wrap cells",
+      "Copy table",
+      "Close table preview",
+    ])
+
+    const wrapBtn = sheet.querySelector<HTMLButtonElement>(`[data-testid="${tid.tablePreviewWrap}"]`)!
+    expect(wrapBtn).toHaveAttribute("aria-pressed", "false")
+    fireEvent.click(wrapBtn)
+    expect(wrapBtn).toHaveAttribute("aria-pressed", "true")
+    expect(wrapBtn).toHaveAttribute("aria-label", "Disable cell wrap")
+    expect(sheetBody).toHaveAttribute("data-table-wrap", "true")
+
+    clipboardWrite.mockClear()
+    const sheetCopyBtn = sheet.querySelector<HTMLButtonElement>(`[data-testid="${tid.tablePreviewCopy}"]`)!
+    fireEvent.click(sheetCopyBtn)
+    await waitFor(() => {
+      expect(clipboardWrite).toHaveBeenCalledTimes(1)
+      expect(sheetCopyBtn).toHaveAttribute("aria-label", "Copied")
+    })
+
+    clipboardWrite.mockRejectedValueOnce(new Error("denied"))
+    fireEvent.click(sheetCopyBtn)
+    await waitFor(() => {
+      expect(sheetCopyBtn).toHaveAttribute("aria-label", "Copy failed")
+    })
+
+    fireEvent.click(screen.getByRole("button", { name: "Close table preview" }))
+    await waitFor(() => expect(document.querySelector('[data-message-block-fullscreen="table"]')).toBeNull())
+  })
+
+  it("TableBlockSheetBody pins first column for 3+ cols, tracks scroll hints without rerenders, and measures/classifies tables", () => {
+    installControlledResizeObserver()
+    const bodyView = renderCommunity(
+      <TableBlockSheetBody wrap={false} pinFirstColumn>
+        <thead>
+          <tr>
+            <th>Period</th>
+            <th>Impressions</th>
+            <th>CTR</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Yesterday</td>
+            <td>201</td>
+            <td>6.47%</td>
+          </tr>
+        </tbody>
+      </TableBlockSheetBody>,
+    )
+    const host = bodyView.getByTestId(tid.tablePreview)
+    expect(host).toHaveAttribute("data-pin-first-col", "true")
+    expect(host).toHaveAttribute("data-table-wrap", "false")
+
+    const viewport = host.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!
+    Object.defineProperties(viewport, {
+      clientWidth: { configurable: true, writable: true, value: 300 },
+      scrollWidth: { configurable: true, writable: true, value: 600 },
+      scrollLeft: { configurable: true, writable: true, value: 0 },
+      scrollTop: { configurable: true, writable: true, value: 0 },
+    })
+    act(() => { triggerResizeObservers() })
+    expect(host).toHaveAttribute("data-scrolled-x", "false")
+    expect(host).toHaveAttribute("data-scrolled-y", "false")
+    expect(host).toHaveAttribute("data-has-more-x", "true")
+
+    viewport.scrollLeft = 120
+    viewport.scrollTop = 40
+    act(() => { fireEvent.scroll(viewport) })
+    expect(host).toHaveAttribute("data-scrolled-x", "true")
+    expect(host).toHaveAttribute("data-scrolled-y", "true")
+    expect(host).toHaveAttribute("data-has-more-x", "true")
+
+    viewport.scrollLeft = 300
+    act(() => { fireEvent.scroll(viewport) })
+    expect(host).toHaveAttribute("data-has-more-x", "false")
+
+    expect(measureTableDimensions(
+      <>
+        <thead><tr><th>A</th><th>B</th><th>C</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>2</td><td>3</td></tr>
+          <tr><td>4</td><td>5</td><td>6</td></tr>
+        </tbody>
+      </>,
+    )).toEqual({ rows: 2, cols: 3 })
+    expect(formatTableDimensions(2, 3)).toBe("2 rows · 3 cols")
+    expect(formatTableDimensions(1, 1)).toBe("1 row · 1 col")
+    expect(classifyInlineTableOneLineColumns({
+      tagName: "table",
+      children: [
+        {
+          tagName: "thead",
+          children: [{
+            tagName: "tr",
+            children: [
+              { tagName: "th", children: [{ type: "text", value: "CTR" }] },
+              { tagName: "th", children: [{ type: "text", value: "Notes" }] },
+            ],
+          }],
+        },
+        {
+          tagName: "tbody",
+          children: [{
+            tagName: "tr",
+            children: [
+              { tagName: "td", children: [{ type: "text", value: "6.47%" }] },
+              { tagName: "td", children: [{ type: "text", value: "A very long explanatory description that should wrap cleanly inside the cell" }] },
+            ],
+          }],
+        },
+      ],
+    })).toEqual([1])
   })
 
   it("Code blocks and RedactedCode provide Copy, overflow-only Expand, and minimal Fullscreen modal", async () => {
@@ -887,13 +1011,11 @@ describe("Inline mention/channel/server pills inside narrow fixed-layout table c
         onOpenThread={() => {}}
       />,
     )
-    expect(row.container.querySelectorAll('[data-slot="message-block-action-bar-overlay"]')).toHaveLength(3)
-    expect(row.container.querySelectorAll('[data-slot="message-block-action-bar-sticky"]')).toHaveLength(3)
-    for (const sticky of row.container.querySelectorAll<HTMLElement>('[data-slot="message-block-action-bar-sticky"]')) {
-      expect(sticky.className).not.toContain("h-0")
-      const overlay = sticky.parentElement!
-      expect(overlay).toHaveAttribute("data-slot", "message-block-action-bar-overlay")
-      expect(overlay.parentElement!.className).toContain("relative")
+    expect(row.container.querySelectorAll('[data-slot="message-block-action-bar-header"]')).toHaveLength(3)
+    for (const header of row.container.querySelectorAll<HTMLElement>('[data-slot="message-block-action-bar-header"]')) {
+      expect(header.className).toContain("sticky")
+      expect(header.className).toContain("top-0")
+      expect(header.querySelector('[data-slot="message-block-action-bar"]')).not.toBeNull()
     }
     row.unmount()
 

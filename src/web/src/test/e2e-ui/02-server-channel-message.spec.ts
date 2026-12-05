@@ -1212,10 +1212,10 @@ test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and
   await expect(page.getByText("Trailing spacer message 24")).toBeVisible()
 
   const targets = [
-    { name: "table", selector: '[data-streamdown="table-wrapper"]', index: 0, innerSelector: null as string | null, isHtml: false },
-    { name: "code", selector: '[data-message-block-wrapper="code"]', index: 0, innerSelector: '[data-streamdown="code-block"]', isHtml: false },
-    { name: "redacted", selector: '[data-message-block-wrapper="code"]', index: 1, innerSelector: '[data-streamdown="code-block"]', isHtml: false },
-    { name: "html", selector: `[data-testid="${tid.htmlPreview(htmlAttachmentId)}"]`, index: 0, innerSelector: null as string | null, isHtml: true },
+    { name: "table", selector: '[data-streamdown="table-wrapper"]', index: 0, contentSelector: '[data-streamdown="table"]', placement: "header" as const, isHtml: false },
+    { name: "code", selector: '[data-message-block-wrapper="code"]', index: 0, contentSelector: '[data-streamdown="code-block-body"]', placement: "header" as const, isHtml: false },
+    { name: "redacted", selector: '[data-message-block-wrapper="code"]', index: 1, contentSelector: '[data-streamdown="code-block-body"]', placement: "header" as const, isHtml: false },
+    { name: "html", selector: `[data-testid="${tid.htmlPreview(htmlAttachmentId)}"]`, index: 0, contentSelector: null as string | null, placement: "overlay" as const, isHtml: true },
   ]
 
   for (const target of targets) {
@@ -1243,15 +1243,18 @@ test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and
         const wrapper = getWrapper()
         if (!wrapper) throw new Error(`Missing wrapper for ${opts.name}`)
         const bar = wrapper.querySelector<HTMLElement>('[data-slot="message-block-action-bar"]')
-        const sticky = wrapper.querySelector<HTMLElement>('[data-slot="message-block-action-bar-sticky"]')
+        const hostSelector = opts.placement === "header"
+          ? '[data-slot="message-block-action-bar-header"]'
+          : '[data-slot="message-block-action-bar-sticky"]'
+        const host = wrapper.querySelector<HTMLElement>(hostSelector)
         const virtualRow = wrapper.closest<HTMLElement>(".message-virtual-row")
-        if (!bar || !sticky) throw new Error(`Missing action bar for ${opts.name}`)
-        const inner = opts.innerSelector ? wrapper.querySelector<HTMLElement>(opts.innerSelector) : null
+        if (!bar || !host) throw new Error(`Missing action bar host for ${opts.name}`)
+        const content = opts.contentSelector ? wrapper.querySelector<HTMLElement>(opts.contentSelector) : null
         const sr = scrollEl.getBoundingClientRect()
         const wr = wrapper.getBoundingClientRect()
         const br = bar.getBoundingClientRect()
-        const st = sticky.getBoundingClientRect()
-        const ir = inner ? inner.getBoundingClientRect() : null
+        const hr = host.getBoundingClientRect()
+        const cr = content ? content.getBoundingClientRect() : null
         return {
           scrollTop: scrollEl.scrollTop,
           scrollerTop: sr.top,
@@ -1263,10 +1266,9 @@ test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and
           barBottom: br.bottom,
           barRight: br.right,
           barHeight: br.height,
-          stickyHeight: st.height,
+          hostHeight: hr.height,
           rowTransform: virtualRow ? getComputedStyle(virtualRow).transform : null,
-          innerTop: ir?.top ?? null,
-          innerBottom: ir?.bottom ?? null,
+          contentTop: cr?.top ?? null,
         }
       }
 
@@ -1296,34 +1298,42 @@ test("MessageBlockActionBar sticky overlay stays inside block bounds at rest and
     // Virtual row uses top positioning (no CSS transform) so sticky computes at real scrolled Y
     expect(measurements.rest.rowTransform, `${target.name} virtual row transform`).toBe("none")
 
-    // Sticky host must have real toolbar height (never h-0)
-    expect(measurements.rest.stickyHeight, `${target.name} sticky height`).toBeGreaterThanOrEqual(24)
+    // Action bar host must have real toolbar height (never h-0)
+    expect(measurements.rest.hostHeight, `${target.name} host height`).toBeGreaterThanOrEqual(24)
 
-    // At rest with scrollTop > 500: bar stays pinned to TOP-RIGHT (+6px inset), never clamped to bottom
     expect(measurements.rest.scrollTop, `${target.name} rest scrollTop > 500`).toBeGreaterThan(500)
-    expect(measurements.rest.barTop - measurements.rest.wrapperTop, `${target.name} rest top inset >= 4`).toBeGreaterThanOrEqual(4)
-    expect(measurements.rest.barTop - measurements.rest.wrapperTop, `${target.name} rest top inset <= 10`).toBeLessThanOrEqual(10)
-    expect(measurements.rest.barBottom, `${target.name} rest bottom`).toBeLessThanOrEqual(measurements.rest.wrapperBottom - 4)
-    expect(measurements.rest.barRight, `${target.name} rest right inset`).toBeLessThanOrEqual(measurements.rest.wrapperRight - 4)
+    expect(measurements.rest.barRight, `${target.name} rest right inset`).toBeLessThanOrEqual(measurements.rest.wrapperRight + 0.5)
 
-    // Mid-scroll: bar stays within wrapper bounds and sticks near scrollport top (+6px)
-    if (measurements.mid) {
-      expect(measurements.mid.barTop, `${target.name} mid top >= wrapper`).toBeGreaterThanOrEqual(measurements.mid.wrapperTop - 0.5)
-      expect(measurements.mid.barBottom, `${target.name} mid bottom <= wrapper`).toBeLessThanOrEqual(measurements.mid.wrapperBottom + 0.5)
-      expect(measurements.mid.barTop - measurements.mid.scrollerTop, `${target.name} mid sticky top >= 4`).toBeGreaterThanOrEqual(4)
-      expect(measurements.mid.barTop - measurements.mid.scrollerTop, `${target.name} mid sticky top <= 10`).toBeLessThanOrEqual(10)
-    }
+    if (target.placement === "header") {
+      // Non-occluding header bar sits cleanly above the block content at rest
+      expect(measurements.rest.barTop, `${target.name} header top >= wrapper`).toBeGreaterThanOrEqual(measurements.rest.wrapperTop - 0.5)
+      expect(measurements.rest.barBottom, `${target.name} header does not overlap content`).toBeLessThanOrEqual(measurements.rest.contentTop! + 0.5)
 
-    // Bottom-clamped: verify we actually reached the bottom-clamped scroll state and bar stays strictly inside [wrapper.top, wrapper.bottom]
-    expect(measurements.clamped.wrapperBottom, `${target.name} reached bottom-clamp scroll position`).toBeLessThanOrEqual(measurements.clamped.scrollerTop + 30)
-    expect(measurements.clamped.barTop, `${target.name} clamped top`).toBeGreaterThanOrEqual(measurements.clamped.wrapperTop - 0.5)
-    expect(measurements.clamped.barBottom, `${target.name} clamped bottom`).toBeLessThanOrEqual(measurements.clamped.wrapperBottom - 4)
+      if (measurements.mid) {
+        expect(measurements.mid.barTop, `${target.name} mid top >= wrapper`).toBeGreaterThanOrEqual(measurements.mid.wrapperTop - 0.5)
+        expect(measurements.mid.barBottom, `${target.name} mid bottom <= wrapper`).toBeLessThanOrEqual(measurements.mid.wrapperBottom + 0.5)
+      }
 
-    // For code blocks, verify alignment directly against [data-streamdown="code-block"] as well
-    if (target.innerSelector) {
-      expect(measurements.rest.barTop - measurements.rest.innerTop!, `${target.name} rest top vs code-block >= 4`).toBeGreaterThanOrEqual(4)
-      expect(measurements.rest.barTop - measurements.rest.innerTop!, `${target.name} rest top vs code-block <= 10`).toBeLessThanOrEqual(10)
-      expect(measurements.clamped.barBottom, `${target.name} clamped bottom vs code-block`).toBeLessThanOrEqual(measurements.clamped.innerBottom! - 4)
+      expect(measurements.clamped.wrapperBottom, `${target.name} reached bottom-clamp scroll position`).toBeLessThanOrEqual(measurements.clamped.scrollerTop + 30)
+      expect(measurements.clamped.barTop, `${target.name} clamped top`).toBeGreaterThanOrEqual(measurements.clamped.wrapperTop - 0.5)
+      expect(measurements.clamped.barBottom, `${target.name} clamped bottom`).toBeLessThanOrEqual(measurements.clamped.wrapperBottom + 0.5)
+    } else {
+      // Sticky overlay stays pinned inside top-right (+6px inset) at rest, mid-scroll, and bottom clamp
+      expect(measurements.rest.barTop - measurements.rest.wrapperTop, `${target.name} rest top inset >= 4`).toBeGreaterThanOrEqual(4)
+      expect(measurements.rest.barTop - measurements.rest.wrapperTop, `${target.name} rest top inset <= 10`).toBeLessThanOrEqual(10)
+      expect(measurements.rest.barBottom, `${target.name} rest bottom`).toBeLessThanOrEqual(measurements.rest.wrapperBottom - 4)
+      expect(measurements.rest.barRight, `${target.name} rest right inset`).toBeLessThanOrEqual(measurements.rest.wrapperRight - 4)
+
+      if (measurements.mid) {
+        expect(measurements.mid.barTop, `${target.name} mid top >= wrapper`).toBeGreaterThanOrEqual(measurements.mid.wrapperTop - 0.5)
+        expect(measurements.mid.barBottom, `${target.name} mid bottom <= wrapper`).toBeLessThanOrEqual(measurements.mid.wrapperBottom + 0.5)
+        expect(measurements.mid.barTop - measurements.mid.scrollerTop, `${target.name} mid sticky top >= 4`).toBeGreaterThanOrEqual(4)
+        expect(measurements.mid.barTop - measurements.mid.scrollerTop, `${target.name} mid sticky top <= 10`).toBeLessThanOrEqual(10)
+      }
+
+      expect(measurements.clamped.wrapperBottom, `${target.name} reached bottom-clamp scroll position`).toBeLessThanOrEqual(measurements.clamped.scrollerTop + 30)
+      expect(measurements.clamped.barTop, `${target.name} clamped top`).toBeGreaterThanOrEqual(measurements.clamped.wrapperTop - 0.5)
+      expect(measurements.clamped.barBottom, `${target.name} clamped bottom`).toBeLessThanOrEqual(measurements.clamped.wrapperBottom - 4)
     }
   }
 })
