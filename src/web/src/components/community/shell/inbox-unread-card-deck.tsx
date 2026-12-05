@@ -571,7 +571,6 @@ export function InboxUnreadCardDeck<T>({
   const hiddenAfter = Math.max(0, items.length - 1 - clampedIndex - 2)
   const hiddenBefore = Math.max(0, clampedIndex - 2)
   const dotWindow = computeDotWindow(items.length, clampedIndex)
-  const showFooterRow = isFanned
 
   return (
     <div
@@ -743,9 +742,8 @@ export function InboxUnreadCardDeck<T>({
           })}
         </div>
       </div>
-      {showFooterRow && (
-        <div className="pointer-events-none flex shrink-0 items-center justify-center gap-2 pt-2 pb-0.5">
-          {isFanned && (
+      <div className="pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5">
+        {isFanned && (
             <div
               data-testid={tid.inboxDeckDots}
               data-slot="inbox-deck-dots"
@@ -804,8 +802,7 @@ export function InboxUnreadCardDeck<T>({
               </div>
             </div>
           )}
-        </div>
-      )}
+      </div>
     </div>
   )
 }

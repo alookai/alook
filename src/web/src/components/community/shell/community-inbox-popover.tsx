@@ -395,46 +395,122 @@ function UnreadDeckCard({
   )
 }
 
-function InboxEmptyPill({ icon: Icon, label }: { icon: typeof Inbox; label: string }) {
+function InboxEmptyCard({
+  icon: Icon,
+  label,
+  description,
+}: {
+  icon: typeof Inbox
+  label: string
+  description: string
+}) {
   return (
-    <div
-      data-slot="inbox-empty-pill"
-      className={cn(
-        "pointer-events-auto inline-flex h-8 shrink-0 items-center gap-2 rounded-full px-3.5 text-xs font-medium text-muted-foreground",
-        styles.floatingPill,
-        styles.emptyPillReveal,
-      )}
-    >
-      <Icon aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-      <span>{label}</span>
+    <div className="pointer-events-none relative flex min-h-0 flex-col overflow-visible">
+      <div
+        className={cn(
+          "pointer-events-none relative flex min-h-0 flex-col overflow-visible",
+          styles.deckContainer,
+          styles.deckSingle,
+        )}
+      >
+        <div className={cn(styles.deckViewport, "pointer-events-none w-full shrink-0")}>
+          <div aria-hidden="true" className={cn("pointer-events-none absolute inset-0", styles.deckSkeletonFar)}>
+            <div className={cn("h-full w-full rounded-3xl opacity-55", styles.deckTailCard)} />
+          </div>
+          <div aria-hidden="true" className={cn("pointer-events-none absolute inset-0", styles.deckSkeletonBack)}>
+            <div className={cn("h-full w-full rounded-3xl opacity-75", styles.deckTailCard)} />
+          </div>
+          <div
+            data-slot="inbox-empty-card"
+            className={cn(
+              "pointer-events-auto relative flex h-full w-full flex-col rounded-3xl text-left",
+              styles.deckTailCard,
+              styles.emptyPillReveal,
+            )}
+          >
+            <span
+              className={cn(
+                "flex w-full items-center gap-2.5 px-4 pt-3.5 pb-2",
+                styles.deckTailHeader,
+              )}
+            >
+              <span
+                className={cn(
+                  "font-brand shrink-0 text-xl font-semibold leading-none tracking-tight whitespace-nowrap",
+                  styles.deckTailScript,
+                )}
+              >
+                {label}
+              </span>
+            </span>
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 pb-6 text-center">
+              <Icon aria-hidden="true" strokeWidth={1.5} className="size-10 shrink-0 opacity-65" />
+              <p className="max-w-60 text-sm leading-relaxed text-balance text-current/80">
+                {description}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5" />
     </div>
   )
 }
 
-function AttentionLoadError({ onRetry, retrying = false }: { onRetry?: () => void; retrying?: boolean }) {
+function AttentionLoadError({
+  onRetry,
+  retrying = false,
+}: {
+  onRetry?: () => void
+  retrying?: boolean
+}) {
   return (
-    <div
-      role="alert"
-      className={cn(
-        "pointer-events-auto mx-auto inline-flex max-w-full items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-medium text-destructive",
-        styles.floatingPill,
-      )}
-    >
-      <AlertCircle aria-hidden="true" className="size-3.5 shrink-0" />
-      <span>Couldn&apos;t load Inbox</span>
-      {onRetry && (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={retrying}
-          aria-label={retrying ? "Retrying…" : undefined}
-          onClick={onRetry}
-          className="h-6 rounded-full px-2 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
-        >
-          {retrying ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : "Retry"}
-        </Button>
-      )}
+    <div className="pointer-events-none relative flex min-h-0 flex-col overflow-visible">
+      <div
+        className={cn(
+          "pointer-events-none relative flex min-h-0 flex-col overflow-visible",
+          styles.deckContainer,
+          styles.deckSingle,
+        )}
+      >
+        <div className={cn(styles.deckViewport, "pointer-events-none w-full shrink-0")}>
+          <div
+            role="alert"
+            className={cn(
+              "pointer-events-auto flex h-full w-full flex-col rounded-3xl text-left",
+              styles.deckTailCard,
+            )}
+          >
+            <span
+              className={cn(
+                "flex w-full items-center gap-2.5 px-4 pt-3.5 pb-2",
+                styles.deckTailHeader,
+              )}
+            >
+              <span className="font-brand shrink-0 text-xl font-semibold leading-none tracking-tight text-destructive whitespace-nowrap">
+                Couldn&apos;t load Inbox
+              </span>
+            </span>
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 pb-6 text-center">
+              <AlertCircle aria-hidden="true" strokeWidth={1.5} className="size-10 shrink-0 text-destructive/80" />
+              {onRetry && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={retrying}
+                  aria-label={retrying ? "Retrying…" : undefined}
+                  onClick={onRetry}
+                  className="h-8 rounded-full px-3 text-xs font-semibold text-destructive hover:bg-destructive/10 hover:text-destructive"
+                >
+                  {retrying ? <LoaderCircle className="size-3.5 animate-spin motion-reduce:animate-none" /> : "Retry"}
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5" />
     </div>
   )
 }
@@ -1201,14 +1277,14 @@ function UnreadsTab({
       )}
       {loading && nothingUnread && <InboxUnreadsSkeleton />}
       {error && nothingUnread && (
-        <div className="pointer-events-none flex flex-wrap items-center justify-center gap-2 py-0.5">
-          <AttentionLoadError onRetry={onRetry} retrying={retrying} />
-        </div>
+        <AttentionLoadError onRetry={onRetry} retrying={retrying} />
       )}
       {!loading && !error && nothingUnread && (
-        <div className="pointer-events-none flex flex-wrap items-center justify-center gap-2 py-0.5">
-          <InboxEmptyPill icon={Check} label="Caught up" />
-        </div>
+        <InboxEmptyCard
+          icon={Check}
+          label="Caught up"
+          description="New mentions and replies land here."
+        />
       )}
       {unreadEntries.length > 0 && (
         <InboxUnreadCardDeck
@@ -1404,14 +1480,14 @@ function MarkedTab({
     <div ref={markedHostRef} data-testid={tid.inboxTabScroll("marked")} className="pointer-events-none relative flex min-h-0 flex-col justify-end overflow-visible">
       {loading && marked.length === 0 && <InboxUnreadsSkeleton showComposer={false} />}
       {error && marked.length === 0 && (
-        <div className="pointer-events-none flex items-center justify-center py-0.5">
-          <AttentionLoadError onRetry={onRetry} retrying={retrying} />
-        </div>
+        <AttentionLoadError onRetry={onRetry} retrying={retrying} />
       )}
       {!loading && !error && marked.length === 0 && (
-        <div className="pointer-events-none flex items-center justify-center py-0.5">
-          <InboxEmptyPill icon={Bookmark} label="No marked messages" />
-        </div>
+        <InboxEmptyCard
+          icon={Bookmark}
+          label="No marked messages"
+          description="Mark any message to keep it handy."
+        />
       )}
       {marked.length > 0 && (
         <InboxUnreadCardDeck
@@ -1422,7 +1498,6 @@ function MarkedTab({
           promotedKey={promotedKey}
           activeSlotRef={bindActiveMarkedSlot}
           itemLabel="marked message"
-          compact
           renderCard={(mk, meta) => renderMarkedCard(mk, {
             isActive: meta.isActive,
             isPreviewOnly: meta.isPreviewOnly,
@@ -1607,70 +1682,15 @@ export const InboxPopover = memo(function InboxPopover({
         selectTab(value as InboxTab)
       }}
       className={cn(
-        "pointer-events-none flex min-h-0 flex-col justify-end gap-2",
+        "pointer-events-none relative flex min-h-0 w-full flex-col justify-end gap-1",
         surface === "desktop" && "max-h-160",
       )}
     >
-      <TabsContent value="unreads" className="pointer-events-none flex min-h-0 flex-col justify-end">
-        <UnreadsTab
-          friendRequests={friendRequests}
-          todos={todos}
-          servers={unreads}
-          dms={unreadDms}
-          mentions={mentions}
-          renderUnreadMessages={renderUnreadMessages}
-          onMarkChannelRead={onMarkChannelRead}
-          onReplyChannel={onReplyChannel}
-          onToggleReactionMessage={onToggleReactionMessage}
-          onReactMessage={onReactMessage}
-          onCopyMessage={onCopyMessage}
-          onSubmitDecisionCard={onSubmitDecisionCard}
-          onPreviewImage={onPreviewImage}
-          onPreviewAttachment={onPreviewAttachment}
-          onOpenPage={onOpenPage}
-          onOpenTodo={onOpenTodo}
-          onSubmitTodo={onSubmitTodo}
-          onReplyTodo={onReplyTodo}
-          onDismissTodo={onDismissTodo}
-          onOpenProfile={onOpenProfile}
-          viewerUserId={viewerUserId}
-          channelReadActions={channelReadActions}
-          loading={loading}
-          error={attentionError}
-          retrying={attentionRetrying}
-          onRetry={onRetryAttention}
-          onOpenFriendRequests={onOpenFriendRequests}
-          onAcceptFriendRequest={onAcceptFriendRequest}
-          onRejectFriendRequest={onRejectFriendRequest}
-          onRetryFriendRequest={onRetryFriendRequest}
-          onOpenChannel={onOpenChannel}
-          onOpenThread={onOpenThread ?? (() => {})}
-          onOpenDm={onOpenDm}
-          profilesByUserId={profilesByUserId}
-          directory={directory}
-        />
-      </TabsContent>
-      <TabsContent value="marked" className="pointer-events-none flex min-h-0 flex-col justify-end">
-        <MarkedTab
-          marked={marked}
-          loading={markedLoading}
-          error={markedError}
-          retrying={markedRetrying}
-          onRetry={onRetryMarked}
-          onOpenMarked={onOpenMarked}
-          onUnmark={onUnmark}
-          viewerUserId={viewerUserId}
-          onSubmitDecisionCard={onSubmitDecisionCard}
-          onPreviewImage={onPreviewImage}
-          onPreviewAttachment={onPreviewAttachment}
-          onOpenPage={onOpenPage}
-          directory={directory}
-        />
-      </TabsContent>
+      <div aria-hidden="true" data-slot="inbox-backdrop" className={styles.cardHalo} />
       <div
         data-slot="inbox-header"
         className={cn(
-          "pointer-events-auto mx-auto flex w-fit max-w-full shrink-0 items-center gap-2.5 rounded-full py-1 pl-3.5 pr-1.5",
+          "pointer-events-auto relative mx-auto flex w-fit max-w-full shrink-0 items-center gap-2.5 rounded-full py-1 pl-3.5 pr-1.5",
           styles.inboxHeader,
           styles.floatingPill,
         )}
@@ -1712,6 +1732,62 @@ export const InboxPopover = memo(function InboxPopover({
           </IconButton>
         )}
       </div>
+      <TabsContent value="unreads" className="pointer-events-none flex min-h-0 w-full flex-col justify-end">
+        <UnreadsTab
+          friendRequests={friendRequests}
+          todos={todos}
+          servers={unreads}
+          dms={unreadDms}
+          mentions={mentions}
+          renderUnreadMessages={renderUnreadMessages}
+          onMarkChannelRead={onMarkChannelRead}
+          onReplyChannel={onReplyChannel}
+          onToggleReactionMessage={onToggleReactionMessage}
+          onReactMessage={onReactMessage}
+          onCopyMessage={onCopyMessage}
+          onSubmitDecisionCard={onSubmitDecisionCard}
+          onPreviewImage={onPreviewImage}
+          onPreviewAttachment={onPreviewAttachment}
+          onOpenPage={onOpenPage}
+          onOpenTodo={onOpenTodo}
+          onSubmitTodo={onSubmitTodo}
+          onReplyTodo={onReplyTodo}
+          onDismissTodo={onDismissTodo}
+          onOpenProfile={onOpenProfile}
+          viewerUserId={viewerUserId}
+          channelReadActions={channelReadActions}
+          loading={loading}
+          error={attentionError}
+          retrying={attentionRetrying}
+          onRetry={onRetryAttention}
+          onOpenFriendRequests={onOpenFriendRequests}
+          onAcceptFriendRequest={onAcceptFriendRequest}
+          onRejectFriendRequest={onRejectFriendRequest}
+          onRetryFriendRequest={onRetryFriendRequest}
+          onOpenChannel={onOpenChannel}
+          onOpenThread={onOpenThread ?? (() => {})}
+          onOpenDm={onOpenDm}
+          profilesByUserId={profilesByUserId}
+          directory={directory}
+        />
+      </TabsContent>
+      <TabsContent value="marked" className="pointer-events-none flex min-h-0 w-full flex-col justify-end">
+        <MarkedTab
+          marked={marked}
+          loading={markedLoading}
+          error={markedError}
+          retrying={markedRetrying}
+          onRetry={onRetryMarked}
+          onOpenMarked={onOpenMarked}
+          onUnmark={onUnmark}
+          viewerUserId={viewerUserId}
+          onSubmitDecisionCard={onSubmitDecisionCard}
+          onPreviewImage={onPreviewImage}
+          onPreviewAttachment={onPreviewAttachment}
+          onOpenPage={onOpenPage}
+          directory={directory}
+        />
+      </TabsContent>
     </Tabs>
   )
 })
@@ -1723,8 +1799,8 @@ function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: boolean 
       aria-label="Loading unread channels"
       className="pointer-events-none relative flex min-h-0 flex-col overflow-visible"
     >
-      <div className={cn("relative flex min-h-0 flex-col", styles.deckFanMany)}>
-        <div className={cn(styles.deckViewport, !showComposer && styles.deckViewportCompact, "w-full shrink-0")}>
+      <div className={cn("relative flex min-h-0 flex-col", styles.deckContainer, styles.deckFanMany)}>
+        <div className={cn(styles.deckViewport, "w-full shrink-0")}>
           <div
             aria-hidden="true"
             className={cn(
@@ -1796,7 +1872,7 @@ function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: boolean 
           </div>
         </div>
       </div>
-      <div aria-hidden="true" className="flex shrink-0 items-center justify-center pt-2 pb-0.5">
+      <div aria-hidden="true" className="flex min-h-10 shrink-0 items-center justify-center pt-2 pb-0.5">
         <div className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-2", styles.floatingPill)}>
           <Skeleton className="size-1.5 rounded-full" />
           <Skeleton className="size-1.5 rounded-full opacity-50" />

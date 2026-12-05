@@ -1016,10 +1016,10 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
       hasProjectedMentions: false,
     }))
 
-    const emptyPill = renderer.container.querySelector('[data-slot="inbox-empty-pill"]')
-    expect(emptyPill).toBeInTheDocument()
-    expect(emptyPill).toHaveTextContent("Caught up")
-    const emptySvg = emptyPill?.querySelector("svg")
+    const emptyCard = renderer.container.querySelector('[data-slot="inbox-empty-card"]')
+    expect(emptyCard).toBeInTheDocument()
+    expect(emptyCard).toHaveTextContent("Caught up")
+    const emptySvg = emptyCard?.querySelector("svg")
     const dockSvg = renderer.container.querySelector('[data-slot="inbox-header"] svg')
     expect(emptySvg).not.toBeNull()
     expect(dockSvg).not.toBeNull()
@@ -2327,6 +2327,65 @@ describe("InboxPopover inline reply in Unreads", () => {
     view.rerender(tree([channelA, channelB], [dmNewer, dmNew]))
     expect(view.getByTestId(tid.inboxUnreadCard("ch_b")).closest("[data-deck-slot]")).toHaveAttribute("data-deck-slot", "0")
     expect(view.getByTestId(tid.inboxDeckDots)).toHaveAttribute("aria-label", "Unread card 4 of 4")
+    view.unmount()
+  })
+
+  it("renders the top header above the localized backdrop halo and full-stage archival empty and error cards", () => {
+    const queryClient = new QueryClient()
+    const baseProps = {
+      unreads: [],
+      unreadDms: [],
+      mentions: [],
+      todos: [],
+      marked: [],
+      hasProjectedUnreads: false,
+      hasProjectedMentions: false,
+    }
+
+    const view = render(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(InboxPopover, { ...baseProps, activeTab: "unreads" }),
+      ),
+    )
+
+    const backdrop = view.container.querySelector('[data-slot="inbox-backdrop"]')
+    const header = view.container.querySelector('[data-slot="inbox-header"]')
+    const emptyCard = view.container.querySelector('[data-slot="inbox-empty-card"]')
+    expect(backdrop).not.toBeNull()
+    expect(header).not.toBeNull()
+    expect(emptyCard).not.toBeNull()
+    expect(header!.compareDocumentPosition(emptyCard!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(view.getByText("Caught up")).toBeInTheDocument()
+
+    view.rerender(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(InboxPopover, { ...baseProps, activeTab: "marked" }),
+      ),
+    )
+    expect(view.container.querySelector('[data-slot="inbox-empty-card"]')).not.toBeNull()
+    expect(view.getByText("No marked messages")).toBeInTheDocument()
+
+    const onRetryAttention = vi.fn()
+    view.rerender(
+      React.createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        React.createElement(InboxPopover, {
+          ...baseProps,
+          activeTab: "unreads",
+          attentionError: true,
+          onRetryAttention,
+        }),
+      ),
+    )
+    expect(view.getByText("Couldn't load Inbox")).toBeInTheDocument()
+    view.getByRole("button", { name: "Retry" }).click()
+    expect(onRetryAttention).toHaveBeenCalledOnce()
+
     view.unmount()
   })
 })

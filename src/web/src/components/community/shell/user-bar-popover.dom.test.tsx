@@ -1,6 +1,6 @@
 import { createElement, forwardRef, type ReactNode } from "react"
 import { describe, expect, it, vi } from "vitest"
-import { render } from "@/test/react-dom-harness"
+import { act, render } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 
 const positionerPropsSpy = vi.fn()
@@ -118,5 +118,42 @@ describe("UserBarPopover", () => {
 
     renderer.unmount()
     userBar.remove()
+  })
+
+  it("dismisses desktop Inbox and swallows outside clicks while honoring dismissSuspended", async () => {
+    const onDismiss = vi.fn()
+    const outsideAction = vi.fn()
+    const outsideButton = document.createElement("button")
+    outsideButton.addEventListener("click", outsideAction)
+    document.body.appendChild(outsideButton)
+
+    const renderer = render(
+      <UserBarPopover anchor={{ current: null }} inbox onDismiss={onDismiss} onEscape={vi.fn()}>
+        <div data-testid={tid.userBarExtension}>Inbox</div>
+      </UserBarPopover>,
+    )
+
+    await act(async () => {
+      outsideButton.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }))
+      outsideButton.click()
+    })
+    expect(onDismiss).toHaveBeenCalledOnce()
+    expect(outsideAction).not.toHaveBeenCalled()
+
+    onDismiss.mockClear()
+    renderer.rerender(
+      <UserBarPopover anchor={{ current: null }} inbox dismissSuspended onDismiss={onDismiss} onEscape={vi.fn()}>
+        <div data-testid={tid.userBarExtension}>Inbox</div>
+      </UserBarPopover>,
+    )
+    await act(async () => {
+      outsideButton.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }))
+      outsideButton.click()
+    })
+    expect(onDismiss).not.toHaveBeenCalled()
+    expect(outsideAction).toHaveBeenCalledOnce()
+
+    renderer.unmount()
+    outsideButton.remove()
   })
 })

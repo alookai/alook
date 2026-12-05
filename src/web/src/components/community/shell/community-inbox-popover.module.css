@@ -78,41 +78,54 @@
     inset 0 1px 0 0 rgb(255 255 255 / 0.12) !important;
 }
 
-.deckContainer {
-  transition: padding-top 260ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.deckSingle {
-  padding: 2px 16px 4px;
-}
-
-.deckFanOne {
-  padding: 36px 16px 4px;
-}
-
-.deckFanMany {
-  padding: 64px 16px 4px;
-}
-
-.deckFanDeep {
-  padding: 90px 16px 4px;
+.cardHalo {
+  position: absolute;
+  inset: -52px -34px -18px -34px;
+  z-index: -1;
+  pointer-events: none;
+  background: color-mix(in oklch, var(--background) 32%, rgb(24 20 15 / 0.1));
+  backdrop-filter: blur(18px) saturate(92%);
+  mask-image: radial-gradient(
+    50% 48% at 50% 52%,
+    black 48%,
+    rgb(0 0 0 / 0.52) 70%,
+    rgb(0 0 0 / 0.14) 87%,
+    transparent 100%
+  );
 }
 
 @media (min-width: 640px) {
-  .deckSingle {
-    padding: 2px 32px 4px;
+  .cardHalo {
+    inset: -56px -42px -20px -46px;
+    mask-image: radial-gradient(
+      49% 48% at 49% 52%,
+      black 46%,
+      rgb(0 0 0 / 0.5) 68%,
+      rgb(0 0 0 / 0.14) 86%,
+      transparent 100%
+    );
   }
+}
 
-  .deckFanOne {
-    padding: 46px 32px 4px;
-  }
+:global(.dark) .cardHalo {
+  background: rgb(0 0 0 / 0.52);
+}
 
-  .deckFanMany {
-    padding: 82px 32px 4px;
-  }
+.deckContainer,
+.deckSingle,
+.deckFanOne,
+.deckFanMany,
+.deckFanDeep {
+  padding: 60px 16px 4px;
+}
 
+@media (min-width: 640px) {
+  .deckContainer,
+  .deckSingle,
+  .deckFanOne,
+  .deckFanMany,
   .deckFanDeep {
-    padding: 112px 32px 4px;
+    padding: 76px 32px 4px;
   }
 }
 
@@ -121,17 +134,17 @@
   --deck-next-p: 0;
   --deck-prev-p: 0;
   --fan-x1: 11px;
-  --fan-y1: -40px;
-  --fan-r1: 2.5deg;
-  --fan-s1: 0.945;
+  --fan-y1: -36px;
+  --fan-r1: 2.4deg;
+  --fan-s1: 0.95;
   --fan-x2: 20px;
-  --fan-y2: -76px;
-  --fan-r2: 4.8deg;
-  --fan-s2: 0.89;
-  --fan-x3: 29px;
-  --fan-y3: -116px;
-  --fan-r3: 7.2deg;
-  --fan-s3: 0.845;
+  --fan-y2: -68px;
+  --fan-r2: 4.5deg;
+  --fan-s2: 0.9;
+  --fan-x3: 28px;
+  --fan-y3: -96px;
+  --fan-r3: 6.5deg;
+  --fan-s3: 0.855;
   --fan-b1: 0.965;
   --fan-b2: 0.92;
   --fan-b3: 1;
@@ -139,7 +152,7 @@
   height: min(
     22.5rem,
     calc(var(--app-native-window-height, 100dvh) * 0.46),
-    max(10rem, calc(var(--app-overlay-safe-height, 100dvh) - 13.5rem))
+    max(10.5rem, calc(var(--app-overlay-safe-height, 100dvh) - 14.5rem))
   );
   touch-action: pan-y;
   overscroll-behavior: contain;
@@ -147,36 +160,30 @@
 
 .deckViewportCompact {
   height: min(
-    15.5rem,
-    calc(var(--app-native-window-height, 100dvh) * 0.36),
-    max(9.5rem, calc(var(--app-overlay-safe-height, 100dvh) - 15rem))
+    22.5rem,
+    calc(var(--app-native-window-height, 100dvh) * 0.46),
+    max(10.5rem, calc(var(--app-overlay-safe-height, 100dvh) - 14.5rem))
   );
 }
 
 @media (min-width: 640px) {
-  .deckViewport {
-    --fan-x1: 20px;
-    --fan-y1: -50px;
-    --fan-r1: 3.1deg;
-    --fan-s1: 0.95;
-    --fan-x2: 38px;
-    --fan-y2: -94px;
-    --fan-r2: 5.8deg;
-    --fan-s2: 0.9;
-    --fan-x3: 54px;
-    --fan-y3: -144px;
-    --fan-r3: 8.4deg;
-    --fan-s3: 0.855;
+  .deckViewport,
+  .deckViewportCompact {
+    --fan-x1: 18px;
+    --fan-y1: -44px;
+    --fan-r1: 2.8deg;
+    --fan-s1: 0.955;
+    --fan-x2: 34px;
+    --fan-y2: -82px;
+    --fan-r2: 5.2deg;
+    --fan-s2: 0.905;
+    --fan-x3: 48px;
+    --fan-y3: -116px;
+    --fan-r3: 7.4deg;
+    --fan-s3: 0.86;
     height: min(
       25.5rem,
-      max(11.5rem, calc(var(--app-overlay-safe-height, 100dvh) - 15rem))
-    );
-  }
-
-  .deckViewportCompact {
-    height: min(
-      17rem,
-      max(10rem, calc(var(--app-overlay-safe-height, 100dvh) - 16rem))
+      max(12rem, calc(var(--app-overlay-safe-height, 100dvh) - 16rem))
     );
   }
 }

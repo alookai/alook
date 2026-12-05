@@ -794,7 +794,7 @@ describe("ShellFrame orchestration", () => {
   })
 
   describe("shared Open Inbox commit handoff", () => {
-    it("opens once after exact frame, publication and auto-collapse, then keeps outside action before dismiss", () => {
+    it("opens once after exact frame, publication and auto-collapse, then dismisses Inbox on outside click without activating underlying controls", () => {
       const shell = renderInboxLifecycle()
       const overlay = screen.getByTestId(tid.inboxTrigger).closest("[data-slot='community-user-bar-overlay']")!
       expect(overlay).toHaveAttribute("inert")
@@ -813,10 +813,11 @@ describe("ShellFrame orchestration", () => {
       shell.update()
       expect(mocks.openChanges).toHaveBeenCalledTimes(1)
       fireEvent.click(screen.getByRole("button", { name: "Outside action" }))
-      expect(mocks.outsideAction).toHaveBeenCalledTimes(1)
+      expect(mocks.outsideAction).not.toHaveBeenCalled()
       expect(mocks.openChanges).toHaveBeenLastCalledWith(false)
-      expect(mocks.outsideAction.mock.invocationCallOrder[0]).toBeLessThan(mocks.openChanges.mock.invocationCallOrder[1]!)
       expect(screen.getByTestId(tid.inboxTrigger)).toHaveAttribute("aria-expanded", "false")
+      fireEvent.click(screen.getByRole("button", { name: "Outside action" }))
+      expect(mocks.outsideAction).toHaveBeenCalledTimes(1)
     })
 
     it("waits for publication when the exact frame settles first", () => {
