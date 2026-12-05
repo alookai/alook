@@ -24,6 +24,7 @@ import {
 import {
   MESSAGE_CONTROL_SELECTOR,
   createMessageMenuPointAnchor,
+  isMessageReactionStripTarget,
   messageEventBelongsToRow,
   messageLinkClickUsesMenu,
   messageLinkPointerType,
@@ -109,7 +110,9 @@ export function useMessageInteractions({
   )
   const swipePointerEnabled = interactive && touchInputCapable && !selectMode && !isBotCreation && !disableSwipeReply
   const swipeReplyEnabled = swipePointerEnabled && !!onReply
-  const reactionOverlayReady = overlayHost ? listToolbarActive : (standaloneOverlay?.activated ?? false)
+  const reactionOverlayReady = overlayHost
+    ? listToolbarActive
+    : Boolean(standaloneOverlay?.activated || standaloneOverlay?.localToolbarOpen)
 
   const activateRowOverlay = () => {
     if (overlayHost) {
@@ -148,9 +151,17 @@ export function useMessageInteractions({
           if (shouldAdoptDesktopMenuInput(pointerType, event.currentTarget, activeElement)) {
             setMenuInputModality("desktop")
           }
-          activateLinkOrOverlays?.(event)
+          if (isMessageReactionStripTarget(event.target)) {
+            activateRowOverlay()
+          } else {
+            activateLinkOrOverlays?.(event)
+          }
         } else if (hoverCapable) {
-          activateOverlays?.(event)
+          if (isMessageReactionStripTarget(event.target)) {
+            activateRowOverlay()
+          } else {
+            activateOverlays?.(event)
+          }
         }
       }
     : undefined

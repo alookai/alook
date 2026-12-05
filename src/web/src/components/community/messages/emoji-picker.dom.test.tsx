@@ -42,4 +42,37 @@ describe("native emoji picker", () => {
     expect(pick).toHaveBeenCalledWith("🎉")
     expect(open).toHaveBeenLastCalledWith(false)
   })
+
+  it("supports controlled open state and onOpenChangeComplete", async () => {
+    const pick = vi.fn()
+    const onOpenChange = vi.fn()
+    const onOpenChangeComplete = vi.fn()
+    const view = render(
+      <EmojiPickerPopover
+        open={true}
+        onPick={pick}
+        onOpenChange={onOpenChange}
+        onOpenChangeComplete={onOpenChangeComplete}
+      >
+        <button>Emoji</button>
+      </EmojiPickerPopover>,
+    )
+    const option = await screen.findByRole("button", { name: "Choose emoji" })
+    expect(option).toBeVisible()
+    act(() => option.click())
+    expect(pick).toHaveBeenCalledExactlyOnceWith("🎉")
+    expect(onOpenChange).toHaveBeenLastCalledWith(false)
+    view.rerender(
+      <EmojiPickerPopover
+        open={false}
+        onPick={pick}
+        onOpenChange={onOpenChange}
+        onOpenChangeComplete={onOpenChangeComplete}
+      >
+        <button>Emoji</button>
+      </EmojiPickerPopover>,
+    )
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Choose emoji" })).toBeNull())
+    expect(onOpenChangeComplete).toHaveBeenLastCalledWith(false)
+  })
 })

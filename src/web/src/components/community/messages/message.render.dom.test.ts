@@ -16,6 +16,7 @@ import {
   shouldSuppressTouchMenuOpen,
 } from "./message"
 import type { RenderMsg } from "@/lib/community/models/message"
+import { MessageOverlayHostProvider } from "./message-overlay-host"
 import { tid } from "@/lib/community/testids"
 
 vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
@@ -659,6 +660,156 @@ describe("Message reaction picker", () => {
     expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull()
     fireEvent.click(addReaction(view))
     expect(await screen.findByRole("button", { name: "Pick celebration", exact: true })).toBeVisible()
+  })
+
+  it.each(["hosted", "standalone"] as const)("opens the desktop inline reaction picker on the first click without hovering the row first (%s)", async (mode) => {
+    const onReact = vi.fn()
+    const tree = makeTree({
+      m: baseMsg({ reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u2"] }] }),
+      hoverCapable: true,
+      onOpenThread: vi.fn(),
+      onReact,
+    })
+    const view = rtlRender(mode === "hosted"
+      ? React.createElement(MessageOverlayHostProvider, null, tree)
+      : tree)
+    expect(view.container.querySelectorAll('[data-slot="popover-trigger"]')).toHaveLength(0)
+    expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull()
+    fireEvent.click(addReaction(view))
+    const option = await screen.findByRole("button", { name: "Pick celebration", exact: true })
+    expect(option).toBeVisible()
+    fireEvent.click(option)
+    expect(onReact).toHaveBeenCalledExactlyOnceWith("🎉")
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull())
+  })
+
+  it("activates reaction-strip overlays when entering directly onto a chip or the inline add button", async () => {
+    const onReact = vi.fn()
+    const resolveUserName = vi.fn((id: string) => (id === "u2" ? "Bob" : id))
+    const view = rtlRender(React.createElement(
+      MessageOverlayHostProvider,
+      null,
+      makeTree({
+        m: baseMsg({ reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u2"] }] }),
+        hoverCapable: true,
+        onOpenThread: vi.fn(),
+        onReact,
+        onToggleReaction: vi.fn(),
+        resolveUserName,
+      }),
+    ))
+    const chip = view.getByTestId(tid.reactionChip("m1", "👍"))
+    expect(shouldActivateMessageOverlays(chip)).toBe(false)
+    expect(shouldActivateMessageOverlays(addReaction(view))).toBe(false)
+    expect(resolveUserName).not.toHaveBeenCalled()
+    expect(view.container.querySelectorAll('[data-slot="popover-trigger"]')).toHaveLength(0)
+
+    fireEvent.pointerEnter(chip, { pointerType: "mouse" })
+    expect(resolveUserName).toHaveBeenCalledWith("u2")
+    expect(view.container.querySelectorAll('[data-slot="popover-trigger"]')).toHaveLength(2)
+
+    fireEvent.pointerLeave(row(view), { pointerType: "mouse" })
+    expect(view.container.querySelectorAll('[data-slot="popover-trigger"]')).toHaveLength(0)
+
+    fireEvent.pointerEnter(addReaction(view), { pointerType: "mouse" })
+    expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull()
+    fireEvent.click(addReaction(view))
+    const option = await screen.findByRole("button", { name: "Pick celebration", exact: true })
+    expect(option).toBeVisible()
+    fireEvent.click(option)
+    expect(onReact).toHaveBeenCalledExactlyOnceWith("🎉")
+  })
+
+  it.each(["hosted", "standalone"] as const)("keeps the desktop inline reaction picker open across row pointer-leave until selection or Escape (%s)", async (mode) => {
+    const onReact = vi.fn()
+    const tree = makeTree({
+      m: baseMsg({ reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u2"] }] }),
+      hoverCapable: true,
+      onOpenThread: vi.fn(),
+      onReply: vi.fn(),
+      onReact,
+    })
+    const view = rtlRender(mode === "hosted"
+      ? React.createElement(MessageOverlayHostProvider, null, tree)
+      : tree)
+
+    activate(view)
+    fireEvent.click(addReaction(view))
+    const option = await screen.findByRole("button", { name: "Pick celebration", exact: true })
+    expect(option).toBeVisible()
+
+    fireEvent.pointerLeave(row(view), { pointerType: "mouse" })
+    expect(screen.getByRole("button", { name: "Pick celebration", exact: true })).toBeVisible()
+
+    fireEvent.click(option)
+    expect(onReact).toHaveBeenCalledExactlyOnceWith("🎉")
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull())
+    if (mode === "hosted") {
+      fireEvent.blur(addReaction(view))
+      expect(view.container.querySelectorAll('[data-slot="popover-trigger"]')).toHaveLength(0)
+      expect(view.queryByRole("button", { name: "Reply", exact: true })).toBeNull()
+    }
+
+    fireEvent.click(addReaction(view))
+    const reopened = await screen.findByRole("button", { name: "Pick celebration", exact: true })
+    expect(reopened).toBeVisible()
+    fireEvent.pointerLeave(row(view), { pointerType: "mouse" })
+    expect(screen.getByRole("button", { name: "Pick celebration", exact: true })).toBeVisible()
+    fireEvent.keyDown(reopened, { key: "Escape" })
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Pick celebration", exact: true })).toBeNull())
+    expect(onReact).toHaveBeenCalledOnce()
+    if (mode === "hosted") {
+      fireEvent.blur(addReaction(view))
+      expect(view.container.querySelectorAll('[data-slot="popover-trigger"]')).toHaveLength(0)
+    }
+  })
+
+  it.each([
+    { label: "missing onReact on desktop", props: { hoverCapable: true, onReact: undefined } },
+    { label: "missing onReact on touch", props: { hoverCapable: false, onReact: undefined } },
+    { label: "readOnly row", props: { hoverCapable: true, readOnly: true, onReact: vi.fn() } },
+    { label: "compact row", props: { hoverCapable: true, compact: true, onReact: vi.fn() } },
+    { label: "failed row", props: { hoverCapable: true, m: baseMsg({ failed: true, reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u2"] }] }), onReact: vi.fn() } },
+    { label: "selectMode row", props: { hoverCapable: true, selectMode: true, onReact: vi.fn(), onToggleSelect: vi.fn() } },
+  ])("omits the inline Add reaction button for $label", ({ props }) => {
+    const view = mount({
+      m: baseMsg({ reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u2"] }] }),
+      ...props,
+    })
+    expect(view.getByTestId(tid.reactionChip("m1", "👍"))).toBeVisible()
+    expect(within(reactionGroup(view)).queryByRole("button", { name: "Add reaction", exact: true })).toBeNull()
+  })
+
+  it("keeps resting unhovered desktop rows free of closed popover/tooltip subscriptions", () => {
+    let resizeObserverInstances = 0
+    vi.stubGlobal("ResizeObserver", class {
+      constructor() { resizeObserverInstances += 1 }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    })
+    const addWindowListener = vi.spyOn(window, "addEventListener")
+    const resolveUserName = vi.fn((id: string) => id)
+    const view = rtlRender(React.createElement(
+      MessageOverlayHostProvider,
+      null,
+      makeTree({
+        m: baseMsg({ reactions: [{ emoji: "👍", count: 1, me: false, userIds: ["u2"] }] }),
+        hoverCapable: true,
+        onOpenThread: vi.fn(),
+        onReply: vi.fn(),
+        onReact: vi.fn(),
+        resolveUserName,
+      }),
+    ))
+
+    expect(addReaction(view)).toBeVisible()
+    expect(view.container.querySelectorAll('[data-slot="popover-trigger"]')).toHaveLength(0)
+    expect(view.container.querySelectorAll('[data-slot="tooltip-trigger"]')).toHaveLength(0)
+    expect(view.queryByRole("button", { name: "Reply", exact: true })).toBeNull()
+    expect(resolveUserName).not.toHaveBeenCalled()
+    expect(resizeObserverInstances).toBe(0)
+    expect(addWindowListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(0)
   })
 
 

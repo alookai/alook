@@ -1,6 +1,6 @@
 "use client"
 
-import { memo, useRef } from "react"
+import { memo, useRef, useState } from "react"
 import { SmilePlus, MessagesSquare, Reply, MoreHorizontal, X, Share, Check, ChevronRight, Copy } from "@/components/icons/lucide"
 import { MutedSystemEventRow } from "./muted-system-event"
 import { mutedSystemEventFromMessage } from "@/lib/community/private-events"
@@ -20,6 +20,7 @@ import { ServerSetupRequestCard } from "../social/server-setup-request-card"
 import { BotErrorCard } from "./bot-error-card"
 import { DecisionCard } from "./decision-card"
 import { EmojiPickerPopover } from "./emoji-picker"
+import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { hasMessageMenu } from "./message-menu"
 import {
   MessageDropdownItemsWithMark,
@@ -67,6 +68,77 @@ export {
   shouldActivateMessageOverlays,
   shouldAdoptDesktopMenuInput,
   shouldSuppressTouchMenuOpen,
+}
+
+function InlineReactionAddControl({
+  hoverCapable,
+  overlayReady,
+  onReact,
+  onOpenChange,
+}: {
+  hoverCapable: boolean
+  overlayReady: boolean
+  onReact: (emoji: string) => void
+  onOpenChange: (open: boolean) => void
+}) {
+  const preview = useCommunityPreviewNavigation()
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const [open, setOpen] = useState(false)
+  const [pickerMounted, setPickerMounted] = useState(false)
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen)
+    if (nextOpen) setPickerMounted(true)
+    onOpenChange(nextOpen)
+  }
+
+  const handleOpenChangeComplete = (nextOpen: boolean) => {
+    if (!nextOpen && (typeof document === "undefined" || document.activeElement !== triggerRef.current)) {
+      setPickerMounted(false)
+    }
+  }
+
+  const mounted = open || pickerMounted || overlayReady || !hoverCapable
+  const reactionAddButton = (
+    <Button
+      ref={triggerRef}
+      type="button"
+      variant="secondary"
+      size="icon-xs"
+      className="h-6 w-7 rounded-md text-muted-foreground hover:text-foreground"
+      aria-label="Add reaction"
+      onClick={!mounted && !preview ? () => handleOpenChange(true) : undefined}
+      onBlur={!open && pickerMounted ? () => setPickerMounted(false) : undefined}
+    >
+      <SmilePlus className="size-4 text-muted-foreground group-hover/button:text-foreground group-aria-expanded/button:text-foreground" />
+    </Button>
+  )
+
+  if (!mounted) return reactionAddButton
+
+  const reactionAddPicker = (
+    <EmojiPickerPopover
+      side="top"
+      align="start"
+      open={open}
+      onPick={onReact}
+      onOpenChange={handleOpenChange}
+      onOpenChangeComplete={handleOpenChangeComplete}
+    >
+      {hoverCapable
+        ? <TooltipTrigger render={reactionAddButton} />
+        : reactionAddButton}
+    </EmojiPickerPopover>
+  )
+
+  if (!hoverCapable) return reactionAddPicker
+
+  return (
+    <Tooltip>
+      {reactionAddPicker}
+      <TooltipContent>Add reaction</TooltipContent>
+    </Tooltip>
+  )
 }
 
 function MessageHoverToolbar({
@@ -288,28 +360,15 @@ function useMessageRowView({
     resolveExternalLinkTarget: messageExternalLinkTargetFromEventTarget,
   })
 
-  const reactionAddButton = (
-    <Button type="button" variant="secondary" size="icon-xs" className="h-6 w-7 rounded-md text-muted-foreground hover:text-foreground" aria-label="Add reaction">
-      <SmilePlus className="size-4 text-muted-foreground group-hover/button:text-foreground group-aria-expanded/button:text-foreground" />
-    </Button>
-  )
-  const reactionAddPicker = (
-    <EmojiPickerPopover side="top" align="start" onPick={(emoji) => onReact?.(emoji)}>
-      {hoverCapable
-        ? <TooltipTrigger render={reactionAddButton} />
-        : reactionAddButton}
-    </EmojiPickerPopover>
-  )
-  const reactionAddControl = interactions.reactionOverlayReady || !hoverCapable
-    ? hoverCapable
-      ? (
-          <Tooltip>
-            {reactionAddPicker}
-            <TooltipContent>Add reaction</TooltipContent>
-          </Tooltip>
-        )
-      : reactionAddPicker
-    : reactionAddButton
+  const canAddReaction = Boolean(onReact) && !readOnly && !compact && !m.failed && !selectMode
+  const reactionAddControl = canAddReaction && onReact ? (
+    <InlineReactionAddControl
+      hoverCapable={hoverCapable}
+      overlayReady={interactions.reactionOverlayReady}
+      onReact={onReact}
+      onOpenChange={interactions.setToolbarOpen}
+    />
+  ) : undefined
 
   const row = (
     <div
