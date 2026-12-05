@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
 import { render, fireEvent } from "@testing-library/react"
 import { GroupDmAvatar } from "../group-dm-avatar"
+import { DmFollowingBotsProvider } from "./channel-following-bots"
 import { DmSidebar } from "./dm-sidebar"
 import { ChannelHeader } from "./channel-header"
 import { ChannelPill } from "../messages/inline-marks"
@@ -83,12 +84,113 @@ describe("Group DM UI primitives", () => {
     expect(contactsHeader).toHaveTextContent("Contacts")
     expect(contactsHeader).toHaveClass("px-2")
     const createButton = view.getByTestId(tid.groupDmCreateOpen)
+    expect(createButton).toHaveAttribute("data-variant", "secondary")
+    expect(createButton).toHaveAccessibleName("New group chat")
     fireEvent.click(createButton)
     expect(onCreateGroupDm).toHaveBeenCalledTimes(1)
     const row = view.getByTestId(tid.dmRow("k7m3p9x2"))
     expect(row).toHaveTextContent("Launch Crew")
     expect(row).toHaveTextContent("3")
     expect(row.querySelector('[data-slot="group-dm-avatar"]')).not.toBeNull()
+  })
+
+  it("aligns single-icon DM sidebar trailing status slots to the Contacts button column while right-aligning group clusters", () => {
+    const dms: DM[] = [
+      {
+        id: "k7m3p9x2",
+        userId: "",
+        kind: "group_dm",
+        name: "Launch Crew",
+        discriminator: "",
+        avatar: "L",
+        avatarVersion: 0,
+        creatorId: "u1",
+        memberCount: 3,
+        memberPreviews: previews,
+        status: "offline",
+        preview: "Group active",
+      },
+      {
+        id: "dm-working",
+        userId: "u2",
+        kind: "dm",
+        name: "Cecilia",
+        discriminator: "7971",
+        avatar: "C",
+        avatarVersion: 0,
+        status: "online",
+        preview: "Working",
+      },
+      {
+        id: "dm-unread",
+        userId: "u3",
+        kind: "dm",
+        name: "Alli",
+        discriminator: "4402",
+        avatar: "A",
+        avatarVersion: 0,
+        status: "online",
+        preview: "Unread",
+        unread: true,
+        lastUnreadSeq: 5,
+      },
+      {
+        id: "dm-blocked",
+        userId: "u4",
+        kind: "dm",
+        name: "Owen",
+        discriminator: "2048",
+        avatar: "O",
+        avatarVersion: 0,
+        status: "offline",
+        preview: "Blocked",
+      },
+    ]
+    const view = render(
+      <DmFollowingBotsProvider
+        enabled={false}
+        previewChannels={{
+          k7m3p9x2: [
+            { id: "u2", name: "Alli", discriminator: "4402", avatar: null, running: true, lastActivityAt: "2026-12-05T10:00:00.000Z" },
+          ],
+          "dm-working": [
+            { id: "u2", name: "Cecilia", discriminator: "7971", avatar: null, running: true, lastActivityAt: "2026-12-05T10:00:00.000Z" },
+          ],
+        }}
+      >
+        <DmSidebar
+          dms={dms}
+          activeDm="k7m3p9x2"
+          blockedUserIds={new Set(["u4"])}
+          friendRequestCount={3}
+          onPickDm={vi.fn()}
+          onCreateGroupDm={vi.fn()}
+          onShowFriends={vi.fn()}
+        />
+      </DmFollowingBotsProvider>,
+    )
+
+    const createButton = view.getByTestId(tid.groupDmCreateOpen)
+    expect(createButton).toHaveClass("size-7", "sm:size-6")
+
+    const badgeSlot = view.container.querySelector<HTMLElement>('[data-slot="dm-sidebar-shortcut-badge-slot"]')
+    expect(badgeSlot).not.toBeNull()
+    expect(badgeSlot).toHaveClass("min-w-7", "sm:min-w-6")
+
+    const workingIndicator = view.getByTestId(tid.channelRowFollowingBots("dm-working"))
+    expect(workingIndicator).toHaveClass("w-7", "justify-center", "sm:w-6")
+
+    const groupCluster = view.getByTestId(tid.channelRowFollowingBots("k7m3p9x2"))
+    expect(groupCluster).not.toHaveClass("w-7")
+    expect(groupCluster).toHaveClass("ml-auto")
+
+    const unreadSlot = view.getByTestId(tid.dmRow("dm-unread")).querySelector<HTMLElement>('[data-slot="dm-sidebar-unread-indicator"]')
+    expect(unreadSlot).not.toBeNull()
+    expect(unreadSlot).toHaveClass("w-7", "sm:w-6")
+
+    const blockedSlot = view.getByTestId(tid.dmRow("dm-blocked")).querySelector<HTMLElement>('[data-slot="dm-sidebar-blocked-indicator"]')
+    expect(blockedSlot).not.toBeNull()
+    expect(blockedSlot).toHaveClass("w-7", "sm:w-6")
   })
 
   it("reuses ChannelHeader for group chats with collage icon, count badge, and freeform rename", () => {

@@ -27,6 +27,7 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 
 const DM_ROW_ESTIMATE = 48
+const DM_SIDEBAR_TRAILING_SLOT_CLASS = "inline-flex w-7 shrink-0 items-center justify-center sm:w-6"
 
 const DmSidebarRow = memo(function DmSidebarRow({
   dm,
@@ -74,9 +75,22 @@ const DmSidebarRow = memo(function DmSidebarRow({
         </div>
         <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>
       </div>
-      <ChannelRowFollowingBots channelId={dm.id} active={active} showAvatars={isGroup} />
-      {!isGroup && isBlocked && <Ban className="size-4 shrink-0 text-destructive" />}
-      {unread.showDot && <span className="size-2 shrink-0 rounded-full bg-primary" />}
+      <ChannelRowFollowingBots
+        channelId={dm.id}
+        active={active}
+        showAvatars={isGroup}
+        className={isGroup || unread.showDot || isBlocked ? undefined : "w-7 justify-center sm:w-6"}
+      />
+      {!isGroup && isBlocked && (
+        <span data-slot="dm-sidebar-blocked-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
+          <Ban className="size-4 text-destructive" />
+        </span>
+      )}
+      {unread.showDot && (
+        <span data-slot="dm-sidebar-unread-indicator" className={DM_SIDEBAR_TRAILING_SLOT_CLASS}>
+          <span className="size-2 shrink-0 rounded-full bg-primary" />
+        </span>
+      )}
     </CommunityNavigationLink>
   )
 })
@@ -166,8 +180,10 @@ export const DmSidebar = memo(function DmSidebar({
               {shortcut.badge && (
                 <>
                   {" "}
-                  <span data-testid={tid.friendsShortcutBadge} className="ml-auto grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground">
-                    {shortcut.badge}
+                  <span data-slot="dm-sidebar-shortcut-badge-slot" className="ml-auto inline-flex min-w-7 shrink-0 items-center justify-center sm:min-w-6">
+                    <span data-testid={tid.friendsShortcutBadge} className="grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground">
+                      {shortcut.badge}
+                    </span>
                   </span>
                 </>
               )}
@@ -178,19 +194,19 @@ export const DmSidebar = memo(function DmSidebar({
         {onCreateGroupDm && (
           <div
             data-slot="dm-sidebar-contacts-header"
-            className="flex items-center justify-between px-2 py-1 text-xs font-semibold text-muted-foreground/80 select-none"
+            className="flex items-center justify-between px-2 pt-1 pb-1.5 text-xs font-semibold text-muted-foreground/80 select-none"
           >
             <span>Contacts</span>
             <IconButton
               type="button"
-              variant="ghost"
+              variant="secondary"
               size="icon-xs"
               data-testid={tid.groupDmCreateOpen}
               tooltip="New group chat"
-              className="size-8 text-muted-foreground hover:text-foreground sm:size-6"
+              className="size-7 rounded-md border-border text-secondary-foreground sm:size-6"
               onClick={onCreateGroupDm}
             >
-              <Plus className="size-4" />
+              <Plus className="size-3.5" />
             </IconButton>
           </div>
         )}

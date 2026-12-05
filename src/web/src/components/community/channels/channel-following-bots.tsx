@@ -48,7 +48,7 @@ export function ServerFollowingBotsProvider({
   )
 }
 
-export function DmFollowingBotsProvider({
+function DmFollowingBotsQueryProvider({
   enabled,
   children,
 }: {
@@ -61,6 +61,25 @@ export function DmFollowingBotsProvider({
       {children}
     </SidebarFollowingBotsContext>
   )
+}
+
+export function DmFollowingBotsProvider({
+  enabled,
+  previewChannels,
+  children,
+}: {
+  enabled: boolean
+  previewChannels?: Record<string, ChannelFollowingBot[]>
+  children: ReactNode
+}) {
+  if (previewChannels) {
+    return (
+      <SidebarFollowingBotsContext value={previewChannels}>
+        {children}
+      </SidebarFollowingBotsContext>
+    )
+  }
+  return <DmFollowingBotsQueryProvider enabled={enabled}>{children}</DmFollowingBotsQueryProvider>
 }
 
 function FollowingBotsWorkingIndicator({
@@ -96,11 +115,13 @@ export function ChannelRowFollowingBots({
   active = false,
   showAvatars = true,
   previewBots,
+  className,
 }: {
   channelId: string
   active?: boolean
   showAvatars?: boolean
   previewBots?: readonly ChannelFollowingBot[]
+  className?: string
 }) {
   const map = useContext(SidebarFollowingBotsContext)
   const bots = previewBots ?? map?.[channelId]
@@ -124,7 +145,7 @@ export function ChannelRowFollowingBots({
       data-testid={tid.channelRowFollowingBots(channelId)}
       aria-label={label}
       title={label}
-      className="pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1.5"
+      className={cn("pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1.5", className)}
     >
       {showAvatars && (
         <span data-slot="following-bots-avatars-group" className="inline-flex items-center gap-1">
