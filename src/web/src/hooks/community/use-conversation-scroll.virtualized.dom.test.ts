@@ -887,4 +887,36 @@ describe("MessageList virtualized scroll integration", () => {
     expect(Math.abs(root.scrollTop - (movedTop + 80))).toBeLessThanOrEqual(1)
     view.unmount()
   })
+
+  it("detaches instead of snapping back to bottom when upward scrollTo(0) races with row measurement in following mode", () => {
+    for (let i = 0; i < 80; i += 1) {
+      scrollFixture.bodyHeights.set(`m${i}`, 180 + (i % 5) * 35)
+    }
+    const messages = makeMessages(80)
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-following-upward-jump",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    expect(scrollState.current!.followingTail).toBe(true)
+    expect(root.scrollHeight - root.clientHeight - root.scrollTop).toBeLessThanOrEqual(1)
+
+    scrollFixture.bodyHeights.set("m79", 360)
+    act(() => {
+      root.scrollTo({ top: 0, behavior: "auto" })
+    })
+    resizeMeasureBeforeScroll(0)
+    resize()
+
+    expect(scrollState.current!.followingTail).toBe(false)
+    expect(root.scrollTop).toBeLessThanOrEqual(1)
+    expect(firstVisibleMessageId(root)).toBe("m0")
+    view.unmount()
+  })
 })
