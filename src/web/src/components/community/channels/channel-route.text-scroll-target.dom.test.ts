@@ -2067,4 +2067,30 @@ describe("ChannelRoute message surface ownership", () => {
     })
     expect(mockedMessageList.mock.calls.at(-1)?.[0].scrollToMessageId).toBeNull()
   })
+
+  it("preserves the outer ChannelRouteFrame main split shell across warm server switches", () => {
+    mockedUseChannelMessageFeed.mockReturnValue(feed())
+    const renderer = render(
+      React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }),
+    )
+    const mainBefore = renderer.container.querySelector("main")
+    expect(mainBefore).not.toBeNull()
+
+    Object.assign(mockRouteModel, {
+      server: {
+        id: "server_2",
+        name: "Server Two",
+        categories: [{ id: "cat_2", name: "Text", channels: [{ id: "channel_2", name: "beta", type: "text" }] }],
+      },
+      channel: { id: "channel_2", name: "beta", type: "text" },
+    })
+    act(() => {
+      renderer.rerender(
+        React.createElement(ChannelRoute, { serverParam: "server_2", channelId: "channel_2" }),
+      )
+    })
+
+    expect(renderer.container.querySelector("main")).toBe(mainBefore)
+    renderer.unmount()
+  })
 })

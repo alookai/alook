@@ -111,7 +111,8 @@ function VirtualizedMessageRows({
     resolvedProps.initialPositionMessageId
     || resolvedProps.scrollToMessageId
     || resolvedProps.newBoundary?.target
-    || resolvedProps.newDividerBefore,
+    || resolvedProps.newDividerBefore
+    || resolvedProps.hasMoreNewer,
   )
   const getScrollElement = useCallback(() => controller.scrollRef.current, [controller.scrollRef])
   const heightCacheScopeKey = resolvedProps.embedded
@@ -128,6 +129,9 @@ function VirtualizedMessageRows({
     pinnedMessageIds,
     transientPinKey,
     hasInitialPositionTarget,
+    deferWarmScrollAttach: !hasInitialPositionTarget
+      && !resolvedProps.preserveInitialPresentation
+      && resolvedProps.positionDataState !== "pending",
   })
 
   const bindContainer = useCallback((node: HTMLDivElement | null) => {

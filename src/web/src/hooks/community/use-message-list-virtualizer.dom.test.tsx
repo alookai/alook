@@ -693,6 +693,8 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     const scopeKey = "test:warm-observe-rect"
     recordObservedScrollRect(scopeKey, 446, 700)
     const stableItems = makeInitialItems(false)
+    const lastMessage = stableItems.findLast((item) => item.kind === "message")!
+    recordMeasuredItemSize(scopeKey, lastMessage.key, 93, 446)
     const control = createMockScrollBridgeControl()
     let scrollerClientWidthReads = 0
 
@@ -750,34 +752,163 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       )
     }
 
-    const view = render(<CountingWarmHarness />)
-    expect(scrollerClientWidthReads).toBe(0)
-
-    const scroller = view.getByTestId("scroller")
-    const observerRecord = roInstances.find((inst) => inst.targets.has(scroller))
-    expect(observerRecord).toBeDefined()
-
-    act(() => {
-      observerRecord!.callback(
-        [{ target: scroller, contentRect: { width: 446, height: 700 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
-        {} as ResizeObserver,
-      )
+    const rafCallbacks = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++
+      rafCallbacks.set(id, cb)
+      return id
     })
-    expect(scrollerClientWidthReads).toBe(0)
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id)
+    })
 
-    act(() => {
-      observerRecord!.callback(
-        [{ target: scroller, contentRect: { width: 0, height: 0 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
-        {} as ResizeObserver,
+    try {
+      const view = render(<CountingWarmHarness />)
+      expect(scrollerClientWidthReads).toBe(0)
+
+      const scroller = view.getByTestId("scroller")
+      // On Frame 1, warm virtualizer defers attaching scrollElement until rAF
+      // so `_willUpdate()` skips synchronous scrollTop / scrollHeight reads.
+      expect(roInstances.find((inst) => inst.targets.has(scroller))).toBeUndefined()
+
+      act(() => {
+        const queued = [...rafCallbacks.values()]
+        rafCallbacks.clear()
+        for (const cb of queued) cb(performance.now())
+      })
+      expect(scrollerClientWidthReads).toBe(0)
+
+      const observerRecord = roInstances.find((inst) => inst.targets.has(scroller))
+      expect(observerRecord).toBeDefined()
+
+      act(() => {
+        observerRecord!.callback(
+          [{ target: scroller, contentRect: { width: 446, height: 700 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+      })
+      expect(scrollerClientWidthReads).toBe(0)
+
+      act(() => {
+        observerRecord!.callback(
+          [{ target: scroller, contentRect: { width: 0, height: 0 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+      })
+      act(() => {
+        observerRecord!.callback(
+          [{ target: scroller, contentRect: { width: 640, height: 720 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+      })
+      expect(getInitialObservedScrollRect(scopeKey)).toMatchObject({ width: 640, height: 720 })
+      view.unmount()
+
+      // Unmounting before the deferred rAF fires cancels the pending frame cleanly.
+      const cancelledView = render(<CountingWarmHarness />)
+      cancelledView.unmount()
+      expect(cancelRafSpy).toHaveBeenCalled()
+    } finally {
+      rafSpy.mockRestore()
+      cancelRafSpy.mockRestore()
+    }
+  })
+
+  it("keeps cold scopes at top while pre-positioning rows during commit, and mounts warm cached scopes at tail", () => {
+    recordObservedScrollRect("test:other-mobile-channel", 390, 700)
+    const coldScopeKey = "test:cold-mobile-channel"
+    const warmScopeKey = "test:warm-mobile-channel"
+    const manyItems: FlatItem[] = Array.from({ length: 40 }, (_, i) => makeMessageItem(`m-${i}`, i + 1))
+    recordObservedScrollRect(warmScopeKey, 390, 700)
+    for (const item of manyItems) {
+      recordMeasuredItemSize(warmScopeKey, item.key, 64, 390)
+    }
+    const control = createMockScrollBridgeControl()
+    let prePositionedDuringRef = 0
+    let preLayoutTops: string[] = []
+
+    function PrepositionHarness({
+      scopeKey,
+      hasInitialPositionTarget,
+    }: {
+      scopeKey: string
+      hasInitialPositionTarget: boolean
+    }) {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) installScrollerMetrics(node)
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
+        getScrollElement,
+        items: manyItems,
+        scopeKey,
+        tailPaddingEnd: 0,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+        hasInitialPositionTarget,
+      })
+      const bindContainer = useCallback((node: HTMLDivElement | null) => {
+        virtualizer.containerRef(node)
+      }, [virtualizer])
+      const bindRow = useCallback((node: HTMLElement | null) => {
+        measureRowElement(node)
+        if (node && node.style.top !== "") {
+          prePositionedDuringRef += 1
+        }
+      }, [measureRowElement])
+      useLayoutEffect(() => {
+        preLayoutTops = Array.from(
+          scrollerRef.current?.querySelectorAll<HTMLElement>("[data-index]") ?? [],
+        ).map((el) => el.style.top)
+      }, [])
+      const rows = virtualizer.getVirtualItems()
+      return (
+        <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 700, width: 390 }}>
+          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+            {rows.map((virtualRow) => {
+              const item = manyItems[virtualRow.index]
+              if (!item) return null
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  data-row-key={item.key}
+                  ref={bindRow}
+                  className="absolute left-0 w-full"
+                >
+                  {item.key}
+                </div>
+              )
+            })}
+          </div>
+        </div>
       )
-    })
-    act(() => {
-      observerRecord!.callback(
-        [{ target: scroller, contentRect: { width: 640, height: 720 } as DOMRectReadOnly } as unknown as ResizeObserverEntry],
-        {} as ResizeObserver,
-      )
-    })
-    expect(getInitialObservedScrollRect(scopeKey)).toMatchObject({ width: 640, height: 720 })
-    view.unmount()
+    }
+
+    const coldView = render(<PrepositionHarness scopeKey={coldScopeKey} hasInitialPositionTarget={false} />)
+    expect(coldView.container.querySelector('[data-index="0"]')).not.toBeNull()
+    expect(coldView.container.querySelector('[data-index="39"]')).toBeNull()
+    expect(prePositionedDuringRef).toBeGreaterThan(0)
+    expect(preLayoutTops.length).toBeGreaterThan(0)
+    expect(preLayoutTops.every((top) => top.endsWith("px"))).toBe(true)
+    coldView.unmount()
+
+    prePositionedDuringRef = 0
+    preLayoutTops = []
+    const warmView = render(<PrepositionHarness scopeKey={warmScopeKey} hasInitialPositionTarget={false} />)
+    expect(warmView.container.querySelector('[data-index="39"]')).not.toBeNull()
+    expect(warmView.container.querySelector('[data-index="0"]')).toBeNull()
+    expect(prePositionedDuringRef).toBeGreaterThan(0)
+    expect(preLayoutTops.length).toBeGreaterThan(0)
+    expect(preLayoutTops.every((top) => top.endsWith("px"))).toBe(true)
+    warmView.unmount()
+
+    const targetedView = render(<PrepositionHarness scopeKey={warmScopeKey} hasInitialPositionTarget={true} />)
+    expect(targetedView.container.querySelector('[data-index="0"]')).not.toBeNull()
+    expect(targetedView.container.querySelector('[data-index="39"]')).toBeNull()
+    targetedView.unmount()
   })
 })

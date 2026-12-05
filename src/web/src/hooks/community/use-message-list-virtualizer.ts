@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   defaultRangeExtractor,
   observeElementOffset,
@@ -68,6 +68,7 @@ export type UseMessageListVirtualizerOptions = {
   pinnedMessageIds?: readonly (string | null | undefined)[]
   transientPinKey?: string | null
   hasInitialPositionTarget?: boolean
+  deferWarmScrollAttach?: boolean
 }
 
 function areStringArraysEqual(left: readonly string[], right: readonly string[]): boolean {
@@ -132,6 +133,7 @@ export function useMessageListVirtualizer({
   pinnedMessageIds = EMPTY_KEYS,
   transientPinKey = null,
   hasInitialPositionTarget = false,
+  deferWarmScrollAttach = true,
 }: UseMessageListVirtualizerOptions): UseMessageListVirtualizerResult {
   const [initialObserved] = useState(() => {
     const observed = heightCache.getInitialObservedScrollRect?.(scopeKey) ?? null
@@ -144,6 +146,38 @@ export function useMessageListVirtualizer({
   const [viewportWidthBucket, setViewportWidthBucket] = useState<number | undefined>(initialObserved.widthBucket)
   const [remeasureRevision, setRemeasureRevision] = useState(0)
   const [explicitTransientPins, setExplicitTransientPins] = useState<readonly string[]>(EMPTY_KEYS)
+  // On warm mounts where this scope already has a verified viewport rect and
+  // cached tail height at the exact live width bucket (and is opening at the
+  // tail), defer attaching scrollElement to TanStack Virtual by one frame so
+  // `_willUpdate()` skips synchronous `scrollTop` + `_elementMaxScrollOffset()`
+  // reads during the initial mount `useLayoutEffect`. Frame 1 still renders
+  // directly from `initialRect` + `initialOffset`, and `syncLayout` positions
+  // the scroller before paint.
+  const [scrollElementAttached, setScrollElementAttached] = useState(() => {
+    if (!deferWarmScrollAttach || !initialObserved.hasObserved || hasInitialPositionTarget || initialObserved.widthBucket === undefined) {
+      return true
+    }
+    const getCached = heightCache.getCachedItemSize
+    if (!getCached) return true
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const item = items[i]
+      if (item?.kind === "message") {
+        return getCached(scopeKey, item.key, initialObserved.widthBucket) === undefined
+      }
+    }
+    return true
+  })
+  const deferredScrollAttachRef = useRef(!scrollElementAttached)
+  useEffect(() => {
+    if (scrollElementAttached) return
+    const id = requestAnimationFrame(() => setScrollElementAttached(true))
+    return () => cancelAnimationFrame(id)
+  }, [scrollElementAttached])
+  const scrollElementReady = scrollElementAttached || hasInitialPositionTarget
+  const getVirtualizerScrollElement = useCallback(
+    () => (scrollElementReady ? getScrollElement() : null),
+    [getScrollElement, scrollElementReady],
+  )
   const syncOffsetCbRef = useRef<((offset: number, isScrolling: boolean) => void) | null>(null)
   const scrollBridgeControlRef = useRef<ScrollBridgeControl | undefined>(scrollBridgeControl)
   const itemsRef = useRef<FlatItem[]>(items)
@@ -411,7 +445,9 @@ export function useMessageListVirtualizer({
     }
     // On warm switches where this scope already has cached tail heights at the
     // live width bucket, mount directly at the bottom instead of mounting top
-    // rows on Commit 1 and replacing them with bottom rows on Commit 2.
+    // rows on Commit 1 and replacing them with bottom rows on Commit 2. Cold
+    // scopes keep mounting from 0 so rows above an immediate upward scroll are
+    // measured before tail settle and do not shift scrollTop later.
     let lastMsg: FlatItem | undefined
     for (let i = items.length - 1; i >= 0; i -= 1) {
       if (items[i]?.kind === "message") {
@@ -436,7 +472,14 @@ export function useMessageListVirtualizer({
     ) => {
       syncOffsetCbRef.current = cb
       const scrollEl = instance.scrollElement
-      if (scrollEl && scrollEl.scrollTop > 0 && (instance.scrollOffset === null || Math.abs(instance.scrollOffset - scrollEl.scrollTop) > 0.5)) {
+      const shouldSyncZeroFromDeferredAttach = deferredScrollAttachRef.current
+        && instance.scrollOffset !== null
+        && instance.scrollOffset > 0.5
+      if (
+        scrollEl
+        && (scrollEl.scrollTop > 0 || shouldSyncZeroFromDeferredAttach)
+        && (instance.scrollOffset === null || Math.abs(instance.scrollOffset - scrollEl.scrollTop) > 0.5)
+      ) {
         cb(scrollEl.scrollTop, false)
       }
       const unsub = observeElementOffset(instance, (offset) => cb(offset, false))
@@ -533,7 +576,7 @@ export function useMessageListVirtualizer({
     count: items.length,
     initialRect: initialObserved.rect,
     initialOffset,
-    getScrollElement,
+    getScrollElement: getVirtualizerScrollElement,
     getItemKey,
     estimateSize,
     measureElement,
@@ -551,6 +594,17 @@ export function useMessageListVirtualizer({
   const measureRowElement = useCallback(
     (node: HTMLElement | null) => {
       if (node !== null && isCommittingRowsRef.current) {
+        // Pre-position newly mounted rows during React ref attachment (before
+        // virtualizer._willUpdate() runs) so warm measureElement writes match
+        // the existing inline top and avoid dirtying styles before syncLayout.
+        const idx = Number(node.getAttribute(virtualizer.options.indexAttribute))
+        const measurement = Number.isInteger(idx) ? virtualizer.measurementsCache[idx] : undefined
+        if (measurement) {
+          const nextTop = `${measurement.start - virtualizer.options.scrollMargin}px`
+          if (node.style.top !== nextTop) {
+            node.style.top = nextTop
+          }
+        }
         pendingMountNodesRef.current.push(node)
         return
       }

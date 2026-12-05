@@ -3159,6 +3159,7 @@
       "source": "src/web/src/components/community/channels/thread-split-view.tsx",
       "application": "Web",
       "candidates": [
+        "ThreadSplitPanelGroup",
         "ThreadSplitView"
       ],
       "kind": "composition",
