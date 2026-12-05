@@ -320,15 +320,17 @@ describe("renderBotListView", () => {
     expect(ui.queryByTestId(tid.myBotsBilling)).toBeNull()
   })
 
-  it("keeps the same outer/back-bar contract in loading, empty, and populated branches", () => {
+  it("keeps the same outer/back-bar contract in loading, error, empty, and populated branches", () => {
     const onBack = vi.fn()
     const loadingRenderer = render(React.createElement(BotListSkeleton, { onBack }))
     expect(loadingRenderer.container.querySelectorAll('[data-slot="loading-back-placeholder"]'))
       .toHaveLength(1)
     expect(loadingRenderer.queryAllByRole("button", { name: "Back" })).toHaveLength(0)
+    expect(withClassFragment(loadingRenderer.container, "hidden h-6 w-24 rounded sm:block")).toHaveLength(1)
     loadingRenderer.unmount()
 
     const states = [
+      controller({ initialError: true }),
       controller(),
       controller({ bots: [{ id: "b1" }] as BotListController["bots"] }),
     ]
@@ -338,12 +340,15 @@ describe("renderBotListView", () => {
         .not.toHaveLength(0)
       const back = renderer.getByRole("button", { name: "Back" })
       expect(back.parentElement?.className).toBe(
-        "flex h-12 shrink-0 items-center gap-2 border-b border-border/40 px-6 sm:hidden",
+        "flex h-12 shrink-0 items-center gap-2 border-b border-border/40 px-4 sm:hidden",
       )
+      if (state.bots.length > 0) {
+        expect(renderer.getByRole("heading", { name: "My Bots", level: 1 })).toHaveClass("max-sm:sr-only")
+      }
       fireEvent.click(back)
       renderer.unmount()
     }
-    expect(onBack).toHaveBeenCalledTimes(2)
+    expect(onBack).toHaveBeenCalledTimes(3)
   })
 })
 

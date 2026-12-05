@@ -7,7 +7,7 @@ import { getCommunityRuntime, useCommunityRuntime } from "@/stores/community/run
 import { useCallback, useEffect, useRef, type ReactNode } from "react"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { toast } from "sonner"
-import { ChevronLeft } from "@/components/icons/lucide";
+import { HomeMobileHeader } from "../home-mobile-header"
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -56,10 +56,9 @@ import { GuideMeAvatarMotion } from "./guide-me-avatar-motion"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { useSkeletonRevealMotion } from "@/hooks/use-surface-continuity-motion"
 
-const MACHINE_LIST_HEADING_CLASS =
-  "flex flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:justify-between"
-const MACHINE_LIST_HEADING_COPY_CLASS = "flex min-w-0 flex-col gap-1"
-const MACHINE_LIST_HEADING_ACTION_CLASS = "w-full sm:w-fit sm:shrink-0"
+const MACHINE_LIST_HEADING_CLASS = "flex items-center justify-between gap-4"
+const MACHINE_LIST_HEADING_COPY_CLASS = "flex min-w-0 flex-1 flex-col gap-1"
+const MACHINE_LIST_HEADING_ACTION_CLASS = "w-fit shrink-0"
 
 // Loading placeholder shaped like a real MachineCard (size-10 rounded-xl icon +
 // name row + meta lines + trailing kebab slot) so the list doesn't reflow when
@@ -93,26 +92,6 @@ function MachineListContent({ heading, cards }: { heading: ReactNode; cards: Rea
   )
 }
 
-function machineBackBar(onBack?: () => void, reserveBackSlot = false) {
-  return onBack || reserveBackSlot ? (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border/40 px-6 sm:hidden">
-      {onBack ? (
-        <Button variant="ghost" size="icon-sm" onClick={onBack} className="text-muted-foreground hover:text-foreground" aria-label="Back">
-          <ChevronLeft className="size-5" />
-        </Button>
-      ) : (
-        <Skeleton data-slot="loading-back-placeholder" aria-hidden className="size-8 shrink-0 rounded-md" />
-      )}
-      <span
-        data-testid={tid.machineGuideIntroSource}
-        className="ml-1 truncate text-base font-semibold"
-      >
-        Machines
-      </span>
-    </header>
-  ) : null
-}
-
 export function MachineListSkeleton({
   onBack,
   reserveBackSlot = false,
@@ -122,7 +101,7 @@ export function MachineListSkeleton({
 } = {}) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {machineBackBar(undefined, reserveBackSlot || Boolean(onBack))}
+      <HomeMobileHeader title="Machines" reserveBackSlot={reserveBackSlot || Boolean(onBack)} titleTestId={tid.machineGuideIntroSource} />
       <MachineListContent
         heading={(
           <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASS}>
@@ -131,7 +110,7 @@ export function MachineListSkeleton({
               <Skeleton aria-hidden className="h-11 w-36 max-w-full rounded-sm sm:h-6" />
             </div>
             <div data-slot="community-machines-heading-action" className={MACHINE_LIST_HEADING_ACTION_CLASS}>
-              <Skeleton className="h-11 w-full rounded-md sm:h-9 sm:w-36" />
+              <Skeleton className="h-8 w-36 rounded-md" />
             </div>
           </header>
         )}
@@ -382,7 +361,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     ? bots.filter((b) => b.machineId === confirmDelete.id)
     : []
 
-  const backBar = machineBackBar(onBack)
+  const backBar = <HomeMobileHeader title="Machines" onBack={onBack} titleTestId={tid.machineGuideIntroSource} />
   const limitDialog = <MachineLimitDialog open={limitOpen} onOpenChange={setLimitOpen} onViewPlan={viewPlan} limit={capacity?.limit ?? 0} reconnect={pairMode.kind === "reconnect"} />
   const usage = <MachineCapacityUsage summary={capacity} onViewPlan={viewPlan} />
   const onLimitReached = useCallback(async () => {
@@ -406,7 +385,14 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
     return <MachineListSkeleton onBack={onBack} />
   }
 
-  if (queryError && machinesData === undefined) return <ConversationResolutionErrorFrame as="div" title="Couldn't load your machines" retrying={retryingMachines} onRetry={() => { void retryMachines() }} />
+  if (queryError && machinesData === undefined) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {backBar}
+        <ConversationResolutionErrorFrame as="div" title="Couldn't load your machines" retrying={retryingMachines} onRetry={() => { void retryMachines() }} />
+      </div>
+    )
+  }
 
   if (machines.length === 0) {
     return (
@@ -478,7 +464,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         heading={(
           <header data-slot="community-machines-heading" className={MACHINE_LIST_HEADING_CLASS}>
             <div data-slot="community-machines-heading-copy" className={MACHINE_LIST_HEADING_COPY_CLASS}>
-              <h1 className={onBack ? "hidden text-xl font-medium text-foreground sm:block" : "text-xl font-medium text-foreground"}>Machines</h1>
+              <h1 className={onBack ? "text-xl font-medium text-foreground max-sm:sr-only" : "text-xl font-medium text-foreground"}>Machines</h1>
               {usage}
             </div>
             <div
@@ -488,9 +474,8 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
             >
               <Button
                 data-testid={tid.machinePairOpen}
-                className="min-h-11 w-full sm:min-h-9 sm:w-auto"
                 onClick={openPair}
-              disabled={capacityPending}
+                disabled={capacityPending}
               >
                 Connect a machine
               </Button>

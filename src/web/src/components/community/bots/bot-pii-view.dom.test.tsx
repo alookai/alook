@@ -42,11 +42,9 @@ it("clears draft input when switching bots, account epochs, or leaving an inacti
 
 it("shows filters and playground together and spins refresh while waiting", () => {
   const view = render(<BotPiiView />)
-  expect(screen.getAllByRole("tab")).toHaveLength(1)
-  expect(screen.getByRole("tab", { name: "Privacy filters" })).toHaveAttribute("aria-selected", "true")
-  expect(screen.queryByRole("tab", { name: "Playground" })).toBeNull()
+  expect(screen.queryByRole("tablist")).toBeNull()
   expect(screen.getByRole("heading", { name: "Hide sensitive info before sending", level: 2 })).toBeVisible()
-  const headings = Array.from(screen.getByRole("tabpanel").querySelectorAll("h2,h3")).map(heading => heading.textContent)
+  const headings = Array.from(screen.getByRole("region", { name: "Privacy" }).querySelectorAll("h2,h3")).map(heading => heading.textContent)
   expect(headings).toEqual(["Hide sensitive info before sending", "Active filters", "Test a message"])
   expect(screen.getByRole("heading", { name: "Test a message", level: 3 })).toBeVisible()
   expect(screen.getByLabelText("Original message")).toBeVisible()

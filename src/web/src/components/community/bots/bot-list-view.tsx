@@ -1,5 +1,5 @@
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
-import { BarChart3, Bot, ChevronLeft, HelpCircle } from "@/components/icons/lucide";
+import { BarChart3, Bot, HelpCircle } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Card } from "@/components/ui/card"
@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { CreateTile } from "@/components/community/onboarding-tiles/create-tile"
 import { tid } from "@/lib/community/testids"
+import { HomeMobileHeader } from "../home-mobile-header"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { BotActiveSummary } from "./bot-active-summary"
 import { BotTokenUsagePanel, BotTokenUsageSkeleton } from "./bot-token-usage-chart"
@@ -32,27 +33,6 @@ function BotCardSkeleton() {
   )
 }
 
-function botBackBar(onBack?: () => void, reserveBackSlot = false) {
-  return onBack || reserveBackSlot ? (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border/40 px-6 sm:hidden">
-      {onBack ? (
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={onBack}
-          className="text-muted-foreground hover:text-foreground"
-          aria-label="Back"
-        >
-          <ChevronLeft className="size-5" />
-        </Button>
-      ) : (
-        <Skeleton data-slot="loading-back-placeholder" aria-hidden className="size-8 shrink-0 rounded-md" />
-      )}
-      <span className="ml-1 truncate text-base font-semibold">My Bots</span>
-    </header>
-  ) : null
-}
-
 export function BotListSkeleton({
   onBack,
   reserveBackSlot = false,
@@ -62,14 +42,15 @@ export function BotListSkeleton({
   reserveBackSlot?: boolean
   activeTab?: BotListController["activeTab"]
 } = {}) {
+  const showBackBar = reserveBackSlot || Boolean(onBack)
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {botBackBar(undefined, reserveBackSlot || Boolean(onBack))}
+      <HomeMobileHeader title="My Bots" reserveBackSlot={showBackBar} />
       <ScrollArea className="min-h-0 flex-1" viewportClassName="scroll-fade-y scroll-fade-4" contentClassName="flex flex-col gap-6 p-6">
         <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-col gap-6`}>
           <header className="flex items-center justify-between gap-4">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <Skeleton className="h-6 w-24 rounded" />
+              <Skeleton className={showBackBar ? "hidden h-6 w-24 rounded sm:block" : "h-6 w-24 rounded"} />
               <Skeleton className="h-4 w-full max-w-80 rounded" />
             </div>
             <div className="flex items-center gap-1">
@@ -109,13 +90,20 @@ export function renderBotListView(
   controller: BotListController,
   overlaySlots?: ReturnType<typeof renderBotListOverlaySlots>,
 ) {
-  const backBar = botBackBar(onBack)
+  const backBar = <HomeMobileHeader title="My Bots" onBack={onBack} />
 
   if (controller.isLoading && controller.bots.length === 0) {
     return <BotListSkeleton onBack={onBack} activeTab={controller.activeTab} />
   }
 
-  if (controller.initialError) return <ConversationResolutionErrorFrame as="div" retrying={controller.retryingInitialLoad} onRetry={controller.retryInitialLoad} />
+  if (controller.initialError) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {backBar}
+        <ConversationResolutionErrorFrame as="div" retrying={controller.retryingInitialLoad} onRetry={controller.retryInitialLoad} />
+      </div>
+    )
+  }
 
   const overlays = overlaySlots ?? renderBotListOverlaySlots(controller)
 
@@ -164,7 +152,7 @@ export function renderBotListView(
         <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-col gap-6`}>
           <header className="flex items-center justify-between gap-4">
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <h1 className="text-xl font-medium text-foreground">My Bots</h1>
+              <h1 className={onBack ? "text-xl font-medium text-foreground max-sm:sr-only" : "text-xl font-medium text-foreground"}>My Bots</h1>
               <BotActiveSummary onViewPlan={controller.viewPlan} summary={controller.planSummary} isFounder={controller.planSummary?.isFounder} />
             </div>
             <div className="flex items-center gap-1">

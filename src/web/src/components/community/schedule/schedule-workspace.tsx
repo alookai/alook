@@ -242,13 +242,13 @@ export function ScheduleWorkspace({
       <header className="relative shrink-0 border-b border-border/55 bg-background px-4 py-2.5 sm:px-6 sm:py-3">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <div className="flex items-center justify-between gap-2 sm:flex-col sm:items-start sm:gap-0.5">
-            <div className="flex min-w-0 items-center gap-1">
+            <div className="flex min-w-0 items-center gap-2">
               {onBack ? (
                 <Button
                   type="button"
                   variant="ghost"
-                  size="icon"
-                  className="-ml-2.5 size-11 shrink-0 text-muted-foreground hover:text-foreground sm:hidden"
+                  size="icon-sm"
+                  className="shrink-0 text-muted-foreground hover:text-foreground sm:hidden"
                   aria-label="Back"
                   onClick={onBack}
                 >

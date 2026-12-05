@@ -429,8 +429,8 @@ export function FriendsPage({
       onValueChange={(value) => onActiveTabChange?.(value as "all" | "new")}
       className="min-h-0 flex-1"
     >
-      <div className="shrink-0 px-4">
-        <header data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex min-h-12 items-center gap-2 border-b border-border/40 pt-4 pb-2.5`}>
+      <div className="shrink-0 px-4 max-sm:border-b max-sm:border-border/40">
+        <header data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex h-12 items-center gap-2 sm:h-auto sm:min-h-12 sm:border-b sm:border-border/40 sm:pt-4 sm:pb-2.5`}>
           {onBack && (
             <Button variant="ghost" size="icon-sm" onClick={onBack} className="shrink-0 text-muted-foreground hover:text-foreground sm:hidden" aria-label="Back"><ChevronLeft className="size-5" /></Button>
           )}

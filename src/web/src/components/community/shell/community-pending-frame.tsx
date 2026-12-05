@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react"
 import { BotListSkeleton } from "@/components/community/bots/bot-list-view"
+import { BotPiiSkeleton } from "@/components/community/bots/bot-pii-panel"
 import { SchedulePageSkeleton } from "@/components/community/schedule/schedule-skeleton"
 import { ConversationResolutionPendingFrame } from "@/components/community/channels/conversation-resolution-pending-frame"
 import { DmLoadingFrame } from "@/components/community/channels/dm-loading-frame"
@@ -53,7 +54,7 @@ export function CommunityPendingFrame({
   let content: ReactNode
   switch (plan.main.kind) {
     case "privacy":
-      content = <RouteResolutionPendingFrame />
+      content = <BotPiiSkeleton reserveBackSlot={reserveMeBackSlot} />
       break
     case "schedule":
       content = <SchedulePageSkeleton reserveBackSlot={reserveMeBackSlot} />
