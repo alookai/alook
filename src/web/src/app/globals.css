@@ -91,39 +91,6 @@
   user-select: none;
 }
 
-.community-ws-connecting-text {
-  display: inline-flex;
-  gap: 1px;
-  line-height: 1;
-}
-
-.community-ws-connecting-letter {
-  display: inline-block;
-  opacity: 0.4;
-  animation: community-ws-connecting-letter 1.8s ease-in-out infinite;
-  will-change: opacity;
-}
-
-
-
-@keyframes community-ws-connecting-letter {
-  0%,
-  100% {
-    opacity: 0.4;
-  }
-
-  50% {
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .community-ws-connecting-letter {
-    animation: none;
-    opacity: 1;
-  }
-}
-
 .community-guide-me {
   position: relative;
   display: inline-flex;
@@ -776,33 +743,6 @@
 }
 
 /* ─── Use Cases demo panel ─── */
-.usecase-demo-panel {
-  --background: oklch(0.995 0.003 80);
-  --foreground: oklch(0.18 0.01 60);
-  --card: oklch(1 0.003 80);
-  --primary: oklch(0.25 0.012 60);
-  --primary-foreground: oklch(0.985 0.005 80);
-  --muted: oklch(0.93 0.008 80);
-  --muted-foreground: oklch(0.42 0.01 60);
-  --accent: oklch(0.92 0.012 80);
-  --border: oklch(0.915 0.008 80);
-  background-color: oklch(0.995 0.003 80);
-  color: oklch(0.18 0.01 60);
-}
-
-.usecase-anim-item {
-  opacity: 0;
-  transform: translateY(8px);
-  animation: usecase-fade-up 0.4s ease-out forwards;
-}
-
-@keyframes usecase-fade-up {
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 .usecase-demo-slide-left {
   animation: ipod-slide-in-left 0.4s cubic-bezier(0.25, 1, 0.5, 1) both;
 }
@@ -844,8 +784,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-
-  .usecase-anim-item,
   .usecase-demo-slide-left,
   .usecase-demo-slide-right {
     opacity: 1;
@@ -1588,57 +1526,6 @@
   }
 }
 
-@keyframes glow-border-spin {
-  0% {
-    --glow-angle: 0deg;
-  }
-
-  100% {
-    --glow-angle: 360deg;
-  }
-}
-
-@keyframes glow-border-breathe {
-
-  0%,
-  100% {
-    opacity: 0.5;
-  }
-
-  50% {
-    opacity: 1;
-  }
-}
-
-@property --glow-angle {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
-}
-
-.glow-border {
-  position: relative;
-  isolation: isolate;
-}
-
-.glow-border::before {
-  content: "";
-  position: absolute;
-  inset: -3px;
-  border-radius: inherit;
-  padding: 3px;
-  background: conic-gradient(from var(--glow-angle),
-      transparent 25%,
-      var(--primary) 50%,
-      transparent 75%);
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  animation: glow-border-spin 3s linear infinite, glow-border-breathe 2s ease-in-out infinite;
-  pointer-events: none;
-}
-
 @keyframes user-bar-running-bots-breathe {
   0%,
   100% {
@@ -2053,10 +1940,6 @@
   text-decoration-thickness: 1.5px;
 }
 
-.markdown-user .mention-highlight {
-  text-decoration-color: var(--primary-foreground);
-}
-
 /* Channel-ref chip (composer `/`-autocomplete) — same underline treatment
    as `.mention-highlight` so the two in-editor pills read consistently. */
 .channel-ref-highlight {
@@ -2209,37 +2092,6 @@
 .markdown-chat blockquote > :last-child,
 .markdown-chat blockquote [data-slot="message-blockquote-content"] > :last-child {
   margin-bottom: 0;
-}
-
-/* User bubble markdown — inherit text color from primary-foreground parent */
-.markdown-user,
-.markdown-user code:not(pre code) {
-  color: inherit;
-  background: transparent;
-}
-
-.markdown-user code:not(pre code) {
-  background: oklch(from var(--primary-foreground) l c h / 0.15);
-}
-
-.markdown-user blockquote {
-  border-left-color: oklch(from var(--primary-foreground) l c h / 0.4);
-  color: inherit;
-  opacity: 0.85;
-}
-
-.markdown-user a {
-  color: inherit;
-  text-decoration-color: oklch(from var(--primary-foreground) l c h / 0.6);
-}
-
-.markdown-user th {
-  background: oklch(from var(--primary-foreground) l c h / 0.1);
-}
-
-.markdown-user th,
-.markdown-user td {
-  border-color: oklch(from var(--primary-foreground) l c h / 0.2);
 }
 
 /* ── TipTap editor styles ── */
@@ -2554,39 +2406,6 @@
 .chat-placeholder-overlay[data-visible="false"] {
   opacity: 0;
   visibility: hidden;
-}
-
-/* ── Blog: Editorial body text ── */
-.blog-content-editorial {
-  font-family: var(--font-dm-sans);
-  word-spacing: 0.045em;
-  letter-spacing: 0.007em;
-}
-
-.blog-content-editorial h2 {
-  font-family: var(--font-dm-sans);
-  word-spacing: normal;
-  letter-spacing: -0.02em;
-}
-
-/* ── Blog: Editorial drop cap ── */
-.blog-content-editorial>p:first-of-type::first-letter {
-  font-family: var(--font-dm-sans);
-  font-size: 3.6em;
-  font-weight: 600;
-  float: left;
-  line-height: 0.75;
-  margin-right: 0.04em;
-  margin-top: 0.06em;
-  padding-bottom: 0.03em;
-  color: var(--foreground);
-}
-
-/* ── Blog: responsive h2 (arbitrary variants don't support sm: inside [&_]) ── */
-@media (min-width: 640px) {
-  .blog-content-editorial h2 {
-    font-size: 1.875rem;
-  }
 }
 
 /* ── Blog: Shiki syntax highlighting (rehype-pretty-code v0.14+) ── */
@@ -3371,91 +3190,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
 
 
 /* ── Avatar hover animations ── */
-[data-avatar-shape],
-[data-avatar-eyes],
-[data-avatar-nose] {
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-@keyframes avatar-shape-bounce {
-
-  0%,
-  100% {
-    scale: 1;
-  }
-
-  50% {
-    scale: 1.08;
-  }
-}
-
-@keyframes avatar-head-tilt {
-
-  0%,
-  100% {
-    rotate: 0;
-  }
-
-  30% {
-    rotate: -4deg;
-  }
-
-  70% {
-    rotate: 4deg;
-  }
-}
-
-@keyframes avatar-shake {
-
-  0%,
-  100% {
-    translate: 0;
-  }
-
-  15% {
-    translate: -3px 0;
-  }
-
-  35% {
-    translate: 3px 0;
-  }
-
-  55% {
-    translate: -2px 0;
-  }
-
-  75% {
-    translate: 2px 0;
-  }
-}
-
-@keyframes avatar-wobble {
-
-  0%,
-  100% {
-    rotate: 0;
-  }
-
-  15% {
-    rotate: -6deg;
-  }
-
-  35% {
-    rotate: 5deg;
-  }
-
-  55% {
-    rotate: -3deg;
-  }
-
-  75% {
-    rotate: 2deg;
-  }
-}
-
 @keyframes avatar-pulse {
-
   0%,
   100% {
     scale: 1;
@@ -3470,34 +3205,7 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   }
 }
 
-@keyframes avatar-spin {
-  0% {
-    rotate: 0;
-  }
-
-  100% {
-    rotate: 360deg;
-  }
-}
-
-@keyframes avatar-jelly {
-
-  0%,
-  100% {
-    scale: 1 1;
-  }
-
-  30% {
-    scale: 1.1 0.9;
-  }
-
-  65% {
-    scale: 0.95 1.05;
-  }
-}
-
 @keyframes avatar-float {
-
   0%,
   100% {
     translate: 0 0;
@@ -3512,79 +3220,17 @@ html.dark .blog-content [data-rehype-pretty-code-figure] span {
   }
 }
 
-@keyframes avatar-nod {
-
-  0%,
-  100% {
-    rotate: 0;
-  }
-
-  50% {
-    rotate: 8deg;
-  }
-}
-
-.avatar-anim-shape-bounce [data-avatar-shape] {
-  animation: avatar-shape-bounce 500ms ease-in-out infinite;
-}
-
-.avatar-anim-head-tilt [data-avatar-shape],
-.avatar-anim-head-tilt [data-avatar-eyes],
-.avatar-anim-head-tilt [data-avatar-nose] {
-  animation: avatar-head-tilt 600ms ease-in-out infinite;
-}
-
-.avatar-anim-shake {
-  animation: avatar-shake 400ms ease-in-out infinite;
-}
-
-.avatar-anim-wobble [data-avatar-shape],
-.avatar-anim-wobble [data-avatar-eyes],
-.avatar-anim-wobble [data-avatar-nose] {
-  animation: avatar-wobble 800ms ease-in-out infinite;
-}
-
 .avatar-anim-pulse {
   animation: avatar-pulse 600ms ease-in-out infinite;
-}
-
-.avatar-anim-spin [data-avatar-shape] {
-  animation: avatar-spin 700ms ease-in-out infinite;
-}
-
-.avatar-anim-jelly [data-avatar-shape] {
-  animation: avatar-jelly 500ms ease-in-out infinite;
 }
 
 .avatar-anim-float {
   animation: avatar-float 800ms ease-in-out infinite;
 }
 
-.avatar-anim-nod [data-avatar-shape],
-.avatar-anim-nod [data-avatar-eyes],
-.avatar-anim-nod [data-avatar-nose] {
-  animation: avatar-nod 500ms ease-in-out infinite;
-}
-
-
 @media (prefers-reduced-motion: reduce) {
-
-
-  .avatar-anim-shape-bounce [data-avatar-shape],
-  .avatar-anim-head-tilt [data-avatar-shape],
-  .avatar-anim-head-tilt [data-avatar-eyes],
-  .avatar-anim-head-tilt [data-avatar-nose],
-  .avatar-anim-shake,
-  .avatar-anim-wobble [data-avatar-shape],
-  .avatar-anim-wobble [data-avatar-eyes],
-  .avatar-anim-wobble [data-avatar-nose],
   .avatar-anim-pulse,
-  .avatar-anim-spin [data-avatar-shape],
-  .avatar-anim-jelly [data-avatar-shape],
-  .avatar-anim-float,
-  .avatar-anim-nod [data-avatar-shape],
-  .avatar-anim-nod [data-avatar-eyes],
-  .avatar-anim-nod [data-avatar-nose] {
+  .avatar-anim-float {
     animation: none !important;
   }
 }
