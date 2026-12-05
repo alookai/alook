@@ -108,6 +108,56 @@ index e30194f7cbd0d0760df06f4e2893c0830f595fb4..b7a92f62266ba8b19226ad5ee3f327ee
    /**
     * A parent element to render the portal element into.
     */
+diff --git a/drawer/root/useDrawerSnapPoints.js b/drawer/root/useDrawerSnapPoints.js
+index 983dee44f7acca8c014dbb52ada24d16d8934e33..2f9ac0471e51696b5f9e8cb47718cdfb7a895fca 100644
+--- a/drawer/root/useDrawerSnapPoints.js
++++ b/drawer/root/useDrawerSnapPoints.js
+@@ -86,7 +86,11 @@ function useDrawerSnapPoints() {
+       setRootFontSize(fontSize);
+     }
+   });
++  const hasSnapPoints = Boolean(snapPoints && snapPoints.length > 0);
+   (0, _useIsoLayoutEffect.useIsoLayoutEffect)(() => {
++    if (!hasSnapPoints) {
++      return undefined;
++    }
+     measureViewportHeight();
+     if (!viewportElement || typeof ResizeObserver !== 'function') {
+       return undefined;
+@@ -96,7 +100,7 @@ function useDrawerSnapPoints() {
+     return () => {
+       resizeObserver.disconnect();
+     };
+-  }, [measureViewportHeight, viewportElement]);
++  }, [hasSnapPoints, measureViewportHeight, viewportElement]);
+   const resolvedSnapPoints = React.useMemo(() => {
+     if (!snapPoints || snapPoints.length === 0 || viewportHeight <= 0 || popupHeight <= 0) {
+       return [];
+diff --git a/drawer/root/useDrawerSnapPoints.mjs b/drawer/root/useDrawerSnapPoints.mjs
+index 1a0f9d7b9a2ddd68f3b4a19038af9720cf2c3544..d5c4ef5a92814a19c9e51f863c11acf4b0b6566b 100644
+--- a/drawer/root/useDrawerSnapPoints.mjs
++++ b/drawer/root/useDrawerSnapPoints.mjs
+@@ -78,7 +78,11 @@ export function useDrawerSnapPoints() {
+       setRootFontSize(fontSize);
+     }
+   });
++  const hasSnapPoints = Boolean(snapPoints && snapPoints.length > 0);
+   useIsoLayoutEffect(() => {
++    if (!hasSnapPoints) {
++      return undefined;
++    }
+     measureViewportHeight();
+     if (!viewportElement || typeof ResizeObserver !== 'function') {
+       return undefined;
+@@ -88,7 +92,7 @@ export function useDrawerSnapPoints() {
+     return () => {
+       resizeObserver.disconnect();
+     };
+-  }, [measureViewportHeight, viewportElement]);
++  }, [hasSnapPoints, measureViewportHeight, viewportElement]);
+   const resolvedSnapPoints = React.useMemo(() => {
+     if (!snapPoints || snapPoints.length === 0 || viewportHeight <= 0 || popupHeight <= 0) {
+       return [];
 diff --git a/scroll-area/viewport/ScrollAreaViewport.js b/scroll-area/viewport/ScrollAreaViewport.js
 index 602ff90fc833c6a94389e6a487279f8ec030715c..f963db3f0241131c047676ec84e215f7a8d1b2c9 100644
 --- a/scroll-area/viewport/ScrollAreaViewport.js
