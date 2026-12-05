@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url"
 const ROOT = fileURLToPath(new URL("../..", import.meta.url))
 export const E2E_SPEC_ROOT = "src/web/src/test/e2e-ui"
 export const E2E_TARGET_SHARDS = 13
+export const E2E_SUBSET_SHARD_WEIGHT = 16
 export const E2E_TARGET_SECONDS = 240
 export const E2E_DEFAULT_CASE_TIMEOUT_MS = 60_000
 export const E2E_TIMEOUT_WEIGHT_FACTOR = 0.75
@@ -216,13 +217,21 @@ export function validateNativeUiFacts(facts, requested) {
   return facts
 }
 
-export function queryNativeUiFacts(specs, { root = ROOT, shardCount = E2E_TARGET_SHARDS, execute } = {}) {
+export function selectUiShardCount(specs, weights, requested) {
+  if (requested !== undefined && requested !== null && requested !== "") return Number(requested)
+  const selection = sorted(specs.map(normalize))
+  if (selection.includes("all")) return E2E_TARGET_SHARDS
+  const totalWeight = Object.values(weights).reduce((sum, value) => sum + value, 0)
+  return Math.max(1, Math.min(E2E_TARGET_SHARDS, Math.ceil(totalWeight / E2E_SUBSET_SHARD_WEIGHT)))
+}
+
+export function queryNativeUiFacts(specs, { root = ROOT, shardCount, execute } = {}) {
   if (!Array.isArray(specs) || !specs.length || specs.some(spec => typeof spec !== "string")
     || new Set(specs).size !== specs.length || (specs.includes("all") && specs.length !== 1)) throw new Error("invalid UI selection")
   const all = listPlaywrightTests({ root, specs, execute })
   if (!all.files.length) throw new Error("selected UI files have no native registrations")
   const weights = computeSpecWeights(all.files, all.cases, root)
-  const shards = partitionSpecsLpt(all.files, all.cases, weights, shardCount)
+  const shards = partitionSpecsLpt(all.files, all.cases, weights, selectUiShardCount(specs, weights, shardCount))
   return validateNativeUiFacts({
     version: 2,
     playwright_version: resolvePlaywrightVersion(),
@@ -250,7 +259,7 @@ export function runCli(argv, { root = ROOT, execute } = {}) {
   const args = {}
   for (let index = 0; index < argv.length; index += 2) args[argv[index].replace(/^--/, "")] = argv[index + 1]
   const specs = args["specs-json"] ? JSON.parse(args["specs-json"]) : ["all"]
-  const facts = queryNativeUiFacts(specs, { root, shardCount: args.shards || E2E_TARGET_SHARDS, execute })
+  const facts = queryNativeUiFacts(specs, { root, shardCount: args.shards ? Number(args.shards) : undefined, execute })
   const matrix = createE2eMatrix(facts)
   const minWeight = Math.min(...matrix.include.map(part => part.weight))
   const maxWeight = Math.max(...matrix.include.map(part => part.weight))

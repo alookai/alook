@@ -237,6 +237,13 @@ describe("canonical execution plan", () => {
     ["src/ws-do/wrangler.toml", false],
     ["src/web/eslint.config.mjs", false],
     ["src/web/blog/src/content/ai-agent-communication.mdx", false],
+    ["src/daemon/src/drivers/systemPrompt.ts", false],
+    ["src/app/src/index.ts", false],
+    ["src/page-host/src/index.mjs", false],
+    ["src/web/src/app/discord-alternative/page.tsx", false],
+    ["src/web/src/lib/seo/public-page-metadata.ts", false],
+    ["src/web/src/lib/root-sitemap.ts", false],
+    ["src/web/src/lib/analytics-consent.ts", false],
     ["CONTRIBUTING.md", false],
     ["src/web/src/app/api/community/billing/route.ts", true],
     ["src/web/src/lib/community/server-directory.server.ts", true],
@@ -355,6 +362,54 @@ describe("canonical execution plan", () => {
     ]))
     expect(new Set(mixed.ui.specs).size).toBe(mixed.ui.specs.length)
     expect(projectPlan(mixed).e2e_matrix).not.toContain('"all"')
+  })
+
+  it("scopes server-rail, shell-layout, channels, bots, settings, and marketing UI PRs without full E2E or backend E2E", () => {
+    for (const [path, expectedSpec] of [
+      ["src/web/src/components/community/shell/server-rail.tsx", "37-server-rail-dnd.spec.ts"],
+      ["src/web/src/hooks/use-server-rail-active-tab.ts", "40-account-unread-and-rail.spec.ts"],
+      ["src/web/src/components/community/shell/community-shell-layout.tsx", "45-desktop-thread-split-view.spec.ts"],
+      ["src/web/src/components/community/channels/dm-view.tsx", "65-group-dm.spec.ts"],
+      ["src/web/src/components/community/bots/bot-list-card.tsx", "30-bot-lifecycle-audit-modal.spec.ts"],
+      ["src/web/src/components/community/settings/create-server-dialog.tsx", "06-channel-member-admin.spec.ts"],
+      ["src/web/src/app/discord-alternative/page.tsx", "19-marketing-seo.spec.ts"],
+      ["src/web/src/lib/root-sitemap.ts", "19-marketing-seo.spec.ts"],
+    ]) {
+      const result = plan([path])
+      expect(result.full, path).toBe(false)
+      expect(result.ui.specs, path).not.toContain("all")
+      expect(result.ui.specs, path).toContain(expectedSpec)
+      expect(result.ui.specs, path).not.toContain("54-blog-multizone.spec.ts")
+      expect(result.jobs.e2e, path).toBe(false)
+      expect(result.jobs.app_packed_artifact, path).toBe(false)
+      expect(result.jobs.db_query_check, path).toBe(false)
+    }
+  })
+
+  it("skips Storybook on backend-only Web API changes while keeping backend E2E, DB check, and packed app verification", () => {
+    const api = plan(["src/web/src/app/api/community/billing/route.ts"])
+    expect(api.full).toBe(false)
+    expect(api.jobs.storybook_audit).toBe(false)
+    expect(api.jobs.e2e).toBe(true)
+    expect(api.jobs.app_packed_artifact).toBe(true)
+    expect(api.jobs.db_query_check).toBe(true)
+
+    const mixed = plan([
+      "src/web/src/components/community/shell/server-rail.tsx",
+      "src/web/src/app/api/community/billing/route.ts",
+    ])
+    expect(mixed.jobs.storybook_audit).toBe(true)
+    expect(mixed.jobs.e2e).toBe(true)
+    expect(mixed.jobs.app_packed_artifact).toBe(true)
+    expect(mixed.jobs.db_query_check).toBe(true)
+  })
+
+  it("keeps 54-blog-multizone when public layout or landing footer changes even alongside localized community UI", () => {
+    const result = plan(["src/web/src/components/home/landing-footer.tsx"])
+    expect(result.full).toBe(false)
+    expect(result.ui.specs).toContain("19-marketing-seo.spec.ts")
+    expect(result.ui.specs).toContain("54-blog-multizone.spec.ts")
+    expect(result.jobs.blog_build).toBe(true)
   })
 
   it("keeps direct browser edits and expands removed specs, shared helpers and unclassified runtime inputs", () => {
