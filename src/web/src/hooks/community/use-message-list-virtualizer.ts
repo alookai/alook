@@ -405,23 +405,12 @@ export function useMessageListVirtualizer({
       return currentTop
     }
     const widthBucket = initialObserved.widthBucket
-    const getCached = heightCache.getCachedItemSize
-    if (widthBucket === undefined || !getCached) {
+    if (!initialObserved.hasObserved || widthBucket === undefined) {
       return 0
     }
-    // On warm switches where this scope already has cached tail heights at the
-    // live width bucket, mount directly at the bottom instead of mounting top
-    // rows on Commit 1 and replacing them with bottom rows on Commit 2.
-    let lastMsg: FlatItem | undefined
-    for (let i = items.length - 1; i >= 0; i -= 1) {
-      if (items[i]?.kind === "message") {
-        lastMsg = items[i]
-        break
-      }
-    }
-    if (!lastMsg || getCached(scopeKey, lastMsg.key, widthBucket) === undefined) {
-      return 0
-    }
+    // Once we have an observed scroll rect for this window width, mount
+    // directly at the estimated/cached tail instead of mounting top rows on
+    // Commit 1 and replacing them with bottom rows on Commit 2.
     let total = tailPaddingEnd
     for (let i = 0; i < items.length; i += 1) {
       total += heightCache.resolveItemSize(scopeKey, items[i]!, widthBucket)
@@ -551,6 +540,17 @@ export function useMessageListVirtualizer({
   const measureRowElement = useCallback(
     (node: HTMLElement | null) => {
       if (node !== null && isCommittingRowsRef.current) {
+        // Pre-position newly mounted rows during React ref attachment (before
+        // virtualizer._willUpdate() runs) so warm measureElement writes match
+        // the existing inline top and avoid dirtying styles before syncLayout.
+        const idx = Number(node.getAttribute(virtualizer.options.indexAttribute))
+        const measurement = Number.isInteger(idx) ? virtualizer.measurementsCache[idx] : undefined
+        if (measurement) {
+          const nextTop = `${measurement.start - virtualizer.options.scrollMargin}px`
+          if (node.style.top !== nextTop) {
+            node.style.top = nextTop
+          }
+        }
         pendingMountNodesRef.current.push(node)
         return
       }

@@ -111,7 +111,8 @@ function VirtualizedMessageRows({
     resolvedProps.initialPositionMessageId
     || resolvedProps.scrollToMessageId
     || resolvedProps.newBoundary?.target
-    || resolvedProps.newDividerBefore,
+    || resolvedProps.newDividerBefore
+    || resolvedProps.hasMoreNewer,
   )
   const getScrollElement = useCallback(() => controller.scrollRef.current, [controller.scrollRef])
   const heightCacheScopeKey = resolvedProps.embedded

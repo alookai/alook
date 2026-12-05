@@ -780,4 +780,80 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     expect(getInitialObservedScrollRect(scopeKey)).toMatchObject({ width: 640, height: 720 })
     view.unmount()
   })
+
+  it("mounts cold scopes directly at the estimated tail when a viewport scroll rect is already observed and pre-positions rows during commit", () => {
+    recordObservedScrollRect("test:other-mobile-channel", 390, 700)
+    const coldScopeKey = "test:cold-mobile-channel"
+    const manyItems: FlatItem[] = Array.from({ length: 40 }, (_, i) => makeMessageItem(`m-${i}`, i + 1))
+    const control = createMockScrollBridgeControl()
+    let prePositionedDuringRef = 0
+    let preLayoutTops: string[] = []
+
+    function ColdTailHarness({ hasInitialPositionTarget }: { hasInitialPositionTarget: boolean }) {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) installScrollerMetrics(node)
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
+        getScrollElement,
+        items: manyItems,
+        scopeKey: coldScopeKey,
+        tailPaddingEnd: 0,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+        hasInitialPositionTarget,
+      })
+      const bindContainer = useCallback((node: HTMLDivElement | null) => {
+        virtualizer.containerRef(node)
+      }, [virtualizer])
+      const bindRow = useCallback((node: HTMLElement | null) => {
+        measureRowElement(node)
+        if (node && node.style.top !== "") {
+          prePositionedDuringRef += 1
+        }
+      }, [measureRowElement])
+      useLayoutEffect(() => {
+        preLayoutTops = Array.from(
+          scrollerRef.current?.querySelectorAll<HTMLElement>("[data-index]") ?? [],
+        ).map((el) => el.style.top)
+      }, [])
+      const rows = virtualizer.getVirtualItems()
+      return (
+        <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 700, width: 390 }}>
+          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+            {rows.map((virtualRow) => {
+              const item = manyItems[virtualRow.index]
+              if (!item) return null
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  data-row-key={item.key}
+                  ref={bindRow}
+                  className="absolute left-0 w-full"
+                >
+                  {item.key}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )
+    }
+
+    const tailView = render(<ColdTailHarness hasInitialPositionTarget={false} />)
+    expect(tailView.container.querySelector('[data-index="39"]')).not.toBeNull()
+    expect(tailView.container.querySelector('[data-index="0"]')).toBeNull()
+    expect(prePositionedDuringRef).toBeGreaterThan(0)
+    expect(preLayoutTops.length).toBeGreaterThan(0)
+    expect(preLayoutTops.every((top) => top.endsWith("px"))).toBe(true)
+    tailView.unmount()
+
+    const targetedView = render(<ColdTailHarness hasInitialPositionTarget={true} />)
+    expect(targetedView.container.querySelector('[data-index="0"]')).not.toBeNull()
+    expect(targetedView.container.querySelector('[data-index="39"]')).toBeNull()
+    targetedView.unmount()
+  })
 })

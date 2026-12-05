@@ -121,7 +121,7 @@ function ChannelRouteLayer({ serverParam, channelId, targetHref, routeCommitted 
     ))
   }, [resume, scope, captured.scope, entryIntent, intentAnchorSeq, routeAnchorSeq, routeCommitted, setCaptured])
   const routeModel = useChannelRouteModel(serverId, serverParam, channelId, currentUser.id, anchorSeq, searchParams.get("tag"))
-  const content = <ChannelRouteFrame key={JSON.stringify([currentUser.id, serverId])}
+  const content = <ChannelRouteFrame key={currentUser.id}
     serverId={serverId} serverParam={serverParam} channelId={channelId}
     searchParams={searchParams} routeCommitted={routeCommitted} resume={resume}
     routeModel={routeModel} anchorSeq={anchorSeq} currentUser={currentUser} />
@@ -154,29 +154,30 @@ function ChannelRouteFrame(target: RouteTarget) {
   const armedOpener = openerNonce ? getThreadOpenerReservationHandoff(queryClient, openerNonce) : null
   const inboxOpener = armedOpener?.serverId === serverId && armedOpener.childChannelId === channelId
     ? armedOpener : null
-  const [parentReadEntry, setParentReadEntry] = useState({ channelId, inboxOpener, activated: false })
+  const [parentReadEntry, setParentReadEntry] = useState({ serverId, channelId, inboxOpener, activated: false })
   // The exact opener can be claimed before the parent list reports its first intersections.
   // Keep the pause for this entry after the handoff removes its URL parameter.
   const needsParentReadReset = (
-    parentReadEntry.channelId !== channelId
+    (parentReadEntry.serverId !== serverId || parentReadEntry.channelId !== channelId)
     && (parentReadEntry.inboxOpener !== null || parentReadEntry.activated || inboxOpener !== null)
   ) || Boolean(inboxOpener && parentReadEntry.inboxOpener?.nonce !== inboxOpener.nonce)
   if (needsParentReadReset) {
-    setParentReadEntry({ channelId, inboxOpener, activated: false })
+    setParentReadEntry({ serverId, channelId, inboxOpener, activated: false })
   }
-  const parentReadPaused = parentReadEntry.channelId === channelId
+  const parentReadPaused = parentReadEntry.serverId === serverId
+    && parentReadEntry.channelId === channelId
     && !!parentReadEntry.inboxOpener
     && parentReadEntry.inboxOpener.parentChannelId === parentChannelId
     && !parentReadEntry.activated
   const resumeParentRead = useCallback(() => {
     setParentReadEntry(current => current.activated ? current : { ...current, activated: true })
   }, [])
-  const [parentIdentity, setParentIdentity] = useAtom(useCreateAtom<{ id: string; confirmed: boolean } | null>(null))
+  const [parentIdentity, setParentIdentity] = useAtom(useCreateAtom<{ serverId: string; id: string; confirmed: boolean } | null>(null))
   const onParentIdentity = useCallback((id: string, confirmed: boolean) => {
-    setParentIdentity((current) => current?.id === id && current.confirmed === confirmed ? current : { id, confirmed })
-  }, [setParentIdentity])
+    setParentIdentity((current) => current?.serverId === serverId && current.id === id && current.confirmed === confirmed ? current : { serverId, id, confirmed })
+  }, [serverId, setParentIdentity])
   const resolvingParent = split && routeModel.routeLifecycle !== "ready" &&
-    (!parent || parentIdentity?.id !== parent.id || !parentIdentity.confirmed)
+    (!parent || parentIdentity?.serverId !== serverId || parentIdentity.id !== parent.id || !parentIdentity.confirmed)
   const resolvingLayout = routeModel.routeLifecycle === "pending" && routeModel.skeletonSubtype === "unknown" && !routeModel.metadataError
   const channelRefCandidates = useMemo(() => server?.categories
     .flatMap((category) => category.channels)
