@@ -407,13 +407,13 @@ async function selectDemoQuotePhrase(
   expectedPlacement: "above" | "below",
 ) {
   const targetPhrase = "Clean wire format"
-  const textNode = await waitFor(() => {
-    const body = canvasElement.querySelector('[data-msg-id="story-quote-3"] [data-community-message-body]')
+  const { body, textNode } = await waitFor(() => {
+    const body = canvasElement.querySelector<HTMLElement>('[data-msg-id="story-quote-3"] [data-community-message-body]')
     if (!body) throw new Error("Waiting for story-quote-3 message body")
     const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
     let current = walker.nextNode()
     while (current) {
-      if (current.textContent?.includes(targetPhrase)) return current as Text
+      if (current.textContent?.includes(targetPhrase)) return { body, textNode: current as Text }
       current = walker.nextNode()
     }
     throw new Error("Waiting for quotable phrase text node")
@@ -421,6 +421,12 @@ async function selectDemoQuotePhrase(
   // Wait for webfonts and MessageList's initial scroll-to-bottom layout pass to
   // settle so late reflow scroll events do not dismiss the selection pill.
   await document.fonts?.ready
+  await new Promise<void>((resolve) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => resolve())
+    })
+  })
+  body.scrollIntoView({ block: "center" })
   await new Promise<void>((resolve) => {
     requestAnimationFrame(() => {
       requestAnimationFrame(() => resolve())

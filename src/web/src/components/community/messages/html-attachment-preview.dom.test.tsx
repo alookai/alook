@@ -375,6 +375,33 @@ describe("HTML attachment frame", () => {
     fireEvent.click(view.getByRole("button", { name: "Collapse preview" }))
     expect(frame.style.height).toBe("250px")
   })
+  it("shrinks an expanded preview cleanly from placeholder or grown heights when non-overflowing scroll metrics reflect the old frame height", () => {
+    const view = setup(
+      <div data-slot="scroll-area-viewport" data-testid="shrink-viewport">
+        <HtmlAttachmentPreview attachment={file} />
+      </div>,
+    )
+    Object.defineProperty(view.getByTestId("shrink-viewport"), "clientHeight", { configurable: true, value: 500 })
+    fireEvent(window, new Event("resize"))
+
+    const frame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
+    expect(frame.style.height).toBe("320px")
+
+    frameMessage(frame, { type: "alook-html-height", height: 160 })
+    frameMessage(frame, { type: "alook-html-scroll", scrollTop: 0, scrollHeight: 320, clientHeight: 320 })
+    frameMessage(frame, { type: "alook-html-ready" })
+    expect(frame.style.height).toBe("160px")
+    expect(view.queryByRole("button", { name: "Collapse preview" })).toBeNull()
+
+    frameMessage(frame, { type: "alook-html-height", height: 600 })
+    frameMessage(frame, { type: "alook-html-scroll", scrollTop: 0, scrollHeight: 600, clientHeight: 600 })
+    expect(frame.style.height).toBe("600px")
+    expect(view.getByRole("button", { name: "Collapse preview" })).toBeInTheDocument()
+
+    frameMessage(frame, { type: "alook-html-height", height: 160 })
+    expect(frame.style.height).toBe("160px")
+    expect(view.queryByRole("button", { name: "Collapse preview" })).toBeNull()
+  })
 })
 
 describe("HTML marker rendering", () => {
