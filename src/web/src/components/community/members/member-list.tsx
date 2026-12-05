@@ -41,10 +41,12 @@ type ManageConfirm = { kind: "leave" | "remove"; memberId: string }
 
 const SETTABLE_ROLES: Role[] = ["admin", "member"]
 
-// Fixed row heights used by the virtualizer. Slight over-estimation is safer
-// than under — react-virtual will measure real heights afterwards, but the
-// initial paint uses this. Group headers are shorter than rows.
-const ROW_HEIGHT = 44
+// Initial row heights used by the virtualizer before ResizeObserver settles.
+// Match (or slightly over-estimate) rendered heights so Frame 1 never overlaps
+// rows: MemberRow has py-2 (16px) + 32px Avatar = 48px single-line, and ~51px
+// with a secondary status/sub line. Group headers are shorter than rows.
+const ROW_HEIGHT = 48
+const ROW_HEIGHT_WITH_SECONDARY = 52
 const HEADER_HEIGHT = 32
 const MEMBER_LIST_INITIAL_RECT: Rect = { width: 380, height: 720 }
 
@@ -107,6 +109,15 @@ export function scrollMemberListElement<TScrollElement extends Element, TItemEle
 type FlatItem =
   | { kind: "header"; label: string; count: number; key: string }
   | { kind: "row"; member: Member; key: string }
+
+export function estimateMemberListItemSize(item: FlatItem | undefined): number {
+  if (!item) return ROW_HEIGHT
+  if (item.kind === "header") return HEADER_HEIGHT
+  const { member } = item
+  return hasStatus(member.statusEmoji, member.statusText) || Boolean(member.sub)
+    ? ROW_HEIGHT_WITH_SECONDARY
+    : ROW_HEIGHT
+}
 
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
@@ -249,7 +260,7 @@ export function MemberList({
   const sentinelRef = useRef<HTMLDivElement>(null)
   const getScrollElement = useDeferredVirtualizerScrollElement(scrollRef)
   const getItemKey = useCallback((index: number) => items[index]?.key ?? index, [items])
-  const estimateSize = useCallback((index: number) => items[index]?.kind === "header" ? HEADER_HEIGHT : ROW_HEIGHT, [items])
+  const estimateSize = useCallback((index: number) => estimateMemberListItemSize(items[index]), [items])
 
   // TanStack Virtual returns unstable function refs — React Compiler skips memoization.
   // eslint-disable-next-line react-hooks/incompatible-library -- library limitation
