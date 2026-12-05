@@ -111,20 +111,12 @@
   background: rgb(0 0 0 / 0.52);
 }
 
-.deckContainer,
-.deckSingle,
-.deckFanOne,
-.deckFanMany,
-.deckFanDeep {
+.deckContainer {
   padding: 60px 16px 4px;
 }
 
 @media (min-width: 640px) {
-  .deckContainer,
-  .deckSingle,
-  .deckFanOne,
-  .deckFanMany,
-  .deckFanDeep {
+  .deckContainer {
     padding: 76px 32px 4px;
   }
 }
@@ -158,17 +150,8 @@
   overscroll-behavior: contain;
 }
 
-.deckViewportCompact {
-  height: min(
-    22.5rem,
-    calc(var(--app-native-window-height, 100dvh) * 0.46),
-    max(10.5rem, calc(var(--app-overlay-safe-height, 100dvh) - 14.5rem))
-  );
-}
-
 @media (min-width: 640px) {
-  .deckViewport,
-  .deckViewportCompact {
+  .deckViewport {
     --fan-x1: 18px;
     --fan-y1: -44px;
     --fan-r1: 2.8deg;

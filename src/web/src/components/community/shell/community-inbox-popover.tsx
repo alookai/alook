@@ -410,15 +410,14 @@ function InboxEmptyCard({
         className={cn(
           "pointer-events-none relative flex min-h-0 flex-col overflow-visible",
           styles.deckContainer,
-          styles.deckSingle,
         )}
       >
         <div className={cn(styles.deckViewport, "pointer-events-none w-full shrink-0")}>
           <div aria-hidden="true" className={cn("pointer-events-none absolute inset-0", styles.deckSkeletonFar)}>
-            <div className={cn("h-full w-full rounded-3xl opacity-55", styles.deckTailCard)} />
+            <div className={cn("h-full w-full rounded-3xl opacity-50", styles.deckTailCard)} />
           </div>
           <div aria-hidden="true" className={cn("pointer-events-none absolute inset-0", styles.deckSkeletonBack)}>
-            <div className={cn("h-full w-full rounded-3xl opacity-75", styles.deckTailCard)} />
+            <div className={cn("h-full w-full rounded-3xl opacity-70", styles.deckTailCard)} />
           </div>
           <div
             data-slot="inbox-empty-card"
@@ -444,8 +443,8 @@ function InboxEmptyCard({
               </span>
             </span>
             <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 pb-6 text-center">
-              <Icon aria-hidden="true" strokeWidth={1.5} className="size-10 shrink-0 opacity-65" />
-              <p className="max-w-60 text-sm leading-relaxed text-balance text-current/80">
+              <Icon aria-hidden="true" strokeWidth={1.5} className="size-10 shrink-0 opacity-60" />
+              <p className="max-w-56 text-sm leading-relaxed text-balance opacity-80">
                 {description}
               </p>
             </div>
@@ -470,7 +469,6 @@ function AttentionLoadError({
         className={cn(
           "pointer-events-none relative flex min-h-0 flex-col overflow-visible",
           styles.deckContainer,
-          styles.deckSingle,
         )}
       >
         <div className={cn(styles.deckViewport, "pointer-events-none w-full shrink-0")}>
@@ -1799,7 +1797,7 @@ function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: boolean 
       aria-label="Loading unread channels"
       className="pointer-events-none relative flex min-h-0 flex-col overflow-visible"
     >
-      <div className={cn("relative flex min-h-0 flex-col", styles.deckContainer, styles.deckFanMany)}>
+      <div className={cn("relative flex min-h-0 flex-col", styles.deckContainer)}>
         <div className={cn(styles.deckViewport, "w-full shrink-0")}>
           <div
             aria-hidden="true"

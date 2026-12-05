@@ -83,7 +83,6 @@ type InboxUnreadCardDeckProps<T> = {
   ) => ReactNode
   promotedKey?: string | null
   itemLabel?: string
-  compact?: boolean
   activeSlotRef?: (node: HTMLDivElement | null) => void
   className?: string
 }
@@ -105,7 +104,6 @@ export function InboxUnreadCardDeck<T>({
   renderCard,
   promotedKey,
   itemLabel = "unread channel",
-  compact = false,
   activeSlotRef,
   className,
 }: InboxUnreadCardDeckProps<T>) {
@@ -584,20 +582,13 @@ export function InboxUnreadCardDeck<T>({
         className={cn(
           "pointer-events-none relative flex min-h-0 flex-col overflow-visible",
           styles.deckContainer,
-          fanDepth >= 3
-            ? styles.deckFanDeep
-            : fanDepth === 2
-              ? styles.deckFanMany
-              : fanDepth === 1
-                ? styles.deckFanOne
-                : styles.deckSingle,
         )}
       >
         <div
           ref={bindViewport}
           data-deck-phase="idle"
           data-deck-entering={entering ? "true" : undefined}
-          className={cn(styles.deckViewport, compact && styles.deckViewportCompact, "pointer-events-none w-full shrink-0")}
+          className={cn(styles.deckViewport, "pointer-events-none w-full shrink-0")}
           onAnimationEnd={(event) => {
             if (!entering) return
             const target = event.target as HTMLElement | null
