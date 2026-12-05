@@ -281,15 +281,101 @@
           "src/web/src/components/home/",
           "src/web/src/components/download/",
           "src/web/src/app/(home)/",
+          "src/web/src/app/discord-alternative/",
           "src/web/src/app/landing-legacy/",
           "src/web/src/app/download/",
           "src/web/src/app/contact/",
           "src/web/src/app/og/",
           "src/web/src/app/_og/",
-          "src/web/src/lib/seo/"
+          "src/web/src/lib/seo/",
+          "src/web/src/lib/root-sitemap",
+          "src/web/src/lib/analytics-consent",
+          "src/web/src/lib/product-analytics",
+          "src/web/public/analytics-events.html"
         ],
         "specs": [
           "19-marketing-seo.spec.ts"
+        ]
+      },
+      {
+        "name": "server-rail",
+        "prefixes": [
+          "src/web/src/components/community/shell/server-rail",
+          "src/web/src/components/community/shell/rail-",
+          "src/web/src/components/community/shell/sortable-server",
+          "src/web/src/hooks/use-server-rail-active-tab"
+        ],
+        "specs": [
+          "02-server-channel-message.spec.ts",
+          "08-mobile.spec.ts",
+          "37-server-rail-dnd.spec.ts",
+          "40-account-unread-and-rail.spec.ts"
+        ]
+      },
+      {
+        "name": "shell-layout",
+        "prefixes": [
+          "src/web/src/components/community/shell/community-shell-layout",
+          "src/web/src/components/community/shell/community-inbox",
+          "src/web/src/components/community/shell/inbox-",
+          "src/web/src/components/community/shell/use-shell-inbox",
+          "src/web/src/components/community/shell/desktop-sidebar"
+        ],
+        "specs": [
+          "02-server-channel-message.spec.ts",
+          "08-mobile.spec.ts",
+          "34-inbox-read-race.spec.ts",
+          "36-navigation-checkpoints-and-delete-races.spec.ts",
+          "45-desktop-thread-split-view.spec.ts",
+          "53-mobile-inbox-surface.spec.ts",
+          "56-inbox-friend-requests.spec.ts"
+        ]
+      },
+      {
+        "name": "channels",
+        "prefixes": [
+          "src/web/src/components/community/channels/dm-",
+          "src/web/src/components/community/channels/text-channel",
+          "src/web/src/components/community/channels/channel-",
+          "src/web/src/components/community/channels/group-dm",
+          "src/web/src/components/community/group-dm-avatar"
+        ],
+        "specs": [
+          "02-server-channel-message.spec.ts",
+          "04-dm.spec.ts",
+          "08-mobile.spec.ts",
+          "16-scroll-pagination-and-jump.spec.ts",
+          "18-new-divider-and-live-follow.spec.ts",
+          "45-desktop-thread-split-view.spec.ts",
+          "65-group-dm.spec.ts",
+          "66-channel-following-bots.spec.ts"
+        ]
+      },
+      {
+        "name": "bots",
+        "prefixes": [
+          "src/web/src/components/community/bots/",
+          "src/web/src/components/community/machines/",
+          "src/web/src/components/community/schedule/"
+        ],
+        "specs": [
+          "30-bot-lifecycle-audit-modal.spec.ts",
+          "64-bot-webhooks.spec.ts",
+          "66-channel-following-bots.spec.ts"
+        ]
+      },
+      {
+        "name": "settings",
+        "prefixes": [
+          "src/web/src/components/community/settings/",
+          "src/web/src/components/community/members/",
+          "src/web/src/components/community/billing/"
+        ],
+        "specs": [
+          "02-server-channel-message.spec.ts",
+          "06-channel-member-admin.spec.ts",
+          "07-invite.spec.ts",
+          "30-bot-lifecycle-audit-modal.spec.ts"
         ]
       },
       {

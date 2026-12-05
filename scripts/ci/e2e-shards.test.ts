@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { afterAll, describe, expect, it, vi } from "vitest"
 import {
+  E2E_SUBSET_SHARD_WEIGHT,
   E2E_TARGET_SHARDS,
   collectPlaywrightCases,
   computeSpecWeights,
@@ -16,6 +17,7 @@ import {
   resolvePlaywrightImage,
   resolvePlaywrightVersion,
   runCli,
+  selectUiShardCount,
   validateNativeUiFacts,
 } from "./e2e-shards.mjs"
 import { createShardManifest, verifyArtifactClosure, verifyMergedReport } from "./e2e-shard-artifacts.mjs"
@@ -112,6 +114,14 @@ describe("single-pass native discovery and balanced LPT partitioning", { timeout
     for (const specs of [["missing.spec.ts"], ["b.spec.ts", "b.spec.ts"], ["all", "b.spec.ts"], []]) {
       expect(() => queryNativeUiFacts(specs, { root, execute })).toThrow()
     }
+  })
+
+  it("sizes subset shards by total weight while keeping all and explicit shard counts intact", () => {
+    expect(selectUiShardCount(["all"], { "a.spec.ts": 1 })).toBe(E2E_TARGET_SHARDS)
+    expect(selectUiShardCount(["a.spec.ts"], { "a.spec.ts": 4 })).toBe(1)
+    expect(selectUiShardCount(["a.spec.ts", "b.spec.ts"], { "a.spec.ts": E2E_SUBSET_SHARD_WEIGHT, "b.spec.ts": 1 })).toBe(2)
+    expect(selectUiShardCount(["a.spec.ts", "b.spec.ts"], { "a.spec.ts": 500, "b.spec.ts": 500 })).toBe(E2E_TARGET_SHARDS)
+    expect(selectUiShardCount(["a.spec.ts"], { "a.spec.ts": 4 }, 5)).toBe(5)
   })
 
   it("rejects native errors, tampered weights, empty shards, and incomplete or duplicate partitions", () => {

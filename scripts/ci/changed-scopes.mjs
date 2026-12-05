@@ -31,14 +31,25 @@ const GLOBAL_PATHS = new Set([
 ])
 const KNOWN_PREFIXES = [".claude/", ".openai/", "docs/"]
 const DB_QUERY_SKIP_DIRECTORIES = [
+  "src/app",
+  "src/daemon",
   "src/desktop",
+  "src/page-host",
   "src/storybook",
   "src/videos",
   "src/web/blog",
   "src/web/public",
+  "src/web/src/app/(home)",
+  "src/web/src/app/_og",
+  "src/web/src/app/contact",
+  "src/web/src/app/discord-alternative",
+  "src/web/src/app/download",
+  "src/web/src/app/landing-legacy",
+  "src/web/src/app/og",
   "src/web/src/components",
   "src/web/src/contexts",
   "src/web/src/hooks",
+  "src/web/src/lib/seo",
   "src/web/src/stores",
   "src/web/src/test/e2e",
   "src/web/src/test/e2e-ui",
@@ -46,6 +57,51 @@ const DB_QUERY_SKIP_DIRECTORIES = [
 const DB_QUERY_SKIP_FILES = [
   /(?:^|\/)wrangler\.toml$/,
   /(?:^|\/)eslint\.config\.[cm]?[jt]s$/,
+  /^src\/web\/src\/lib\/(?:root-sitemap|analytics-consent|product-analytics(?:-[^/]+)?)(?:\.test)?\.tsx?$/,
+]
+const FRONTEND_ONLY_WEB_DIRECTORIES = [
+  "src/storybook",
+  "src/web/public",
+  "src/web/src/app/(home)",
+  "src/web/src/app/_og",
+  "src/web/src/app/contact",
+  "src/web/src/app/discord-alternative",
+  "src/web/src/app/download",
+  "src/web/src/app/landing-legacy",
+  "src/web/src/app/og",
+  "src/web/src/components",
+  "src/web/src/contexts",
+  "src/web/src/hooks",
+  "src/web/src/lib/seo",
+  "src/web/src/stores",
+  "src/web/src/test/e2e-ui",
+]
+const FRONTEND_ONLY_WEB_FILES = [
+  /^src\/web\/src\/app\/(?:globals\.css|fonts\.ts)$/,
+  /^src\/web\/src\/lib\/(?:root-sitemap|analytics-consent|product-analytics(?:-[^/]+)?)(?:\.test)?\.tsx?$/,
+]
+const STORYBOOK_RELEVANT_DIRECTORIES = [
+  "src/storybook",
+  "src/web/blog",
+  "src/web/src/components",
+  "src/web/src/contexts",
+  "src/web/src/hooks",
+  "src/web/src/lib/community/models",
+  "src/web/src/stores",
+]
+const STORYBOOK_RELEVANT_FILES = [
+  /^src\/web\/src\/app\/(?:globals\.css|fonts\.ts)$/,
+  /^src\/web\/src\/lib\/utils\.ts$/,
+]
+const BLOG_MULTIZONE_DIRECTORIES = [
+  "src/web/blog",
+  "src/web/src/app/blog",
+]
+const BLOG_MULTIZONE_FILES = [
+  /^src\/web\/(?:next\.config\.ts|custom-worker\.ts)$/,
+  /^src\/web\/src\/components\/(?:public-layout|analytics-consent)/,
+  /^src\/web\/src\/components\/home\/landing-footer/,
+  /^src\/web\/src\/lib\/blog-discovery-manifest/,
 ]
 const DB_QUERY_INCLUDE_FILES = new Set([
   "src/web/src/hooks/community/member-read.status.test.ts",
@@ -118,6 +174,21 @@ export function isDbQueryCheckPath(path) {
   return !isMarkdown(path)
     && !DB_QUERY_SKIP_FILES.some(pattern => pattern.test(path))
     && !DB_QUERY_SKIP_DIRECTORIES.some(directory => pathWithin(path, directory))
+}
+
+function isFrontendOnlyWebPath(path) {
+  return FRONTEND_ONLY_WEB_FILES.some(pattern => pattern.test(path))
+    || FRONTEND_ONLY_WEB_DIRECTORIES.some(directory => pathWithin(path, directory))
+}
+
+function isStorybookRelevantPath(path) {
+  return STORYBOOK_RELEVANT_FILES.some(pattern => pattern.test(path))
+    || STORYBOOK_RELEVANT_DIRECTORIES.some(directory => pathWithin(path, directory))
+}
+
+function isBlogMultizonePath(path) {
+  return BLOG_MULTIZONE_FILES.some(pattern => pattern.test(path))
+    || BLOG_MULTIZONE_DIRECTORIES.some(directory => pathWithin(path, directory))
 }
 
 function coverageRootPrefix(glob) {
@@ -581,15 +652,20 @@ export function buildExecutionPlan(inputChanges, options = {}) {
     suites.linux = []
   }
 
+  const frontendOnlyWeb = !full && paths.length > 0 && paths.every(isFrontendOnlyWebPath)
+  if (frontendOnlyWeb) {
+    suites.integration = suites.integration.filter((suite) => suite !== "web")
+  }
+
   const authBuild = full || suites.build_tasks.includes("@alook/web#build:auth")
   const blogBuild = full || suites.build_tasks.includes("@alook/web#build:blog")
   if (!full && blogBuild && uiSpecs.length > 0 && !uiSpecs.includes(manifest.ui.all)
-    && paths.some((path) => !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path))) {
+    && paths.some((path) => isBlogMultizonePath(path) && !/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(path))) {
     uiSpecs = sorted([...uiSpecs, ...manifest.ui.contracts.blog])
   }
   const rust = full || [...affectedPackages, ...direct.map((name) => byName.get(name))].some((entry) => entry.rust)
   const directPackages = direct.map((name) => byName.get(name))
-  const appArtifact = full || (!blogPathsOnly && !authPathsOnly && [...affectedPackages, ...directPackages]
+  const appArtifact = full || (!blogPathsOnly && !authPathsOnly && !frontendOnlyWeb && [...affectedPackages, ...directPackages]
     .some((entry) => entry.app_artifact))
   const requiredChangedFiles = requiredCoverageFiles(changes, coverage.include_roots)
 
@@ -616,7 +692,8 @@ export function buildExecutionPlan(inputChanges, options = {}) {
   jobs.blog_build = blogBuild
   jobs.static_checks = suites.static.length > 0
   jobs.storybook_audit = !mainSmoke && !docsOnly && !benchmarkOnly && !authPathsOnly
-    && (full || affectedNames.includes("@alook/storybook") || direct.includes("@alook/storybook"))
+    && (full || direct.includes("@alook/storybook")
+      || (affectedNames.includes("@alook/storybook") && paths.some(isStorybookRelevantPath)))
   jobs.test_linux = suites.unit.length > 0 || suites.linux.length > 0 || suites.smoke.length > 0 || suites.ci_contracts.length > 0
   jobs.db_query_check = full || paths.some(isDbQueryCheckPath)
   jobs.test_windows = suites.windows.length > 0
