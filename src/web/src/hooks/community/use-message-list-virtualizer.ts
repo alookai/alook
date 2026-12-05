@@ -162,6 +162,11 @@ export function useMessageListVirtualizer({
   const isCommittingRowsRef = useRef(true)
   const renderGenerationRef = useRef(0)
   const pendingMountNodesRef = useRef<HTMLElement[]>([])
+  const isInitialMountCommitRef = useRef(true)
+  const premeasuredMountRef = useRef<{
+    connected: HTMLElement[]
+    sizes: Map<HTMLElement, number>
+  } | null>(null)
   const premeasuredBatchRef = useRef<{
     sizes: Map<HTMLElement, number>
     scrollWidth: number
@@ -535,6 +540,43 @@ export function useMessageListVirtualizer({
     flushTotalSizeNotification(instance)
   }, [flushPendingMeasured, flushTotalSizeNotification])
 
+  // Pure read phase BEFORE useVirtualizer's useLayoutEffects write
+  // container.style.height and row style.top. On cold mounts this coalesces
+  // row measurement into the single post-commit layout pass; on warm mounts
+  // rows with cached heights skip offsetHeight completely and let
+  // ResizeObserver verify live borderBoxSize asynchronously before paint.
+  useLayoutEffect(() => {
+    const isInitialMount = isInitialMountCommitRef.current
+    isInitialMountCommitRef.current = false
+    const pendingNodes = pendingMountNodesRef.current
+    if (pendingNodes.length === 0) return
+    pendingMountNodesRef.current = []
+    const widthBucket = viewportWidthBucketRef.current
+    const getCached = heightCacheRef.current.getCachedItemSize
+    const sizes = new Map<HTMLElement, number>()
+    const connected: HTMLElement[] = []
+    for (let i = 0; i < pendingNodes.length; i += 1) {
+      const node = pendingNodes[i]!
+      if (!node.isConnected || sizes.has(node)) continue
+      let size: number | undefined
+      if (isInitialMount && initialObserved.hasObserved && !wasHiddenRef.current && widthBucket !== undefined && getCached) {
+        const idx = Number(node.getAttribute("data-index"))
+        const item = Number.isInteger(idx) ? itemsRef.current[idx] : undefined
+        if (item && item.kind === "message") {
+          const cached = getCached(scopeKeyRef.current, item.key, widthBucket)
+          if (cached !== undefined && cached > 0) {
+            size = cached
+          }
+        }
+      }
+      sizes.set(node, size ?? node.offsetHeight)
+      connected.push(node)
+    }
+    if (connected.length > 0) {
+      premeasuredMountRef.current = { connected, sizes }
+    }
+  }, [initialObserved.hasObserved, renderGeneration])
+
   // eslint-disable-next-line react-hooks/incompatible-library -- supported TanStack Virtual imperative adapter
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLElement>({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
@@ -570,11 +612,13 @@ export function useMessageListVirtualizer({
 
   useLayoutEffect(() => {
     isCommittingRowsRef.current = false
-    const pendingNodes = pendingMountNodesRef.current
-    if (pendingNodes.length > 0) {
+    const premeasuredMount = premeasuredMountRef.current
+    premeasuredMountRef.current = null
+    const extraPending = pendingMountNodesRef.current
+    if (extraPending.length > 0) {
       pendingMountNodesRef.current = []
-      // Pure read phase: read every newly mounted row before any virtualizer
-      // style writes so Chromium performs one layout pass instead of N.
+    }
+    if (premeasuredMount || extraPending.length > 0) {
       // Reuse the live scrollRect reported by observeRect to avoid an extra
       // root.clientWidth/clientHeight forced layout on mount and scroll.
       const observedRect = virtualizer.scrollRect
@@ -587,10 +631,10 @@ export function useMessageListVirtualizer({
         const rootHeight = root ? root.clientHeight : 0
         scrollVisible = !root || (rootWidth > 0 && rootHeight > 0)
       }
-      const premeasuredSizes = new Map<HTMLElement, number>()
-      const connected: HTMLElement[] = []
-      for (let i = 0; i < pendingNodes.length; i += 1) {
-        const node = pendingNodes[i]!
+      const premeasuredSizes = premeasuredMount?.sizes ?? new Map<HTMLElement, number>()
+      const connected = premeasuredMount?.connected ?? []
+      for (let i = 0; i < extraPending.length; i += 1) {
+        const node = extraPending[i]!
         if (!node.isConnected || premeasuredSizes.has(node)) continue
         premeasuredSizes.set(node, readCommunityVirtualizerElementSize(node, undefined, virtualizer))
         connected.push(node)

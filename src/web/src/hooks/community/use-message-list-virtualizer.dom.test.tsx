@@ -612,6 +612,25 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     expect(warmView.container.querySelector('[data-index="0"]')).toBeNull()
     warmView.unmount()
 
+    let warmRowOffsetHeightReads = 0
+    const prevOffsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this.getAttribute("data-row-key")) warmRowOffsetHeightReads += 1
+        return prevOffsetDesc?.get ? Number(prevOffsetDesc.get.call(this)) : 0
+      },
+    })
+    try {
+      const zeroReadWarmView = render(<WarmHarness hasInitialPositionTarget={false} />)
+      expect(warmRowOffsetHeightReads).toBe(0)
+      zeroReadWarmView.unmount()
+    } finally {
+      if (prevOffsetDesc) {
+        Object.defineProperty(HTMLElement.prototype, "offsetHeight", prevOffsetDesc)
+      }
+    }
+
     const targetedView = render(<WarmHarness hasInitialPositionTarget={true} />)
     expect(targetedView.container.querySelector('[data-index="0"]')).not.toBeNull()
     expect(targetedView.container.querySelector('[data-index="39"]')).toBeNull()

@@ -395,13 +395,16 @@ export function useComposerController(
   })
   useLayoutEffect(() => {
     protocol.setState((state) => ({ ...state, active }))
-    if (editor && editor.isEditable !== active) {
+    const currentEditable = editor?.options?.editable ?? editor?.isEditable
+    if (editor && currentEditable !== active) {
       editor.setEditable(active, false)
     }
     if (!active) {
       clearTypingTimer()
       isComposingAtom.set(false)
-      editor?.commands.blur()
+      if (editor?.isFocused) {
+        editor.commands.blur()
+      }
       resetPopups(editor)
       const key = protocol.get().draftKey
       if (key && !isForumThreadBody) flushComposerDraft(key)
