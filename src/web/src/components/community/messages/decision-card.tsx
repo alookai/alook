@@ -768,11 +768,10 @@ export function DecisionCard({
             {allAnswered ? (
               <Button
                 type="button"
-                size="sm"
+                size="lg"
                 disabled={submitting}
                 data-testid={tid.decisionCardSubmit}
                 onClick={handleSubmit}
-                className="h-11 sm:h-9"
               >
                 {submitting
                   ? "Sending…"
@@ -783,12 +782,11 @@ export function DecisionCard({
             ) : isMultiQuestion && currentAnswered && nextUnansweredId ? (
               <Button
                 type="button"
-                size="sm"
+                size="lg"
                 variant="secondary"
                 disabled={submitting}
                 data-testid={tid.decisionCardNext}
                 onClick={advanceToNextQuestion}
-                className="h-11 sm:h-9"
               >
                 Next
               </Button>

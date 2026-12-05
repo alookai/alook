@@ -22,7 +22,7 @@ export function ConversationResolutionErrorFrame({
         <p className="text-sm leading-snug font-medium">{title}</p>
         <p className="text-xs leading-relaxed text-muted-foreground">Check your connection and try again.</p>
       </div>
-      <Button data-testid={tid.conversationLoadRetry} variant="outline" className="h-11 min-w-24 px-4 sm:h-9" onClick={onRetry} disabled={retrying}>
+      <Button data-testid={tid.conversationLoadRetry} variant="outline" size="lg" className="min-w-24 px-4" onClick={onRetry} disabled={retrying}>
         {retrying ? "Retrying…" : "Retry"}
       </Button>
     </Element>

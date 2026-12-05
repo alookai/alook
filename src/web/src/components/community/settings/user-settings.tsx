@@ -121,8 +121,7 @@ export function AdvancedSettings() {
           </p>
           <Button
             variant="outline"
-            size="sm"
-            className="mt-2 h-11 sm:h-8"
+            className="mt-2"
             onClick={() => setConfirmOpen(true)}
           >
             Clear temporary files
@@ -250,7 +249,7 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
                 <Button variant="ghost" size="sm"
                   type="button"
                   onClick={onUploadAvatar}
-                  className="flex min-h-11 items-center gap-2 rounded-full border border-border/50 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-8"
+                  className="flex min-h-8 items-center gap-2 rounded-full border border-border/50 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                 >
                   <Camera className="size-3.5" /> Change photo
                 </Button>
@@ -279,7 +278,7 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
               <div className="space-y-2">
                 <div className="text-xs text-muted-foreground">Status</div>
                 <StatusEditor emoji={status.emoji} text={status.text} onChange={(emoji, text) => setStatus({ emoji, text })}>
-                  <Button variant="ghost" size="sm" className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border/50 px-3 text-sm transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-8">
+                  <Button variant="ghost" size="sm" className="inline-flex min-h-8 items-center gap-2 rounded-full border border-border/50 px-3 text-sm transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
                     {hasStatus(status.emoji, status.text) ? (
                       <span>{status.emoji} {status.text}</span>
                     ) : (
@@ -289,8 +288,8 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
                 </StatusEditor>
               </div>
               <div className="flex items-center justify-end gap-2">
-                <Button variant="ghost" size="sm" className="h-11 sm:h-8" onClick={handleCancel} disabled={!dirty}>Cancel</Button>
-                <Button size="sm" className="h-11 sm:h-8" onClick={handleSave} disabled={!dirty || save.isPending}>Save changes</Button>
+                <Button variant="ghost" onClick={handleCancel} disabled={!dirty}>Cancel</Button>
+                <Button onClick={handleSave} disabled={!dirty || save.isPending}>Save changes</Button>
               </div>
               {/* Danger zone: kept apart from the profile's primary actions (QA #21). */}
               <div data-slot="settings-danger-zone" className="flex items-center justify-between gap-4 border-t border-border/40 pt-6">
@@ -300,8 +299,7 @@ export function UserSettings({ titleId, initialTab = "profile", billingReturn = 
                 </div>
                 <Button
                   variant="ghost"
-                  size="sm"
-                  className="h-11 shrink-0 px-3 text-destructive hover:text-destructive sm:h-8"
+                  className="shrink-0 px-3 text-destructive hover:text-destructive"
                   onClick={() => setDeletionOpen(true)}
                   aria-label="Delete account"
                   data-testid={tid.accountDeletionOpen}

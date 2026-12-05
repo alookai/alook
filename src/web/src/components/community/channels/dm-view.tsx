@@ -694,8 +694,6 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
             <Button
               type="button"
               variant="outline"
-              size="sm"
-              className="h-11 sm:h-8"
               disabled={unblockUser.isPending}
               onClick={() => unblockUser.mutate(
                 { userId: peerId },

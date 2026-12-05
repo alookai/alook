@@ -141,7 +141,7 @@ export function OnboardingStatusDialog({
             {status === "error" ? (
               <Button
                 type="button"
-                className="h-11 sm:h-9"
+                size="lg"
                 onClick={onRetry}
                 data-testid={tid.onboardingInitializeRetry}
               >
@@ -149,7 +149,7 @@ export function OnboardingStatusDialog({
                 Try again
               </Button>
             ) : (
-              <Button type="button" className="h-11 sm:h-9" onClick={onContinue}>
+              <Button type="button" size="lg" onClick={onContinue}>
                 Open chat
               </Button>
             )}

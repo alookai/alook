@@ -241,7 +241,7 @@ export function PairMachineSheet({
         : "Connect the machine where your bots will run. The pairing key is valid for 15 minutes."}
       bodyClassName="flex flex-col gap-6"
       footer={(requestClose) => (
-        <Button variant="secondary" className="min-h-11!" onClick={requestClose}>
+        <Button variant="secondary" onClick={requestClose}>
           Done
         </Button>
       )}

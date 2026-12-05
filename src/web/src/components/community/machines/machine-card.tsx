@@ -133,7 +133,7 @@ export function MachineCard({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-11 shrink-0 gap-1.5 border-destructive/30 bg-background/80 text-xs text-foreground hover:bg-background sm:h-7"
+                  className="shrink-0 gap-1.5 border-destructive/30 bg-background/80 text-xs text-foreground hover:bg-background"
                   onClick={() => void copyLastRuntimeErrorPrompt()}
                 >
                   {copiedFixPrompt ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}

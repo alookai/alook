@@ -35,9 +35,10 @@ export function CommunityWsReconnectBoundary({ children }: { children: ReactNode
           <Button
             type="button"
             variant="secondary"
+            size="lg"
             data-testid={tid.messageRepairRetry}
             onClick={() => { void retryFailedMessageRepairs(queryClient).catch(() => undefined) }}
-            className="h-11 shrink-0 sm:h-9"
+            className="shrink-0"
           >
             Retry
           </Button>
@@ -62,9 +63,10 @@ export function CommunityWsReconnectBoundary({ children }: { children: ReactNode
           <Button
             type="button"
             variant="secondary"
+            size="lg"
             data-testid={tid.wsRetry}
             onClick={reconnectNow}
-            className="h-11 shrink-0 sm:h-9"
+            className="shrink-0"
           >
             Retry
           </Button>

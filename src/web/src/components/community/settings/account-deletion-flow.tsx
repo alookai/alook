@@ -212,11 +212,11 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
             </p>
           ) : null}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variant="ghost" className="h-11 sm:h-9" onClick={onCancel} disabled={sending}>
+            <Button variant="ghost" size="lg" onClick={onCancel} disabled={sending}>
               Cancel
             </Button>
             <Button
-              className="h-11 sm:h-9"
+              size="lg"
               onClick={sendCode}
               disabled={sending || resendAfter > 0}
               data-testid={tid.accountDeletionSendCode}
@@ -269,7 +269,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
             <div className="flex flex-col gap-1 sm:flex-row">
               <Button
                 variant="ghost"
-                className="h-11 sm:h-9"
+                size="lg"
                 onClick={() => { setError(""); setStep("notice") }}
                 disabled={deleting}
               >
@@ -277,7 +277,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
               </Button>
               <Button
                 variant="ghost"
-                className="h-11 sm:h-9"
+                size="lg"
                 onClick={sendCode}
                 disabled={deleting || sending || resendAfter > 0}
               >
@@ -290,7 +290,7 @@ export function AccountDeletionFlow({ email, onCancel, onDeleted }: Props) {
             </div>
             <Button
               variant="destructive"
-              className="h-11 sm:h-9"
+              size="lg"
               onClick={deleteAccount}
               disabled={deleting || otp.length !== 6}
               data-testid={tid.accountDeletionSubmit}

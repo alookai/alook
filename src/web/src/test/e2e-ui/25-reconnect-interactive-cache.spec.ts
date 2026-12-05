@@ -123,7 +123,20 @@ test("a real WebSocket outage keeps cached content interactive and Retry reconne
     expect(rect).not.toBeNull()
     expect(rect!.width).toBeLessThan(390)
     expect(rect!.height).toBeLessThan(844)
-    expect((await retry.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    const retryMetrics = await retry.evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      const after = getComputedStyle(element, "::after")
+      const active = after.content !== "none" && after.content !== "normal"
+      const parsePx = (value: string) => (value.endsWith("px") ? parseFloat(value) : 0)
+      const top = active ? parsePx(after.top) : 0
+      const bottom = active ? parsePx(after.bottom) : 0
+      return {
+        visualHeight: box.height,
+        touchHeight: box.height - top - bottom,
+      }
+    })
+    expect(retryMetrics.visualHeight).toBe(36)
+    expect(retryMetrics.touchHeight).toBeGreaterThanOrEqual(44)
 
     holdReconnectAuth = true
     recoveryStartedAt = performance.now()

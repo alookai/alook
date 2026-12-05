@@ -65,7 +65,7 @@ describe("shared settings shell", () => {
     expect(source).not.toContain("Trash2")
     expect(profile).toContain('className="flex items-center justify-end gap-2"')
     expect(profile).toContain('data-slot="settings-danger-zone"')
-    expect(profile).toContain('className="h-11 shrink-0 px-3 text-destructive hover:text-destructive sm:h-8"')
+    expect(profile).toContain('className="shrink-0 px-3 text-destructive hover:text-destructive"')
     expect(profile).toMatch(/data-testid=\{tid\.accountDeletionOpen\}[\s\S]*?>\s*Delete account\s*<\/Button>/u)
   })
 })

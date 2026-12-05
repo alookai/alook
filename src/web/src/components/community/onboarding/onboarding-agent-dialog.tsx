@@ -238,7 +238,7 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
                   openOnHover
                   delay={150}
                   render={<Button variant="ghost" size="sm" type="button" />}
-                  className="-mx-2 h-11 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-8"
+                  className="-mx-2 h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
                 >
                   <CircleHelp aria-hidden className="size-3.5 shrink-0" />
                   Is this safe? What will my AI agent do?
@@ -268,11 +268,11 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
             </div>
           </> : failed || isError || codeExpired || pairExpired || needsConnection ? <div className="space-y-3">
             <p role="alert" className="text-sm text-destructive">{codeExpired || pairExpired ? "This setup code expired. Refresh to get a new one." : needsConnection ? "Your computer went offline. Refresh to reconnect it." : "Couldn’t prepare the prompt. Try again, or switch to Manual."}</p>
-            <Button type="button" variant="outline" className="h-11" disabled={pending} onClick={() => { if (isError) void refetch(); else void generate() }}><RefreshCw aria-hidden className="size-4" />Try again</Button>
+            <Button type="button" variant="outline" size="lg" disabled={pending} onClick={() => { if (isError) void refetch(); else void generate() }}><RefreshCw aria-hidden className="size-4" />Try again</Button>
           </div> : <div role="status" aria-label="Preparing setup prompt"><Skeleton className="h-11 w-full" /></div>}
           {copied === "error" ? <p role="alert" className="text-sm text-destructive">Copy failed. Try again, or select the prompt and copy it.</p> : null}
         </div>}
-        <Button type="button" variant="outline" className="h-11 px-3" onClick={() => leave(onChooseAgent)}>Choose another AI agent</Button>
+        <Button type="button" variant="outline" size="lg" className="px-3" onClick={() => leave(onChooseAgent)}>Choose another AI agent</Button>
       </div>
     </DialogContent>
   </Dialog>

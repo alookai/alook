@@ -105,7 +105,6 @@ export function CodePreview({
           type="button"
           variant={wrap ? "secondary" : "ghost"}
           size="sm"
-          className="h-11 sm:h-7"
           aria-pressed={wrap}
           onClick={() => setWrap((value) => !value)}
         >
@@ -117,7 +116,6 @@ export function CodePreview({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-11 sm:h-7"
           onClick={() => void copyContent()}
           aria-label={copyState === "failed" ? "Copy failed" : copyState === "copied" ? "Copied" : "Copy source"}
         >

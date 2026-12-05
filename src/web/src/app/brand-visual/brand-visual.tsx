@@ -371,10 +371,18 @@ export function BrandVisual() {
               <Button size="lg" disabled>Disabled</Button>
             </div>
             <div className={s.row} style={{ marginTop: 20 }}>
+              <Button size="xs">Extra small</Button>
               <Button size="sm">Small</Button>
               <Button>Default</Button>
               <Button size="lg">Large</Button>
+              <IconButton size="icon-xs" variant="secondary" tooltip="Extra small"><Settings /></IconButton>
+              <IconButton size="icon-sm" variant="secondary" tooltip="Small"><Settings /></IconButton>
+              <IconButton variant="secondary" tooltip="Default"><Settings /></IconButton>
+              <IconButton size="icon-lg" variant="secondary" tooltip="Large"><Settings /></IconButton>
             </div>
+            <p className="mt-3 text-xs text-muted-foreground">
+              Visual heights stay consistent across desktop and mobile (24 / 28 / 32 / 36px). Below sm, Button expands an invisible ::after hit area to 44px vertically without inflating the pill or overlapping horizontal neighbors.
+            </p>
           </Panel>
           <Panel label="Mobile send button · Ghost ↔ Active">
             <div className="flex flex-col gap-4" data-composer-send-mobile="">

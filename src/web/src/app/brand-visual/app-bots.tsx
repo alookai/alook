@@ -829,8 +829,8 @@ function PiiSpecimen() {
     <Specimen label="Privacy filters" note="Panel, list, playground. Pick Claudette for the empty list.">
       <div style={{ width: "100%", height: 1080, display: "flex", minHeight: 0 }}>
         <BotPiiPanel bots={bots} selectedId={selected} onSelect={setSelected}>
-          <BotPiiWorkspace action={<Button className="min-h-11">Add filter with bot</Button>}
-            reload={<Button variant="outline" className="min-h-11">Reload filters</Button>}
+          <BotPiiWorkspace action={<Button>Add filter with bot</Button>}
+            reload={<Button variant="outline">Reload filters</Button>}
             playground={<BotPiiPlayground value={input} onValueChange={(v) => { setInput(v); setResult(undefined) }} result={result}
               triggeredFilters={result ? [{ id: "email", name: "Email addresses" }, { id: "phone", name: "Phone numbers" }] : undefined}
               pending={false} disabled={empty || selected === "demo-cecilia"} onRun={() => setResult(PII_OUTPUT)} />}
