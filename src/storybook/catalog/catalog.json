@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 395,
+    "composition": 397,
     "environment": 14,
     "direct": 178,
     "nonvisual": 34
@@ -1263,6 +1263,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/app/discord-alternative/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "Page"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Server route wrapper for DiscordAlternativePage reusing the LandingPage visual sections"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
     },
     {
       "source": "src/web/src/app/download/page.tsx",
@@ -6660,6 +6675,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/home/discord-alternative-page.tsx",
+      "application": "Web",
+      "candidates": [
+        "DiscordAlternativePage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Reuses the existing LandingPage visual sections with Discord-alternative copy and no independent painted primitives"
+        }
+      ],
+      "reason": "The authored story mounts the original visual components reused by this landing variant. Use the indicated region; route-specific copy and session state require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/home/document-navigation-link.tsx",
       "application": "Web",
       "candidates": [
@@ -6742,8 +6772,11 @@
       "source": "src/web/src/components/home/homepage-faq.tsx",
       "application": "Web",
       "candidates": [
+        "FaqAnswerParagraphs",
+        "FaqSectionFrame",
         "HomepageFaq",
-        "HomepageFaqList"
+        "HomepageFaqList",
+        "LandingFaqSection"
       ],
       "kind": "composition",
       "examples": [
@@ -6893,7 +6926,8 @@
       "source": "src/web/src/components/home/landing-page.tsx",
       "application": "Web",
       "candidates": [
-        "LandingPage"
+        "LandingPage",
+        "LandingPageShell"
       ],
       "kind": "composition",
       "examples": [

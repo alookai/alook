@@ -3154,6 +3154,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/home/discord-alternative-page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Reuses the existing LandingPage visual sections with Discord-alternative copy and no independent painted primitives"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by this landing variant. Use the indicated region; route-specific copy and session state require separate runtime evidence."
+  },
   "src/web/src/components/home/session-landing-page.tsx": {
     "kind": "nonvisual",
     "examples": [],
@@ -3751,6 +3761,16 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/app/discord-alternative/page.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-public-pages--home",
+        "region": "Server route wrapper for DiscordAlternativePage reusing the LandingPage visual sections"
+      }
+    ],
+    "reason": "The authored story mounts the original visual components reused by this route wrapper. Route metadata and live rendering are verified separately."
   },
   "src/web/src/app/(public-community)/c/invite/[token]/invite-accept-client.tsx": {
     "kind": "composition",

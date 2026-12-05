@@ -1,11 +1,30 @@
+import type { ReactNode } from "react"
 import styles from "./landing-page.module.css"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { Card } from "@/components/ui/card"
 import { FAQ_PAGE_SCHEMA, HOME_FAQS } from "./landing-content"
 
+export type LandingFaqItem = {
+  question: string
+  answer: string
+  link?: { label: string; href: string }
+}
+
 const FAQ_PAGE_SCHEMA_JSON = JSON.stringify(FAQ_PAGE_SCHEMA).replace(/</g, "\\u003c")
 
-export function HomepageFaq() {
+function FaqSectionFrame({
+  schemaJson,
+  kicker,
+  heading,
+  description,
+  children,
+}: {
+  schemaJson: string
+  kicker: string
+  heading: ReactNode
+  description: string
+  children: ReactNode
+}) {
   return (
     <section
       id="faq"
@@ -15,17 +34,48 @@ export function HomepageFaq() {
     >
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: FAQ_PAGE_SCHEMA_JSON }}
+        dangerouslySetInnerHTML={{ __html: schemaJson }}
       />
       <div className={styles.faqLayout} data-landing-scroll-anchor>
         <div className={styles.faqIntro}>
-          <p className={`${styles.sectionMuted} ${styles.faqKicker}`}>Alook, in plain terms</p>
-          <h2 id="homepage-faq-heading">Questions, <HandAccent>answered</HandAccent></h2>
-          <p>What runs where, who stays in control, and how Alook fits beside the tools you already use.</p>
+          <p className={`${styles.sectionMuted} ${styles.faqKicker}`}>{kicker}</p>
+          <h2 id="homepage-faq-heading">{heading}</h2>
+          <p>{description}</p>
         </div>
-        <HomepageFaqList />
+        {children}
       </div>
     </section>
+  )
+}
+
+function FaqAnswerParagraphs({ answer, link }: Pick<LandingFaqItem, "answer" | "link">) {
+  return (
+    <div className={styles.faqAnswer}>
+      {answer.split("\n\n").map((paragraph) => (
+        <p key={paragraph}>
+          {link && paragraph.includes(link.label) ? (
+            <>
+              {paragraph.split(link.label)[0]}
+              <a href={link.href}>{link.label}</a>
+              {paragraph.split(link.label)[1]}
+            </>
+          ) : paragraph}
+        </p>
+      ))}
+    </div>
+  )
+}
+
+export function HomepageFaq() {
+  return (
+    <FaqSectionFrame
+      schemaJson={FAQ_PAGE_SCHEMA_JSON}
+      kicker="Alook, in plain terms"
+      heading={<>Questions, <HandAccent>answered</HandAccent></>}
+      description="What runs where, who stays in control, and how Alook fits beside the tools you already use."
+    >
+      <HomepageFaqList />
+    </FaqSectionFrame>
   )
 }
 
@@ -38,21 +88,55 @@ export function HomepageFaqList() {
                 <span>{question}</span>
                 <span className={styles.faqMarker} aria-hidden="true" />
               </summary>
-              <div className={styles.faqAnswer}>
-                {answer.split("\n\n").map((paragraph) => (
-                  <p key={paragraph}>
-                    {link && paragraph.includes(link.label) ? (
-                      <>
-                        {paragraph.split(link.label)[0]}
-                        <a href={link.href}>{link.label}</a>
-                        {paragraph.split(link.label)[1]}
-                      </>
-                    ) : paragraph}
-                  </p>
-                ))}
-              </div>
+              <FaqAnswerParagraphs answer={answer} link={link} />
             </details>
           ))}
         </Card>
+  )
+}
+
+export function LandingFaqSection({
+  faqs,
+  kicker,
+  heading,
+  description,
+}: {
+  faqs: readonly LandingFaqItem[]
+  kicker: string
+  heading: ReactNode
+  description: string
+}) {
+  const schemaJson = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: faqs.map(({ question, answer }) => ({
+      "@type": "Question",
+      name: question,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: answer,
+      },
+    })),
+  }).replace(/</g, "\\u003c")
+
+  return (
+    <FaqSectionFrame
+      schemaJson={schemaJson}
+      kicker={kicker}
+      heading={heading}
+      description={description}
+    >
+      <Card className={styles.faqList}>
+        {faqs.map(({ question, answer, link }) => (
+          <details key={question} className={styles.faqItem}>
+            <summary>
+              <span>{question}</span>
+              <span className={styles.faqMarker} aria-hidden="true" />
+            </summary>
+            <FaqAnswerParagraphs answer={answer} link={link} />
+          </details>
+        ))}
+      </Card>
+    </FaqSectionFrame>
   )
 }

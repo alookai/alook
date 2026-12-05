@@ -82,11 +82,11 @@ describe("analytics consent browser contract", () => {
     expect(Reflect.get(browser, "ga-disable-G-STBCL8F4ZY")).toBe(true)
   })
 
-  it.each(["/", "/download", "/pricing", "/contact", "/privacy", "/templates", "/templates/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
+  it.each(["/", "/download", "/pricing", "/contact", "/privacy", "/discord-alternative", "/templates", "/templates/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(true)
   })
 
-  it.each(["/c", "/c/me", "/sign-in", "/auth/callback", "/templates/public/child", "/pricing/extra"])("retains private path %s", path => {
+  it.each(["/c", "/c/me", "/sign-in", "/auth/callback", "/templates/public/child", "/pricing/extra", "/discord-alternative/extra"])("retains private path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(false)
   })
 
@@ -113,6 +113,17 @@ describe("analytics consent browser contract", () => {
     expect(Array.from(browser.dataLayer[0] as IArguments)).toEqual(["set", {
       page_location: cookie ? "https://alook.ai/" : "https://alook.ai/?gclid=Gcl_1&gbraid=Bra_1&wbraid=Wbra_1&gad_source=7&utm_medium=cpc&utm_campaign=Agent+tools",
       page_referrer: "",
+    }])
+  })
+
+  it("preserves gclid and utm fields on /discord-alternative", () => {
+    const browser = { location: new URL("https://alook.ai/discord-alternative"), dataLayer: [] as unknown[] }
+    vi.stubGlobal("window", browser)
+    vi.stubGlobal("document", { referrer: "https://www.google.com/", cookie: "" })
+    updateGooglePageFields("/discord-alternative?gclid=TestGclid_123&utm_source=google&utm_medium=cpc&utm_campaign=discord_alternatives")
+    expect(Array.from(browser.dataLayer[0] as IArguments)).toEqual(["set", {
+      page_location: "https://alook.ai/discord-alternative?gclid=TestGclid_123&utm_source=google&utm_medium=cpc&utm_campaign=discord_alternatives",
+      page_referrer: "https://www.google.com/",
     }])
   })
 

@@ -19,10 +19,16 @@ function Title({ value }: { value: LandingValue }) {
   return <h2>{value.title.slice(0, at)}<HandAccent>{value.accent}</HandAccent>{value.title.slice(at + value.accent.length)}</h2>
 }
 
-export function LandingValueSections({ isLoggedIn }: { isLoggedIn: boolean }) {
+export function LandingValueSections({
+  isLoggedIn,
+  values = LANDING_VALUES,
+}: {
+  isLoggedIn: boolean
+  values?: readonly LandingValue[]
+}) {
   return (
     <section id="value" className={styles.section} aria-label="Why Alook" data-testid="landing-value">
-      {LANDING_VALUES.map((value, index) => (
+      {values.map((value, index) => (
         <article key={value.id} className={styles.row} data-testid={`landing-value-${value.id}`} data-landing-scroll-anchor data-landing-scroll-unit>
           <div className={styles.copy}>
             <Title value={value} />
