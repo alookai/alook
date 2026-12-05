@@ -421,6 +421,64 @@ async function sampleCdpMetrics(cdp) {
   }
 }
 
+export async function runMobileViewportNavigation({
+  page,
+  cdp,
+  baseUrl,
+  dataset,
+  coveredSurfaces,
+  scenarioTraces,
+  waitForPaintedFn = waitForPainted,
+  settleFramesFn = settleFrames,
+  withCdpTraceFn = withCdpTrace,
+}) {
+  await page.setViewportSize({ width: 390, height: 844 })
+  try {
+    await page.goto(`${baseUrl}/c/channels/${dataset.serverA.id}/${dataset.serverA.largeCh}`, { waitUntil: 'domcontentloaded', timeout: 60000 })
+    await waitForPaintedFn(page, dataset.serverA.largeCh, 5)
+    await settleFramesFn(page, 3)
+
+    const backBtn = page.locator('header button[aria-label="Back"]:visible').first()
+    if (await backBtn.count()) {
+      const betaMobileRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.betaCh}"]:visible`).first()
+      const largeMobileRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.largeCh}"]:visible`).first()
+
+      await backBtn.click()
+      await betaMobileRow.waitFor({ state: 'visible', timeout: 15000 })
+      await settleFramesFn(page, 2)
+      await betaMobileRow.click()
+      await waitForPaintedFn(page, dataset.serverA.betaCh, 5)
+      await settleFramesFn(page, 3)
+      await backBtn.click()
+      await largeMobileRow.waitFor({ state: 'visible', timeout: 15000 })
+      await settleFramesFn(page, 2)
+      await largeMobileRow.click()
+      await waitForPaintedFn(page, dataset.serverA.largeCh, 5)
+      await settleFramesFn(page, 3)
+
+      coveredSurfaces.add('mobile_viewport')
+      const { analysis } = await withCdpTraceFn(cdp, page, 'mobile_viewport_navigation', async () => {
+        const scrollerBox = await page.locator('[data-slot="community-conversation-surface"]:visible [data-testid="community-message-scroller"]').first().boundingBox()
+        if (scrollerBox) {
+          await page.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
+          for (let i = 0; i < 4; i++) {
+            await page.mouse.wheel(0, -240)
+            await settleFramesFn(page, 2)
+          }
+        }
+        await backBtn.click()
+        await betaMobileRow.waitFor({ state: 'visible', timeout: 15000 })
+        await settleFramesFn(page, 2)
+        await betaMobileRow.click()
+        await waitForPaintedFn(page, dataset.serverA.betaCh, 5)
+      })
+      scenarioTraces.push(analysis)
+    }
+  } finally {
+    await page.setViewportSize({ width: 1440, height: 900 })
+  }
+}
+
 export async function runRuntimeProbe({ root, webUrl }) {
   const baseUrl = assertLocalUrl(webUrl)
   const requireFromWeb = createRequire(resolve(root, 'src/web/package.json'))
@@ -900,35 +958,14 @@ export async function runRuntimeProbe({ root, webUrl }) {
     }
 
     // 17. Traced mobile_viewport_navigation (390x844 mobile viewport)
-    {
-      await page.setViewportSize({ width: 390, height: 844 })
-      await page.goto(`${baseUrl}/c/channels/${dataset.serverA.id}/${dataset.serverA.largeCh}`, { waitUntil: 'domcontentloaded', timeout: 60000 })
-      await waitForPainted(page, dataset.serverA.largeCh, 5)
-      await settleFrames(page, 3)
-
-      const backBtn = page.locator('header button[aria-label="Back"]:visible').first()
-      if (await backBtn.count()) {
-        coveredSurfaces.add('mobile_viewport')
-        const { analysis } = await withCdpTrace(cdp, page, 'mobile_viewport_navigation', async () => {
-          const scrollerBox = await page.locator('[data-slot="community-conversation-surface"]:visible [data-testid="community-message-scroller"]').first().boundingBox()
-          if (scrollerBox) {
-            await page.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
-            for (let i = 0; i < 4; i++) {
-              await page.mouse.wheel(0, -240)
-              await settleFrames(page, 2)
-            }
-          }
-          await backBtn.click()
-          const betaMobileRow = page.locator(`[data-testid="community-channel-row-${dataset.serverA.betaCh}"]:visible`).first()
-          await betaMobileRow.waitFor({ state: 'visible', timeout: 15000 })
-          await settleFrames(page, 2)
-          await betaMobileRow.click()
-          await waitForPainted(page, dataset.serverA.betaCh, 5)
-        })
-        scenarioTraces.push(analysis)
-      }
-      await page.setViewportSize({ width: 1440, height: 900 })
-    }
+    await runMobileViewportNavigation({
+      page,
+      cdp,
+      baseUrl,
+      dataset,
+      coveredSurfaces,
+      scenarioTraces,
+    })
   } finally {
     await browser.close()
   }

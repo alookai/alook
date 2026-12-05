@@ -838,6 +838,46 @@ describe("MessageList virtualized scroll integration", () => {
     view.unmount()
   })
 
+  it("preserves the newly scrolled-to message when an off-screen leading row reveals before bookkeeping rAF", () => {
+    for (let i = 0; i < 50; i += 1) {
+      scrollFixture.bodyHeights.set(`m${i}`, 140)
+    }
+    const messages = makeMessages(50)
+    let hasMore = true
+    let historyStartKnown = false
+    const renderList = () => React.createElement(MessageList, {
+      channelId: "chan-scroll-leading-reveal-race",
+      channel: "general",
+      messages,
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore,
+      historyStartKnown,
+      onOpenThread: vi.fn(),
+    })
+    const view = render(renderList())
+    resize()
+
+    const root = view.getByTestId(tid.messageScroller)
+    const intendedTop = Math.max(0, root.scrollTop - 240)
+    fireEvent.wheel(root, { deltaY: -240 })
+    act(() => {
+      root.scrollTop = intendedTop
+      root.dispatchEvent(new Event("scroll"))
+    })
+    const scrolledToId = messageAtViewportTop(root)
+    const scrolledToTop = bodyTop(root, scrolledToId)
+
+    hasMore = false
+    historyStartKnown = true
+    view.rerender(renderList())
+    resize()
+
+    expect(root.querySelector(`[data-msg-id="${scrolledToId}"]`)).not.toBeNull()
+    expect(Math.abs(bodyTop(root, scrolledToId) - scrolledToTop)).toBeLessThanOrEqual(1)
+    view.unmount()
+  })
+
   it("anchors measureElement size adjustments to live root.scrollTop when virtualizer scrollOffset lags", () => {
     for (let i = 0; i < 250; i += 1) {
       scrollFixture.bodyHeights.set(`m${i}`, 100)

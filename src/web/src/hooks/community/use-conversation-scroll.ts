@@ -39,6 +39,11 @@ export type ScrollBridgeControl = {
   getPrependPinKey: (visible: boolean, currentFirstKey: string | null) => string | null
 }
 
+function leadingHiddenOf(items: FlatItem[]): boolean | null {
+  const first = items[0]
+  return first?.kind === "leading" ? Boolean(first.hidden) : null
+}
+
 const SMOOTH_IDLE_SNAP_MS = 600
 const SMOOTH_HARD_DEADLINE_MS = 1500
 const PROGRAMMATIC_FENCE_TOLERANCE_PX = 2
@@ -146,6 +151,7 @@ function createScrollEngine(
   let consumedLocalSubmitVersion = initialProps.localSubmitVersion ?? 0
   let prevFirstKey = firstMessageKeyOf(initialProps.items)
   let prevTailKey = initialProps.items.findLast((item) => item.kind === "message")?.key
+  let prevLeadingHidden = leadingHiddenOf(initialProps.items)
   let lastGeometry: GeometrySnapshot | null = null
   let writeFence: WriteFence | null = null
   let fenceGeneration = 0
@@ -418,7 +424,7 @@ function createScrollEngine(
     snapshotGeometry(root)
   }
 
-  const reconcileScroll = (trigger: ReconcileTrigger, opts?: { allowNotify?: boolean; forceSnap?: boolean; deltaInsetPx?: number }): boolean => {
+  const reconcileScroll = (trigger: ReconcileTrigger, opts?: { allowNotify?: boolean; forceSnap?: boolean; deltaInsetPx?: number; prefixShifted?: boolean }): boolean => {
     const root = getRoot()
     if (!root || !props.visible || root.clientHeight <= 0 || root.clientWidth <= 0) return false
 
@@ -586,7 +592,7 @@ function createScrollEngine(
       return true
     }
 
-    if (scrollBookkeepingNeedsAnchor && !prepended && trigger !== "layout-prepend") {
+    if (scrollBookkeepingNeedsAnchor && !prepended && !opts?.prefixShifted && trigger !== "layout-prepend") {
       if (scrollBookkeepingRafId === null) scrollBookkeepingNeedsAnchor = false
       state.anchor = captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
       snapshotGeometry(root)
@@ -748,7 +754,7 @@ function createScrollEngine(
         initialSettled = false; entryResolved = false; pendingReadReady = false; setReadReady(false)
         state = { mode: "following", tailOffsetPx: 0 }
       } else { initialSettled = true; entryResolved = true }
-      prevFirstKey = firstKey; prevTailKey = tailKey
+      prevFirstKey = firstKey; prevTailKey = tailKey; prevLeadingHidden = leadingHiddenOf(props.items)
       syncIndicators(true)
     },
     syncVisibility(hasMessages: boolean) {
@@ -899,8 +905,11 @@ function createScrollEngine(
       const root = getRoot()
       const hadPrevFirst = prevFirstKey
       const hadPrevTail = prevTailKey
+      const hadPrevLeadingHidden = prevLeadingHidden
+      const leadingHidden = leadingHiddenOf(props.items)
       prevFirstKey = firstKey
       prevTailKey = tailKey
+      prevLeadingHidden = leadingHidden
       const eff = state.mode === "jumping" && (state.kind === "message" || state.kind === "new") ? props.targetDataState : props.dataState
       if (eff === "error" || eff === "empty") {
         lastSyncedLayout = null
@@ -963,10 +972,12 @@ function createScrollEngine(
         return
       }
       const prepended = firstKey !== null && hadPrevFirst !== null && firstKey !== hadPrevFirst
+      const leadingChanged = !prepended && firstKey !== null && firstKey === hadPrevFirst
+        && hadPrevLeadingHidden !== null && leadingHidden !== null && leadingHidden !== hadPrevLeadingHidden
       const appended = tailKey !== undefined && hadPrevTail !== undefined && tailKey !== hadPrevTail
       const vpChanged = !!lastGeometry && (lastGeometry.clientHeight !== root.clientHeight || lastGeometry.clientWidth !== root.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd)
       const trigger: ReconcileTrigger = prepended ? "layout-prepend" : appended ? "layout-append" : (state.mode === "following" && vpChanged) ? "viewport-resize" : "content-resize"
-      reconcileScroll(trigger)
+      reconcileScroll(trigger, leadingChanged ? { prefixShifted: true } : undefined)
       recordSyncedLayout(root, firstKey, tailKey)
       if (props.preserveInitialPresentation && !readReady && props.dataState === "ready" && props.targetDataState === "ready") setReadReady(true)
       updateNewDividerVisibility(false)

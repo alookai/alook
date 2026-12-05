@@ -1,0 +1,138 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { runMobileViewportNavigation } from './runtime-probe.mjs'
+
+function createFakePage(events, { backCount = 1 } = {}) {
+  const makeLocator = selector => ({
+    first() {
+      return this
+    },
+    async count() {
+      if (selector.includes('aria-label="Back"')) return backCount
+      return 1
+    },
+    async click() {
+      events.push(`click:${selector}`)
+    },
+    async waitFor({ state }) {
+      events.push(`waitFor:${selector}:${state}`)
+    },
+    async boundingBox() {
+      events.push(`boundingBox:${selector}`)
+      return { x: 0, y: 48, width: 390, height: 736 }
+    },
+  })
+
+  return {
+    async setViewportSize(size) {
+      events.push(`viewport:${size.width}x${size.height}`)
+    },
+    async goto(url) {
+      events.push(`goto:${url}`)
+    },
+    locator(selector) {
+      return makeLocator(selector)
+    },
+    mouse: {
+      async move(x, y) {
+        events.push(`mouse.move:${x},${y}`)
+      },
+      async wheel(dx, dy) {
+        events.push(`mouse.wheel:${dx},${dy}`)
+      },
+    },
+  }
+}
+
+test('runMobileViewportNavigation completes Back -> betaCh -> Back -> largeCh warmup before tracing and restores desktop viewport', async () => {
+  const events = []
+  const page = createFakePage(events)
+  const coveredSurfaces = new Set()
+  const scenarioTraces = []
+  const dataset = {
+    serverA: { id: 'srv-a', largeCh: 'ch-large', betaCh: 'ch-beta' },
+  }
+
+  await runMobileViewportNavigation({
+    page,
+    cdp: {},
+    baseUrl: 'http://localhost:3000',
+    dataset,
+    coveredSurfaces,
+    scenarioTraces,
+    waitForPaintedFn: async (_page, channelId, minRows) => {
+      events.push(`waitForPainted:${channelId}:${minRows}`)
+    },
+    settleFramesFn: async (_page, frames) => {
+      events.push(`settle:${frames}`)
+    },
+    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+      events.push(`trace:start:${scenario}`)
+      await fn()
+      events.push(`trace:end:${scenario}`)
+      return { result: undefined, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
+    },
+  })
+
+  assert.equal(coveredSurfaces.has('mobile_viewport'), true)
+  assert.equal(scenarioTraces.length, 1)
+  assert.equal(scenarioTraces[0].scenario, 'mobile_viewport_navigation')
+
+  const traceStartIdx = events.indexOf('trace:start:mobile_viewport_navigation')
+  const traceEndIdx = events.indexOf('trace:end:mobile_viewport_navigation')
+  assert.ok(traceStartIdx > 0, 'expected warm-up steps before trace start')
+  assert.ok(traceEndIdx > traceStartIdx)
+
+  const warmupEvents = events.slice(0, traceStartIdx)
+  assert.deepEqual(warmupEvents, [
+    'viewport:390x844',
+    'goto:http://localhost:3000/c/channels/srv-a/ch-large',
+    'waitForPainted:ch-large:5',
+    'settle:3',
+    'click:header button[aria-label="Back"]:visible',
+    'waitFor:[data-testid="community-channel-row-ch-beta"]:visible:visible',
+    'settle:2',
+    'click:[data-testid="community-channel-row-ch-beta"]:visible',
+    'waitForPainted:ch-beta:5',
+    'settle:3',
+    'click:header button[aria-label="Back"]:visible',
+    'waitFor:[data-testid="community-channel-row-ch-large"]:visible:visible',
+    'settle:2',
+    'click:[data-testid="community-channel-row-ch-large"]:visible',
+    'waitForPainted:ch-large:5',
+    'settle:3',
+  ])
+
+  const tracedEvents = events.slice(traceStartIdx + 1, traceEndIdx)
+  assert.ok(tracedEvents.includes('mouse.wheel:0,-240'))
+  assert.ok(tracedEvents.includes('click:header button[aria-label="Back"]:visible'))
+  assert.ok(tracedEvents.includes('click:[data-testid="community-channel-row-ch-beta"]:visible'))
+  assert.ok(tracedEvents.includes('waitForPainted:ch-beta:5'))
+
+  assert.equal(events.at(-1), 'viewport:1440x900')
+})
+
+test('runMobileViewportNavigation restores desktop viewport when Back button is absent', async () => {
+  const events = []
+  const page = createFakePage(events, { backCount: 0 })
+  const coveredSurfaces = new Set()
+  const scenarioTraces = []
+
+  await runMobileViewportNavigation({
+    page,
+    cdp: {},
+    baseUrl: 'http://localhost:3000',
+    dataset: { serverA: { id: 'srv-a', largeCh: 'ch-large', betaCh: 'ch-beta' } },
+    coveredSurfaces,
+    scenarioTraces,
+    waitForPaintedFn: async () => {},
+    settleFramesFn: async () => {},
+    withCdpTraceFn: async () => {
+      throw new Error('should not trace without Back button')
+    },
+  })
+
+  assert.equal(coveredSurfaces.has('mobile_viewport'), false)
+  assert.equal(scenarioTraces.length, 0)
+  assert.equal(events.at(-1), 'viewport:1440x900')
+})
