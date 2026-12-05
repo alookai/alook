@@ -1,4 +1,4 @@
-import React, { useCallback, useRef } from "react"
+import React, { useCallback, useLayoutEffect, useRef } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
 import type { FlatItem } from "@/lib/community/message-list-items"
@@ -284,5 +284,163 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       triggerScrollerResize(scroller)
     })
     expect(parsePx(row3.style.top)).toBe(379)
+  })
+
+  it("preserves non-zero scrollTop when mounting onto an already-scrolled container and keeps scrollOffset synced on scroll", () => {
+    const scroller = document.createElement("div")
+    installScrollerMetrics(scroller)
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 20000 })
+    scroller.scrollTop = 2400
+    document.body.appendChild(scroller)
+
+    const manyItems: FlatItem[] = Array.from({ length: 200 }, (_, i) => makeMessageItem(`row-${i}`, i + 1, false))
+    const control = createMockScrollBridgeControl()
+    vi.mocked(control.writeFencedScrollTop).mockImplementation((top) => {
+      scroller.scrollTop = top
+    })
+
+    const virtualizerRef: { current: ReturnType<typeof useMessageListVirtualizer> | null } = { current: null }
+    function MountedOnScrolledRoot({
+      onVirtualizer,
+    }: {
+      onVirtualizer: (instance: ReturnType<typeof useMessageListVirtualizer>) => void
+    }) {
+      const getScrollElement = useCallback(() => scroller, [])
+      const virtualizer = useMessageListVirtualizer({
+        getScrollElement,
+        items: manyItems,
+        scopeKey: "test:pre-scrolled",
+        tailPaddingEnd: 0,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+      })
+      useLayoutEffect(() => {
+        onVirtualizer(virtualizer)
+      }, [onVirtualizer, virtualizer])
+      const bindContainer = useCallback((node: HTMLDivElement | null) => {
+        virtualizer.containerRef(node)
+      }, [virtualizer])
+      const rows = virtualizer.getVirtualItems()
+      return (
+        <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+          {rows.map((virtualRow) => {
+            const item = manyItems[virtualRow.index]
+            if (!item) return null
+            return (
+              <div
+                key={virtualRow.key}
+                data-index={virtualRow.index}
+                data-row-key={item.key}
+                ref={virtualizer.measureElement}
+                className="absolute left-0 w-full"
+              >
+                {item.key}
+              </div>
+            )
+          })}
+        </div>
+      )
+    }
+
+    const captureVirtualizer = (instance: ReturnType<typeof useMessageListVirtualizer>) => {
+      virtualizerRef.current = instance
+    }
+    const view = render(<MountedOnScrolledRoot onVirtualizer={captureVirtualizer} />, { container: scroller })
+    try {
+      expect(scroller.scrollTop).toBe(2400)
+      expect(control.writeFencedScrollTop).not.toHaveBeenCalledWith(0, expect.anything())
+      expect(virtualizerRef.current?.scrollOffset).toBe(2400)
+
+      act(() => {
+        scroller.scrollTop = 1800
+        scroller.dispatchEvent(new Event("scroll"))
+      })
+      expect(virtualizerRef.current?.scrollOffset).toBe(1800)
+    } finally {
+      view.unmount()
+      scroller.remove()
+    }
+  })
+
+  it("anchors relative scroll adjustments to live root.scrollTop and resyncs stale virtualizer scrollOffset", () => {
+    const scroller = document.createElement("div")
+    installScrollerMetrics(scroller)
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => 20000 })
+    scroller.scrollTop = 1000
+    document.body.appendChild(scroller)
+
+    const items = makeInitialItems(false)
+    const control = createMockScrollBridgeControl()
+    vi.mocked(control.shouldAdjustScrollPositionOnItemSizeChange).mockReturnValue(false)
+    vi.mocked(control.writeFencedScrollTop).mockImplementation((top) => {
+      scroller.scrollTop = top
+    })
+
+    const virtualizerRef: { current: ReturnType<typeof useMessageListVirtualizer> | null } = { current: null }
+    function Harness({
+      currentItems,
+      onVirtualizer,
+    }: {
+      currentItems: FlatItem[]
+      onVirtualizer: (instance: ReturnType<typeof useMessageListVirtualizer>) => void
+    }) {
+      const getScrollElement = useCallback(() => scroller, [])
+      const virtualizer = useMessageListVirtualizer({
+        getScrollElement,
+        items: currentItems,
+        scopeKey: "test:live-adjustment",
+        tailPaddingEnd: 0,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+      })
+      useLayoutEffect(() => {
+        onVirtualizer(virtualizer)
+      }, [onVirtualizer, virtualizer])
+      const bindContainer = useCallback((node: HTMLDivElement | null) => {
+        virtualizer.containerRef(node)
+      }, [virtualizer])
+      const rows = virtualizer.getVirtualItems()
+      return (
+        <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+          {rows.map((virtualRow) => {
+            const item = currentItems[virtualRow.index]
+            if (!item) return null
+            return (
+              <div
+                key={virtualRow.key}
+                data-index={virtualRow.index}
+                data-row-key={item.key}
+                ref={virtualizer.measureElement}
+                className="absolute left-0 w-full"
+              >
+                {item.key}
+              </div>
+            )
+          })}
+        </div>
+      )
+    }
+
+    const captureVirtualizer = (instance: ReturnType<typeof useMessageListVirtualizer>) => {
+      virtualizerRef.current = instance
+    }
+    const view = render(<Harness currentItems={items} onVirtualizer={captureVirtualizer} />, { container: scroller })
+    try {
+      expect(virtualizerRef.current?.scrollOffset).toBe(1000)
+
+      vi.mocked(control.shouldAdjustScrollPositionOnItemSizeChange).mockReturnValue(true)
+      scroller.scrollTop = 3500
+      vi.mocked(control.writeFencedScrollTop).mockClear()
+
+      rowHeightByKey.set("msg:general-0", 157)
+      view.rerender(<Harness currentItems={makeInitialItems(true)} onVirtualizer={captureVirtualizer} />)
+
+      expect(control.writeFencedScrollTop).toHaveBeenCalledWith(3540, undefined)
+      expect(scroller.scrollTop).toBe(3540)
+      expect(virtualizerRef.current?.scrollOffset).toBe(3540)
+    } finally {
+      view.unmount()
+      scroller.remove()
+    }
   })
 })

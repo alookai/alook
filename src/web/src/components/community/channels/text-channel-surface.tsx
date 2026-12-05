@@ -171,6 +171,7 @@ export function TextChannelSurface({
             scrollToMessageId: controller.scrollTargetId,
             viewerUserId: viewer.id,
             onScrollTargetConsumed: controller.consumeScrollTarget,
+            onUserTakeover: controller.onUserTakeover ?? feed.onUserTakeover,
             localSubmitVersion: controller.localSubmitVersion,
             typingScope: controller.typingScope,
             typingUsers: controller.typingUsers,

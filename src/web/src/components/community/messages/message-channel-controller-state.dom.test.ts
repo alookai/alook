@@ -510,6 +510,116 @@ describe("useMessageChannelController", () => {
     expect(latest.scrollTargetId).toBe("m1")
   })
 
+  it("does not re-trigger scrollTargetId when resolvedAnchorMessageId revalidates on the same positionEntry after consumption", () => {
+    const entry = {}
+    const value = props({
+      anchorMessageId: null,
+      feed: { ...feed, positionEntry: entry, resolvedAnchorMessageId: "m1" } as MessageChannelControllerProps["feed"],
+    })
+    const view = rtlRender(React.createElement(Probe, { value }))
+    expect(latest.scrollTargetId).toBe("m1")
+
+    act(() => latest.consumeScrollTarget("m1"))
+    expect(latest.scrollTargetId).toBeNull()
+
+    // Background revalidation toggles or updates resolvedAnchorMessageId without a fresh positionEntry.
+    view.rerender(React.createElement(Probe, {
+      value: props({
+        anchorMessageId: null,
+        feed: { ...feed, positionEntry: entry, resolvedAnchorMessageId: null } as MessageChannelControllerProps["feed"],
+      }),
+    }))
+    view.rerender(React.createElement(Probe, {
+      value: props({
+        anchorMessageId: null,
+        feed: { ...feed, positionEntry: entry, resolvedAnchorMessageId: "m1" } as MessageChannelControllerProps["feed"],
+      }),
+    }))
+    expect(latest.scrollTargetId).toBeNull()
+
+    view.rerender(React.createElement(Probe, {
+      value: props({
+        anchorMessageId: null,
+        feed: { ...feed, positionEntry: entry, resolvedAnchorMessageId: "m2" } as MessageChannelControllerProps["feed"],
+      }),
+    }))
+    expect(latest.scrollTargetId).toBeNull()
+  })
+
+  it("adopts a late initial resolvedAnchorMessageId once before user takeover, and suppresses it after user takeover", () => {
+    const entryA = {}
+    const feedTakeoverA = vi.fn()
+    const view = rtlRender(React.createElement(Probe, {
+      value: props({
+        anchorMessageId: null,
+        anchorSeq: 42,
+        feed: {
+          ...feed,
+          positionEntry: entryA,
+          resolvedAnchorMessageId: null,
+          targetPositionDataState: "pending",
+          onUserTakeover: feedTakeoverA,
+        } as MessageChannelControllerProps["feed"],
+      }),
+    }))
+    expect(latest.scrollTargetId).toBeNull()
+
+    // Late resolution on untouched entry adopts the anchor once.
+    view.rerender(React.createElement(Probe, {
+      value: props({
+        anchorMessageId: null,
+        anchorSeq: 42,
+        feed: {
+          ...feed,
+          positionEntry: entryA,
+          resolvedAnchorMessageId: "m42",
+          targetPositionDataState: "ready",
+          onUserTakeover: feedTakeoverA,
+        } as MessageChannelControllerProps["feed"],
+      }),
+    }))
+    expect(latest.scrollTargetId).toBe("m42")
+
+    // Fresh entry where the user scrolls away before anchor resolves must suppress the late jump.
+    const entryB = {}
+    const feedTakeoverB = vi.fn()
+    mocks.seq = "99"
+    view.rerender(React.createElement(Probe, {
+      value: props({
+        anchorMessageId: null,
+        anchorSeq: 99,
+        feed: {
+          ...feed,
+          positionEntry: entryB,
+          resolvedAnchorMessageId: null,
+          targetPositionDataState: "pending",
+          onUserTakeover: feedTakeoverB,
+        } as MessageChannelControllerProps["feed"],
+      }),
+    }))
+    expect(latest.scrollTargetId).toBeNull()
+
+    act(() => latest.onUserTakeover?.())
+    expect(feedTakeoverB).toHaveBeenCalledOnce()
+
+    view.rerender(React.createElement(Probe, {
+      value: props({
+        anchorMessageId: null,
+        anchorSeq: 99,
+        feed: {
+          ...feed,
+          messages: [{ id: "m99", seq: 99, content: "late", type: "chat" } as never],
+          positionEntry: entryB,
+          resolvedAnchorMessageId: "m99",
+          targetPositionDataState: "ready",
+          onUserTakeover: feedTakeoverB,
+        } as MessageChannelControllerProps["feed"],
+      }),
+    }))
+    expect(latest.scrollTargetId).toBeNull()
+    expect(mocks.router.replace).toHaveBeenCalledWith("/c/channels/server_1/channel_1?keep=1", { scroll: false })
+  })
+
   it("clears missing anchors only on authoritative error and consumes only the matching target", () => {
     const missingFeed = { ...feed, messages: [], isError: false }
     let renderer: ReturnType<typeof rtlRender>

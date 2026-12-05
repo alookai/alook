@@ -310,6 +310,7 @@ export function ThreadChannelSurface({
             hero: opener,
             viewerUserId: viewer.id,
             onScrollTargetConsumed: controller.consumeScrollTarget,
+            onUserTakeover: controller.onUserTakeover ?? controller.feed.onUserTakeover,
             localSubmitVersion: controller.localSubmitVersion,
             typingScope: controller.typingScope,
             typingUsers: controller.typingUsers,
