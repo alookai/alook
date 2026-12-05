@@ -815,15 +815,26 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     }
   })
 
-  it("mounts cold scopes directly at the estimated tail when a viewport scroll rect is already observed and pre-positions rows during commit", () => {
+  it("keeps cold scopes at top while pre-positioning rows during commit, and mounts warm cached scopes at tail", () => {
     recordObservedScrollRect("test:other-mobile-channel", 390, 700)
     const coldScopeKey = "test:cold-mobile-channel"
+    const warmScopeKey = "test:warm-mobile-channel"
     const manyItems: FlatItem[] = Array.from({ length: 40 }, (_, i) => makeMessageItem(`m-${i}`, i + 1))
+    recordObservedScrollRect(warmScopeKey, 390, 700)
+    for (const item of manyItems) {
+      recordMeasuredItemSize(warmScopeKey, item.key, 64, 390)
+    }
     const control = createMockScrollBridgeControl()
     let prePositionedDuringRef = 0
     let preLayoutTops: string[] = []
 
-    function ColdTailHarness({ hasInitialPositionTarget }: { hasInitialPositionTarget: boolean }) {
+    function PrepositionHarness({
+      scopeKey,
+      hasInitialPositionTarget,
+    }: {
+      scopeKey: string
+      hasInitialPositionTarget: boolean
+    }) {
       const scrollerRef = useRef<HTMLDivElement | null>(null)
       const bindScroller = useCallback((node: HTMLDivElement | null) => {
         if (node) installScrollerMetrics(node)
@@ -833,7 +844,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       const { virtualizer, measureRowElement } = useMessageListVirtualizer({
         getScrollElement,
         items: manyItems,
-        scopeKey: coldScopeKey,
+        scopeKey,
         tailPaddingEnd: 0,
         heightCache: HEIGHT_CACHE,
         scrollBridgeControl: control,
@@ -877,15 +888,25 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       )
     }
 
-    const tailView = render(<ColdTailHarness hasInitialPositionTarget={false} />)
-    expect(tailView.container.querySelector('[data-index="39"]')).not.toBeNull()
-    expect(tailView.container.querySelector('[data-index="0"]')).toBeNull()
+    const coldView = render(<PrepositionHarness scopeKey={coldScopeKey} hasInitialPositionTarget={false} />)
+    expect(coldView.container.querySelector('[data-index="0"]')).not.toBeNull()
+    expect(coldView.container.querySelector('[data-index="39"]')).toBeNull()
     expect(prePositionedDuringRef).toBeGreaterThan(0)
     expect(preLayoutTops.length).toBeGreaterThan(0)
     expect(preLayoutTops.every((top) => top.endsWith("px"))).toBe(true)
-    tailView.unmount()
+    coldView.unmount()
 
-    const targetedView = render(<ColdTailHarness hasInitialPositionTarget={true} />)
+    prePositionedDuringRef = 0
+    preLayoutTops = []
+    const warmView = render(<PrepositionHarness scopeKey={warmScopeKey} hasInitialPositionTarget={false} />)
+    expect(warmView.container.querySelector('[data-index="39"]')).not.toBeNull()
+    expect(warmView.container.querySelector('[data-index="0"]')).toBeNull()
+    expect(prePositionedDuringRef).toBeGreaterThan(0)
+    expect(preLayoutTops.length).toBeGreaterThan(0)
+    expect(preLayoutTops.every((top) => top.endsWith("px"))).toBe(true)
+    warmView.unmount()
+
+    const targetedView = render(<PrepositionHarness scopeKey={warmScopeKey} hasInitialPositionTarget={true} />)
     expect(targetedView.container.querySelector('[data-index="0"]')).not.toBeNull()
     expect(targetedView.container.querySelector('[data-index="39"]')).toBeNull()
     targetedView.unmount()

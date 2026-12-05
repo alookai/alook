@@ -439,12 +439,25 @@ export function useMessageListVirtualizer({
       return currentTop
     }
     const widthBucket = initialObserved.widthBucket
-    if (!initialObserved.hasObserved || widthBucket === undefined) {
+    const getCached = heightCache.getCachedItemSize
+    if (widthBucket === undefined || !getCached) {
       return 0
     }
-    // Once we have an observed scroll rect for this window width, mount
-    // directly at the estimated/cached tail instead of mounting top rows on
-    // Commit 1 and replacing them with bottom rows on Commit 2.
+    // On warm switches where this scope already has cached tail heights at the
+    // live width bucket, mount directly at the bottom instead of mounting top
+    // rows on Commit 1 and replacing them with bottom rows on Commit 2. Cold
+    // scopes keep mounting from 0 so rows above an immediate upward scroll are
+    // measured before tail settle and do not shift scrollTop later.
+    let lastMsg: FlatItem | undefined
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      if (items[i]?.kind === "message") {
+        lastMsg = items[i]
+        break
+      }
+    }
+    if (!lastMsg || getCached(scopeKey, lastMsg.key, widthBucket) === undefined) {
+      return 0
+    }
     let total = tailPaddingEnd
     for (let i = 0; i < items.length; i += 1) {
       total += heightCache.resolveItemSize(scopeKey, items[i]!, widthBucket)
