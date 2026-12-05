@@ -57,6 +57,8 @@ targets:
         CFBundleShortVersionString: 0.1.83
         CFBundleVersion: "1"
         NSPhotoLibraryAddUsageDescription: Allow Alook to save shared message images to Photos.
+        NSCameraUsageDescription: Allow Alook to take photos and videos to send in messages.
+        NSMicrophoneUsageDescription: Allow Alook to record audio when taking videos to send in messages.
         CFBundleURLTypes:
           - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).ai.alook
             CFBundleURLSchemes: [ai.alook]

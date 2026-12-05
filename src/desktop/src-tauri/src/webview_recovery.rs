@@ -3077,6 +3077,8 @@ assert.deepEqual(dev.replacements, ['http://localhost:3000/c']);
         assert!(project_yml.contains(&format!("CFBundleShortVersionString: {version}")));
         assert!(project_yml.contains("CFBundleURLSchemes: [ai.alook]"));
         assert!(project_yml.contains("NSPhotoLibraryAddUsageDescription:"));
+        assert!(project_yml.contains("NSCameraUsageDescription:"));
+        assert!(project_yml.contains("NSMicrophoneUsageDescription:"));
         assert!(project_yml.contains("ITSAppUsesNonExemptEncryption: false"));
         assert!(project_yml.contains("DEBUG=1"));
         for orientation in [

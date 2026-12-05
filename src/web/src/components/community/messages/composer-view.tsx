@@ -1,6 +1,7 @@
 "use client"
 
 import {
+  useRef,
   useState,
   type ChangeEventHandler,
   type DragEventHandler,
@@ -8,11 +9,17 @@ import {
   type ReactNode,
 } from "react"
 import { EditorContent, type Editor } from "@tiptap/react"
-import { Smile, FileIcon, ImageIcon, PlusCircle, X } from "@/components/icons/lucide";
+import { Camera, Smile, FileIcon, ImageIcon, PlusCircle, X } from "@/components/icons/lucide";
 import { isMobile } from "@alook/shared"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -38,6 +45,11 @@ import { useHydratedClient } from "@/components/community/shell/use-hydrated-cli
 
 const COMPOSER_OUTER_CLASS =
   "relative pl-[var(--community-composer-inline-start)] pr-[var(--community-composer-inline-end)] pb-3 pt-0"
+
+export function shouldShowMobileAttachmentMenu(userAgent?: string): boolean {
+  const ua = userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "")
+  return /Android/i.test(ua)
+}
 
 function PendingAttachmentChip({
   pendingFile,
@@ -207,8 +219,16 @@ export function ComposerView({
   onUploadFile,
   onEmojiPick,
 }: ComposerViewProps) {
-  const nativeMobile = useHydratedClient() && isMobile()
+  const hydratedClient = useHydratedClient()
+  const nativeMobile = hydratedClient && isMobile()
+  const showAndroidAttachmentMenu = hydratedClient && shouldShowMobileAttachmentMenu()
   const hoverCapable = useHoverCapable()
+  const cameraInputRef = useRef<HTMLInputElement>(null)
+  const photoLibraryInputRef = useRef<HTMLInputElement>(null)
+  const handleAttachmentInputChange: ChangeEventHandler<HTMLInputElement> = (event) => {
+    onFileSelect(event)
+    event.currentTarget.value = ""
+  }
   const emojiButton = (
     <Button variant="ghost" size="icon"
       className="absolute right-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
@@ -216,6 +236,22 @@ export function ComposerView({
     >
       <Smile className="size-5" />
     </Button>
+  )
+  const androidAttachTriggerButton = (
+    <Button
+      variant="ghost"
+      size="icon"
+      type="button"
+      data-testid={attachTestId ?? tid.composerAttach}
+      aria-label="Add file"
+      className="absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+      onPointerDown={(event) => {
+        if (event.isPrimary && event.button === 0 && editor?.isFocused) event.preventDefault()
+      }}
+      onMouseDown={(event) => {
+        if (event.button === 0 && editor?.isFocused) event.preventDefault()
+      }}
+    />
   )
   const composerRadius = replyingTo || pendingFiles.length > 0
     ? "rounded-b-(--community-composer-top-radius)"
@@ -310,6 +346,28 @@ export function ComposerView({
           onChange={onFileSelect}
           className="hidden"
         />
+        {showAndroidAttachmentMenu && (
+          <>
+            <input
+              ref={cameraInputRef}
+              data-slot="composer-camera-input"
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handleAttachmentInputChange}
+              className="hidden"
+            />
+            <input
+              ref={photoLibraryInputRef}
+              data-slot="composer-photo-library-input"
+              type="file"
+              accept="image/*,video/*"
+              multiple
+              onChange={handleAttachmentInputChange}
+              className="hidden"
+            />
+          </>
+        )}
         <div
           data-alook="composer"
           className={`chat-composer relative py-3 ${
@@ -342,21 +400,67 @@ export function ComposerView({
           )}
         </div>
         {!hideAttach && (
-          <IconButton variant="ghost" size="icon"
-            type="button"
-            data-testid={attachTestId ?? tid.composerAttach}
-            className="absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
-            tooltip="Add file"
-            onPointerDown={(event) => {
-              if (event.isPrimary && event.button === 0 && editor?.isFocused) event.preventDefault()
-            }}
-            onMouseDown={(event) => {
-              if (event.button === 0 && editor?.isFocused) event.preventDefault()
-            }}
-            onClick={onUploadFile}
-          >
-            <PlusCircle className="size-5" />
-          </IconButton>
+          showAndroidAttachmentMenu ? (
+            <DropdownMenu>
+              {hoverCapable ? (
+                <Tooltip>
+                  <DropdownMenuTrigger render={<TooltipTrigger render={androidAttachTriggerButton} />}>
+                    <PlusCircle className="size-5" />
+                  </DropdownMenuTrigger>
+                  <TooltipContent>Add file</TooltipContent>
+                </Tooltip>
+              ) : (
+                <DropdownMenuTrigger render={androidAttachTriggerButton}>
+                  <PlusCircle className="size-5" />
+                </DropdownMenuTrigger>
+              )}
+              <DropdownMenuContent
+                side="top"
+                align="start"
+                sideOffset={8}
+                className="w-48"
+                data-slot="composer-attach-menu"
+              >
+                <DropdownMenuItem
+                  className="min-h-11 gap-2.5 px-2.5"
+                  onClick={() => cameraInputRef.current?.click()}
+                >
+                  <Camera className="size-4 text-muted-foreground" />
+                  <span>Take photo</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="min-h-11 gap-2.5 px-2.5"
+                  onClick={() => photoLibraryInputRef.current?.click()}
+                >
+                  <ImageIcon className="size-4 text-muted-foreground" />
+                  <span>Photo library</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="min-h-11 gap-2.5 px-2.5"
+                  onClick={onUploadFile}
+                >
+                  <FileIcon className="size-4 text-muted-foreground" />
+                  <span>Choose files</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <IconButton variant="ghost" size="icon"
+              type="button"
+              data-testid={attachTestId ?? tid.composerAttach}
+              className="absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+              tooltip="Add file"
+              onPointerDown={(event) => {
+                if (event.isPrimary && event.button === 0 && editor?.isFocused) event.preventDefault()
+              }}
+              onMouseDown={(event) => {
+                if (event.button === 0 && editor?.isFocused) event.preventDefault()
+              }}
+              onClick={onUploadFile}
+            >
+              <PlusCircle className="size-5" />
+            </IconButton>
+          )
         )}
         {!hideEmoji && !showSend && (
           hoverCapable ? (
