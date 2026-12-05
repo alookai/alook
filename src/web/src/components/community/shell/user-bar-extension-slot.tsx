@@ -7,6 +7,7 @@ import type { MachineSummary } from "@/hooks/community/use-machines"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { COMMUNITY_USER_BAR_HEIGHT_CSS } from "./shell-frame-geometry"
+import { installInboxOutsideDismissGuard } from "@/hooks/use-inbox-outside-dismiss"
 import {
   USER_BAR_INTERACTIVE_SELECTOR,
   type UserBarExtensionKind,
@@ -77,6 +78,14 @@ export function UserBarExtensionSlot({
       event.preventDefault()
       onDismiss()
     }
+    document.addEventListener("keydown", onKeyDown)
+    if (active === "inbox") {
+      const cleanupOutside = installInboxOutsideDismissGuard(document, onDismiss)
+      return () => {
+        document.removeEventListener("keydown", onKeyDown)
+        cleanupOutside()
+      }
+    }
     const onClick = (event: MouseEvent) => {
       const target = event.target
       if (!(target instanceof Element)) return
@@ -86,13 +95,12 @@ export function UserBarExtensionSlot({
       if (interactiveTarget) onDismissOutside()
       else onDismiss()
     }
-    document.addEventListener("keydown", onKeyDown)
     document.addEventListener("click", onClick)
     return () => {
       document.removeEventListener("keydown", onKeyDown)
       document.removeEventListener("click", onClick)
     }
-  }, [dismissSuspended, interactive, onDismiss, onDismissOutside])
+  }, [active, dismissSuspended, interactive, onDismiss, onDismissOutside])
 
   useEffect(() => {
     if ((!interactive && presentation === "slot") || !focusOnOpen) return

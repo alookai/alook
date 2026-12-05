@@ -1,0 +1,161 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { tid } from "@/lib/community/testids"
+import {
+  installInboxOutsideDismissGuard,
+  isInboxOutsideDismissExempt,
+} from "./use-inbox-outside-dismiss"
+
+describe("use-inbox-outside-dismiss", () => {
+  const created: Element[] = []
+  const track = <T extends Element>(el: T): T => {
+    document.body.appendChild(el)
+    created.push(el)
+    return el
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+    while (created.length > 0) created.pop()?.remove()
+  })
+
+  it("exempts Inbox content, interactive User Bar buttons, portaled overlays, and non-Element targets", () => {
+    expect(isInboxOutsideDismissExempt(null)).toBe(true)
+    expect(isInboxOutsideDismissExempt(window)).toBe(true)
+
+    const extension = track(document.createElement("div"))
+    extension.dataset.testid = tid.userBarExtension
+    const inboxButton = document.createElement("button")
+    extension.appendChild(inboxButton)
+    expect(isInboxOutsideDismissExempt(inboxButton)).toBe(true)
+
+    const userBar = track(document.createElement("div"))
+    userBar.dataset.testid = tid.userBar
+    const userBarButton = document.createElement("button")
+    const userBarBlank = document.createElement("div")
+    userBar.append(userBarButton, userBarBlank)
+    expect(isInboxOutsideDismissExempt(userBarButton)).toBe(true)
+    expect(isInboxOutsideDismissExempt(userBarBlank)).toBe(false)
+
+    const menu = track(document.createElement("div"))
+    menu.setAttribute("data-slot", "dropdown-menu-content")
+    const menuItem = document.createElement("button")
+    menu.appendChild(menuItem)
+    expect(isInboxOutsideDismissExempt(menuItem)).toBe(true)
+
+    const reactionPopover = track(document.createElement("div"))
+    reactionPopover.setAttribute("data-slot", "popover-content")
+    const emojiButton = document.createElement("button")
+    reactionPopover.appendChild(emojiButton)
+    expect(isInboxOutsideDismissExempt(emojiButton)).toBe(true)
+
+    const userBarPopover = track(document.createElement("div"))
+    userBarPopover.setAttribute("data-slot", "popover-content")
+    userBarPopover.setAttribute("data-alook-userbar-popover", "")
+    expect(isInboxOutsideDismissExempt(userBarPopover)).toBe(false)
+
+    const toast = track(document.createElement("div"))
+    toast.setAttribute("data-sonner-toast", "")
+    expect(isInboxOutsideDismissExempt(toast)).toBe(true)
+
+    const channelLink = track(document.createElement("a"))
+    channelLink.href = "#channel"
+    expect(isInboxOutsideDismissExempt(channelLink)).toBe(false)
+  })
+
+  it("dismisses Inbox on outside pointerdown and swallows the paired mousedown and click even after guard cleanup", () => {
+    const outsideButton = track(document.createElement("button"))
+    const outsideMouseDown = vi.fn()
+    const outsideClick = vi.fn()
+    outsideButton.addEventListener("mousedown", outsideMouseDown)
+    outsideButton.addEventListener("click", outsideClick)
+
+    let cleanup: (() => void) | null = null
+    const onDismiss = vi.fn(() => {
+      cleanup?.()
+      cleanup = null
+    })
+    cleanup = installInboxOutsideDismissGuard(document, onDismiss)
+
+    const pointerDown = new Event("pointerdown", { bubbles: true, cancelable: true })
+    outsideButton.dispatchEvent(pointerDown)
+    expect(pointerDown.defaultPrevented).toBe(true)
+    expect(onDismiss).toHaveBeenCalledOnce()
+
+    const mouseDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+    outsideButton.dispatchEvent(mouseDown)
+    expect(mouseDown.defaultPrevented).toBe(true)
+    expect(outsideMouseDown).not.toHaveBeenCalled()
+
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true })
+    outsideButton.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
+    expect(outsideClick).not.toHaveBeenCalled()
+
+    // Subsequent clicks after dismissal behave normally.
+    const nextClick = new MouseEvent("click", { bubbles: true, cancelable: true })
+    outsideButton.dispatchEvent(nextClick)
+    expect(nextClick.defaultPrevented).toBe(false)
+    expect(outsideClick).toHaveBeenCalledOnce()
+  })
+
+  it("releases the one-shot click swallower immediately on a new press or after the fallback timeout", () => {
+    vi.useFakeTimers()
+    const outsideButton = track(document.createElement("button"))
+    const outsideClick = vi.fn()
+    outsideButton.addEventListener("click", outsideClick)
+
+    // Case 1: drag cancels click, then user immediately presses again.
+    let cleanup = installInboxOutsideDismissGuard(document, () => cleanup())
+    outsideButton.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }))
+    const secondPress = new Event("pointerdown", { bubbles: true, cancelable: true })
+    outsideButton.dispatchEvent(secondPress)
+    expect(secondPress.defaultPrevented).toBe(false)
+    outsideButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    expect(outsideClick).toHaveBeenCalledTimes(1)
+
+    // Case 2: fallback timer releases swallower if neither click nor second press arrives.
+    cleanup = installInboxOutsideDismissGuard(document, () => cleanup())
+    outsideButton.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }))
+    vi.advanceTimersByTime(450)
+    outsideButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+    expect(outsideClick).toHaveBeenCalledTimes(2)
+  })
+
+  it("also dismisses and swallows direct outside clicks without a preceding pointerdown", () => {
+    const outsideButton = track(document.createElement("button"))
+    const outsideClick = vi.fn()
+    outsideButton.addEventListener("click", outsideClick)
+
+    const onDismiss = vi.fn()
+    const cleanup = installInboxOutsideDismissGuard(document, onDismiss)
+    try {
+      const click = new MouseEvent("click", { bubbles: true, cancelable: true })
+      outsideButton.dispatchEvent(click)
+      expect(click.defaultPrevented).toBe(true)
+      expect(onDismiss).toHaveBeenCalledOnce()
+      expect(outsideClick).not.toHaveBeenCalled()
+    } finally {
+      cleanup()
+    }
+  })
+
+  it("ignores exempt clicks inside Inbox, User Bar buttons, and portaled menus", () => {
+    const extension = track(document.createElement("div"))
+    extension.dataset.testid = tid.userBarExtension
+    const insideButton = document.createElement("button")
+    const insideClick = vi.fn()
+    insideButton.addEventListener("click", insideClick)
+    extension.appendChild(insideButton)
+
+    const onDismiss = vi.fn()
+    const cleanup = installInboxOutsideDismissGuard(document, onDismiss)
+    try {
+      insideButton.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }))
+      insideButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
+      expect(onDismiss).not.toHaveBeenCalled()
+      expect(insideClick).toHaveBeenCalledOnce()
+    } finally {
+      cleanup()
+    }
+  })
+})

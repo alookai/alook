@@ -233,6 +233,32 @@ describe("UserBarExtensionSlot", () => {
     outsideButton.remove()
   })
 
+  it("closes Inbox and swallows outside interactive clicks instead of activating controls underneath", async () => {
+    const outsideAction = vi.fn()
+    const onDismiss = vi.fn()
+    const outsideButton = document.createElement("button")
+    outsideButton.addEventListener("click", outsideAction)
+    document.body.appendChild(outsideButton)
+    const renderer = render(createElement(UserBarExtensionSlot, {
+      active: "inbox",
+      inbox: createElement("div", null, "Inbox content"),
+      update: null,
+      eligibleMachines: [],
+      onDismiss,
+      onRequestUpdate: vi.fn(),
+    }))
+
+    await act(async () => {
+      outsideButton.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }))
+      outsideButton.click()
+    })
+    expect(onDismiss).toHaveBeenCalledOnce()
+    expect(outsideAction).not.toHaveBeenCalled()
+
+    renderer.unmount()
+    outsideButton.remove()
+  })
+
   it("moves focus into the dialog only for an explicit open request", () => {
     const focus = vi.spyOn(HTMLElement.prototype, "focus")
     const onInitialFocus = vi.fn()

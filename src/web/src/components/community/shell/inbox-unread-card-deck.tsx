@@ -83,7 +83,6 @@ type InboxUnreadCardDeckProps<T> = {
   ) => ReactNode
   promotedKey?: string | null
   itemLabel?: string
-  compact?: boolean
   activeSlotRef?: (node: HTMLDivElement | null) => void
   className?: string
 }
@@ -105,7 +104,6 @@ export function InboxUnreadCardDeck<T>({
   renderCard,
   promotedKey,
   itemLabel = "unread channel",
-  compact = false,
   activeSlotRef,
   className,
 }: InboxUnreadCardDeckProps<T>) {
@@ -571,7 +569,6 @@ export function InboxUnreadCardDeck<T>({
   const hiddenAfter = Math.max(0, items.length - 1 - clampedIndex - 2)
   const hiddenBefore = Math.max(0, clampedIndex - 2)
   const dotWindow = computeDotWindow(items.length, clampedIndex)
-  const showFooterRow = isFanned
 
   return (
     <div
@@ -585,20 +582,13 @@ export function InboxUnreadCardDeck<T>({
         className={cn(
           "pointer-events-none relative flex min-h-0 flex-col overflow-visible",
           styles.deckContainer,
-          fanDepth >= 3
-            ? styles.deckFanDeep
-            : fanDepth === 2
-              ? styles.deckFanMany
-              : fanDepth === 1
-                ? styles.deckFanOne
-                : styles.deckSingle,
         )}
       >
         <div
           ref={bindViewport}
           data-deck-phase="idle"
           data-deck-entering={entering ? "true" : undefined}
-          className={cn(styles.deckViewport, compact && styles.deckViewportCompact, "pointer-events-none w-full shrink-0")}
+          className={cn(styles.deckViewport, "pointer-events-none w-full shrink-0")}
           onAnimationEnd={(event) => {
             if (!entering) return
             const target = event.target as HTMLElement | null
@@ -733,7 +723,7 @@ export function InboxUnreadCardDeck<T>({
                           event.stopPropagation()
                           activatePeek()
                         }}
-                        className="pointer-events-auto absolute inset-x-0 top-0 z-10 h-10 cursor-pointer rounded-t-3xl bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        className="pointer-events-auto absolute inset-x-0 top-0 z-10 h-7 cursor-pointer rounded-t-3xl bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       />
                     )}
                   </>
@@ -743,9 +733,8 @@ export function InboxUnreadCardDeck<T>({
           })}
         </div>
       </div>
-      {showFooterRow && (
-        <div className="pointer-events-none flex shrink-0 items-center justify-center gap-2 pt-2 pb-0.5">
-          {isFanned && (
+      <div className="pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5">
+        {isFanned && (
             <div
               data-testid={tid.inboxDeckDots}
               data-slot="inbox-deck-dots"
@@ -804,8 +793,7 @@ export function InboxUnreadCardDeck<T>({
               </div>
             </div>
           )}
-        </div>
-      )}
+      </div>
     </div>
   )
 }

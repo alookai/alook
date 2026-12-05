@@ -3657,8 +3657,13 @@ body {
   }
 }
 
-.community-user-bar-drawer-viewport {
+.community-user-bar-drawer-viewport:not([data-inbox="true"]) {
   clip-path: inset(-64px -32px 0 -32px);
+}
+
+.community-user-bar-drawer-viewport[data-inbox="true"],
+.community-user-bar-drawer[data-inbox="true"] {
+  pointer-events: none;
 }
 
 .community-user-bar-drawer {

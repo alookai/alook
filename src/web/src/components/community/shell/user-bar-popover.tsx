@@ -5,6 +5,7 @@ import { Popover, PopoverPortal, PopoverPositioner, PopoverPopup } from "@/compo
 import { tid } from "@/lib/community/testids"
 import { useProfileSecondaryPosition } from "@/components/community/social/profile-secondary-position"
 import { useUserBarMorph } from "@/hooks/use-user-bar-morph"
+import { useInboxOutsideDismiss } from "@/hooks/use-inbox-outside-dismiss"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "./user-bar-extension-state"
 
 export function UserBarPopover({ open = true, anchor, children, companion, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape, dismissSuspended = false }: {
@@ -60,6 +61,14 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
     open: Boolean(open && children),
     modeKey: displayed?.modeKey ?? (displayed?.inbox ? "inbox" : "other"),
   })
+
+  useInboxOutsideDismiss(
+    Boolean(open && children && inbox && !dismissSuspended),
+    () => {
+      setLocalDismissNonce((count) => count + 1)
+      onDismiss()
+    },
+  )
 
   if (!displayed) return null
 

@@ -51,6 +51,7 @@ export function UserBarExtensionDrawer({
   return (
     <div
       ref={setHost}
+      data-inbox={content?.props.active === "inbox" ? "true" : undefined}
       data-alook-kb-gpu-layer={gpuLayerActive ? "true" : undefined}
       data-alook-kb-gpu-offset={gpuLayerActive ? "user-bar" : undefined}
       className={`community-user-bar-drawer-viewport${gpuLayerActive ? " alook-kb-gpu-layer" : ""}`}

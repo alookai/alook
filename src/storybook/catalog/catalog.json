@@ -5489,7 +5489,7 @@
         "AttentionLoadError",
         "InboxDeckCountPill",
         "InboxDmCardIdentity",
-        "InboxEmptyPill",
+        "InboxEmptyCard",
         "InboxIconAction",
         "InboxPopover",
         "InboxServerCardIdentity",

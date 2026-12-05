@@ -73,6 +73,7 @@ describe("UserBarExtensionDrawer keyboard GPU layer", () => {
     await waitFor(() => {
       expect(viewport?.getAttribute("data-alook-kb-gpu-layer")).toBe("true")
     })
+    expect(viewport?.getAttribute("data-inbox")).toBe("true")
     expect(viewport?.getAttribute("data-alook-kb-gpu-offset")).toBe("user-bar")
     expect(viewport?.className).toContain("alook-kb-gpu-layer")
     expect(viewport?.style.getPropertyValue("--alook-kb-layer-translate-y")).toBe(
