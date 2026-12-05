@@ -17,7 +17,10 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Input } from "@/components/ui/input"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { toastApiError } from "@/lib/api/client"
-import { COMMUNITY_VIRTUALIZER_REACT_OPTIONS } from "@/hooks/community/virtualizer-react-options"
+import {
+  COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
+  useDeferredVirtualizerScrollElement,
+} from "@/hooks/community/virtualizer-react-options"
 import { hasStatus } from "../social/status-presets"
 import { tid } from "@/lib/community/testids"
 import type { Member } from "@/lib/community/models/people"
@@ -244,6 +247,7 @@ export function MemberList({
   const duplicateNames = useMemo(() => computeDuplicateNames(members), [members])
   const scrollRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
+  const getScrollElement = useDeferredVirtualizerScrollElement(scrollRef)
   const getItemKey = useCallback((index: number) => items[index]?.key ?? index, [items])
   const estimateSize = useCallback((index: number) => items[index]?.kind === "header" ? HEADER_HEIGHT : ROW_HEIGHT, [items])
 
@@ -252,7 +256,7 @@ export function MemberList({
   const rowVirtualizer = useVirtualizer({
     ...COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
     count: items.length,
-    getScrollElement: () => scrollRef.current,
+    getScrollElement,
     // React also keys these rows by `item.key`. Keep TanStack Virtual on the
     // same identity axis so an insert/re-group does not leave a reused DOM
     // node registered under its old numeric index in direct-DOM mode.
