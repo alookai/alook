@@ -18,6 +18,7 @@ const OVERFLOW_EPSILON_PX = 1
 const COPY_FEEDBACK_MS = 2000
 export const MESSAGE_BLOCK_EXPANDED_STORAGE_KEY = "alook:message-block-expanded:v1"
 const MESSAGE_BLOCK_EXPANDED_LRU_CAP = 200
+const COLLAPSED_OVERRIDE_PREFIX = "!collapsed:"
 
 const expandedStoreListeners = new Set<() => void>()
 let expandedCacheInitialized = false
@@ -95,13 +96,18 @@ function subscribeExpandedStore(listener: () => void): () => void {
   }
 }
 
-function writePersistedExpandedState(key: string, nextExpanded: boolean) {
+function resolvePersistedExpanded(entries: Set<string>, key: string, defaultExpanded: boolean): boolean {
+  return defaultExpanded ? !entries.has(`${COLLAPSED_OVERRIDE_PREFIX}${key}`) : entries.has(key)
+}
+
+function writePersistedExpandedState(key: string, nextExpanded: boolean, defaultExpanded: boolean) {
   if (typeof window === "undefined") return
   try {
     if (!expandedCacheInitialized) hydrateExpandedCache()
-    const current = cachedExpandedKeys.filter((entry) => entry !== key)
-    if (nextExpanded) {
-      current.push(key)
+    const collapsedEntry = `${COLLAPSED_OVERRIDE_PREFIX}${key}`
+    const current = cachedExpandedKeys.filter((entry) => entry !== key && entry !== collapsedEntry)
+    if (nextExpanded !== defaultExpanded) {
+      current.push(defaultExpanded ? collapsedEntry : key)
       if (current.length > MESSAGE_BLOCK_EXPANDED_LRU_CAP) {
         current.splice(0, current.length - MESSAGE_BLOCK_EXPANDED_LRU_CAP)
       }
@@ -134,12 +140,14 @@ export function hashBlockContent(input: string): string {
 
 export function usePersistedBlockExpanded(
   storageKey: string | null | undefined,
+  options?: { defaultExpanded?: boolean },
 ): [boolean, (next: boolean | ((prev: boolean) => boolean)) => void] {
-  const [localExpanded, setLocalExpanded] = useState(false)
+  const defaultExpanded = options?.defaultExpanded ?? false
+  const [localExpanded, setLocalExpanded] = useState(defaultExpanded)
   const persistedExpanded = useSyncExternalStore(
     subscribeExpandedStore,
-    () => (storageKey ? getExpandedSetSnapshot().has(storageKey) : false),
-    () => false,
+    () => (storageKey ? resolvePersistedExpanded(getExpandedSetSnapshot(), storageKey, defaultExpanded) : defaultExpanded),
+    () => defaultExpanded,
   )
 
   const expanded = storageKey ? persistedExpanded : localExpanded
@@ -150,11 +158,11 @@ export function usePersistedBlockExpanded(
         setLocalExpanded(next)
         return
       }
-      const current = getExpandedSetSnapshot().has(storageKey)
+      const current = resolvePersistedExpanded(getExpandedSetSnapshot(), storageKey, defaultExpanded)
       const resolved = typeof next === "function" ? next(current) : next
-      writePersistedExpandedState(storageKey, resolved)
+      writePersistedExpandedState(storageKey, resolved, defaultExpanded)
     },
-    [storageKey],
+    [storageKey, defaultExpanded],
   )
 
   return [expanded, setExpanded]
@@ -222,11 +230,12 @@ export function useBlockVerticalOverflow(
   expanded: boolean,
   innerSelector?: string,
   contentKey?: string,
+  collapsedMaxHeightPx?: number,
 ): boolean {
   const [overflowing, setOverflowing] = useState(false)
 
   useEffect(() => {
-    if (expanded) return
+    if (expanded && collapsedMaxHeightPx === undefined) return
     const root = rootRef.current
     if (!root) return
 
@@ -238,7 +247,14 @@ export function useBlockVerticalOverflow(
     const measure = () => {
       const target = resolveTarget()
       if (!target) return
-      const next = target.scrollHeight - target.clientHeight > OVERFLOW_EPSILON_PX
+      const next = collapsedMaxHeightPx !== undefined
+        ? (
+            expanded
+              ? Math.max(target.scrollHeight, target.clientHeight) > collapsedMaxHeightPx + OVERFLOW_EPSILON_PX
+              : target.scrollHeight - target.clientHeight > OVERFLOW_EPSILON_PX
+                || target.scrollHeight > collapsedMaxHeightPx + OVERFLOW_EPSILON_PX
+          )
+        : target.scrollHeight - target.clientHeight > OVERFLOW_EPSILON_PX
       setOverflowing((prev) => (prev === next ? prev : next))
     }
 
@@ -285,7 +301,7 @@ export function useBlockVerticalOverflow(
       resizeObserver?.disconnect()
       mutationObserver?.disconnect()
     }
-  }, [rootRef, expanded, innerSelector, contentKey])
+  }, [rootRef, expanded, innerSelector, contentKey, collapsedMaxHeightPx])
 
   return overflowing
 }

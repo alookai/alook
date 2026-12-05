@@ -567,7 +567,8 @@ describe("MessageBody — long Markdown and table fullscreen", () => {
       renderer!.container.querySelectorAll<HTMLElement>('[data-streamdown="code-block-actions"]'),
     )
 
-    expect(tableScroll.style.maxHeight).toBe("300px")
+    expect(tableWrapper).toHaveAttribute("data-expanded", "true")
+    expect(tableScroll.style.maxHeight).toBe("")
     expect(codeBodies).toHaveLength(2)
     expect(tableWrapper).not.toHaveAttribute("data-scroll-fade-y")
     expect(tableActions).not.toHaveAttribute("data-scroll-fade-y")

@@ -299,9 +299,13 @@ export function useHtmlPreviewViewport({
   const effectiveScrollHeight = scrollMetrics && scrollMetrics.scrollHeight > 0
     ? scrollMetrics.scrollHeight
     : naturalHeight
+  const overflowingScrollHeight = scrollMetrics
+    && scrollMetrics.scrollHeight > scrollMetrics.clientHeight + OVERFLOW_EPSILON_PX
+    ? scrollMetrics.scrollHeight
+    : 0
   const expandedHeight = Math.max(
     MIN_HTML_PREVIEW_HEIGHT,
-    Math.min(MAX_HTML_PREVIEW_HEIGHT, Math.max(naturalHeight, effectiveScrollHeight)),
+    Math.min(MAX_HTML_PREVIEW_HEIGHT, Math.max(naturalHeight, overflowingScrollHeight)),
   )
   const renderedHeight = expanded
     ? expandedHeight
@@ -314,7 +318,7 @@ export function useHtmlPreviewViewport({
   const canScroll = maxScrollTop > OVERFLOW_EPSILON_PX
   const canExpand = canScroll
     || naturalHeight > maxHeight + OVERFLOW_EPSILON_PX
-    || effectiveScrollHeight > maxHeight + OVERFLOW_EPSILON_PX
+    || overflowingScrollHeight > maxHeight + OVERFLOW_EPSILON_PX
   const canScrollUp = canScroll && scrollTop > OVERFLOW_EPSILON_PX
   const canScrollDown = canScroll && scrollTop < maxScrollTop - OVERFLOW_EPSILON_PX
   const scrollFade: HtmlPreviewScrollFade =
