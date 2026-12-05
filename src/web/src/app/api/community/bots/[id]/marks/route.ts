@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import type { NextRequest } from "next/server"
-import { queries } from "@alook/shared"
+import { queries, withD1Retry } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
@@ -12,20 +12,41 @@ const MARKS_LIMIT = 50
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const botId = ctx.params?.id as string
   const db = getDb(ctx.env.DB)
-  const bot = await queries.communityBot.getBotOwnedBy(db, botId, ctx.userId)
+  const bot = await withD1Retry(
+    () => queries.communityBot.getBotOwnedBy(db, botId, ctx.userId),
+    { route: "community/bots/[id]/marks:bot" },
+  )
   if (!bot) return writeError("bot not found", 404)
 
-  const rows = await queries.communityMessageMark.listMarksForUser(db, botId, {
-    limit: MARKS_LIMIT,
-  })
+  const anchorScope = await withD1Retry(
+    () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, botId),
+    { route: "community/bots/[id]/marks:visibility" },
+  )
+  if (anchorScope.anchorChannelIds.length === 0) {
+    return writeJSON({ marked: [] })
+  }
+
+  const rows = await withD1Retry(
+    () => queries.communityMessageMark.listMarksForUser(db, botId, {
+      limit: MARKS_LIMIT,
+      visibleAnchorChannelIds: anchorScope.anchorChannelIds,
+    }),
+    { route: "community/bots/[id]/marks:list" },
+  )
   const channelIds = [...new Set(rows.map(({ mark }) => mark.channelId))]
   const channels = channelIds.length > 0
-    ? await queries.communityChannel.getChannelsByIds(db, channelIds)
+    ? await withD1Retry(
+        () => queries.communityChannel.getChannelsByIds(db, channelIds),
+        { route: "community/bots/[id]/marks:channels" },
+      )
     : []
   const serverIds = [...new Set(channels.flatMap((channel) =>
     channel.serverId ? [channel.serverId] : []))]
   const servers = serverIds.length > 0
-    ? await queries.communityServer.getServersByIds(db, serverIds)
+    ? await withD1Retry(
+        () => queries.communityServer.getServersByIds(db, serverIds),
+        { route: "community/bots/[id]/marks:servers" },
+      )
     : []
   const channelsById = new Map(channels.map((channel) => [channel.id, channel]))
   const serversById = new Map(servers.map((server) => [server.id, server]))
@@ -33,7 +54,7 @@ export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   return writeJSON({
     marked: rows.map(({ mark, message, author }) => {
       const channel = channelsById.get(mark.channelId)
-      const server = channel ? serversById.get(channel.serverId) : undefined
+      const server = channel?.serverId ? serversById.get(channel.serverId) : undefined
       return {
         id: mark.id,
         server: server?.name ?? "",

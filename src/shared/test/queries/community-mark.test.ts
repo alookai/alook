@@ -2,11 +2,20 @@ import Sqlite from "better-sqlite3"
 import { drizzle } from "drizzle-orm/better-sqlite3"
 import { readFileSync, readdirSync } from "node:fs"
 import type { Database } from "../../src/db"
-import { communityChannel, communityMessage, communityServer } from "../../src/db/community-schema"
+import {
+  communityCategory,
+  communityChannel,
+  communityChannelMember,
+  communityMessage,
+  communityServer,
+  communityServerMember,
+} from "../../src/db/community-schema"
 import { user } from "../../src/db/schema"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as marks from "../../src/db/queries/community/mark"
+import { listAccessVisibleAnchorScopeForUser } from "../../src/db/queries/community/agent-inbox"
+import { createMigratedDb } from "../helpers/migrated-db"
 
 function countDb(responses: Array<Array<{ count: number }>>) {
   let call = 0
@@ -152,5 +161,93 @@ describe("durable mark notes", () => {
     sqlite.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id)
     expect(sqlite.prepare("SELECT * FROM community_message_mark").all()).toEqual([])
     expect(sqlite.pragma("foreign_key_check")).toEqual([])
+  })
+})
+
+describe("access-scoped mark listing", () => {
+  it("scopes bot marks to accessible anchor channels (server channels, threads, DMs, group DMs) and fails closed on empty scope", async () => {
+    const { db, sqlite } = createMigratedDb()
+    try {
+      await db.insert(user).values([
+        { id: "owner", name: "Owner", email: "owner@example.test", discriminator: "0001" },
+        { id: "bot", name: "Bot", email: "bot@example.test", discriminator: "0002", isBot: true, ownerUserId: "owner" },
+      ]).run()
+      await db.insert(communityServer).values([
+        { id: "srv-visible", name: "Visible", discriminator: "0001", ownerId: "owner" },
+        { id: "srv-left", name: "Left", discriminator: "0002", ownerId: "owner" },
+      ]).run()
+      await db.insert(communityServerMember).values([
+        { id: "sm-bot-vis", serverId: "srv-visible", userId: "bot", role: "member" },
+        { id: "sm-owner-vis", serverId: "srv-visible", userId: "owner", role: "owner" },
+        { id: "sm-owner-left", serverId: "srv-left", userId: "owner", role: "owner" },
+      ]).run()
+      await db.insert(communityCategory).values({
+        id: "cat-priv",
+        serverId: "srv-visible",
+        name: "Private",
+        private: 1,
+      }).run()
+      await db.insert(communityChannel).values([
+        { id: "ch-pub", serverId: "srv-visible", name: "general", type: "text" },
+        { id: "ch-priv-hidden", serverId: "srv-visible", categoryId: "cat-priv", name: "secret", type: "text", creatorId: "owner" },
+        { id: "ch-left", serverId: "srv-left", name: "past", type: "text" },
+        { id: "ch-dm", serverId: null, name: null, type: "dm" },
+        { id: "ch-group-vis", serverId: null, name: "Squad", type: "group_dm", creatorId: "owner" },
+        { id: "ch-group-left", serverId: null, name: "Past Squad", type: "group_dm", creatorId: "owner" },
+      ]).run()
+      await db.insert(communityMessage).values([
+        { id: "m-pub", channelId: "ch-pub", authorId: "owner", seq: 1, content: "public" },
+        { id: "m-priv-hidden", channelId: "ch-priv-hidden", authorId: "owner", seq: 1, content: "hidden" },
+        { id: "m-left", channelId: "ch-left", authorId: "owner", seq: 1, content: "left server" },
+        { id: "m-dm", channelId: "ch-dm", authorId: "owner", seq: 1, content: "dm" },
+        { id: "m-group-vis", channelId: "ch-group-vis", authorId: "owner", seq: 1, content: "group" },
+        { id: "m-group-left", channelId: "ch-group-left", authorId: "owner", seq: 1, content: "left group" },
+      ]).run()
+      await db.insert(communityChannel).values([
+        { id: "th-pub", serverId: "srv-visible", parentChannelId: "ch-pub", parentMessageId: "m-pub", type: "thread" },
+        { id: "th-group-vis", serverId: null, parentChannelId: "ch-group-vis", parentMessageId: "m-group-vis", type: "thread" },
+      ]).run()
+      await db.insert(communityMessage).values([
+        { id: "m-th-pub", channelId: "th-pub", authorId: "owner", seq: 1, content: "thread" },
+        { id: "m-th-group", channelId: "th-group-vis", authorId: "owner", seq: 1, content: "group thread" },
+      ]).run()
+      await db.insert(communityChannelMember).values([
+        { id: "cm-dm-owner", channelId: "ch-dm", userId: "owner", relation: "access" },
+        { id: "cm-dm-bot", channelId: "ch-dm", userId: "bot", relation: "access" },
+        { id: "cm-grp-owner", channelId: "ch-group-vis", userId: "owner", relation: "access" },
+        { id: "cm-grp-bot", channelId: "ch-group-vis", userId: "bot", relation: "access" },
+        { id: "cm-grp-left-owner", channelId: "ch-group-left", userId: "owner", relation: "access" },
+      ]).run()
+
+      for (const [channelId, messageId] of [
+        ["ch-pub", "m-pub"],
+        ["th-pub", "m-th-pub"],
+        ["ch-priv-hidden", "m-priv-hidden"],
+        ["ch-left", "m-left"],
+        ["ch-dm", "m-dm"],
+        ["ch-group-vis", "m-group-vis"],
+        ["th-group-vis", "m-th-group"],
+        ["ch-group-left", "m-group-left"],
+      ]) {
+        await marks.markMessage(db, { userId: "bot", channelId, messageId })
+      }
+
+      const scope = await listAccessVisibleAnchorScopeForUser(db, "bot")
+      const visible = await marks.listMarksForUser(db, "bot", {
+        limit: 50,
+        visibleAnchorChannelIds: scope.anchorChannelIds,
+      })
+      expect(visible.map((row) => row.mark.channelId).sort()).toEqual([
+        "ch-dm",
+        "ch-group-vis",
+        "ch-pub",
+        "th-group-vis",
+        "th-pub",
+      ])
+      expect(await marks.listMarksForUser(db, "bot", { visibleAnchorChannelIds: [] })).toEqual([])
+      expect(await marks.listMarksForUser(db, "bot", {} as any)).toEqual([])
+    } finally {
+      sqlite.close()
+    }
   })
 })

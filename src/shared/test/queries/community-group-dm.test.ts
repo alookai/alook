@@ -26,6 +26,7 @@ import {
   resolveChannelAccessContext,
 } from "../../src/db/queries/community/channel";
 import { createMessage } from "../../src/db/queries/community/message";
+import { markMessage } from "../../src/db/queries/community/mark";
 import { deleteChannelWithMedia } from "../../src/db/queries/community/delete-media";
 import { listEligibleUnreadGroupDms } from "../../src/db/queries/community/inbox";
 import {
@@ -349,5 +350,84 @@ describe("group_dm D1 queries & ref syntax", () => {
       "/.group/grp00004#1",
       "/.group/grp00004/#1#1",
     ]);
+  });
+
+  it("cleans group DM and child thread marks on leave/removal and preserves marks on blocked last-human leave", async () => {
+    const group = await createGroupDM(db, {
+      creatorId: "u_owner",
+      memberIds: ["u_bob", "u_bot"],
+      name: "Mark Cleanup Group",
+      idGenerator: () => "grp00005",
+    });
+    const otherGroup = await createGroupDM(db, {
+      creatorId: "u_owner",
+      memberIds: ["u_bob", "u_bot"],
+      name: "Other Group",
+      idGenerator: () => "grp00006",
+    });
+
+    const rootMsg = await createMessage(db, {
+      authorId: "u_owner",
+      authorKind: "human",
+      channelId: group.id,
+      content: "root task",
+    });
+    const thread = await createChannel(db, {
+      serverId: null,
+      parentChannelId: group.id,
+      parentMessageId: rootMsg!.id,
+      name: "Side thread",
+      type: "thread",
+      creatorId: "u_owner",
+    });
+    const threadMsg = await createMessage(db, {
+      authorId: "u_owner",
+      authorKind: "human",
+      channelId: thread.id,
+      content: "thread task",
+    });
+    const otherMsg = await createMessage(db, {
+      authorId: "u_owner",
+      authorKind: "human",
+      channelId: otherGroup.id,
+      content: "other group task",
+    });
+
+    for (const userId of ["u_owner", "u_bob", "u_bot"]) {
+      await markMessage(db, { userId, channelId: group.id, messageId: rootMsg!.id });
+      await markMessage(db, { userId, channelId: thread.id, messageId: threadMsg!.id });
+      await markMessage(db, { userId, channelId: otherGroup.id, messageId: otherMsg!.id });
+    }
+
+    const readUserMarkChannels = (userId: string) =>
+      (
+        sqlite
+          .prepare("SELECT channel_id FROM community_message_mark WHERE user_id = ? ORDER BY channel_id")
+          .all(userId) as Array<{ channel_id: string }>
+      ).map((row) => row.channel_id);
+
+    // Removing u_bot cleans its marks in group + child thread only.
+    const botRemoved = await deleteChannelMemberAndChildParticipants(db, group.id, "u_bot", {
+      requireSurvivingHuman: false,
+    });
+    expect(botRemoved.status).toBe("removed");
+    expect(readUserMarkChannels("u_bot")).toEqual([otherGroup.id]);
+    expect(readUserMarkChannels("u_bob")).toEqual([group.id, otherGroup.id, thread.id].sort());
+    expect(readUserMarkChannels("u_owner")).toEqual([group.id, otherGroup.id, thread.id].sort());
+
+    // Owner leaves -> u_bob survives, so u_owner marks in group + thread are deleted.
+    const ownerLeave = await deleteChannelMemberAndChildParticipants(db, group.id, "u_owner", {
+      requireSurvivingHuman: true,
+    });
+    expect(ownerLeave.status).toBe("removed");
+    expect(readUserMarkChannels("u_owner")).toEqual([otherGroup.id]);
+    expect(readUserMarkChannels("u_bob")).toEqual([group.id, otherGroup.id, thread.id].sort());
+
+    // u_bob is now the last human -> blocked leave must preserve u_bob's marks in group + thread.
+    const bobBlocked = await deleteChannelMemberAndChildParticipants(db, group.id, "u_bob", {
+      requireSurvivingHuman: true,
+    });
+    expect(bobBlocked).toEqual({ status: "last-human" });
+    expect(readUserMarkChannels("u_bob")).toEqual([group.id, otherGroup.id, thread.id].sort());
   });
 });

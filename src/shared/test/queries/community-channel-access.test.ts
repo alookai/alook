@@ -1,7 +1,15 @@
 import { communityWriteDb } from "../helpers/community-write-db";
 import { createMigratedDb } from "../helpers/migrated-db";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { communityCategory, communityChannel, communityMessage, communityServer, communityServerMember } from "../../src/db/community-schema";
+import {
+  communityCategory,
+  communityChannel,
+  communityChannelMember,
+  communityMessage,
+  communityMessageMark,
+  communityServer,
+  communityServerMember,
+} from "../../src/db/community-schema";
 import { user } from "../../src/db/schema";
 
 vi.mock("../../src/logger", () => ({
@@ -75,7 +83,7 @@ it("tracks inherited private channel access and scoped writes on the migrated sc
 });
 
 describe("deleteChannelMemberAndChildParticipants", () => {
-  it("batches access removal with child notify cleanup", async () => {
+  it("batches access removal with child notify and mark cleanup", async () => {
     const handoffStatement: any = {};
     handoffStatement.set = vi.fn(() => handoffStatement);
     handoffStatement.where = vi.fn(() => handoffStatement);
@@ -85,6 +93,8 @@ describe("deleteChannelMemberAndChildParticipants", () => {
     accessStatement.returning = vi.fn(() => accessStatement);
     const notifyStatement: any = {};
     notifyStatement.where = vi.fn(() => notifyStatement);
+    const marksStatement: any = {};
+    marksStatement.where = vi.fn(() => marksStatement);
     const selectStatement: any = {};
     selectStatement.from = vi.fn(() => selectStatement);
     selectStatement.where = vi.fn(() => selectStatement);
@@ -93,9 +103,10 @@ describe("deleteChannelMemberAndChildParticipants", () => {
       delete: vi
         .fn()
         .mockReturnValueOnce(accessStatement)
-        .mockReturnValueOnce(notifyStatement),
+        .mockReturnValueOnce(notifyStatement)
+        .mockReturnValueOnce(marksStatement),
       select: vi.fn(() => selectStatement),
-      batch: vi.fn().mockResolvedValue([[], [{ id: "cm1" }], { rowsAffected: 3 }]),
+      batch: vi.fn().mockResolvedValue([[], [{ id: "cm1" }], { rowsAffected: 3 }, { rowsAffected: 2 }]),
     };
 
     await expect(channelQueries.deleteChannelMemberAndChildParticipants(
@@ -108,7 +119,119 @@ describe("deleteChannelMemberAndChildParticipants", () => {
       handoffStatement,
       accessStatement,
       notifyStatement,
+      marksStatement,
     ]);
+  });
+
+  it("cleans marks in the left private channel and its child threads, preserves marks on blocked last-human leave, and keeps marks on thread unfollow", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "owner", name: "Owner", email: "owner@example.test" },
+        { id: "member", name: "Member", email: "member@example.test" },
+        { id: "bot", name: "Bot", email: "bot@example.test", isBot: true, ownerUserId: "owner" },
+      ]).run();
+      await db.insert(communityServer).values({ id: "srv", name: "Studio", ownerId: "owner" }).run();
+      await db.insert(communityServerMember).values([
+        { id: "sm-owner", serverId: "srv", userId: "owner", role: "owner" },
+        { id: "sm-member", serverId: "srv", userId: "member", role: "member" },
+        { id: "sm-bot", serverId: "srv", userId: "bot", role: "member" },
+      ]).run();
+      await db.insert(communityCategory).values({
+        id: "cat-priv",
+        serverId: "srv",
+        name: "Private",
+        private: 1,
+      }).run();
+      await db.insert(communityChannel).values([
+        { id: "ch-priv", serverId: "srv", categoryId: "cat-priv", name: "vault", type: "text", creatorId: "owner" },
+        { id: "ch-pub", serverId: "srv", name: "general", type: "text", creatorId: "owner" },
+      ]).run();
+      await db.insert(communityMessage).values([
+        { id: "m-priv", channelId: "ch-priv", authorId: "owner", seq: 1, content: "secret" },
+        { id: "m-pub", channelId: "ch-pub", authorId: "owner", seq: 1, content: "public" },
+      ]).run();
+      await db.insert(communityChannel).values([
+        { id: "th-priv", serverId: "srv", parentChannelId: "ch-priv", parentMessageId: "m-priv", type: "thread", creatorId: "owner" },
+        { id: "th-pub", serverId: "srv", parentChannelId: "ch-pub", parentMessageId: "m-pub", type: "thread", creatorId: "owner" },
+      ]).run();
+      await db.insert(communityMessage).values([
+        { id: "m-th-priv", channelId: "th-priv", authorId: "owner", seq: 1, content: "secret thread" },
+        { id: "m-th-pub", channelId: "th-pub", authorId: "owner", seq: 1, content: "public thread" },
+      ]).run();
+      await db.insert(communityChannelMember).values([
+        { id: "cm-owner-priv", channelId: "ch-priv", userId: "owner", relation: "access" },
+        { id: "cm-member-priv", channelId: "ch-priv", userId: "member", relation: "access" },
+        { id: "cm-bot-priv", channelId: "ch-priv", userId: "bot", relation: "access" },
+        { id: "cm-member-th", channelId: "th-priv", userId: "member", relation: "notify" },
+        { id: "cm-bot-th", channelId: "th-priv", userId: "bot", relation: "notify" },
+        { id: "cm-owner-th-pub", channelId: "th-pub", userId: "owner", relation: "notify" },
+      ]).run();
+      await db.insert(communityMessageMark).values([
+        { id: "mk-member-priv", userId: "member", channelId: "ch-priv", messageId: "m-priv" },
+        { id: "mk-member-th-priv", userId: "member", channelId: "th-priv", messageId: "m-th-priv" },
+        { id: "mk-member-pub", userId: "member", channelId: "ch-pub", messageId: "m-pub" },
+        { id: "mk-owner-priv", userId: "owner", channelId: "ch-priv", messageId: "m-priv" },
+        { id: "mk-owner-th-priv", userId: "owner", channelId: "th-priv", messageId: "m-th-priv" },
+        { id: "mk-owner-th-pub", userId: "owner", channelId: "th-pub", messageId: "m-th-pub" },
+        { id: "mk-bot-priv", userId: "bot", channelId: "ch-priv", messageId: "m-priv" },
+        { id: "mk-bot-th-priv", userId: "bot", channelId: "th-priv", messageId: "m-th-priv" },
+      ]).run();
+
+      const memberRemoved = await channelQueries.deleteChannelMemberAndChildParticipants(
+        db,
+        "ch-priv",
+        "member",
+        { requireSurvivingHuman: true },
+      );
+      expect(memberRemoved.status).toBe("removed");
+
+      const readMarks = () => (
+        sqlite.prepare("SELECT id FROM community_message_mark ORDER BY id").all() as Array<{ id: string }>
+      ).map((row) => row.id);
+      expect(readMarks()).toEqual([
+        "mk-bot-priv",
+        "mk-bot-th-priv",
+        "mk-member-pub",
+        "mk-owner-priv",
+        "mk-owner-th-priv",
+        "mk-owner-th-pub",
+      ]);
+
+      // Owner is now the last human (only bot remains); blocked leave must preserve owner's marks.
+      const blocked = await channelQueries.deleteChannelMemberAndChildParticipants(
+        db,
+        "ch-priv",
+        "owner",
+        { requireSurvivingHuman: true },
+      );
+      expect(blocked).toEqual({ status: "last-human" });
+      expect(readMarks()).toContain("mk-owner-priv");
+      expect(readMarks()).toContain("mk-owner-th-priv");
+
+      // Bot can leave without requiring another human; its marks in the private channel and thread are deleted.
+      const botRemoved = await channelQueries.deleteChannelMemberAndChildParticipants(
+        db,
+        "ch-priv",
+        "bot",
+        { requireSurvivingHuman: false },
+      );
+      expect(botRemoved.status).toBe("removed");
+      expect(readMarks()).toEqual([
+        "mk-member-pub",
+        "mk-owner-priv",
+        "mk-owner-th-priv",
+        "mk-owner-th-pub",
+      ]);
+
+      // Unfollowing a child thread while retaining parent-channel access must keep marks intact.
+      await expect(
+        channelQueries.deleteThreadParticipantWithCreatorHandoff(db, "th-pub", "owner"),
+      ).resolves.not.toBeNull();
+      expect(readMarks()).toContain("mk-owner-th-pub");
+    } finally {
+      sqlite.close();
+    }
   });
 });
 

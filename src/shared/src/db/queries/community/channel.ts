@@ -6,6 +6,7 @@ import {
   communityChannel,
   communityCategory,
   communityChannelMember,
+  communityMessageMark,
   communityServer,
   communityServerMember,
   communityMessage,
@@ -973,6 +974,18 @@ export async function deleteChannelMemberAndChildParticipants(
         ...(survivingHumanGuard ? [survivingHumanGuard] : []),
       ),
     );
+  const removeChannelMarks = db
+    .delete(communityMessageMark)
+    .where(
+      and(
+        eq(communityMessageMark.userId, userId),
+        or(
+          eq(communityMessageMark.channelId, channelId),
+          inArray(communityMessageMark.channelId, childIds),
+        ),
+        ...(survivingHumanGuard ? [survivingHumanGuard] : []),
+      ),
+    );
   const stillMemberOrCreator = requireSurvivingHuman
     ? db
         .select({ id: communityChannel.id })
@@ -1004,13 +1017,14 @@ export async function deleteChannelMemberAndChildParticipants(
     handoffCreators,
     removeAccess,
     removeChildParticipants,
+    removeChannelMarks,
     ...(stillMemberOrCreator ? [stillMemberOrCreator] : []),
   ] as any)) as any[];
   const removed = (results[1] as Array<typeof communityChannelMember.$inferSelect>)[0]
     ?? (results[0] as Array<{ id: string; creatorId: string | null }>)[0]
     ?? null;
   if (removed) return { status: "removed", removed };
-  if (stillMemberOrCreator && (results[3] as Array<{ id: string }>).length > 0) {
+  if (stillMemberOrCreator && (results[4] as Array<{ id: string }>).length > 0) {
     return { status: "last-human" };
   }
   return { status: "not-found" };

@@ -5,6 +5,7 @@ import * as bots from "../../src/db/queries/community/bot"
 import * as channels from "../../src/db/queries/community/channel"
 import * as dm from "../../src/db/queries/community/dm"
 import * as machine from "../../src/db/queries/community/machine"
+import * as marks from "../../src/db/queries/community/mark"
 import { removeMemberAndOwnerBots } from "../../src/db/queries/community/member"
 import * as rail from "../../src/db/queries/community/server-rail"
 import * as users from "../../src/db/queries/user"
@@ -72,6 +73,7 @@ describe("database query plans on current migrations", () => {
       await plans.assignUserPlan(db, "owner", "free")
       await channels.deleteChannelMemberAndChildParticipants(db, "channel", "owner", { requireSurvivingHuman: true })
       await removeMemberAndOwnerBots(db, "membership", "server", "owner", [botId])
+      await marks.listMarksForUser(db, botId, { limit: 50, visibleAnchorChannelIds: ["channel"] })
       const state = { serverIds: [], folderIds: [], folders: {} }
       const statements = rail.buildServerRailWriteStatements(db, "owner", { before: state, after: state, createdFolders: [], deletedFolderIds: ["folder"], affectedFolderIds: ["folder"], movedServerIds: ["server"], reorderTopLevel: false, createdFolderIds: {} })
       for (const statement of statements) executed.push(statement.toSQL())

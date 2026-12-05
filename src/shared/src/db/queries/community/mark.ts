@@ -91,7 +91,9 @@ export async function isMessageMarked(
 export async function listMarksForUser(
   db: Database,
   userId: string,
-  opts: { limit?: number; visibleChannelIds?: string[]; visibleAnchorChannelIds?: string[] }
+  opts:
+    | { limit?: number; visibleAnchorChannelIds: string[]; visibleChannelIds?: never }
+    | { limit?: number; visibleChannelIds: string[]; visibleAnchorChannelIds?: never },
 ) {
   if (opts.visibleAnchorChannelIds !== undefined) {
     const uniqueAnchorIds = [...new Set(opts.visibleAnchorChannelIds)];
@@ -125,7 +127,10 @@ export async function listMarksForUser(
     return opts.limit !== undefined ? q.limit(opts.limit) : q;
   }
 
-  const runQuery = (extra: ReturnType<typeof inArray>[] = []) => {
+  const visibleChannelIds = opts.visibleChannelIds ?? [];
+  if (visibleChannelIds.length === 0) return [];
+
+  const runQuery = (extra: ReturnType<typeof inArray>[]) => {
     const q = db
       .select({
         mark: communityMessageMark,
@@ -144,16 +149,12 @@ export async function listMarksForUser(
     return opts.limit !== undefined ? q.limit(opts.limit) : q;
   };
 
-  // The owner-only bot preview reads that bot's marks without a channel filter.
-  if (!opts.visibleChannelIds) return runQuery();
-  if (opts.visibleChannelIds.length === 0) return [];
-
   // `visibleChannelIds` is an unbounded authorization scope, so chunk the
   // `inArray` under D1's param cap and merge: each chunk runs the same
   // order+limit, then re-sort by createdAt desc + re-apply the limit so the
   // global newest wins (not each chunk's newest). createdAt is in the
   // projection, so the JS re-sort is exact.
-  const chunks = chunk(opts.visibleChannelIds, D1_MAX_IN_PARAMS);
+  const chunks = chunk(visibleChannelIds, D1_MAX_IN_PARAMS);
   const merged = (
     await Promise.all(
       chunks.map((ids) =>
