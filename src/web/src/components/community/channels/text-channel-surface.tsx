@@ -175,6 +175,7 @@ export function TextChannelSurface({
             localSubmitVersion: controller.localSubmitVersion,
             typingScope: controller.typingScope,
             typingUsers: controller.typingUsers,
+            embedded,
           }}
           footerProps={{
             "data-onboarding-target": "channel-composer",

@@ -1505,4 +1505,35 @@ describe("useComposerController", () => {
     view.unmount()
   })
 
+  it("skips redundant setEditable, DOM attribute writes, and clearContent when editor already matches", () => {
+    const attrs = new Map<string, string>([
+      ["aria-label", "Message /general"],
+      ["enterkeyhint", "send"],
+    ])
+    const setAttribute = vi.fn((name: string, value: string) => {
+      attrs.set(name, value)
+    })
+    const getAttribute = vi.fn((name: string) => attrs.get(name) ?? null)
+    const customEditor = {
+      ...editor,
+      isEditable: true,
+      isEmpty: true,
+      view: {
+        ...editor.view,
+        dom: { setAttribute, getAttribute },
+      },
+    }
+    editor = customEditor as typeof editor
+
+    const baseProps = acceptedProps(vi.fn(() => true))
+    const view = render(createElement(Harness, { ...baseProps, draftKey: "srv/ch-a" }))
+    expect(editorOptions.editable).toBe(true)
+    expect(editor.setEditable).not.toHaveBeenCalled()
+    expect(setAttribute).not.toHaveBeenCalled()
+
+    view.rerender(createElement(Harness, { ...baseProps, draftKey: "srv/ch-b" }))
+    expect(clearContent).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
 })
