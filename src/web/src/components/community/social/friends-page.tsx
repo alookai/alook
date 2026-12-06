@@ -243,16 +243,24 @@ export function FriendsPage({
   const profileQueryClient = useQueryClient()
   const viewportRef = useRef<HTMLDivElement>(null)
   const [filter, setFilter] = useAtom(useCreateAtom(""))
+  const [presenceFilter, setPresenceFilter] = useAtom(useCreateAtom<"all" | "online">("all"))
   const debouncedFilter = useDebouncedValue(filter, FILTER_DEBOUNCE_MS, (value) => value.trim() === "")
+  const onlineCount = useMemo(
+    () => friends.reduce((count, f) => count + (isPresenceOffline(f.status) ? 0 : 1), 0),
+    [friends],
+  )
   const filteredFriends = useMemo(() => {
     const q = debouncedFilter.trim().toLowerCase()
-    if (!q) return friends
-    return friends.filter((f) =>
+    const base = presenceFilter === "online"
+      ? friends.filter((f) => !isPresenceOffline(f.status))
+      : friends
+    if (!q) return base
+    return base.filter((f) =>
       f.name.toLowerCase().includes(q)
       || (f.sub ?? "").toLowerCase().includes(q)
       || (f.discriminator ? `#${f.discriminator}`.includes(q) : false)
     )
-  }, [friends, debouncedFilter])
+  }, [friends, debouncedFilter, presenceFilter])
 
   const contextFriendRef = useRef<Friend | null>(null)
   const [contextFriend, setContextFriend] = useState<Friend | null>(null)
@@ -453,8 +461,8 @@ export function FriendsPage({
       <ScrollArea viewportRef={viewportRef} className="min-h-0 flex-1" viewportClassName="scroll-fade-y scroll-fade-4" contentClassName="flex min-h-full flex-col p-4">
         <div data-slot="home-tab-column" className={`${HOME_TAB_COLUMN_CLASS} flex flex-1 flex-col`}>
           <TabsContent value="all" className={blocked.length === 0 ? "flex flex-col" : undefined}>
-          <div className="mb-4">
-            <div className="relative">
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <div className="relative min-w-0 flex-1">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 className="h-11 pl-9"
@@ -462,6 +470,30 @@ export function FriendsPage({
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
               />
+            </div>
+            <div
+              role="group"
+              aria-label="Filter friends by status"
+              data-slot="friends-presence-filter"
+              className="inline-flex h-11 shrink-0 items-center gap-1 rounded-md border border-border bg-muted/40 p-1"
+            >
+              <button
+                type="button"
+                aria-pressed={presenceFilter === "all"}
+                onClick={() => setPresenceFilter("all")}
+                className={`h-full rounded px-2.5 text-xs font-medium tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${presenceFilter === "all" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                All {friends.length}
+              </button>
+              <button
+                type="button"
+                aria-pressed={presenceFilter === "online"}
+                onClick={() => setPresenceFilter("online")}
+                className={`inline-flex h-full items-center gap-1.5 rounded px-2.5 text-xs font-medium tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${presenceFilter === "online" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"}`}
+              >
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-status-online" />
+                Online {onlineCount}
+              </button>
             </div>
           </div>
 
@@ -472,9 +504,13 @@ export function FriendsPage({
             </div>
           ) : (
             <FriendSection
-              title={`All friends — ${filteredFriends.length}`}
+              title={presenceFilter === "online" ? `Online friends — ${filteredFriends.length}` : `All friends — ${filteredFriends.length}`}
               count={filteredFriends.length}
-              emptyLabel={debouncedFilter.trim() ? "No friends match that search." : "No friends yet. Add someone from the New tab."}
+              emptyLabel={debouncedFilter.trim()
+                ? "No friends match that search."
+                : presenceFilter === "online"
+                  ? "No friends are online right now."
+                  : "No friends yet. Add someone from the New tab."}
             >
               <ContextMenu
                 onOpenChange={(open, details) => {

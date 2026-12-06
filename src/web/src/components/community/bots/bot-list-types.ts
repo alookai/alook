@@ -15,6 +15,8 @@ export type BotMachineGroup = {
   bots: BotSummary[]
 }
 
+export type BotStatusFilter = "all" | "online" | "offline"
+
 export type BotListController = {
   viewPlan: () => void
   billingOpen: boolean
@@ -69,6 +71,8 @@ export type BotListController = {
   setCollapsedMachines: Atom<Set<string>>["set"]
   activeTab?: "manage" | "usage"
   setActiveTab?: Atom<"manage" | "usage">["set"]
+  statusFilter?: BotStatusFilter
+  setStatusFilter?: Atom<BotStatusFilter>["set"]
   usageWindowDays?: UsageWindowDays
   setUsageWindowDays?: Atom<UsageWindowDays>["set"]
   usageGroups?: BotMachineGroup[]

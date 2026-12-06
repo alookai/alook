@@ -2,7 +2,7 @@
 
 import { Input } from "@/components/ui/input"
 import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store";
-import { useCallback, useRef, useMemo, useEffect } from "react"
+import { useCallback, useRef, useMemo, useEffect, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import type { UploadFileArgs, UploadFileResult } from "@/lib/community/attachment-upload"
@@ -77,6 +77,30 @@ export type NewForumThread = {
   mentionType?: MentionType
 }
 
+function forumTitleDraftKey(forumChannelId: string): string {
+  return `c-forum-title:${forumChannelId}`
+}
+
+function readForumTitleDraft(forumChannelId: string): string {
+  if (typeof sessionStorage === "undefined") return ""
+  try {
+    return sessionStorage.getItem(forumTitleDraftKey(forumChannelId)) ?? ""
+  } catch {
+    return ""
+  }
+}
+
+function writeForumTitleDraft(forumChannelId: string, value: string): void {
+  if (typeof sessionStorage === "undefined") return
+  try {
+    const key = forumTitleDraftKey(forumChannelId)
+    if (value) sessionStorage.setItem(key, value)
+    else sessionStorage.removeItem(key)
+  } catch {
+    // Ignore storage quota / privacy mode failures.
+  }
+}
+
 export function CreateForumThread({
   forumChannelId,
   members,
@@ -95,7 +119,11 @@ export function CreateForumThread({
   // (failure — child toasts and preserves state for retry).
   onCreatePost: (post: NewForumThread) => Promise<void>
 }) {
-  const [title, setTitle] = useAtom(useCreateAtom(""))
+  const [title, setTitleState] = useState(() => readForumTitleDraft(forumChannelId))
+  const setTitle = useCallback((next: string) => {
+    setTitleState(next)
+    writeForumTitleDraft(forumChannelId, next)
+  }, [forumChannelId, setTitleState])
   const [bodyHasContent, setBodyHasContent] = useAtom(useCreateAtom(false))
   const client = useQueryClient()
   const scopeId = useMemo(() => crypto.randomUUID(), [])
@@ -140,6 +168,8 @@ export function CreateForumThread({
     dirty,
     disabled: isSubmitting,
     onClose: () => {
+      writeForumTitleDraft(forumChannelId, "")
+      bodyComposerRef.current?.resetAfterSubmit()
       source.retire()
       onCancel()
     },
@@ -204,6 +234,7 @@ export function CreateForumThread({
           mentionCandidates={mentionCandidates}
           channelRefCandidates={[]}
           placeholder="What do you want to discuss?"
+          draftKey={`forum-post:${forumChannelId}`}
           onDeferredSubmit={handleBodySubmit}
           onDirty={setBodyHasContent}
         />

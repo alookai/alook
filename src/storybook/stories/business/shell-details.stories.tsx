@@ -8,6 +8,7 @@ import { UserBarExtensionSlot } from "@/components/community/shell/user-bar-exte
 import { UserBar } from "@/components/community/shell/user-bar"
 import { InboxPopover, type InboxTab } from "@/components/community/shell/community-inbox-popover"
 import { InboxMessagePreview, InboxTodoReferenceRow } from "@/components/community/shell/inbox-message-preview"
+import { QuickSwitcherPalette } from "@/components/community/shell/quick-switcher-dialog"
 import { ImageLightbox } from "@/components/community/messages/image-lightbox"
 import type { InboxTodo, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import type { ImagePreview, RenderMsg } from "@/lib/community/models/message"
@@ -350,3 +351,17 @@ export const InboxTodoMobile: Story = { render: () => <div className="p-3"><Inte
 export const InboxUnreadsDesktop: Story = { render: () => <div className="p-4"><InteractiveTodoInbox surface="desktop" /></div> }
 export const InboxUnreadsMobile: Story = { render: () => <div className="p-3"><InteractiveTodoInbox surface="mobile" /></div> }
 export const ChannelFrame: Story = { render: () => <div className="flex h-128 flex-col"><ChannelHeader channel="general" kind="text" rightPanel={null} onToggle={fn()} /><div className="flex min-h-0 flex-1 flex-col"><MessageListSkeleton /><ComposerPreview /></div></div> }
+export const QuickSwitcher: Story = {
+  render: () => (
+    <QuickSwitcherPalette
+      items={[
+        { id: "home:friends", kind: "home", label: "Friends", subtitle: "Home", href: "/c/me" },
+        { id: "ch:general", kind: "channel", label: "general", subtitle: "Alook", href: "/c/channels/s1/c1" },
+        { id: "ch:issues", kind: "forum", label: "issues", subtitle: "Alook", href: "/c/channels/s1/c2" },
+        { id: "dm:alli", kind: "dm", label: "Alli", subtitle: "Direct Messages", href: "/c/me/dm1" },
+      ]}
+      onSelect={fn()}
+      onClose={fn()}
+    />
+  ),
+}

@@ -31,7 +31,7 @@ import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import { useUiHandlers } from "@/stores/community"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 
-import type { BotListController } from "./bot-list-types"
+import type { BotListController, BotStatusFilter } from "./bot-list-types"
 import type { UsageWindowDays } from "./bot-token-usage-model"
 
 export function useBotListController(): BotListController {
@@ -62,6 +62,7 @@ export function useBotListController(): BotListController {
   const machinesUnknown = machinesQuery.data?.observed === false
   const profilesByUserId = useCanonicalProfilesByUserId(bots.map((bot) => bot.id))
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
+  const [statusFilter, setStatusFilter] = useAtom(useCreateAtom<BotStatusFilter>("all"))
   const [editingBotId, setEditingBotId] = useAtom(useCreateAtom<string | null>(null))
   const editingBot = bots.find((bot) => bot.id === editingBotId) ?? null
   const setEditingBot = (bot: BotSummary | null) => setEditingBotId(bot?.id ?? null)
@@ -450,6 +451,8 @@ export function useBotListController(): BotListController {
     setCollapsedMachines,
     activeTab,
     setActiveTab,
+    statusFilter,
+    setStatusFilter,
     usageWindowDays,
     setUsageWindowDays,
     usageGroups,

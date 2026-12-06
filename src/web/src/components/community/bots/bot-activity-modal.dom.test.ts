@@ -79,7 +79,7 @@ vi.mock("./bot-activity-row", () => ({
     React.createElement("activity-row", { "data-event-id": event.id }),
 }))
 
-import { BotActivityModal } from "./bot-activity-modal"
+import { BotActivityModal, filterBotActivityEvents } from "./bot-activity-modal"
 
 const bot = {
   id: "bot-1",
@@ -702,6 +702,19 @@ describe("BotActivityModal CommunitySheet contract", () => {
     act(() => { root.scrollTo({ top: 444 }); vi.advanceTimersByTime(0) })
     expect(root.scrollTop).toBe(444)
     expect(renderer.container.querySelector("[data-activity-sticky-date]")).toHaveAttribute("data-activity-sticky-date", "2026-7-28")
+  })
+
+  it("filters activity events by errors, tools, and lifecycle categories", () => {
+    const sample = [
+      { id: "e1", kind: "error", payload: {}, sessionId: null, launchId: null, createdAt: "2026-08-27T12:00:00.000Z" },
+      { id: "e2", kind: "tool_call", payload: {}, sessionId: null, launchId: null, createdAt: "2026-08-27T12:01:00.000Z" },
+      { id: "e3", kind: "cli_invocation", payload: {}, sessionId: null, launchId: null, createdAt: "2026-08-27T12:02:00.000Z" },
+      { id: "e4", kind: "turn_interrupt", payload: {}, sessionId: null, launchId: null, createdAt: "2026-08-27T12:03:00.000Z" },
+    ] as const
+    expect(filterBotActivityEvents(sample, "all").map((e) => e.id)).toEqual(["e1", "e2", "e3", "e4"])
+    expect(filterBotActivityEvents(sample, "errors").map((e) => e.id)).toEqual(["e1"])
+    expect(filterBotActivityEvents(sample, "tools").map((e) => e.id)).toEqual(["e2", "e3"])
+    expect(filterBotActivityEvents(sample, "lifecycle").map((e) => e.id)).toEqual(["e4"])
   })
 
 })

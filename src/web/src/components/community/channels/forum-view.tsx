@@ -2,9 +2,10 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { memo, useCallback, useMemo, useRef } from "react"
-import { ArchiveRestore, Archive, Plus, Tag, Trash2 } from "@/components/icons/lucide";
+import { ArchiveRestore, Archive, ListFilter, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
+import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { CreateForumThread, type NewForumThread } from "../messages/create-forum-thread"
@@ -27,11 +28,33 @@ import { useHorizontalOverflowRail } from "@/components/horizontal-overflow-rail
 const POST_ACTION_CLASS = "grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
 const POST_ROW_CLASS = "px-4 py-0"
 
+export type ForumSortOrder = "recent" | "newest"
+
 export function toggleForumArchivedStatus(tags: string[]): string[] {
   const ordinaryTags = tags.filter((tag) => tag !== FORUM_ARCHIVE_TAG)
   return tags.includes(FORUM_ARCHIVE_TAG)
     ? ordinaryTags
     : [...ordinaryTags, FORUM_ARCHIVE_TAG]
+}
+
+export function filterAndSortForumPosts(
+  posts: readonly ForumThread[],
+  query: string,
+  sortOrder: ForumSortOrder,
+): ForumThread[] {
+  const q = query.trim().toLowerCase()
+  const filtered = q
+    ? posts.filter((post) =>
+      post.name.toLowerCase().includes(q)
+      || (post.preview ?? "").toLowerCase().includes(q)
+      || post.tags.some((t) => t.toLowerCase().includes(q))
+    )
+    : posts
+  if (sortOrder === "recent") return q ? [...filtered] : (posts as ForumThread[])
+  return [...filtered].sort((a, b) => (
+    (Date.parse(b.openerCreatedAt ?? "") || 0)
+    - (Date.parse(a.openerCreatedAt ?? "") || 0)
+  ))
 }
 
 const ForumViewPostRow = memo(function ForumViewPostRow({
@@ -191,6 +214,12 @@ export function ForumView({
   }, [posts])
   const profilesByUserId = useCanonicalIdentitiesByUserId(profileIds, profileIds.length > 0)
   const [composing, setComposing] = useAtom(useCreateAtom(false))
+  const [searchQuery, setSearchQuery] = useAtom(useCreateAtom(""))
+  const [sortOrder, setSortOrder] = useAtom(useCreateAtom<ForumSortOrder>("recent"))
+  const visiblePosts = useMemo(
+    () => filterAndSortForumPosts(posts, searchQuery, sortOrder),
+    [posts, searchQuery, sortOrder],
+  )
   const [deletingForId, setDeletingForId] = useAtom(useCreateAtom<string | null>(null))
   const [editingTagsState, setEditingTagsState] = useAtom(useCreateAtom<{ postId: string; anchor: HTMLElement | null } | null>(null))
   const deletingFor = posts.find((post) => post.id === deletingForId) ?? null
@@ -304,7 +333,40 @@ export function ForumView({
               )}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div className="relative hidden w-36 sm:block md:w-44">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Filter posts"
+                aria-label="Filter forum posts"
+                className="h-8 pl-7 pr-6 text-xs"
+              />
+              {searchQuery && (
+                <IconButton
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  tooltip="Clear post filter"
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-1 top-1/2 size-5 -translate-y-1/2 rounded text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </IconButton>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={`Sort posts: ${sortOrder === "recent" ? "Recent activity" : "Newest first"}`}
+              onClick={() => setSortOrder(sortOrder === "recent" ? "newest" : "recent")}
+              className="hidden h-8 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground sm:inline-flex"
+            >
+              <ListFilter aria-hidden="true" className="size-3.5" />
+              <span>{sortOrder === "recent" ? "Recent" : "Newest"}</span>
+            </Button>
             <Button data-testid={tid.forumNewPost} size="sm" ref={newPostTriggerRef} onClick={() => setComposing(true)}><Plus className="size-4" /> New Post</Button>
           </div>
         </div>
@@ -314,7 +376,7 @@ export function ForumView({
         key={forumChannelId}
         forumChannelId={forumChannelId}
         tag={tag}
-        posts={posts} loading={loading} positionScope={positionScope}
+        posts={visiblePosts} loading={loading} positionScope={positionScope}
         hasMore={hasMore} loadingMore={loadingMore} isFetching={isFetching} isError={isError}
         onLoadMore={onLoadMore} onScrollRoot={onScrollRoot} onOpenPost={onOpenPost} loadingContent={<ForumListSkeleton />}
         renderPost={(p) => {

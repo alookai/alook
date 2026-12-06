@@ -697,7 +697,9 @@ function UnreadsTab({
     | { kind: "dm"; key: string; dm: UnreadDm }
     | { kind: "channel"; key: string; server: UnreadServer; channel: UnreadChannel }
     | { kind: "child"; key: string; server: UnreadServer; channel: UnreadChannel; child: UnreadChild }
-  const unreadEntries = useMemo<UnreadRowEntry[]>(() => {
+  type UnreadCategoryFilter = "all" | "mentions" | "dms" | "channels"
+  const [categoryFilter, setCategoryFilter] = useState<UnreadCategoryFilter>("all")
+  const allUnreadEntries = useMemo<UnreadRowEntry[]>(() => {
     const entries: UnreadRowEntry[] = []
     for (const todo of todos) {
       if (!todo.m.decisionCard) continue
@@ -725,6 +727,40 @@ function UnreadsTab({
     }
     return entries
   }, [dms, isCoveredOnlyByTodos, servers, todos])
+
+  const entryHasMention = useCallback((entry: UnreadRowEntry) => {
+    if (entry.kind === "todo") return true
+    if (entry.kind === "dm") return (mentionsByChannel.get(entry.dm.channelId)?.length ?? 0) > 0
+    if (entry.kind === "channel") return entry.channel.mentionCount > 0 || (mentionsByChannel.get(entry.channel.channelId)?.length ?? 0) > 0
+    return entry.child.mentionCount > 0 || (mentionsByChannel.get(entry.child.channelId)?.length ?? 0) > 0
+  }, [mentionsByChannel])
+
+  const unreadCategoryCounts = useMemo(() => {
+    let mentionItems = 0
+    let dmItems = 0
+    let channelItems = 0
+    for (const entry of allUnreadEntries) {
+      if (entryHasMention(entry)) mentionItems += 1
+      if (entry.kind === "dm") dmItems += 1
+      else if (entry.kind === "channel" || entry.kind === "child") channelItems += 1
+    }
+    const distinctKinds = (mentionItems > 0 ? 1 : 0) + (dmItems > 0 ? 1 : 0) + (channelItems > 0 ? 1 : 0)
+    return { mentionItems, dmItems, channelItems, showFilter: distinctKinds >= 2 }
+  }, [allUnreadEntries, entryHasMention])
+
+  const effectiveCategoryFilter: UnreadCategoryFilter = !unreadCategoryCounts.showFilter
+    || (categoryFilter === "mentions" && unreadCategoryCounts.mentionItems === 0)
+    || (categoryFilter === "dms" && unreadCategoryCounts.dmItems === 0)
+    || (categoryFilter === "channels" && unreadCategoryCounts.channelItems === 0)
+    ? "all"
+    : categoryFilter
+
+  const unreadEntries = useMemo<UnreadRowEntry[]>(() => {
+    if (effectiveCategoryFilter === "all") return allUnreadEntries
+    if (effectiveCategoryFilter === "mentions") return allUnreadEntries.filter(entryHasMention)
+    if (effectiveCategoryFilter === "dms") return allUnreadEntries.filter((entry) => entry.kind === "dm")
+    return allUnreadEntries.filter((entry) => entry.kind === "channel" || entry.kind === "child")
+  }, [allUnreadEntries, effectiveCategoryFilter, entryHasMention])
 
   const errorKeys: string[] = []
   let rollbackIndex = -1
@@ -1278,6 +1314,41 @@ function UnreadsTab({
           description="New mentions and replies land here."
         />
       )}
+      {unreadCategoryCounts.showFilter && (
+        <div
+          role="group"
+          aria-label="Filter unread conversations"
+          data-slot="inbox-unreads-filter"
+          className={cn(
+            "pointer-events-auto mx-auto mb-2 flex w-fit max-w-full flex-wrap items-center justify-center gap-1 rounded-full px-1.5 py-1",
+            styles.floatingPill,
+          )}
+        >
+          {(
+            [
+              { id: "all", label: `All ${allUnreadEntries.length}` },
+              ...(unreadCategoryCounts.mentionItems > 0 ? [{ id: "mentions", label: `Mentions ${unreadCategoryCounts.mentionItems}` }] : []),
+              ...(unreadCategoryCounts.dmItems > 0 ? [{ id: "dms", label: `DMs ${unreadCategoryCounts.dmItems}` }] : []),
+              ...(unreadCategoryCounts.channelItems > 0 ? [{ id: "channels", label: `Channels ${unreadCategoryCounts.channelItems}` }] : []),
+            ] as Array<{ id: UnreadCategoryFilter; label: string }>
+          ).map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={effectiveCategoryFilter === option.id}
+              onClick={() => setCategoryFilter(option.id)}
+              className={cn(
+                "rounded-full px-2.5 py-1 text-xs font-medium tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                effectiveCategoryFilter === option.id
+                  ? "bg-foreground text-background"
+                  : "text-muted-foreground hover:bg-foreground/7 hover:text-foreground",
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
       {unreadEntries.length > 0 && (
         <InboxUnreadCardDeck
           items={unreadEntries}
@@ -1443,6 +1514,15 @@ function MarkedTab({
             )}
           >
             <ScrollAreaContent className="px-3.5 pt-0.5 pb-2">
+              {!meta.isPreviewOnly && mk.note?.trim() && (
+                <div
+                  data-slot="inbox-marked-note"
+                  className="mb-2 flex items-start gap-1.5 rounded-lg border border-border/70 bg-muted/50 px-2.5 py-1.5 text-xs text-muted-foreground"
+                >
+                  <Bookmark aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-primary" />
+                  <span className="min-w-0 flex-1 whitespace-pre-wrap wrap-break-word text-foreground/90">{mk.note.trim()}</span>
+                </div>
+              )}
               {!meta.isPreviewOnly && (
                 <div data-slot="inbox-card-messages" className="min-w-0">
                   <InboxMessagePreview
