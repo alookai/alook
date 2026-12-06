@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { queries, ROLES, WS_EVENTS, isUniqueConstraintError } from "@alook/shared"
 import type { CommunityMemberJoin } from "@alook/shared"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
@@ -27,7 +27,7 @@ export const POST = withAuth(communityActorPolicy(), async (_req, ctx) => {
   const token = ctx.params?.token
   if (!token) return writeError("invite token is required", 400)
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const actor = ctx.actor
 
   // Bot owner-gate — runs BEFORE useInvite so a rejected attempt never consumes

@@ -8,7 +8,7 @@ import {
   BANNER_COLOR_REGEX,
   validateCommunityName,
 } from "@alook/shared"
-import { getDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import { getAuth } from "@/lib/auth"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
@@ -24,7 +24,7 @@ export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {
 })
 
 export const PATCH = withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const userId = ctx.actor.userId
 
   let body: {

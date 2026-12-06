@@ -1377,6 +1377,21 @@ describe("compatibility and CLI fail-closed behavior", () => {
       ],
     ],
     [
+      "src/web/src/app/api/community/channels/route.ts",
+      [
+        "scripts/ci/d1-mutation-primary-session-contract.test.ts",
+        "scripts/ci/web-view-effect-contract.test.ts",
+      ],
+    ],
+    [
+      "src/web/src/lib/community/create-server.server.ts",
+      [
+        "scripts/ci/canonical-ref-contract.test.ts",
+        "scripts/ci/community-architecture-contract.test.ts",
+        "scripts/ci/d1-mutation-primary-session-contract.test.ts",
+      ],
+    ],
+    [
       "src/web/eslint.config.mjs",
       [
         "scripts/ci/canonical-ref-contract.test.ts",

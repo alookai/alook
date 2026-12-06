@@ -14,7 +14,7 @@ vi.mock("@opennextjs/cloudflare", () => ({
   } })),
 }));
 
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }));
+vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }));
 
 const mockFindCred = vi.fn();
 const mockListBotsForMachine = vi.fn();

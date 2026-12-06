@@ -1,7 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest, NextResponse } from "next/server"
 import { parseNameAndTag, queries, WS_EVENTS } from "@alook/shared"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, type BotActor, type CommunityActor } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
@@ -30,7 +30,7 @@ async function handleBotFriendRemove(
     return writeError("username must be in name#0042 form", 400)
   }
 
-  const db = getDb(env.DB)
+  const db = getPrimaryDb(env.DB)
   const target = await queries.user.getUserByNameAndDiscriminator(db, handle.name, handle.discriminator)
   if (!target) {
     return writeError("user not found", 404)
@@ -103,7 +103,7 @@ async function handleHumanFriendRemove(
     return writeError("friendship id is required", 400)
   }
 
-  const db = getDb(env.DB)
+  const db = getPrimaryDb(env.DB)
   const friendship = await queries.communityFriendship.getFriendship(db, id)
   if (!friendship) {
     return writeError("friendship not found", 404)

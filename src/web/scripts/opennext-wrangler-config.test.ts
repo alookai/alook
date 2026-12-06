@@ -198,4 +198,15 @@ describe("OpenNext and Wrangler refresh", () => {
     const blogToml = readRepositoryFile("src/web/blog/wrangler.toml")
     expect(blogToml).not.toMatch(/^\[placement\]\s*$/m)
   })
+
+  it("enables 5% sampled tracing across web, ws-do, and queue-worker", () => {
+    for (const path of [
+      "src/web/wrangler.toml",
+      "src/ws-do/wrangler.toml",
+      "src/queue-worker/wrangler.toml",
+    ]) {
+      const toml = readRepositoryFile(path)
+      expect(toml, path).toMatch(/^\[observability\.traces\]\nenabled = true\nhead_sampling_rate = 0\.05$/m)
+    }
+  })
 })

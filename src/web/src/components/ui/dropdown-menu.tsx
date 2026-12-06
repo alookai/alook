@@ -40,11 +40,14 @@ function DropdownMenuContent({
   collisionAvoidance,
   className,
   children,
+  initialFocus,
   finalFocus,
   ref,
   render,
   ...props
-}: MenuPrimitive.Popup.Props &
+}: MenuPrimitive.Popup.Props & {
+  initialFocus?: MenuPrimitive.Popup.Props["finalFocus"]
+} &
   Pick<
     MenuPrimitive.Positioner.Props,
     | "align"
@@ -60,6 +63,9 @@ function DropdownMenuContent({
   const popupRef = React.useRef<HTMLDivElement>(null)
   const mergedRef = useOverlayPopupRef(popupRef, ref)
   const resolvedFinalFocus = useOverlayFinalFocus(finalFocus, popupRef)
+  const initialFocusProps = (initialFocus === undefined
+    ? undefined
+    : { initialFocus }) as Partial<MenuPrimitive.Popup.Props> | undefined
   return (
     <MenuPrimitive.Portal>
       <DropdownMenuSafeAreaPositioner
@@ -78,6 +84,7 @@ function DropdownMenuContent({
           data-alook-popup-motion=""
           className={cn("z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-32 origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover p-2 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none data-closed:overflow-hidden", className )}
           {...props}
+          {...initialFocusProps}
           ref={mergedRef}
           finalFocus={resolvedFinalFocus}
           render={renderPopup}

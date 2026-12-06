@@ -6,7 +6,7 @@ const failPending = vi.fn();
 const getForOwner = vi.fn();
 const pushDiagnostic = vi.fn();
 
-vi.mock("@/lib/db", () => ({ getDb: () => ({}) }));
+vi.mock("@/lib/db", () => ({ getDb: () => ({}), getPrimaryDb: () => ({}) }));
 vi.mock("@/lib/community/diagnostic-report-push", () => ({
   pushDiagnosticReportToMachine: (...args: unknown[]) => pushDiagnostic(...args),
 }));

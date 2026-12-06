@@ -126,15 +126,15 @@
   --deck-next-p: 0;
   --deck-prev-p: 0;
   --fan-x1: 11px;
-  --fan-y1: -44px;
+  --fan-y1: -48px;
   --fan-r1: 2.5deg;
   --fan-s1: 0.95;
   --fan-x2: 20px;
-  --fan-y2: -78px;
+  --fan-y2: -86px;
   --fan-r2: 4.8deg;
   --fan-s2: 0.9;
   --fan-x3: 28px;
-  --fan-y3: -108px;
+  --fan-y3: -120px;
   --fan-r3: 6.8deg;
   --fan-s3: 0.855;
   --fan-b1: 0.965;
@@ -142,8 +142,7 @@
   --fan-b3: 1;
   position: relative;
   height: min(
-    22.5rem,
-    calc(var(--app-native-window-height, 100dvh) * 0.46),
+    max(0px, calc(var(--app-native-window-height, 100dvh) * 0.75 - 10.75rem)),
     max(10.5rem, calc(var(--app-overlay-safe-height, 100dvh) - 14.5rem))
   );
   touch-action: pan-y;

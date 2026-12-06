@@ -11,7 +11,7 @@ vi.mock("@/lib/community/diagnostic-upload", () => ({
   createDiagnosticUploadService: (...args: unknown[]) => createService(...args),
 }));
 
-vi.mock("@/lib/db", () => ({ getDb: () => ({ diagnosticDb: true }) }));
+vi.mock("@/lib/db", () => ({ getDb: () => ({ diagnosticDb: true }), getPrimaryDb: () => ({ diagnosticDb: true }) }));
 
 vi.mock("@/lib/middleware/community-daemon-auth", () => ({
   machineAuthPolicy: { resolve: async (request: NextRequest) => {

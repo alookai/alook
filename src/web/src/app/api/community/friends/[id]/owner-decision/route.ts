@@ -1,7 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { queries } from "@alook/shared"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
@@ -12,7 +12,7 @@ import { broadcastToUserSafe } from "@/lib/community/fanout"
  * Dispatches to `ownerDecideOnRow`, which encapsulates all four cases.
  */
 export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const id = ctx.params?.id as string
 
   // The deciding owner is human by definition; keep the invariant testable.

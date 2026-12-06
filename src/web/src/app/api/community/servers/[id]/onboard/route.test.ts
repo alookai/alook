@@ -48,7 +48,7 @@ vi.mock("@alook/shared", async (importOriginal) => {
     },
   }
 })
-vi.mock("@/lib/db", () => ({ getDb: () => ({}) }))
+vi.mock("@/lib/db", () => ({ getDb: () => ({}), getPrimaryDb: () => ({}) }))
 vi.mock("@/lib/middleware/auth", () => ({
   humanAuthPolicy: { resolve: async (req: NextRequest) => ({ context: { env: {}, userId: "owner-1" } }) },
 }))

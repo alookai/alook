@@ -231,7 +231,7 @@ describe("bot message property route", () => {
 
     const removeEmoji = await DELETE(mutationRequest("DELETE", { type: "emoji", value: "👍" }), ctx)
     expect(await removeEmoji.json()).toEqual({ type: "emoji", value: "👍", changed: false })
-    expect(mockRemoveReaction).toHaveBeenCalledWith(replicaDb, {
+    expect(mockRemoveReaction).toHaveBeenCalledWith(primaryDb, {
       messageId: "m1",
       userId: "bot1",
       emoji: "👍",
@@ -258,7 +258,7 @@ describe("bot message property route", () => {
 
     const removeRes = await DELETE(mutationRequest("DELETE", { type: "mark", value: true }), ctx)
     expect(await removeRes.json()).toEqual({ type: "mark", value: true, changed: true })
-    expect(mockUnmarkMessage).toHaveBeenCalledWith(replicaDb, {
+    expect(mockUnmarkMessage).toHaveBeenCalledWith(primaryDb, {
       userId: "bot1",
       messageId: "m1",
     })

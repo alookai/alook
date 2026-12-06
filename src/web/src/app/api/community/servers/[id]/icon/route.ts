@@ -4,7 +4,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import { getConditionalMediaResponse } from "@/lib/community/r2-conditional-media"
 import { queries, WS_EVENTS, createLogger } from "@alook/shared"
 import { requireServerAdmin } from "@/lib/community/permissions"
@@ -45,7 +45,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const serverId = ctx.params?.id
   if (!serverId) return writeError("missing server id", 400)
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const auth = await requireServerAdmin(db, serverId, ctx.userId)
   if (!auth.ok) return writeError(auth.error, auth.status)
 

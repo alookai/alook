@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS, isThread, isDmRef } from "@alook/shared"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
 import { requireChannelAccess } from "@/lib/community/permissions"
@@ -23,7 +23,7 @@ export const DELETE = withAuth(communityActorPolicy(), async (req: NextRequest, 
   const pathTargetUserId = ctx.params?.userId
   if (!pathChannelId || !pathTargetUserId) return writeError("missing params", 400)
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   let channelId = pathChannelId
   let targetUserId = pathTargetUserId
 
