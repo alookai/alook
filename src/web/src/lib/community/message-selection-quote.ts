@@ -9,6 +9,44 @@ export const SELECTION_QUOTE_MOBILE_FLOATING_GAP_PX = 16
 const SELECTION_QUOTE_VIEWPORT_MARGIN_PX = 12
 const SELECTION_QUOTE_BODY_SELECTOR = "[data-community-message-body]"
 export const SELECTION_QUOTE_ATTR = "data-message-selection-quote"
+export const CANONICAL_TEXT_ATTR = "data-canonical-text"
+const CANONICAL_TEXT_SELECTOR = `[${CANONICAL_TEXT_ATTR}]`
+
+const SKIP_SERIALIZE_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG"])
+const PARAGRAPH_BLOCK_TAGS = new Set([
+  "P",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+  "BLOCKQUOTE",
+  "PRE",
+  "UL",
+  "OL",
+  "TABLE",
+  "HR",
+])
+const LINE_BLOCK_TAGS = new Set([
+  "DIV",
+  "LI",
+  "TR",
+  "DT",
+  "DD",
+  "SECTION",
+  "ARTICLE",
+  "HEADER",
+  "FOOTER",
+  "NAV",
+  "MAIN",
+  "ASIDE",
+  "FIGURE",
+  "FIGCAPTION",
+  "SUMMARY",
+  "DETAILS",
+])
+const TABLE_CELL_TAGS = new Set(["TD", "TH"])
 
 export type QuoteChipKind = "text" | "code" | "table" | "mermaid" | "html"
 
@@ -421,6 +459,297 @@ function extractRangeRect(range: Range): SelectionQuoteRect | null {
   }
 }
 
+function isExcludedElement(element: Element): boolean {
+  if (element.matches(BASE_EXCLUDED_ANCESTOR_SELECTOR)) return true
+  try {
+    if (element.matches(TABLE_ACTIONS_SELECTOR)) return true
+  } catch {
+    // Older engines without :has() still exclude action buttons via streamdown wrappers.
+  }
+  return false
+}
+
+function isPreLineBlock(element: Element, inPre: boolean): boolean {
+  return inPre && element.tagName === "SPAN" && element.classList.contains("block")
+}
+
+function isBlockLikeSibling(node: Node | null, inPre: boolean): boolean {
+  if (!node || node.nodeType !== 1) return false
+  const element = node as Element
+  return (
+    element.tagName === "BR"
+    || PARAGRAPH_BLOCK_TAGS.has(element.tagName)
+    || LINE_BLOCK_TAGS.has(element.tagName)
+    || isPreLineBlock(element, inPre)
+  )
+}
+
+function inspectPillSelectionBounds(
+  range: Range,
+  pill: Element,
+): { coversStart: boolean; coversEnd: boolean; hasSelectedText: boolean } {
+  const doc = pill.ownerDocument
+  let coversStart = true
+  let hasTextAfterStart = true
+  if (pill.contains(range.startContainer)) {
+    const before = doc.createRange()
+    before.setStart(pill, 0)
+    before.setEnd(range.startContainer, range.startOffset)
+    coversStart = before.toString().length === 0
+
+    const fromStart = doc.createRange()
+    fromStart.setStart(range.startContainer, range.startOffset)
+    fromStart.setEnd(pill, pill.childNodes.length)
+    hasTextAfterStart = fromStart.toString().length > 0
+  }
+  let coversEnd = true
+  let hasTextBeforeEnd = true
+  if (pill.contains(range.endContainer)) {
+    const after = doc.createRange()
+    after.setStart(range.endContainer, range.endOffset)
+    after.setEnd(pill, pill.childNodes.length)
+    coversEnd = after.toString().length === 0
+
+    const toEnd = doc.createRange()
+    toEnd.setStart(pill, 0)
+    toEnd.setEnd(range.endContainer, range.endOffset)
+    hasTextBeforeEnd = toEnd.toString().length > 0
+  }
+  return {
+    coversStart,
+    coversEnd,
+    hasSelectedText: hasTextAfterStart && hasTextBeforeEnd,
+  }
+}
+
+function serializeSelectionFragment(
+  fragment: DocumentFragment,
+  initiallyInPre: boolean,
+  partialPills: ReadonlySet<Element>,
+): string {
+  let out = ""
+  let pendingBreaks = 0
+  let hasContent = false
+
+  const requestBreak = (count: 1 | 2) => {
+    if (hasContent && count > pendingBreaks) {
+      pendingBreaks = count
+    }
+  }
+
+  const flushBreaks = (trimTrailingSpaces: boolean) => {
+    if (pendingBreaks <= 0) return
+    if (trimTrailingSpaces) {
+      out = out.replace(/ +$/, "")
+    }
+    out += "\n".repeat(pendingBreaks)
+    pendingBreaks = 0
+  }
+
+  const emitText = (text: string, preserveSpaces: boolean) => {
+    if (!text) return
+    flushBreaks(!preserveSpaces)
+    out += text
+    hasContent = true
+  }
+
+  const emitHardBreak = (preserveSpaces: boolean) => {
+    flushBreaks(!preserveSpaces)
+    if (!preserveSpaces) {
+      out = out.replace(/ +$/, "")
+    }
+    out += "\n"
+    hasContent = true
+  }
+
+  const walk = (node: Node, inPre: boolean) => {
+    if (node.nodeType === 3) {
+      const raw = node.nodeValue ?? ""
+      if (!raw) return
+      if (inPre) {
+        emitText(raw.replace(/\r\n?/g, "\n"), true)
+        return
+      }
+      let collapsed = raw.replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ")
+      if (collapsed === " ") {
+        if (
+          !hasContent
+          || pendingBreaks > 0
+          || out.endsWith(" ")
+          || out.endsWith("\n")
+          || isBlockLikeSibling(node.previousSibling, false)
+          || isBlockLikeSibling(node.nextSibling, false)
+        ) {
+          return
+        }
+        emitText(" ", false)
+        return
+      }
+      if (
+        collapsed.startsWith(" ")
+        && (!hasContent || pendingBreaks > 0 || out.endsWith(" ") || out.endsWith("\n"))
+      ) {
+        collapsed = collapsed.slice(1)
+      }
+      emitText(collapsed, false)
+      return
+    }
+
+    if (node.nodeType !== 1) {
+      for (let child = node.firstChild; child; child = child.nextSibling) {
+        walk(child, inPre)
+      }
+      return
+    }
+
+    const element = node as Element
+    if (
+      SKIP_SERIALIZE_TAGS.has(element.tagName)
+      || element.getAttribute("aria-hidden") === "true"
+      || isExcludedElement(element)
+    ) {
+      return
+    }
+
+    if (element.hasAttribute(CANONICAL_TEXT_ATTR)) {
+      if ((element.textContent ?? "").length === 0) return
+      if (!partialPills.has(element)) {
+        const canonical = element.getAttribute(CANONICAL_TEXT_ATTR) ?? ""
+        emitText(canonical, inPre)
+        return
+      }
+      for (let child = element.firstChild; child; child = child.nextSibling) {
+        walk(child, inPre)
+      }
+      return
+    }
+
+    if (element.tagName === "BR") {
+      emitHardBreak(inPre)
+      return
+    }
+
+    if (isPreLineBlock(element, inPre)) {
+      requestBreak(1)
+      if (
+        element.childNodes.length === 1
+        && element.firstChild?.nodeType === 3
+        && (element.firstChild.nodeValue === "\n" || element.firstChild.nodeValue === "\r\n")
+      ) {
+        if (hasContent) {
+          flushBreaks(false)
+          pendingBreaks = 1
+        }
+        return
+      }
+      for (let child = element.firstChild; child; child = child.nextSibling) {
+        walk(child, true)
+      }
+      requestBreak(1)
+      return
+    }
+
+    if (element.tagName === "PRE") {
+      requestBreak(2)
+      for (let child = element.firstChild; child; child = child.nextSibling) {
+        walk(child, true)
+      }
+      requestBreak(2)
+      return
+    }
+
+    if (PARAGRAPH_BLOCK_TAGS.has(element.tagName)) {
+      requestBreak(2)
+      for (let child = element.firstChild; child; child = child.nextSibling) {
+        walk(child, inPre)
+      }
+      requestBreak(2)
+      return
+    }
+
+    if (TABLE_CELL_TAGS.has(element.tagName)) {
+      if (
+        element.previousElementSibling
+        && TABLE_CELL_TAGS.has(element.previousElementSibling.tagName)
+        && hasContent
+        && pendingBreaks === 0
+      ) {
+        emitText("\t", false)
+      }
+      for (let child = element.firstChild; child; child = child.nextSibling) {
+        walk(child, inPre)
+      }
+      return
+    }
+
+    if (LINE_BLOCK_TAGS.has(element.tagName)) {
+      requestBreak(1)
+      for (let child = element.firstChild; child; child = child.nextSibling) {
+        walk(child, inPre)
+      }
+      requestBreak(1)
+      return
+    }
+
+    for (let child = element.firstChild; child; child = child.nextSibling) {
+      walk(child, inPre)
+    }
+  }
+
+  walk(fragment, initiallyInPre)
+  return out
+}
+
+export function serializeSelectionRange(range: Range): string {
+  if (range.collapsed) return ""
+  if (typeof range.cloneContents !== "function") {
+    return range.toString()
+  }
+
+  const commonElement = elementFromNode(range.commonAncestorContainer)
+  const initiallyInPre = Boolean(commonElement?.closest("pre"))
+  const ancestorPill = commonElement?.closest(CANONICAL_TEXT_SELECTOR) ?? null
+
+  if (ancestorPill) {
+    const { coversStart, coversEnd } = inspectPillSelectionBounds(range, ancestorPill)
+    if (coversStart && coversEnd) {
+      return ancestorPill.getAttribute(CANONICAL_TEXT_ATTR) ?? ""
+    }
+    const fragment = range.cloneContents()
+    return serializeSelectionFragment(fragment, initiallyInPre, new Set())
+  }
+
+  const startPill = elementFromNode(range.startContainer)?.closest(CANONICAL_TEXT_SELECTOR) ?? null
+  const endPill = elementFromNode(range.endContainer)?.closest(CANONICAL_TEXT_SELECTOR) ?? null
+  const startBounds = startPill ? inspectPillSelectionBounds(range, startPill) : null
+  const endBounds = endPill ? inspectPillSelectionBounds(range, endPill) : null
+  const partialStart = Boolean(startBounds && !startBounds.coversStart && startBounds.hasSelectedText)
+  const partialEnd = Boolean(endBounds && !endBounds.coversEnd && endBounds.hasSelectedText)
+
+  const fragment = range.cloneContents()
+  const partialPills = new Set<Element>()
+  if (partialStart || partialEnd) {
+    const nonEmptyClonedPills = Array.from(fragment.querySelectorAll(CANONICAL_TEXT_SELECTOR))
+      .filter((pill) => (pill.textContent ?? "").length > 0)
+    if (partialStart && nonEmptyClonedPills.length > 0) {
+      partialPills.add(nonEmptyClonedPills[0]!)
+    }
+    if (partialEnd && nonEmptyClonedPills.length > 0) {
+      partialPills.add(nonEmptyClonedPills[nonEmptyClonedPills.length - 1]!)
+    }
+  }
+  return serializeSelectionFragment(fragment, initiallyInPre, partialPills)
+}
+
+function serializeSelectionRanges(selection: Selection): string {
+  const parts: string[] = []
+  for (let index = 0; index < selection.rangeCount; index += 1) {
+    const part = serializeSelectionRange(selection.getRangeAt(index))
+    if (part) parts.push(part)
+  }
+  return parts.join("\n")
+}
+
 export function resolveMessageSelectionQuote({
   selection,
   container,
@@ -433,9 +762,6 @@ export function resolveMessageSelectionQuote({
   if (!selection || !container || selection.isCollapsed || selection.rangeCount === 0) {
     return null
   }
-
-  const quotedText = normalizeQuotedSelectionText(selection.toString())
-  if (!quotedText) return null
 
   let sharedBody: HTMLElement | null = null
   let firstRange: Range | null = null
@@ -466,6 +792,9 @@ export function resolveMessageSelectionQuote({
   if (sharedBody.closest('[data-msg-read-only="true"], [data-msg-failed="true"]')) {
     return null
   }
+
+  const quotedText = normalizeQuotedSelectionText(serializeSelectionRanges(selection))
+  if (!quotedText) return null
 
   const msgEl = sharedBody.closest<HTMLElement>(MESSAGE_ID_SELECTOR)
   if (!msgEl || !container.contains(msgEl)) return null

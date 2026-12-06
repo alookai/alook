@@ -11,7 +11,7 @@ import { RemoteMarkdownImage } from "@/components/remote-image/remote-markdown-i
 // hood) — inspecting `.props` here reaches into the MentionPill it wraps
 // without a jsdom/testing-library render pass (this repo runs vitest under
 // node, see the other describe blocks in this file).
-type MentionElement = { props: { onClick?: (e: unknown) => void } }
+type MentionElement = { props: { onClick?: (e: unknown) => void; canonicalText?: string } }
 
 describe("mentionNameFromText", () => {
   it("strips the leading @", () => {
@@ -55,6 +55,7 @@ describe("buildMdComponents — mention pill onClick wiring", () => {
     const fakeEvent = {} as never
     el.props.onClick?.(fakeEvent)
     expect(onOpenProfile).toHaveBeenCalledWith("Gus", fakeEvent, "0042")
+    expect(el.props.canonicalText).toBe("@Gus#0042")
   })
 
   it("does not wire onClick for @everyone", () => {
@@ -62,17 +63,20 @@ describe("buildMdComponents — mention pill onClick wiring", () => {
     const components = buildMdComponents(onOpenProfile)
     const el = components.mention({ children: "@everyone", "data-everyone": "1" }) as unknown as MentionElement
     expect(el.props.onClick).toBeUndefined()
+    expect(el.props.canonicalText).toBe("@everyone")
   })
 
   it("has no onClick when no onOpenProfile callback is given", () => {
     const components = buildMdComponents(undefined)
     const el = components.mention({ children: "@Gus" }) as unknown as MentionElement
     expect(el.props.onClick).toBeUndefined()
+    expect(el.props.canonicalText).toBe("@Gus")
   })
 
   it("MD_COMPONENTS.mention (the static, no-callback default) has no onClick", () => {
-    const el = MD_COMPONENTS.mention({ children: "@Gus" }) as unknown as MentionElement
+    const el = MD_COMPONENTS.mention({ children: "@Gus", "data-tag": "0042" }) as unknown as MentionElement
     expect(el.props.onClick).toBeUndefined()
+    expect(el.props.canonicalText).toBe("@Gus#0042")
   })
 })
 

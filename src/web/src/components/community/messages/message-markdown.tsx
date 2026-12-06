@@ -68,15 +68,29 @@ export function mentionNameFromText(text: string): string {
   return text.replace(/^@/, "").replace(/#\d{4,}$/, "")
 }
 
+function mentionCanonicalText(text: string, tag?: string): string | undefined {
+  if (!text) return undefined
+  if (tag && !text.endsWith(`#${tag}`)) {
+    return `${text}#${tag}`
+  }
+  return text
+}
+
 export const MD_COMPONENTS = {
   redacted: RedactedBadge,
   redactedcode: RedactedCode,
   a: PlatformLinkBadge,
   img: RemoteMarkdownImage,
   spoiler: ({ children }: { children?: React.ReactNode }) => <Spoiler>{children}</Spoiler>,
-  mention: ({ children, ...rest }: Record<string, unknown> & { children?: React.ReactNode }) => (
-    <MentionPill everyone={rest["data-everyone"] === "1"}>{children}</MentionPill>
-  ),
+  mention: ({ children, ...rest }: Record<string, unknown> & { children?: React.ReactNode }) => {
+    const raw = String(children ?? "")
+    const tag = typeof rest["data-tag"] === "string" && rest["data-tag"].length > 0 ? rest["data-tag"] : undefined
+    return (
+      <MentionPill everyone={rest["data-everyone"] === "1"} canonicalText={mentionCanonicalText(raw, tag)}>
+        {children}
+      </MentionPill>
+    )
+  },
   // `channelref`/`serverref` are fully self-sufficient via hooks (resolve via
   // `useChannelRefDirectory`, navigate via `useRouter`) — unlike `mention`,
   // they need no closure injected by `buildMdComponents`, so the same static
@@ -99,12 +113,14 @@ export function buildMdComponents(
     ...MD_COMPONENTS,
     mention: ({ children, ...rest }: Record<string, unknown> & { children?: React.ReactNode }) => {
       const everyone = rest["data-everyone"] === "1"
-      const name = mentionNameFromText(String(children ?? ""))
+      const raw = String(children ?? "")
+      const name = mentionNameFromText(raw)
       const tag = rest["data-tag"]
-      const discriminator = typeof tag === "string" ? tag : undefined
+      const discriminator = typeof tag === "string" && tag.length > 0 ? tag : undefined
       return (
         <MentionPill
           everyone={everyone}
+          canonicalText={mentionCanonicalText(raw, discriminator)}
           onClick={!everyone && onOpenProfile ? (e) => onOpenProfile(name, e, discriminator) : undefined}
         >
           {children}

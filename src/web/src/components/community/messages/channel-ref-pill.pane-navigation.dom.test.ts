@@ -42,6 +42,7 @@ describe("channel ref rendered navigation and query ownership", () => {
   it("opens a numbered archived post from DM through page navigation with seq", async () => {
     mount()
     const button = await screen.findByRole("button", { name: /Archived post.*#18/ })
+    expect(button).toHaveAttribute("data-canonical-text", ref)
     fireEvent.click(button)
     expect(m.navigate).toHaveBeenCalledExactlyOnceWith("s", "post", { seq: 18 })
     expect(m.jump).not.toHaveBeenCalled(); expect(m.context).not.toHaveBeenCalled()
@@ -60,6 +61,7 @@ describe("channel ref rendered navigation and query ownership", () => {
       ),
     )
     const button = await screen.findByRole("button", { name: /Archived post.*#18/ })
+    expect(button).toHaveAttribute("data-canonical-text", ref)
     fireEvent.click(button)
     expect(jumpToSeq).toHaveBeenCalledExactlyOnceWith(18)
     expect(m.navigate).not.toHaveBeenCalled()
@@ -78,7 +80,9 @@ describe("channel ref rendered navigation and query ownership", () => {
     mount(React.createElement(React.Fragment, null,
       React.createElement(ChannelRefPill, null, ref), React.createElement(ChannelRefPill, null, "/ALOOK#5620/fix/#259#27")))
     await waitFor(() => expect(m.api).toHaveBeenCalledOnce())
-    expect(screen.getByText(ref).closest("[data-ref-state]")?.getAttribute("data-ref-state")).toBe("loading")
+    const loadingPill = screen.getByText(ref).closest("[data-ref-state]")
+    expect(loadingPill?.getAttribute("data-ref-state")).toBe("loading")
+    expect(loadingPill?.getAttribute("data-canonical-text")).toBe(ref)
     expect(screen.queryByRole("button")).toBeNull()
     await act(async () => held.resolve({ target }))
     expect(await screen.findByRole("button", { name: /Archived post.*#18/ })).toBeTruthy()

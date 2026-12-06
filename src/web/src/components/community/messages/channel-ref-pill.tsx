@@ -27,6 +27,7 @@ export function ChannelRefPill({ children }: { children?: React.ReactNode }) {
   const { target, state, messageSeq } = resolution
   if (!target || state !== "ready") return (
     <ChannelPill muted showIcon={false} state={state} statusLabel={STATUS_LABELS[state === "ready" ? "loading" : state]}
+      canonicalText={ref}
       onClick={!shareMode && state === "error" ? () => { void resolution.retry() } : undefined}>
       {ref}
     </ChannelPill>
@@ -36,6 +37,7 @@ export function ChannelRefPill({ children }: { children?: React.ReactNode }) {
       state="ready"
       icon={target.server ? "channel" : "group"}
       serverPrefix={target.server && target.server.id !== currentServerId ? target.server.name : undefined}
+      canonicalText={ref}
       onClick={shareMode ? undefined : () => {
         const current = resolution.currentTarget()
         if (!current) return
