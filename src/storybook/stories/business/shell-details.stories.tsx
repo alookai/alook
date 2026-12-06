@@ -355,10 +355,16 @@ export const QuickSwitcher: Story = {
   render: () => (
     <QuickSwitcherPalette
       items={[
-        { id: "home:friends", kind: "home", label: "Friends", subtitle: "Home", href: "/c/me" },
         { id: "ch:general", kind: "channel", label: "general", subtitle: "Alook", href: "/c/channels/s1/c1" },
+        { id: "ch:design", kind: "channel", label: "design-crit", subtitle: "Alook", href: "/c/channels/s1/c3" },
         { id: "ch:issues", kind: "forum", label: "issues", subtitle: "Alook", href: "/c/channels/s1/c2" },
         { id: "dm:alli", kind: "dm", label: "Alli", subtitle: "Direct Messages", href: "/c/me/dm1" },
+        { id: "dm:evan", kind: "dm", label: "Evan", subtitle: "Direct Messages", href: "/c/me/dm2" },
+        { id: "server:alook", kind: "server", label: "Alook", subtitle: "#5620", href: "/c/channels/s1" },
+        { id: "home:friends", kind: "home", label: "Friends", subtitle: "Home", href: "/c/me" },
+        { id: "home:bots", kind: "home", label: "My Bots", subtitle: "Home", href: "/c/me/bots" },
+        { id: "home:machines", kind: "home", label: "Machines", subtitle: "Home", href: "/c/me/machines" },
+        { id: "home:schedule", kind: "home", label: "Schedule", subtitle: "Home", href: "/c/me/schedule" },
       ]}
       onSelect={fn()}
       onClose={fn()}

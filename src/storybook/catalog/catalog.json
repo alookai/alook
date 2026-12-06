@@ -5859,6 +5859,7 @@
       "application": "Web",
       "candidates": [
         "ConnectedQuickSwitcher",
+        "HighlightMatch",
         "QuickSwitcherDialog",
         "QuickSwitcherIcon",
         "QuickSwitcherPalette"

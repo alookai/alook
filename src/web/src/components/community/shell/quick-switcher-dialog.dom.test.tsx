@@ -61,6 +61,7 @@ describe("QuickSwitcherPalette", () => {
 
     const input = screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })
     fireEvent.change(input, { target: { value: "zzz-nonexistent" } })
-    expect(screen.getByText("No matching servers, channels, or conversations.")).toBeInTheDocument()
+    expect(screen.getByText("No matches")).toBeInTheDocument()
+    expect(screen.getByText(/No matching servers, channels, or conversations/)).toBeInTheDocument()
   })
 })
