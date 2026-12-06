@@ -1627,8 +1627,14 @@
   body {
     @apply text-foreground;
     font-kerning: normal;
+    font-optical-sizing: auto;
+    text-autospace: normal;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  time {
+    font-variant-numeric: tabular-nums;
   }
 
   html {
@@ -1649,10 +1655,12 @@
 
   h1 {
     line-height: 1.15;
+    text-rendering: optimizeLegibility;
   }
 
   h2 {
     line-height: 1.2;
+    text-rendering: optimizeLegibility;
   }
 
   h3 {
@@ -1830,7 +1838,7 @@
   font-weight: 500;
   line-height: inherit;
   text-decoration: none;
-  vertical-align: bottom;
+  vertical-align: baseline;
   transition:
     background-color 120ms var(--ease-out),
     color 120ms var(--ease-out);

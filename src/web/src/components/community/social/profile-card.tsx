@@ -295,7 +295,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
           <div className="flex min-w-0 items-baseline text-xl font-semibold leading-tight tracking-[-0.015em]">
             <span className="min-w-0 truncate">{name}</span>
             {discriminator && (
-              <span className="ml-1.5 shrink-0 text-sm font-normal tracking-wide text-muted-foreground">
+              <span className="ml-1.5 shrink-0 text-sm font-normal tracking-wide tabular-nums text-muted-foreground">
                 #{discriminator}
               </span>
             )}
@@ -357,7 +357,7 @@ function ProfileCardContent({ data, x, y, bp, onClose, onMessage, canMessage = f
                   <Shield className="size-3" /> {data.contextLabel}
                 </Badge>
               )}
-              {mutual > 0 && <span>{mutual} mutual server{mutual > 1 ? "s" : ""}</span>}
+              {mutual > 0 && <span className="tabular-nums">{mutual} mutual server{mutual > 1 ? "s" : ""}</span>}
             </div>
           )}
           {canSendMessage && (

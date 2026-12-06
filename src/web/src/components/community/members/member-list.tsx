@@ -378,7 +378,7 @@ export function MemberList({
               virtualizer={rowVirtualizer}
               rowRole="listitem"
               renderItem={(item) => item.kind === "header" ? (
-                <h3 className="mb-2 px-1 text-xs font-medium text-muted-foreground">
+                <h3 className="mb-2 px-1 text-xs font-medium tabular-nums text-muted-foreground">
                   {item.label} — {item.count}
                 </h3>
               ) : (

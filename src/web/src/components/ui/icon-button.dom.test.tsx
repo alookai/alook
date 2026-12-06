@@ -10,6 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "./dropdown-menu"
 import { IconButton } from "./icon-button"
+import { resetHoverTooltipWarmupForTests } from "@/hooks/use-hover-tooltip-delay"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./tooltip"
 
 function stubHoverCapable(matches: boolean) {
@@ -27,6 +28,8 @@ function stubHoverCapable(matches: boolean) {
 
 describe("IconButton", () => {
   afterEach(() => {
+    resetHoverTooltipWarmupForTests()
+    vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -250,5 +253,39 @@ describe("IconButton", () => {
     await waitFor(() => {
       expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent("Close")
     })
+  })
+
+  it("waits 350ms before opening hover tooltips and cancels when the pointer leaves early", () => {
+    stubHoverCapable(true)
+    vi.useFakeTimers()
+
+    render(
+      <TooltipProvider>
+        <IconButton tooltip="Copy link">
+          <Settings />
+        </IconButton>
+      </TooltipProvider>,
+    )
+
+    const button = screen.getByRole("button", { name: "Copy link" })
+
+    // Quick sweep across button should not flash a tooltip.
+    fireEvent.pointerEnter(button, { pointerType: "mouse" })
+    act(() => {
+      vi.advanceTimersByTime(200)
+    })
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull()
+    fireEvent.pointerLeave(button)
+    act(() => {
+      vi.advanceTimersByTime(500)
+    })
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull()
+
+    // Deliberate hover opens after 350ms.
+    fireEvent.pointerEnter(button, { pointerType: "mouse" })
+    act(() => {
+      vi.advanceTimersByTime(350)
+    })
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toHaveTextContent("Copy link")
   })
 })
