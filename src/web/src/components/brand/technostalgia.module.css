@@ -237,30 +237,7 @@
 }
 
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]) {
-  border-width: 1px;
-  border-color: var(--tn-line);
-  background: var(--tn-paper-raised);
-  color: var(--tn-ink);
-  box-shadow: none;
-  font-weight: 500;
-}
-
-.theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover {
-  background: var(--muted);
-  filter: none;
-}
-
-.theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"])::before {
-  display: none;
-}
-
-.theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
-  transform: scale(0.98);
-  box-shadow: none;
-}
-
-.theme :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
+[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
   border-color: #d29a8b;
   --neon: 255 125 110;
   color: #ffd9d2;
