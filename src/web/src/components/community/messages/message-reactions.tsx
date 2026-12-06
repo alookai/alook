@@ -124,6 +124,7 @@ function ReactionChip({
   onOpen: (emoji: string, button: HTMLButtonElement) => void
 }) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const blurCleanupRef = useRef<(() => void) | null>(null)
   const startRef = useRef<{ x: number; y: number } | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const suppressClickRef = useRef(false)
@@ -133,6 +134,8 @@ function ReactionChip({
   const clearHold = () => {
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = null
+    blurCleanupRef.current?.()
+    blurCleanupRef.current = null
   }
   useEffect(() => clearHold, [])
 
@@ -155,8 +158,24 @@ function ReactionChip({
         clearHold()
         suppressClickRef.current = false
         startRef.current = { x: event.clientX, y: event.clientY }
+        if (typeof window !== "undefined" && typeof document !== "undefined") {
+          const cancelFromInterruption = () => {
+            clearHold()
+            startRef.current = null
+            suppressClickRef.current = true
+          }
+          const onVisibilityChange = () => {
+            if (document.visibilityState === "hidden") cancelFromInterruption()
+          }
+          window.addEventListener("blur", cancelFromInterruption)
+          document.addEventListener("visibilitychange", onVisibilityChange)
+          blurCleanupRef.current = () => {
+            window.removeEventListener("blur", cancelFromInterruption)
+            document.removeEventListener("visibilitychange", onVisibilityChange)
+          }
+        }
         timerRef.current = setTimeout(() => {
-          timerRef.current = null
+          clearHold()
           suppressClickRef.current = true
           const button = buttonRef.current
           if (button) onOpen(reaction.emoji, button)
@@ -183,6 +202,11 @@ function ReactionChip({
         suppressClickRef.current = true
       }}
       onPointerCancel={() => {
+        clearHold()
+        startRef.current = null
+        suppressClickRef.current = true
+      }}
+      onLostPointerCapture={() => {
         clearHold()
         startRef.current = null
         suppressClickRef.current = true

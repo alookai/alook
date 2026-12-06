@@ -25,6 +25,7 @@ import {
   type CodeToken,
 } from "@/lib/community/code-highlight"
 import { tid } from "@/lib/community/testids"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
 
 const DEFAULT_CODE_SHEET_WIDTH = 720
@@ -224,7 +225,7 @@ function CodeBlockSheetSurface({
     const original = source.capture()
     original()
     try {
-      await navigator.clipboard.writeText(code)
+      await copyTextToClipboard(code)
       original()
       setCopyState("copied")
     } catch {

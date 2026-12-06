@@ -109,9 +109,44 @@ export function useHorizontalOverflowRail<
     const scroller = scrollerRef.current
     if (!scroller || !dragToScroll) return
     let drag: { pointerId: number; startX: number; startScroll: number; moved: boolean } | null = null
+    let blurGuardAttached = false
+    const onWindowBlur = () => endDrag(false)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") endDrag(false)
+    }
+    const attachBlurGuard = () => {
+      if (blurGuardAttached) return
+      blurGuardAttached = true
+      window.addEventListener("blur", onWindowBlur)
+      document.addEventListener("visibilitychange", onVisibilityChange)
+    }
+    const detachBlurGuard = () => {
+      if (!blurGuardAttached) return
+      blurGuardAttached = false
+      window.removeEventListener("blur", onWindowBlur)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
+    const endDrag = (suppressClick: boolean) => {
+      detachBlurGuard()
+      if (!drag) return
+      const active = drag
+      drag = null
+      if (scroller.hasPointerCapture?.(active.pointerId)) {
+        try { scroller.releasePointerCapture(active.pointerId) } catch {}
+      }
+      if (active.moved) {
+        delete scroller.dataset.dragging
+        if (suppressClick) {
+          const suppress = (click: MouseEvent) => { click.preventDefault(); click.stopPropagation() }
+          scroller.addEventListener("click", suppress, { capture: true, once: true })
+          setTimeout(() => scroller.removeEventListener("click", suppress, { capture: true }), 0)
+        }
+      }
+    }
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType !== "mouse" || event.button !== 0) return
       drag = { pointerId: event.pointerId, startX: event.clientX, startScroll: scroller.scrollLeft, moved: false }
+      attachBlurGuard()
     }
     const onPointerMove = (event: PointerEvent) => {
       if (!drag || event.pointerId !== drag.pointerId) return
@@ -119,30 +154,27 @@ export function useHorizontalOverflowRail<
       if (!drag.moved && Math.abs(distance) < 4) return
       if (!drag.moved) {
         drag.moved = true
-        scroller.setPointerCapture(event.pointerId)
+        scroller.setPointerCapture?.(event.pointerId)
         scroller.dataset.dragging = "true"
       }
       scroller.scrollLeft = drag.startScroll - distance
     }
     const onPointerEnd = (event: PointerEvent) => {
       if (!drag || event.pointerId !== drag.pointerId) return
-      if (drag.moved) {
-        delete scroller.dataset.dragging
-        const suppress = (click: MouseEvent) => { click.preventDefault(); click.stopPropagation() }
-        scroller.addEventListener("click", suppress, { capture: true, once: true })
-        setTimeout(() => scroller.removeEventListener("click", suppress, { capture: true }), 0)
-      }
-      drag = null
+      endDrag(event.type === "pointerup")
     }
     scroller.addEventListener("pointerdown", onPointerDown)
     scroller.addEventListener("pointermove", onPointerMove)
     scroller.addEventListener("pointerup", onPointerEnd)
     scroller.addEventListener("pointercancel", onPointerEnd)
+    scroller.addEventListener("lostpointercapture", onPointerEnd)
     return () => {
+      endDrag(false)
       scroller.removeEventListener("pointerdown", onPointerDown)
       scroller.removeEventListener("pointermove", onPointerMove)
       scroller.removeEventListener("pointerup", onPointerEnd)
       scroller.removeEventListener("pointercancel", onPointerEnd)
+      scroller.removeEventListener("lostpointercapture", onPointerEnd)
     }
   }, [dragToScroll])
 

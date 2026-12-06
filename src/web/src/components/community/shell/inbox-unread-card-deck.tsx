@@ -114,6 +114,7 @@ export function InboxUnreadCardDeck<T>({
   const scrubSuppressClickRef = useRef(false)
   const settleTimerRef = useRef<number | null>(null)
   const settleCleanupRef = useRef<(() => void) | null>(null)
+  const interactionBlurCleanupRef = useRef<(() => void) | null>(null)
   const settlingRef = useRef(false)
   const rafRef = useRef<number | null>(null)
 
@@ -170,6 +171,42 @@ export function InboxUnreadCardDeck<T>({
     }
     applyVars({ frontX: 0, nextP: 0, prevP: 0 })
   }, [applyVars])
+
+  const detachInteractionBlurGuard = useCallback(() => {
+    interactionBlurCleanupRef.current?.()
+    interactionBlurCleanupRef.current = null
+  }, [])
+
+  const attachInteractionBlurGuard = useCallback(() => {
+    if (interactionBlurCleanupRef.current) return
+    if (typeof window === "undefined" || typeof document === "undefined") return
+    const abortInFlightInteraction = () => {
+      detachInteractionBlurGuard()
+      if (gestureRef.current) {
+        gestureRef.current = null
+        resetDeckImmediate()
+      }
+      if (scrubRef.current) {
+        scrubRef.current = null
+        dotsPillRef.current?.removeAttribute("data-scrubbing")
+      }
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") abortInFlightInteraction()
+    }
+    window.addEventListener("blur", abortInFlightInteraction)
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    interactionBlurCleanupRef.current = () => {
+      window.removeEventListener("blur", abortInFlightInteraction)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
+  }, [detachInteractionBlurGuard, resetDeckImmediate])
+
+  const syncInteractionBlurGuard = useCallback(() => {
+    if (!gestureRef.current && !scrubRef.current) {
+      detachInteractionBlurGuard()
+    }
+  }, [detachInteractionBlurGuard])
 
   const bindViewport = useCallback((node: HTMLDivElement | null) => {
     viewportRef.current = node
@@ -242,6 +279,7 @@ export function InboxUnreadCardDeck<T>({
       node.removeEventListener("touchmove", onTouchMove)
       node.removeEventListener("touchend", clearTouchLock)
       node.removeEventListener("touchcancel", clearTouchLock)
+      detachInteractionBlurGuard()
       if (settleCleanupRef.current) {
         settleCleanupRef.current()
         settleCleanupRef.current = null
@@ -256,7 +294,7 @@ export function InboxUnreadCardDeck<T>({
       }
       settlingRef.current = false
     }
-  }, [])
+  }, [detachInteractionBlurGuard])
 
   const animateToStep = useCallback((direction: "next" | "prev" | "cancel", fromGesture = false) => {
     setEntering(false)
@@ -373,13 +411,15 @@ export function InboxUnreadCardDeck<T>({
       startTime: event.timeStamp || Date.now(),
       axis: "pending",
     }
-  }, [items.length])
+    attachInteractionBlurGuard()
+  }, [attachInteractionBlurGuard, items.length])
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const gesture = gestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
     if (hasActiveSelection(event.target)) {
       gestureRef.current = null
+      syncInteractionBlurGuard()
       resetDeckImmediate()
       return
     }
@@ -396,6 +436,7 @@ export function InboxUnreadCardDeck<T>({
       } else {
         gesture.axis = "vertical"
         gestureRef.current = null
+        syncInteractionBlurGuard()
         return
       }
     }
@@ -423,12 +464,13 @@ export function InboxUnreadCardDeck<T>({
       el?.removeAttribute("data-deck-dir")
       applyVars({ frontX: 0, nextP: 0, prevP: 0 })
     }
-  }, [applyVars, hasNext, hasPrev, resetDeckImmediate])
+  }, [applyVars, hasNext, hasPrev, resetDeckImmediate, syncInteractionBlurGuard])
 
   const finishGesture = useCallback((event: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
     const gesture = gestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
     gestureRef.current = null
+    syncInteractionBlurGuard()
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture?.(event.pointerId)
     }
@@ -452,7 +494,7 @@ export function InboxUnreadCardDeck<T>({
     } else {
       animateToStep("cancel", true)
     }
-  }, [animateToStep, hasNext, hasPrev])
+  }, [animateToStep, hasNext, hasPrev, syncInteractionBlurGuard])
 
   const onClickCapture = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (!suppressClickRef.current) return
@@ -471,7 +513,8 @@ export function InboxUnreadCardDeck<T>({
       active: false,
       lastIndex: clampedIndex,
     }
-  }, [clampedIndex, items.length])
+    attachInteractionBlurGuard()
+  }, [attachInteractionBlurGuard, clampedIndex, items.length])
 
   const onScrubPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const scrub = scrubRef.current
@@ -500,11 +543,12 @@ export function InboxUnreadCardDeck<T>({
     const scrub = scrubRef.current
     if (!scrub || scrub.pointerId !== event.pointerId) return
     scrubRef.current = null
+    syncInteractionBlurGuard()
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture?.(event.pointerId)
     }
     dotsPillRef.current?.removeAttribute("data-scrubbing")
-  }, [])
+  }, [syncInteractionBlurGuard])
 
   const onScrubClickCapture = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (!scrubSuppressClickRef.current) return
@@ -604,6 +648,7 @@ export function InboxUnreadCardDeck<T>({
           onPointerMove={onPointerMove}
           onPointerUp={(event) => finishGesture(event, false)}
           onPointerCancel={(event) => finishGesture(event, true)}
+          onLostPointerCapture={(event) => finishGesture(event, true)}
           onClickCapture={onClickCapture}
         >
           {nextMountedKeys.map((key) => {
@@ -747,6 +792,7 @@ export function InboxUnreadCardDeck<T>({
                 onPointerMove={onScrubPointerMove}
                 onPointerUp={finishScrub}
                 onPointerCancel={finishScrub}
+                onLostPointerCapture={finishScrub}
                 onClickCapture={onScrubClickCapture}
                 className={cn(
                   "inline-flex touch-none items-center gap-1.5 rounded-full px-3 py-2 transition duration-150 motion-reduce:transition-none data-[scrubbing=true]:scale-105",
