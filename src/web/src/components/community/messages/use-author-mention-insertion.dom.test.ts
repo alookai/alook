@@ -5,29 +5,38 @@ import type { ComposerHandle } from "./composer"
 
 describe("author mention insertion", () => {
 
-  it("resolves roster and viewer authors and inserts the exact structured mention", () => {
+  it("resolves non-viewer roster authors, excludes viewer self-mention, and inserts the exact structured mention", () => {
     const rendered = renderHook(() => useAuthorMentionInsertion({
-      members: [{
-        id: "member_1",
-        userId: "alice_1",
-        name: "Alice Smith",
-        discriminator: "0042",
-      }],
+      members: [
+        {
+          id: "member_1",
+          userId: "alice_1",
+          name: "Alice Smith",
+          discriminator: "0042",
+        },
+        {
+          id: "member_viewer",
+          userId: "viewer_1",
+          name: "Viewer",
+          discriminator: "1111",
+        },
+      ],
       viewerUserId: "viewer_1",
-      viewerName: "Viewer",
-      viewerDiscriminator: "1111",
     }))
 
     expect(rendered.result.current.resolveAuthorMentionText("alice_1"))
       .toBe("@Alice Smith#0042")
     expect(rendered.result.current.resolveAuthorMentionText("viewer_1"))
-      .toBe("@Viewer#1111")
+      .toBeNull()
     expect(rendered.result.current.resolveAuthorMentionText("missing")).toBeNull()
 
     const insertMentionAtCaret = vi.fn()
     rendered.result.current.composerRef.current = {
       insertMentionAtCaret,
     } as unknown as ComposerHandle
+    rendered.result.current.insertMentionText("@Viewer#1111")
+    expect(insertMentionAtCaret).not.toHaveBeenCalled()
+
     rendered.result.current.insertMentionText("@Alice Smith#0042")
 
     expect(insertMentionAtCaret).toHaveBeenCalledOnce()

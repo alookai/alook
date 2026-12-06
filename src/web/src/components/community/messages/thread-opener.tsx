@@ -152,8 +152,9 @@ export function ThreadOpener({
 
       <div className="flex gap-2">
         <button
+          type="button"
           {...avatarMention}
-          className="shrink-0 self-start"
+          className="shrink-0 self-start select-none [-webkit-touch-callout:none] [-webkit-user-drag:none]"
           aria-label={mentionText && onInsertMentionText
             ? `Open ${authorName} profile; long press to mention`
             : `Open ${authorName} profile`}

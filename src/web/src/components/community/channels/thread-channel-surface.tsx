@@ -132,8 +132,6 @@ export function ThreadChannelSurface({
   const mentionInsertion = useAuthorMentionInsertion({
     members: composerMembers,
     viewerUserId: viewer.id,
-    viewerName: viewer.name,
-    viewerDiscriminator: viewer.discriminator,
   })
   const toggleReactionApi = useToggleReactionApi()
   const toggleOpenerReaction = useCallback((emoji: string) => {

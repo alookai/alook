@@ -778,3 +778,41 @@ it("renders an inline static fallback chip without an img when a share markdown 
   expect(chip).toBeInTheDocument()
   expect(chip).toHaveTextContent("Build status")
 })
+
+it("guards live and byte-backed RemoteIdentityImage nodes against drag, callout, and pointer interception", () => {
+  const liveView = renderCommunity(React.createElement(RemoteIdentityImage, {
+    src: "/avatar/live.png",
+    alt: "Live Avatar",
+    profilePhoto: true,
+  }))
+  const liveImg = liveView.container.querySelector<HTMLImageElement>('[data-remote-image-kind="identity"]')!
+  const placeholder = liveView.container.querySelector<HTMLElement>('[data-remote-image-placeholder="identity"]')!
+  expect(liveImg).toHaveAttribute("draggable", "false")
+  expect(liveImg.className).toContain("pointer-events-none")
+  expect(liveImg.className).toContain("select-none")
+  expect(liveImg.className).toContain("[-webkit-user-drag:none]")
+  expect(liveImg.className).toContain("[-webkit-touch-callout:none]")
+  expect(placeholder.className).toContain("pointer-events-none")
+  expect(placeholder.className).toContain("select-none")
+  liveView.unmount()
+
+  const resolved = new Map<string, string | null>([["identity:/avatar/share.png", "data:image/png;base64,AA=="]])
+  const shareView = renderCommunity(React.createElement(
+    ShareImageResolvedAssetsContext,
+    { value: resolved },
+    React.createElement(RemoteIdentityImage, {
+      src: "/avatar/share.png",
+      alt: "Share Avatar",
+      profilePhoto: true,
+    }),
+  ))
+  const shareImg = shareView.container.querySelector<HTMLImageElement>('[data-remote-image-kind="identity"]')!
+  expect(shareImg).toHaveAttribute("data-share-byte-backed", "true")
+  expect(shareImg).toHaveAttribute("src", "data:image/png;base64,AA==")
+  expect(shareImg).toHaveAttribute("draggable", "false")
+  expect(shareImg.className).toContain("pointer-events-none")
+  expect(shareImg.className).toContain("select-none")
+  expect(shareImg.className).toContain("[-webkit-user-drag:none]")
+  expect(shareImg.className).toContain("[-webkit-touch-callout:none]")
+  shareView.unmount()
+})

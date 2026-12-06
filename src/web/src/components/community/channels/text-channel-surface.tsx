@@ -89,8 +89,6 @@ export function TextChannelSurface({
   const mentionInsertion = useAuthorMentionInsertion({
     members: composerMembers,
     viewerUserId: viewer.id,
-    viewerName: viewer.name,
-    viewerDiscriminator: viewer.discriminator,
   })
   const feed = useChannelMessageFeed({
     channelId,

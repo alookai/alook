@@ -11,11 +11,10 @@ type MentionIdentity = Pick<Member, "id" | "userId" | "name" | "discriminator">
 function buildMentionIdentityKey(
   members: readonly MentionIdentity[],
   viewerUserId: string,
-  viewerName: string,
-  viewerDiscriminator?: string,
 ): string {
-  let key = `${viewerUserId}\0${viewerName}\0${viewerDiscriminator ?? ""}`
+  let key = ""
   for (const member of members) {
+    if (member.userId === viewerUserId) continue
     key += `\x01${member.userId}\0${member.name}\0${member.discriminator ?? ""}`
   }
   return key
@@ -24,16 +23,12 @@ function buildMentionIdentityKey(
 export function useAuthorMentionInsertion({
   members,
   viewerUserId,
-  viewerName,
-  viewerDiscriminator,
 }: {
   members: MentionIdentity[]
   viewerUserId: string
-  viewerName: string
-  viewerDiscriminator?: string
 }) {
   const composerRef = useRef<ComposerHandle>(null)
-  const identityKey = buildMentionIdentityKey(members, viewerUserId, viewerName, viewerDiscriminator)
+  const identityKey = buildMentionIdentityKey(members, viewerUserId)
   const mentionMaps = useMemo(() => {
     const byUserId = new Map<string, ComposerMention>()
     const byText = new Map<string, ComposerMention>()
@@ -57,15 +52,6 @@ export function useAuthorMentionInsertion({
       const name = part.slice(first + 1, second)
       const discriminator = part.slice(second + 1) || undefined
       add(userId, name, discriminator)
-    }
-    const viewerPart = entries[0] ?? ""
-    const vFirst = viewerPart.indexOf("\0")
-    const vSecond = viewerPart.indexOf("\0", vFirst + 1)
-    if (vFirst >= 0 && vSecond >= 0) {
-      const vId = viewerPart.slice(0, vFirst)
-      const vName = viewerPart.slice(vFirst + 1, vSecond)
-      const vDisc = viewerPart.slice(vSecond + 1) || undefined
-      if (vDisc) add(vId, vName, vDisc)
     }
     return { byUserId, byText }
   }, [identityKey])
