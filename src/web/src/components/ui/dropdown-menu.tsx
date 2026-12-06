@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { ChevronRightIcon, CheckIcon } from "@/components/icons/lucide";
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "./scroll-area"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
+import { resolveOverlayFinalFocus } from "./overlay-focus"
 
 function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
   const back = useNativeBackRoot(props.onOpenChangeComplete)
@@ -39,6 +40,7 @@ function DropdownMenuContent({
   collisionAvoidance,
   className,
   children,
+  finalFocus,
   render,
   ...props
 }: MenuPrimitive.Popup.Props &
@@ -72,6 +74,7 @@ function DropdownMenuContent({
           data-alook-popup-motion=""
           className={cn("z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-32 origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover p-2 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none data-closed:overflow-hidden", className )}
           {...props}
+          finalFocus={resolveOverlayFinalFocus(finalFocus)}
           render={renderPopup}
         >
           <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">

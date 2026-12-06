@@ -11,6 +11,7 @@ import { ChevronRightIcon, CheckIcon } from "@/components/icons/lucide";
 import { useAuthenticatedContextMenuPolicy } from "@/components/authenticated-context-menu-boundary"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "./scroll-area"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
+import { resolveOverlayFinalFocus } from "./overlay-focus"
 
 type NativeContextGesture = {
   token: number
@@ -200,6 +201,7 @@ function ContextMenuSafeAreaPositioner(
 function ContextMenuContent({
   className,
   children,
+  finalFocus,
   render,
   align = "start",
   alignOffset = 4,
@@ -226,6 +228,7 @@ function ContextMenuContent({
           data-alook-popup-motion=""
           className={cn("z-50 flex max-h-(--available-height) min-w-36 origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover p-2 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none data-closed:overflow-hidden", className )}
           {...props}
+          finalFocus={resolveOverlayFinalFocus(finalFocus)}
           render={renderPopup}
         >
           <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">

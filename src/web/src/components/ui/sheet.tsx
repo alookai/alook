@@ -11,6 +11,7 @@ import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from
 import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
 import { XIcon } from "@/components/icons/lucide";
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeBackdrop, type SwipeRootProps } from "./swipe-container"
+import { resolveOverlayFinalFocus } from "./overlay-focus"
 import type { SwipeDirection } from "./swipe-gesture-policy"
 
 const SheetDirectionContext = React.createContext<React.Dispatch<React.SetStateAction<SwipeDirection>> | null>(null)
@@ -55,6 +56,7 @@ function SheetContent({
   side = "right",
   showCloseButton = true,
   showOverlay = true,
+  finalFocus,
   render,
   ...props
 }: SheetPrimitive.Popup.Props & {
@@ -119,6 +121,7 @@ function SheetContent({
           className
         )}
         {...props}
+        finalFocus={resolveOverlayFinalFocus(finalFocus)}
         render={render}
       >
         {isSideSheet ? (

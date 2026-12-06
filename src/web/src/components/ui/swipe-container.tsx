@@ -7,6 +7,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { cn } from "@/lib/utils"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
+import { resolveOverlayFinalFocus } from "./overlay-focus"
 import { canStartSwipe, isSystemSwipeStart } from "./swipe-gesture-policy"
 import styles from "./swipe-container.module.css"
 
@@ -182,7 +183,7 @@ function SwipePopupElement({ elementProps, state, render }: {
   return useRender<Drawer.Popup.State & Record<string, unknown>, HTMLDivElement>({ render, state: { ...state }, props: { ...elementProps, inert: !state.open || elementProps.inert }, ref: elementProps.ref })
 }
 
-export function SwipePopup({ className, render, ...props }: Drawer.Popup.Props) {
+export function SwipePopup({ className, render, finalFocus, ...props }: Drawer.Popup.Props) {
   const { kind, active } = React.useContext(SwipeContext)
   const inertRender = React.useCallback((elementProps: React.ComponentPropsWithRef<"div">, state: Drawer.Popup.State) => (
     <SwipePopupElement elementProps={elementProps} state={state} render={render} />
@@ -190,7 +191,9 @@ export function SwipePopup({ className, render, ...props }: Drawer.Popup.Props) 
   const popupRender = useNativeBackPopupRender<Drawer.Popup.State>(inertRender)
   return <Drawer.Popup {...props} className={cn(styles.popup, className)}
     {...(!active ? { hidden: true } : {})}
-    {...(kind === "page" ? { role: "presentation", initialFocus: false, finalFocus: false } : {})}
+    {...(kind === "page"
+      ? { role: "presentation", initialFocus: false, finalFocus: false }
+      : { finalFocus: resolveOverlayFinalFocus(finalFocus) })}
     render={kind === "page" ? inertRender : popupRender} />
 }
 

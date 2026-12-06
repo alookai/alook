@@ -47,11 +47,7 @@ describe("shared app backdrop", () => {
       await user.click(screen.getByRole("button", { name: "Finish" }))
     }
     await waitFor(() => expect(screen.queryByRole(role)).not.toBeInTheDocument())
-    if (kind === "alert-dialog") {
-      await waitFor(() => expect(trigger).toHaveFocus())
-    } else {
-      expect(document.activeElement).toBe(document.body)
-    }
+    expect(document.activeElement).toBe(document.body)
     await user.click(trigger)
     await screen.findByRole(role)
     await user.keyboard("{Escape}")

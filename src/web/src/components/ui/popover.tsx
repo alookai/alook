@@ -7,6 +7,7 @@ import { useSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 
 import { cn } from "@/lib/utils"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
+import { resolveOverlayFinalFocus } from "./overlay-focus"
 
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
   const back = useNativeBackRoot(props.onOpenChangeComplete)
@@ -61,6 +62,7 @@ function PopoverPositioner({
 
 function PopoverPopup({
   className,
+  finalFocus,
   render,
   ...props
 }: PopoverPrimitive.Popup.Props) {
@@ -74,6 +76,7 @@ function PopoverPopup({
         className,
       )}
       {...props}
+      finalFocus={resolveOverlayFinalFocus(finalFocus)}
       render={renderPopup}
     />
   )
@@ -109,6 +112,7 @@ function PopoverContent({
   side,
   sideOffset = 6,
   align = "start",
+  finalFocus,
   render,
   ...props
 }: PopoverPrimitive.Popup.Props & {
@@ -139,6 +143,7 @@ function PopoverContent({
             className
           )}
           {...props}
+          finalFocus={resolveOverlayFinalFocus(finalFocus)}
           render={renderPopup}
         >
           {children}

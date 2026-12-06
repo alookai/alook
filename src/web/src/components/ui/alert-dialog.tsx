@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeBackdrop, type SwipeRootProps } from "./swipe-container"
+import { resolveOverlayFinalFocus } from "./overlay-focus"
 
 function AlertDialog({ ...props }: SwipeRootProps) {
   return <SwipeRoot data-slot="alert-dialog" {...props} modal disablePointerDismissal />
@@ -49,6 +50,7 @@ function AlertDialogOverlay({
 function AlertDialogContent({
   className,
   size = "default",
+  finalFocus,
   render,
   ...props
 }: AlertDialogPrimitive.Popup.Props & {
@@ -71,6 +73,7 @@ function AlertDialogContent({
           className
         )}
         {...props}
+        finalFocus={resolveOverlayFinalFocus(finalFocus)}
         render={render}
       />
       </SwipeViewport>

@@ -1021,6 +1021,7 @@ describe("Message touch action menu", () => {
       onOpenProfile: ownOnOpenProfile,
     })
     const ownAvatar = ownView.getByRole("button", { name: "Open Bob profile", exact: true })
+    expect(ownAvatar).toHaveClass("rounded-full", "outline-none", "focus-visible:ring-2", "focus-visible:ring-ring")
     fireEvent.pointerDown(ownAvatar, { pointerType: "touch", pointerId: 21, clientX: 30, clientY: 40 })
     act(() => vi.advanceTimersByTime(500))
     fireEvent.pointerUp(ownAvatar, { pointerType: "touch", pointerId: 21 })
