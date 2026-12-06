@@ -259,7 +259,7 @@ export function ForumView({
               aria-label="Forum tag filters"
               tabIndex={0}
               onKeyDown={onTagRailKeyDown}
-              className="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain scroll-fade-x scroll-fade-4 scroll-px-4 px-4 thin-scrollbar scrollbar-none [&_button]:focus-visible:ring-inset"
+              className="flex w-full min-w-0 flex-nowrap items-center gap-2 overflow-x-auto overscroll-x-contain snap-x snap-proximity scroll-fade-x scroll-fade-4 scroll-px-4 px-4 thin-scrollbar scrollbar-none [&_button]:focus-visible:ring-inset"
             >
               {!tagsKnown ? tagsError ? (
                 <Button variant="ghost" size="sm" type="button" className="h-7 shrink-0 rounded-lg px-2.75 py-1 text-[13px] leading-5 text-muted-foreground hover:text-foreground" onClick={onRetryTags}>Retry tags</Button>
@@ -436,7 +436,7 @@ export function ForumViewSkeleton() {
       <ScrollAreaRoot className="relative flex min-h-0 flex-1 flex-col">
         <ScrollAreaViewport
           render={<main />}
-          className={`min-h-0 flex-1 overflow-x-clip overflow-y-auto scroll-fade-y scroll-fade-4 ${FORUM_LIST_SPACING_CLASS}`}
+          className={`min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 ${FORUM_LIST_SPACING_CLASS}`}
         >
           <ScrollAreaContent>
             <ForumListSkeleton />

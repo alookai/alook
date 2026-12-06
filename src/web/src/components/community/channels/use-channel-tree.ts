@@ -1,7 +1,6 @@
 "use client"
 
-import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { useCallback, useMemo } from "react"
+import { useCallback, useMemo, useState } from "react"
 import { UNCATEGORIZED_CATEGORY_ID, type ChannelCategoryMove } from "@alook/shared"
 import type { Category, Channel } from "@/lib/community/models/navigation"
 
@@ -66,8 +65,40 @@ export function resolveChannelTreeDrop(tree: ChannelTree, drop: ChannelTreeDrop)
   return projectChannelTreeDrop(tree, result) ? result : null
 }
 
-export function useChannelTree(categories: Category[]) {
-  const [collapsed, setCollapsed] = useAtom(useCreateAtom(new Set<string>()))
+const COLLAPSED_CATEGORIES_PREFIX = "community:collapsedCategories:"
+
+export function collapsedCategoriesKey(scopeKey: string): string {
+  return `${COLLAPSED_CATEGORIES_PREFIX}${encodeURIComponent(scopeKey)}`
+}
+
+function readCollapsedCategories(scopeKey?: string): Set<string> {
+  if (!scopeKey || typeof window === "undefined" || typeof localStorage === "undefined") {
+    return new Set<string>()
+  }
+  try {
+    const raw = localStorage.getItem(collapsedCategoriesKey(scopeKey))
+    if (!raw) return new Set<string>()
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return new Set<string>()
+    return new Set(parsed.filter((item): item is string => typeof item === "string" && item.length > 0))
+  } catch {
+    return new Set<string>()
+  }
+}
+
+function writeCollapsedCategories(scopeKey: string | undefined, collapsed: ReadonlySet<string>): void {
+  if (!scopeKey || typeof window === "undefined" || typeof localStorage === "undefined") return
+  try {
+    const key = collapsedCategoriesKey(scopeKey)
+    if (collapsed.size === 0) localStorage.removeItem(key)
+    else localStorage.setItem(key, JSON.stringify([...collapsed]))
+  } catch {
+    // Best-effort persistence in restricted / private-mode storage.
+  }
+}
+
+export function useChannelTree(categories: Category[], scopeKey?: string) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsedCategories(scopeKey))
   const structure = useMemo(() => {
     const rows = categories.some((category) => category.name === "") ? categories
       : [...categories, { id: UNCATEGORIZED_CATEGORY_ID, name: "", private: false, channels: [] }]
@@ -83,8 +114,9 @@ export function useChannelTree(categories: Category[]) {
     const next = new Set(previous)
     if (next.has(id)) next.delete(id)
     else next.add(id)
+    writeCollapsedCategories(scopeKey, next)
     return next
-  }), [setCollapsed])
+  }), [scopeKey, setCollapsed])
   return useMemo(() => ({ ...structure, collapsed, toggleCat }), [structure, collapsed, toggleCat])
 }
 export type ChannelTree = ReturnType<typeof useChannelTree>

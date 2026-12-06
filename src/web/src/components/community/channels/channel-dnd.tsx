@@ -218,6 +218,20 @@ export type ChannelDndBindingHandle = {
   onHeader: (node: HTMLElement | null) => void
 }
 
+const CHANNEL_DND_MIDPOINT_DEADBAND_PX = 6
+
+export function resolveChannelRowPlacement(
+  y: number,
+  rect: { top: number; height: number },
+  previous?: "before" | "after" | null,
+  deadbandPx = CHANNEL_DND_MIDPOINT_DEADBAND_PX,
+): "before" | "after" {
+  const midpoint = rect.top + rect.height / 2
+  const effectiveDeadband = Math.min(deadbandPx, rect.height * 0.25)
+  if (previous && Math.abs(y - midpoint) < effectiveDeadband) return previous
+  return y < midpoint ? "before" : "after"
+}
+
 function useChannelDndBindingEffects({
   id,
   kind,
@@ -236,12 +250,20 @@ function useChannelDndBindingEffects({
   bindingRef: RefObject<ChannelDndBindingHandle | null>
 }) {
   const controller = useContext(ChannelDndContext)
+  const lastPlacementRef = useRef<{ activeId: string; placement: "before" | "after" } | null>(null)
   const instruction = useCallback((item: Item, point: { x: number; y: number } | null, append = false): ChannelTreeDrop | null => {
     if (!controller || !canReorder || !point) return null
     const rect = (append ? headerRef.current : elementRef.current)?.getBoundingClientRect()
     if (!rect) return null
-    const result: ChannelTreeDrop = { active: { id: item.id, kind: item.kind }, over: { id, kind },
-      placement: append ? "append" : point.y < rect.top + rect.height / 2 ? "before" : "after" }
+    let placement: ChannelTreeDrop["placement"]
+    if (append) {
+      placement = "append"
+    } else {
+      const previous = lastPlacementRef.current?.activeId === item.id ? lastPlacementRef.current.placement : null
+      placement = resolveChannelRowPlacement(point.y, rect, previous)
+      lastPlacementRef.current = { activeId: item.id, placement }
+    }
+    const result: ChannelTreeDrop = { active: { id: item.id, kind: item.kind }, over: { id, kind }, placement }
     return controller.resolve(item, result)
   }, [canReorder, controller, elementRef, headerRef, id, kind])
   const [, drag, preview] = useDrag<Item, ChannelTreeDrop, Record<string, never>>(() => ({

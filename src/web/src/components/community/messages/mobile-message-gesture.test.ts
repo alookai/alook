@@ -14,20 +14,26 @@ describe("mobile message gesture", () => {
     expect(beginMobileReplyGesture(25, 20)).not.toBeNull()
   })
 
-  it("accepts only leftward horizontal intent and rejects vertical or rightward starts", () => {
+  it("accepts only leftward horizontal intent above 1.25x ratio and rejects diagonal, vertical, or rightward starts", () => {
     const start = beginMobileReplyGesture(80, 100)!
     expect(advanceMobileReplyGesture(start, 84, 104).gesture.intent).toBe("pending")
     expect(advanceMobileReplyGesture(start, 86, 120).gesture.intent).toBe("rejected")
     expect(advanceMobileReplyGesture(start, 100, 102).gesture.intent).toBe("rejected")
+    // 45-degree diagonal (absX=12, absY=11 -> ratio 1.09 < 1.25) is rejected so vertical scroll stays steady
+    expect(advanceMobileReplyGesture(start, 68, 111).gesture.intent).toBe("rejected")
     expect(advanceMobileReplyGesture(start, 60, 104).gesture.intent).toBe("horizontal")
   })
 
-  it("crosses once, clamps the visual offset, and commits the exact release", () => {
+  it("crosses once, applies smooth rubber-band resistance past threshold, and commits the exact release", () => {
     const start = beginMobileReplyGesture(80, 100)!
     const crossed = advanceMobileReplyGesture(start, 14, 103)
     expect(crossed.gesture.thresholdCrossed).toBe(true)
     expect(crossed.fireHaptic).toBe(true)
     expect(shouldCommitMobileReply(crossed.gesture)).toBe(true)
+
+    const midOverpull = advanceMobileReplyGesture(crossed.gesture, -20, 103)
+    expect(midOverpull.gesture.offset).toBeLessThan(-64)
+    expect(midOverpull.gesture.offset).toBeGreaterThan(-MOBILE_REPLY_MAX_OFFSET_PX)
 
     const farther = advanceMobileReplyGesture(crossed.gesture, -240, 103)
     expect(farther.gesture.offset).toBe(-MOBILE_REPLY_MAX_OFFSET_PX)
