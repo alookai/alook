@@ -185,4 +185,88 @@ describe("withIdempotency middleware (real SQLite)", () => {
     expect(rOk.status).toBe(201)
     expect(await rOk.json()).toEqual({ id: "recovered" })
   })
+
+  it("prevents a timed-out old request from clobbering or releasing a reclaimed lease", async () => {
+    let nowMs = Date.parse("2026-01-01T00:00:00.000Z")
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => nowMs)
+    try {
+      let releaseStale!: () => void
+      const staleGate = new Promise<void>((resolve) => { releaseStale = resolve })
+
+      const stalePromise = withIdempotency(
+        makeRequest({ name: "old" }, "lease-key"),
+        { resolveDb: () => ctx.db, userId: "u1", routeScope: "/api/community/servers" },
+        async () => {
+          await staleGate
+          return NextResponse.json({ error: "stale fail" }, { status: 500 })
+        },
+      )
+
+      await vi.waitFor(() => {
+        const row = ctx.sqlite.prepare("SELECT status_code FROM api_idempotency_key").get() as { status_code: number } | undefined
+        expect(row?.status_code).toBe(0)
+      })
+
+      // Advance past the 60s lease so a new request takes over the key
+      nowMs = Date.parse("2026-01-01T00:01:01.000Z")
+
+      let releaseNew!: () => void
+      const newGate = new Promise<void>((resolve) => { releaseNew = resolve })
+      const newPromise = withIdempotency(
+        makeRequest({ name: "new" }, "lease-key"),
+        { resolveDb: () => ctx.db, userId: "u1", routeScope: "/api/community/servers" },
+        async () => {
+          await newGate
+          return NextResponse.json({ id: "new-winner" }, { status: 201 })
+        },
+      )
+
+      await vi.waitFor(() => {
+        const row = ctx.sqlite.prepare("SELECT expires_at FROM api_idempotency_key").get() as { expires_at: string } | undefined
+        expect(row?.expires_at).toBe("2026-01-01T00:02:01.000Z")
+      })
+
+      // Stale request finishes with 500 and attempts release — must NOT delete the new lease
+      releaseStale()
+      const staleRes = await stalePromise
+      expect(staleRes.status).toBe(500)
+
+      const rowStillOwnedByNew = ctx.sqlite
+        .prepare("SELECT status_code, expires_at FROM api_idempotency_key")
+        .get() as { status_code: number; expires_at: string } | undefined
+      expect(rowStillOwnedByNew).toEqual({ status_code: 0, expires_at: "2026-01-01T00:02:01.000Z" })
+
+      // New request completes cleanly
+      releaseNew()
+      const newRes = await newPromise
+      expect(newRes.status).toBe(201)
+      expect(await newRes.json()).toEqual({ id: "new-winner" })
+    } finally {
+      nowSpy.mockRestore()
+    }
+  })
+
+  it("still returns committed 201 without releasing placeholder when completeIdempotencyKey throws", async () => {
+    const shared = await import("@alook/shared")
+    const completeSpy = vi
+      .spyOn(shared.queries.reliability, "completeIdempotencyKey")
+      .mockRejectedValueOnce(new Error("transient D1 write error"))
+
+    try {
+      const res = await withIdempotency(
+        makeRequest({ name: "committed" }, "post-commit-err"),
+        { resolveDb: () => ctx.db, userId: "u1", routeScope: "/api/community/servers" },
+        async () => NextResponse.json({ id: "srv-committed" }, { status: 201 }),
+      )
+      expect(res.status).toBe(201)
+      expect(await res.json()).toEqual({ id: "srv-committed" })
+      // Placeholder stays intact until 60s lease expires rather than being deleted immediately
+      const row = ctx.sqlite
+        .prepare("SELECT status_code FROM api_idempotency_key")
+        .get() as { status_code: number } | undefined
+      expect(row?.status_code).toBe(0)
+    } finally {
+      completeSpy.mockRestore()
+    }
+  })
 })

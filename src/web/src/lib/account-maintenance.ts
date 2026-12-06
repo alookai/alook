@@ -104,34 +104,50 @@ export async function maintainReliabilityStorage(db: Database, env: Env) {
         const candidateR2Keys: string[] = []
         let nextCursor: queries.reliability.OrphanAttachmentGcCursor | undefined
         let processedAll = true
-        for (const row of page) {
-          if (Date.now() >= deadline) {
-            processedAll = false
-            break
+        try {
+          for (const row of page) {
+            if (Date.now() >= deadline) {
+              processedAll = false
+              break
+            }
+            nextCursor = { createdAt: row.createdAt, id: row.id }
+            if (boundIds.has(row.id)) continue
+            const deleted = await queries.reliability.deleteUnboundOrphanAttachment(db, row.id, cutoffIso)
+            if (!deleted) continue
+            candidateR2Keys.push(deleted.r2Key)
+            if (deleted.thumbnailR2Key) candidateR2Keys.push(deleted.thumbnailR2Key)
           }
-          nextCursor = { createdAt: row.createdAt, id: row.id }
-          if (boundIds.has(row.id)) continue
-          const deleted = await queries.reliability.deleteUnboundOrphanAttachment(db, row.id, cutoffIso)
-          if (!deleted) continue
-          candidateR2Keys.push(deleted.r2Key)
-          if (deleted.thumbnailR2Key) candidateR2Keys.push(deleted.thumbnailR2Key)
-        }
-
-        if (candidateR2Keys.length > 0) {
-          const stillReferenced = await queries.reliability.findReferencedAttachmentMediaKeys(db, candidateR2Keys)
-          const unreferencedKeys = [...new Set(candidateR2Keys)].filter((key) => !stillReferenced.has(key))
-          if (unreferencedKeys.length > 0) {
+        } finally {
+          if (candidateR2Keys.length > 0) {
+            const uniqueCandidateKeys = [...new Set(candidateR2Keys)]
+            let keysToDelete = uniqueCandidateKeys
             try {
-              await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA, unreferencedKeys)
+              const stillReferenced = await queries.reliability.findReferencedAttachmentMediaKeys(db, uniqueCandidateKeys)
+              keysToDelete = uniqueCandidateKeys.filter((key) => !stillReferenced.has(key))
             } catch (error) {
               const errorCategory = communityMediaCleanupErrorCategory(error)
-              log.warn("orphan_attachment_r2_delete_failed", {
-                keyCount: unreferencedKeys.length,
+              log.warn("orphan_attachment_ref_check_failed", {
+                keyCount: uniqueCandidateKeys.length,
                 errorCategory,
               })
-              await queries.reliability.enqueuePendingMediaCleanupKeys(db, unreferencedKeys, {
+              await queries.reliability.enqueuePendingMediaCleanupKeys(db, uniqueCandidateKeys, {
                 lastError: errorCategory,
-              })
+              }).catch(() => {})
+              keysToDelete = []
+            }
+            if (keysToDelete.length > 0) {
+              try {
+                await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA, keysToDelete)
+              } catch (error) {
+                const errorCategory = communityMediaCleanupErrorCategory(error)
+                log.warn("orphan_attachment_r2_delete_failed", {
+                  keyCount: keysToDelete.length,
+                  errorCategory,
+                })
+                await queries.reliability.enqueuePendingMediaCleanupKeys(db, keysToDelete, {
+                  lastError: errorCategory,
+                }).catch(() => {})
+              }
             }
           }
         }

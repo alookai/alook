@@ -75,11 +75,12 @@ export async function recordQueueDlqMessage(
 export async function listUnreplayedQueueDlqRecords(
   db: Database,
   limit = 50,
+  beforeIso = new Date().toISOString(),
 ): Promise<QueueDlqRecordRow[]> {
   return db
     .select()
     .from(communityQueueDlqRecord)
-    .where(isNull(communityQueueDlqRecord.replayedAt))
+    .where(and(isNull(communityQueueDlqRecord.replayedAt), lte(communityQueueDlqRecord.createdAt, beforeIso)))
     .orderBy(desc(communityQueueDlqRecord.createdAt), desc(communityQueueDlqRecord.id))
     .limit(limit)
 }
@@ -376,6 +377,8 @@ export async function completeIdempotencyKey(
   db: Database,
   input: {
     scopeKey: string
+    requestHash: string
+    leaseExpiresAt: string
     statusCode: number
     responseJson: string
     expiresAt: string
@@ -392,6 +395,8 @@ export async function completeIdempotencyKey(
       and(
         eq(apiIdempotencyKey.scopeKey, input.scopeKey),
         eq(apiIdempotencyKey.statusCode, 0),
+        eq(apiIdempotencyKey.requestHash, input.requestHash),
+        eq(apiIdempotencyKey.expiresAt, input.leaseExpiresAt),
       ),
     )
     .returning({ scopeKey: apiIdempotencyKey.scopeKey })
@@ -400,14 +405,20 @@ export async function completeIdempotencyKey(
 
 export async function releaseIdempotencyKey(
   db: Database,
-  scopeKey: string,
+  input: {
+    scopeKey: string
+    requestHash: string
+    leaseExpiresAt: string
+  },
 ): Promise<void> {
   await db
     .delete(apiIdempotencyKey)
     .where(
       and(
-        eq(apiIdempotencyKey.scopeKey, scopeKey),
+        eq(apiIdempotencyKey.scopeKey, input.scopeKey),
         eq(apiIdempotencyKey.statusCode, 0),
+        eq(apiIdempotencyKey.requestHash, input.requestHash),
+        eq(apiIdempotencyKey.expiresAt, input.leaseExpiresAt),
       ),
     )
 }

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server"
-import { queries, type Database } from "@alook/shared"
+import { createLogger, queries, type Database } from "@alook/shared"
 import { writeError } from "./helpers"
+
+const log = createLogger({ service: "api-idempotency" })
 
 export const IDEMPOTENCY_KEY_HEADER = "idempotency-key"
 export const IDEMPOTENCY_REPLAYED_HEADER = "Idempotency-Replayed"
@@ -50,11 +52,12 @@ export async function withIdempotency(
 
   const db = options.resolveDb()
   const nowMs = Date.now()
+  const leaseExpiresAt = new Date(nowMs + queries.reliability.IDEMPOTENCY_LEASE_MS).toISOString()
   const claim = await queries.reliability.claimIdempotencyKey(db, {
     scopeKey,
     requestHash,
     nowIso: new Date(nowMs).toISOString(),
-    leaseExpiresAt: new Date(nowMs + queries.reliability.IDEMPOTENCY_LEASE_MS).toISOString(),
+    leaseExpiresAt,
   })
 
   if (claim.kind === "conflict_mismatch") {
@@ -76,23 +79,37 @@ export async function withIdempotency(
     })
   }
 
-  let finalized = false
+  let shouldReleaseLease = true
   try {
     const response = await execute()
     if (response.status < 500 && response.status !== 429) {
-      const responseJson = await response.clone().text()
-      await queries.reliability.completeIdempotencyKey(db, {
-        scopeKey,
-        statusCode: response.status,
-        responseJson,
-        expiresAt: new Date(Date.now() + queries.reliability.IDEMPOTENCY_TTL_MS).toISOString(),
-      })
-      finalized = true
+      shouldReleaseLease = false
+      try {
+        const responseJson = await response.clone().text()
+        await queries.reliability.completeIdempotencyKey(db, {
+          scopeKey,
+          requestHash,
+          leaseExpiresAt,
+          statusCode: response.status,
+          responseJson,
+          expiresAt: new Date(Date.now() + queries.reliability.IDEMPOTENCY_TTL_MS).toISOString(),
+        })
+      } catch (error) {
+        log.warn("idempotency_complete_failed", {
+          routeScope: options.routeScope,
+          statusCode: response.status,
+          errorName: error instanceof Error ? error.name : "unknown",
+        })
+      }
     }
     return response
   } finally {
-    if (!finalized) {
-      await queries.reliability.releaseIdempotencyKey(db, scopeKey).catch(() => {})
+    if (shouldReleaseLease) {
+      await queries.reliability.releaseIdempotencyKey(db, {
+        scopeKey,
+        requestHash,
+        leaseExpiresAt,
+      }).catch(() => {})
     }
   }
 }

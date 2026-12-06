@@ -204,4 +204,21 @@ describe("account recovery pass", () => {
     expect(mocks.pruneDlq).toHaveBeenCalledOnce()
     expect(mocks.pruneIdempotency).toHaveBeenCalledOnce()
   })
+
+  it("still cleans up already-deleted orphan R2 keys in finally when a later D1 delete throws mid-loop", async () => {
+    mocks.listAttachmentPage.mockResolvedValueOnce([
+      { id: "a-ok", r2Key: "att/deleted-before-throw", thumbnailR2Key: null, createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "a-boom", r2Key: "att/never-deleted", thumbnailR2Key: null, createdAt: "2026-01-01T00:00:01.000Z" },
+    ])
+    mocks.findBoundAttachmentIds.mockResolvedValueOnce(new Set())
+    mocks.deleteUnboundOrphan
+      .mockResolvedValueOnce({ id: "a-ok", r2Key: "att/deleted-before-throw", thumbnailR2Key: null })
+      .mockRejectedValueOnce(new Error("D1 busy"))
+    mocks.findReferencedKeys.mockResolvedValueOnce(new Set())
+
+    await maintainReliabilityStorage({} as never, env(true))
+
+    expect(mocks.r2Delete).toHaveBeenCalledWith(["att/deleted-before-throw"])
+    expect(mocks.warn).toHaveBeenCalledWith("orphan_attachment_gc_pass_failed")
+  })
 })

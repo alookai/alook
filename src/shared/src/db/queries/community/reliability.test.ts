@@ -191,28 +191,54 @@ describe("reliability D1 queries (migration 0139)", () => {
     expect([...referenced].sort()).toEqual(["att/live-thumb", "att/shared-sha"])
   })
 
-  it("handles Idempotency-Key claim, completion, release, lease takeover, and pruning", async () => {
+  it("handles Idempotency-Key claim, lease fencing, completion, release, takeover, and pruning", async () => {
     const now = "2026-01-01T00:00:00.000Z"
-    const lease = "2026-01-01T00:01:00.000Z"
+    const lease1 = "2026-01-01T00:01:00.000Z"
+    const afterExpiry = "2026-01-01T00:02:00.000Z"
+    const lease2 = "2026-01-01T00:03:00.000Z"
 
     expect(
-      await claimIdempotencyKey(db, { scopeKey: "k1", requestHash: "h1", nowIso: now, leaseExpiresAt: lease }),
+      await claimIdempotencyKey(db, { scopeKey: "k1", requestHash: "h1", nowIso: now, leaseExpiresAt: lease1 }),
     ).toEqual({ kind: "claimed" })
     expect(
-      await claimIdempotencyKey(db, { scopeKey: "k1", requestHash: "h1", nowIso: now, leaseExpiresAt: lease }),
+      await claimIdempotencyKey(db, { scopeKey: "k1", requestHash: "h1", nowIso: now, leaseExpiresAt: lease1 }),
     ).toEqual({ kind: "in_progress" })
     expect(
-      await claimIdempotencyKey(db, { scopeKey: "k1", requestHash: "h2", nowIso: now, leaseExpiresAt: lease }),
+      await claimIdempotencyKey(db, { scopeKey: "k1", requestHash: "h2", nowIso: now, leaseExpiresAt: lease1 }),
     ).toEqual({ kind: "conflict_mismatch" })
 
-    await releaseIdempotencyKey(db, "k1")
+    // Lease 1 expires and Lease 2 takes over
     expect(
-      await claimIdempotencyKey(db, { scopeKey: "k1", requestHash: "h1", nowIso: now, leaseExpiresAt: lease }),
+      await claimIdempotencyKey(db, { scopeKey: "k1", requestHash: "h2", nowIso: afterExpiry, leaseExpiresAt: lease2 }),
+    ).toEqual({ kind: "claimed" })
+
+    // Stale Lease 1 cannot complete or release Lease 2's active lock
+    expect(
+      await completeIdempotencyKey(db, {
+        scopeKey: "k1",
+        requestHash: "h1",
+        leaseExpiresAt: lease1,
+        statusCode: 201,
+        responseJson: '{"stale":true}',
+        expiresAt: "2026-01-02T00:00:00.000Z",
+      }),
+    ).toBe(false)
+    await releaseIdempotencyKey(db, { scopeKey: "k1", requestHash: "h1", leaseExpiresAt: lease1 })
+    expect(
+      await claimIdempotencyKey(db, { scopeKey: "k1", requestHash: "h2", nowIso: afterExpiry, leaseExpiresAt: lease2 }),
+    ).toEqual({ kind: "in_progress" })
+
+    // Lease 2 releases cleanly, reclaims, completes, and replays
+    await releaseIdempotencyKey(db, { scopeKey: "k1", requestHash: "h2", leaseExpiresAt: lease2 })
+    expect(
+      await claimIdempotencyKey(db, { scopeKey: "k1", requestHash: "h1", nowIso: afterExpiry, leaseExpiresAt: lease2 }),
     ).toEqual({ kind: "claimed" })
 
     expect(
       await completeIdempotencyKey(db, {
         scopeKey: "k1",
+        requestHash: "h1",
+        leaseExpiresAt: lease2,
         statusCode: 201,
         responseJson: '{"id":"1"}',
         expiresAt: "2026-01-02T00:00:00.000Z",
@@ -220,49 +246,59 @@ describe("reliability D1 queries (migration 0139)", () => {
     ).toBe(true)
 
     expect(
-      await claimIdempotencyKey(db, { scopeKey: "k1", requestHash: "h1", nowIso: now, leaseExpiresAt: lease }),
+      await claimIdempotencyKey(db, { scopeKey: "k1", requestHash: "h1", nowIso: afterExpiry, leaseExpiresAt: lease2 }),
     ).toEqual({ kind: "replay", statusCode: 201, responseJson: '{"id":"1"}' })
 
     // After expiration, prune removes it
     expect(await pruneExpiredIdempotencyKeys(db, "2026-01-03T00:00:00.000Z", 200)).toBe(1)
   })
 
-  it("uses indexed query plans (zero table scans) and keeps orphan GC strictly O(batch) at 1x vs 10x scale", async () => {
-    const planGc = explainPlan(
-      sqlite,
-      "SELECT id, r2_key, thumbnail_r2_key, created_at FROM community_attachment WHERE created_at < ? AND created_at >= ? AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at ASC, id ASC LIMIT ?",
-      ["2026-01-02T00:00:00.000Z", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z", "a0", 200],
-    )
-    expect(planGc.join(" ")).toContain("idx_attachment_created_at")
-    expect(planGc.join(" ")).not.toContain("SCAN community_attachment")
+  it("emits indexed plans from actual query functions (zero table scans) and scales O(batch) at 1x vs 10x", async () => {
+    const captured: Array<{ query: string; params: unknown[] }> = []
+    const loggedDb = drizzle(sqlite, {
+      schema,
+      logger: {
+        logQuery(query, params) {
+          captured.push({ query, params })
+        },
+      },
+    }) as unknown as Database
 
-    const planPending = explainPlan(
-      sqlite,
-      "SELECT r2_key FROM community_media_cleanup_pending WHERE next_retry_at <= ? ORDER BY next_retry_at ASC, r2_key ASC LIMIT ?",
-      ["2026-01-02T00:00:00.000Z", 200],
-    )
-    expect(planPending.join(" ")).toContain("idx_media_cleanup_next_retry")
+    const capturePlansFor = async (fn: () => Promise<unknown>) => {
+      const start = captured.length
+      await fn()
+      return captured.slice(start).map((entry) => ({
+        query: entry.query,
+        plan: explainPlan(sqlite, entry.query, entry.params).join(" "),
+      }))
+    }
 
-    const planDlqUnreplayed = explainPlan(
-      sqlite,
-      "SELECT id FROM community_queue_dlq_record WHERE replayed_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ?",
-      [50],
+    const gcPlans = await capturePlansFor(() =>
+      listAttachmentGcPage(loggedDb, "2026-01-02T00:00:00.000Z", { createdAt: "2026-01-01T00:00:00.000Z", id: "a0" }, 200),
     )
-    expect(planDlqUnreplayed.join(" ")).toContain("idx_queue_dlq_unreplayed")
+    expect(gcPlans[0]!.plan).toContain("idx_attachment_created_at")
+    expect(gcPlans[0]!.plan).not.toContain("SCAN community_attachment")
 
-    const planDlqPrune = explainPlan(
-      sqlite,
-      "SELECT id FROM community_queue_dlq_record WHERE created_at < ? ORDER BY created_at ASC, id ASC LIMIT ?",
-      ["2026-01-02T00:00:00.000Z", 200],
+    const pendingPlans = await capturePlansFor(() =>
+      listDuePendingMediaCleanup(loggedDb, "2026-01-02T00:00:00.000Z", 200),
     )
-    expect(planDlqPrune.join(" ")).toContain("idx_queue_dlq_created")
+    expect(pendingPlans[0]!.plan).toContain("idx_media_cleanup_next_retry")
+    expect(pendingPlans[0]!.plan).not.toContain("SCAN community_media_cleanup_pending")
 
-    const planIdempPrune = explainPlan(
-      sqlite,
-      "SELECT scope_key FROM api_idempotency_key WHERE expires_at <= ? ORDER BY expires_at ASC, scope_key ASC LIMIT ?",
-      ["2026-01-02T00:00:00.000Z", 200],
+    const dlqUnreplayedPlans = await capturePlansFor(() =>
+      listUnreplayedQueueDlqRecords(loggedDb, 50, "2026-01-02T00:00:00.000Z"),
     )
-    expect(planIdempPrune.join(" ")).toContain("idx_api_idempotency_expires")
+    expect(dlqUnreplayedPlans[0]!.plan).toContain("SEARCH community_queue_dlq_record USING INDEX idx_queue_dlq_unreplayed")
+
+    const dlqPrunePlans = await capturePlansFor(() =>
+      pruneExpiredQueueDlqRecords(loggedDb, "2026-01-02T00:00:00.000Z", 200),
+    )
+    expect(dlqPrunePlans[0]!.plan).toContain("SEARCH community_queue_dlq_record USING COVERING INDEX idx_queue_dlq_created")
+
+    const idempPrunePlans = await capturePlansFor(() =>
+      pruneExpiredIdempotencyKeys(loggedDb, "2026-01-02T00:00:00.000Z", 200),
+    )
+    expect(idempPrunePlans[0]!.plan).toContain("SEARCH api_idempotency_key USING COVERING INDEX idx_api_idempotency_expires")
 
     // 1x (500 bound rows) vs 10x (5,000 bound rows) O(batch) verification
     const seedBound = (start: number, count: number) => {
