@@ -293,4 +293,32 @@ describe("FollowingBotsToggleButton + FollowingBotsTray", () => {
     const dmTray = screen.getByTestId(tid.followingBotsTray)
     expect(dmTray.querySelector('[data-slot="badge"]')).toHaveTextContent("Running")
   })
+
+  it("opens bot profile and exposes inline Stop only for owned running bots", () => {
+    const onOpenProfile = vi.fn()
+    const onStopBot = vi.fn()
+    const bots = [
+      makeBot(1, { id: "bot_owned", name: "Alli", discriminator: "6011", running: true }),
+      makeBot(2, { id: "bot_peer", name: "PeerBot", discriminator: "2222", running: true }),
+    ]
+
+    render(createElement(FollowingBotsTray, {
+      open: true,
+      bots,
+      runningCount: 2,
+      nowMs: NOW_MS,
+      onClose: vi.fn(),
+      onOpenProfile,
+      canStopBot: (id: string) => id === "bot_owned",
+      onStopBot,
+    }))
+
+    fireEvent.click(screen.getByRole("button", { name: "Alli" }))
+    expect(onOpenProfile).toHaveBeenCalledWith("Alli", expect.anything(), "6011", "bot_owned")
+
+    const stopButton = screen.getByRole("button", { name: "Stop Alli" })
+    fireEvent.click(stopButton)
+    expect(onStopBot).toHaveBeenCalledExactlyOnceWith("bot_owned")
+    expect(screen.queryByRole("button", { name: "Stop PeerBot" })).toBeNull()
+  })
 })

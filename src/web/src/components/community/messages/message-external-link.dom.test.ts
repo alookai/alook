@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, render, screen } from "@/test/react-dom-harness"
 import { toast } from "sonner"
 import {
+  BotLinkSafetyContext,
   copyMessageExternalLink,
   MESSAGE_EXTERNAL_LINK_COPY_ERROR,
   MESSAGE_EXTERNAL_LINK_COPY_SUCCESS,
@@ -11,6 +12,7 @@ import {
   handleMessageExternalLinkClick,
   messageExternalLinkTargetFromEventTarget,
   openMessageExternalLink,
+  shouldConfirmBotExternalLink,
 } from "./message-external-link"
 
 vi.mock("sonner", () => ({
@@ -277,5 +279,40 @@ describe("MessageExternalLink", () => {
 
     expect(openUrl).toHaveBeenCalledOnce()
     expect(openUrl).toHaveBeenCalledWith("https://example.com/native")
+  })
+
+  it("classifies untrusted external http(s) links for bot link safety while allowing first-party Alook and mailto/tel links", () => {
+    expect(shouldConfirmBotExternalLink("https://example.com/phish")).toBe(true)
+    expect(shouldConfirmBotExternalLink("http://untrusted.test/login")).toBe(true)
+    expect(shouldConfirmBotExternalLink("https://alook.ai/blog/release")).toBe(false)
+    expect(shouldConfirmBotExternalLink("mailto:hello@example.com")).toBe(false)
+    expect(shouldConfirmBotExternalLink("tel:+15551234567")).toBe(false)
+    expect(shouldConfirmBotExternalLink("javascript:alert(1)")).toBe(false)
+  })
+
+  it("prompts for confirmation before opening untrusted external links inside bot messages", () => {
+    const openWindow = vi.fn(() => null)
+    vi.stubGlobal("open", openWindow)
+
+    render(React.createElement(
+      BotLinkSafetyContext.Provider,
+      { value: true },
+      React.createElement(MessageExternalLink, {
+        href: "https://example.com/check",
+        target: "_blank",
+        rel: "noopener noreferrer",
+      }, "Suspicious link"),
+    ))
+
+    expect(screen.queryByRole("dialog")).toBeNull()
+    fireEvent.click(screen.getByRole("link", { name: "Suspicious link" }))
+    expect(openWindow).not.toHaveBeenCalled()
+    expect(screen.getByRole("dialog")).toBeInTheDocument()
+    expect(screen.getByText("https://example.com/check")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Open link" }))
+    expect(openWindow).toHaveBeenCalledOnce()
+    expect(openWindow).toHaveBeenCalledWith("https://example.com/check", "_blank", "noopener,noreferrer")
+    expect(screen.queryByRole("dialog")).toBeNull()
   })
 })

@@ -423,6 +423,15 @@ export function useChannelFollowingBotsDrawerState(channelId: string | null) {
     })
   }, [channelId])
 
+  const openTray = useCallback(() => {
+    setNowMs(Date.now())
+    setDrawer((prev) => ({
+      channelId,
+      open: true,
+      filter: prev.channelId === channelId ? prev.filter : null,
+    }))
+  }, [channelId])
+
   const close = useCallback(() => {
     setDrawer((prev) => ({
       channelId,
@@ -459,5 +468,5 @@ export function useChannelFollowingBotsDrawerState(channelId: string | null) {
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [close, open])
 
-  return { open, toggle, close, filter, setFilter, nowMs }
+  return { open, openTray, toggle, close, filter, setFilter, nowMs }
 }

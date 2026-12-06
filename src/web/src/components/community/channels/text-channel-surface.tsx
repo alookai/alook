@@ -111,6 +111,7 @@ export function TextChannelSurface({
   }, [mentionInsertion.composerRef])
   const followingBots = useConversationFollowingBots(channelId, {
     enabled: feed.navigationBlocked === false,
+    onOpenProfile,
   })
 
   return (
@@ -176,6 +177,8 @@ export function TextChannelSurface({
             localSubmitVersion: controller.localSubmitVersion,
             typingScope: controller.typingScope,
             typingUsers: controller.typingUsers,
+            runningBotNames: followingBots.runningBotNames,
+            onOpenRunningBots: followingBots.openTray,
             embedded,
           }}
           footerProps={{

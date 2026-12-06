@@ -1,8 +1,20 @@
 "use client"
 
-import type { ComponentPropsWithoutRef, MouseEvent } from "react"
+import { createContext, useContext, useState, type ComponentPropsWithoutRef, type MouseEvent } from "react"
 import { isTauri } from "@alook/shared"
 import { toast } from "sonner"
+import { Copy, ExternalLink, Shield } from "@/components/icons/lucide"
+import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { matchPlatformLink } from "@/lib/community/platform-link"
 
 export const MESSAGE_EXTERNAL_LINK_ERROR = "Couldn't open link in your browser"
 export const MESSAGE_EXTERNAL_LINK_COPY_ERROR = "Couldn't copy link"
@@ -172,23 +184,122 @@ export function handleMessageExternalLinkClick(
   )
 }
 
+export const BotLinkSafetyContext = createContext(false)
+
+export function shouldConfirmBotExternalLink(href: string | undefined): href is string {
+  if (!isAllowedExternalLinkUrl(href)) return false
+  try {
+    const url = new URL(href)
+    if (url.protocol !== "http:" && url.protocol !== "https:") return false
+    if (matchPlatformLink(href)?.kind === "alook") return false
+    return true
+  } catch {
+    return false
+  }
+}
+
+function BotExternalLinkConfirmDialog({
+  href,
+  onOpenChange,
+}: {
+  href: string
+  onOpenChange: (open: boolean) => void
+}) {
+  const host = (() => {
+    try {
+      return new URL(href).host
+    } catch {
+      return href
+    }
+  })()
+
+  return (
+    <Dialog open onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Shield className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span>Open external link?</span>
+          </DialogTitle>
+          <DialogDescription>
+            This link was shared by a bot and points to <span className="font-medium text-foreground">{host}</span>. Verify the destination before opening.
+          </DialogDescription>
+        </DialogHeader>
+        <ScrollArea
+          className="max-h-28 rounded-md border border-border bg-muted/50"
+          viewportClassName="max-h-28"
+        >
+          <div className="px-3 py-2 font-mono text-xs break-all text-foreground select-all">
+            {href}
+          </div>
+        </ScrollArea>
+        <DialogFooter className="gap-2 sm:justify-between">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            onClick={() => void copyMessageExternalLink({ href })}
+          >
+            <Copy className="size-3.5" aria-hidden="true" />
+            <span>Copy link</span>
+          </Button>
+          <div className="flex items-center justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => {
+                onOpenChange(false)
+                void openMessageExternalLink({ href })
+              }}
+            >
+              <ExternalLink className="size-3.5" aria-hidden="true" />
+              <span>Open link</span>
+            </Button>
+          </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 export function MessageExternalLink({
   href,
   onClick,
   children,
   ...props
 }: ComponentPropsWithoutRef<"a">) {
+  const botLinkSafety = useContext(BotLinkSafetyContext)
+  const [pendingHref, setPendingHref] = useState<string | null>(null)
   return (
-    <a
-      {...props}
-      href={href}
-      data-message-external-link
-      onClick={(event) => {
-        onClick?.(event)
-        void handleMessageExternalLinkClick(event, href)
-      }}
-    >
-      {children}
-    </a>
+    <>
+      <a
+        {...props}
+        href={href}
+        data-message-external-link
+        onClick={(event) => {
+          onClick?.(event)
+          if (!event.defaultPrevented && botLinkSafety && shouldConfirmBotExternalLink(href)) {
+            event.preventDefault()
+            event.stopPropagation()
+            setPendingHref(href)
+            return
+          }
+          void handleMessageExternalLinkClick(event, href)
+        }}
+      >
+        {children}
+      </a>
+      {pendingHref !== null && (
+        <BotExternalLinkConfirmDialog
+          href={pendingHref}
+          onOpenChange={(open) => { if (!open) setPendingHref(null) }}
+        />
+      )}
+    </>
   )
 }

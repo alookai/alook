@@ -465,10 +465,10 @@ function MemberRow({
         secondary={hasStatus(mem.statusEmoji, mem.statusText) ? `${mem.statusEmoji} ${mem.statusText}` : (mem.sub || undefined)}
       />
       {mem.isCreator && (
-        <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">Owner</Badge>
+        <Badge variant="secondary" className="h-4.5 border-primary/25 bg-primary/10 px-1.5 py-0 text-primary">Owner</Badge>
       )}
       {mem.kind === "bot" && (
-        <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">Bot</Badge>
+        <Badge variant="outline" className="h-4.5 px-1.5 py-0 font-mono text-muted-foreground">Bot</Badge>
       )}
     </button>
   )

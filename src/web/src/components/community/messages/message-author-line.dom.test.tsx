@@ -53,4 +53,17 @@ describe("MessageAuthorLine", () => {
     expect(renderer.container.querySelector("time")).toBeNull()
     expect(renderer.getByTitle("Deleted user")).toHaveTextContent("Deleted user")
   })
+
+  it("renders a BOT badge when isBot is true and omits it when human or author is hidden", () => {
+    const botView = render(<MessageAuthorLine authorName="Alli" isBot timestamp="12:34" />)
+    const badge = botView.container.querySelector('[data-slot="message-author-bot-badge"]')
+    expect(badge).not.toBeNull()
+    expect(badge).toHaveTextContent("BOT")
+
+    botView.rerender(<MessageAuthorLine authorName="Alli" isBot hideAuthor timestamp="12:34" />)
+    expect(botView.container.querySelector('[data-slot="message-author-bot-badge"]')).toBeNull()
+
+    botView.rerender(<MessageAuthorLine authorName="Alice" timestamp="12:34" />)
+    expect(botView.container.querySelector('[data-slot="message-author-bot-badge"]')).toBeNull()
+  })
 })

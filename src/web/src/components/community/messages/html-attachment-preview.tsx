@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { useMemo, useRef, useState } from "react"
 import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
-import { LoaderCircle, Maximize2 } from "@/components/icons/lucide";
+import { LoaderCircle, Maximize2, Shield } from "@/components/icons/lucide";
 import { useTheme } from "next-themes"
 import { Button } from "@/components/ui/button"
 import { collectHtmlPreviewFonts, loadHtmlPreviewFonts } from "@/lib/community/html-preview-fonts"
@@ -178,6 +178,14 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
           visible={hovering || fullscreenOpen}
           className={showOverlayScrollbar ? "pr-3.5 z-30" : "z-30"}
         >
+          <span
+            data-slot="sandbox-trust-badge"
+            title="Rendered in an isolated sandboxed iframe"
+            className="inline-flex select-none items-center gap-1 px-1.5 text-xs text-muted-foreground"
+          >
+            <Shield className="size-3 shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">Sandboxed</span>
+          </span>
           {onQuoteBlock && (
             <MessageBlockActionButton
               label="Quote block"
@@ -268,6 +276,16 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
         onOpenChange={setFullscreenOpen}
         title={attachment.name}
         blockKind="html"
+        toolbarControls={(
+          <span
+            data-slot="sandbox-trust-badge"
+            title="Rendered in an isolated sandboxed iframe"
+            className="inline-flex select-none items-center gap-1 px-2 text-xs text-muted-foreground"
+          >
+            <Shield className="size-3 shrink-0" aria-hidden="true" />
+            <span>Sandboxed</span>
+          </span>
+        )}
       >
         <HtmlPreviewFullscreenFrame
           name={attachment.name}

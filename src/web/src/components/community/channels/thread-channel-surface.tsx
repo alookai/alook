@@ -159,6 +159,7 @@ export function ThreadChannelSurface({
   const compactActions = !!splitActions && !layoutPending
   const followingBots = useConversationFollowingBots(channelId, {
     enabled: feed.navigationBlocked === false,
+    onOpenProfile,
   })
 
   useEffect(() => {
@@ -315,6 +316,8 @@ export function ThreadChannelSurface({
             localSubmitVersion: controller.localSubmitVersion,
             typingScope: controller.typingScope,
             typingUsers: controller.typingUsers,
+            runningBotNames: followingBots.runningBotNames,
+            onOpenRunningBots: followingBots.openTray,
           }}
           footerProps={{
             "data-onboarding-target": "channel-composer",

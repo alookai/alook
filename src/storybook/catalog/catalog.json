@@ -4092,6 +4092,8 @@
       "source": "src/web/src/components/community/messages/message-external-link.tsx",
       "application": "Web",
       "candidates": [
+        "BotExternalLinkConfirmDialog",
+        "BotLinkSafetyContext",
         "MessageExternalLink"
       ],
       "kind": "composition",

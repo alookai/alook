@@ -7,6 +7,7 @@ type TimestampProps = Omit<ComponentPropsWithoutRef<"time">, "children" | "class
 
 type MessageAuthorLineProps = {
   authorName: string
+  isBot?: boolean
   hideAuthor?: boolean
   timestamp?: ReactNode
   timestampProps?: TimestampProps
@@ -33,6 +34,7 @@ const typography = {
 
 export function MessageAuthorLine({
   authorName,
+  isBot = false,
   hideAuthor = false,
   timestamp,
   timestampProps,
@@ -67,6 +69,14 @@ export function MessageAuthorLine({
           {authorName}
         </span>
       ))}
+      {!hideAuthor && isBot && (
+        <span
+          data-slot="message-author-bot-badge"
+          className="shrink-0 rounded border border-border bg-muted/70 px-1.5 py-0.5 font-mono text-xs leading-none font-medium tracking-wide text-muted-foreground uppercase"
+        >
+          BOT
+        </span>
+      )}
       {timestamp != null && (
         <time
           {...timestampProps}

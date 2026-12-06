@@ -57,6 +57,8 @@ export function renderMessageListView(
           <ComposerAccessoryRail
             typingNames={props.typingUsers}
             typingScope={props.typingScope}
+            runningBotNames={props.runningBotNames}
+            onOpenRunningBots={props.onOpenRunningBots}
             resolveUserName={props.resolveUserName}
             scrollIndicatorStore={controller.scrollIndicatorStore}
             scrollCount={controller.pillMode === "jump" ? props.unreadCount : undefined}
@@ -71,6 +73,8 @@ export function renderMessageListView(
           <ComposerAccessoryRail
             typingNames={props.typingUsers}
             typingScope={props.typingScope}
+            runningBotNames={props.runningBotNames}
+            onOpenRunningBots={props.onOpenRunningBots}
             resolveUserName={props.resolveUserName}
             scrollCount={controller.pillCount}
             scrollMode={controller.pillMode}

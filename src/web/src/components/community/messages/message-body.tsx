@@ -13,6 +13,7 @@ type MessageBodyProps = {
   messageId?: string
   attachments?: readonly Attachment[]
   text: string
+  authorIsBot?: boolean
   onOpenProfile?: OpenProfile
   perspective?: MessagePerspective
 }

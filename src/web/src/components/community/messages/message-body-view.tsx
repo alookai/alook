@@ -26,6 +26,7 @@ import {
 } from "./message-markdown-blocks"
 import { redactedContentPlugin } from "./redacted-content"
 import { CommunityInviteCard } from "../social/community-invite-card"
+import { BotLinkSafetyContext } from "./message-external-link"
 import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 
@@ -134,6 +135,7 @@ export function MessageBodyView({
   messageId,
   text,
   attachments,
+  authorIsBot = false,
   plugins,
   pendingPlugins = false,
   onOpenProfile,
@@ -142,6 +144,7 @@ export function MessageBodyView({
   messageId?: string
   text: string
   attachments?: readonly Attachment[]
+  authorIsBot?: boolean
   plugins: ComponentProps<typeof Streamdown>["plugins"]
   pendingPlugins?: boolean
   onOpenProfile?: OpenProfile
@@ -171,28 +174,28 @@ export function MessageBodyView({
     >
       <MessageMarkdownPluginsProvider plugins={plugins} messageId={messageId}>
         <HtmlPreviewAttachments.Provider value={selected}>
-          <Streamdown
-            className="message-markdown-blocks flex flex-col gap-2 space-y-0"
-            mode="static"
-            parseIncompleteMarkdown={false}
-            plugins={plugins}
-            remarkPlugins={remarkPlugins}
-            remarkRehypeOptions={{ handlers: chatSyntaxHandlers }}
-            rehypePlugins={REHYPE_PLUGINS}
-            // Deliberately skips the AI-content confirm-before-navigating modal
-            // — that feature exists for LLM-generated content where a model
-            // could be prompt-injected into emitting a malicious-looking link;
-            // community chat links are typed by the human sender, so a plain
-            // hyperlink click is the expected behavior. Protocol/XSS filtering
-            // is unconditional via `rehype-harden` above, unaffected by this
-            // flag either way.
-            linkSafety={{ enabled: false }}
-            controls={false}
-            literalTagContent={MD_LITERAL_TAGS}
-            components={components}
-          >
-            {text}
-          </Streamdown>
+          <BotLinkSafetyContext value={Boolean(authorIsBot)}>
+            <Streamdown
+              className="message-markdown-blocks flex flex-col gap-2 space-y-0"
+              mode="static"
+              parseIncompleteMarkdown={false}
+              plugins={plugins}
+              remarkPlugins={remarkPlugins}
+              remarkRehypeOptions={{ handlers: chatSyntaxHandlers }}
+              rehypePlugins={REHYPE_PLUGINS}
+              // Human-authored messages stay 1-click; bot-authored messages
+              // enable link confirmation (guarded both here and in
+              // `MessageExternalLink`) to mitigate prompt-injected external
+              // links. Protocol/XSS filtering remains unconditional via
+              // `rehype-harden` above.
+              linkSafety={{ enabled: Boolean(authorIsBot) }}
+              controls={false}
+              literalTagContent={MD_LITERAL_TAGS}
+              components={components}
+            >
+              {text}
+            </Streamdown>
+          </BotLinkSafetyContext>
         </HtmlPreviewAttachments.Provider>
       </MessageMarkdownPluginsProvider>
       {inviteTokens.length > 0 && (

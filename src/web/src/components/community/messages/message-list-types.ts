@@ -27,6 +27,8 @@ export type MessageListProps = {
   onReadNewBoundary?: (afterSeq: number) => Promise<{ boundary: CommunityConversationEntryRead["newBoundary"]; latestSeq: number } | undefined>
   typingUsers?: string[]
   typingScope?: string
+  runningBotNames?: readonly string[]
+  onOpenRunningBots?: () => void
   onOpenThread: (id: string) => void
   onOpenProfile?: OpenProfile
   onToggleReaction?: (id: string, emoji: string) => void

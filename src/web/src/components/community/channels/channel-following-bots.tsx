@@ -1,7 +1,7 @@
 "use client"
 
-import { createContext, useContext, useId, useMemo, useState, type ReactNode } from "react"
-import { RotateCcw, X } from "@/components/icons/lucide"
+import { createContext, useCallback, useContext, useId, useMemo, useState, type ReactNode } from "react"
+import { CircleStop, RotateCcw, X } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
@@ -10,6 +10,8 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { useBots } from "@/hooks/community/use-bots"
+import { communityWsInterruptAgent } from "@/hooks/community/use-community-ws"
 import {
   formatFollowingBotAbsoluteTime,
   formatFollowingBotRelativeTime,
@@ -20,12 +22,15 @@ import {
   type ChannelFollowingBot,
   type FollowingBotsFilter,
 } from "@/hooks/community/use-channel-following-bots"
+import type { OpenProfile } from "@/components/community/social/profile-types"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { Avatar } from "../avatar"
 
 const COMPACT_THRESHOLD = 4
 const MAX_CHANNEL_ROW_BOTS = 3
+const EMPTY_RUNNING_BOT_NAMES: readonly string[] = []
 
 const SidebarFollowingBotsContext = createContext<
   Record<string, ChannelFollowingBot[]> | undefined
@@ -241,20 +246,24 @@ function FollowingBotRow({
   bot,
   nowMs,
   showInlineState = false,
+  onOpenProfile,
+  canStop = false,
+  stopping = false,
+  onStop,
 }: {
   bot: ChannelFollowingBot
   nowMs: number
   showInlineState?: boolean
+  onOpenProfile?: OpenProfile
+  canStop?: boolean
+  stopping?: boolean
+  onStop?: () => void
 }) {
   const relativeTime = formatFollowingBotRelativeTime(bot.lastActivityAt, nowMs)
   const absoluteTime = formatFollowingBotAbsoluteTime(bot.lastActivityAt)
 
-  return (
-    <li
-      data-testid={tid.followingBotsRow(bot.id)}
-      data-running={bot.running ? "true" : "false"}
-      className="flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-2 py-1 transition-colors duration-150 hover:bg-accent/50"
-    >
+  const identity = (
+    <>
       <Avatar
         label={bot.name}
         seed={bot.id}
@@ -273,6 +282,26 @@ function FollowingBotRow({
       >
         {bot.name}
       </span>
+    </>
+  )
+
+  return (
+    <li
+      data-testid={tid.followingBotsRow(bot.id)}
+      data-running={bot.running ? "true" : "false"}
+      className="flex min-h-8 min-w-0 items-center gap-2 rounded-lg px-2 py-1 transition-colors duration-150 hover:bg-accent/50"
+    >
+      {onOpenProfile ? (
+        <button
+          type="button"
+          onClick={(event) => onOpenProfile(bot.name, event, bot.discriminator, bot.id)}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          {identity}
+        </button>
+      ) : (
+        identity
+      )}
       {showInlineState ? (
         <span className="inline-flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
           <Badge
@@ -312,6 +341,20 @@ function FollowingBotRow({
           </time>
         </>
       )}
+      {bot.running && canStop && onStop && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={stopping}
+          aria-label={`Stop ${bot.name}`}
+          onClick={onStop}
+          className="h-6 shrink-0 gap-1 px-1.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+        >
+          <CircleStop className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>{stopping ? "Stopping…" : "Stop"}</span>
+        </Button>
+      )}
     </li>
   )
 }
@@ -329,6 +372,10 @@ export function FollowingBotsTray({
   onFilterChange,
   onRetry,
   onClose,
+  onOpenProfile,
+  canStopBot,
+  onStopBot,
+  stoppingBotIds,
 }: {
   id?: string
   open: boolean
@@ -342,6 +389,10 @@ export function FollowingBotsTray({
   onFilterChange?: (filter: FollowingBotsFilter) => void
   onRetry?: () => void
   onClose: () => void
+  onOpenProfile?: OpenProfile
+  canStopBot?: (botId: string) => boolean
+  onStopBot?: (botId: string) => void
+  stoppingBotIds?: ReadonlySet<string>
 }) {
   const headingId = useId()
   const [fallbackNowMs] = useState<number>(() => Date.now())
@@ -490,6 +541,10 @@ export function FollowingBotsTray({
                 bot={bot}
                 nowMs={resolvedNowMs}
                 showInlineState={showInlineState}
+                onOpenProfile={onOpenProfile}
+                canStop={canStopBot?.(bot.id)}
+                stopping={stoppingBotIds?.has(bot.id)}
+                onStop={onStopBot ? () => onStopBot(bot.id) : undefined}
               />
             ))}
           </ul>
@@ -501,14 +556,55 @@ export function FollowingBotsTray({
 
 export function useConversationFollowingBots(
   channelId: string | null,
-  options?: { enabled?: boolean; showCount?: boolean },
+  options?: { enabled?: boolean; showCount?: boolean; onOpenProfile?: OpenProfile },
 ) {
   const trayId = useId()
   const enabled = options?.enabled ?? true
   const showCount = options?.showCount ?? true
+  const onOpenProfile = options?.onOpenProfile
   const drawer = useChannelFollowingBotsDrawerState(channelId)
   const query = useChannelFollowingBots(channelId, { enabled })
   const hasFollowingBots = enabled && query.bots.length > 0
+  const registry = useOptionalCommunityDbRegistry()
+  const ownedBotsQuery = useBots({ enabled: drawer.open && hasFollowingBots })
+  const ownedBotIds = useMemo(
+    () => new Set(ownedBotsQuery.bots.map((bot) => bot.id)),
+    [ownedBotsQuery.bots],
+  )
+  const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set())
+  const runningBotIds = useMemo(
+    () => new Set(query.bots.filter((bot) => bot.running).map((bot) => bot.id)),
+    [query.bots],
+  )
+  const activeStoppingIds = useMemo(() => {
+    if (stoppingIds.size === 0) return stoppingIds
+    const next = new Set<string>()
+    for (const id of stoppingIds) {
+      if (runningBotIds.has(id)) next.add(id)
+    }
+    return next
+  }, [runningBotIds, stoppingIds])
+  const runningBotNames = useMemo(() => {
+    if (!hasFollowingBots || query.runningCount === 0) return EMPTY_RUNNING_BOT_NAMES
+    return query.bots.filter((bot) => bot.running).map((bot) => bot.name)
+  }, [hasFollowingBots, query.bots, query.runningCount])
+  const canStopBot = useCallback(
+    (botId: string) => Boolean(registry?.runtime.lifecycle.get().active) && ownedBotIds.has(botId),
+    [ownedBotIds, registry],
+  )
+  const handleStopBot = useCallback(
+    (botId: string) => {
+      if (!registry?.runtime.lifecycle.get().active) return
+      setStoppingIds((prev) => {
+        if (prev.has(botId)) return prev
+        const next = new Set(prev)
+        next.add(botId)
+        return next
+      })
+      communityWsInterruptAgent(registry.runtime, botId)
+    },
+    [registry],
+  )
 
   const toggle = hasFollowingBots ? (
     <FollowingBotsToggleButton
@@ -535,8 +631,12 @@ export function useConversationFollowingBots(
       onFilterChange={drawer.setFilter}
       onRetry={() => { void query.refetch() }}
       onClose={drawer.close}
+      onOpenProfile={onOpenProfile}
+      canStopBot={canStopBot}
+      onStopBot={handleStopBot}
+      stoppingBotIds={activeStoppingIds}
     />
   ) : null
 
-  return { toggle, tray }
+  return { toggle, tray, runningBotNames, openTray: drawer.openTray }
 }

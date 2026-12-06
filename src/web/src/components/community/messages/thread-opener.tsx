@@ -121,6 +121,7 @@ export function ThreadOpener({
     )
   }
 
+  const authorIsBot = authorProfile?.kind === "bot"
   const authorName = msg.authorId
     ? (authorProfile?.name ?? msg.authorName ?? "Deleted user")
     : (msg.authorName ?? "Deleted user")
@@ -164,6 +165,7 @@ export function ThreadOpener({
         <div className="flex min-w-0 flex-1 flex-col gap-2">
           <MessageAuthorLine
             authorName={authorName}
+            isBot={authorIsBot}
             onAuthorClick={(e) => onOpenProfile?.(authorName, e, undefined, msg.authorId)}
             timestamp={formatMessageTime(msg.createdAt)}
             timestampProps={{ dateTime: msg.createdAt }}
@@ -176,6 +178,7 @@ export function ThreadOpener({
                 messageId={msg.id}
                 text={visibleContent}
                 attachments={msg.attachments}
+                authorIsBot={authorIsBot}
                 onOpenProfile={onOpenProfile}
                 perspective={msg.authorId === viewerUserId ? "sender" : "recipient"}
               />

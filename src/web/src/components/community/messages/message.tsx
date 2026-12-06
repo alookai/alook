@@ -304,6 +304,7 @@ function useMessageRowView({
   } = props
 
   const authorProfile = useCanonicalCommunityIdentity(m.authorId)
+  const authorIsBot = authorProfile?.kind === "bot"
   const replyAuthorProfile = useCanonicalCommunityIdentity(m.replyTo?.authorId)
   const authorName = m.authorId
     ? (authorProfile?.name ?? "Deleted user")
@@ -485,6 +486,7 @@ function useMessageRowView({
               <div className={`relative flex items-baseline gap-2${selectable ? " pr-6" : ""}`}>
                 <MessageAuthorLine
                   authorName={authorName}
+                  isBot={authorIsBot}
                   hideAuthor={hideAuthorName}
                   onAuthorClick={readOnly ? undefined : (e) => onOpenProfile?.(authorName, e, undefined, m.authorId)}
                   color={m.color ?? "var(--foreground)"}
@@ -533,6 +535,7 @@ function useMessageRowView({
                   messageId={m.id}
                   text={visibleContent}
                   attachments={m.attachments}
+                  authorIsBot={authorIsBot}
                   onOpenProfile={onOpenProfile}
                   perspective={
                     viewerUserId

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import type { ScrollIndicatorState } from "@/hooks/community/use-conversation-scroll"
-import { ComposerAccessoryRail } from "./composer-accessory-rail"
+import { ComposerAccessoryRail, formatRunningBotsLabel } from "./composer-accessory-rail"
 import { ConversationFooterShell, ConversationFooterSlotProvider, useConversationFooterSlot } from "./conversation-footer-shell"
 
 vi.mock("@/components/ui/number-ticker", () => ({
@@ -184,5 +184,40 @@ describe("ComposerAccessoryRail geometry", () => {
     })
     expect(parentRenders).toBe(1)
     expect(renderer.getByTestId(tid.scrollToPresent)).toHaveTextContent("7")
+  })
+
+  it("renders a clickable running-bot status strip when bots are active and yields to typing", () => {
+    expect(formatRunningBotsLabel(["Alli"])).toBe("Alli is working…")
+    expect(formatRunningBotsLabel(["Alli", "Evan"])).toBe("Alli & Evan are working…")
+    expect(formatRunningBotsLabel(["Alli", "Evan", "Maia"])).toBe("Alli + 2 bots working…")
+
+    const onOpenRunningBots = vi.fn()
+    const renderer = render(
+      <ComposerAccessoryRail
+        typingNames={[]}
+        runningBotNames={["Alli"]}
+        onOpenRunningBots={onOpenRunningBots}
+        scrollCount={0}
+        scrollMode="scroll"
+        onScroll={vi.fn()}
+      />,
+    )
+
+    const strip = renderer.container.querySelector('[data-slot="composer-running-bots-strip"]')!
+    expect(strip).toHaveTextContent("Alli is working…")
+    fireEvent.click(strip)
+    expect(onOpenRunningBots).toHaveBeenCalledOnce()
+
+    renderer.rerender(
+      <ComposerAccessoryRail
+        typingNames={["Alice"]}
+        runningBotNames={["Alli"]}
+        onOpenRunningBots={onOpenRunningBots}
+        scrollCount={0}
+        scrollMode="scroll"
+        onScroll={vi.fn()}
+      />,
+    )
+    expect(renderer.container.querySelector('[data-slot="composer-running-bots-strip"]')).toBeNull()
   })
 })

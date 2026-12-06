@@ -580,6 +580,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
   const followingBots = useConversationFollowingBots(dmId, {
     enabled: historyAllowed && !dmBlocked && !readDenied,
     showCount: isGroupDm,
+    onOpenProfile: openProfile,
   })
 
   const hasDisplayableCache = historyAllowed && (messages.length > 0 || initialDisplayReady)
@@ -672,6 +673,8 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
         localSubmitVersion,
         unreadCount,
         typingScope,
+        runningBotNames: followingBots.runningBotNames,
+        onOpenRunningBots: followingBots.openTray,
         hero: isGroupDm ? (
           <GroupDmHero group={group} />
         ) : dm ? <DmHero dm={dm} onOpenProfile={openProfile} /> : <>

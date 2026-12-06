@@ -425,6 +425,15 @@ function OpenArtifactSheetSurface({
             </SheetTitle>
             <SheetDescription className="flex items-center gap-2 truncate text-xs text-muted-foreground">
               <span>{typeInfo.label}</span>
+              <span aria-hidden="true">·</span>
+              <span
+                data-slot="sandbox-trust-badge"
+                title="Runs in an isolated sandboxed frame"
+                className="inline-flex shrink-0 items-center gap-1"
+              >
+                <Shield className="size-3 shrink-0" aria-hidden="true" />
+                <span>Sandboxed</span>
+              </span>
               {saveLabel && (
                 <>
                   <span aria-hidden="true">·</span>

@@ -19,6 +19,8 @@ const EMPTY_TYPING_NAMES: string[] = []
 type ComposerAccessoryRailProps = {
   typingNames?: string[]
   typingScope?: string
+  runningBotNames?: readonly string[]
+  onOpenRunningBots?: () => void
   resolveUserName?: (userId: string) => string
   scrollIndicatorStore?: ScrollIndicatorStore
   scrollCount: number | undefined
@@ -29,6 +31,13 @@ type ComposerAccessoryRailProps = {
   newVisible?: boolean
   newPending?: boolean
   onNew?: () => void
+}
+
+export function formatRunningBotsLabel(names: readonly string[]): string {
+  if (names.length === 0) return ""
+  if (names.length === 1) return `${names[0]} is working…`
+  if (names.length === 2) return `${names[0]} & ${names[1]} are working…`
+  return `${names[0]} + ${names.length - 1} bots working…`
 }
 
 function ScopedComposerAccessoryRail(props: ComposerAccessoryRailProps & { typingScope: string }) {
@@ -77,6 +86,8 @@ export const ComposerAccessoryRail = memo(function ComposerAccessoryRail(props: 
 
 function ComposerAccessoryRailView({
   resolvedTypingNames,
+  runningBotNames,
+  onOpenRunningBots,
   scrollCount,
   scrollMode,
   onScroll,
@@ -86,15 +97,19 @@ function ComposerAccessoryRailView({
   onNew,
 }: ComposerAccessoryRailProps & { resolvedTypingNames: string[] }) {
   const hasTyping = resolvedTypingNames.length > 0
+  const hasRunningBots = !hasTyping && (runningBotNames?.length ?? 0) > 0
+  const hasLeft = hasTyping || hasRunningBots
   const hasScroll = scrollError || scrollMode === "jump" || (scrollCount ?? 0) > 0
   const hasNew = newVisible && !!onNew
   const layout = allocateComposerAccessoryRail({
-    left: hasTyping,
+    left: hasLeft,
     center: hasScroll,
     right: hasNew,
   })
 
   if (layout === "empty") return null
+
+  const runningBotsLabel = hasRunningBots && runningBotNames ? formatRunningBotsLabel(runningBotNames) : ""
 
   return (
     <div
@@ -114,6 +129,29 @@ function ComposerAccessoryRailView({
         {hasTyping && (
           <div className="alook-fade-in col-start-1 h-full min-w-0 max-w-full">
             <TypingIndicator names={resolvedTypingNames} className="h-full w-fit max-w-full" />
+          </div>
+        )}
+        {hasRunningBots && (
+          <div className="alook-fade-in col-start-1 flex h-full min-w-0 max-w-full items-center">
+            {onOpenRunningBots ? (
+              <button
+                type="button"
+                data-slot="composer-running-bots-strip"
+                onClick={onOpenRunningBots}
+                className="pointer-events-auto inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-card/90 px-2.5 text-xs text-muted-foreground transition-colors hover:border-border hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-(--status-online)" />
+                <span className="min-w-0 truncate">{runningBotsLabel}</span>
+              </button>
+            ) : (
+              <span
+                data-slot="composer-running-bots-strip"
+                className="inline-flex h-6 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-card/90 px-2.5 text-xs text-muted-foreground"
+              >
+                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-(--status-online)" />
+                <span className="min-w-0 truncate">{runningBotsLabel}</span>
+              </span>
+            )}
           </div>
         )}
         {hasScroll && (

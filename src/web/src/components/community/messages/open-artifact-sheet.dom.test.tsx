@@ -197,6 +197,7 @@ describe("OpenArtifactSheet", () => {
     })
 
     expect(screen.getByTestId(tid.openArtifactStatus).textContent).toContain("Unsaved changes")
+    expect(screen.getByTestId(tid.openArtifactSheet).querySelector('[data-slot="sandbox-trust-badge"]')).toHaveTextContent("Sandboxed")
     expect(screen.queryByRole("button", { name: /comment/i })).toBeNull()
     expect(fetchSpy).toHaveBeenCalledTimes(1)
 
