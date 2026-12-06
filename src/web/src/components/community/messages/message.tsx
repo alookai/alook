@@ -457,8 +457,9 @@ function useMessageRowView({
               <div className="shrink-0 self-start"><Avatar label={authorAvatar} seed={m.authorId} size={avatarSize} /></div>
             ) : (
               <button
+                type="button"
                 {...avatarMention}
-                className="shrink-0 self-start"
+                className="shrink-0 self-start select-none [-webkit-touch-callout:none] [-webkit-user-drag:none]"
                 aria-label={onMentionAuthor
                   ? `Open ${authorName} profile; long press to mention`
                   : `Open ${authorName} profile`}

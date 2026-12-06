@@ -344,7 +344,9 @@ describe("ThreadChannelSurface ownership", () => {
       hero: expect.anything(),
     }), undefined)
     expect(messageListProps.resolveAuthorMentionText?.("member_1")).toBe("@Alice#0042")
-    expect(messageListProps.resolveAuthorMentionText?.("viewer_1")).toBe("@Viewer#1111")
+    expect(messageListProps.resolveAuthorMentionText?.("viewer_1")).toBeNull()
+    expect(opener.props.resolveAuthorMentionText?.("member_1")).toBe("@Alice#0042")
+    expect(opener.props.resolveAuthorMentionText?.("viewer_1")).toBeNull()
     expect(messageListProps.onInsertMentionText).toEqual(expect.any(Function))
     const composerProps = mockedComposer.mock.calls.at(-1)![0]
     expect(composerProps).toEqual(expect.objectContaining({

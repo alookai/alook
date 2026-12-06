@@ -692,7 +692,7 @@ test("mobile reply, avatar mention, and typing rail keep exact backend and WS id
   const channelBobSecondMessageId = await seedMessage("bob", channelId, `channel _alternate_ ${stamp}`)
   const channelScrollLines = Array.from({ length: 80 }, (_, index) => `scroll restoration line ${index} ${stamp}`)
   const channelScrollMessageId = await seedMessage("alice", channelId, channelScrollLines.join("\n\n"))
-  const openerId = await seedMessage("alice", channelId, `thread opener ${stamp}`)
+  const openerId = await seedMessage("bob", channelId, `thread opener ${stamp}`)
   const threadId = await seedThread("alice", openerId, `mobile-thread-${stamp}`)
   const threadBobMessageId = await seedMessage("bob", threadId, `thread **target** ${stamp}`)
   const dmId = await seedDm("alice", userId("bob"))
@@ -853,11 +853,25 @@ test("mobile reply, avatar mention, and typing rail keep exact backend and WS id
   await dispatchLongPress(
     alice.page,
     alice.page.locator("[data-thread-opener]").getByRole("button", {
-      name: `Open ${aliceInfo.name} profile; long press to mention`,
+      name: `Open ${bobInfo.name} profile; long press to mention`,
     }),
   )
-  await expect(editable).toHaveText(`opener @${aliceInfo.name} here`)
-  await expect(editable.locator(".mention-highlight")).toHaveText(`@${aliceInfo.name}`)
+  await expect(editable).toHaveText(`opener @${bobInfo.name} here`)
+  await expect(editable.locator(".mention-highlight")).toHaveText(`@${bobInfo.name}`)
+
+  const ownThreadAvatar = aliceThread.getByTestId(tid.message(threadWsReadyId)).getByRole("button", {
+    name: `Open ${aliceInfo.name} profile`,
+    exact: true,
+  })
+  await expect(ownThreadAvatar).toBeVisible()
+  await editable.fill("selfcheck")
+  await dispatchLongPress(alice.page, ownThreadAvatar)
+  await expect(editable).toHaveText("selfcheck")
+  await expect(editable.locator(".mention-highlight")).toHaveCount(0)
+  await ownThreadAvatar.click()
+  await expect(alice.page.getByTestId(tid.profileCard)).toBeVisible()
+  await alice.page.keyboard.press("Escape")
+  await expect(alice.page.getByTestId(tid.profileCard)).toBeHidden()
 
   await editable.fill("helloworld")
   await editable.click()

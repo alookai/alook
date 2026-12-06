@@ -5,6 +5,12 @@ import type React from "react"
 import { movedBeyondLongPressTolerance } from "./mobile-message-gesture"
 
 const AVATAR_MENTION_LONG_PRESS_MS = 500
+const AVATAR_MENTION_STYLE = {
+  WebkitTouchCallout: "none",
+  WebkitUserSelect: "none",
+  WebkitUserDrag: "none",
+  userSelect: "none",
+} as React.CSSProperties
 
 export function useMobileAvatarMention({
   onMention,
@@ -14,7 +20,7 @@ export function useMobileAvatarMention({
   onProfileClick: (event: React.MouseEvent<HTMLButtonElement>) => void
 }) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const startRef = useRef<{ x: number; y: number } | null>(null)
+  const startRef = useRef<{ pointerId: number | undefined; x: number; y: number } | null>(null)
   const suppressClickRef = useRef(false)
 
   const clear = useCallback(() => {
@@ -27,18 +33,28 @@ export function useMobileAvatarMention({
     suppressClickRef.current = true
   }, [clear])
 
-  useEffect(() => clear, [clear])
+  useEffect(() => {
+    if (!onMention) {
+      clear()
+      suppressClickRef.current = false
+    }
+    return clear
+  }, [clear, onMention])
 
   return {
-    style: onMention
-      ? { WebkitTouchCallout: "none" as const, userSelect: "none" as const }
+    draggable: onMention ? false : undefined,
+    style: onMention ? AVATAR_MENTION_STYLE : undefined,
+    onDragStart: onMention
+      ? (event: React.DragEvent<HTMLButtonElement>) => {
+          event.preventDefault()
+        }
       : undefined,
     onPointerDown: onMention
       ? (event: React.PointerEvent<HTMLButtonElement>) => {
-          if (event.pointerType !== "touch") return
           clear()
           suppressClickRef.current = false
-          startRef.current = { x: event.clientX, y: event.clientY }
+          if (event.pointerType !== "touch") return
+          startRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
           timerRef.current = setTimeout(() => {
             timerRef.current = null
             suppressClickRef.current = true
@@ -51,7 +67,8 @@ export function useMobileAvatarMention({
       ? (event: React.PointerEvent<HTMLButtonElement>) => {
           if (event.pointerType !== "touch") return
           const start = startRef.current
-          if (start && movedBeyondLongPressTolerance(
+          if (!start || start.pointerId !== event.pointerId) return
+          if (movedBeyondLongPressTolerance(
             start.x,
             start.y,
             event.clientX,
@@ -61,25 +78,34 @@ export function useMobileAvatarMention({
       : undefined,
     onPointerUp: onMention
       ? (event: React.PointerEvent<HTMLButtonElement>) => {
-          if (event.pointerType === "touch") clear()
+          if (event.pointerType !== "touch") return
+          if (startRef.current && startRef.current.pointerId !== event.pointerId) return
+          clear()
         }
       : undefined,
     onPointerCancel: onMention
       ? (event: React.PointerEvent<HTMLButtonElement>) => {
-          if (event.pointerType === "touch") cancelAndSuppressClick()
+          if (event.pointerType !== "touch") return
+          if (!startRef.current || startRef.current.pointerId !== event.pointerId) return
+          cancelAndSuppressClick()
         }
       : undefined,
     onContextMenu: onMention
       ? (event: React.MouseEvent<HTMLButtonElement>) => {
-          if (startRef.current || suppressClickRef.current) event.preventDefault()
+          if (startRef.current || suppressClickRef.current) {
+            event.preventDefault()
+            event.stopPropagation()
+          }
         }
       : undefined,
     onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
       if (suppressClickRef.current) {
         suppressClickRef.current = false
-        event.preventDefault()
-        event.stopPropagation()
-        return
+        if (onMention) {
+          event.preventDefault()
+          event.stopPropagation()
+          return
+        }
       }
       onProfileClick(event)
     },

@@ -23,10 +23,14 @@ vi.mock("@/lib/community-db/projections", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/community-db/projections")>(),
   useCanonicalCommunityProfile: (userId: string | null | undefined) => userId === "u1"
     ? { userId, name: "Alice", discriminator: "", avatar: "A", avatarVersion: 0 }
-    : undefined,
+    : userId === "u_photo"
+      ? { userId, name: "Bob", discriminator: "", avatar: "https://cdn.example.test/bob.png", avatarVersion: 1 }
+      : undefined,
   useCanonicalCommunityIdentity: (userId: string | null | undefined) => userId === "u1"
     ? { userId, name: "Alice", discriminator: "", avatar: "A", avatarVersion: 0 }
-    : undefined,
+    : userId === "u_photo"
+      ? { userId, name: "Bob", discriminator: "", avatar: "https://cdn.example.test/bob.png", avatarVersion: 1 }
+      : undefined,
 }))
 vi.mock("./emoji-picker-interactive", async () => {
   const ReactModule = await import("react")
@@ -968,6 +972,60 @@ describe("Message touch action menu", () => {
     view.unmount()
     act(() => vi.advanceTimersByTime(500))
     expect(onMentionAuthor).toHaveBeenCalledOnce()
+  })
+
+  it("guards photo avatar long-press against drag/callout and preserves tap-to-profile when self-mention is disabled", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const onMentionAuthor = vi.fn()
+    const onOpenProfile = vi.fn()
+    const photoView = mount({
+      m: baseMsg({ authorId: "u_photo", authorName: "Bob" }),
+      hoverCapable: false,
+      onReply: vi.fn(),
+      onMentionAuthor,
+      onOpenProfile,
+    })
+    const avatarButton = photoView.getByRole("button", { name: "Open Bob profile; long press to mention", exact: true })
+    expect(avatarButton).toHaveAttribute("draggable", "false")
+    const photoImg = avatarButton.querySelector<HTMLImageElement>('[data-remote-image-kind="identity"]')!
+    expect(photoImg).toHaveAttribute("draggable", "false")
+    expect(photoImg.className).toContain("pointer-events-none")
+    expect(photoImg.className).toContain("select-none")
+    expect(photoImg.className).toContain("[-webkit-user-drag:none]")
+    expect(photoImg.className).toContain("[-webkit-touch-callout:none]")
+
+    const dragStart = new Event("dragstart", { bubbles: true, cancelable: true })
+    act(() => { avatarButton.dispatchEvent(dragStart) })
+    expect(dragStart.defaultPrevented).toBe(true)
+
+    fireEvent.pointerDown(avatarButton, { pointerType: "touch", pointerId: 11, clientX: 30, clientY: 40 })
+    fireEvent.pointerCancel(avatarButton, { pointerType: "touch", pointerId: 99 })
+    act(() => vi.advanceTimersByTime(500))
+    expect(onMentionAuthor).toHaveBeenCalledOnce()
+    fireEvent.pointerUp(avatarButton, { pointerType: "touch", pointerId: 11 })
+    fireEvent.click(avatarButton)
+    expect(onOpenProfile).not.toHaveBeenCalled()
+
+    fireEvent.pointerDown(avatarButton, { pointerType: "touch", pointerId: 12, clientX: 30, clientY: 40 })
+    fireEvent.pointerCancel(avatarButton, { pointerType: "touch", pointerId: 12 })
+    fireEvent.pointerDown(avatarButton, { pointerType: "mouse", pointerId: 1, clientX: 30, clientY: 40 })
+    fireEvent.click(avatarButton)
+    expect(onOpenProfile).toHaveBeenCalledOnce()
+    photoView.unmount()
+
+    const ownOnOpenProfile = vi.fn()
+    const ownView = mount({
+      m: baseMsg({ authorId: "u_photo", authorName: "Bob" }),
+      hoverCapable: false,
+      onMentionAuthor: undefined,
+      onOpenProfile: ownOnOpenProfile,
+    })
+    const ownAvatar = ownView.getByRole("button", { name: "Open Bob profile", exact: true })
+    fireEvent.pointerDown(ownAvatar, { pointerType: "touch", pointerId: 21, clientX: 30, clientY: 40 })
+    act(() => vi.advanceTimersByTime(500))
+    fireEvent.pointerUp(ownAvatar, { pointerType: "touch", pointerId: 21 })
+    fireEvent.click(ownAvatar)
+    expect(ownOnOpenProfile).toHaveBeenCalledOnce()
   })
 
 

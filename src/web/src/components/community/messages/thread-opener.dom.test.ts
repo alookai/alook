@@ -4,13 +4,13 @@ import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 
 const useMessageMock = vi.fn()
-const profileState = vi.hoisted(() => ({ name: "Alice" }))
+const profileState = vi.hoisted(() => ({ name: "Alice", avatar: "A" }))
 vi.mock("@/hooks/community/use-message", () => ({
   useMessage: (...args: unknown[]) => useMessageMock(...args),
 }))
 vi.mock("@/lib/community-db/projections", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community-db/projections")>(),
   useCanonicalCommunityProfile: (userId?: string) => userId
-    ? { id: userId, name: profileState.name, avatar: "A" }
+    ? { id: userId, name: profileState.name, avatar: profileState.avatar }
     : undefined,
 }))
 vi.mock("@/hooks/use-hover-capable", () => ({ useHoverCapable: () => true }))
@@ -69,6 +69,7 @@ describe("ThreadOpener image attachment layout", () => {
 
   afterEach(() => {
     profileState.name = "Alice"
+    profileState.avatar = "A"
     vi.useRealTimers()
     vi.unstubAllGlobals()
   })
@@ -442,6 +443,49 @@ describe("ThreadOpener image attachment layout", () => {
     act(() => renderer!.unmount())
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("guards photo opener avatars and omits long-press mention on own opener avatar while keeping tap-to-profile", () => {
+    vi.useFakeTimers()
+    profileState.name = "Viewer"
+    profileState.avatar = "https://cdn.example.test/viewer.png"
+    useMessageMock.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      message: {
+        id: "opener_self",
+        type: "chat",
+        authorId: "viewer_1",
+        authorName: "Viewer",
+        content: "Own thread opener",
+        createdAt: "2026-08-08T00:00:00.000Z",
+      },
+    })
+    const onInsertMentionText = vi.fn()
+    const onOpenProfile = vi.fn()
+    let renderer: ReturnType<typeof render>
+    act(() => {
+      renderer = render(React.createElement(ThreadOpener, {
+        parentMessageId: "opener_self",
+        parentChannelId: "parent_1",
+        serverId: "server_1",
+        viewerUserId: "viewer_1",
+        onOpenProfile,
+        resolveAuthorMentionText: (authorId) => (authorId === "viewer_1" ? null : "@Other#0001"),
+        onInsertMentionText,
+      }))
+    })
+    const avatar = renderer!.getByRole("button", { name: "Open Viewer profile", exact: true })
+    const photoImg = avatar.querySelector<HTMLImageElement>('[data-remote-image-kind="identity"]')!
+    expect(photoImg).toHaveAttribute("draggable", "false")
+    expect(photoImg.className).toContain("pointer-events-none")
+    fireEvent.pointerDown(avatar, { pointerType: "touch", pointerId: 3, clientX: 20, clientY: 20 })
+    act(() => vi.advanceTimersByTime(500))
+    expect(onInsertMentionText).not.toHaveBeenCalled()
+    fireEvent.pointerUp(avatar, { pointerType: "touch", pointerId: 3 })
+    fireEvent.click(avatar)
+    expect(onOpenProfile).toHaveBeenCalledOnce()
+    act(() => renderer!.unmount())
   })
 
   it("enables MessageBlockActionBar for embedded markdown blocks in the thread opener", () => {

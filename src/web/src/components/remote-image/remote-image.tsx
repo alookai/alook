@@ -70,9 +70,10 @@ function IdentityImageAttempt({
         data-share-byte-backed="true"
         src={sourceProps.src}
         alt={alt}
+        draggable={false}
         decoding="async"
         className={cn(
-          "absolute inset-0 size-full object-cover opacity-100 transition-none",
+          "pointer-events-none select-none [-webkit-user-drag:none] [-webkit-touch-callout:none] absolute inset-0 size-full object-cover opacity-100 transition-none",
           className,
         )}
       />
@@ -92,7 +93,7 @@ function IdentityImageAttempt({
         data-remote-image-state={placeholderStatus}
         aria-hidden
         className={cn(
-          "absolute inset-0 bg-muted",
+          "pointer-events-none select-none absolute inset-0 bg-muted",
           placeholderStatus === "pending" && "animate-pulse motion-reduce:animate-none",
           placeholderClassName,
         )}
@@ -106,9 +107,10 @@ function IdentityImageAttempt({
         data-remote-image-state={status}
         {...sourceProps}
         alt={alt}
+        draggable={false}
         decoding="async"
         className={cn(
-          "absolute inset-0 size-full object-cover transition-none",
+          "pointer-events-none select-none [-webkit-user-drag:none] [-webkit-touch-callout:none] absolute inset-0 size-full object-cover transition-none",
           visible ? "opacity-100" : "opacity-0",
           className,
         )}
