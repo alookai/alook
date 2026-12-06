@@ -153,11 +153,16 @@ function ScrollBar({
   const hidden = orientation === "vertical"
     ? (ctx?.hiddenState.y ?? true)
     : (ctx?.hiddenState.x ?? true)
+  const mounted = keepMounted || !hidden
+  const fallbackBarRef = React.useRef<HTMLDivElement | null>(null)
   const scrollbarTargetRef = orientation === "vertical" ? ctx?.scrollbarYRef : ctx?.scrollbarXRef
+  const observedBarRef = scrollbarTargetRef ?? fallbackBarRef
   const thumbTargetRef = orientation === "vertical" ? ctx?.thumbYRef : ctx?.thumbXRef
-  const mergedBarRef = useMergedRef(scrollbarTargetRef, ref)
+  const mergedBarRef = useMergedRef(observedBarRef, ref)
 
-  if (!keepMounted && hidden) {
+  useScrollAreaElementObserver(observedBarRef, ctx?.computeThumbPosition, true, mounted)
+
+  if (!mounted) {
     return null
   }
 

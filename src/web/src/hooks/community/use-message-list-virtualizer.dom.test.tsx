@@ -912,8 +912,8 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     targetedView.unmount()
   })
 
-  it("seeds uncached warm-mount rows from estimates without synchronous offsetHeight reads or cache pollution", () => {
-    const scopeKey = "test:warm-uncached-estimate"
+  it("reuses cached warm-mount row heights without offsetHeight reads while measuring uncached rows accurately", () => {
+    const scopeKey = "test:warm-mixed-cached-uncached"
     const items: FlatItem[] = [
       makeMessageItem("m-cached", 1),
       makeMessageItem("m-uncached", 2),
@@ -921,10 +921,10 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     recordObservedScrollRect(scopeKey, 480, 640)
     recordMeasuredItemSize(scopeKey, items[0]!.key, 92, 480)
 
-    let offsetHeightReads = 0
+    const offsetHeightReadsByIndex = new Map<number, number>()
     const control = createMockScrollBridgeControl()
 
-    function UncachedWarmHarness() {
+    function MixedWarmHarness() {
       const scrollerRef = useRef<HTMLDivElement | null>(null)
       const bindScroller = useCallback((node: HTMLDivElement | null) => {
         if (node) installScrollerMetrics(node)
@@ -944,11 +944,12 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       }, [virtualizer])
       const bindRow = useCallback((node: HTMLElement | null) => {
         if (node) {
+          const idx = Number(node.getAttribute("data-index"))
           Object.defineProperty(node, "offsetHeight", {
             configurable: true,
             get() {
-              offsetHeightReads += 1
-              return 118
+              offsetHeightReadsByIndex.set(idx, (offsetHeightReadsByIndex.get(idx) ?? 0) + 1)
+              return idx === 0 ? 92 : 118
             },
           })
         }
@@ -968,9 +969,10 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       )
     }
 
-    const view = render(<UncachedWarmHarness />)
-    expect(offsetHeightReads).toBe(0)
-    expect(HEIGHT_CACHE.getCachedItemSize?.(scopeKey, items[1]!.key, 480)).toBeUndefined()
+    const view = render(<MixedWarmHarness />)
+    expect(offsetHeightReadsByIndex.get(0) ?? 0).toBe(0)
+    expect(offsetHeightReadsByIndex.get(1) ?? 0).toBeGreaterThan(0)
+    expect(HEIGHT_CACHE.getCachedItemSize?.(scopeKey, items[1]!.key, 480)).toBe(118)
     view.unmount()
   })
 })

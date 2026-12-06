@@ -201,7 +201,6 @@ export function useMessageListVirtualizer({
   const hadPreviousScopeRef = useRef(false)
   const premeasuredBatchRef = useRef<{
     sizes: Map<HTMLElement, number>
-    estimated?: Set<HTMLElement>
     scrollWidth: number
     scrollVisible: boolean
   } | null>(null)
@@ -308,12 +307,10 @@ export function useMessageListVirtualizer({
       const premeasuredSize = batch?.sizes.get(element)
       let size: number
       let measured: boolean
-      let estimatedOnWarmMount = false
       if (premeasuredSize !== undefined) {
         if (premeasuredSize > 0) {
           size = premeasuredSize
-          estimatedOnWarmMount = Boolean(batch?.estimated?.has(element))
-          measured = !estimatedOnWarmMount
+          measured = true
         } else {
           size = Number.isInteger(index) ? instance.options.estimateSize(index) : premeasuredSize
           measured = false
@@ -338,7 +335,7 @@ export function useMessageListVirtualizer({
             : (rectWidth || viewportWidthBucketRef.current || getScrollElement()?.clientWidth)
           pendingMeasuredRef.current.push({ scopeKey, itemKey: item.key, size, width })
         }
-      } else if (size > 0 && !estimatedOnWarmMount) {
+      } else if (size > 0) {
         hasUnmeasuredMountedRef.current = true
       }
       return size
@@ -651,7 +648,6 @@ export function useMessageListVirtualizer({
         && scrollVisible
         && typeof ResizeObserver !== "undefined"
       const premeasuredSizes = new Map<HTMLElement, number>()
-      const estimatedNodes = new Set<HTMLElement>()
       const connected: HTMLElement[] = []
       for (let i = 0; i < pendingNodes.length; i += 1) {
         const node = pendingNodes[i]!
@@ -667,9 +663,6 @@ export function useMessageListVirtualizer({
               const cached = widthBucket !== undefined ? getCached?.(scopeKeyRef.current, item.key, widthBucket) : undefined
               if (cached !== undefined && cached > 0) {
                 size = cached
-              } else {
-                size = heightCacheRef.current.resolveItemSize(scopeKeyRef.current, item, widthBucket)
-                estimatedNodes.add(node)
               }
             }
           }
@@ -681,7 +674,6 @@ export function useMessageListVirtualizer({
         suppressSizeNotifyRef.current = true
         premeasuredBatchRef.current = {
           sizes: premeasuredSizes,
-          estimated: estimatedNodes.size > 0 ? estimatedNodes : undefined,
           scrollWidth: rootWidth,
           scrollVisible,
         }

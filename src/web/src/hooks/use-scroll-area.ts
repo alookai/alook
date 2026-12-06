@@ -132,9 +132,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
     if (scrollHeight === 0 || scrollWidth === 0) return
 
     const trackHeight = scrollbarY ? (scrollbarY.offsetHeight || clientHeight) : 0
-    const existingThumbH = thumbY ? thumbY.offsetHeight : 0
     const trackWidth = scrollbarX ? (scrollbarX.offsetWidth || clientWidth) : 0
-    const existingThumbW = thumbX ? thumbX.offsetWidth : 0
 
     const hiddenY = clientHeight >= scrollHeight - OVERFLOW_EPSILON_PX
     const hiddenX = clientWidth >= scrollWidth - OVERFLOW_EPSILON_PX
@@ -147,8 +145,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       if (thumbY.style.height !== nextHeightPx) {
         thumbY.style.height = nextHeightPx
       }
-      const effectiveThumbH = existingThumbH > 0 ? existingThumbH : thumbHeight
-      const maxThumbOffsetY = Math.max(0, trackHeight - effectiveThumbH)
+      const maxThumbOffsetY = Math.max(0, trackHeight - thumbHeight)
       const offsetY = maxScrollY > 0 ? Math.max(0, Math.min(maxThumbOffsetY, (scrollTop / maxScrollY) * maxThumbOffsetY)) : 0
       const nextTransformY = `translate3d(0,${offsetY}px,0)`
       if (thumbY.style.transform !== nextTransformY) {
@@ -162,8 +159,7 @@ export function useScrollAreaController(): ScrollAreaContextValue {
       if (thumbX.style.width !== nextWidthPx) {
         thumbX.style.width = nextWidthPx
       }
-      const effectiveThumbW = existingThumbW > 0 ? existingThumbW : thumbWidth
-      const maxThumbOffsetX = Math.max(0, trackWidth - effectiveThumbW)
+      const maxThumbOffsetX = Math.max(0, trackWidth - thumbWidth)
       const offsetX = maxScrollX > 0 ? Math.max(0, Math.min(maxThumbOffsetX, (scrollLeft / maxScrollX) * maxThumbOffsetX)) : 0
       const nextTransformX = `translate3d(${offsetX}px,0,0)`
       if (thumbX.style.transform !== nextTransformX) {
@@ -356,8 +352,10 @@ export function useScrollAreaElementObserver(
   elementRef: React.RefObject<HTMLDivElement | null>,
   onResize: (() => void) | undefined,
   fallbackMicrotaskWhenNoObserver: boolean,
+  mounted = true,
 ) {
   React.useEffect(() => {
+    if (!mounted) return
     const element = elementRef.current
     if (!element || !onResize) return
     if (typeof ResizeObserver === "undefined") {
@@ -369,5 +367,5 @@ export function useScrollAreaElementObserver(
     const observer = new ResizeObserver(onResize)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [elementRef, fallbackMicrotaskWhenNoObserver, onResize])
+  }, [elementRef, fallbackMicrotaskWhenNoObserver, mounted, onResize])
 }

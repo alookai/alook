@@ -1,10 +1,10 @@
 "use client"
 
-import { createElement, forwardRef, useImperativeHandle } from "react"
+import { createElement, forwardRef, useImperativeHandle, useRef, type RefObject } from "react"
 import { isMobile } from "@alook/shared"
 import { PlusCircle, Smile } from "@/components/icons/lucide"
 import { useHydratedClient } from "@/components/community/shell/use-hydrated-client"
-import { useDeferredMount } from "@/hooks/use-deferred-mount"
+import { useDeferredHandleReplay, useDeferredMount } from "@/hooks/use-deferred-mount"
 import { tid } from "@/lib/community/testids"
 import type { SendAttachment } from "@/lib/community/models/message"
 import { ComposerView, ComposerSkeleton } from "./composer-view"
@@ -19,14 +19,25 @@ export {
 } from "./composer-file-utils"
 export { ComposerSkeleton }
 
-const activeComposer = forwardRef<ComposerHandle, ComposerProps>((props, ref) => {
-  const viewProps = useComposerController(props, ref)
-  return <ComposerView {...viewProps} />
-})
+type PendingComposerAction = (handle: ComposerHandle) => void
+
+type ActiveComposerInternalProps = ComposerProps & {
+  activeHandleRef: RefObject<ComposerHandle | null>
+  pendingActionsRef: RefObject<PendingComposerAction[]>
+  editorReadyRef: RefObject<boolean>
+}
+
+const activeComposer = forwardRef<ComposerHandle, ActiveComposerInternalProps>(
+  ({ activeHandleRef, pendingActionsRef, editorReadyRef, ...props }, ref) => {
+    const viewProps = useComposerController(props as ComposerProps, ref)
+    useDeferredHandleReplay(Boolean(viewProps.editor), activeHandleRef, pendingActionsRef, editorReadyRef)
+    return <ComposerView {...viewProps} />
+  },
+)
 activeComposer.displayName = "ActiveComposer"
 
 const deferredComposerShell = forwardRef<
-  ComposerHandle,
+  HTMLDivElement,
   ComposerProps & { onActivate: (requestFocus?: boolean) => void }
 >((
   {
@@ -46,23 +57,9 @@ const deferredComposerShell = forwardRef<
   const isForumThreadBody = mode === "forumThreadBody"
   const resolvedPlaceholder = placeholder ?? (context === "channel" ? `Message /${channel}` : `Message ${channel}`)
 
-  useImperativeHandle(
-    ref,
-    () => ({
-      focusEditor: () => onActivate(true),
-      insertTextAtCaret: () => onActivate(true),
-      insertMentionAtCaret: () => onActivate(true),
-      insertQuote: () => onActivate(true),
-      submitNow: () => {},
-      resetAfterSubmit: () => {},
-      isEmpty: () => true,
-      openFilePicker: () => onActivate(false),
-    }),
-    [onActivate],
-  )
-
   return (
     <div
+      ref={ref}
       style={nativeMobile && !isForumThreadBody && !outerClassName ? { paddingBottom: "0.25rem" } : undefined}
       className={
         outerClassName
@@ -122,11 +119,54 @@ deferredComposerShell.displayName = "DeferredComposerShell"
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(
   function Composer(props, ref) {
-    const shouldDefer = Boolean(props.deferEditorMount) && !props.autoFocus
+    const shouldDefer = Boolean(props.deferEditorMount) && !props.autoFocus && !props.replyingTo
     const { mounted, focusRequested, activateNow } = useDeferredMount(shouldDefer)
+    const activeHandleRef = useRef<ComposerHandle | null>(null)
+    const pendingActionsRef = useRef<PendingComposerAction[]>([])
+    const editorReadyRef = useRef(false)
+
+    useImperativeHandle(
+      ref,
+      () => {
+        const invokeOrQueue = (action: PendingComposerAction, requestFocus = false) => {
+          if (activeHandleRef.current && editorReadyRef.current) {
+            action(activeHandleRef.current)
+            return
+          }
+          pendingActionsRef.current.push(action)
+          activateNow(requestFocus)
+        }
+        return {
+          focusEditor: () => invokeOrQueue((handle) => handle.focusEditor(), true),
+          insertTextAtCaret: (text) => invokeOrQueue((handle) => handle.insertTextAtCaret(text), true),
+          insertMentionAtCaret: (mention) => invokeOrQueue((handle) => handle.insertMentionAtCaret(mention), true),
+          insertQuote: (quote) => invokeOrQueue((handle) => handle.insertQuote(quote), true),
+          submitNow: () => invokeOrQueue((handle) => handle.submitNow(), false),
+          resetAfterSubmit: () => invokeOrQueue((handle) => handle.resetAfterSubmit(), false),
+          isEmpty: () => activeHandleRef.current ? activeHandleRef.current.isEmpty() : true,
+          openFilePicker: () => {
+            if (activeHandleRef.current) {
+              activeHandleRef.current.openFilePicker()
+              return
+            }
+            pendingActionsRef.current.push((handle) => handle.openFilePicker())
+            activateNow(false)
+          },
+        }
+      },
+      [activateNow],
+    )
+
     if (!mounted) {
-      return createElement(deferredComposerShell, { ...props, ref, onActivate: activateNow })
+      return createElement(deferredComposerShell, { ...props, onActivate: activateNow })
     }
-    return createElement(activeComposer, { ...props, autoFocus: props.autoFocus || focusRequested, ref })
+    return createElement(activeComposer, {
+      ...props,
+      autoFocus: props.autoFocus || focusRequested,
+      ref: activeHandleRef,
+      activeHandleRef,
+      pendingActionsRef,
+      editorReadyRef,
+    })
   },
 )
