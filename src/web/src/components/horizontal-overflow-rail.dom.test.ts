@@ -41,10 +41,11 @@ describe("shouldTranslateVerticalWheel", () => {
 })
 
 describe("useHorizontalOverflowRail", () => {
-  function Fixture({ mapVerticalWheelToHorizontal = false, padding = 0, preserveChildKeyboard = false, selectedLeft = 120, initialOffset = 0 }: { mapVerticalWheelToHorizontal?: boolean; padding?: number; preserveChildKeyboard?: boolean; selectedLeft?: number; initialOffset?: number }) {
+  function Fixture({ dragToScroll = false, mapVerticalWheelToHorizontal = false, padding = 0, preserveChildKeyboard = false, selectedLeft = 120, initialOffset = 0 }: { dragToScroll?: boolean; mapVerticalWheelToHorizontal?: boolean; padding?: number; preserveChildKeyboard?: boolean; selectedLeft?: number; initialOffset?: number }) {
     const rail = useHorizontalOverflowRail<HTMLDivElement, HTMLButtonElement>({
       contentKey: "one\0two\0three",
       selectedKey: "three",
+      dragToScroll,
       mapVerticalWheelToHorizontal,
       preserveChildKeyboard,
     })
@@ -183,5 +184,31 @@ describe("useHorizontalOverflowRail", () => {
       deltaY: 40,
     }))
     expect(rail.scrollLeft).toBe(0)
+  })
+
+  it("clears drag-to-scroll state and releases capture on lostpointercapture and window blur", () => {
+    render(createElement(Fixture, { dragToScroll: true }))
+    const rail = screen.getByTestId("rail")
+    const setCapture = vi.fn()
+    const releaseCapture = vi.fn()
+    rail.setPointerCapture = setCapture
+    rail.hasPointerCapture = vi.fn(() => true)
+    rail.releasePointerCapture = releaseCapture
+
+    fireEvent.pointerDown(rail, { pointerType: "mouse", button: 0, pointerId: 7, clientX: 100 })
+    fireEvent.pointerMove(rail, { pointerType: "mouse", button: 0, pointerId: 7, clientX: 80 })
+    expect(rail.dataset.dragging).toBe("true")
+    expect(setCapture).toHaveBeenCalledWith(7)
+
+    fireEvent(rail, Object.assign(new Event("lostpointercapture"), { pointerId: 7 }))
+    expect(rail.dataset.dragging).toBeUndefined()
+    // Re-initiate and verify window.blur cleans up dragging & releases capture
+    fireEvent.pointerDown(rail, { pointerType: "mouse", button: 0, pointerId: 8, clientX: 100 })
+    fireEvent.pointerMove(rail, { pointerType: "mouse", button: 0, pointerId: 8, clientX: 70 })
+    expect(rail.dataset.dragging).toBe("true")
+
+    window.dispatchEvent(new Event("blur"))
+    expect(rail.dataset.dragging).toBeUndefined()
+    expect(releaseCapture).toHaveBeenCalledWith(8)
   })
 })

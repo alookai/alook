@@ -1,4 +1,5 @@
 import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/message-list-items"
+import { getCurrentTextScaleFactor } from "@/lib/theme/text-scale"
 
 export const MAX_HEIGHT_CACHE_SCOPES = 32
 export const MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE = 1200
@@ -27,6 +28,7 @@ const THREAD_PILL_HEIGHT_PX = 32
 
 type ScopeHeightEntry = {
   widthBucket: number
+  fontScale: number
   heights: Map<string, number>
 }
 
@@ -94,29 +96,40 @@ function touchScope(scopeKey: string, entry: ScopeHeightEntry): ScopeHeightEntry
   return entry
 }
 
-function getOrCreateScope(scopeKey: string, widthBucket: number): ScopeHeightEntry {
+function resolveFontScale(fontScale?: number): number {
+  if (fontScale !== undefined && Number.isFinite(fontScale) && fontScale > 0) {
+    return Math.round(fontScale * 1000) / 1000
+  }
+  return getCurrentTextScaleFactor()
+}
+
+function getOrCreateScope(scopeKey: string, widthBucket: number, fontScale: number): ScopeHeightEntry {
   const existing = scopeCache.get(scopeKey)
   if (existing) {
-    if (existing.widthBucket !== widthBucket) {
+    if (existing.widthBucket !== widthBucket || existing.fontScale !== fontScale) {
       existing.heights.clear()
       existing.widthBucket = widthBucket
+      existing.fontScale = fontScale
     }
     return touchScope(scopeKey, existing)
   }
-  return touchScope(scopeKey, { widthBucket, heights: new Map() })
+  return touchScope(scopeKey, { widthBucket, fontScale, heights: new Map() })
 }
 
 export function getCachedItemSize(
   scopeKey: string,
   itemKey: string,
   viewportWidth?: number,
+  fontScale?: number,
 ): number | undefined {
   const existing = scopeCache.get(scopeKey)
   if (!existing) return undefined
   const bucket = normalizeViewportWidthBucket(viewportWidth)
-  if (existing.widthBucket !== bucket) {
+  const scale = resolveFontScale(fontScale)
+  if (existing.widthBucket !== bucket || existing.fontScale !== scale) {
     existing.heights.clear()
     existing.widthBucket = bucket
+    existing.fontScale = scale
     return undefined
   }
   const value = existing.heights.get(itemKey)
@@ -132,11 +145,13 @@ export function recordMeasuredItemSize(
   itemKey: string,
   size: number,
   viewportWidth?: number,
+  fontScale?: number,
 ): void {
   if (!Number.isFinite(size) || size <= 0) return
   const rounded = Math.ceil(size)
   const bucket = normalizeViewportWidthBucket(viewportWidth)
-  const entry = getOrCreateScope(scopeKey, bucket)
+  const scale = resolveFontScale(fontScale)
+  const entry = getOrCreateScope(scopeKey, bucket, scale)
   entry.heights.delete(itemKey)
   entry.heights.set(itemKey, rounded)
   while (entry.heights.size > MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE) {
@@ -146,10 +161,12 @@ export function recordMeasuredItemSize(
   }
 }
 
-function estimateTextHeight(content: string, textColumnWidth: number): number {
+function estimateTextHeight(content: string, textColumnWidth: number, fontScale: number): number {
   if (!content) return 0
-  const charsPerLine = Math.max(24, Math.floor(textColumnWidth / 7.5))
-  const codeCharsPerLine = Math.max(20, Math.floor(charsPerLine * 0.9))
+  const scaledLineHeight = LINE_HEIGHT_PX * fontScale
+  const scaledCodeLineHeight = CODE_LINE_HEIGHT_PX * fontScale
+  const charsPerLine = Math.max(20, Math.floor(textColumnWidth / (7.5 * fontScale)))
+  const codeCharsPerLine = Math.max(18, Math.floor(charsPerLine * 0.9))
   const lines = content.split("\n")
   let height = 0
   let inCodeBlock = false
@@ -161,11 +178,11 @@ function estimateTextHeight(content: string, textColumnWidth: number): number {
       continue
     }
     if (inCodeBlock) {
-      height += Math.max(1, Math.ceil(line.length / codeCharsPerLine)) * CODE_LINE_HEIGHT_PX
+      height += Math.max(1, Math.ceil(line.length / codeCharsPerLine)) * scaledCodeLineHeight
     } else if (line.length === 0) {
-      height += Math.round(LINE_HEIGHT_PX * 0.5)
+      height += Math.round(scaledLineHeight * 0.5)
     } else {
-      height += Math.max(1, Math.ceil(line.length / charsPerLine)) * LINE_HEIGHT_PX
+      height += Math.max(1, Math.ceil(line.length / charsPerLine)) * scaledLineHeight
     }
   }
   return height
@@ -185,29 +202,31 @@ function estimateSingleImageHeight(
 export function estimateFlatItemSize(
   item: FlatItem,
   viewportWidth = DEFAULT_VIEWPORT_WIDTH_PX,
+  fontScale?: number,
 ): number {
+  const scale = resolveFontScale(fontScale)
   if (item.kind === "leading") return item.hidden ? 0 : 120
   if (item.kind === "trailing") return 56
   if (item.kind === "divider") return item.dateLabel ? 32 : 24
   if (item.kind === "private_event" || item.kind === "private_event_fold" || item.kind === "bot_error_fold") {
     const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
     const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
-    return 28 + padTop + padBottom
+    return Math.ceil(28 * scale) + padTop + padBottom
   }
 
   const { m } = item
   const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
   const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
-  if (m.type !== "chat") return 28 + padTop + padBottom
+  if (m.type !== "chat") return Math.ceil(28 * scale) + padTop + padBottom
 
   const effectiveWidth = viewportWidth && Number.isFinite(viewportWidth) && viewportWidth > 0
     ? viewportWidth
     : DEFAULT_VIEWPORT_WIDTH_PX
   const textColumnWidth = Math.max(200, effectiveWidth - 96)
 
-  let bodyHeight = m.grouped ? 0 : HEADER_HEIGHT_PX
-  if (m.replyTo) bodyHeight += REPLY_PREVIEW_HEIGHT_PX
-  if (m.content) bodyHeight += estimateTextHeight(m.content, textColumnWidth)
+  let bodyHeight = m.grouped ? 0 : Math.ceil(HEADER_HEIGHT_PX * scale)
+  if (m.replyTo) bodyHeight += Math.ceil(REPLY_PREVIEW_HEIGHT_PX * scale)
+  if (m.content) bodyHeight += estimateTextHeight(m.content, textColumnWidth, scale)
 
   if (m.attachments?.length) {
     let imageCount = 0
@@ -256,8 +275,10 @@ export function resolveItemSize(
   scopeKey: string,
   item: FlatItem,
   viewportWidth?: number,
+  fontScale?: number,
 ): number {
-  return getCachedItemSize(scopeKey, item.key, viewportWidth) ?? estimateFlatItemSize(item, viewportWidth)
+  return getCachedItemSize(scopeKey, item.key, viewportWidth, fontScale)
+    ?? estimateFlatItemSize(item, viewportWidth, fontScale)
 }
 
 export function clearMessageListHeightCache(): void {

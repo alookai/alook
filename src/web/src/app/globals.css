@@ -1627,14 +1627,32 @@
   body {
     @apply text-foreground;
     font-kerning: normal;
+    font-optical-sizing: auto;
+    text-autospace: normal;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
+  time {
+    font-variant-numeric: tabular-nums;
+  }
+
   html {
     @apply font-sans;
-    font-size: 16px;
+    font-size: 100%;
     line-height: 1.6;
+  }
+
+  html[data-alook-text-scale="compact"] {
+    font-size: 93.75%;
+  }
+
+  html[data-alook-text-scale="large"] {
+    font-size: 112.5%;
+  }
+
+  html[data-alook-text-scale="xlarge"] {
+    font-size: 125%;
   }
 
   h1,
@@ -1649,10 +1667,12 @@
 
   h1 {
     line-height: 1.15;
+    text-rendering: optimizeLegibility;
   }
 
   h2 {
     line-height: 1.2;
+    text-rendering: optimizeLegibility;
   }
 
   h3 {
@@ -2357,7 +2377,7 @@
 }
 
 .chat-composer .tiptap {
-  line-height: 24px;
+  line-height: 1.5;
   /* matches .chat-input-line-height */
   outline: none;
 }
@@ -2366,7 +2386,7 @@
   font-size: 1rem;
   font-weight: 400;
   margin: 0;
-  line-height: 24px;
+  line-height: 1.5;
 }
 
 .chat-composer .tiptap>p:first-child {
@@ -2387,7 +2407,7 @@
   left: 0;
   right: 0;
   font-size: 1rem;
-  line-height: 24px;
+  line-height: 1.5;
   /* matches .chat-input-line-height / .tiptap */
   color: var(--muted-foreground);
   opacity: 0.5;
@@ -4219,4 +4239,46 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 
 .alook-rail-active-tab[data-flush-top="true"] .alook-rail-active-tab-top-bridge {
   opacity: 1;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --border: oklch(0.45 0.01 80);
+    --input: oklch(0.45 0.01 80);
+    --muted-foreground: oklch(0.32 0.01 80);
+  }
+
+  .dark,
+  [data-color-mode="dark"] {
+    --border: oklch(0.72 0 0);
+    --input: oklch(0.72 0 0);
+    --muted-foreground: oklch(0.84 0 0);
+  }
+}
+
+@media (forced-colors: active) {
+  button,
+  [role="button"],
+  [role="tab"],
+  input,
+  textarea,
+  select {
+    border: 1px solid ButtonText;
+  }
+
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+
+  [role="separator"] {
+    background-color: CanvasText;
+  }
+
+  [data-slot="dm-sidebar-unread-indicator"] > span,
+  [data-slot="tabs-count"] {
+    forced-color-adjust: none;
+    background-color: Highlight;
+    color: HighlightText;
+  }
 }

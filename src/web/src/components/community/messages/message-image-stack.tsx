@@ -228,6 +228,7 @@ export function MessageImageStack({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const cardMeasureRef = useRef<HTMLDivElement | null>(null)
   const dragGestureRef = useRef<DragSwipeGesture | null>(null)
+  const dragBlurCleanupRef = useRef<(() => void) | null>(null)
   const suppressNextClickRef = useRef(false)
   const { cancel: cancelCollapseTimer, schedule: scheduleCollapseTimer } = useHoverCollapseDwell(HOVER_COLLAPSE_DELAY_MS)
 
@@ -292,6 +293,33 @@ export function MessageImageStack({
     setFanStepPx(computeStackFanStepPx(containerWidth, cardWidth, visibleSlots.length))
   }
 
+  const detachDragBlurGuard = () => {
+    dragBlurCleanupRef.current?.()
+    dragBlurCleanupRef.current = null
+  }
+
+  const cancelDrag = () => {
+    detachDragBlurGuard()
+    dragGestureRef.current = null
+    setDragging(false)
+    setDragX(0)
+  }
+
+  const attachDragBlurGuard = () => {
+    detachDragBlurGuard()
+    if (typeof window === "undefined" || typeof document === "undefined") return
+    const onBlur = () => cancelDrag()
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") cancelDrag()
+    }
+    window.addEventListener("blur", onBlur)
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    dragBlurCleanupRef.current = () => {
+      window.removeEventListener("blur", onBlur)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
+  }
+
   const beginDrag = (clientX: number, clientY: number, pointerId: number | null) => {
     cancelCollapseTimer()
     clearThrow()
@@ -306,6 +334,7 @@ export function MessageImageStack({
       lastY: clientY,
       lockedHorizontal: false,
     }
+    attachDragBlurGuard()
   }
 
   const updateDrag = (clientX: number, clientY: number): boolean => {
@@ -328,6 +357,7 @@ export function MessageImageStack({
   }
 
   const finishDrag = (endX: number, endY: number): boolean => {
+    detachDragBlurGuard()
     const gesture = dragGestureRef.current
     dragGestureRef.current = null
     setDragging(false)
@@ -353,12 +383,6 @@ export function MessageImageStack({
       suppressNextClickRef.current = true
     }
     return false
-  }
-
-  const cancelDrag = () => {
-    dragGestureRef.current = null
-    setDragging(false)
-    setDragX(0)
   }
 
   const handlePointerEnter = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -438,6 +462,19 @@ export function MessageImageStack({
 
   const handlePointerCancel = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!touchOnlyMode || event.pointerType === "touch") return
+    const gesture = dragGestureRef.current
+    if (!gesture || gesture.pointerId !== event.pointerId) return
+    try {
+      if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      }
+    } catch {
+      // Ignore release failures on synthetic events.
+    }
+    cancelDrag()
+  }
+
+  const handleLostPointerCapture = (event: React.PointerEvent<HTMLDivElement>) => {
     const gesture = dragGestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
     cancelDrag()
@@ -529,7 +566,10 @@ export function MessageImageStack({
 
   return (
     <div
-      ref={containerRef}
+      ref={(node) => {
+        containerRef.current = node
+        if (!node) detachDragBlurGuard()
+      }}
       className="w-full pt-1.5 [--image-stack-height:140px] sm:[--image-stack-height:160px]"
       style={{ paddingBottom: bottomOverhang.css }}
     >
@@ -556,6 +596,7 @@ export function MessageImageStack({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
+        onLostPointerCapture={handleLostPointerCapture}
         onFocus={handleFocus}
         onBlur={handleBlur}
         onTouchStart={handleTouchStart}

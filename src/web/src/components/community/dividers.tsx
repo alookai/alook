@@ -29,10 +29,7 @@ export function NewDivider({ dateLabel }: { dateLabel?: string }) {
           </>
         )}
       </div>
-      <span
-        className="pointer-events-none col-start-1 row-start-1 justify-self-end rounded-sm bg-destructive px-1.5 py-0.5 text-xs font-semibold text-white"
-        style={{ WebkitTextStroke: "0.4px currentColor" }}
-      >
+      <span className="pointer-events-none col-start-1 row-start-1 justify-self-end rounded-sm bg-destructive px-1.5 py-0.5 text-xs font-bold text-white">
         New
       </span>
     </div>

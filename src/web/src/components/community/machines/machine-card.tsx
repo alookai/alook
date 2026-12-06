@@ -16,6 +16,7 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu"
 import { toast } from "sonner"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { timeAgo } from "@/lib/time"
 import { machineName } from "@/lib/community/machine-name"
 import { runtimeLabel } from "@/lib/community/runtime-label"
@@ -71,7 +72,7 @@ export function MachineCard({
         : null,
     })
     try {
-      await navigator.clipboard.writeText(prompt)
+      await copyTextToClipboard(prompt)
       setCopiedFixPrompt(true)
       toast.success("Fix prompt copied")
     } catch {

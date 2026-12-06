@@ -4,9 +4,9 @@ import { m } from "motion/react";
 import { createAnimatedIcon } from "../animated-icon";
 export const PlayIcon = createAnimatedIcon(["play"], function useArtwork(controls, duration) {
     const playVariants: Variants = {
-        normal: { x: 0, scale: 1 },
+        normal: { x: 0.5, scale: 1 },
         animate: {
-            x: [0, 3, -0.6, 0],
+            x: [0.5, 3.5, -0.1, 0.5],
             scale: [1, 1.1, 1, 1],
             transition: {
                 duration: 0.6 * duration,

@@ -329,6 +329,7 @@ function ContextMenuSubTrigger({
 }
 
 function ContextMenuSubContent({
+  alignOffset = -3,
   ...props
 }: React.ComponentProps<typeof ContextMenuContent>) {
   return (
@@ -336,6 +337,7 @@ function ContextMenuSubContent({
       data-slot="context-menu-sub-content"
       className="shadow-lg"
       side="right"
+      alignOffset={alignOffset}
       {...props}
     />
   )

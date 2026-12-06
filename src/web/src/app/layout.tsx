@@ -17,6 +17,7 @@ import { siteMetadata, siteStructuredData, siteViewport } from "@/lib/seo/site-m
 import { communityShellLayoutBootstrapScript } from "@/components/community/shell/shell-frame-geometry";
 import { businessDocumentVersionBootstrapScript } from "@/lib/service-worker/business-upgrade";
 import { DEFAULT_THEME_PACK_ID, THEME_MODE_ATTR, themePackBootstrapScript } from "@/lib/theme/registry";
+import { textScaleBootstrapScript } from "@/lib/theme/text-scale";
 import { ThemePackProvider } from "@/lib/theme/theme-context";
 import { WEB_BUILD_ID } from "@/lib/web-build";
 import { caveat, dmMono, dmSans, instrumentSerif, literata, vt323 } from "./fonts";
@@ -41,12 +42,10 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: businessDocumentVersionBootstrapScript }} />
         <script dangerouslySetInnerHTML={{ __html: communityShellLayoutBootstrapScript }} />
         <script dangerouslySetInnerHTML={{ __html: themePackBootstrapScript }} />
+        <script dangerouslySetInnerHTML={{ __html: textScaleBootstrapScript }} />
         <link rel="manifest" href="/manifest.json" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-        <script dangerouslySetInnerHTML={{ __html: `
-          document.addEventListener('gesturestart', function(e) { e.preventDefault(); });
-        `}} />
       </head>
       <body
         className={`${technostalgia.theme} min-h-full flex flex-col`}

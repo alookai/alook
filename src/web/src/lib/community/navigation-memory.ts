@@ -100,3 +100,10 @@ export function clearNavigationMemory(key: string): void {
     window.dispatchEvent(new Event(MEMORY_CHANGED))
   }
 }
+
+export function resetNavigationMemoryCache(): void {
+  clearCache()
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(new Event(MEMORY_CHANGED))
+  }
+}

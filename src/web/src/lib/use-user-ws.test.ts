@@ -1044,7 +1044,7 @@ describe("useUserWs", () => {
     expect(MockWebSocket.instances).toEqual([])
   })
 
-  it("publishes reconnecting without fetching during a visible offline cold start", async () => {
+  it("publishes offline without fetching during a visible offline cold start", async () => {
     setupTokenFetch()
     mockNavigator.onLine = false
     const onConnectionStateChange = vi.fn()
@@ -1053,7 +1053,7 @@ describe("useUserWs", () => {
       onConnectionStateChange,
     })
 
-    expect(onConnectionStateChange).toHaveBeenLastCalledWith("reconnecting")
+    expect(onConnectionStateChange).toHaveBeenLastCalledWith("offline")
     expect(mockFetch).not.toHaveBeenCalled()
     expect(MockWebSocket.instances).toEqual([])
   })
@@ -1462,14 +1462,14 @@ describe("useUserWs", () => {
     mockWindow.dispatch("offline")
 
     expect(ws.closed).toBe(false)
-    expect(onConnectionStateChange).toHaveBeenLastCalledWith("suspended")
+    expect(onConnectionStateChange).toHaveBeenLastCalledWith("offline")
     expect(vi.getTimerCount()).toBeLessThan(authenticatedTimerCount)
 
     await vi.advanceTimersByTimeAsync(60_000)
     expect(ws.sent).toHaveLength(sentCount)
   })
 
-  it("publishes reconnecting if a retained authenticated socket closes while offline", async () => {
+  it("stays offline if a retained authenticated socket closes while offline", async () => {
     setupTokenFetch()
     const onConnectionStateChange = vi.fn()
     await mountHook(vi.fn(), {
@@ -1482,14 +1482,32 @@ describe("useUserWs", () => {
 
     mockNavigator.onLine = false
     mockWindow.dispatch("offline")
-    expect(onConnectionStateChange).toHaveBeenLastCalledWith("suspended")
+    expect(onConnectionStateChange).toHaveBeenLastCalledWith("offline")
 
     ws.simulateClose(1012, "offline remote close", false)
-    expect(onConnectionStateChange).toHaveBeenLastCalledWith("reconnecting")
+    expect(onConnectionStateChange).toHaveBeenLastCalledWith("offline")
     await vi.advanceTimersByTimeAsync(60_000)
 
     expect(mockFetch).toHaveBeenCalledTimes(fetchCount)
     expect(MockWebSocket.instances).toEqual([ws])
+  })
+
+  it("transitions from suspended to offline when a hidden offline page becomes visible", async () => {
+    setupTokenFetch()
+    mockDocument.visibilityState = "hidden"
+    const onConnectionStateChange = vi.fn()
+
+    await mountHook(vi.fn(), {
+      onConnectionStateChange,
+    })
+    mockNavigator.onLine = false
+    mockWindow.dispatch("offline")
+    expect(onConnectionStateChange).toHaveBeenLastCalledWith("suspended")
+
+    mockDocument.visibilityState = "visible"
+    mockDocument.dispatch("visibilitychange")
+    expect(onConnectionStateChange).toHaveBeenLastCalledWith("offline")
+    expect(mockFetch).not.toHaveBeenCalled()
   })
 
   it("retires an open pre-auth socket offline and ignores every late frame", async () => {

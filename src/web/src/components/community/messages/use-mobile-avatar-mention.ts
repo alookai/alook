@@ -23,18 +23,35 @@ export function useMobileAvatarMention({
   const mentionEnabled = Boolean(onMention)
   const onMentionRef = useLatestRef(onMention)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const blurCleanupRef = useRef<(() => void) | null>(null)
   const startRef = useRef<{ pointerId: number | undefined; x: number; y: number } | null>(null)
   const suppressClickRef = useRef(false)
 
   const clear = useCallback(() => {
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = null
+    blurCleanupRef.current?.()
+    blurCleanupRef.current = null
     startRef.current = null
   }, [])
   const cancelAndSuppressClick = useCallback(() => {
     clear()
     suppressClickRef.current = true
   }, [clear])
+
+  const attachBlurGuard = useCallback(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") return
+    const onBlur = () => cancelAndSuppressClick()
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") cancelAndSuppressClick()
+    }
+    window.addEventListener("blur", onBlur)
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    blurCleanupRef.current = () => {
+      window.removeEventListener("blur", onBlur)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
+  }, [cancelAndSuppressClick])
 
   useEffect(() => {
     if (!mentionEnabled) {
@@ -58,8 +75,11 @@ export function useMobileAvatarMention({
           suppressClickRef.current = false
           if (event.pointerType !== "touch") return
           startRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+          attachBlurGuard()
           timerRef.current = setTimeout(() => {
             timerRef.current = null
+            blurCleanupRef.current?.()
+            blurCleanupRef.current = null
             suppressClickRef.current = true
             navigator.vibrate?.(10)
             onMentionRef.current?.()
@@ -87,6 +107,13 @@ export function useMobileAvatarMention({
         }
       : undefined,
     onPointerCancel: mentionEnabled
+      ? (event: React.PointerEvent<HTMLButtonElement>) => {
+          if (event.pointerType !== "touch") return
+          if (!startRef.current || startRef.current.pointerId !== event.pointerId) return
+          cancelAndSuppressClick()
+        }
+      : undefined,
+    onLostPointerCapture: mentionEnabled
       ? (event: React.PointerEvent<HTMLButtonElement>) => {
           if (event.pointerType !== "touch") return
           if (!startRef.current || startRef.current.pointerId !== event.pointerId) return

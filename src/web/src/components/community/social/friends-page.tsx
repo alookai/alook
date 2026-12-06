@@ -209,7 +209,7 @@ function FriendSection({ title, count, emptyLabel, children }: {
 }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="mb-2 text-xs font-semibold text-muted-foreground">{title}</div>
+      <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">{title}</div>
       {count === 0 ? <EmptyState icon={Users} label={emptyLabel} /> : <div className="flex flex-col gap-1">{children}</div>}
     </div>
   )
@@ -531,7 +531,7 @@ export function FriendsPage({
             </div>
           ) : blocked.length > 0 ? (
             <div className="mt-8">
-              <div className="mb-2 text-xs font-semibold text-muted-foreground">Blocked — {blocked.length}</div>
+              <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">Blocked — {blocked.length}</div>
               <div ref={blockedVirtualizer.containerRef} className="relative w-full" style={{ height: blockedVirtualizer.getTotalSize() }}>
                 {blockedVirtualItems.map((virtualItem) => {
                   const b = blocked[virtualItem.index]
@@ -626,7 +626,7 @@ export function FriendsPage({
             <>
               {incomingActions.items.length > 0 && (
                 <div>
-                  <div className="mb-2 text-xs font-semibold text-muted-foreground">Incoming — {incomingActions.items.length}</div>
+                  <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">Incoming — {incomingActions.items.length}</div>
                   <div ref={incomingVirtualizer.containerRef} className="relative w-full" style={{ height: incomingTotalSize }}>
                     {incomingVirtualItems.map((virtualItem) => {
                       const item = incomingActions.items[virtualItem.index]
@@ -678,7 +678,7 @@ export function FriendsPage({
 
               {outgoing.length > 0 && (
                 <div className={incomingActions.items.length > 0 ? "mt-8" : ""}>
-                  <div className="mb-2 text-xs font-semibold text-muted-foreground">Outgoing — {outgoing.length}</div>
+                  <div className="mb-2 text-xs font-semibold tabular-nums text-muted-foreground">Outgoing — {outgoing.length}</div>
                   <div ref={outgoingVirtualizer.containerRef} className="relative w-full" style={{ height: outgoingVirtualizer.getTotalSize() }}>
                     {outgoingVirtualItems.map((virtualItem) => {
                       const p = outgoing[virtualItem.index]

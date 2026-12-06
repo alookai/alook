@@ -11,6 +11,10 @@ import {
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
+import {
+  markHoverTooltipClosed,
+  useHoverTooltipDelay,
+} from "@/hooks/use-hover-tooltip-delay"
 
 export type IconButtonSize = "icon" | "icon-xs" | "icon-sm" | "icon-lg"
 
@@ -89,6 +93,7 @@ export function IconButton({
 
   const wrapperRef = useRef<HTMLSpanElement | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
+  const { schedule: scheduleHoverDelay, cancel: clearHoverTimer } = useHoverTooltipDelay()
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
 
   const setButtonRef = useCallback(
@@ -100,13 +105,24 @@ export function IconButton({
   )
 
   const showTooltip = () => {
+    clearHoverTimer()
     if (!tooltipActive) return
     const nextAnchor = tooltipWhenDisabled && disabled ? wrapperRef.current : buttonRef.current
     if (nextAnchor) setAnchorEl(nextAnchor)
   }
 
+  const scheduleHoverTooltip = () => {
+    clearHoverTimer()
+    if (!tooltipActive) return
+    scheduleHoverDelay(showTooltip)
+  }
+
   const hideTooltip = () => {
-    setAnchorEl(null)
+    clearHoverTimer()
+    setAnchorEl((current) => {
+      if (current !== null) markHoverTooltipClosed()
+      return null
+    })
   }
 
   const isTooltipOpen = tooltipActive && anchorEl !== null && (tooltipWhenDisabled || !disabled)
@@ -134,7 +150,7 @@ export function IconButton({
           tabIndex={disabled && tooltipActive ? 0 : undefined}
           onPointerEnter={(event) => {
             if (event.pointerType === "touch") return
-            showTooltip()
+            scheduleHoverTooltip()
           }}
           onPointerLeave={hideTooltip}
           onPointerDown={hideTooltip}
@@ -173,7 +189,7 @@ export function IconButton({
         onPointerEnter={(event) => {
           onPointerEnter?.(event)
           if (event.pointerType === "touch") return
-          showTooltip()
+          scheduleHoverTooltip()
         }}
         onPointerLeave={(event) => {
           onPointerLeave?.(event)

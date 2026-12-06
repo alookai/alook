@@ -1,6 +1,7 @@
-import { beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { fireEvent, render, screen, within } from "@/test/react-dom-harness"
 import { getThemePack, type ThemePackDefinition } from "@/lib/theme/registry"
+import { TEXT_SCALE_ATTR, TEXT_SCALE_STORAGE_KEY } from "@/lib/theme/text-scale"
 import { AppearanceSettings } from "./appearance-settings"
 
 const defaultPack = getThemePack("technostalgia")
@@ -43,6 +44,13 @@ beforeEach(() => {
   state.pack = defaultPack
   state.packs = [defaultPack]
   state.setPackId.mockReset()
+  document.documentElement.removeAttribute(TEXT_SCALE_ATTR)
+  window.localStorage.removeItem(TEXT_SCALE_STORAGE_KEY)
+})
+
+afterEach(() => {
+  document.documentElement.removeAttribute(TEXT_SCALE_ATTR)
+  window.localStorage.removeItem(TEXT_SCALE_STORAGE_KEY)
 })
 
 it("keeps all theme choices distinct and changes only the chosen preference", () => {
@@ -70,4 +78,15 @@ it("renders the style selector when multiple theme packs exist and locks unsuppo
   expect(screen.getByRole("button", { name: "Dark" })).toBeEnabled()
   expect(screen.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true")
   expect(screen.getByText(/dark-only theme/i)).toBeInTheDocument()
+})
+
+it("updates root text scale preference from the Text size group", () => {
+  render(<AppearanceSettings />)
+  const textSizeGroup = screen.getByRole("group", { name: "Text size" })
+  expect(within(textSizeGroup).getAllByRole("button")).toHaveLength(4)
+  expect(within(textSizeGroup).getByRole("button", { name: "Default" })).toHaveAttribute("aria-pressed", "true")
+
+  fireEvent.click(within(textSizeGroup).getByRole("button", { name: "Large" }))
+  expect(document.documentElement.getAttribute(TEXT_SCALE_ATTR)).toBe("large")
+  expect(within(textSizeGroup).getByRole("button", { name: "Large" })).toHaveAttribute("aria-pressed", "true")
 })

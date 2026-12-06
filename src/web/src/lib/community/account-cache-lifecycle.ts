@@ -1,6 +1,7 @@
 import { writeCommunityProfilePatches } from "./profile-seed"
 import type { CommunityProfilePatch } from "./models/people"
 import { withCommunityCollectionWrites } from "@/lib/community-db/write"
+import { clearAccountLocalStorage } from "./account-local-storage"
 import { clearComposerAttachmentSessionsForAccount } from "./composer-attachment-session"
 import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
@@ -10,6 +11,7 @@ import type { QueryClient } from "@tanstack/react-query"
 export function retireCommunityAccount(registry: CommunityDbRegistry) {
   registry.runtime.lifecycle.setState((state) => state.active ? { active: false, generation: state.generation + 1 } : state)
   if (registry.accountId) clearComposerAttachmentSessionsForAccount(registry.accountId)
+  clearAccountLocalStorage(registry.accountId)
   registry.runtime.transport.send = null
   void registry.queryClient.cancelQueries()
   registry.queryClient.clear()

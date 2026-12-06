@@ -25,6 +25,7 @@ import {
   dispatchCommunityWsEvents,
 } from "@/hooks/community/community-ws/registry"
 import { reconcileAccountReadState } from "@/hooks/community/community-ws/read-state-reconciliation"
+import { resumeReadCoordinator } from "@/hooks/community/read-coordinator"
 import type {
   CommunityWsDispatchContext,
   Subscription,
@@ -136,7 +137,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     return connectionControllerRef.current
   }, [runtime.ws.actions.setConnectionStatus])
   const handleConnectionStateChange = useCallback((phase: UserWsConnectionPhase) => {
-    if (phase === "suspended") void cancelMessageRepairs(queryClient)
+    if (phase === "suspended" || phase === "offline") void cancelMessageRepairs(queryClient)
     getConnectionController().handlePhase(phase)
   }, [getConnectionController, queryClient])
   useEffect(() => {
@@ -328,6 +329,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
 
   const handleReconnect = useCallback(async ({ reconnectDurationMs }: { reconnectDurationMs: number }) => {
     if (activeViewRef.current !== viewToken || !runtime.lifecycle.get().active) return
+    resumeReadCoordinator(queryClient)
     await reconcileCommunityWsReconnect(queryClient, reconnectDurationMs, { viewerUserId: viewerUserIdRef.current })
   }, [queryClient, runtime.lifecycle, viewToken])
   const handleAuthenticated = useCallback(async () => {
@@ -338,6 +340,7 @@ export function useCommunityWs(options?: UseCommunityWsOptions): void {
     void drainCommunityFunnelEvents(runtime.lifecycle)
     void drainInvitedHumanJoined(runtime.lifecycle)
     runtime.ws.actions.markAccessConnected()
+    resumeReadCoordinator(queryClient)
     const viewerId = viewerUserIdRef.current
     const registry = getCommunityDbRegistry(queryClient)
     if (viewerId && registry) {

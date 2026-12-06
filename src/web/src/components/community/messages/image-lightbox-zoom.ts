@@ -2,6 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCallback, useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react"
+import { useLatestRef } from "@/hooks/community/use-latest-ref"
 
 export type ImageView = { scale: number; x: number; y: number }
 type Point = { x: number; y: number }
@@ -28,9 +29,17 @@ function distance(points: Point[]): number {
   return Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y)
 }
 
-export function useImageLightboxZoom(enabled: boolean) {
+export function useImageLightboxZoom(
+  enabled: boolean,
+  options?: {
+    disableFitTouchPan?: boolean
+    onInteractionReset?: () => void
+  },
+) {
   const frameRef = useRef<HTMLDivElement>(null)
   const pointers = useRef(new Map<number, Point>())
+  const onInteractionResetRef = useLatestRef(options?.onInteractionReset)
+  const disableFitTouchPan = Boolean(options?.disableFitTouchPan)
   const [view, setView] = useAtom(useCreateAtom<ImageView>(FIT_VIEW))
   const currentView = useRef(FIT_VIEW)
 
@@ -70,29 +79,51 @@ export function useImageLightboxZoom(enabled: boolean) {
         x: event.clientX, y: event.clientY,
       })
     }
+    const clearTransientPointers = () => {
+      pointers.current.clear()
+      onInteractionResetRef.current?.()
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") clearTransientPointers()
+    }
     const activePointers = pointers.current
     frame.addEventListener("wheel", wheel, { passive: false })
+    window.addEventListener("blur", clearTransientPointers)
+    document.addEventListener("visibilitychange", onVisibilityChange)
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
       pointers.current.clear()
     }) : undefined
     observer?.observe(frame)
     return () => {
       frame.removeEventListener("wheel", wheel)
+      window.removeEventListener("blur", clearTransientPointers)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
       observer?.disconnect()
       activePointers.clear()
     }
-  }, [enabled, reset, zoomTo])
+  }, [enabled, onInteractionResetRef, reset, zoomTo])
+
+  const shouldDeferToGallerySwipe = (pointerType: string, pointerCount: number) => (
+    disableFitTouchPan && pointerType === "touch" && pointerCount === 1 && currentView.current.scale === 1
+  )
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (!enabled || event.button !== 0 || pointers.current.size >= 2) return
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
-    event.currentTarget.setPointerCapture?.(event.pointerId)
+    if (!shouldDeferToGallerySwipe(event.pointerType, pointers.current.size)) {
+      for (const pointerId of pointers.current.keys()) {
+        if (!event.currentTarget.hasPointerCapture?.(pointerId)) {
+          try { event.currentTarget.setPointerCapture?.(pointerId) } catch {}
+        }
+      }
+    }
   }
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!pointers.current.has(event.pointerId)) return
     const before = [...pointers.current.values()]
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (shouldDeferToGallerySwipe(event.pointerType, before.length)) return
     const after = [...pointers.current.values()]
     const oldMidpoint = midpoint(before)
     const newMidpoint = midpoint(after)

@@ -19,6 +19,7 @@ import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { toastApiError } from "@/lib/api/client"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { buildPairMachineAgentPrompt } from "@/lib/community/fix-prompt"
 import { tid } from "@/lib/community/testids"
 import { isLocalServiceEnvironment, WS_DO_PORT_DEFAULT } from "@/lib/utils"
@@ -177,7 +178,7 @@ export function PairMachineSheet({
     if (!command) return
     const assert = source.capture()
     assert()
-    try { await navigator.clipboard.writeText(command); assert(); toast.success("Command copied") }
+    try { await copyTextToClipboard(command); assert(); toast.success("Command copied") }
     catch (error) { try { assert() } catch { return }; if (!(error instanceof DOMException && error.name === "AbortError")) toast.error("Copy failed") }
   }
   const connectDesktop = async () => {
@@ -217,7 +218,7 @@ export function PairMachineSheet({
     const assert = source.capture()
     assert()
     try {
-      await navigator.clipboard.writeText(agentPrompt)
+      await copyTextToClipboard(agentPrompt)
       assert()
       setPromptCopied(true)
       toast.success("Prompt copied")
