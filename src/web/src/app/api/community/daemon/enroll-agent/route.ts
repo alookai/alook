@@ -7,7 +7,7 @@ import {
   type CommunityDaemonEnrollAgentResponse,
   withD1Retry,
 } from "@alook/shared"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"
 
 /**
@@ -35,7 +35,7 @@ export const POST = withAuth(machineAuthPolicy, async (req, ctx) => {
     )
   }
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
 
   // Bot enrollment invariant: the target bot must be
   //   user.id = agentId AND isBot AND ownerUserId = ctx.userId AND deletedAt IS NULL

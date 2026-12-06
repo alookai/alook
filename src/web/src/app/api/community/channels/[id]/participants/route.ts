@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS, isThread, PARTICIPANT_SOURCE } from "@alook/shared"
 import { fanOutToUsers } from "@/lib/community/fanout"
 import { requireChannelAccess } from "@/lib/community/permissions"
@@ -24,7 +24,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const channelId = ctx.params?.id
   if (!channelId) return writeError("missing channel id", 400)
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const access = await requireChannelAccess(db, channelId, ctx.userId)
   if (!access.ok) return writeError(access.error, access.status)
   const channel = access.value.channel

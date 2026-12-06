@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { replaceForumTagsForActor } from "@/lib/community/forum-tag-operations"
 
 /** Replace the tag set on a forum opener message. */
@@ -16,7 +16,7 @@ export const PUT = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   } catch {
     return writeError("invalid request body", 400)
   }
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const result = await replaceForumTagsForActor(db, {
     messageId,
     userId: ctx.userId,

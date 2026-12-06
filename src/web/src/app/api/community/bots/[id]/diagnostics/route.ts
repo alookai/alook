@@ -4,7 +4,7 @@ import {
   DiagnosticReportCreateRequestSchema,
   queries,
 } from "@alook/shared";
-import { getDb } from "@/lib/db";
+import { getPrimaryDb } from "@/lib/db";
 import { pushDiagnosticReportToMachine } from "@/lib/community/diagnostic-report-push";
 import {
   projectOwnerDiagnosticReport,
@@ -30,7 +30,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   if (bodyError) return bodyError;
   const agentId = ctx.params?.id as string;
   const nowMs = Date.now();
-  const db = getDb(ctx.env.DB);
+  const db = getPrimaryDb(ctx.env.DB);
 
   let result: Awaited<ReturnType<
     typeof queries.communityDiagnosticReport.createOrGetPendingDiagnosticReport

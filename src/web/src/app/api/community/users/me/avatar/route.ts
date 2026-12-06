@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { createLogger, queries } from "@alook/shared"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { getAuth } from "@/lib/auth"
 import { handleBotAvatarUpload, handleUserAvatarUpload } from "@/lib/community/upload"
 import { botAvatarUrl, userAvatarUrl } from "@/lib/community/storage"
@@ -19,7 +19,7 @@ const log = createLogger({ service: "community-self-avatar" })
 
 export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {
   const userId = ctx.actor.userId
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
 
   if (ctx.actor.kind === "bot") {
     if (!(await queries.communityBot.getBotOwnedBy(db, userId, ctx.actor.ownerUserId))) {

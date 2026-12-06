@@ -1,11 +1,11 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { queries } from "@alook/shared"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 
 export const POST = withAuth(humanAuthPolicy, async (_req, ctx) => {
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const targetId = ctx.params?.userId as string
 
   // Bots cannot mutate the human friendship graph through this route.
