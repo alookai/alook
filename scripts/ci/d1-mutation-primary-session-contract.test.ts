@@ -94,6 +94,41 @@ describe("D1 mutation primary-session contract", () => {
     ])
   })
 
+  it("flags zero-arg withSession(), hoisted export declarations, and cross-module named re-exports", () => {
+    const sites = scanMutationReadSessionSites(root, {
+      "src/web/src/app/api/test/default-session/route.ts": `
+        export const POST = async (ctx: any) => ctx.env.DB.withSession()
+      `,
+      "src/web/src/app/api/test/hoisted-export/route.ts": `
+        import { getDb } from "@/lib/db"
+        export { handleDelete as DELETE }
+        async function handleDelete(ctx: any) { return getDb(ctx.env.DB) }
+      `,
+      "src/web/src/lib/reexported-handler.ts": `
+        import { getDb } from "@/lib/db"
+        export const mutateViaReexport = async (ctx: any) => getDb(ctx.env.DB)
+      `,
+      "src/web/src/app/api/test/reexport/route.ts": `
+        export { mutateViaReexport as POST } from "@/lib/reexported-handler"
+      `,
+    })
+
+    expect(sites.map((site) => ({ key: site.key, sourceFile: site.sourceFile }))).toEqual([
+      {
+        key: "src/web/src/app/api/test/default-session/route.ts:POST",
+        sourceFile: "src/web/src/app/api/test/default-session/route.ts",
+      },
+      {
+        key: "src/web/src/app/api/test/hoisted-export/route.ts:DELETE",
+        sourceFile: "src/web/src/app/api/test/hoisted-export/route.ts",
+      },
+      {
+        key: "src/web/src/app/api/test/reexport/route.ts:POST",
+        sourceFile: "src/web/src/lib/reexported-handler.ts",
+      },
+    ])
+  })
+
   it("allows GET handlers to keep getDb() alongside getPrimaryDb() mutations and ignores type-only typeof getDb", () => {
     const sites = scanMutationReadSessionSites(root, {
       "src/web/src/lib/community/fake-read.server.ts": `

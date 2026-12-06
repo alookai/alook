@@ -5,7 +5,6 @@ import ts from "typescript"
 export const MUTATION_HTTP_METHODS = ["POST", "PUT", "PATCH", "DELETE"] as const
 export type MutationHttpMethod = (typeof MUTATION_HTTP_METHODS)[number]
 
-const MUTATION_METHOD_SET: ReadonlySet<string> = new Set(MUTATION_HTTP_METHODS)
 const DB_MODULE_REPO_PATH = "src/web/src/lib/db.ts"
 const WEB_SRC_REPO_PREFIX = "src/web/src/"
 
@@ -24,6 +23,7 @@ interface ParsedModuleInfo {
   dbNamespaceAliases: Set<string>
   localDeclarations: Map<string, ts.Node>
   exportedDeclarations: Map<string, ts.Node>
+  reexportedSymbols: Map<string, { targetRepoPath: string; exportedName: string }>
   importedServerSymbols: Map<string, { targetRepoPath: string; importedName: string }>
 }
 
@@ -92,7 +92,9 @@ function parseModule(
   const dbNamespaceAliases = new Set<string>()
   const localDeclarations = new Map<string, ts.Node>()
   const exportedDeclarations = new Map<string, ts.Node>()
+  const reexportedSymbols = new Map<string, { targetRepoPath: string; exportedName: string }>()
   const importedServerSymbols = new Map<string, { targetRepoPath: string; importedName: string }>()
+  const exportDeclarations: ts.ExportDeclaration[] = []
 
   for (const statement of sourceFile.statements) {
     if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
@@ -149,7 +151,14 @@ function parseModule(
       continue
     }
 
-    if (ts.isExportDeclaration(statement) && !statement.isTypeOnly && !statement.moduleSpecifier && statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+    if (ts.isExportDeclaration(statement) && !statement.isTypeOnly) {
+      exportDeclarations.push(statement)
+    }
+  }
+
+  for (const statement of exportDeclarations) {
+    if (!statement.exportClause || !ts.isNamedExports(statement.exportClause)) continue
+    if (!statement.moduleSpecifier) {
       for (const element of statement.exportClause.elements) {
         if (element.isTypeOnly) continue
         const localName = (element.propertyName ?? element.name).text
@@ -158,6 +167,20 @@ function parseModule(
         if (localNode) {
           exportedDeclarations.set(exportedName, localNode)
         }
+      }
+    } else if (ts.isStringLiteral(statement.moduleSpecifier)) {
+      const targetRepoPath = resolveImportToRepoPath(
+        repoPath,
+        statement.moduleSpecifier.text,
+        root,
+        virtualFiles,
+      )
+      if (!targetRepoPath) continue
+      for (const element of statement.exportClause.elements) {
+        if (element.isTypeOnly) continue
+        const targetExportName = (element.propertyName ?? element.name).text
+        const exportedName = element.name.text
+        reexportedSymbols.set(exportedName, { targetRepoPath, exportedName: targetExportName })
       }
     }
   }
@@ -169,6 +192,7 @@ function parseModule(
     dbNamespaceAliases,
     localDeclarations,
     exportedDeclarations,
+    reexportedSymbols,
     importedServerSymbols,
   }
 }
@@ -176,6 +200,7 @@ function parseModule(
 function isFirstUnconstrainedCall(node: ts.CallExpression): boolean {
   if (!ts.isPropertyAccessExpression(node.expression)) return false
   if (node.expression.name.text !== "withSession") return false
+  if (node.arguments.length === 0) return true
   const firstArg = node.arguments[0]
   return Boolean(firstArg && (ts.isStringLiteral(firstArg) || ts.isNoSubstitutionTemplateLiteral(firstArg)) && firstArg.text === "first-unconstrained")
 }
@@ -247,10 +272,36 @@ export function scanMutationReadSessionSites(
     const routeModule = loadModule(routeFile)
     if (!routeModule) continue
 
-    for (const [exportName, handlerNode] of routeModule.exportedDeclarations) {
-      if (!MUTATION_METHOD_SET.has(exportName)) continue
-      const method = exportName as MutationHttpMethod
+    const mutationEntryPoints: Array<{ method: MutationHttpMethod; mod: ParsedModuleInfo; node: ts.Node; symbolName: string }> = []
 
+    const resolveExportTarget = (
+      mod: ParsedModuleInfo,
+      exportName: string,
+      seen = new Set<string>(),
+    ): { mod: ParsedModuleInfo; node: ts.Node; symbolName: string } | null => {
+      const key = `${mod.repoPath}:${exportName}`
+      if (seen.has(key)) return null
+      seen.add(key)
+
+      const localNode = mod.exportedDeclarations.get(exportName)
+      if (localNode) return { mod, node: localNode, symbolName: exportName }
+
+      const reexport = mod.reexportedSymbols.get(exportName)
+      if (!reexport) return null
+      const targetMod = loadModule(reexport.targetRepoPath)
+      if (!targetMod) return null
+      return resolveExportTarget(targetMod, reexport.exportedName, seen)
+    }
+
+    for (const method of MUTATION_HTTP_METHODS) {
+      const target = resolveExportTarget(routeModule, method)
+      if (target) {
+        mutationEntryPoints.push({ method, ...target })
+      }
+    }
+
+    for (const entry of mutationEntryPoints) {
+      const { method } = entry
       const visitedNodes = new Set<string>()
       let match: { sourceFile: string; via: string } | null = null
 
@@ -286,9 +337,9 @@ export function scanMutationReadSessionSites(
             const importedServer = mod.importedServerSymbols.get(name)
             if (importedServer) {
               const targetMod = loadModule(importedServer.targetRepoPath)
-              const targetExport = targetMod?.exportedDeclarations.get(importedServer.importedName)
-              if (targetMod && targetExport) {
-                inspectNode(targetMod, targetExport, importedServer.importedName)
+              const resolved = targetMod ? resolveExportTarget(targetMod, importedServer.importedName) : null
+              if (resolved) {
+                inspectNode(resolved.mod, resolved.node, resolved.symbolName)
                 if (match) return
               }
             }
@@ -300,7 +351,7 @@ export function scanMutationReadSessionSites(
         walk(node)
       }
 
-      inspectNode(routeModule, handlerNode, method)
+      inspectNode(entry.mod, entry.node, entry.symbolName)
 
       if (match) {
         const found = match as { sourceFile: string; via: string }
