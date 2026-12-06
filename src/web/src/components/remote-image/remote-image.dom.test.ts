@@ -816,3 +816,23 @@ it("guards live and byte-backed RemoteIdentityImage nodes against drag, callout,
   expect(shareImg.className).toContain("[-webkit-touch-callout:none]")
   shareView.unmount()
 })
+
+it("applies a 150ms reduced-motion-safe opacity fade on RemoteContentImage while keeping RemoteIdentityImage transition-none", () => {
+  const contentView = renderCommunity(React.createElement(RemoteContentImage, {
+    src: "/fade-photo.png",
+    alt: "Fade photo",
+  }))
+  const contentImg = contentImage(contentView.container)
+  expect(contentImg.className).toContain("transition-opacity")
+  expect(contentImg.className).toContain("duration-150")
+  expect(contentImg.className).toContain("motion-reduce:transition-none")
+  contentView.unmount()
+
+  const identityView = renderCommunity(React.createElement(RemoteIdentityImage, {
+    src: "/no-fade-avatar.png",
+    alt: "Avatar",
+  }))
+  const identityImg = identityView.container.querySelector<HTMLImageElement>('[data-remote-image-kind="identity"]')!
+  expect(identityImg.className).toContain("transition-none")
+  identityView.unmount()
+})

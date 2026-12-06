@@ -1,23 +1,24 @@
 "use client"
 
 import { useMeRouteMemory } from "@/hooks/community/use-me-route-memory"
-import { Suspense, useEffect, useMemo } from "react"
+import { lazy, Suspense, useEffect, useMemo } from "react"
 import { CommunityModuleRouteContext, useCommunityRouter } from "@/contexts/community/module-route"
 import { normalizeCommunityHref, resolveCommunityModulePlan } from "@/lib/community/community-route"
 import { CommunityPendingFrame } from "./community-pending-frame"
 import { ServerConversationRoute } from "../channels/server-conversation-route"
 
 import FriendsRoute from "../social/friends-route"
-import PrivacyRoute from "../bots/me-privacy-route"
-import ScheduleRoute from "../schedule/me-schedule-route"
 import BotsRoute from "../bots/me-bots-route"
 import MachinesRoute from "../machines/me-machines-route"
 import CommunityRootRoute from "./community-root-route"
 import MeRootRoute from "./me-root-route"
 import ServerLandingRoute from "./server-landing-route"
-import ServerSettingsRoute from "./server-settings-route"
 import { CommunityServerRouteContext } from "@/contexts/community/route-frame"
 import { MessageRoute } from "../messages/message-route"
+
+const PrivacyRoute = lazy(() => import("../bots/me-privacy-route"))
+const ScheduleRoute = lazy(() => import("../schedule/me-schedule-route"))
+const ServerSettingsRoute = lazy(() => import("./server-settings-route"))
 
 export function CommunityModuleRoute({ href, routeCommitted }: { href: string; routeCommitted: boolean }) {
   const target = normalizeCommunityHref(href)

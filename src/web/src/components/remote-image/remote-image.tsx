@@ -206,7 +206,7 @@ function ContentImageAttempt({
         loading={loading}
         decoding={decoding}
         className={cn(
-          "absolute inset-0 size-full",
+          "absolute inset-0 size-full transition-opacity duration-150 ease-out motion-reduce:transition-none",
           status === "ready" ? "opacity-100" : "opacity-0",
           imageClassName,
         )}

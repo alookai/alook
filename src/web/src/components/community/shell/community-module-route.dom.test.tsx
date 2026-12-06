@@ -24,8 +24,11 @@ function Module() {
 }
 vi.mock("../social/friends-route", () => ({default: Module}))
 vi.mock("../bots/me-bots-route", () => ({default: Module}))
+vi.mock("../bots/me-privacy-route", () => ({default: Module}))
+vi.mock("../schedule/me-schedule-route", () => ({default: Module}))
 vi.mock("../machines/me-machines-route", () => ({default: Module}))
 vi.mock("./server-landing-route", () => ({default: Module}))
+vi.mock("./server-settings-route", () => ({default: Module}))
 vi.mock("../channels/server-conversation-route", () => ({
   ServerConversationRoute: ({ children }: { children?: React.ReactNode }) => children ?? null,
 }))
@@ -73,5 +76,19 @@ describe("shared module delivery and committed route memory", () => {
     expect(mocks.capturedModContexts.length).toBeGreaterThanOrEqual(2)
     expect(new Set(mocks.capturedModContexts).size).toBe(1)
     expect(new Set(mocks.capturedServerContexts).size).toBe(1)
+  })
+
+  it.each([
+    ["privacy", "/c/me/privacy?tab=rules"],
+    ["schedule", "/c/me/schedule?view=week"],
+    ["server settings redirect", "/c/channels/s1/settings?tab=overview"],
+  ] as const)("lazy-loads %s through the Suspense boundary", async (_label, href) => {
+    const view = render(<CommunityModuleRoute href={href} routeCommitted />)
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(view.getByRole("main")).toHaveAttribute("data-committed", "true")
+    view.unmount()
   })
 })
