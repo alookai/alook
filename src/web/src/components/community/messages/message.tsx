@@ -1,10 +1,11 @@
 "use client"
 
 import { memo, useRef, useState } from "react"
-import { SmilePlus, MessagesSquare, Reply, MoreHorizontal, X, Share, Check, ChevronRight, Copy } from "@/components/icons/lucide"
+import { SmilePlus, MessagesSquare, Reply, MoreHorizontal, X, Share, ChevronRight, Copy } from "@/components/icons/lucide"
 import { MutedSystemEventRow } from "./muted-system-event"
 import { mutedSystemEventFromMessage } from "@/lib/community/private-events"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { IconButton } from "@/components/ui/icon-button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -468,16 +469,14 @@ function useMessageRowView({
           </>,
           selection: <>
             {m.grouped && selectable && (
-              <span
+              <Checkbox
+                checked={selected}
+                readOnly
+                tabIndex={-1}
                 aria-hidden
-                data-message-selection-checkbox
-                className={[
-                  "absolute right-0 top-0 z-20 grid size-4 place-items-center rounded-[5px] border transition-colors",
-                  selected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50 bg-card",
-                ].join(" ")}
-              >
-                {selected && <Check className="size-3" strokeWidth={3} />}
-              </span>
+                data-message-selection-checkbox=""
+                className="pointer-events-none absolute top-0 right-0 z-20 bg-card after:hidden"
+              />
             )}
           </>,
           header: <>
@@ -493,16 +492,14 @@ function useMessageRowView({
                   timestampProps={{ dateTime: m.createdAt }}
                 />
                 {selectable && (
-                  <span
+                  <Checkbox
+                    checked={selected}
+                    readOnly
+                    tabIndex={-1}
                     aria-hidden
-                    data-message-selection-checkbox
-                    className={[
-                      "absolute right-0 top-1/2 z-20 grid size-4 -translate-y-1/2 place-items-center rounded-[5px] border transition-colors",
-                      selected ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50 bg-card",
-                    ].join(" ")}
-                  >
-                    {selected && <Check className="size-3" strokeWidth={3} />}
-                  </span>
+                    data-message-selection-checkbox=""
+                    className="pointer-events-none absolute top-1/2 right-0 z-20 -translate-y-1/2 bg-card after:hidden"
+                  />
                 )}
               </div>
             )}

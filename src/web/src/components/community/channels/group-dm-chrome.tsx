@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react"
 import { MAX_GROUP_DM_MEMBERS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
+import { Badge } from "@/components/ui/badge"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
 import { CommunityPanel } from "@/components/community/shell/community-panel"
@@ -30,12 +31,13 @@ export function GroupDmHeader({
       kind="text"
       leadingIcon={<GroupDmAvatar members={group.memberPreviews} size={24} />}
       badge={(
-        <span
+        <Badge
+          variant="secondary"
           data-testid={tid.groupDmHeaderCount}
-          className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground"
+          className="tabular-nums text-muted-foreground"
         >
           {group.memberCount} / {MAX_GROUP_DM_MEMBERS}
-        </span>
+        </Badge>
       )}
       rightPanel={group.rightPanel}
       onToggle={group.toggleRightPanel}

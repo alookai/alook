@@ -3,6 +3,7 @@
 import { useMountedClock } from "@/hooks/use-mounted-clock"
 
 import { Activity, ChevronRight, Lock } from "@/components/icons/lucide";
+import { Skeleton } from "@/components/ui/skeleton"
 import { useEffect } from "react"
 import { useBotAuditPreview } from "@/hooks/community/use-bot-audit-preview"
 import { compareAuditEventsNewestFirst, type AuditEvent } from "@/lib/community/models/audit"
@@ -213,8 +214,8 @@ function PreviewSkeleton() {
     <div className="flex min-h-0 flex-1 flex-col gap-1 px-3 py-1" aria-label="Loading recent activity">
       {[0, 1, 2, 3].map((index) => (
         <div key={index} className="flex h-5 items-center gap-2">
-          <span className="h-2 w-10 animate-pulse rounded bg-muted motion-reduce:animate-none" />
-          <span className="h-2 flex-1 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+          <Skeleton className="h-2 w-10 rounded" />
+          <Skeleton className="h-2 flex-1 rounded" />
         </div>
       ))}
     </div>

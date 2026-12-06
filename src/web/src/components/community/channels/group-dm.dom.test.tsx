@@ -1,12 +1,58 @@
 import { beforeAll, describe, expect, it, vi } from "vitest"
-import { render, fireEvent } from "@testing-library/react"
+import { render, fireEvent, screen } from "@testing-library/react"
 import { GroupDmAvatar } from "../group-dm-avatar"
 import { DmFollowingBotsProvider } from "./channel-following-bots"
+import { CreateGroupDmDialog } from "./create-group-dm-dialog"
 import { DmSidebar } from "./dm-sidebar"
 import { ChannelHeader } from "./channel-header"
 import { ChannelPill } from "../messages/inline-marks"
 import { tid } from "@/lib/community/testids"
 import type { DM, GroupDmMemberPreview } from "@/lib/community/models/people"
+
+const mockGroupDmState = vi.hoisted(() => ({
+  friends: [] as Array<{ id: string; userId: string; name: string; discriminator: string; avatar: string; status: "online" | "offline" }>,
+  friendsLoading: false,
+  friendsError: false,
+  friendsFetching: false,
+  refetchFriends: vi.fn(),
+  bots: [] as Array<{ id: string; name: string; image: string | null; isActive?: boolean; presence?: "online" | "offline" }>,
+  createMutateAsync: vi.fn(),
+  createPending: false,
+}))
+
+vi.mock("@/hooks/community/use-friends", () => ({
+  useFriends: () => ({
+    friends: mockGroupDmState.friends,
+    isLoading: mockGroupDmState.friendsLoading,
+    isError: mockGroupDmState.friendsError,
+    isFetching: mockGroupDmState.friendsFetching,
+    refetch: mockGroupDmState.refetchFriends,
+  }),
+}))
+
+vi.mock("@/hooks/community/use-bots", () => ({
+  useBots: () => ({
+    bots: mockGroupDmState.bots,
+  }),
+}))
+
+vi.mock("@/hooks/community/use-group-dm-mutations", () => ({
+  useCreateGroupDm: () => ({
+    isPending: mockGroupDmState.createPending,
+    mutateAsync: mockGroupDmState.createMutateAsync,
+  }),
+  useInviteGroupDmMembers: () => ({
+    mutateAsync: vi.fn(),
+  }),
+}))
+
+vi.mock("@/lib/community-db/projections", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/community-db/projections")>()
+  return {
+    ...actual,
+    useCanonicalProfilesByUserId: () => new Map(),
+  }
+})
 
 beforeAll(() => {
   if (typeof window.matchMedia !== "function") {
@@ -248,5 +294,77 @@ describe("Group DM UI primitives", () => {
     const { container } = render(<ChannelPill state="ready" icon="group">Launch Crew</ChannelPill>)
     expect(container.querySelector('[data-pill-icon="group"]')).not.toBeNull()
     expect(container).toHaveTextContent("Launch Crew")
+  })
+
+  it("uses canonical Checkbox, Badge, and PeoplePickerBody states in CreateGroupDmDialog", () => {
+    mockGroupDmState.friends = [
+      { id: "rel-bob", userId: "u2", name: "Bob", discriminator: "1234", avatar: "B", status: "online" },
+      { id: "selfbot:u3", userId: "u3", name: "Alli", discriminator: "6011", avatar: "A", status: "online" },
+    ]
+    mockGroupDmState.friendsLoading = false
+    mockGroupDmState.friendsError = false
+    mockGroupDmState.friendsFetching = false
+    mockGroupDmState.bots = []
+
+    const { rerender } = render(<CreateGroupDmDialog open onOpenChange={vi.fn()} />)
+
+    const counter = screen.getByTestId(tid.groupDmCreateCounter)
+    expect(counter).toHaveAttribute("data-slot", "badge")
+    expect(counter).toHaveTextContent("1 / 32")
+
+    const bobRow = screen.getByTestId(tid.groupDmCreateCandidate("u2"))
+    const bobCheckbox = bobRow.querySelector('[data-slot="checkbox"]')
+    expect(bobCheckbox).not.toBeNull()
+    expect(bobCheckbox).toHaveAttribute("role", "checkbox")
+    expect(bobCheckbox).toHaveAttribute("aria-checked", "false")
+
+    fireEvent.click(bobRow)
+    expect(bobCheckbox).toHaveAttribute("aria-checked", "true")
+    expect(counter).toHaveTextContent("2 / 32")
+
+    const chipButton = screen.getByRole("button", { name: "Bob" })
+    expect(chipButton).toHaveAttribute("data-slot", "badge")
+    fireEvent.click(chipButton)
+    expect(bobCheckbox).toHaveAttribute("aria-checked", "false")
+    expect(counter).toHaveTextContent("1 / 32")
+
+    mockGroupDmState.friends = []
+    mockGroupDmState.friendsError = true
+    mockGroupDmState.refetchFriends.mockClear()
+    rerender(<CreateGroupDmDialog open onOpenChange={vi.fn()} />)
+    expect(screen.getByText("Couldn't load friends.")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }))
+    expect(mockGroupDmState.refetchFriends).toHaveBeenCalledTimes(1)
+  })
+
+  it("exposes menuitemcheckbox and menuitemradio semantics in ChannelHeader menus", async () => {
+    const onToggle = vi.fn()
+    const onSetNotifLevel = vi.fn()
+    const view = render(
+      <ChannelHeader
+        channel="general"
+        rightPanel="pinned"
+        onToggle={onToggle}
+        tools={{ threads: true, pinned: true, members: true }}
+        notifLevel="All Messages"
+        onSetNotifLevel={onSetNotifLevel}
+      />,
+    )
+
+    fireEvent.click(view.getByRole("button", { name: "More channel options" }))
+    const pinnedItem = await view.findByRole("menuitemcheckbox", { name: "Pinned messages" })
+    expect(pinnedItem).toHaveAttribute("aria-checked", "true")
+    const threadsItem = view.getByRole("menuitemcheckbox", { name: "Threads" })
+    expect(threadsItem).toHaveAttribute("aria-checked", "false")
+    fireEvent.click(threadsItem)
+    expect(onToggle).toHaveBeenCalledWith("threads")
+    expect(view.queryByRole("menuitemcheckbox", { name: "Threads" })).toBeNull()
+
+    fireEvent.click(view.getByRole("button", { name: "Channel notifications" }))
+    const mentionsItem = await view.findByRole("menuitemradio", { name: "Mentions only" })
+    expect(mentionsItem).toHaveAttribute("aria-checked", "false")
+    fireEvent.click(mentionsItem)
+    expect(onSetNotifLevel).toHaveBeenCalledWith("Only @mentions")
+    expect(view.queryByRole("menuitemradio", { name: "Mentions only" })).toBeNull()
   })
 })

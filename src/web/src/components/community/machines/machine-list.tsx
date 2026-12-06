@@ -21,16 +21,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogAction,
-  AlertDialogCancel,
-} from "@/components/ui/alert-dialog"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getErrorMessage } from "@/lib/api/client"
 import { fetchLatestDaemonVersion } from "@/lib/api/config"
 import { getAppMode } from "@/lib/utils"
@@ -152,28 +143,16 @@ export function MachineUpdateDialog({
   onConfirm: (machine: MachineSummary) => void
 }) {
   return (
-    <AlertDialog open={!!machine} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>
-            Update connector on {machine ? machineName(machine) : "this machine"}?
-          </AlertDialogTitle>
-          <AlertDialogDescription>
-            The connector will install the latest update and restart. Active bots on this machine will pause and reconnect automatically when the update finishes.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel onClick={() => onOpenChange(false)}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            data-testid={tid.machineUpdateConfirm}
-            onClick={() => machine && onConfirm(machine)}
-          >
-            Install update
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <ConfirmDialog
+      alert
+      open={!!machine}
+      onOpenChange={onOpenChange}
+      title={`Update connector on ${machine ? machineName(machine) : "this machine"}?`}
+      description="The connector will install the latest update and restart. Active bots on this machine will pause and reconnect automatically when the update finishes."
+      confirmLabel="Install update"
+      confirmTestId={tid.machineUpdateConfirm}
+      onConfirm={() => { if (machine) onConfirm(machine) }}
+    />
   )
 }
 
@@ -523,93 +502,47 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         onOpenChange={(open) => !open && setConfirmUpdate(null)}
         onConfirm={onConfirmUpdate}
       />
-      <AlertDialog open={Boolean(confirmStop)} onOpenChange={(open) => !open && setStopMachineId(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Disconnect {confirmStop ? machineName(confirmStop) : "this machine"}?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              Bots running on this machine will go offline until you reconnect it.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                if (!confirmStop) return
-                const target = confirmStop
-                setStopMachineId(null)
-                void dispatchMachineCommand(target, "stop")
-              }}
-            >
-              Disconnect
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog
+      <ConfirmDialog
+        alert
+        open={Boolean(confirmStop)}
+        onOpenChange={(open) => !open && setStopMachineId(null)}
+        title={`Disconnect ${confirmStop ? machineName(confirmStop) : "this machine"}?`}
+        description="Bots running on this machine will go offline until you reconnect it."
+        confirmLabel="Disconnect"
+        onConfirm={() => {
+          if (!confirmStop) return
+          const target = confirmStop
+          setStopMachineId(null)
+          void dispatchMachineCommand(target, "stop")
+        }}
+      />
+      <ConfirmDialog
+        alert
         open={!!confirmDelete}
         onOpenChange={(o) => !o && setConfirmDelete(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {botsToDelete.length > 0
-                ? `Can't delete ${confirmDelete?.hostname || "machine"}`
-                : `Delete ${confirmDelete?.hostname || "machine"}?`}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {botsToDelete.length > 0 ? (
-                <>
-                  This machine still has{" "}
-                  {botsToDelete.length === 1
-                    ? `a bot ("${botsToDelete[0].name}")`
-                    : `${botsToDelete.length} bots (${botsToDelete
-                      .map((b) => b.name)
-                      .join(", ")})`}{" "}
-                  running on it. Delete {botsToDelete.length === 1 ? "it " : "them "} from the
-                  My Bots page first — machines can&apos;t be deleted while they still have
-                  bots on them.
-                </>
-              ) : (
-                "The connector on this machine will disconnect right away. You'll need to connect it again if you want to use it later."
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            {botsToDelete.length > 0 ? (
-              <>
-                <AlertDialogCancel>Close</AlertDialogCancel>
-                <AlertDialogAction
-                  onClick={() => {
-                    const machineId = confirmDelete?.id
-                    setConfirmDelete(null)
-                    getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath?.(
-                      machineId
-                        ? `/c/me/bots?machineId=${machineId}`
-                        : "/c/me/bots"
-                    )
-                  }}
-                >
-                  Manage bots
-                </AlertDialogAction>
-              </>
-            ) : (
-              <>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction
-                  onClick={onConfirmDelete}
-                  variant="destructive"
-                >
-                  Delete
-                </AlertDialogAction>
-              </>
-            )}
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={botsToDelete.length > 0
+          ? `Can't delete ${confirmDelete?.hostname || "machine"}`
+          : `Delete ${confirmDelete?.hostname || "machine"}?`}
+        description={botsToDelete.length > 0
+          ? `This machine still has ${botsToDelete.length === 1 ? `a bot ("${botsToDelete[0].name}")` : `${botsToDelete.length} bots (${botsToDelete.map((b) => b.name).join(", ")})`} running on it. Delete ${botsToDelete.length === 1 ? "it" : "them"} from the My Bots page first — machines can't be deleted while they still have bots on them.`
+          : "The connector on this machine will disconnect right away. You'll need to connect it again if you want to use it later."}
+        cancelLabel={botsToDelete.length > 0 ? "Close" : "Cancel"}
+        confirmLabel={botsToDelete.length > 0 ? "Manage bots" : "Delete"}
+        confirmVariant={botsToDelete.length > 0 ? "default" : "destructive"}
+        onConfirm={() => {
+          if (botsToDelete.length > 0) {
+            const machineId = confirmDelete?.id
+            setConfirmDelete(null)
+            getCommunityRuntime(queryClient).ui.get().uiHandlers.navigatePath?.(
+              machineId
+                ? `/c/me/bots?machineId=${machineId}`
+                : "/c/me/bots",
+            )
+            return
+          }
+          void onConfirmDelete()
+        }}
+      />
     </div>
   )
 }

@@ -6,6 +6,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEven
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { ChevronLeftIcon, ChevronRightIcon, MinusIcon, PlusIcon, RotateCcwIcon, XIcon } from "@/components/icons/lucide";
 import type { ImagePreview } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
@@ -253,9 +254,10 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
           <div
             data-testid={tid.imageLightboxLoading}
             role="status"
-            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 animate-pulse rounded-md bg-background px-3 py-2 text-sm text-muted-foreground motion-reduce:animate-none"
+            className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2"
           >
-            Loading original image
+            <Skeleton aria-hidden className="h-44 w-64 rounded-lg bg-muted/80" />
+            <span className="sr-only">Loading original image</span>
           </div>
         )}
       </div>

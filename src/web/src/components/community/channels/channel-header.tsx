@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
-import { Bell, BellOff, Pin, Users, MessagesSquare, ChevronLeft, Check, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2 } from "@/components/icons/lucide";
+import { Bell, BellOff, Pin, Users, MessagesSquare, ChevronLeft, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2 } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -14,7 +14,16 @@ import { avatarInitial } from "@/lib/community/avatar"
 import { Input } from "@/components/ui/input"
 import { onEnterSubmit } from "@/lib/ime"
 import { CreateDialogShell } from "../settings/create-dialog-shell"
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EntityIcon } from "../entity-icon"
@@ -301,18 +310,24 @@ function ChannelOverflowMenu({
         )}
         <DropdownMenuContent align="end" className="w-56">
           {showThreads && (
-            <DropdownMenuItem onClick={() => onToggle("threads")}>
+            <DropdownMenuCheckboxItem
+              closeOnClick
+              checked={rightPanel === "threads"}
+              onCheckedChange={() => onToggle("threads")}
+            >
               <MessagesSquare className="size-4" />
               <span className="flex-1">Threads</span>
-              {rightPanel === "threads" && <Check className="size-4 shrink-0 text-primary" />}
-            </DropdownMenuItem>
+            </DropdownMenuCheckboxItem>
           )}
           {showPinned && (
-            <DropdownMenuItem onClick={() => onToggle("pinned")}>
+            <DropdownMenuCheckboxItem
+              closeOnClick
+              checked={rightPanel === "pinned"}
+              onCheckedChange={() => onToggle("pinned")}
+            >
               <Pin className="size-4" />
               <span className="flex-1">Pinned messages</span>
-              {rightPanel === "pinned" && <Check className="size-4 shrink-0 text-primary" />}
-            </DropdownMenuItem>
+            </DropdownMenuCheckboxItem>
           )}
           {onMobileRename && (
             <DropdownMenuItem className="sm:hidden" onClick={onMobileRename}>
@@ -429,12 +444,16 @@ function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true }
           {isMuted ? "Unmute channel" : "Mute channel"}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        {options.map((n) => (
-          <DropdownMenuItem key={n.value} onClick={() => onSetLevel?.(n.value)}>
-            <span className="min-w-0 flex-1 text-sm">{n.label}</span>
-            {level === n.value && <Check className="size-4 shrink-0 text-primary" />}
-          </DropdownMenuItem>
-        ))}
+        <DropdownMenuRadioGroup
+          value={level}
+          onValueChange={(next) => onSetLevel?.(next as ChannelNotifLevel)}
+        >
+          {options.map((n) => (
+            <DropdownMenuRadioItem key={n.value} value={n.value} closeOnClick>
+              <span className="min-w-0 flex-1 text-sm">{n.label}</span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   )

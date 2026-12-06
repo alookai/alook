@@ -8,6 +8,7 @@ import { FounderPlanChangeDialog } from "./founder-plan-change-dialog"
 import { ExternalLink, RefreshCw } from "@/components/icons/lucide";
 import type { BillingSummary } from "@alook/shared"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -64,7 +65,7 @@ export function BillingContent({ billing }: { billing: BillingController }) {
           {billing.isPending && <Skeleton className="h-14 w-36" aria-label="Loading billing" />}
           {summary && <div className="flex flex-wrap items-start gap-2">
             <h2 className={styles.currentName}>{summary.isFounder ? "Founder" : summary.plan.displayName}</h2>
-            <span className="mt-1 rounded-md bg-muted px-2 py-1 text-xs font-medium leading-none text-muted-foreground">Current</span>
+            <Badge variant="secondary" className="mt-1 rounded-md text-muted-foreground">Current</Badge>
           </div>}
         </div>
         <IconButton variant="ghost" size="icon-sm" className="size-11 shrink-0 text-muted-foreground sm:size-8" onClick={billing.refresh} disabled={billing.isFetching} tooltip="Refresh status" data-testid={tid.billingRefresh}>

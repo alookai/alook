@@ -1,5 +1,17 @@
 "use client";
 
+import type { ReactNode } from "react";
+import { LoaderCircle } from "@/components/icons/lucide";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import {
   Dialog,
   DialogContent,
@@ -14,7 +26,7 @@ interface ConfirmDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  description: string;
+  description: ReactNode;
   cancelLabel?: string;
   confirmLabel?: string;
   loadingLabel?: string;
@@ -22,6 +34,12 @@ interface ConfirmDialogProps {
   loading?: boolean;
   confirmDisabled?: boolean;
   onConfirm: () => void;
+  alert?: boolean;
+  confirmTestId?: string;
+  actionClassName?: string;
+  error?: ReactNode;
+  status?: ReactNode;
+  showLoadingSpinner?: boolean;
 }
 
 export function ConfirmDialog({
@@ -36,7 +54,48 @@ export function ConfirmDialog({
   loading = false,
   confirmDisabled = false,
   onConfirm,
+  alert = false,
+  confirmTestId,
+  actionClassName,
+  error,
+  status,
+  showLoadingSpinner = false,
 }: ConfirmDialogProps) {
+  const actionLabel = loading ? (loadingLabel ?? `${confirmLabel}...`) : confirmLabel;
+  const spinner = loading && showLoadingSpinner
+    ? <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" aria-hidden />
+    : null;
+
+  if (alert) {
+    return (
+      <AlertDialog open={open} onOpenChange={onOpenChange}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="wrap-anywhere">{title}</AlertDialogTitle>
+            <AlertDialogDescription className="wrap-anywhere">{description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+          {status ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel className={actionClassName} disabled={loading}>
+              {cancelLabel}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              variant={confirmVariant}
+              data-testid={confirmTestId}
+              onClick={onConfirm}
+              disabled={loading || confirmDisabled}
+              className={actionClassName}
+            >
+              {spinner}
+              {actionLabel}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    );
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false}>
@@ -44,6 +103,8 @@ export function ConfirmDialog({
           <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
           <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
         </DialogHeader>
+        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        {status ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
         <DialogFooter>
           <Button
             variant="outline"
@@ -56,10 +117,12 @@ export function ConfirmDialog({
           <Button
             variant={confirmVariant}
             size="sm"
+            data-testid={confirmTestId}
             onClick={onConfirm}
             disabled={loading || confirmDisabled}
           >
-            {loading ? (loadingLabel ?? `${confirmLabel}...`) : confirmLabel}
+            {spinner}
+            {actionLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

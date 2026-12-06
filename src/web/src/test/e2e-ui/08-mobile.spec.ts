@@ -266,7 +266,7 @@ test.describe("mobile layout", () => {
     expect(text.resources.messages.map((message: { id: string }) => message.id).sort()).toEqual([parentMessageId, parentReplyTo].sort())
     await expect(page.getByTestId(tid.composerInput)).toBeVisible()
     await page.getByRole("button", { name: "More channel options", exact: true }).click()
-    await page.getByRole("menuitem", { name: "Pinned messages", exact: true }).click()
+    await page.getByRole("menuitemcheckbox", { name: "Pinned messages", exact: true }).click()
     const publishedPins = page.getByRole("dialog")
     await expect(publishedPins.getByRole("button").filter({ hasText: "mobile seq command target" })).toBeVisible()
     await expect(page.getByTestId(tid.businessSchemaUpdate)).toHaveCount(0)

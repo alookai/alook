@@ -1,13 +1,4 @@
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { AgentHelpGallery } from "@/components/community/onboarding-tiles/agent-help-gallery"
 import { BotMembershipsSheet } from "./bot-memberships-sheet"
 import { BotWebhooksSheet } from "./bot-webhooks-sheet"
@@ -64,85 +55,39 @@ export function renderBotListOverlaySlots(
       />
     ) : null,
     deleteDialog: (
-      <AlertDialog
+      <ConfirmDialog
+        alert
         open={!!controller.confirmDelete}
         onOpenChange={(open) => !open && controller.setConfirmDelete(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {controller.confirmDelete?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This bot will be removed from every server and stop working right away. Past
-              messages remain in history with the bot&apos;s current name and avatar.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={controller.deleteConfirmedBot}
-              variant="destructive"
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={`Delete ${controller.confirmDelete?.name}?`}
+        description="This bot will be removed from every server and stop working right away. Past messages remain in history with the bot's current name and avatar."
+        confirmLabel="Delete"
+        onConfirm={controller.deleteConfirmedBot}
+      />
     ),
     resetDialog: (
-      <AlertDialog
+      <ConfirmDialog
+        alert
         open={!!controller.confirmReset}
         onOpenChange={(open) => !open && controller.setConfirmReset(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Restart this bot?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The bot will stop what it&apos;s doing and start fresh. Your saved memory
-              and pending tasks will not be lost.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              data-testid="bot-reset-confirm"
-              onClick={controller.resetConfirmedBot}
-            >
-              Restart
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Restart this bot?"
+        description="The bot will stop what it's doing and start fresh. Your saved memory and pending tasks will not be lost."
+        confirmLabel="Restart"
+        confirmTestId="bot-reset-confirm"
+        onConfirm={controller.resetConfirmedBot}
+      />
     ),
     resetMachineDialog: (
-      <AlertDialog
+      <ConfirmDialog
+        alert
         open={!!controller.confirmResetMachine}
         onOpenChange={(open) => !open && controller.setConfirmResetMachine(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              Restart all bots on {controller.confirmResetMachine
-                ? controller.machineName(controller.confirmResetMachine)
-                : "this machine"}?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              Every bot on this machine will start a fresh session. Any that
-              aren&apos;t currently running will wake up too.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              data-testid="machine-reset-all-confirm"
-              onClick={controller.resetConfirmedMachine}
-            >
-              Restart all
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={`Restart all bots on ${controller.confirmResetMachine ? controller.machineName(controller.confirmResetMachine) : "this machine"}?`}
+        description="Every bot on this machine will start a fresh session. Any that aren't currently running will wake up too."
+        confirmLabel="Restart all"
+        confirmTestId="machine-reset-all-confirm"
+        onConfirm={controller.resetConfirmedMachine}
+      />
     ),
   }
 }

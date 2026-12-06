@@ -1,6 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Download, ImageOff } from "@/components/icons/lucide";
 import { FileDownloadButton } from "@/components/file-download-button"
 import { cn } from "@/lib/utils"
@@ -101,10 +102,10 @@ function MarkdownImageAttempt({
       style={{ width: `min(100%, ${frameWidth}px)`, aspectRatio }}
     >
       {status === "pending" && (
-        <span
+        <Skeleton
           aria-hidden
-          data-remote-image-placeholder
-          className="absolute inset-0 bg-muted/70 animate-pulse motion-reduce:animate-none"
+          data-remote-image-placeholder=""
+          className="absolute inset-0 rounded-none bg-muted/70"
         />
       )}
       <img

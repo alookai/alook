@@ -1,5 +1,6 @@
 "use client"
 import { observeVisibilitySentinel } from "@/lib/observe-visibility-sentinel"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { createStore, useSelector } from "@tanstack/react-store"
@@ -7,10 +8,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import { elementScroll, useVirtualizer, type Rect, type Virtualizer } from "@tanstack/react-virtual"
-import { Shield, UserMinus, Check, Search, UserPlus, LogOut } from "@/components/icons/lucide";
+import { Shield, UserMinus, Search, UserPlus, LogOut } from "@/components/icons/lucide";
 import {
   ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
   ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent,
+  ContextMenuRadioGroup, ContextMenuRadioItem,
 } from "@/components/ui/context-menu"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -463,10 +465,10 @@ function MemberRow({
         secondary={hasStatus(mem.statusEmoji, mem.statusText) ? `${mem.statusEmoji} ${mem.statusText}` : (mem.sub || undefined)}
       />
       {mem.isCreator && (
-        <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">Owner</span>
+        <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">Owner</Badge>
       )}
       {mem.kind === "bot" && (
-        <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">Bot</span>
+        <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">Bot</Badge>
       )}
     </button>
   )
@@ -521,12 +523,19 @@ function MemberRow({
             Role
           </ContextMenuSubTrigger>
           <ContextMenuSubContent>
-            {SETTABLE_ROLES.map((r) => (
-              <ContextMenuItem key={r} onClick={() => onSetRole?.(mem.id, r)}>
-                <span className="flex-1">{capitalize(r)}</span>
-                {mem.role === r && <Check className="size-4" />}
-              </ContextMenuItem>
-            ))}
+            <ContextMenuRadioGroup
+              value={mem.role}
+              onValueChange={(value) => {
+                const r = value as Role
+                onSetRole?.(mem.id, r)
+              }}
+            >
+              {SETTABLE_ROLES.map((r) => (
+                <ContextMenuRadioItem key={r} value={r} closeOnClick>
+                  {capitalize(r)}
+                </ContextMenuRadioItem>
+              ))}
+            </ContextMenuRadioGroup>
           </ContextMenuSubContent>
         </ContextMenuSub>
         <ContextMenuSeparator />
