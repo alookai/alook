@@ -78,6 +78,7 @@ export function syncThemeColorToVisibleBackground(
 export function ThemeColorSync() {
   const { resolvedTheme } = useTheme();
   const pathname = usePathname();
+  const isCommunityRoute = pathname === "/c" || Boolean(pathname?.startsWith("/c/"));
 
   useEffect(() => {
     if (!resolvedTheme) return;
@@ -121,7 +122,7 @@ export function ThemeColorSync() {
       observer.disconnect();
       if (frame !== null) window.cancelAnimationFrame(frame);
     };
-  }, [pathname, resolvedTheme]);
+  }, [isCommunityRoute, resolvedTheme]);
 
   return null;
 }

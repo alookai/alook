@@ -54,6 +54,7 @@ export function createVirtualizerBridgeProxy(): VirtualizerBridgeProxy {
     setTransientPinKeys: (keys) => {
       live?.setTransientPinKeys(keys)
     },
+    hasWarmObservedRect: () => live?.hasWarmObservedRect?.() ?? false,
   }
 }
 
@@ -915,12 +916,13 @@ export function useMessageListVirtualizer({
         const next = keys.length === 0 ? EMPTY_KEYS : [...keys]
         setExplicitTransientPins((prev) => (areStringArraysEqual(prev, next) ? prev : next))
       },
+      hasWarmObservedRect: () => initialObserved.hasObserved && typeof ResizeObserver !== "undefined",
     }
     bridgeProxy.attach(liveBridge)
     return () => {
       bridgeProxy.attach(null)
     }
-  }, [bridgeProxy, getScrollElement, virtualizer])
+  }, [bridgeProxy, getScrollElement, initialObserved.hasObserved, virtualizer])
 
   return { virtualizer, measureRowElement }
 }

@@ -911,4 +911,68 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     expect(targetedView.container.querySelector('[data-index="39"]')).toBeNull()
     targetedView.unmount()
   })
+
+  it("reuses cached warm-mount row heights without offsetHeight reads while measuring uncached rows accurately", () => {
+    const scopeKey = "test:warm-mixed-cached-uncached"
+    const items: FlatItem[] = [
+      makeMessageItem("m-cached", 1),
+      makeMessageItem("m-uncached", 2),
+    ]
+    recordObservedScrollRect(scopeKey, 480, 640)
+    recordMeasuredItemSize(scopeKey, items[0]!.key, 92, 480)
+
+    const offsetHeightReadsByIndex = new Map<number, number>()
+    const control = createMockScrollBridgeControl()
+
+    function MixedWarmHarness() {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) installScrollerMetrics(node)
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
+        getScrollElement,
+        items,
+        scopeKey,
+        tailPaddingEnd: 0,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+      })
+      const bindContainer = useCallback((node: HTMLDivElement | null) => {
+        virtualizer.containerRef(node)
+      }, [virtualizer])
+      const bindRow = useCallback((node: HTMLElement | null) => {
+        if (node) {
+          const idx = Number(node.getAttribute("data-index"))
+          Object.defineProperty(node, "offsetHeight", {
+            configurable: true,
+            get() {
+              offsetHeightReadsByIndex.set(idx, (offsetHeightReadsByIndex.get(idx) ?? 0) + 1)
+              return idx === 0 ? 92 : 118
+            },
+          })
+        }
+        measureRowElement(node)
+      }, [measureRowElement])
+      const rows = virtualizer.getVirtualItems()
+      return (
+        <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 640, width: 480 }}>
+          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+            {rows.map((row) => (
+              <div key={row.key} data-index={row.index} ref={bindRow}>
+                {items[row.index]?.key}
+              </div>
+            ))}
+          </div>
+        </div>
+      )
+    }
+
+    const view = render(<MixedWarmHarness />)
+    expect(offsetHeightReadsByIndex.get(0) ?? 0).toBe(0)
+    expect(offsetHeightReadsByIndex.get(1) ?? 0).toBeGreaterThan(0)
+    expect(HEIGHT_CACHE.getCachedItemSize?.(scopeKey, items[1]!.key, 480)).toBe(118)
+    view.unmount()
+  })
 })

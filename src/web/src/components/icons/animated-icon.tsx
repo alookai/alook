@@ -10,6 +10,22 @@ type CompatibleIconProps = Omit<LucideProps, "absoluteStrokeWidth"> & { absolute
 type AnimatedIconProps = CompatibleIconProps & { duration?: number; isAnimated?: boolean }
 type Artwork = (controls: ReturnType<typeof useAnimation>, duration: number) => ReactNode
 
+function isPointerEventsNone(el: Element): boolean {
+  if ((el instanceof HTMLElement || el instanceof SVGElement) && el.style.pointerEvents === "none") {
+    return true
+  }
+  if (el.classList.contains("pointer-events-none")) return true
+  const parent = el.parentElement
+  if (
+    el instanceof SVGElement
+    && parent
+    && (parent.classList.contains("[&>svg]:pointer-events-none") || parent.classList.contains("[&_svg]:pointer-events-none"))
+  ) {
+    return true
+  }
+  return false
+}
+
 export function createAnimatedIcon(names: string[], useArtwork: Artwork) {
   const AnimatedIcon = forwardRef<SVGSVGElement, AnimatedIconProps>(function AnimatedIcon(
     { size: ownSize, color: ownColor, strokeWidth: ownStrokeWidth, absoluteStrokeWidth: ownAbsoluteStrokeWidth, nonScalingStroke: ownNonScalingStroke, className, width: ownWidth, height: ownHeight, children, duration = 1, isAnimated = true, ...props },
@@ -33,7 +49,7 @@ export function createAnimatedIcon(names: string[], useArtwork: Artwork) {
       if (!element) return
       const control = element.closest("button,a[href],[role='button'],[role='menuitem'],[role='menuitemcheckbox'],[role='menuitemradio'],[role='option']")
       let target: Element = control ?? element
-      while (!control && getComputedStyle(target).pointerEvents === "none" && target.parentElement) target = target.parentElement
+      while (!control && isPointerEventsNone(target) && target.parentElement) target = target.parentElement
       const enter = () => {
         if (!isAnimated || reduced || element.closest(":disabled,[aria-disabled='true'],[data-disabled]:not([data-disabled='false']),[inert]")) return
         void controls.start("animate")

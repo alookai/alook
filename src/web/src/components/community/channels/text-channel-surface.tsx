@@ -1,7 +1,8 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useCallback, useEffect, type ComponentProps, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, type ComponentProps, type ReactNode } from "react"
+import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
 import { ChannelHeader, type ChannelNotifLevel } from "@/components/community/channels/channel-header"
@@ -80,7 +81,9 @@ export function TextChannelSurface({
   resolveUserName: (userId: string) => string
   embedded?: boolean
 }) {
-  const breakpoint = useBreakpoint()
+  const routeFrame = useContext(CommunityRouteContext)
+  const detectedBreakpoint = useBreakpoint()
+  const breakpoint = routeFrame?.breakpoint ?? detectedBreakpoint
   const routeActive = useConversationActivity()
   const [rightPanel, setRightPanel] = useAtom(useCreateAtom<RightPanel>(null))
   const mentionInsertion = useAuthorMentionInsertion({
@@ -198,6 +201,7 @@ export function TextChannelSurface({
               replyingTo={controller.replyTo ?? undefined}
               onCancelReply={() => controller.setReplyTo(null)}
               autoFocus={breakpoint === "desktop" && !embedded}
+              deferEditorMount={breakpoint === "mobile"}
               draftKey={`${serverId}/${channelId}`}
             />
           )}

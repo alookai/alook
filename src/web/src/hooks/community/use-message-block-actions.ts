@@ -258,14 +258,19 @@ export function useBlockVerticalOverflow(
       setOverflowing((prev) => (prev === next ? prev : next))
     }
 
-    measure()
-
     let observedTarget: HTMLElement | null = resolveTarget()
     let observedChild: Element | null = observedTarget?.firstElementChild ?? null
 
     const resizeObserver = typeof ResizeObserver !== "undefined"
       ? new ResizeObserver(() => measure())
       : null
+
+    if (resizeObserver && observedTarget) {
+      resizeObserver.observe(observedTarget)
+      if (observedChild) resizeObserver.observe(observedChild)
+    } else {
+      measure()
+    }
 
     const syncObserved = () => {
       if (!resizeObserver) return
@@ -283,15 +288,12 @@ export function useBlockVerticalOverflow(
       }
     }
 
-    if (resizeObserver) {
-      if (observedTarget) resizeObserver.observe(observedTarget)
-      if (observedChild) resizeObserver.observe(observedChild)
-    }
-
     const mutationObserver = typeof MutationObserver !== "undefined"
       ? new MutationObserver(() => {
           syncObserved()
-          measure()
+          if (!resizeObserver || !observedTarget) {
+            measure()
+          }
         })
       : null
 

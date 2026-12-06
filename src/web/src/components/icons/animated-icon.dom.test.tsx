@@ -98,4 +98,24 @@ describe("animated icon integration", () => {
     fireEvent.mouseEnter(view.getByRole("button", { name: "Action" }))
     expect(animation.controls.start).not.toHaveBeenCalled()
   })
+
+  it("resolves pointer-events-none ancestors without invoking getComputedStyle on mount", () => {
+    const computedSpy = vi.spyOn(window, "getComputedStyle")
+    try {
+      const view = render(
+        <div>
+          <div data-testid="tw-field"><Fixture className="pointer-events-none" /></div>
+          <div data-testid="parent-svg-field" className="[&_svg]:pointer-events-none"><Fixture /></div>
+        </div>,
+      )
+      expect(computedSpy).not.toHaveBeenCalled()
+      fireEvent.mouseEnter(view.getByTestId("tw-field"))
+      expect(animation.controls.start).toHaveBeenCalledWith("animate")
+      animation.controls.start.mockClear()
+      fireEvent.mouseEnter(view.getByTestId("parent-svg-field"))
+      expect(animation.controls.start).toHaveBeenCalledWith("animate")
+    } finally {
+      computedSpy.mockRestore()
+    }
+  })
 })

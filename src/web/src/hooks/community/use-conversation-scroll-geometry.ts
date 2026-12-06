@@ -37,6 +37,7 @@ export type VirtualizerScrollBridge = {
   estimatePrefixHeight: (items: readonly FlatItem[], count: number) => number
   syncScrollOffset: (offset: number) => void
   setTransientPinKeys: (keys: readonly string[]) => void
+  hasWarmObservedRect?: () => boolean
 }
 
 export type ScrollState =

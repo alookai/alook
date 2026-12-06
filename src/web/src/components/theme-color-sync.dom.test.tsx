@@ -174,3 +174,36 @@ it("collapses duplicate media-scoped theme-color metas and syncs documentElement
   expect(metas[0]!.hasAttribute("media")).toBe(false);
   expect(document.documentElement.style.backgroundColor).toBe("rgb(0, 0, 0)");
 });
+
+it("skips synchronous theme-color re-sync on in-community pathname transitions while syncing across the /c boundary", async () => {
+  history.replaceState(null, "", "/c/channels/s1/c1");
+  document.body.style.backgroundColor = "rgb(224, 213, 192)";
+  const computedSpy = vi.spyOn(window, "getComputedStyle");
+  const view = surfaces();
+  await waitFor(() => expect(color()).toBe("rgb(250, 246, 238)"));
+  computedSpy.mockClear();
+
+  history.replaceState(null, "", "/c/channels/s1/c1/t/m1");
+  view.rerender(<div data-slot="community-shell-root">
+    <div style={{ backgroundColor: "rgb(250, 246, 238)" }}>
+      <div data-testid="list" data-community-mobile-surface="list" />
+    </div>
+    <div style={{ backgroundColor: "rgb(255, 253, 248)" }}>
+      <div data-testid="detail" hidden />
+    </div>
+    <ThemeColorSync />
+  </div>);
+  expect(computedSpy).not.toHaveBeenCalled();
+
+  history.replaceState(null, "", "/");
+  view.rerender(<div data-slot="community-shell-root">
+    <div style={{ backgroundColor: "rgb(250, 246, 238)" }}>
+      <div data-testid="list" data-community-mobile-surface="list" />
+    </div>
+    <div style={{ backgroundColor: "rgb(255, 253, 248)" }}>
+      <div data-testid="detail" hidden />
+    </div>
+    <ThemeColorSync />
+  </div>);
+  await waitFor(() => expect(color()).toBe("rgb(224, 213, 192)"));
+});
