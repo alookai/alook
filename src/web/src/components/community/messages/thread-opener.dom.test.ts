@@ -445,6 +445,52 @@ describe("ThreadOpener image attachment layout", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it("keeps an active long press alive across mid-hold ThreadOpener re-renders", () => {
+    vi.useFakeTimers()
+    useMessageMock.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      message: {
+        id: "opener_rerender",
+        type: "chat",
+        authorId: "user_1",
+        authorName: "Alice",
+        content: "Thread opener",
+        createdAt: "2026-08-08T00:00:00.000Z",
+      },
+    })
+    const onInsertMentionText = vi.fn()
+    const onOpenProfile = vi.fn()
+    const renderOpener = (mentionText: string) => React.createElement(ThreadOpener, {
+      parentMessageId: "opener_rerender",
+      parentChannelId: "parent_1",
+      serverId: "server_1",
+      viewerUserId: "viewer_1",
+      onOpenProfile,
+      resolveAuthorMentionText: () => mentionText,
+      onInsertMentionText,
+    })
+    let renderer: ReturnType<typeof render>
+    act(() => {
+      renderer = render(renderOpener("@Alice#0042"))
+    })
+    const avatar = renderer!.getByRole("button", { name: "Open Alice profile; long press to mention", exact: true })
+
+    fireEvent.pointerDown(avatar, { pointerType: "touch", pointerId: 7, clientX: 20, clientY: 20 })
+    act(() => vi.advanceTimersByTime(250))
+    act(() => {
+      renderer!.rerender(renderOpener("@Alice#0042"))
+    })
+    act(() => vi.advanceTimersByTime(250))
+
+    expect(onInsertMentionText).toHaveBeenCalledOnce()
+    expect(onInsertMentionText).toHaveBeenCalledWith("@Alice#0042")
+    fireEvent.pointerUp(avatar, { pointerType: "touch", pointerId: 7 })
+    fireEvent.click(avatar)
+    expect(onOpenProfile).not.toHaveBeenCalled()
+    act(() => renderer!.unmount())
+  })
+
   it("guards photo opener avatars and omits long-press mention on own opener avatar while keeping tap-to-profile", () => {
     vi.useFakeTimers()
     profileState.name = "Viewer"
