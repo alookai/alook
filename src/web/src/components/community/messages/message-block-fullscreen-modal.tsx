@@ -1,5 +1,6 @@
 "use client"
 
+import "./streamdown-message.css"
 import { useState, type MouseEvent, type ReactNode } from "react"
 import { XIcon } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"

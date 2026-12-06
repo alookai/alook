@@ -120,7 +120,7 @@ function ServerRailFrame({
         <ScrollAreaViewport
           ref={scrollRef}
           data-testid={tid.serverRailScroll}
-          className={`h-auto min-h-0 w-full shrink overflow-y-auto overflow-x-clip scroll-fade-y scroll-fade-4 ${items ? "pt-2 pb-1 " : ""}thin-scrollbar`}
+          className={`h-auto min-h-0 w-full shrink overflow-y-auto overflow-x-clip overscroll-contain scroll-fade-y scroll-fade-4 ${items ? "pt-2 pb-1 " : ""}thin-scrollbar`}
         >
           {items}
         </ScrollAreaViewport>

@@ -94,7 +94,7 @@ export function SettingsShell<Value extends string>({
         data-alook="settings-nav"
         className="col-start-1 row-start-2 min-h-0 min-w-0 sm:row-span-2 sm:row-start-1"
       >
-        <ScrollAreaViewport className="overflow-x-clip sm:overflow-y-auto">
+        <ScrollAreaViewport className="overflow-x-clip overscroll-contain sm:overflow-y-auto">
           <ScrollAreaContent className={SETTINGS_NAV_CLASS}>
             <div className={SETTINGS_NAV_LABEL_CLASS} data-testid={tid.settingsLabel}>{label}</div>
             <TabsList variant="line" className={SETTINGS_TABS_LIST_CLASS}>
@@ -122,7 +122,7 @@ export function SettingsShell<Value extends string>({
       <ScrollAreaRoot data-alook="settings-content" className="col-start-1 row-start-3 min-h-0 min-w-0 rounded-none bg-background sm:col-start-2 sm:row-start-2 sm:rounded-tl-xl">
         <ScrollAreaViewport
           data-testid={tid.settingsContent}
-          className="overflow-x-clip overflow-y-auto"
+          className="overflow-x-clip overflow-y-auto overscroll-contain"
         >
           <ScrollAreaContent className="min-h-full px-4 pt-6 pb-4 sm:p-8 sm:pt-4 has-[>[data-slot=tabs-content][class~='h-full']:not([hidden])]:h-full">
             {children}

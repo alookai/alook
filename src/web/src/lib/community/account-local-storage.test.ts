@@ -38,6 +38,7 @@ describe("account-local-storage", () => {
     setLastMeLocation("/c/me/dm_1")
     commitLastCommunityRoute("user-a", "/c/channels/srv_1/ch_1")
     backing.set(draftStorageKey("ch_1"), JSON.stringify({ type: "doc", content: [] }))
+    backing.set("community:collapsedCategories:server%3Asrv_1", JSON.stringify(["cat_1"]))
     backing.set("alook-theme", "dark")
     scheduleComposerDraftWrite("ch_2", { type: "doc", content: [{ type: "paragraph" }] }, 500)
 
@@ -50,6 +51,7 @@ describe("account-local-storage", () => {
     expect(backing.has(lastCommunityRouteKey("user-a"))).toBe(false)
     expect(backing.has(draftStorageKey("ch_1"))).toBe(false)
     expect(backing.has(draftStorageKey("ch_2"))).toBe(false)
+    expect(backing.has("community:collapsedCategories:server%3Asrv_1")).toBe(false)
     expect(readComposerDraft("ch_2")).toBeNull()
     expect(backing.has(LOCAL_STORAGE_OWNER_KEY)).toBe(false)
     expect(backing.get("alook-theme")).toBe("dark")

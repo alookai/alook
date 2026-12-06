@@ -1,5 +1,6 @@
 "use client"
 
+import "./streamdown-message.css"
 import {
   Children,
   isValidElement,

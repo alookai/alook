@@ -6,6 +6,7 @@ export const LOCAL_STORAGE_OWNER_KEY = "community:localStorageOwner"
 
 const ACCOUNT_SCOPED_PREFIXES = [
   "community:lastChannel:",
+  "community:collapsedCategories:",
   "c-composer-draft:",
 ] as const
 

@@ -20,13 +20,37 @@ type Options = {
   onCancel: () => void
 }
 
-export function railInstructionAt(state: RailState, source: RailEntity, target: RailEntity, ratio: number): RailInstruction | null {
+const RAIL_DND_BOUNDARY_DEADBAND = 0.06
+
+export function railInstructionAt(
+  state: RailState,
+  source: RailEntity,
+  target: RailEntity,
+  ratio: number,
+  previousOperation?: RailInstruction["operation"] | null,
+): RailInstruction | null {
   const available = railOperationAvailability(state, source, target)
   const folderId = target.kind === "server" ? state.folderIds.find((id) => state.folders[id]?.includes(target.id)) : undefined
-  const operation = source.kind === "server" && target.kind === "folder" ? "combine"
-    : folderId ? ratio < 0.5 ? "reorder-before" : "reorder-after"
-    : ratio < 0.25 ? "reorder-before" : ratio > 0.75 ? "reorder-after"
-    : source.kind === "server" ? "combine" : ratio < 0.5 ? "reorder-before" : "reorder-after"
+  let operation: "combine" | "reorder-before" | "reorder-after"
+  if (source.kind === "server" && target.kind === "folder") {
+    operation = "combine"
+  } else if (folderId || source.kind !== "server") {
+    if (
+      (previousOperation === "reorder-before" || previousOperation === "reorder-after")
+      && Math.abs(ratio - 0.5) < RAIL_DND_BOUNDARY_DEADBAND
+    ) {
+      operation = previousOperation
+    } else {
+      operation = ratio < 0.5 ? "reorder-before" : "reorder-after"
+    }
+  } else {
+    const nearUpper = Math.abs(ratio - 0.25) < RAIL_DND_BOUNDARY_DEADBAND
+    const nearLower = Math.abs(ratio - 0.75) < RAIL_DND_BOUNDARY_DEADBAND
+    if (previousOperation === "reorder-before" && nearUpper) operation = "reorder-before"
+    else if (previousOperation === "combine" && (nearUpper || nearLower)) operation = "combine"
+    else if (previousOperation === "reorder-after" && nearLower) operation = "reorder-after"
+    else operation = ratio < 0.25 ? "reorder-before" : ratio > 0.75 ? "reorder-after" : "combine"
+  }
   if (operation === "reorder-after") {
     const last = folderId ? state.folders[folderId]?.at(-1) === target.id : railTopLevel(state).at(-1)?.id === target.id
     if (last) {
@@ -99,6 +123,7 @@ export function useServerRailDnd(options: Options) {
   useLayoutEffect(() => () => { finish(null, false); returning.set(() => null) }, [finish, returning])
   return useMemo(() => ({
     owner, latest, updatePreview, finish, returning,
+    getPreview: () => preview.current,
     registerHoverHandler: (handlerId: string | symbol, onOffsetChange: () => void) => {
       hoverHandlers.current.set(handlerId, onOffsetChange)
       return () => {
@@ -153,7 +178,19 @@ export function RailDndBinding({ dnd, entity, element, handle }: {
   const instruction = useCallback((item: RailDrag, y: number | undefined) => {
     if (item.owner !== dnd.owner || y === undefined || !element.current) return null
     const rect = element.current.getBoundingClientRect()
-    return railInstructionAt(dnd.latest.current.getState(), item.entity, { kind, id }, (y - rect.top) / rect.height)
+    const currentPreview = dnd.getPreview()
+    const previousOperation = currentPreview
+      && currentPreview.target.kind === kind
+      && currentPreview.target.id === id
+      ? currentPreview.operation
+      : null
+    return railInstructionAt(
+      dnd.latest.current.getState(),
+      item.entity,
+      { kind, id },
+      (y - rect.top) / rect.height,
+      previousOperation,
+    )
   }, [dnd, element, kind, id])
   const [{ over, handlerId }, drop] = useDrop<RailDrag, RailDrop, { over: boolean; handlerId: string | symbol | null }>(() => ({
     accept: RAIL_ITEM,

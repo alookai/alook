@@ -5548,7 +5548,10 @@
       "application": "Web",
       "candidates": [
         "CommunityModuleRoute",
-        "CommunityRouteRedirect"
+        "CommunityRouteRedirect",
+        "PrivacyRoute",
+        "ScheduleRoute",
+        "ServerSettingsRoute"
       ],
       "kind": "composition",
       "examples": [

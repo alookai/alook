@@ -115,6 +115,7 @@ export function InboxUnreadCardDeck<T>({
   const settleTimerRef = useRef<number | null>(null)
   const settleCleanupRef = useRef<(() => void) | null>(null)
   const interactionBlurCleanupRef = useRef<(() => void) | null>(null)
+  const pendingCommitRef = useRef<{ nextIndex: number; commit: () => void } | null>(null)
   const settlingRef = useRef(false)
   const rafRef = useRef<number | null>(null)
 
@@ -150,6 +151,7 @@ export function InboxUnreadCardDeck<T>({
   }, [])
 
   const resetDeckImmediate = useCallback(() => {
+    pendingCommitRef.current = null
     if (settleCleanupRef.current) {
       settleCleanupRef.current()
       settleCleanupRef.current = null
@@ -207,6 +209,19 @@ export function InboxUnreadCardDeck<T>({
       detachInteractionBlurGuard()
     }
   }, [detachInteractionBlurGuard])
+
+  const flushPendingSettle = useCallback((): number => {
+    const pending = pendingCommitRef.current
+    if (pending) {
+      pendingCommitRef.current = null
+      pending.commit()
+      return pending.nextIndex
+    }
+    if (settlingRef.current) {
+      resetDeckImmediate()
+    }
+    return clampedIndex
+  }, [clampedIndex, resetDeckImmediate])
 
   const bindViewport = useCallback((node: HTMLDivElement | null) => {
     viewportRef.current = node
@@ -292,22 +307,29 @@ export function InboxUnreadCardDeck<T>({
         window.cancelAnimationFrame(rafRef.current)
         rafRef.current = null
       }
+      pendingCommitRef.current = null
       settlingRef.current = false
     }
   }, [detachInteractionBlurGuard])
 
-  const animateToStep = useCallback((direction: "next" | "prev" | "cancel", fromGesture = false) => {
+  const animateToStep = useCallback((
+    direction: "next" | "prev" | "cancel",
+    fromGesture = false,
+    baseIndex = clampedIndex,
+  ) => {
     setEntering(false)
     const el = viewportRef.current
     const measuredWidth = el?.clientWidth ?? 0
+    const targetHasNext = baseIndex < items.length - 1
+    const targetHasPrev = baseIndex > 0
     const nextIndex = direction === "next"
-      ? clampedIndex + 1
+      ? baseIndex + 1
       : direction === "prev"
-        ? clampedIndex - 1
-        : clampedIndex
+        ? baseIndex - 1
+        : baseIndex
 
-    if (direction === "next" && !hasNext) return
-    if (direction === "prev" && !hasPrev) return
+    if (direction === "next" && !targetHasNext) return
+    if (direction === "prev" && !targetHasPrev) return
 
     if (direction === "cancel") {
       if (!el || measuredWidth === 0 || prefersReducedMotion()) {
@@ -333,7 +355,36 @@ export function InboxUnreadCardDeck<T>({
     settlingRef.current = true
     el.setAttribute("data-deck-phase", "settling")
 
+    let completed = false
+    const completeCommit = () => {
+      if (completed) return
+      completed = true
+      if (pendingCommitRef.current?.commit === completeCommit) {
+        pendingCommitRef.current = null
+      }
+      if (settleCleanupRef.current) {
+        settleCleanupRef.current()
+        settleCleanupRef.current = null
+      }
+      if (settleTimerRef.current !== null) {
+        window.clearTimeout(settleTimerRef.current)
+        settleTimerRef.current = null
+      }
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+      // Commit the new active index synchronously and clear CSS vars in the
+      // exact same paint frame so the card stack never flashes back 1 frame.
+      flushSync(() => {
+        onActiveIndexChange(nextIndex)
+      })
+      resetDeckImmediate()
+    }
+    pendingCommitRef.current = { nextIndex, commit: completeCommit }
+
     const commitMotion = () => {
+      if (completed) return
       el.setAttribute("data-deck-dir", direction)
       el.setAttribute("data-deck-commit", direction)
       if (direction === "next") {
@@ -345,25 +396,6 @@ export function InboxUnreadCardDeck<T>({
       const incomingSlot = el.querySelector<HTMLElement>(
         `[data-deck-slot="${direction === "next" ? "1" : "-1"}"]`,
       )
-      let completed = false
-      const completeCommit = () => {
-        if (completed) return
-        completed = true
-        if (settleCleanupRef.current) {
-          settleCleanupRef.current()
-          settleCleanupRef.current = null
-        }
-        if (settleTimerRef.current !== null) {
-          window.clearTimeout(settleTimerRef.current)
-          settleTimerRef.current = null
-        }
-        // Commit the new active index synchronously and clear CSS vars in the
-        // exact same paint frame so the card stack never flashes back 1 frame.
-        flushSync(() => {
-          onActiveIndexChange(nextIndex)
-        })
-        resetDeckImmediate()
-      }
 
       if (incomingSlot) {
         const onTransitionEnd = (event: TransitionEvent) => {
@@ -389,11 +421,10 @@ export function InboxUnreadCardDeck<T>({
     } else {
       commitMotion()
     }
-  }, [applyVars, clampedIndex, hasNext, hasPrev, onActiveIndexChange, resetDeckImmediate])
+  }, [applyVars, clampedIndex, items.length, onActiveIndexChange, resetDeckImmediate])
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     suppressClickRef.current = false
-    if (settlingRef.current) return
     if (!isTouchLikePointer(event)) return
     if (items.length <= 1) return
     if (hasActiveSelection(event.target) || isInteractiveSwipeExclusion(event.target)) return
@@ -404,6 +435,8 @@ export function InboxUnreadCardDeck<T>({
     const viewportWidth = root.ownerDocument.defaultView?.innerWidth ?? root.clientWidth
     if (viewportWidth > 0 && event.clientX < EDGE_GUARD_PX) return
 
+    flushPendingSettle()
+
     gestureRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -412,7 +445,7 @@ export function InboxUnreadCardDeck<T>({
       axis: "pending",
     }
     attachInteractionBlurGuard()
-  }, [attachInteractionBlurGuard, items.length])
+  }, [attachInteractionBlurGuard, flushPendingSettle, items.length])
 
   const onPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const gesture = gestureRef.current
@@ -558,17 +591,23 @@ export function InboxUnreadCardDeck<T>({
   }, [])
 
   const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (items.length <= 1 || settlingRef.current) return
+    if (items.length <= 1) return
     if (isInteractiveSwipeExclusion(event.target)) return
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
-    if (event.key === "ArrowRight" && hasNext) {
-      event.preventDefault()
-      animateToStep("next")
-    } else if (event.key === "ArrowLeft" && hasPrev) {
-      event.preventDefault()
-      animateToStep("prev")
+    if (event.key === "ArrowRight") {
+      const currentIndex = flushPendingSettle()
+      if (currentIndex < items.length - 1) {
+        event.preventDefault()
+        animateToStep("next", false, currentIndex)
+      }
+    } else if (event.key === "ArrowLeft") {
+      const currentIndex = flushPendingSettle()
+      if (currentIndex > 0) {
+        event.preventDefault()
+        animateToStep("prev", false, currentIndex)
+      }
     }
-  }, [animateToStep, hasNext, hasPrev, items.length])
+  }, [animateToStep, flushPendingSettle, items.length])
 
   const [mountedKeys, setMountedKeys] = useState<string[]>([])
   const slots: Array<{ index: number; slot: DeckSlotOffset }> = []
@@ -671,9 +710,10 @@ export function InboxUnreadCardDeck<T>({
                     : null
             const activatePeek = () => {
               viewportRef.current?.removeAttribute("data-deck-hover")
-              if (settlingRef.current) return
-              if (slot === 1) animateToStep("next")
-              else if (slot === -1) animateToStep("prev")
+              const currentIndex = flushPendingSettle()
+              if (index === currentIndex) return
+              if (index === currentIndex + 1) animateToStep("next", false, currentIndex)
+              else if (index === currentIndex - 1) animateToStep("prev", false, currentIndex)
               else {
                 setEntering(false)
                 onActiveIndexChange(index)
@@ -812,9 +852,10 @@ export function InboxUnreadCardDeck<T>({
                       aria-label={`${itemLabel[0]!.toUpperCase()}${itemLabel.slice(1)} ${index + 1} of ${items.length}`}
                       aria-current={active ? "true" : undefined}
                       onClick={() => {
-                        if (settlingRef.current || index === clampedIndex) return
-                        if (index === clampedIndex + 1) animateToStep("next")
-                        else if (index === clampedIndex - 1) animateToStep("prev")
+                        const currentIndex = flushPendingSettle()
+                        if (index === currentIndex) return
+                        if (index === currentIndex + 1) animateToStep("next", false, currentIndex)
+                        else if (index === currentIndex - 1) animateToStep("prev", false, currentIndex)
                         else onActiveIndexChange(index)
                       }}
                       className={cn(

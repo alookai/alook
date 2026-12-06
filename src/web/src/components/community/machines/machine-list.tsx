@@ -1,4 +1,5 @@
 "use client"
+import "./guide-me-avatar-motion.css"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { getCommunityRuntime, useCommunityRuntime } from "@/stores/community/runtime"
