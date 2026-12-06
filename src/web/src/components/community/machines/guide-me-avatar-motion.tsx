@@ -1,5 +1,6 @@
 "use client"
 
+import "./guide-me-avatar-motion.css"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef, type AnimationEvent, type RefObject } from "react"
 import { GeneratedAvatar } from "@/components/avatar"

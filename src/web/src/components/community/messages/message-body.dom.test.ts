@@ -1,4 +1,4 @@
-import staticContractInput0 from "../../../app/globals.css?raw"
+import staticContractInput0 from "./streamdown-message.css?raw"
 import { describe, it, expect, vi } from "vitest"
 import React from "react"
 import { act, fireEvent, screen } from "@/test/react-dom-harness"

@@ -1,5 +1,6 @@
 "use client"
 
+import "./bot-audit-preview.css"
 import { useMountedClock } from "@/hooks/use-mounted-clock"
 
 import { Activity, ChevronRight, Lock } from "@/components/icons/lucide";

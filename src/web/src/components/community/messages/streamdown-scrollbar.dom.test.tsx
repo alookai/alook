@@ -25,7 +25,8 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
   beforeAll(async () => {
     const here = dirname(fileURLToPath(import.meta.url))
     const globalsPath = resolve(here, "../../../app/globals.css")
-    const source = readFileSync(globalsPath, "utf8")
+    const streamdownCssPath = resolve(here, "./streamdown-message.css")
+    const source = `${readFileSync(globalsPath, "utf8")}\n${readFileSync(streamdownCssPath, "utf8")}`
     const compiler = await compile(source, {
       base: dirname(globalsPath),
       onDependency() {},

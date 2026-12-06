@@ -1,0 +1,313 @@
+.community-guide-me {
+  position: relative;
+  display: inline-flex;
+  isolation: isolate;
+}
+
+/* The avatar travels the button's own outline (a pill just outside it), so it
+ * circles the label instead of crossing it. */
+.community-guide-me-orbit {
+  position: absolute;
+  inset: -6px;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.community-guide-me-orbit-holder {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.community-guide-me-orbit-holder.is-intro {
+  opacity: 0;
+}
+
+.community-guide-me-orbit-holder.is-intro.is-ready {
+  animation: community-first-signup-orbit-handoff 4s linear forwards;
+}
+
+.community-guide-me-orbit-holder.is-intro .community-guide-me-orbit,
+.community-guide-me-orbit-holder.is-intro .community-guide-me-avatar {
+  animation-play-state: paused;
+}
+
+.community-guide-me-avatar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  offset-path: inset(0 round 999px);
+  offset-anchor: center;
+  offset-rotate: 0deg;
+  offset-distance: 12%;
+  animation: community-guide-me-trace 6s linear infinite;
+}
+
+.community-guide-me > button {
+  position: relative;
+  z-index: 0;
+}
+
+@keyframes community-guide-me-trace {
+  from {
+    offset-distance: 12%;
+  }
+  to {
+    offset-distance: 112%;
+  }
+}
+
+.community-first-signup-guide {
+  --guide-end-scale: 0.1875;
+  --guide-clearance-scale: 0.3076923077;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 40;
+  display: inline-flex;
+  width: 128px;
+  height: 128px;
+  opacity: 0;
+  pointer-events: none;
+  offset-anchor: top left;
+  offset-distance: 0%;
+  offset-rotate: 0deg;
+  will-change: offset-distance, opacity, translate;
+}
+
+.community-first-signup-guide.is-ready {
+  animation: community-first-signup-guide-travel 4s linear both;
+}
+
+.community-first-signup-guide-scale {
+  display: inline-flex;
+  width: 100%;
+  height: 100%;
+  transform-origin: top left;
+  will-change: transform;
+}
+
+.community-first-signup-guide-art {
+  display: inline-flex;
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 100%;
+  will-change: transform;
+}
+
+.community-first-signup-guide .alook-avatar-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.community-first-signup-guide.is-ready .community-first-signup-guide-art {
+  animation: community-first-signup-guide-body 4s linear both;
+}
+
+.community-first-signup-guide.is-ready .community-first-signup-guide-scale {
+  animation: community-first-signup-guide-scale 4s linear both;
+}
+
+.community-first-signup-guide.is-ready .alook-avatar-eyes {
+  animation: community-first-signup-guide-eyes 4s linear both;
+}
+
+@keyframes community-first-signup-guide-travel {
+  0% {
+    opacity: 0;
+    offset-distance: 0%;
+    translate: 0 18px;
+    animation-timing-function: var(--ease-out);
+  }
+
+  7.5%, 62.5% {
+    opacity: 1;
+    offset-distance: 0%;
+    translate: 0 0;
+  }
+
+  67.5% {
+    opacity: 1;
+    offset-distance: 0%;
+    translate: 0 0;
+    animation-timing-function: var(--guide-flight-ease);
+  }
+
+  97.5% {
+    opacity: 1;
+    offset-distance: 100%;
+    translate: 0 0;
+  }
+
+  100% {
+    opacity: 0;
+    offset-distance: 100%;
+    translate: 0 0;
+  }
+}
+
+@keyframes community-first-signup-guide-eyes {
+  0% { transform: translateX(0); }
+  11% {
+    transform: translateX(0);
+    animation-timing-function: var(--ease-in-out);
+  }
+  19% {
+    transform: translateX(-3px);
+    animation-timing-function: var(--ease-in-out);
+  }
+  30% { transform: translateX(0); }
+  36% {
+    transform: translateX(0);
+    animation-timing-function: var(--ease-in-out);
+  }
+  44% {
+    transform: translateX(3px);
+    animation-timing-function: var(--ease-in-out);
+  }
+  55%, 100% { transform: translateX(0); }
+}
+
+@keyframes community-first-signup-guide-body {
+  0%, 32%, 94%, 100% {
+    transform: none;
+  }
+
+  13%, 38% {
+    transform: none;
+    animation-timing-function: var(--ease-out);
+  }
+
+  17%, 28% {
+    transform: rotate(-5deg) scaleX(0.94) scaleY(1.04);
+  }
+
+  42%, 55% {
+    transform: rotate(5deg) scaleX(0.94) scaleY(1.04);
+  }
+
+  62.5% {
+    transform: none;
+    animation-timing-function: var(--ease-in);
+  }
+
+  67.5% {
+    transform: translateY(5px) scaleX(1.04) scaleY(0.92);
+    animation-timing-function: var(--guide-flight-ease);
+  }
+
+  74%, 88% {
+    transform: scaleX(0.96) scaleY(1.06);
+  }
+}
+
+@keyframes community-first-signup-guide-scale {
+  0%, 67.5% {
+    transform: scale(1);
+    animation-timing-function: var(--guide-flight-ease);
+  }
+
+  97.5%, 100% {
+    transform: scale(var(--guide-end-scale));
+  }
+}
+
+@keyframes community-first-signup-guide-scale-mobile {
+  0%, 67.5% {
+    transform: scale(1);
+    animation-timing-function: var(--guide-flight-ease);
+  }
+
+  82% {
+    transform: scale(var(--guide-clearance-scale));
+    animation-timing-function: var(--guide-flight-ease);
+  }
+
+  97.5%, 100% {
+    transform: scale(var(--guide-end-scale));
+  }
+}
+
+@keyframes community-first-signup-orbit-handoff {
+  0% { opacity: 0; }
+  97.4% {
+    opacity: 0;
+  }
+  97.5%, 100% { opacity: 1; }
+}
+
+
+
+
+
+@media (max-width: 639px) {
+  .community-first-signup-guide {
+    width: 104px;
+    height: 104px;
+  }
+
+  .community-first-signup-guide .alook-avatar-eyes {
+    animation-name: community-first-signup-guide-eyes-mobile;
+  }
+
+  .community-first-signup-guide.is-ready .community-first-signup-guide-scale {
+    animation-name: community-first-signup-guide-scale-mobile;
+  }
+
+}
+
+@keyframes community-first-signup-guide-eyes-mobile {
+  0% { transform: translateX(0); }
+  11% {
+    transform: translateX(0);
+    animation-timing-function: var(--ease-in-out);
+  }
+  19% {
+    transform: translateX(-2px);
+    animation-timing-function: var(--ease-in-out);
+  }
+  30% { transform: translateX(0); }
+  36% {
+    transform: translateX(0);
+    animation-timing-function: var(--ease-in-out);
+  }
+  44% {
+    transform: translateX(2px);
+    animation-timing-function: var(--ease-in-out);
+  }
+  55%, 100% { transform: translateX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .community-first-signup-guide {
+    display: none;
+  }
+
+  .community-guide-me-orbit-holder.is-intro.is-ready {
+    animation: community-first-signup-orbit-reduced 120ms var(--ease-out) forwards;
+  }
+
+  .community-guide-me-orbit,
+  .community-guide-me-avatar {
+    animation: none;
+  }
+
+  .community-guide-me-orbit {
+    inset: -10px -8px;
+  }
+
+  .community-guide-me-avatar {
+    top: -3px;
+    right: 0;
+    left: auto;
+    transform: none;
+  }
+
+}
+
+@keyframes community-first-signup-orbit-reduced {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

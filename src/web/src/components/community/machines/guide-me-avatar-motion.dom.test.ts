@@ -1,4 +1,4 @@
-import staticContractInput0 from "../../../app/globals.css?raw"
+import staticContractInput0 from "./guide-me-avatar-motion.css?raw"
 import { resolve } from "node:path"
 import React from "react"
 import { describe, expect, it, vi } from "vitest"
