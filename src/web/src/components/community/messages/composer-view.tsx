@@ -412,7 +412,12 @@ export function ComposerView({
         </div>
         {!hideAttach && (
           showAndroidAttachmentMenu ? (
-            <DropdownMenu modal={false} open={attachMenuOpen} onOpenChange={setAttachMenuOpen}>
+            <DropdownMenu
+              modal={false}
+              highlightItemOnHover={false}
+              open={attachMenuOpen}
+              onOpenChange={setAttachMenuOpen}
+            >
               {hoverCapable ? (
                 <Tooltip>
                   <DropdownMenuTrigger render={<TooltipTrigger render={androidAttachTriggerButton} />}>

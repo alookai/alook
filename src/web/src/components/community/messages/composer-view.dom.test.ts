@@ -1008,6 +1008,11 @@ describe("ComposerView", () => {
       })
       expect(itemPointerDown.defaultPrevented).toBe(false)
 
+      act(() => {
+        takePhotoItem.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true }))
+      })
+      expect(editorEl).toHaveFocus()
+
       const itemMouseDown = new MouseEvent("mousedown", {
         bubbles: true,
         cancelable: true,
