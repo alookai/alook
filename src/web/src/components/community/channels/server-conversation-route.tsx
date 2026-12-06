@@ -24,6 +24,6 @@ export function ServerConversationRoute({ serverId, serverParam, channelId, href
     state.transactions.has(serverId) || Boolean(ownerDeleteRouteScope?.serverId === serverId
       && state.tombstones.get(ownerDeleteRouteScope.token) === serverId))
   if (protectedRoute) return <CommunityPendingFrame href={href} />
-  return channelId ? <ChannelRoute key={JSON.stringify([viewer.id, serverId])}
+  return channelId ? <ChannelRoute key={viewer.id}
     serverParam={serverParam} channelId={channelId} targetHref={href} routeCommitted={routeCommitted} /> : children
 }

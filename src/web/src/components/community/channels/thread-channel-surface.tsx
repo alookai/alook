@@ -2,7 +2,8 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { useCallback, useEffect, type ComponentProps, type ReactNode } from "react"
+import { useCallback, useContext, useEffect, type ComponentProps, type ReactNode } from "react"
+import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useQueryClient } from "@tanstack/react-query"
 import { formatHandle } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -122,7 +123,9 @@ export function ThreadChannelSurface({
 }) {
   const router = useCommunityRouter()
   const queryClient = useQueryClient()
-  const breakpoint = useBreakpoint()
+  const routeFrame = useContext(CommunityRouteContext)
+  const detectedBreakpoint = useBreakpoint()
+  const breakpoint = routeFrame?.breakpoint ?? detectedBreakpoint
   const [rightPanel, setRightPanel] = useAtom(useCreateAtom<RightPanel>(null))
   const renameChannel = useRenameChannel()
   const renameView = useCommunityViewSource(JSON.stringify(["thread-rename", serverId, channelId]))
@@ -336,6 +339,7 @@ export function ThreadChannelSurface({
               replyingTo={controller.replyTo ?? undefined}
               onCancelReply={() => controller.setReplyTo(null)}
               autoFocus={breakpoint === "desktop"}
+              deferEditorMount={breakpoint === "mobile"}
               draftKey={`${serverId}/${channelId}`}
             />
           )}

@@ -136,6 +136,7 @@ function createScrollEngine(
   let presentOriginEpoch: number | null = null
   let initialSettled = false
   let entryResolved = false
+  let pendingInitialResizeSync = false
   let pendingReadReady = false
   let readReady = false
   let positionOutcome: PositionOutcome = "pending"
@@ -334,6 +335,7 @@ function createScrollEngine(
     state = { mode: "detached", reason: nextReason, anchor: captureVisibleAnchor(getRoot(), props.items, props.viewportInsetEnd, props.virtualizerBridge) }
     initialSettled = true
     entryResolved = true
+    pendingInitialResizeSync = false
     positionedTarget = targetIntent
     if (userHandover && props.active) {
       manualOriginEpoch = epoch
@@ -355,10 +357,39 @@ function createScrollEngine(
     }, remaining)
   }
 
+  const resolveInitialTailEntry = (root: HTMLDivElement, firstKey: string | null, tailKey: string | undefined) => {
+    pendingInitialResizeSync = false
+    entryResolved = true
+    state = { mode: "following", tailOffsetPx: 0 }
+    reconcileScroll("layout-append")
+    recordSyncedLayout(root, firstKey, tailKey)
+    initialSettled = true
+    setOutcomeOnce("success")
+    if (!props.scrollToMessageId) { pendingReadReady = true; scheduleFrame() }
+    updateNewDividerVisibility(false)
+  }
+
   const scheduleFrame = () => {
     if (rafId !== null) return
     rafId = window.requestAnimationFrame(() => {
       rafId = null
+      const root = getRoot()
+      if (
+        pendingInitialResizeSync
+        && !entryResolved
+        && root
+        && props.visible
+        && root.clientHeight > 0
+        && root.clientWidth > 0
+        && !props.initialPositionMessageId
+        && !props.scrollToMessageId
+      ) {
+        const hasMsgs = props.items.some((item) => item.kind === "message")
+        if ((props.initialScrollReady || props.dataState !== "pending") && hasMsgs) {
+          resolveInitialTailEntry(root, prevFirstKey, prevTailKey)
+          return
+        }
+      }
       const finishPendingReadReady = () => {
         pendingReadReady = false
         if (props.dataState !== "error" && (!props.scrollToMessageId || positionedTarget === props.scrollToMessageId)) setReadReady(true)
@@ -656,6 +687,7 @@ function createScrollEngine(
     hiddenResumeFollowing = null
     initialSettled = true
     entryResolved = true
+    pendingInitialResizeSync = false
     setReadReady(false)
     const op: PresentOp = { epoch: opEpoch, userInitiated, allowAttachedTail: false, fetchingSeen: false }
     if (request?.accepted) {
@@ -751,9 +783,9 @@ function createScrollEngine(
       if (!(props.preserveInitialPresentation && positionOutcome !== "pending")) {
         positionOutcome = "pending"
         uiStore.setState((cur) => (cur.positionOutcome === "pending" ? cur : { ...cur, positionOutcome: "pending" }))
-        initialSettled = false; entryResolved = false; pendingReadReady = false; setReadReady(false)
+        initialSettled = false; entryResolved = false; pendingInitialResizeSync = false; pendingReadReady = false; setReadReady(false)
         state = { mode: "following", tailOffsetPx: 0 }
-      } else { initialSettled = true; entryResolved = true }
+      } else { initialSettled = true; entryResolved = true; pendingInitialResizeSync = false }
       prevFirstKey = firstKey; prevTailKey = tailKey; prevLeadingHidden = leadingHiddenOf(props.items)
       syncIndicators(true)
     },
@@ -761,6 +793,7 @@ function createScrollEngine(
       const root = getRoot()
       if (!props.visible) {
         lastSyncedLayout = null
+        pendingInitialResizeSync = false
         if (readReady && props.dataState !== "error" && props.dataState !== "empty" && state.mode === "following" && !props.hasMoreNewer && root) {
           hiddenResumeFollowing = { entry: props.positionEntry, root }
         } else if (props.dataState === "error" || props.dataState === "empty") hiddenResumeFollowing = null
@@ -913,6 +946,7 @@ function createScrollEngine(
       const eff = state.mode === "jumping" && (state.kind === "message" || state.kind === "new") ? props.targetDataState : props.dataState
       if (eff === "error" || eff === "empty") {
         lastSyncedLayout = null
+        pendingInitialResizeSync = false
         if (eff === "error") { pendingReadReady = false; setReadReady(false) }
         if (!initialSettled || state.mode === "jumping") {
           setOutcomeOnce(eff); initialSettled = true; entryResolved = true
@@ -947,23 +981,31 @@ function createScrollEngine(
           return
         }
       }
+      if (
+        !entryResolved
+        && root
+        && !props.initialPositionMessageId
+        && !props.scrollToMessageId
+        && props.virtualizerBridge?.hasWarmObservedRect?.()
+      ) {
+        if ((!props.initialScrollReady && props.dataState === "pending") || !hasMessages) return
+        pendingInitialResizeSync = true
+        scheduleFrame()
+        return
+      }
       if (!root || root.clientHeight <= 0 || root.clientWidth <= 0) { lastSyncedLayout = null; if (hasMessages && (props.initialScrollReady || props.dataState === "ready")) scheduleFrame(); return }
       if (!entryResolved) {
         if ((!props.initialScrollReady && props.dataState === "pending") || !hasMessages) return
-        entryResolved = true
         if (props.initialPositionMessageId) {
+          pendingInitialResizeSync = false
+          entryResolved = true
           jumpPassCount = 0
           state = { mode: "jumping", kind: "message", targetId: props.initialPositionMessageId, align: "center", behavior: "auto", notifyTarget: false }
           reconcileScroll("jump", { allowNotify: true })
           if (pendingReadReady) scheduleFrame()
           return
         }
-        state = { mode: "following", tailOffsetPx: 0 }
-        reconcileScroll("layout-append")
-        recordSyncedLayout(root, firstKey, tailKey)
-        initialSettled = true; setOutcomeOnce("success")
-        if (!props.scrollToMessageId) { pendingReadReady = true; scheduleFrame() }
-        updateNewDividerVisibility(false)
+        resolveInitialTailEntry(root, firstKey, tailKey)
         return
       }
       if (state.mode === "jumping") {
@@ -1185,6 +1227,13 @@ function createScrollEngine(
       const ro = new ResizeObserver((entries) => {
         if (!props.visible || root.clientHeight <= 0) return
         attachFooter()
+        if (pendingInitialResizeSync && !entryResolved && !props.initialPositionMessageId && !props.scrollToMessageId) {
+          const hasMsgs = props.items.some((item) => item.kind === "message")
+          if ((props.initialScrollReady || props.dataState !== "pending") && hasMsgs) {
+            resolveInitialTailEntry(root, prevFirstKey, prevTailKey)
+            return
+          }
+        }
         const isVp = !!lastGeometry && (lastGeometry.clientHeight !== root.clientHeight || lastGeometry.clientWidth !== root.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd)
         const isFooter = !!footer && entries.some((entry) => entry.target === footer)
         reconcileScroll(isFooter ? "footer-resize" : isVp ? "viewport-resize" : "content-resize")
@@ -1228,14 +1277,14 @@ function createScrollEngine(
     scrollToBottom() {
       if (!props.visible) return
       clearSmoothSnapTimer(); jumpPassCount = 0; finishNewOp("cancelled")
-      epoch += 1; presentOriginEpoch = epoch; initialSettled = true; entryResolved = true
+      epoch += 1; presentOriginEpoch = epoch; initialSettled = true; entryResolved = true; pendingInitialResizeSync = false
       state = { mode: "jumping", kind: "present", targetId: null, align: "end", behavior: messageScrollBehavior(), notifyTarget: false }
       reconcileScroll("jump", { allowNotify: true }); syncIndicators(true)
     },
     jumpTo(messageId: string, behavior: ScrollBehavior = messageScrollBehavior()) {
       if (!props.visible || findMessageIndex(props.items, messageId) === null) return
       clearSmoothSnapTimer(); jumpPassCount = 0; finishNewOp("cancelled")
-      epoch += 1; presentOriginEpoch = null; initialSettled = true; entryResolved = true
+      epoch += 1; presentOriginEpoch = null; initialSettled = true; entryResolved = true; pendingInitialResizeSync = false
       state = { mode: "jumping", kind: "message", targetId: messageId, align: "center", behavior: messageScrollBehavior(behavior), notifyTarget: false }
       reconcileScroll("jump", { allowNotify: true }); syncIndicators(true)
     },
@@ -1243,7 +1292,7 @@ function createScrollEngine(
       if (!props.visible || props.newDividerBefore !== id || newOp || (!load && findMessageIndex(props.items, id) === null)) return { accepted: false }
       const prevState = state
       if (prevState.mode === "following") state = { mode: "detached", reason: "new-boundary", anchor: captureVisibleAnchor(getRoot(), props.items, props.viewportInsetEnd, props.virtualizerBridge) }
-      epoch += 1; const opEpoch = epoch; initialSettled = true; entryResolved = true
+      epoch += 1; const opEpoch = epoch; initialSettled = true; entryResolved = true; pendingInitialResizeSync = false
       const timeout = new AbortController()
       let finish!: (result: NewPositionResult) => void
       const completed = new Promise<NewPositionResult>((resolve) => { finish = (result) => { resolve(result); timeout.abort() } })

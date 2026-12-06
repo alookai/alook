@@ -395,10 +395,6 @@ export function useComposerController(
   })
   useLayoutEffect(() => {
     protocol.setState((state) => ({ ...state, active }))
-    const currentEditable = editor?.options?.editable ?? editor?.isEditable
-    if (editor && currentEditable !== active) {
-      editor.setEditable(active, false)
-    }
     if (!active) {
       clearTypingTimer()
       isComposingAtom.set(false)
@@ -425,6 +421,12 @@ export function useComposerController(
       resetPopups(editor)
     }
   }, [active, clearTypingTimer, editor, isComposingAtom, isForumThreadBody, protocol, resetPopups])
+  useEffect(() => {
+    const currentEditable = editor?.options?.editable ?? editor?.isEditable
+    if (editor && currentEditable !== active) {
+      editor.setEditable(active, false)
+    }
+  }, [active, editor])
   useLayoutEffect(() => {
     editorRef.current = editor
     bindEditor?.(editor)

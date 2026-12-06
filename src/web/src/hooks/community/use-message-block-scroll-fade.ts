@@ -83,18 +83,23 @@ export function collectMessageScrollableBlocks(root: HTMLElement): HTMLElement[]
 }
 
 function readElementScrollFade(element: HTMLElement): ScrollFadeAxes {
-  const rtl = typeof getComputedStyle === "function" && getComputedStyle(element).direction === "rtl"
+  const scrollWidth = element.scrollWidth
+  const clientWidth = element.clientWidth
   const y = computeVerticalScrollFade({
     scrollTop: element.scrollTop,
     scrollHeight: element.scrollHeight,
     clientHeight: element.clientHeight,
   })
-  const x = computeHorizontalScrollFade({
-    scrollLeft: element.scrollLeft,
-    scrollWidth: element.scrollWidth,
-    clientWidth: element.clientWidth,
-    rtl,
-  })
+  const hasHorizontalOverflow = scrollWidth - clientWidth > MESSAGE_BLOCK_SCROLL_FADE_EPSILON_PX
+  const rtl = hasHorizontalOverflow && typeof getComputedStyle === "function" && getComputedStyle(element).direction === "rtl"
+  const x = hasHorizontalOverflow
+    ? computeHorizontalScrollFade({
+        scrollLeft: element.scrollLeft,
+        scrollWidth,
+        clientWidth,
+        rtl,
+      })
+    : "none"
   return { y, x }
 }
 
@@ -152,6 +157,18 @@ export function useMessageBlockScrollFade(
     const ownerByObserved = new Map<Element, HTMLElement>()
     const scrollListeners = new Map<HTMLElement, () => void>()
 
+    const syncBatch = (elements: Iterable<HTMLElement>) => {
+      const batch: Array<{ element: HTMLElement; axes: ScrollFadeAxes }> = []
+      for (const target of elements) {
+        if (!target.isConnected) continue
+        batch.push({ element: target, axes: readElementScrollFade(target) })
+      }
+      for (let i = 0; i < batch.length; i += 1) {
+        const entry = batch[i]!
+        writeElementScrollFade(entry.element, entry.axes)
+      }
+    }
+
     const resizeObserver = typeof ResizeObserver !== "undefined"
       ? new ResizeObserver((entries) => {
           const toSync = new Set<HTMLElement>()
@@ -159,11 +176,7 @@ export function useMessageBlockScrollFade(
             const owner = ownerByObserved.get(entry.target)
             if (owner) toSync.add(owner)
           }
-          if (toSync.size === 0) {
-            for (const target of targets) syncElementScrollFade(target)
-          } else {
-            for (const target of toSync) syncElementScrollFade(target)
-          }
+          syncBatch(toSync.size === 0 ? targets : toSync)
         })
       : null
 
@@ -193,7 +206,7 @@ export function useMessageBlockScrollFade(
           }
           for (const target of toSync) {
             bindChild(target)
-            syncElementScrollFade(target)
+            if (!resizeObserver) syncElementScrollFade(target)
           }
         })
       : null
@@ -208,9 +221,10 @@ export function useMessageBlockScrollFade(
         ownerByObserved.set(target, target)
         resizeObserver.observe(target)
         bindChild(target)
+      } else {
+        scheduleInitialScrollFadeSync(target)
       }
       mutationObserver?.observe(target, { childList: true })
-      scheduleInitialScrollFadeSync(target)
     }
 
     return () => {

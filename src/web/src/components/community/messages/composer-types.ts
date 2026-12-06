@@ -70,6 +70,7 @@ type ComposerBaseProps = {
   replyingTo?: ComposerReplyTarget
   onCancelReply?: () => void
   autoFocus?: boolean
+  deferEditorMount?: boolean
   mode?: ComposerMode
   placeholder?: string
   hideEmoji?: boolean

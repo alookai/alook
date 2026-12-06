@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react"
+import { useEffect, useRef, type RefObject } from "react"
 import { FLIGHT_EASE } from "@/lib/motion/lightbox-flight"
 
 function isReducedMotion(): boolean {
@@ -63,7 +63,7 @@ export function useSurfaceContinuityMotion({
   const prevRef = useRef<{ key: string; orderIndex?: number } | null>(null)
   const activeAnimationRef = useRef<TrackedAnimation | null>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const prev = prevRef.current
     prevRef.current = { key: surfaceKey, orderIndex }
     if (!enabled || prev === null || prev.key === surfaceKey) return
@@ -123,7 +123,7 @@ export function useSplitPanelRevealMotion({
   const prevSettledRef = useRef<{ open: boolean; scopeKey?: string } | null>(null)
   const activeAnimationRef = useRef<TrackedAnimation | null>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!settled) return
     const prev = prevSettledRef.current
     prevSettledRef.current = { open, scopeKey }
@@ -195,7 +195,7 @@ export function useExpandRevealMotion({
   const prevOpenRef = useRef<boolean | null>(null)
   const activeAnimationRef = useRef<TrackedAnimation | null>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     const prev = prevOpenRef.current
     prevOpenRef.current = open
     if (!enabled || prev !== false || !open) return
@@ -228,7 +228,7 @@ export function useSkeletonRevealMotion({
   const hadSkeletonRef = useRef(loading)
   const activeAnimationRef = useRef<TrackedAnimation | null>(null)
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (loading) {
       hadSkeletonRef.current = true
       return

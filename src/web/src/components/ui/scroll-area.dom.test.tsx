@@ -258,4 +258,55 @@ describe("ScrollArea", () => {
     expect(globalsCss).toMatch(/\.base-ui-disable-scrollbar::-webkit-scrollbar\s*\{[^}]*display:\s*none/)
     expect(rootLayoutSource).toContain("<CSPProvider disableStyleElements>")
   })
+
+  it("defers initial scroll geometry reads until ResizeObserver delivers post-layout dimensions", async () => {
+    const observers: Array<{ callback: ResizeObserverCallback; targets: Element[] }> = []
+    vi.stubGlobal("ResizeObserver", class {
+      private readonly entry: { callback: ResizeObserverCallback; targets: Element[] }
+      constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback, targets: [] }
+        observers.push(this.entry)
+      }
+      observe(target: Element) { this.entry.targets.push(target) }
+      disconnect() {}
+      unobserve() {}
+    })
+
+    let scrollHeightReads = 0
+    const view = render(
+      <ScrollAreaRoot className="h-50 w-40">
+        <ScrollAreaViewport data-testid="ro-viewport">
+          <ScrollAreaContent data-testid="ro-content">
+            <div>Content</div>
+          </ScrollAreaContent>
+        </ScrollAreaViewport>
+        <ScrollBar orientation="vertical" />
+      </ScrollAreaRoot>,
+    )
+
+    const viewport = view.getByTestId("ro-viewport")
+    Object.defineProperty(viewport, "scrollHeight", {
+      configurable: true,
+      get() {
+        scrollHeightReads += 1
+        return 800
+      },
+    })
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 200 })
+    Object.defineProperty(viewport, "scrollWidth", { configurable: true, value: 200 })
+    Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 200 })
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(scrollHeightReads).toBe(0)
+
+    const viewportObserver = observers.find((entry) => entry.targets.includes(viewport))
+    expect(viewportObserver).toBeDefined()
+    await act(async () => {
+      viewportObserver!.callback([], {} as ResizeObserver)
+    })
+    expect(scrollHeightReads).toBeGreaterThan(0)
+    expect(view.container.querySelector('[data-slot="scroll-area-scrollbar"]')).not.toBeNull()
+  })
 })

@@ -911,4 +911,66 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     expect(targetedView.container.querySelector('[data-index="39"]')).toBeNull()
     targetedView.unmount()
   })
+
+  it("seeds uncached warm-mount rows from estimates without synchronous offsetHeight reads or cache pollution", () => {
+    const scopeKey = "test:warm-uncached-estimate"
+    const items: FlatItem[] = [
+      makeMessageItem("m-cached", 1),
+      makeMessageItem("m-uncached", 2),
+    ]
+    recordObservedScrollRect(scopeKey, 480, 640)
+    recordMeasuredItemSize(scopeKey, items[0]!.key, 92, 480)
+
+    let offsetHeightReads = 0
+    const control = createMockScrollBridgeControl()
+
+    function UncachedWarmHarness() {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) installScrollerMetrics(node)
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
+        getScrollElement,
+        items,
+        scopeKey,
+        tailPaddingEnd: 0,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+      })
+      const bindContainer = useCallback((node: HTMLDivElement | null) => {
+        virtualizer.containerRef(node)
+      }, [virtualizer])
+      const bindRow = useCallback((node: HTMLElement | null) => {
+        if (node) {
+          Object.defineProperty(node, "offsetHeight", {
+            configurable: true,
+            get() {
+              offsetHeightReads += 1
+              return 118
+            },
+          })
+        }
+        measureRowElement(node)
+      }, [measureRowElement])
+      const rows = virtualizer.getVirtualItems()
+      return (
+        <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 640, width: 480 }}>
+          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+            {rows.map((row) => (
+              <div key={row.key} data-index={row.index} ref={bindRow}>
+                {items[row.index]?.key}
+              </div>
+            ))}
+          </div>
+        </div>
+      )
+    }
+
+    const view = render(<UncachedWarmHarness />)
+    expect(offsetHeightReads).toBe(0)
+    expect(HEIGHT_CACHE.getCachedItemSize?.(scopeKey, items[1]!.key, 480)).toBeUndefined()
+    view.unmount()
+  })
 })

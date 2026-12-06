@@ -10,7 +10,7 @@ import { DmSidebarSkeleton } from "@/components/community/channels/dm-sidebar"
 import { CommunitySessionPendingFrame } from "./community-session-pending-frame"
 import { CommunityPendingFrame } from "./community-pending-frame"
 import { CommunityModuleRoute } from "./community-module-route"
-import { communityServerId, resolveCommunityModulePlan } from "@/lib/community/community-route"
+import { resolveCommunityModulePlan } from "@/lib/community/community-route"
 import { ServerRail } from "./server-rail"
 import { UserBar } from "./user-bar"
 import { InboxPopover } from "./community-inbox-popover"
@@ -192,14 +192,14 @@ export function ShellFrameView({
         routeCommitted={routeCommitted} />
     ) : mainKind === "server-route" || (mainKind === "module-route" && mainModule) ? (
       <CommunityModuleRoute key={`${profile.currentUser.id}/${mainKind === "server-route"
-        ? `server:${communityServerId(mainHref)}`
+        ? "server-route"
         : mainModule}`} href={mainHref} routeCommitted={routeCommitted} />
     ) : mainKind === "keep" ? children : (
       <CommunityPendingFrame href={checkpoint.targetHref} reserveBackSlot={surface === "detail"} />
     )
     const isMeDetail = surface === "detail" && checkpoint.targetHref.startsWith("/c/me/")
     return isMeDetail
-      ? <MobilePage key={checkpoint.targetHref.split("?")[0]} parentPath="/c/me">{content}</MobilePage>
+      ? <MobilePage key="me-detail" parentPath="/c/me">{content}</MobilePage>
       : content
   }, [children, checkpoint.targetHref, mainDmId, mainHref, mainKind, mainModule, profile.currentUser.id, routeCommitted, surface])
   if (modulePlan.route === "community-root-redirect") {

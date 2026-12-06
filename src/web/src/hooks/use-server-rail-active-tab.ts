@@ -96,42 +96,44 @@ export function useServerRailActiveTab({
   const [geometry, setGeometry] = useState<RailActiveTabGeometry | null>(null)
   const prevStateRef = useRef<{ activeKey: string; layoutKey: string; kind: string } | null>(null)
 
-  // Measure post-paint so switching servers never forces a synchronous
-  // getBoundingClientRect() layout + second ServerRail render inside the click LoAF.
-  useEffect(() => {
-    const nav = navRef.current
-    if (!nav) return
-    const next = measureActiveTab(nav, scrollRef.current)
-    const prev = prevStateRef.current
-    const activeChanged = prev !== null && prev.activeKey !== activeKey
-    const layoutChanged = prev !== null && prev.layoutKey !== layoutKey
-    const collapsedIntoFolder = !activeChanged && layoutChanged && prev?.kind === "server" && next?.kind === "folder"
-
-    if (!next) {
-      prevStateRef.current = { activeKey, layoutKey, kind: prev?.kind ?? "" }
-      if (!nav.querySelector("[data-rail-active-tab-target]")) {
-        setGeometry(null)
-      }
-      return
-    }
-    prevStateRef.current = { activeKey, layoutKey, kind: next.kind }
-    setGeometry({
-      top: next.top,
-      left: next.left,
-      height: next.height,
-      flushTop: next.flushTop,
-      visible: next.visible && !hidden,
-      animate: activeChanged || collapsedIntoFolder,
-      folderTransition: collapsedIntoFolder,
-    })
-  }, [activeKey, hidden, layoutKey, navRef, scrollRef])
-
   useEffect(() => {
     const nav = navRef.current
     const scrollEl = scrollRef.current
     if (!nav) return
 
+    let didInitialSync = false
+    const syncInitial = () => {
+      didInitialSync = true
+      const next = measureActiveTab(nav, scrollEl)
+      const prev = prevStateRef.current
+      const activeChanged = prev !== null && prev.activeKey !== activeKey
+      const layoutChanged = prev !== null && prev.layoutKey !== layoutKey
+      const collapsedIntoFolder = !activeChanged && layoutChanged && prev?.kind === "server" && next?.kind === "folder"
+
+      if (!next) {
+        prevStateRef.current = { activeKey, layoutKey, kind: prev?.kind ?? "" }
+        if (!nav.querySelector("[data-rail-active-tab-target]")) {
+          setGeometry(null)
+        }
+        return
+      }
+      prevStateRef.current = { activeKey, layoutKey, kind: next.kind }
+      setGeometry({
+        top: next.top,
+        left: next.left,
+        height: next.height,
+        flushTop: next.flushTop,
+        visible: next.visible && !hidden,
+        animate: activeChanged || collapsedIntoFolder,
+        folderTransition: collapsedIntoFolder,
+      })
+    }
+
     const syncStatic = () => {
+      if (!didInitialSync) {
+        syncInitial()
+        return
+      }
       const next = measureActiveTab(nav, scrollEl)
       if (!next) return
       setGeometry((current) => {
@@ -201,11 +203,21 @@ export function useServerRailActiveTab({
     scrollEl?.addEventListener("scroll", syncStatic, { passive: true })
     window.addEventListener("resize", syncStatic, { passive: true })
     window.visualViewport?.addEventListener("resize", syncStatic)
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(syncStatic) : null
-    observer?.observe(nav)
-    if (scrollEl) observer?.observe(scrollEl)
     const target = nav.querySelector<HTMLElement>("[data-rail-active-tab-target]")
-    if (target) observer?.observe(target)
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(syncStatic) : null
+    if (observer) {
+      observer.observe(nav)
+      if (scrollEl) observer.observe(scrollEl)
+      if (target) {
+        observer.observe(target)
+      } else {
+        prevStateRef.current = { activeKey, layoutKey, kind: prevStateRef.current?.kind ?? "" }
+        didInitialSync = true
+        setGeometry(null)
+      }
+    } else {
+      syncInitial()
+    }
     return () => {
       stopTracking()
       nav.removeEventListener("transitionrun", startFolderTracking)
