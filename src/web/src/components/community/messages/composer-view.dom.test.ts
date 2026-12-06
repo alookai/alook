@@ -929,4 +929,169 @@ describe("ComposerView", () => {
       else Reflect.deleteProperty(window.navigator, "userAgent")
     }
   })
+
+  it("opens the Android attachment menu on touch while TipTap is focused and preserves editor focus across open, item press, and dismiss", async () => {
+    const uaDescriptor = Object.getOwnPropertyDescriptor(window.navigator, "userAgent")
+    Object.defineProperty(window.navigator, "userAgent", {
+      configurable: true,
+      value: "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36",
+    })
+    try {
+      const user = setupUser()
+      const onUploadFile = vi.fn()
+      const editorContent = createElement("div", {
+        contentEditable: true,
+        role: "textbox",
+        "aria-label": "Focused draft",
+        tabIndex: 0,
+        suppressContentEditableWarning: true,
+      }, "Draft text")
+      const view = render(createElement(ComposerView, baseProps({
+        editor: { isFocused: true } as unknown as Editor,
+        editorContent,
+        onUploadFile,
+      })))
+
+      const editorEl = view.getByRole("textbox", { name: "Focused draft" })
+      const attachButton = view.getByTestId(tid.composerAttach)
+      const cameraInput = view.container.querySelector<HTMLInputElement>('[data-slot="composer-camera-input"]')!
+      const cameraClick = vi.spyOn(cameraInput, "click").mockImplementation(() => {})
+      editorEl.focus()
+      expect(editorEl).toHaveFocus()
+
+      const touchPointerDown = new MouseEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+      })
+      Object.defineProperties(touchPointerDown, {
+        pointerType: { value: "touch" },
+        isPrimary: { value: true },
+      })
+      act(() => {
+        attachButton.dispatchEvent(touchPointerDown)
+      })
+      expect(touchPointerDown.defaultPrevented).toBe(false)
+
+      const triggerMouseDown = new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        detail: 1,
+      })
+      act(() => {
+        attachButton.dispatchEvent(triggerMouseDown)
+      })
+      expect(triggerMouseDown.defaultPrevented).toBe(true)
+
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="composer-attach-menu"]')).not.toBeNull()
+      })
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+      })
+      expect(document.querySelector('[role="presentation"][data-base-ui-backdrop]')).toBeNull()
+      expect(editorEl).toHaveFocus()
+
+      const takePhotoItem = view.getByRole("menuitem", { name: "Take photo" })
+      const itemPointerDown = new MouseEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+      })
+      Object.defineProperties(itemPointerDown, {
+        pointerType: { value: "touch" },
+        isPrimary: { value: true },
+      })
+      act(() => {
+        takePhotoItem.dispatchEvent(itemPointerDown)
+      })
+      expect(itemPointerDown.defaultPrevented).toBe(false)
+
+      act(() => {
+        takePhotoItem.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, cancelable: true }))
+      })
+      expect(editorEl).toHaveFocus()
+
+      const itemMouseDown = new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        detail: 1,
+      })
+      act(() => {
+        takePhotoItem.dispatchEvent(itemMouseDown)
+      })
+      expect(itemMouseDown.defaultPrevented).toBe(true)
+      expect(editorEl).toHaveFocus()
+
+      fireEvent.click(takePhotoItem, { detail: 1 })
+      expect(cameraClick).toHaveBeenCalledOnce()
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="composer-attach-menu"]')).toBeNull()
+      })
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+      })
+      expect(editorEl).toHaveFocus()
+
+      const reopenPointerDown = new MouseEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+      })
+      Object.defineProperties(reopenPointerDown, {
+        pointerType: { value: "touch" },
+        isPrimary: { value: true },
+      })
+      act(() => {
+        attachButton.dispatchEvent(reopenPointerDown)
+        attachButton.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, detail: 1 }))
+      })
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="composer-attach-menu"]')).not.toBeNull()
+      })
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+      })
+      expect(editorEl).toHaveFocus()
+
+      const dismissPointerDown = new MouseEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+      })
+      Object.defineProperties(dismissPointerDown, {
+        pointerType: { value: "touch" },
+        isPrimary: { value: true },
+      })
+      act(() => {
+        attachButton.dispatchEvent(dismissPointerDown)
+        attachButton.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, detail: 1 }))
+      })
+      await waitFor(() => {
+        expect(document.querySelector('[data-slot="composer-attach-menu"]')).toBeNull()
+      })
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve))
+      })
+      expect(editorEl).toHaveFocus()
+
+      attachButton.focus()
+      await user.keyboard("{Enter}")
+      const menu = await waitFor(() => {
+        const node = document.querySelector<HTMLElement>('[data-slot="composer-attach-menu"]')
+        expect(node).not.toBeNull()
+        return node!
+      })
+      await waitFor(() => {
+        expect(menu.contains(document.activeElement)).toBe(true)
+      })
+
+      view.unmount()
+    } finally {
+      if (uaDescriptor) Object.defineProperty(window.navigator, "userAgent", uaDescriptor)
+      else Reflect.deleteProperty(window.navigator, "userAgent")
+    }
+  })
 })
