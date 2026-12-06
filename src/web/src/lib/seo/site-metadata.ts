@@ -14,6 +14,8 @@ export const SITE_OG_IMAGE = {
 export const siteViewport: Viewport = {
 	width: "device-width",
 	initialScale: 1,
+	maximumScale: 1,
+	userScalable: false,
 	viewportFit: "cover",
 	interactiveWidget: "resizes-visual",
 };

@@ -475,6 +475,7 @@ export function MessageImageStack({
   }
 
   const handleLostPointerCapture = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return
     const gesture = dragGestureRef.current
     if (!gesture || gesture.pointerId !== event.pointerId) return
     cancelDrag()

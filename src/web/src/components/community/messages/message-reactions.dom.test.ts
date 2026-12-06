@@ -158,6 +158,17 @@ describe("MessageReactions", () => {
     expect(onToggleReaction).not.toHaveBeenCalled()
   })
 
+  it("still toggles a reaction on mobile short tap when lostpointercapture fires after pointerup", () => {
+    vi.useFakeTimers()
+    const { renderer, onToggleReaction } = renderReactions()
+    const chip = reactionChip(renderer, "👍")
+    fireEvent.pointerDown(chip, { pointerType: "touch", clientX: 10, clientY: 10 })
+    fireEvent.pointerUp(chip, { pointerType: "touch", clientX: 10, clientY: 10 })
+    fireEvent(chip, new Event("lostpointercapture", { bubbles: true }))
+    fireEvent.click(chip)
+    expect(onToggleReaction).toHaveBeenCalledWith("👍")
+  })
+
   it("renders a reaction tab rail with an accessible label and active tab", () => {
     vi.useFakeTimers()
     const { renderer } = renderReactions()
