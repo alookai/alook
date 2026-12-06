@@ -51,6 +51,12 @@ max_concurrency = 10
 max_retries = 3
 dead_letter_queue = "alook-queue-dlq"
 
+[[queues.consumers]]
+queue = "alook-queue-dlq"
+max_batch_size = 10
+max_concurrency = 1
+max_retries = 1
+
 [[queues.producers]]
 binding = "TASK_QUEUE"
 queue = "alook-queue"

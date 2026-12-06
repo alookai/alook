@@ -436,6 +436,7 @@ export const communityAttachment = sqliteTable(
     index("idx_attachment_uploader").on(t.uploaderId),
     index("idx_attachment_r2_key").on(t.r2Key),
     index("idx_attachment_thumbnail_r2_key").on(t.thumbnailR2Key),
+    index("idx_attachment_created_at").on(t.createdAt, t.id),
   ]
 );
 

@@ -10,6 +10,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import type { BotActor, CommunityActor } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { withIdempotency } from "@/lib/middleware/idempotency"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
 import { requireNotBlocked } from "@/lib/community/permissions"
 
@@ -19,10 +20,20 @@ import { requireNotBlocked } from "@/lib/community/permissions"
  * Bot requests remain self-scoped and owner-gated, with sibling auto-accept.
  */
 export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {
-  if (ctx.actor.kind === "bot") {
-    return handleBotFriendRequest(req, ctx.env, ctx.actor)
-  }
-  return handleHumanFriendRequest(req, ctx.env, ctx.actor)
+  return withIdempotency(
+    req,
+    {
+      resolveDb: () => getPrimaryDb(ctx.env.DB),
+      userId: ctx.actor.userId,
+      routeScope: "/api/community/friends/request",
+    },
+    () => {
+      if (ctx.actor.kind === "bot") {
+        return handleBotFriendRequest(req, ctx.env, ctx.actor)
+      }
+      return handleHumanFriendRequest(req, ctx.env, ctx.actor)
+    },
+  )
 })
 
 async function handleHumanFriendRequest(

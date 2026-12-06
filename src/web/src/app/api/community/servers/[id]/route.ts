@@ -118,6 +118,7 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {
     : []
   if (mediaKeys.length > 0) {
     scheduleCommunityMediaCleanup(ctx.env.COMMUNITY_MEDIA, executionContext, {
+      db,
       keys: mediaKeys,
       warning: {
         event: "community_server_media_cleanup_failed",

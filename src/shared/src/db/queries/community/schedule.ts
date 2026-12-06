@@ -17,6 +17,7 @@ import {
   type ScheduleRecurrence,
   type ScheduleRunStatus,
 } from "../../../schedule"
+import { assertValidScheduleRunTransition, canTransitionScheduleRun } from "../../../community/state-machines"
 
 const RUNS_PER_EVENT_LIMIT = 200
 
@@ -392,11 +393,13 @@ export async function updateScheduleEvent(
   if (patch.ack === true) {
     const ackResultValue = patch.ackResult !== undefined ? patch.ackResult : undefined
     if (latestRun) {
-      if (latestRun.status !== "completed" || ackResultValue !== undefined) {
+      const canComplete = canTransitionScheduleRun(latestRun.status, "completed")
+      if (canComplete || ackResultValue !== undefined) {
+        if (canComplete) assertValidScheduleRunTransition(latestRun.status, "completed")
         const ackedRows = await db
           .update(communityScheduleRun)
           .set({
-            ...(latestRun.status !== "completed"
+            ...(canComplete
               ? {
                   status: "completed",
                   lastError: null,
@@ -745,6 +748,7 @@ export async function updatePendingRunStatus(
     updatedAtMs: number
   },
 ): Promise<boolean> {
+  assertValidScheduleRunTransition("pending", next.status)
   const updated = await db
     .update(communityScheduleRun)
     .set({

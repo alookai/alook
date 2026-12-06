@@ -240,6 +240,7 @@ describe("DELETE /api/community/servers/[id]", () => {
       expect.anything(),
       expect.objectContaining({ waitUntil: mockWaitUntil }),
       {
+        db: expect.anything(),
         keys: ["server-icon/s1/icon-a"],
         warning: {
           event: "community_server_media_cleanup_failed",

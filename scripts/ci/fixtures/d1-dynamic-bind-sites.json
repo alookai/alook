@@ -555,6 +555,30 @@
     "key": "src/shared/src/db/queries/community/read-state.ts:advanceReadStateRevisionWhenAnyBuilder:or-map:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/reliability.ts:deletePendingMediaCleanupKeys:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/reliability.ts:enqueuePendingMediaCleanupKeys:values:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/reliability.ts:findBoundAttachmentIds:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/reliability.ts:findBoundAttachmentIds:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/reliability.ts:findReferencedAttachmentMediaKeys:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/reliability.ts:findReferencedAttachmentMediaKeys:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/reliability.ts:pruneExpiredIdempotencyKeys:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/reliability.ts:pruneExpiredQueueDlqRecords:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/server-rail.ts:clearAffectedFolderItemsStatement:inArray:1"
   },
   {

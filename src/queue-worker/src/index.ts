@@ -3,6 +3,7 @@ import {
   createDb,
   parseQueueTask,
   parseQueueTaskBatch,
+  queries,
   queueTaskIdentity,
 } from "@alook/shared"
 import type { AlookQueueTask, Database } from "@alook/shared"
@@ -12,6 +13,86 @@ const log = createLogger({ service: "queue-worker" })
 const DEV_HTTP_MAX_ATTEMPTS = 3
 const DEV_HTTP_RETRY_DELAYS_MS = [25, 100] as const
 const QUEUE_BATCH_CONCURRENCY = 6
+const DLQ_QUEUE_NAME = "alook-queue-dlq"
+const DLQ_MAX_PAYLOAD_CHARS = 16 * 1024
+
+function serializeDlqPayload(body: unknown): string {
+  let raw: string
+  try {
+    raw = JSON.stringify(body) ?? "null"
+  } catch {
+    raw = String(body)
+  }
+  if (raw.length <= DLQ_MAX_PAYLOAD_CHARS) return raw
+  return `${raw.slice(0, DLQ_MAX_PAYLOAD_CHARS - 12)}...[truncated]`
+}
+
+function extractDlqFields(msg: Message<unknown>): {
+  id: string
+  kind: string
+  messageId: string
+  targetId: string
+  payloadJson: string
+} {
+  const fallbackId = typeof msg.id === "string" && msg.id.length > 0 ? msg.id : crypto.randomUUID()
+  const payloadJson = serializeDlqPayload(msg.body)
+  const parsed = parseQueueTask(msg.body)
+  if (parsed.ok) {
+    const task = parsed.task
+    const targetId = task.kind === "bot-wake" ? task.botUserId : task.userId
+    return {
+      id: fallbackId,
+      kind: task.kind,
+      messageId: task.messageId,
+      targetId,
+      payloadJson,
+    }
+  }
+  const record = typeof msg.body === "object" && msg.body !== null && !Array.isArray(msg.body)
+    ? (msg.body as Record<string, unknown>)
+    : null
+  return {
+    id: fallbackId,
+    kind: typeof record?.kind === "string" && record.kind.length > 0 ? record.kind : "unknown",
+    messageId: typeof record?.messageId === "string" ? record.messageId : "",
+    targetId:
+      typeof record?.botUserId === "string"
+        ? record.botUserId
+        : typeof record?.userId === "string"
+          ? record.userId
+          : "",
+    payloadJson,
+  }
+}
+
+async function consumeDeadLetterBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+  if (batch.messages.length === 0) return
+  const db = createDb(env.DB)
+  for (const msg of batch.messages) {
+    const fields = extractDlqFields(msg)
+    let persisted = false
+    try {
+      await queries.reliability.recordQueueDlqMessage(db, fields)
+      persisted = true
+    } catch (err) {
+      log.error("queue_dlq_persist_failed", {
+        dlqId: fields.id,
+        kind: fields.kind,
+        messageId: fields.messageId,
+        targetId: fields.targetId,
+        errorName: err instanceof Error ? err.name : "unknown",
+      })
+    }
+    log.error("queue_dlq_exhausted", {
+      dlqId: fields.id,
+      kind: fields.kind,
+      messageId: fields.messageId,
+      targetId: fields.targetId,
+      persisted,
+    })
+    msg.ack()
+  }
+}
 
 async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -90,6 +171,10 @@ async function resolveDevHttpTask(
 export default {
 
   async queue(batch: MessageBatch<unknown>, env: Env, ctx?: ExecutionContext): Promise<void> {
+    if (batch.queue === DLQ_QUEUE_NAME) {
+      await consumeDeadLetterBatch(batch, env)
+      return
+    }
     const waitUntil = ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
     const botWakeEntries: Array<{ msg: Message<unknown>; task: AlookQueueTask }> = []
     const otherEntries: Array<{ msg: Message<unknown>; task: AlookQueueTask }> = []

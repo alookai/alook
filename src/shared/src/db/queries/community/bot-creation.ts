@@ -12,6 +12,7 @@ import { createMessage } from "./message"
 import { computeDiscriminator } from "../../../lib/discriminator"
 import { withUniqueDiscriminator } from "../user"
 import { jsonTextSet } from "../_json-set"
+import { assertValidBotCreationTransition, canTransitionBotCreation } from "../../../community/state-machines"
 
 export { BotCreationError } from "../../../community-bot-creation"
 
@@ -83,7 +84,9 @@ export async function submitCreationRequest(db: Database, ownerId: string, reque
 export async function decideCreationRequest(db: Database, ownerId: string, requestId: string, decision: "approve" | "decline") {
   const row = await getCreationRequest(db, requestId, { ownerId })
   if (!row) throw new BotCreationError("REQUEST_NOT_FOUND", "Creation request not found", 404)
-  if (row.status !== "pending") return { row, changed: false }
+  const targetStatus = decision === "decline" ? "declined" : "approved"
+  if (!canTransitionBotCreation(row.status, targetStatus)) return { row, changed: false }
+  assertValidBotCreationTransition("pending", targetStatus)
   const pending = and(eq(requests.id, requestId), eq(requests.ownerId, ownerId), eq(requests.status, "pending"))
   const now = new Date().toISOString()
   if (decision === "decline") {

@@ -75,6 +75,7 @@ export const DELETE = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) =>
   } finally {
     if (executionContext && avatarKeys.length > 0) {
       scheduleCommunityMediaCleanup(ctx.env.COMMUNITY_MEDIA, executionContext, {
+        db,
         keys: avatarKeys,
         warning: {
           event: "community_bot_avatar_cleanup_failed",
