@@ -317,6 +317,15 @@ async function tryInsertIdempotencyPlaceholder(
   return inserted.length > 0
 }
 
+async function findIdempotencyRecord(db: Database, scopeKey: string) {
+  const [row] = await db
+    .select()
+    .from(apiIdempotencyKey)
+    .where(eq(apiIdempotencyKey.scopeKey, scopeKey))
+    .limit(1)
+  return row
+}
+
 export async function claimIdempotencyKey(
   db: Database,
   input: {
@@ -330,11 +339,7 @@ export async function claimIdempotencyKey(
     return { kind: "claimed" }
   }
 
-  let [existing] = await db
-    .select()
-    .from(apiIdempotencyKey)
-    .where(eq(apiIdempotencyKey.scopeKey, input.scopeKey))
-    .limit(1)
+  let existing = await findIdempotencyRecord(db, input.scopeKey)
 
   if (!existing || existing.expiresAt <= input.nowIso) {
     if (existing) {
@@ -350,11 +355,7 @@ export async function claimIdempotencyKey(
     if (await tryInsertIdempotencyPlaceholder(db, input)) {
       return { kind: "claimed" }
     }
-    ;[existing] = await db
-      .select()
-      .from(apiIdempotencyKey)
-      .where(eq(apiIdempotencyKey.scopeKey, input.scopeKey))
-      .limit(1)
+    existing = await findIdempotencyRecord(db, input.scopeKey)
   }
 
   if (!existing) {
