@@ -79,6 +79,17 @@
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
   --ease-continuity: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring-snappy: cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --ease-spring-snappy: linear(
+      0, 0.013 0.9%, 0.052 1.9%, 0.207 4.2%, 0.674 10.1%, 0.878 13.7%,
+      0.96 15.8%, 1.021 18.1%, 1.058 20.6%, 1.076 23.4%, 1.077 26.6%,
+      1.066 30.3%, 1.022 41.3%, 1.002 51.3%, 0.996 62.6%, 1.001 84.4%, 1
+    );
+  }
 }
 
 .community-ws-connecting-loader {
@@ -1959,7 +1970,7 @@
   opacity: 1;
   transform: scale(1);
   transition:
-    transform 280ms cubic-bezier(0.22, 1.18, 0.36, 1),
+    transform 300ms var(--ease-spring-snappy),
     opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 180ms cubic-bezier(0.22, 1, 0.36, 1),
     box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -1990,7 +2001,7 @@
 }
 
 .community-composer-send:enabled .community-composer-send-icon {
-  transition: transform 280ms cubic-bezier(0.22, 1.18, 0.36, 1);
+  transition: transform 300ms var(--ease-spring-snappy);
 }
 
 .community-composer-send:enabled .community-composer-send-glyph {

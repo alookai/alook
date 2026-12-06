@@ -1446,4 +1446,52 @@ describe("ShellFrameView", () => {
     ])
     view.unmount()
   })
+
+  it("slides desktop main surface upward when moving up the Home nav order and downward when moving down", () => {
+    const animate = vi.fn(() => ({
+      cancel: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate })
+    const common = {
+      ...extensionProps,
+      sidebar: () => createElement("sidebar-content"),
+      rail,
+      profile,
+      inbox,
+    }
+
+    const view = render(createElement(
+      ShellFrameView,
+      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/me/friends", "detail") },
+      createElement("main-content"),
+    ))
+    expect(animate).not.toHaveBeenCalled()
+
+    // Downward in DmSidebar order: friends (0) -> schedule (3) => +10px
+    view.rerender(createElement(
+      ShellFrameView,
+      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/me/schedule", "detail") },
+      createElement("main-content"),
+    ))
+    expect(animate).toHaveBeenCalledTimes(1)
+    expect(animate.mock.calls[0]?.[0]).toEqual([
+      { opacity: 0.4, transform: "translate3d(0, 10px, 0)" },
+      { opacity: 1, transform: "translate3d(0, 0, 0)" },
+    ])
+
+    // Upward in DmSidebar order: schedule (3) -> friends (0) => -10px
+    view.rerender(createElement(
+      ShellFrameView,
+      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/me/friends", "detail") },
+      createElement("main-content"),
+    ))
+    expect(animate).toHaveBeenCalledTimes(2)
+    expect(animate.mock.calls[1]?.[0]).toEqual([
+      { opacity: 0.4, transform: "translate3d(0, -10px, 0)" },
+      { opacity: 1, transform: "translate3d(0, 0, 0)" },
+    ])
+    view.unmount()
+  })
 })

@@ -31,6 +31,73 @@ import { userBarUpdateBadgePhase } from "./user-bar-extension-state"
 import type { OpenProfile } from "../social/profile-types"
 import { useRunningOwnedBots } from "@/hooks/community/use-running-owned-bots"
 import { ProfileRunningBotsCard } from "@/components/community/social/profile-running-bots-card"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import type { CommunityDbRegistry } from "@/lib/community-db/collections"
+import { sortDmsByActivity } from "@/lib/community/dm-order"
+
+const HOME_NAV_ORDER: Record<string, number> = {
+  friends: 0,
+  machines: 1,
+  bots: 2,
+  schedule: 3,
+  privacy: 4,
+}
+const SURFACE_SCOPE_STRIDE = 10_000
+
+function resolveMainSurfaceOrderIndex(
+  modulePlan: ReturnType<typeof resolveCommunityModulePlan>,
+  sidebarRailOrderIndex: number,
+  communityDb: CommunityDbRegistry | null,
+): number | undefined {
+  const { main } = modulePlan
+  if (main.kind in HOME_NAV_ORDER) {
+    return HOME_NAV_ORDER[main.kind]
+  }
+  if (main.kind === "dm") {
+    if (!communityDb) return undefined
+    const dms = sortDmsByActivity(
+      Array.from(communityDb.collections.channels.values())
+        .filter((channel) => channel.type === "dm" || channel.type === "group_dm")
+        .map((channel) => ({
+          id: channel.id,
+          activityAt: channel.lastMessageAt ?? channel.createdAt ?? undefined,
+        })),
+    )
+    const dmIndex = dms.findIndex((dm) => dm.id === main.dmId)
+    return dmIndex >= 0 ? 5 + dmIndex : undefined
+  }
+  if (main.kind === "server-conversation") {
+    if (!communityDb) return undefined
+    const scopeRank = sidebarRailOrderIndex >= 0 ? sidebarRailOrderIndex + 1 : 1
+    const leaf = communityDb.collections.channels.get(main.leafId)
+    const targetChannelId = leaf?.parentChannelId ?? main.leafId
+    const byCategory = new Map<string | null, Array<{ id: string; position: number }>>()
+    for (const channel of communityDb.collections.channels.values()) {
+      if (channel.serverId !== main.serverId || channel.type === "thread") continue
+      const bucket = byCategory.get(channel.categoryId) ?? []
+      bucket.push({ id: channel.id, position: channel.position })
+      byCategory.set(channel.categoryId, bucket)
+    }
+    const orderedIds: string[] = []
+    const categories = Array.from(communityDb.collections.categories.values())
+      .filter((category) => category.serverId === main.serverId)
+      .sort((a, b) => a.position - b.position)
+    for (const category of categories) {
+      const bucket = byCategory.get(category.id)
+      if (!bucket) continue
+      bucket.sort((a, b) => a.position - b.position)
+      for (const channel of bucket) orderedIds.push(channel.id)
+    }
+    const uncategorized = byCategory.get(null)
+    if (uncategorized) {
+      uncategorized.sort((a, b) => a.position - b.position)
+      for (const channel of uncategorized) orderedIds.push(channel.id)
+    }
+    const channelIndex = orderedIds.indexOf(targetChannelId)
+    return channelIndex >= 0 ? scopeRank * SURFACE_SCOPE_STRIDE + channelIndex : undefined
+  }
+  return undefined
+}
 
 type Props = Pick<ShellFrameProps, "sidebar" | "children" | "extraDialogs"> & {
   breakpoint: Breakpoint
@@ -80,11 +147,15 @@ export function ShellFrameView({
   const sidebarRailOrderIndex = targetSidebar.kind === "server"
     ? (rail.railProps.servers?.findIndex((server) => server.id === targetSidebar.serverId) ?? -1)
     : -1
+  const communityDb = useOptionalCommunityDbRegistry()
   const mainKind = checkpoint.main.kind
   const mainHref = checkpoint.main.kind === "keep" ? "" : checkpoint.main.href
   const mainDmId = checkpoint.main.kind === "dm-route" ? checkpoint.main.dmId : ""
   const mainModule = checkpoint.main.kind === "module-route" ? checkpoint.main.module : null
   const mainSurfaceKey = checkpoint.targetHref.split("?")[0] ?? checkpoint.targetHref
+  const mainOrderIndex = breakpoint === "desktop"
+    ? resolveMainSurfaceOrderIndex(modulePlan, sidebarRailOrderIndex, communityDb)
+    : undefined
   useSurfaceContinuityMotion({
     ref: sidebarMotionRef,
     surfaceKey: sidebarSurfaceKey,
@@ -97,6 +168,7 @@ export function ShellFrameView({
   useSurfaceContinuityMotion({
     ref: mainMotionRef,
     surfaceKey: mainSurfaceKey,
+    orderIndex: mainOrderIndex,
     offsetPx: 10,
     durationMs: 200,
     startOpacity: 0.4,

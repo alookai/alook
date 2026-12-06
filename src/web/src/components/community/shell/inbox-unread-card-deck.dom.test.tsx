@@ -613,4 +613,80 @@ describe("Inbox Unreads live reply stability", () => {
     fireEvent.click(slot2)
     expect(onActiveIndexChange).toHaveBeenCalledWith(2)
   })
+
+  it("flushes an in-flight settle immediately when another keyboard, swipe, or dot input arrives", () => {
+    vi.useFakeTimers()
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((media) => ({
+      media,
+      matches: false,
+      onchange: null,
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent: () => false,
+    }) as unknown as MediaQueryList)
+    try {
+      const rafCallbacks: FrameRequestCallback[] = []
+      const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+        rafCallbacks.push(cb)
+        return rafCallbacks.length
+      })
+      const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {})
+
+      function ControlledDeck() {
+        const [activeIndex, setActiveIndex] = useState(0)
+        return (
+          <div data-testid="deck-active-index" data-index={String(activeIndex)}>
+            <InboxUnreadCardDeck
+              items={ITEMS}
+              getKey={(item) => item.id}
+              activeIndex={activeIndex}
+              onActiveIndexChange={setActiveIndex}
+              renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
+            />
+          </div>
+        )
+      }
+
+      const view = render(<ControlledDeck />)
+      const viewport = view.getByTestId("community-inbox-unread-deck").querySelector<HTMLElement>("[data-deck-phase]")!
+      Object.defineProperty(viewport, "clientWidth", { configurable: true, value: 360 })
+
+      // First ArrowRight begins an animated settle from 0 -> 1 (not yet finished).
+      fireEvent.keyDown(view.getByTestId("card-c1"), { key: "ArrowRight" })
+      expect(viewport).toHaveAttribute("data-deck-phase", "settling")
+      expect(view.getByTestId("deck-active-index")).toHaveAttribute("data-index", "0")
+
+      // Second ArrowRight mid-settle flushes 0 -> 1 immediately and starts settling 1 -> 2.
+      fireEvent.keyDown(view.getByTestId("card-c1"), { key: "ArrowRight" })
+      expect(view.getByTestId("deck-active-index")).toHaveAttribute("data-index", "1")
+      expect(viewport).toHaveAttribute("data-deck-phase", "settling")
+
+      // Clicking dot 4 (index 3) mid-settle flushes 1 -> 2 and immediately begins settling 2 -> 3.
+      const dots = view.getByTestId("community-inbox-deck-dots").querySelectorAll("button")
+      fireEvent.click(dots[3]!)
+      expect(view.getByTestId("deck-active-index")).toHaveAttribute("data-index", "2")
+      expect(viewport).toHaveAttribute("data-deck-phase", "settling")
+
+      // Interrupting 2 -> 3 with ArrowLeft flushes 2 -> 3 and starts settling 3 -> 2.
+      fireEvent.keyDown(view.getByTestId("card-c3"), { key: "ArrowLeft" })
+      expect(view.getByTestId("deck-active-index")).toHaveAttribute("data-index", "3")
+      expect(viewport).toHaveAttribute("data-deck-phase", "settling")
+
+      // Interrupting 3 -> 2 with a touch swipe right flushes 3 -> 2 and swipes 2 -> 1.
+      dispatchPointer(viewport, "pointerdown", { clientX: 100, clientY: 200, pointerId: 41 })
+      expect(view.getByTestId("deck-active-index")).toHaveAttribute("data-index", "2")
+      dispatchPointer(viewport, "pointermove", { clientX: 220, clientY: 202, pointerId: 41 })
+      dispatchPointer(viewport, "pointerup", { clientX: 220, clientY: 202, pointerId: 41 })
+      act(() => {
+        vi.advanceTimersByTime(400)
+      })
+      expect(view.getByTestId("deck-active-index")).toHaveAttribute("data-index", "1")
+
+      rafSpy.mockRestore()
+      cancelRafSpy.mockRestore()
+    } finally {
+      matchMediaSpy.mockRestore()
+      vi.useRealTimers()
+    }
+  })
 })
