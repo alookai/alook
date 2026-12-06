@@ -186,7 +186,7 @@ function MessageHoverToolbar({
     <Button variant="ghost" size="icon-sm" aria-label="More actions" className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none aria-expanded:text-foreground" />
   )
   return (
-    <div data-message-controls="" className={`absolute right-2 z-20 flex items-center gap-1 rounded-lg border border-border/60 bg-card px-2 py-1 shadow-(--e1) transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${insetToolbar ? "top-1" : grouped ? "bottom-full" : hasReplyTo ? "top-5" : "-top-2"} ${toolbarOpen ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-0.5 opacity-0 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100"}`}>
+    <div data-message-controls="" className={`absolute right-2 z-20 flex items-center gap-1 rounded-lg border border-border/60 bg-card px-2 py-1 shadow-(--e1) transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none ${insetToolbar ? "top-1" : grouped ? "bottom-full" : hasReplyTo ? "top-5" : "-top-2"} ${toolbarOpen ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-0.5 opacity-0 delay-100 group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 group-hover:delay-0 group-focus-within:pointer-events-auto group-focus-within:translate-y-0 group-focus-within:opacity-100 group-focus-within:delay-0"}`}>
       {seq != null && seq > 0 && (
         <span className="mr-0.5 select-none font-mono text-xs text-muted-foreground" aria-label={`Message ${seq}`}>
           <span className="opacity-60">#</span>{seq}

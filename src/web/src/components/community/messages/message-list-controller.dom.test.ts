@@ -1290,4 +1290,44 @@ describe("useMessageListController", () => {
     expect(latest.items.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["be-1", "be-2", "be-3"])
     scrollView.unmount()
   })
+
+  it("exits message selection mode on Escape only when share modal is closed", () => {
+    const keydownListeners = new Set<(event: KeyboardEvent) => void>()
+    vi.stubGlobal("window", {
+      setTimeout,
+      clearTimeout,
+      requestAnimationFrame: requestFrame,
+      cancelAnimationFrame: cancelFrame,
+      addEventListener: vi.fn((type: string, cb: (event: KeyboardEvent) => void) => {
+        if (type === "keydown") keydownListeners.add(cb)
+      }),
+      removeEventListener: vi.fn((type: string, cb: (event: KeyboardEvent) => void) => {
+        if (type === "keydown") keydownListeners.delete(cb)
+      }),
+    })
+    const view = rtlRender(React.createElement(Probe, { value: props({ messages: [baseMessage] }) }))
+    expect(keydownListeners.size).toBe(0)
+
+    act(() => latest.onEnterSelectId("m1"))
+    expect(latest.selectMode).toBe(true)
+    expect(keydownListeners.size).toBe(1)
+
+    const preventDefault = vi.fn()
+    act(() => {
+      for (const listener of [...keydownListeners]) {
+        listener({ key: "Escape", defaultPrevented: false, preventDefault } as unknown as KeyboardEvent)
+      }
+    })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    expect(latest.selectMode).toBe(false)
+    expect(latest.selectedIds.size).toBe(0)
+    expect(keydownListeners.size).toBe(0)
+
+    act(() => {
+      latest.onEnterSelectId("m1")
+      latest.setShareOpen(true)
+    })
+    expect(keydownListeners.size).toBe(0)
+    view.unmount()
+  })
 })

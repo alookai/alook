@@ -8,11 +8,11 @@ import { OfficialServerBadge } from "../official-server-badge"
 import { CommunityNavigationLink } from "../shell/community-navigation-link"
 import { channelHref } from "@/lib/community/community-route"
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type ComponentProps, type MouseEvent } from "react"
-import { Link2, Settings, Users, Bell, ChevronDown, UserPlus } from "@/components/icons/lucide";
+import { Link2, Settings, Users, Bell, ChevronDown, UserPlus, Plus } from "@/components/icons/lucide";
 import { CommunityDndProvider, useCommunityDndScrolling } from "../community-dnd"
 import { ChannelDndScope, ChannelDropContainer, useChannelDragActive } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from "@/components/ui/context-menu"
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -452,17 +452,28 @@ function ChannelSidebarContent({
       {!noHeader && (
         <header className="relative flex h-12 items-center gap-1 border-b border-border/40 px-2">
           <OfficialServerBadge official={official} className="absolute left-1 top-0.5 z-1" />
-          <DropdownMenu disabled={!onOpenSettings} actionsRef={headerMenuActionsRef}>
-            <DropdownMenuTrigger disabled={!onOpenSettings} className="flex h-11 min-w-0 max-w-full items-center gap-2 rounded-md px-2 enabled:hover:bg-accent disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-auto sm:py-1">
+          <DropdownMenu disabled={!onOpenSettings && !isAdmin} actionsRef={headerMenuActionsRef}>
+            <DropdownMenuTrigger disabled={!onOpenSettings && !isAdmin} className="flex h-11 min-w-0 max-w-full items-center gap-2 rounded-md px-2 enabled:hover:bg-accent disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-auto sm:py-1">
               <span data-slot="community-sidebar-server-name" className="min-w-0 truncate pr-1 font-brand text-[1.75rem] leading-none font-bold">{serverName || "\u00a0"}</span>
               <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
             </DropdownMenuTrigger>
-            {onOpenSettings && (
+            {(onOpenSettings || isAdmin) && (
               <DropdownMenuContent align="start" className="w-48">
-                <DropdownMenuItem onClick={() => onOpenSettings("overview")} data-testid={tid.serverSettingsOpen}><Settings className="size-4" /> Overview</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onOpenSettings("members")}><Users className="size-4" /> Members</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onOpenSettings("invites")}><Link2 className="size-4" /> Invites</DropdownMenuItem>
-                <DropdownMenuItem onClick={() => onOpenSettings("notifications")}><Bell className="size-4" /> Notifications</DropdownMenuItem>
+                {onOpenSettings && (
+                  <>
+                    <DropdownMenuItem onClick={() => onOpenSettings("overview")} data-testid={tid.serverSettingsOpen}><Settings className="size-4" /> Overview</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => onOpenSettings("members")}><Users className="size-4" /> Members</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => onOpenSettings("invites")}><Link2 className="size-4" /> Invites</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => onOpenSettings("notifications")}><Bell className="size-4" /> Notifications</DropdownMenuItem>
+                  </>
+                )}
+                {isAdmin && (
+                  <>
+                    {onOpenSettings && <DropdownMenuSeparator />}
+                    <DropdownMenuItem onClick={() => requestCreateChannel(noneCatId)}><Plus className="size-4" /> Create channel</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => setDialog({ kind: "create-category" })}><Plus className="size-4" /> Create category</DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             )}
           </DropdownMenu>

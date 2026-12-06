@@ -50,7 +50,7 @@ describe("handleComposerEditorKeyDown", () => {
   })
 
   it.each(["metaKey", "ctrlKey", "altKey"] as const)(
-    "never submits on %s+Enter in chat or forum mode",
+    "never submits on %s+Enter in chat mode or Alt+Enter in forum mode",
     (modifier) => {
       const chatKey = event({ [modifier]: true })
       const chatOpts = options()
@@ -105,14 +105,22 @@ describe("handleComposerEditorKeyDown", () => {
     expect(mocks.normalize).not.toHaveBeenCalled()
   })
 
-  it("keeps forum Shift+Enter submit and forum Enter newline unchanged", () => {
+  it("submits forum post on Cmd/Ctrl+Enter and keeps Shift+Enter and Enter as newlines", () => {
     const opts = options({ isForumThreadBody: true })
-    const submit = event({ shiftKey: true })
-    expect(handleComposerEditorKeyDown(idleView, submit, opts)).toBe(true)
-    expect(opts.send).toHaveBeenCalledOnce()
+    const cmdSubmit = event({ metaKey: true })
+    expect(handleComposerEditorKeyDown(idleView, cmdSubmit, opts)).toBe(true)
+    expect(opts.send).toHaveBeenCalledTimes(1)
+
+    const ctrlSubmit = event({ ctrlKey: true })
+    expect(handleComposerEditorKeyDown(idleView, ctrlSubmit, opts)).toBe(true)
+    expect(opts.send).toHaveBeenCalledTimes(2)
+
+    const shiftNewline = event({ shiftKey: true })
+    expect(handleComposerEditorKeyDown(idleView, shiftNewline, opts)).toBe(false)
 
     const newline = event()
     expect(handleComposerEditorKeyDown(idleView, newline, opts)).toBe(false)
+    expect(opts.send).toHaveBeenCalledTimes(2)
   })
 })
 

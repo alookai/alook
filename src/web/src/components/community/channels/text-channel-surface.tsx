@@ -37,6 +37,7 @@ export function TextChannelSurface({
   anchorMessageId = null,
   anchorSeq = null,
   onNavigateParent,
+  isPrivate,
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
@@ -62,6 +63,7 @@ export function TextChannelSurface({
   anchorMessageId?: string | null
   anchorSeq?: number | null
   onNavigateParent?: () => void
+  isPrivate?: boolean
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
@@ -148,6 +150,7 @@ export function TextChannelSurface({
               notifLevel={notificationLevel}
               onSetNotifLevel={onSetNotificationLevel}
               mobileBack={onNavigateParent}
+              isPrivate={isPrivate}
               showLeave={canShowLeaveChannel}
               onLeave={onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent?.() } : undefined}
             />

@@ -132,7 +132,7 @@ function PendingAttachmentChip({
         variant="ghost"
         size="icon"
         onClick={onRemove}
-        className="grid size-4 shrink-0 place-items-center rounded-full hover:bg-destructive/10 hover:text-destructive"
+        className="grid size-4 shrink-0 place-items-center rounded-full hover:bg-destructive/10 hover:text-destructive max-sm:after:-inset-3.5"
         tooltip="Remove file"
       >
         <X className="size-3" />
@@ -298,7 +298,7 @@ export function ComposerView({
           </div>
           <IconButton variant="ghost" size="icon"
             onClick={onCancelReply}
-            className="ml-auto grid size-4 shrink-0 place-items-center rounded-full hover:bg-foreground/10 hover:text-foreground"
+            className="ml-auto grid size-4 shrink-0 place-items-center rounded-full hover:bg-foreground/10 hover:text-foreground max-sm:after:-inset-3.5"
             tooltip="Cancel reply"
           >
             <X className="size-3.5" />

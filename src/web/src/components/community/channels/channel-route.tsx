@@ -334,6 +334,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
     manageMembersDialog,
     resolveUserName,
     myRole,
+    isPrivate,
     canShowLeaveChannel,
     onLeaveChannel,
   } = memberViewModel
@@ -430,6 +431,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
               routeLifecycle={routeCommitted && routeModel.windowReady ? routeModel.routeLifecycle : "pending"}
               canRenameThread={canManageServer(myRole)}
               onNavigateParent={navigateParent}
+              isPrivate={isPrivate}
               canShowLeaveChannel={canShowLeaveChannel}
               onLeaveChannel={onLeaveChannel}
               notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -479,6 +481,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
           viewer={currentUser}
           viewerRole={myRole}
           onNavigateParent={navigateServerRoot}
+          isPrivate={isPrivate}
           canShowLeaveChannel={canShowLeaveChannel}
           onLeaveChannel={onLeaveChannel}
           notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -504,6 +507,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
         canManagePins={canManageServer(myRole)}
         anchorSeq={currentAnchorSeq}
         onNavigateParent={navigateServerRoot}
+        isPrivate={isPrivate}
         canShowLeaveChannel={canShowLeaveChannel}
         onLeaveChannel={onLeaveChannel}
         notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}

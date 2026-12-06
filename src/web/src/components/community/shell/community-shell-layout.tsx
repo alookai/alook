@@ -694,6 +694,14 @@ export function CommunityShellLayout({
       data-slot="community-shell-root"
       data-alook="app-shell"
     >
+      {!preview && !busy && (
+        <a
+          href="#community-main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-90 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:ring-2 focus:ring-ring focus:outline-none"
+        >
+          Skip to main content
+        </a>
+      )}
       {(!isMobileDetail || preserveHiddenMobileModules) && (
         <div data-community-rail inert={isMobileDetail || isInitialDetail} aria-hidden={isMobileDetail || isInitialDetail || undefined} className={cn(
           "flex min-h-0",
@@ -795,6 +803,8 @@ export function CommunityShellLayout({
             >
               {!preview && <div aria-hidden data-slot="community-main-background" className="community-pane-background community-main-background" />}
               <div
+                id="community-main-content"
+                tabIndex={-1}
                 ref={mainContentRef}
                 data-slot="community-main-panel-content"
                 data-community-mobile-surface={isMobileDetail ? "detail" : undefined}
@@ -802,7 +812,7 @@ export function CommunityShellLayout({
                 inert={isMobileList}
                 aria-hidden={isMobileList || undefined}
                 className={cn(
-                  "flex min-h-0 flex-1 flex-col max-sm:pointer-events-auto",
+                  "flex min-h-0 flex-1 flex-col outline-none max-sm:pointer-events-auto",
                   isInitial && surface === "list" && "max-sm:hidden",
                 )}
               >

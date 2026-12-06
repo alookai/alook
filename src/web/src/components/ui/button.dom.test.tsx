@@ -17,18 +17,14 @@ describe("Button", () => {
       </div>,
     )
 
-    const cases = [
+    const textCases = [
       { name: "Extra small", visual: "h-6", y: "max-sm:after:-inset-y-2.5" },
       { name: "Small", visual: "h-7", y: "max-sm:after:-inset-y-2" },
       { name: "Default", visual: "h-8", y: "max-sm:after:-inset-y-1.5" },
       { name: "Large", visual: "h-9", y: "max-sm:after:-inset-y-1" },
-      { name: "Icon xs", visual: "size-6", y: "max-sm:after:-inset-y-2.5" },
-      { name: "Icon sm", visual: "size-7", y: "max-sm:after:-inset-y-2" },
-      { name: "Icon default", visual: "size-8", y: "max-sm:after:-inset-y-1.5" },
-      { name: "Icon lg", visual: "size-9", y: "max-sm:after:-inset-y-1" },
     ] as const
 
-    for (const item of cases) {
+    for (const item of textCases) {
       const button = screen.getByRole("button", { name: item.name })
       expect(button).toHaveClass(
         "relative",
@@ -39,6 +35,25 @@ describe("Button", () => {
         item.y,
       )
       expect(button.className).not.toContain("after:-inset-x-")
+    }
+
+    const iconCases = [
+      { name: "Icon xs", visual: "size-6", inset: "max-sm:after:-inset-2.5" },
+      { name: "Icon sm", visual: "size-7", inset: "max-sm:after:-inset-2" },
+      { name: "Icon default", visual: "size-8", inset: "max-sm:after:-inset-1.5" },
+      { name: "Icon lg", visual: "size-9", inset: "max-sm:after:-inset-1" },
+    ] as const
+
+    for (const item of iconCases) {
+      const button = screen.getByRole("button", { name: item.name })
+      expect(button).toHaveClass(
+        "relative",
+        "max-sm:after:absolute",
+        "max-sm:after:content-['']",
+        item.visual,
+        item.inset,
+      )
+      expect(button).not.toHaveClass("max-sm:after:inset-x-0")
     }
   })
 

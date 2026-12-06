@@ -129,6 +129,7 @@
 }
 
 .navStep {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -151,6 +152,7 @@
 }
 
 .todayKey {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -169,6 +171,20 @@
   transition:
     box-shadow 140ms ease-out,
     filter 140ms ease-out;
+}
+
+@media (max-width: 639px) {
+  .navStep::after {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
+
+  .todayKey::after {
+    content: "";
+    position: absolute;
+    inset: -8px 0;
+  }
 }
 
 .todayKey:hover {
