@@ -10,7 +10,7 @@ import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
 import { XIcon } from "@/components/icons/lucide";
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeBackdrop, type SwipeRootProps } from "./swipe-container"
-import { resolveOverlayFinalFocus } from "./overlay-focus"
+import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
 
 function Dialog({ ...props }: SwipeRootProps) {
   return <SwipeRoot data-slot="dialog" {...props} />
@@ -70,6 +70,7 @@ function DialogContent({
   onTouchMove,
   onTouchStart,
   finalFocus,
+  ref,
   render,
   ...props
 }: DialogPrimitive.Popup.Props & {
@@ -78,6 +79,9 @@ function DialogContent({
   disableContentAnimation?: boolean
 }) {
   const hoverCapable = useHoverCapable()
+  const popupRef = React.useRef<HTMLDivElement>(null)
+  const mergedRef = useOverlayPopupRef(popupRef, ref)
+  const resolvedFinalFocus = useOverlayFinalFocus(finalFocus, popupRef)
   const closeButton = showCloseButton ? (
     <Button
       variant="ghost"
@@ -98,7 +102,8 @@ function DialogContent({
           className
         )}
         {...props}
-        finalFocus={resolveOverlayFinalFocus(finalFocus)}
+        ref={mergedRef}
+        finalFocus={resolvedFinalFocus}
         render={render}
         onClick={onClick}
         onContextMenu={onContextMenu}

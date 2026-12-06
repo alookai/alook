@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { AppEdgeFade, appBackdropClassName } from "./app-edge-fade"
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeBackdrop, type SwipeRootProps } from "./swipe-container"
-import { resolveOverlayFinalFocus } from "./overlay-focus"
+import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
 
 function AlertDialog({ ...props }: SwipeRootProps) {
   return <SwipeRoot data-slot="alert-dialog" {...props} modal disablePointerDismissal />
@@ -51,18 +51,21 @@ function AlertDialogContent({
   className,
   size = "default",
   finalFocus,
+  ref,
   render,
   ...props
 }: AlertDialogPrimitive.Popup.Props & {
   size?: "default" | "sm"
 }) {
   const popup = React.useRef<HTMLDivElement>(null)
+  const mergedRef = useOverlayPopupRef(popup, ref)
+  const resolvedFinalFocus = useOverlayFinalFocus(finalFocus, popup)
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay forceRender />
       <SwipeViewport className="app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport fixed z-50">
       <SwipePopup
-        ref={popup}
+        ref={mergedRef}
         role="alertdialog"
         initialFocus={() => popup.current?.querySelector<HTMLElement>('[data-slot="alert-dialog-cancel"]') ?? popup.current ?? false}
         data-slot="alert-dialog-content"
@@ -73,7 +76,7 @@ function AlertDialogContent({
           className
         )}
         {...props}
-        finalFocus={resolveOverlayFinalFocus(finalFocus)}
+        finalFocus={resolvedFinalFocus}
         render={render}
       />
       </SwipeViewport>

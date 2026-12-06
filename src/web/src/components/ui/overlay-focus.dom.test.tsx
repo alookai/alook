@@ -115,6 +115,27 @@ describe("overlay finalFocus policy", () => {
 
     const customFn = () => false
     expect(resolveOverlayFinalFocus(customFn)).toBe(customFn)
+
+    const popup = document.createElement("div")
+    const insideButton = document.createElement("button")
+    const outsideButton = document.createElement("button")
+    popup.appendChild(insideButton)
+    document.body.appendChild(popup)
+    document.body.appendChild(outsideButton)
+    try {
+      insideButton.focus()
+      expect(restoreOverlayFocusOnKeyboardClose("keyboard", popup)).toBe(true)
+      expect(restoreOverlayFocusOnKeyboardClose("mouse", popup)).toBe(false)
+
+      outsideButton.focus()
+      expect(restoreOverlayFocusOnKeyboardClose("keyboard", popup)).toBe(false)
+
+      outsideButton.blur()
+      expect(restoreOverlayFocusOnKeyboardClose("keyboard", popup)).toBe(true)
+    } finally {
+      popup.remove()
+      outsideButton.remove()
+    }
   })
 
   it("gates Sheet finalFocus to keyboard close and ignores pointer/swipe dismissal unless overridden", async () => {
@@ -552,4 +573,91 @@ describe("overlay finalFocus policy", () => {
       view.unmount()
     },
   )
+
+  it("does not steal focus back on Escape when focus already moved to another control or menu during close", async () => {
+    const user = setupUser()
+
+    function SheetToMenuHarness() {
+      const [sheetOpen, setSheetOpen] = useState(false)
+      const [menuOpen, setMenuOpen] = useState(false)
+      const moreButtonRef = useRef<HTMLButtonElement | null>(null)
+      return (
+        <>
+          <Sheet
+            open={sheetOpen}
+            onOpenChange={(nextOpen) => {
+              setSheetOpen(nextOpen)
+              if (!nextOpen) {
+                moreButtonRef.current?.focus()
+                setMenuOpen(true)
+              }
+            }}
+          >
+            <SheetTrigger>Member list</SheetTrigger>
+            <SheetContent>
+              <SheetTitle>Members</SheetTitle>
+              <button type="button">Add members</button>
+            </SheetContent>
+          </Sheet>
+          <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+            <DropdownMenuTrigger ref={moreButtonRef}>More channel options</DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuItem>Leave</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </>
+      )
+    }
+
+    const view = render(<SheetToMenuHarness />)
+    const memberListTrigger = view.getByRole("button", { name: "Member list" })
+    const moreOptionsTrigger = view.getByRole("button", { name: "More channel options" })
+
+    await user.click(memberListTrigger)
+    await screen.findByRole("dialog")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+    await screen.findByRole("menu")
+    await flushMicrotasks()
+    expect(memberListTrigger).not.toHaveFocus()
+    expect(
+      document.activeElement === moreOptionsTrigger
+      || screen.getByRole("menu").contains(document.activeElement),
+    ).toBe(true)
+    view.unmount()
+
+    function DialogToInputHarness() {
+      const [open, setOpen] = useState(false)
+      const inputRef = useRef<HTMLInputElement | null>(null)
+      return (
+        <>
+          <input ref={inputRef} aria-label="Message draft" />
+          <Dialog
+            open={open}
+            onOpenChange={(nextOpen) => {
+              setOpen(nextOpen)
+              if (!nextOpen) inputRef.current?.focus()
+            }}
+          >
+            <DialogTrigger>Open dialog</DialogTrigger>
+            <DialogContent>
+              <DialogTitle>Details</DialogTitle>
+            </DialogContent>
+          </Dialog>
+        </>
+      )
+    }
+
+    const dialogView = render(<DialogToInputHarness />)
+    const dialogTrigger = dialogView.getByRole("button", { name: "Open dialog" })
+    const draftInput = dialogView.getByRole("textbox", { name: "Message draft" })
+    await user.click(dialogTrigger)
+    await screen.findByRole("dialog")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+    await flushMicrotasks()
+    expect(draftInput).toHaveFocus()
+    expect(dialogTrigger).not.toHaveFocus()
+    dialogView.unmount()
+  })
 })
