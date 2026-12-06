@@ -328,7 +328,14 @@ function Inner({ extensionId, breakpoint, user, onOpenProfile, onEditProfile, in
             ref={updateBadgeRef}
             type="button"
             data-testid={tid.daemonUpdateBadge}
-            className={cn(styles.target, styles.actionTarget, styles.squareButton, styles.update, "rounded-lg text-secondary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none")}
+            className={cn(
+              styles.target,
+              styles.actionTarget,
+              styles.squareButton,
+              styles.update,
+              "rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              extension.updateBadgePhase === "retry" ? "bg-warning/15 text-warning" : "text-secondary-foreground",
+            )}
             tooltip={updateBadgeLabel}
             onClick={() => {
               onRequestExtensionFocus("update")

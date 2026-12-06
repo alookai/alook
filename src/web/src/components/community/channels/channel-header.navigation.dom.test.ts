@@ -109,6 +109,18 @@ describe("ChannelHeader hierarchy navigation", () => {
     expect(onNavigateParent).toHaveBeenCalledOnce()
   })
 
+  it("renders an explicit private lock badge only when isPrivate is true", () => {
+    const publicView = renderHeader({ channel: "general" })
+    expect(publicView.container.querySelector('[data-slot="channel-header-private"]')).toBeNull()
+    publicView.unmount()
+
+    const privateView = renderHeader({ channel: "secret-ops", isPrivate: true })
+    const badge = privateView.container.querySelector('[data-slot="channel-header-private"]')
+    expect(badge).not.toBeNull()
+    expect(badge).toHaveAttribute("aria-label", "Private channel")
+    privateView.unmount()
+  })
+
   it("renders only supplied panel actions in compact split mode", () => {
     renderHeader({
       compactActions: true,

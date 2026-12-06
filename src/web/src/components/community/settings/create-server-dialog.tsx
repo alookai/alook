@@ -183,7 +183,7 @@ export function CreateServerDialog({ onClose, onCreateServer, previewName }: {
                 autoFocus={previewName === undefined}
                 aria-label="Server name"
                 data-testid={tid.createServerName}
-                className="w-full border-0 bg-transparent p-0 text-[26px] font-medium leading-tight tracking-tight shadow-none outline-none placeholder:font-normal placeholder:text-muted-foreground/35 focus-visible:ring-0"
+                className="w-full rounded-none border-0 border-b border-transparent bg-transparent p-0 text-[26px] font-medium leading-tight tracking-tight shadow-none outline-none placeholder:font-normal placeholder:text-muted-foreground/35 focus-visible:border-ring focus-visible:ring-0"
               />
               <SlugHint {...namePreview} />
             </div>

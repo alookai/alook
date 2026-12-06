@@ -65,6 +65,7 @@ export function ThreadChannelSurface({
   threadOpenerHandoff,
   canRenameThread,
   onNavigateParent,
+  isPrivate,
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
@@ -99,6 +100,7 @@ export function ThreadChannelSurface({
   threadOpenerHandoff?: ThreadOpenerReadHandoff | null
   canRenameThread: boolean
   onNavigateParent: () => void
+  isPrivate?: boolean
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
@@ -276,6 +278,7 @@ export function ThreadChannelSurface({
               mobileBackDisplay="always"
               tools={{ threads: false }}
               onRename={parentChannelId && !compactActions ? rename : undefined}
+              isPrivate={isPrivate}
               showLeave={!compactActions && canShowLeaveChannel}
               onLeave={!compactActions && onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent() } : undefined}
               compactActions={compactActions}
