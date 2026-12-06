@@ -97,7 +97,7 @@ describe("UserBarExtensionSlot", () => {
     expect(slot.className).toContain("border-0")
     expect(slot.className).toContain("overflow-visible")
     expect(slot.style.height).toBe("")
-    expect(slot.style.maxHeight).toContain("35rem")
+    expect(slot.style.maxHeight).not.toContain("35rem")
     expect(slot.style.maxHeight).toContain("var(--app-native-window-height, 100dvh) * 0.75")
     expect(slot.style.maxHeight).toContain("max(0px, calc(60px - var(--alook-keyboard-progress, 0px)))")
     expect(renderer.getByTestId("inbox-content")).toBeInTheDocument()
