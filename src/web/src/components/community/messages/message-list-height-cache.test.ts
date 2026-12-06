@@ -195,4 +195,17 @@ describe("message-list-height-cache", () => {
     clearMessageListHeightCache()
     expect(getInitialObservedScrollRect("chan-a")).toBeNull()
   })
+
+  it("invalidates cached heights when fontScale changes and scales text estimates proportionally", () => {
+    const longTextItem = makeChatItem("long-scale", {
+      content: "A reasonably long message that spans multiple wrapped lines when the user increases their text scale preference.",
+    })
+    recordMeasuredItemSize("chan-scale", longTextItem.key, 92, 640, 1)
+    expect(getCachedItemSize("chan-scale", longTextItem.key, 640, 1)).toBe(92)
+    expect(getCachedItemSize("chan-scale", longTextItem.key, 640, 1.125)).toBeUndefined()
+
+    const defaultEstimate = estimateFlatItemSize(longTextItem, 640, 1)
+    const largeEstimate = estimateFlatItemSize(longTextItem, 640, 1.25)
+    expect(largeEstimate).toBeGreaterThan(defaultEstimate)
+  })
 })
