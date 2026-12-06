@@ -27,12 +27,14 @@ export function MentionPill({
   everyone,
   onClick,
   label,
+  canonicalText,
 }: {
   children?: React.ReactNode
   everyone?: boolean
   onClick?: (e: React.MouseEvent) => void
 
   label?: string
+  canonicalText?: string
 }) {
   const title = label ?? (typeof children === "string" ? children : undefined)
   const className = [
@@ -40,14 +42,15 @@ export function MentionPill({
     everyone ? `${styles.broadcast} bg-primary/15 text-primary` : `${styles.reference} bg-accent text-foreground`,
     onClick ? "cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
   ].join(" ")
+  const canonicalAttr = canonicalText || undefined
   if (onClick) {
     return (
-      <button type="button" onClick={onClick} title={title} className={className}>
+      <button type="button" onClick={onClick} title={title} className={className} data-canonical-text={canonicalAttr}>
         {children}
       </button>
     )
   }
-  return <span title={title} className={className}>{children}</span>
+  return <span title={title} className={className} data-canonical-text={canonicalAttr}>{children}</span>
 }
 
 // Channel-ref pill — leading channel icon + name. `onClick` navigates
@@ -67,6 +70,7 @@ export function ChannelPill({
   testId,
   state,
   statusLabel,
+  canonicalText,
 }: {
   children?: React.ReactNode
   onClick?: (e: React.MouseEvent) => void
@@ -78,8 +82,10 @@ export function ChannelPill({
   state?: "loading" | "ready" | "missing" | "forbidden" | "error"
   statusLabel?: string
   seqSuffix?: number
+  canonicalText?: string
 }) {
   const title = typeof children === "string" ? `${children}${statusLabel ? ` — ${statusLabel}` : ""}` : statusLabel
+  const canonicalAttr = canonicalText || undefined
   const isMsgRef = seqSuffix !== undefined
   const StatusIcon = state === "loading" ? LoaderCircle : state === "missing" ? Link2Off : state === "forbidden" ? LockKeyhole : state === "error" ? CircleAlert : null
   const className = [
@@ -102,12 +108,12 @@ export function ChannelPill({
   )
   if (onClick) {
     return (
-      <button type="button" onClick={onClick} title={title} aria-label={statusLabel ? title : undefined} className={className} data-testid={testId} data-ref-state={state}>
+      <button type="button" onClick={onClick} title={title} aria-label={statusLabel ? title : undefined} className={className} data-testid={testId} data-ref-state={state} data-canonical-text={canonicalAttr}>
         {content}
       </button>
     )
   }
-  return <span title={title} aria-label={statusLabel ? title : undefined} aria-busy={state === "loading" ? true : undefined} className={className} data-testid={testId} data-ref-state={state}>{content}</span>
+  return <span title={title} aria-label={statusLabel ? title : undefined} aria-busy={state === "loading" ? true : undefined} className={className} data-testid={testId} data-ref-state={state} data-canonical-text={canonicalAttr}>{content}</span>
 }
 
 // Server-ref pill — same icon/shape/on-off pattern as `ChannelPill` (reuses
@@ -118,12 +124,15 @@ export function ServerPill({
   children,
   onClick,
   muted,
+  canonicalText,
 }: {
   children?: React.ReactNode
   onClick?: (e: React.MouseEvent) => void
   muted?: boolean
+  canonicalText?: string
 }) {
   const title = typeof children === "string" ? children : undefined
+  const canonicalAttr = canonicalText || undefined
   const className = [
     `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-bottom font-medium`,
     muted ? "text-muted-foreground" : "text-foreground",
@@ -137,10 +146,10 @@ export function ServerPill({
   )
   if (onClick) {
     return (
-      <button type="button" onClick={onClick} title={title} className={className}>
+      <button type="button" onClick={onClick} title={title} className={className} data-canonical-text={canonicalAttr}>
         {content}
       </button>
     )
   }
-  return <span title={title} className={className}>{content}</span>
+  return <span title={title} className={className} data-canonical-text={canonicalAttr}>{content}</span>
 }
