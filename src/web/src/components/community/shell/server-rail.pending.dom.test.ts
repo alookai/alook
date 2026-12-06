@@ -585,9 +585,9 @@ describe("ServerRail one-in-flight structural guard", () => {
     expect(latestFolderProps("created").open).toBe(true)
   })
 
-  it("wires Ungroup to delete-folder and keeps the same folder backdrop across toggle", async () => {
+  it("has no Ungroup callback and keeps the same folder backdrop across toggle", async () => {
     const view = renderRail()
-    expect(typeof latestFolderProps().onUngroup).toBe("function")
+    expect(latestFolderProps().onUngroup).toBeUndefined()
     const background = view.container.querySelector('[data-slot="community-rail-folder-backdrop"]')
     expect(background).not.toBeNull()
     await act(async () => (latestFolderProps().onToggle as () => void)())
@@ -598,11 +598,6 @@ describe("ServerRail one-in-flight structural guard", () => {
     view.rerender(railElement([{ ...folders[0]!, servers: [{ id: "a", name: "A", initial: "A" }] }]))
     expect(latestFolderProps().active).toBe(true)
     expect(mocks.mutate).not.toHaveBeenCalled()
-    await act(async () => (latestFolderProps().onUngroup as () => void)())
-    expect(mocks.mutate).toHaveBeenCalledWith(
-      expect.objectContaining({ commands: [{ kind: "delete-folder", folderId: "one" }] }),
-      expect.any(Object),
-    )
   })
 
   it("keeps folder expansion unchanged while hovering and cancelling without a mutation", async () => {

@@ -36,7 +36,7 @@ export function MentionPill({
 }) {
   const title = label ?? (typeof children === "string" ? children : undefined)
   const className = [
-    "inline-block max-w-[min(100%,12rem)] truncate align-baseline rounded-[4px] px-1 font-medium",
+    "inline-block max-w-[min(100%,12rem)] truncate align-bottom rounded-[4px] px-1 font-medium",
     everyone ? `${styles.broadcast} bg-primary/15 text-primary` : `${styles.reference} bg-accent text-foreground`,
     onClick ? "cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
   ].join(" ")
@@ -83,7 +83,7 @@ export function ChannelPill({
   const isMsgRef = seqSuffix !== undefined
   const StatusIcon = state === "loading" ? LoaderCircle : state === "missing" ? Link2Off : state === "forbidden" ? LockKeyhole : state === "error" ? CircleAlert : null
   const className = [
-    `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-baseline font-medium`,
+    `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-bottom font-medium`,
     muted ? "text-muted-foreground" : "text-foreground",
     onClick ? "group/pill cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
   ].join(" ")
@@ -125,7 +125,7 @@ export function ServerPill({
 }) {
   const title = typeof children === "string" ? children : undefined
   const className = [
-    `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-baseline font-medium`,
+    `${styles.reference} inline-flex max-w-[min(100%,16rem)] min-w-0 items-center gap-1 overflow-hidden rounded-lg bg-accent px-1 align-bottom font-medium`,
     muted ? "text-muted-foreground" : "text-foreground",
     onClick ? "group/pill cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
   ].join(" ")

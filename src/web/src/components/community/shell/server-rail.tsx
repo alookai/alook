@@ -343,33 +343,6 @@ function ServerRailContent({
     )
   }, [announce, isPreview, captureUI, claimMutation, expansionOverrides, focusEntity, folderNames, railMutation, releaseMutation, serverNames, setExpanded])
 
-  const ungroupFolder = useCallback((folderId: string) => {
-    if (isPreview) return
-    if (!claimMutation()) return
-    const label = folderNames.get(folderId) ?? "Group"
-    const previousExpanded = expanded
-    const assertUI = captureUI()
-    setExpanded((current) => current.filter((id) => id !== folderId))
-    railMutation.mutate(
-      { commands: [{ kind: "delete-folder", folderId }], assertUI },
-      {
-        onSuccess: () => {
-          try { assertUI() } catch { return }
-          announce(`Ungrouped ${label}`)
-        },
-        onError: () => {
-          try { assertUI() } catch { return }
-          setExpanded(previousExpanded)
-          announce(`Could not ungroup ${label}`)
-        },
-        onSettled: () => {
-          try { assertUI() } catch { return }
-          releaseMutation()
-        },
-      },
-    )
-  }, [announce, captureUI, claimMutation, expanded, folderNames, isPreview, railMutation, releaseMutation, setExpanded])
-
   const dnd = useServerRailDnd({
     getState: () => renderState,
     canStart: () => !isPreview && !railMutation.isCommandPending(),
@@ -473,7 +446,6 @@ function ServerRailContent({
                 if (railMutation.isCommandPending()) expansionOverrides.set((previous) => new Map(previous).set(folderId, expanding))
                 return expanding ? [...current, folderId] : current.filter((id) => id !== folderId)
               })}
-              onUngroup={!isPreview ? () => ungroupFolder(folderId) : undefined}
               folderServers={children} dragging={dragging(entry)} dnd={dnd} dragDescriptionId={dragInstructionsId}
             />
             <div className={`relative grid transition-[grid-template-rows] duration-150 ease-out motion-reduce:transition-none ${open ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`} inert={!open}>
