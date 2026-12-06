@@ -5,7 +5,7 @@ import { NextRequest } from "next/server"
 vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: vi.fn(async () => ({ env: { DB: {} } })),
 }))
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
+vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
 // Under the unified actor, a request with NO `crk_` bearer falls through to the
 // human withAuth path. Mock Better-Auth to resolve "no session" so a no-auth

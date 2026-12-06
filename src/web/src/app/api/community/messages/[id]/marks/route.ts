@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import { queries } from "@alook/shared"
 import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
 
@@ -15,7 +15,7 @@ import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
 // UNIQUE(userId, messageId) and no-ops (markMessage uses onConflictDoNothing),
 // so the client can call it without a 409 dance.
 export const PUT = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   let body: { channelId?: string }
   try {
     body = await req.json()
@@ -52,7 +52,7 @@ export const PUT = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
 // ctx.userId's own row; another user's mark on the same message is untouched
 // (0-row no-op). Returns ok whether or not a row existed (idempotent).
 export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const messageId = ctx.params?.id
   if (!messageId) return writeError("missing message id", 400)
 

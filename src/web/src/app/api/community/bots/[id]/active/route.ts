@@ -1,7 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { CommunityBotActivationRequestSchema, queries } from "@alook/shared"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"
 import { pushBotEventToMachine } from "@/lib/community/bot-push"
@@ -13,7 +13,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   const [body, error] = await parseBody(req, CommunityBotActivationRequestSchema)
   if (error) return error
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const result = await queries.communityBot.setBotActive(db, id, ctx.userId, body.active)
   if (result.state === "not_found") return writeError("bot not found", 404)
   if (result.state === "capacity") {

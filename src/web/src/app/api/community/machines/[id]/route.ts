@@ -5,7 +5,6 @@ import { NextRequest, NextResponse } from "next/server"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { projectMachineBackends, queries, WS_EVENTS } from "@alook/shared"
 import type { CommunityWsEvent } from "@alook/shared"
-import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { broadcastToUserSafe, fanOutToServerMembers } from "@/lib/community/fanout"
@@ -14,7 +13,7 @@ import { scheduleCommunityMediaCleanup } from "@/lib/community/community-media-c
 import { buildBotAvatarKey, isOwnedBotAvatarObjectKey } from "@/lib/community/storage"
 
 export const DELETE = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const id = ctx.params?.id as string
   if (!id) return writeError("machine id is required", 400)
 

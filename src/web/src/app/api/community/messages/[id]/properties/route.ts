@@ -134,10 +134,7 @@ async function mutate(req: NextRequest, ctx: Parameters<CommunityActorHandler>[1
     return writeError("invalid JSON body", 400)
   }
 
-  // A property set can add a reaction, which is a DM communication write.
-  // Resolve + authorize the entire set operation on primary; removals retain
-  // the history-access path and may use the ordinary read session.
-  const db = action === "set" ? getPrimaryDb(ctx.env.DB) : getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const target = await resolveTarget(db, gate.bot.userId, raw)
   if (!target.ok) return writeError(target.error, target.status)
 

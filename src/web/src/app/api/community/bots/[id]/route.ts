@@ -19,7 +19,7 @@ import {
   resolveReasoningEffort,
   requiresExplicitModel,
 } from "@alook/shared"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError, parseBody } from "@/lib/middleware/helpers"
 import {
@@ -37,7 +37,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   const id = ctx.params?.id as string
   const [body, err] = await parseBody(req, CommunityBotPatchRequestSchema)
   if (err) return err
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
 
   const before = await queries.communityBot.getBotOwnedBy(db, id, ctx.userId)
   if (!before) return writeError("bot not found", 404)
@@ -290,7 +290,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
 
 export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {
   const id = ctx.params?.id as string
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
 
   // Fetch binding first so we can push bot:removed to the daemon after the
   // delete commits. If ownership check fails, softDeleteBot returns false and

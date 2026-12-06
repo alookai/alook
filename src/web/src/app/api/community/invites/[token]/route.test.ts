@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   resolve: vi.fn(), db: {}, getInvite: vi.fn(), admin: vi.fn(), revoke: vi.fn(),
 }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: mocks.resolve } }))
-vi.mock("@/lib/db", () => ({ getDb: () => mocks.db }))
+vi.mock("@/lib/db", () => ({ getDb: () => mocks.db, getPrimaryDb: () => mocks.db }))
 vi.mock("@/lib/community/permissions", () => ({ requireServerAdmin: mocks.admin }))
 vi.mock("@alook/shared", () => ({
   queries: { communityInvite: { getInviteByToken: mocks.getInvite, revokeInvite: mocks.revoke } },

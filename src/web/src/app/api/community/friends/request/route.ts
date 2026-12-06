@@ -6,7 +6,7 @@ import {
   isBlocked,
   CommunityAgentFriendRequestSchema,
 } from "@alook/shared"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import type { BotActor, CommunityActor } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
@@ -30,7 +30,7 @@ async function handleHumanFriendRequest(
   env: Env,
   actor: Extract<CommunityActor, { kind: "human" }>,
 ): Promise<NextResponse> {
-  const db = getDb(env.DB)
+  const db = getPrimaryDb(env.DB)
 
   // Belt-and-suspenders backstop (Aigneis #541 — MUST survive the dual-actor
   // fold, NOT redundant): the actor-gate dispatch is the main door (a bot routes
@@ -111,7 +111,7 @@ async function handleBotFriendRequest(
   bot: BotActor,
 ): Promise<NextResponse> {
   const { userId: botUserId, ownerUserId } = bot
-  const db = getDb(env.DB)
+  const db = getPrimaryDb(env.DB)
 
   let raw: unknown
   try {

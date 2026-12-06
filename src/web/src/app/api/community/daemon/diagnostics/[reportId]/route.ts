@@ -4,7 +4,7 @@ import {
   DiagnosticReportIdSchema,
   type DiagnosticReportFailureCode,
 } from "@alook/shared";
-import { getDb } from "@/lib/db";
+import { getPrimaryDb } from "@/lib/db";
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth";
 import {
   createDiagnosticUploadQueryPort,
@@ -56,7 +56,7 @@ export const PATCH = withAuth(machineAuthPolicy, async (request, ctx) => {
     return NextResponse.json({ error: "invalid diagnostic failure body" }, { status: 400 });
   }
 
-  const db = getDb(ctx.env.DB);
+  const db = getPrimaryDb(ctx.env.DB);
   const service = createDiagnosticUploadService({
     bucket: ctx.env.BUG_REPORTS,
     queries: createDiagnosticUploadQueryPort(db),

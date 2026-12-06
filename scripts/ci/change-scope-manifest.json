@@ -543,6 +543,14 @@
       ]
     },
     {
+      "file": "scripts/ci/d1-mutation-primary-session-contract.test.ts",
+      "prefixes": [
+        "src/web/src/app/api/",
+        "src/web/src/lib/community/",
+        "src/web/src/lib/db.ts"
+      ]
+    },
+    {
       "file": "scripts/ci/dev-registry-isolation.test.ts",
       "prefixes": [
         "src/web/package.json",
