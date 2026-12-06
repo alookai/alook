@@ -531,7 +531,7 @@ function MemberRow({
               }}
             >
               {SETTABLE_ROLES.map((r) => (
-                <ContextMenuRadioItem key={r} value={r}>
+                <ContextMenuRadioItem key={r} value={r} closeOnClick>
                   {capitalize(r)}
                 </ContextMenuRadioItem>
               ))}

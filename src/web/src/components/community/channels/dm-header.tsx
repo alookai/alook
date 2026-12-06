@@ -85,7 +85,7 @@ function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?
           onValueChange={(next) => onSetLevel?.(next as NotifLevel)}
         >
           {NOTIF_LEVELS.map((option) => (
-            <DropdownMenuRadioItem key={option.value} value={option.display}>
+            <DropdownMenuRadioItem key={option.value} value={option.display} closeOnClick>
               <span className="min-w-0 flex-1">{option.label}</span>
             </DropdownMenuRadioItem>
           ))}

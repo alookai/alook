@@ -311,6 +311,7 @@ function ChannelOverflowMenu({
         <DropdownMenuContent align="end" className="w-56">
           {showThreads && (
             <DropdownMenuCheckboxItem
+              closeOnClick
               checked={rightPanel === "threads"}
               onCheckedChange={() => onToggle("threads")}
             >
@@ -320,6 +321,7 @@ function ChannelOverflowMenu({
           )}
           {showPinned && (
             <DropdownMenuCheckboxItem
+              closeOnClick
               checked={rightPanel === "pinned"}
               onCheckedChange={() => onToggle("pinned")}
             >
@@ -447,7 +449,7 @@ function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true }
           onValueChange={(next) => onSetLevel?.(next as ChannelNotifLevel)}
         >
           {options.map((n) => (
-            <DropdownMenuRadioItem key={n.value} value={n.value}>
+            <DropdownMenuRadioItem key={n.value} value={n.value} closeOnClick>
               <span className="min-w-0 flex-1 text-sm">{n.label}</span>
             </DropdownMenuRadioItem>
           ))}

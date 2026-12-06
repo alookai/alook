@@ -358,11 +358,13 @@ describe("Group DM UI primitives", () => {
     expect(threadsItem).toHaveAttribute("aria-checked", "false")
     fireEvent.click(threadsItem)
     expect(onToggle).toHaveBeenCalledWith("threads")
+    expect(view.queryByRole("menuitemcheckbox", { name: "Threads" })).toBeNull()
 
     fireEvent.click(view.getByRole("button", { name: "Channel notifications" }))
     const mentionsItem = await view.findByRole("menuitemradio", { name: "Mentions only" })
     expect(mentionsItem).toHaveAttribute("aria-checked", "false")
     fireEvent.click(mentionsItem)
     expect(onSetNotifLevel).toHaveBeenCalledWith("Only @mentions")
+    expect(view.queryByRole("menuitemradio", { name: "Mentions only" })).toBeNull()
   })
 })
