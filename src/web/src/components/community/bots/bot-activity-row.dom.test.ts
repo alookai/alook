@@ -326,7 +326,7 @@ describe("BotActivityRow native detail owners", () => {
     await waitFor(() => expect(view.getByRole("tooltip").textContent).toBe(second))
     expect(view.getByRole("tooltip")).not.toHaveClass("truncate")
   })
-  it("opens the exact mobile row in a dialog and returns focus on close", async () => {
+  it("opens the exact mobile row in a dialog and returns focus only on keyboard close", async () => {
     mobile = true
     const text = "mobile retained🙂\ncomplete content"
     const view = render(detailEvent("mobile", text)), user = setupUser()
@@ -337,6 +337,11 @@ describe("BotActivityRow native detail owners", () => {
     expect(within(dialog).getByTestId("bot-activity-detail")).toHaveClass("whitespace-pre-wrap", "select-text")
     expect(view.queryByRole("tooltip")).toBeNull()
     await user.click(within(dialog).getByRole("button", { name: "Close" }))
+    await waitFor(() => expect(view.queryByRole("dialog")).toBeNull())
+    expect(document.activeElement).toBe(document.body)
+    await user.click(trigger)
+    expect(view.getByRole("dialog")).toBeInTheDocument()
+    await user.keyboard("{Escape}")
     await waitFor(() => expect(view.queryByRole("dialog")).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(trigger))
   })

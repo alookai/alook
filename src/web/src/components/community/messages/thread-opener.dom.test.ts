@@ -522,6 +522,7 @@ describe("ThreadOpener image attachment layout", () => {
       }))
     })
     const avatar = renderer!.getByRole("button", { name: "Open Viewer profile", exact: true })
+    expect(avatar).toHaveClass("rounded-full", "outline-none", "focus-visible:ring-2", "focus-visible:ring-ring")
     const photoImg = avatar.querySelector<HTMLImageElement>('[data-remote-image-kind="identity"]')!
     expect(photoImg).toHaveAttribute("draggable", "false")
     expect(photoImg.className).toContain("pointer-events-none")

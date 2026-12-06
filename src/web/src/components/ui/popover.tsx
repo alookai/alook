@@ -7,6 +7,7 @@ import { useSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 
 import { cn } from "@/lib/utils"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
+import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
 
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
   const back = useNativeBackRoot(props.onOpenChangeComplete)
@@ -61,10 +62,15 @@ function PopoverPositioner({
 
 function PopoverPopup({
   className,
+  finalFocus,
+  ref,
   render,
   ...props
 }: PopoverPrimitive.Popup.Props) {
   const renderPopup = useNativeBackPopupRender<PopoverPrimitive.Popup.State>(render)
+  const popupRef = React.useRef<HTMLDivElement>(null)
+  const mergedRef = useOverlayPopupRef(popupRef, ref)
+  const resolvedFinalFocus = useOverlayFinalFocus(finalFocus, popupRef)
   return (
     <PopoverPrimitive.Popup
       data-slot="popover-content"
@@ -74,6 +80,8 @@ function PopoverPopup({
         className,
       )}
       {...props}
+      ref={mergedRef}
+      finalFocus={resolvedFinalFocus}
       render={renderPopup}
     />
   )
@@ -109,6 +117,8 @@ function PopoverContent({
   side,
   sideOffset = 6,
   align = "start",
+  finalFocus,
+  ref,
   render,
   ...props
 }: PopoverPrimitive.Popup.Props & {
@@ -117,6 +127,9 @@ function PopoverContent({
   align?: "start" | "center" | "end"
 }) {
   const renderPopup = useNativeBackPopupRender<PopoverPrimitive.Popup.State>(render)
+  const popupRef = React.useRef<HTMLDivElement>(null)
+  const mergedRef = useOverlayPopupRef(popupRef, ref)
+  const resolvedFinalFocus = useOverlayFinalFocus(finalFocus, popupRef)
   // Always portal to document.body so popovers escape parent portals
   // (e.g. Sheet/Dialog). Without this, base-ui's FloatingPortal falls back to
   // the nearest parentPortalNode, which inherits the Sheet's width constraint
@@ -139,6 +152,8 @@ function PopoverContent({
             className
           )}
           {...props}
+          ref={mergedRef}
+          finalFocus={resolvedFinalFocus}
           render={renderPopup}
         >
           {children}
