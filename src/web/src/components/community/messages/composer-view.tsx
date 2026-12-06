@@ -4,7 +4,9 @@ import {
   useRef,
   useState,
   type ChangeEventHandler,
+  type ComponentProps,
   type DragEventHandler,
+  type MouseEventHandler,
   type RefObject,
   type ReactNode,
 } from "react"
@@ -223,6 +225,7 @@ export function ComposerView({
   const nativeMobile = hydratedClient && isMobile()
   const showAndroidAttachmentMenu = hydratedClient && shouldShowMobileAttachmentMenu()
   const hoverCapable = useHoverCapable()
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const photoLibraryInputRef = useRef<HTMLInputElement>(null)
   const handleAttachmentInputChange: ChangeEventHandler<HTMLInputElement> = (event) => {
@@ -237,6 +240,19 @@ export function ComposerView({
       <Smile className="size-5" />
     </Button>
   )
+  const preserveEditorFocusOnMouseDown: MouseEventHandler<HTMLElement> = (event) => {
+    if (event.button === 0 && editor?.isFocused) event.preventDefault()
+  }
+  const handleAndroidAttachItemClick = (
+    event: Parameters<NonNullable<ComponentProps<typeof DropdownMenuItem>["onClick"]>>[0],
+    action: () => void,
+  ) => {
+    if (editor?.isFocused) {
+      event.preventBaseUIHandler()
+      setAttachMenuOpen(false)
+    }
+    action()
+  }
   const androidAttachTriggerButton = (
     <Button
       variant="ghost"
@@ -245,12 +261,7 @@ export function ComposerView({
       data-testid={attachTestId ?? tid.composerAttach}
       aria-label="Add file"
       className="absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
-      onPointerDown={(event) => {
-        if (event.isPrimary && event.button === 0 && editor?.isFocused) event.preventDefault()
-      }}
-      onMouseDown={(event) => {
-        if (event.button === 0 && editor?.isFocused) event.preventDefault()
-      }}
+      onMouseDown={preserveEditorFocusOnMouseDown}
     />
   )
   const composerRadius = replyingTo || pendingFiles.length > 0
@@ -401,7 +412,7 @@ export function ComposerView({
         </div>
         {!hideAttach && (
           showAndroidAttachmentMenu ? (
-            <DropdownMenu>
+            <DropdownMenu modal={false} open={attachMenuOpen} onOpenChange={setAttachMenuOpen}>
               {hoverCapable ? (
                 <Tooltip>
                   <DropdownMenuTrigger render={<TooltipTrigger render={androidAttachTriggerButton} />}>
@@ -418,26 +429,28 @@ export function ComposerView({
                 side="top"
                 align="start"
                 sideOffset={8}
+                initialFocus={(openType) => openType === "keyboard"}
+                onMouseDown={preserveEditorFocusOnMouseDown}
                 className="w-48"
                 data-slot="composer-attach-menu"
               >
                 <DropdownMenuItem
                   className="min-h-11 gap-2.5 px-2.5"
-                  onClick={() => cameraInputRef.current?.click()}
+                  onClick={(event) => handleAndroidAttachItemClick(event, () => cameraInputRef.current?.click())}
                 >
                   <Camera className="size-4 text-muted-foreground" />
                   <span>Take photo</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   className="min-h-11 gap-2.5 px-2.5"
-                  onClick={() => photoLibraryInputRef.current?.click()}
+                  onClick={(event) => handleAndroidAttachItemClick(event, () => photoLibraryInputRef.current?.click())}
                 >
                   <ImageIcon className="size-4 text-muted-foreground" />
                   <span>Photo library</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   className="min-h-11 gap-2.5 px-2.5"
-                  onClick={onUploadFile}
+                  onClick={(event) => handleAndroidAttachItemClick(event, onUploadFile)}
                 >
                   <FileIcon className="size-4 text-muted-foreground" />
                   <span>Choose files</span>

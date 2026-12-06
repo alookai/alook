@@ -176,7 +176,8 @@ describe("overlay finalFocus policy", () => {
     )
     const suppressedTrigger = overrideView.getByRole("button", { name: "Open suppressed sheet" })
     await user.click(suppressedTrigger)
-    await screen.findByRole("dialog")
+    const suppressedDialog = await screen.findByRole("dialog")
+    await waitFor(() => expect(suppressedDialog.contains(document.activeElement)).toBe(true))
     await user.keyboard("{Escape}")
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
     await flushMicrotasks()
@@ -197,6 +198,7 @@ describe("overlay finalFocus policy", () => {
     const swipeTrigger = swipeView.getByRole("button", { name: "Open swipe sheet" })
     await user.click(swipeTrigger)
     const popup = await screen.findByRole("dialog")
+    await waitFor(() => expect(popup.contains(document.activeElement)).toBe(true))
     const swipeArea = screen.getByTestId("sheet-swipe-area")
     const restoreGeometry = mockElementGeometry(popup, {
       width: 390,
@@ -659,5 +661,53 @@ describe("overlay finalFocus policy", () => {
     expect(draftInput).toHaveFocus()
     expect(dialogTrigger).not.toHaveFocus()
     dialogView.unmount()
+  })
+
+  it("forwards keyboard-only initialFocus on non-modal DropdownMenuContent without stealing editor focus on pointer open", async () => {
+    const user = setupUser()
+    const view = render(
+      <>
+        <div
+          contentEditable
+          role="textbox"
+          aria-label="Draft editor"
+          suppressContentEditableWarning
+          tabIndex={0}
+        />
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger
+            onMouseDown={(event) => {
+              if (event.button === 0) event.preventDefault()
+            }}
+          >
+            Attach
+          </DropdownMenuTrigger>
+          <DropdownMenuContent initialFocus={(openType) => openType === "keyboard"}>
+            <DropdownMenuItem>Choose files</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </>,
+    )
+
+    const editor = view.getByRole("textbox", { name: "Draft editor" })
+    const trigger = view.getByRole("button", { name: "Attach" })
+    editor.focus()
+    expect(editor).toHaveFocus()
+
+    await user.pointer({ keys: "[TouchA]", target: trigger })
+    await screen.findByRole("menu")
+    await flushMicrotasks()
+    expect(editor).toHaveFocus()
+
+    await user.pointer({ keys: "[TouchA]", target: trigger })
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument())
+    await flushMicrotasks()
+    expect(editor).toHaveFocus()
+
+    trigger.focus()
+    await user.keyboard("{Enter}")
+    const menu = await screen.findByRole("menu")
+    await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true))
+    view.unmount()
   })
 })

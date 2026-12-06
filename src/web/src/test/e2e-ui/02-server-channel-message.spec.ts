@@ -1152,6 +1152,53 @@ test.describe("composer attachment drafts", () => {
       await expect(composerAttachments(page).getByText("mobile-file.txt", { exact: true })).toHaveCount(0)
       expect(uploads).toBe(beforeReloadUploads)
       expect(messages).toBe(beforeReloadMessages)
+
+      const { page: androidPage } = await asUser("alice", {
+        hasTouch: true,
+        isMobile: true,
+        viewport: { width: 390, height: 844 },
+        userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36",
+      })
+      await installInputCapability(androidPage, false)
+      await androidPage.goto(channelA, { waitUntil: "commit" })
+      const androidEditable = composerEditable(androidPage)
+      await expect(async () => {
+        expect(await androidEditable.count()).toBe(1)
+        expect(await androidEditable.isVisible()).toBe(true)
+      }).toPass({ timeout: 20_000 })
+      const androidBody = `android attach focus ${Date.now()}`
+      await androidEditable.fill(androidBody)
+      await androidEditable.click()
+      await expect(androidEditable).toBeFocused()
+      const androidAttach = androidPage.getByTestId(tid.composerAttach)
+      const androidAttachMenu = androidPage.locator('[data-slot="composer-attach-menu"]')
+
+      await androidAttach.tap()
+      await expect(androidAttachMenu).toBeVisible()
+      await expect(androidPage.getByRole("menuitem", { name: "Take photo" })).toBeVisible()
+      await expect(androidPage.getByRole("menuitem", { name: "Photo library" })).toBeVisible()
+      await expect(androidPage.getByRole("menuitem", { name: "Choose files" })).toBeVisible()
+      await expect(androidEditable).toBeFocused()
+
+      await androidAttach.tap()
+      await expect(androidAttachMenu).toBeHidden()
+      await expect(androidEditable).toBeFocused()
+
+      await androidAttach.tap()
+      await expect(androidAttachMenu).toBeVisible()
+      const [androidChooser] = await Promise.all([
+        androidPage.waitForEvent("filechooser"),
+        androidPage.getByRole("menuitem", { name: "Choose files" }).tap(),
+      ])
+      await expect(androidAttachMenu).toBeHidden()
+      await expect(androidEditable).toBeFocused()
+      await androidChooser.setFiles({
+        name: "android-menu-file.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("android menu bytes"),
+      })
+      await expect(composerAttachments(androidPage).getByText("android-menu-file.txt", { exact: true })).toBeVisible()
+      await expect(androidEditable).toBeFocused()
     })
   })
 })
