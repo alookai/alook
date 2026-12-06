@@ -1351,4 +1351,99 @@ describe("ShellFrameView", () => {
     expect(renderer.container.querySelectorAll("[data-dm-sidebar-skeleton]")).toHaveLength(1)
     expect(latestProps(mocks.pendingProps).href).toBe("/c/me")
   })
+
+  it("animates desktop server and channel panel switches across both warm switches and cold skeleton checkpoints", () => {
+    const animate = vi.fn(() => ({
+      cancel: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      value: animate,
+    })
+    const orderedRail = {
+      railProps: {
+        activeServerId: "s1",
+        servers: [{ id: "s1" }, { id: "s2" }],
+      },
+    } as never
+    const common = {
+      ...extensionProps,
+      sidebar: () => createElement("sidebar-content"),
+      rail: orderedRail,
+      profile,
+      inbox,
+    }
+
+    const view = render(createElement(
+      ShellFrameView,
+      { ...common, breakpoint: "unknown", checkpoint: committedCheckpoint("/c/channels/s1/c1", "detail") },
+      createElement("main-content"),
+    ))
+    expect(animate).not.toHaveBeenCalled()
+
+    view.rerender(createElement(
+      ShellFrameView,
+      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/channels/s1/c1", "detail") },
+      createElement("main-content"),
+    ))
+    expect(animate).not.toHaveBeenCalled()
+
+    view.rerender(createElement(
+      ShellFrameView,
+      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/channels/s1/c2", "detail") },
+      createElement("main-content"),
+    ))
+    expect(animate).toHaveBeenCalledTimes(1)
+    expect(animate.mock.calls[0]?.[0]).toEqual([
+      { opacity: 0.4, transform: "translate3d(0, 10px, 0)" },
+      { opacity: 1, transform: "translate3d(0, 0, 0)" },
+    ])
+
+    view.rerender(createElement(
+      ShellFrameView,
+      {
+        ...common,
+        breakpoint: "desktop",
+        checkpoint: {
+          mode: "cold-scope",
+          surface: "detail",
+          targetHref: "/c/channels/s2/c9",
+          rail: { kind: "target", view: "server", activeServerId: "s2" },
+          sidebar: { kind: "server-skeleton", serverId: "s2" },
+          main: { kind: "target-skeleton", href: "/c/channels/s2/c9" },
+        },
+      },
+      createElement("main-content"),
+    ))
+    expect(animate).toHaveBeenCalledTimes(1)
+
+    view.rerender(createElement(
+      ShellFrameView,
+      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/channels/s2/c9", "detail") },
+      createElement("main-content"),
+    ))
+    expect(animate).toHaveBeenCalledTimes(3)
+    expect(animate.mock.calls[1]?.[0]).toEqual([
+      { opacity: 0.35, transform: "translate3d(0, 12px, 0)" },
+      { opacity: 1, transform: "translate3d(0, 0, 0)" },
+    ])
+    expect(animate.mock.calls[2]?.[0]).toEqual([
+      { opacity: 0.4, transform: "translate3d(0, 10px, 0)" },
+      { opacity: 1, transform: "translate3d(0, 0, 0)" },
+    ])
+
+    view.rerender(createElement(
+      ShellFrameView,
+      { ...common, breakpoint: "desktop", checkpoint: committedCheckpoint("/c/channels/s1/c1", "detail") },
+      createElement("main-content"),
+    ))
+    expect(animate).toHaveBeenCalledTimes(5)
+    expect(animate.mock.calls[3]?.[0]).toEqual([
+      { opacity: 0.35, transform: "translate3d(0, -12px, 0)" },
+      { opacity: 1, transform: "translate3d(0, 0, 0)" },
+    ])
+    view.unmount()
+  })
 })

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, type RefObject } from "react"
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react"
 import { FLIGHT_EASE } from "@/lib/motion/lightbox-flight"
 
 function isReducedMotion(): boolean {
@@ -47,9 +47,9 @@ export function useSurfaceContinuityMotion({
   ref,
   surfaceKey,
   orderIndex,
-  offsetPx = 6,
-  durationMs = 180,
-  startOpacity = 0.78,
+  offsetPx = 10,
+  durationMs = 200,
+  startOpacity = 0.4,
   enabled = true,
 }: {
   ref: RefObject<HTMLElement | null>
@@ -63,12 +63,17 @@ export function useSurfaceContinuityMotion({
   const prevRef = useRef<{ key: string; orderIndex?: number } | null>(null)
   const activeAnimationRef = useRef<TrackedAnimation | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!enabled) {
+      detachAndCancel(activeAnimationRef)
+      return
+    }
+    const element = ref.current
+    if (!element) return
     const prev = prevRef.current
     prevRef.current = { key: surfaceKey, orderIndex }
-    if (!enabled || prev === null || prev.key === surfaceKey) return
-    const element = ref.current
-    if (!element || typeof element.animate !== "function") return
+    if (prev === null || prev.key === surfaceKey) return
+    if (typeof element.animate !== "function") return
 
     const direction: 1 | -1 =
       orderIndex !== undefined && prev.orderIndex !== undefined && orderIndex < prev.orderIndex
