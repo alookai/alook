@@ -1,0 +1,105 @@
+import { act, fireEvent, render } from "@testing-library/react"
+import { describe, expect, it, vi } from "vitest"
+import { useImageLightboxZoom } from "./image-lightbox-zoom"
+
+function ZoomHarness({
+  enabled = true,
+  disableFitTouchPan = false,
+  onInteractionReset,
+}: {
+  enabled?: boolean
+  disableFitTouchPan?: boolean
+  onInteractionReset?: () => void
+}) {
+  const { frameRef, view, zoomIn, zoomOut, reset, handlers } = useImageLightboxZoom(enabled, {
+    disableFitTouchPan,
+    onInteractionReset,
+  })
+  return (
+    <div>
+      <div
+        ref={frameRef}
+        data-testid="frame"
+        data-scale={String(view.scale)}
+        data-x={String(view.x)}
+        data-y={String(view.y)}
+        tabIndex={0}
+        {...handlers}
+      />
+      <button type="button" data-testid="zoom-in" onClick={zoomIn}>+</button>
+      <button type="button" data-testid="zoom-out" onClick={zoomOut}>-</button>
+      <button type="button" data-testid="reset" onClick={reset}>0</button>
+    </div>
+  )
+}
+
+function mockFrameBounds(el: HTMLElement, width = 400, height = 300) {
+  vi.spyOn(el, "getBoundingClientRect").mockReturnValue({
+    x: 0,
+    y: 0,
+    left: 0,
+    top: 0,
+    right: width,
+    bottom: height,
+    width,
+    height,
+    toJSON: () => ({}),
+  })
+}
+
+function firePointer(el: HTMLElement, type: string, pointerId: number, pointerType: string, x: number, y: number) {
+  const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 })
+  Object.defineProperties(event, {
+    pointerId: { value: pointerId },
+    pointerType: { value: pointerType },
+  })
+  fireEvent(el, event)
+}
+
+describe("useImageLightboxZoom", () => {
+  it("defers single-finger touch drag at 1x to gallery swipe without capturing, while still allowing two-finger pinch", () => {
+    const { getByTestId } = render(<ZoomHarness disableFitTouchPan />)
+    const frame = getByTestId("frame")
+    mockFrameBounds(frame, 400, 300)
+    const setPointerCapture = vi.fn()
+    frame.setPointerCapture = setPointerCapture
+
+    firePointer(frame, "pointerdown", 1, "touch", 200, 150)
+    firePointer(frame, "pointermove", 1, "touch", 110, 150)
+    firePointer(frame, "pointerup", 1, "touch", 110, 150)
+
+    expect(setPointerCapture).not.toHaveBeenCalled()
+    expect(frame.dataset.scale).toBe("1")
+    expect(frame.dataset.x).toBe("0")
+    expect(frame.dataset.y).toBe("0")
+
+    // Two-finger pinch still captures and zooms smoothly
+    firePointer(frame, "pointerdown", 1, "touch", 150, 150)
+    firePointer(frame, "pointerdown", 2, "touch", 250, 150)
+    expect(setPointerCapture).toHaveBeenCalledWith(1)
+    expect(setPointerCapture).toHaveBeenCalledWith(2)
+    firePointer(frame, "pointermove", 1, "touch", 100, 150)
+    firePointer(frame, "pointermove", 2, "touch", 300, 150)
+    expect(Number(frame.dataset.scale)).toBeCloseTo(2)
+  })
+
+  it("clears active pointers and notifies onInteractionReset on window blur and document hidden", () => {
+    const onInteractionReset = vi.fn()
+    const { getByTestId } = render(<ZoomHarness onInteractionReset={onInteractionReset} />)
+    const frame = getByTestId("frame")
+    mockFrameBounds(frame, 400, 300)
+
+    fireEvent.doubleClick(frame, { clientX: 200, clientY: 150 })
+    firePointer(frame, "pointerdown", 3, "mouse", 200, 150)
+
+    act(() => {
+      window.dispatchEvent(new Event("blur"))
+    })
+
+    expect(onInteractionReset).toHaveBeenCalledOnce()
+
+    // Subsequent stale pointermove from cleared pointerId must be ignored
+    firePointer(frame, "pointermove", 3, "mouse", 280, 150)
+    expect(frame.dataset.x).toBe("0")
+  })
+})

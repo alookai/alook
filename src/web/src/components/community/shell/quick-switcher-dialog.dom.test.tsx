@@ -9,15 +9,15 @@ import {
 const SAMPLE_ITEMS: QuickSwitcherItem[] = [
   { id: "home:friends", kind: "home", label: "Friends", subtitle: "Home", href: "/c/me", keywords: "contacts" },
   { id: "home:bots", kind: "home", label: "My Bots", subtitle: "Home", href: "/c/me/bots", keywords: "agents" },
-  { id: "ch:1", kind: "channel", label: "gus-uiux", subtitle: "Alook", href: "/c/channels/s1/ch1" },
-  { id: "ch:2", kind: "forum", label: "gus-issues", subtitle: "Alook", href: "/c/channels/s1/ch2" },
-  { id: "dm:1", kind: "dm", label: "Claudette", subtitle: "Direct Messages", href: "/c/me/dm1", keywords: "Claudette#5211" },
+  { id: "ch:1", kind: "channel", label: "design-chat", subtitle: "Workspace", href: "/c/channels/s1/ch1" },
+  { id: "ch:2", kind: "forum", label: "design-issues", subtitle: "Workspace", href: "/c/channels/s1/ch2" },
+  { id: "dm:1", kind: "dm", label: "Alice", subtitle: "Direct Messages", href: "/c/me/dm1", keywords: "Alice#0001" },
 ]
 
 describe("QuickSwitcherPalette", () => {
   it("ranks exact and prefix matches above substring and keyword matches", () => {
-    const ranked = filterQuickSwitcherItems(SAMPLE_ITEMS, "gus")
-    expect(ranked.map((item) => item.label)).toEqual(["gus-issues", "gus-uiux"])
+    const ranked = filterQuickSwitcherItems(SAMPLE_ITEMS, "design")
+    expect(ranked.map((item) => item.label)).toEqual(["design-chat", "design-issues"])
 
     const keyword = filterQuickSwitcherItems(SAMPLE_ITEMS, "agents")
     expect(keyword.map((item) => item.label)).toEqual(["My Bots"])
@@ -36,7 +36,7 @@ describe("QuickSwitcherPalette", () => {
     )
 
     const input = screen.getByRole("combobox", { name: "Jump to server, channel, or conversation" })
-    fireEvent.change(input, { target: { value: "gus" } })
+    fireEvent.change(input, { target: { value: "design" } })
 
     const options = screen.getAllByRole("option")
     expect(options).toHaveLength(2)
@@ -46,7 +46,7 @@ describe("QuickSwitcherPalette", () => {
     expect(options[1]).toHaveAttribute("aria-selected", "true")
 
     fireEvent.keyDown(input, { key: "Enter" })
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith(SAMPLE_ITEMS[2])
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(SAMPLE_ITEMS[3])
     expect(onClose).toHaveBeenCalledOnce()
   })
 

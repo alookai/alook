@@ -42,13 +42,7 @@ export function createCommunityWsConnectionStatusController({
       publish("connected")
       return
     }
-    if (phase === "suspended") {
-      outageActive = false
-      clearTimers()
-      publish("connected")
-      return
-    }
-    if (!hasAuthenticated) {
+    if (phase === "suspended" || !hasAuthenticated) {
       outageActive = false
       clearTimers()
       publish("connected")
@@ -56,6 +50,7 @@ export function createCommunityWsConnectionStatusController({
     }
     if (outageActive) return
     outageActive = true
+    clearTimers()
     publish("reconnecting")
     armFailedTimer()
   }

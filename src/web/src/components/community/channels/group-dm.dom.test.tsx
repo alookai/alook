@@ -127,7 +127,7 @@ describe("Group DM UI primitives", () => {
     )
     const contactsHeader = view.container.querySelector<HTMLElement>('[data-slot="dm-sidebar-contacts-header"]')
     expect(contactsHeader).not.toBeNull()
-    expect(contactsHeader).toHaveTextContent("Contacts")
+    expect(contactsHeader).toHaveTextContent("Direct Messages")
     expect(contactsHeader).toHaveClass("px-2")
     const createButton = view.getByTestId(tid.groupDmCreateOpen)
     expect(createButton).toHaveAttribute("data-variant", "secondary")

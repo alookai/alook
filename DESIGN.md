@@ -105,8 +105,9 @@ Rules:
 
 | Family | Token | Use |
 | --- | --- | --- |
-| DM Sans | `font-sans`, `font-heading`, `font-display` | UI, body, and headings — the default for nearly everything. |
-| DM Mono | `font-mono` | Code, IDs, tabular data, terminal/CLI surfaces. |
+| DM Sans | `font-sans`, `font-heading` | UI, body, and headings — the default for nearly everything. |
+| Instrument Serif | `font-display` | Editorial display headlines on marketing and brand surfaces. |
+| DM Mono | `font-mono` | Code, IDs, tabular data, terminal/CLI surfaces (400 & 500 weights bundled). |
 | Literata | `font-news` | Long-form editorial / blog reading. |
 | Caveat | `font-brand` | Sparingly — handwritten brand moments only. |
 | VT323 | `font-crt` | Landing-page CRT nostalgia only. Never in the app. |
@@ -280,6 +281,19 @@ Words are part of the interface. They should sound like the brand: **warm, sharp
 - **Write like a person, skip the filler.** No "please," no superlatives, no exclamation marks by default. Use real numerals, curly quotes, and the ellipsis character.
 - **Empty states teach, not apologize.** Say what goes here and how to add the first one.
 - **Match the surface.** Plain language in the UI; precise, literal language in anything CLI- or developer-facing.
+
+### Canonical UI Glossary
+
+Use one term per concept across navigation, headings, dialogs, and empty states:
+
+| Concept | Canonical term | Avoid |
+| --- | --- | --- |
+| Personal messaging list | **Direct Messages** (DM) | Contacts |
+| Local outgoing-text PII redaction rules (Home) | **Privacy** | Privacy Policy |
+| Legal policy documents (User Settings) | **Privacy Policy** / **Terms of Service** | Bare "Privacy" / "Terms" |
+| Bot run & tool execution timeline | **Activity log** / **activity history** | Audit log / audit logging |
+| Agent participating in a channel | **Bot** (or runtime name when specific) | Mixing "Agent" / "Bot" in the same surface |
+| Household / server space | **Server** (and **Channel** / **Category** / **Forum** / **Thread**) | Workspace (when referring to a community server) |
 
 ## Do's & Don'ts
 

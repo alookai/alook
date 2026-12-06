@@ -85,7 +85,7 @@ function isBrowserOffline(): boolean {
 
 export type WsMessageIncoming = CommunityWsEvent & { [key: string]: unknown }
 
-export type UserWsConnectionPhase = "authenticated" | "reconnecting" | "suspended"
+export type UserWsConnectionPhase = "authenticated" | "reconnecting" | "suspended" | "offline"
 
 export type UseUserWsOptions = {
   viewerUserId?: string | null
@@ -417,7 +417,11 @@ export function useUserWs(
     if (credentialRetryRef.current.stopped || !isCurrentWsAccount(viewerUserId)) return
     if (isBackground() || isOffline() || frozenRef.current) {
       publishConnectionPhase(
-        isBackground() || frozenRef.current ? "suspended" : "reconnecting",
+        isBackground() || frozenRef.current
+          ? "suspended"
+          : isOffline()
+            ? "offline"
+            : "reconnecting",
       )
       return
     }
@@ -744,7 +748,11 @@ export function useUserWs(
         else stopCredentialRetry()
       }
       publishConnectionPhase(
-        isBackground() || frozenRef.current ? "suspended" : "reconnecting",
+        isBackground() || frozenRef.current
+          ? "suspended"
+          : isOffline()
+            ? "offline"
+            : "reconnecting",
       )
       if (generation !== connectionGenerationRef.current) return
       if (protocolRejection === "stop") { credentialRetryRef.current.stopped = true; return }
@@ -824,8 +832,7 @@ export function useUserWs(
       connectionGenerationRef.current += 1
       retireSocket(true)
     }
-    const parked = retainAuthenticatedSocket || isBackground() || frozenRef.current
-    publishConnectionPhase(parked ? "suspended" : "reconnecting")
+    publishConnectionPhase(isBackground() || frozenRef.current ? "suspended" : "offline")
   }, [
     abortPendingToken,
     clearConnectionValidation,
@@ -843,11 +850,7 @@ export function useUserWs(
   ) => {
     if (isOffline()) {
       connectionValidationNeededRef.current = true
-      const ws = wsRef.current
-      const generation = connectionGenerationRef.current
-      if (!ws || !ownsAuthenticatedConnection(ws, generation)) {
-        publishConnectionPhase("reconnecting")
-      }
+      publishConnectionPhase(isBackground() || frozenRef.current ? "suspended" : "offline")
       return
     }
     if (isBackground()) {
@@ -922,7 +925,6 @@ export function useUserWs(
   }, [
     isBackground,
     isOffline,
-    ownsAuthenticatedConnection,
     publishConnectionPhase,
     retireSocket,
     suspendConnection,
@@ -1093,11 +1095,7 @@ export function useUserWs(
     if (isOffline()) {
       connectionValidationNeededRef.current = true
       stopHeartbeat()
-      const ws = wsRef.current
-      const generation = connectionGenerationRef.current
-      publishConnectionPhase(
-        ws && ownsAuthenticatedConnection(ws, generation) ? "suspended" : "reconnecting",
-      )
+      publishConnectionPhase(isBackground() || frozenRef.current ? "suspended" : "offline")
       return
     }
     retireSocket(true)
@@ -1112,7 +1110,6 @@ export function useUserWs(
     clearConnectionValidation,
     isBackground,
     isOffline,
-    ownsAuthenticatedConnection,
     publishConnectionPhase,
     retireSocket,
     stopHeartbeat,

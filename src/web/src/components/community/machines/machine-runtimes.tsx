@@ -9,6 +9,7 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/compone
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { toast } from "sonner"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
 import { runtimeLabel, visibleRuntimes } from "@/lib/community/runtime-label"
 import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
@@ -110,7 +111,7 @@ function UnhealthyRuntimePopoverChip({
 
   const copyFixPrompt = async () => {
     try {
-      await navigator.clipboard.writeText(fixPrompt)
+      await copyTextToClipboard(fixPrompt)
       setCopied(true)
       toast.success("Fix prompt copied")
     } catch {

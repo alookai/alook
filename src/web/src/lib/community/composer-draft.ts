@@ -339,3 +339,12 @@ export function clearComposerDraft(scope: string): void {
 
   }
 }
+
+export function clearPendingComposerDrafts(): void {
+  if (pendingDrafts.size === 0) return
+  for (const [, pending] of pendingDrafts) {
+    clearTimeout(pending.timer)
+  }
+  pendingDrafts.clear()
+  syncDraftLifecycleListeners()
+}

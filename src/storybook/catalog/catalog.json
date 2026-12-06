@@ -9,7 +9,7 @@
   "summary": {
     "server-output": 11,
     "composition": 401,
-    "environment": 14,
+    "environment": 15,
     "direct": 178,
     "nonvisual": 34
   },
@@ -1338,6 +1338,16 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/app/global-error.tsx",
+      "application": "Web",
+      "candidates": [
+        "GlobalError"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Next.js root global-error boundary replaces the root html/body document when RootLayout itself fails. Storybook owns its iframe document and cannot mount an html/body root inside a story container."
     },
     {
       "source": "src/web/src/app/landing-legacy/page.tsx",

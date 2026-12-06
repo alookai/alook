@@ -10,10 +10,19 @@ export const dmSans = localFont({
 });
 
 export const dmMono = localFont({
-  src: "./fonts/dm-mono-latin-400.woff2",
+  src: [
+    {
+      path: "./fonts/dm-mono-latin-400.woff2",
+      weight: "400",
+      style: "normal",
+    },
+    {
+      path: "./fonts/dm-mono-latin-500.woff2",
+      weight: "500",
+      style: "normal",
+    },
+  ],
   variable: "--font-dm-mono",
-  weight: "400",
-  style: "normal",
   display: "swap",
   preload: true,
 });

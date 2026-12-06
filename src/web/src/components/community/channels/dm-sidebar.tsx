@@ -183,7 +183,7 @@ export const DmSidebar = memo(function DmSidebar({
                 <>
                   {" "}
                   <span data-slot="dm-sidebar-shortcut-badge-slot" className="ml-auto inline-flex min-w-7 shrink-0 items-center justify-center sm:min-w-6">
-                    <span data-testid={tid.friendsShortcutBadge} className="grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-xs font-semibold text-primary-foreground">
+                    <span data-testid={tid.friendsShortcutBadge} className="grid h-5 min-w-5 place-items-center rounded-full bg-primary px-1 text-xs font-semibold tabular-nums text-primary-foreground">
                       {shortcut.badge}
                     </span>
                   </span>
@@ -198,7 +198,7 @@ export const DmSidebar = memo(function DmSidebar({
             data-slot="dm-sidebar-contacts-header"
             className="flex items-center justify-between px-2 pt-1 pb-1.5 text-xs font-semibold text-muted-foreground/80 select-none"
           >
-            <span>Contacts</span>
+            <span>Direct Messages</span>
             <IconButton
               type="button"
               variant="secondary"
