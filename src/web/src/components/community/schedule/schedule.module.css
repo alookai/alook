@@ -174,10 +174,15 @@
 }
 
 @media (max-width: 639px) {
+  .navStep {
+    width: 36px;
+    height: 36px;
+  }
+
   .navStep::after {
     content: "";
     position: absolute;
-    inset: -8px;
+    inset: -4px 0;
   }
 
   .todayKey::after {

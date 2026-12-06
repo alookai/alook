@@ -14,7 +14,7 @@ describe("HomeMobileHeader", () => {
 
     const back = screen.getByRole("button", { name: "Back" })
     expect(back).toHaveAttribute("data-size", "icon-sm")
-    expect(back).toHaveClass("size-7", "max-sm:after:-inset-2")
+    expect(back).toHaveClass("size-7", "max-sm:after:-inset-y-2")
     expect(back.parentElement).toHaveClass("h-12", "px-4", "sm:hidden")
     expect(screen.getByTestId("mobile-title")).toHaveTextContent("Privacy")
 
