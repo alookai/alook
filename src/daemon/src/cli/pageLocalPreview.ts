@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { lstat, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -102,7 +102,19 @@ export function findLocalBrowser(
 
 function signalProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
   if (!child.pid) return;
-  if (process.platform !== "win32") {
+  if (process.platform === "win32") {
+    try {
+      const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+        windowsHide: true,
+        stdio: "ignore",
+      });
+      killer.on("error", () => {
+        try { child.kill(signal); } catch { /* already exited */ }
+      });
+      killer.unref();
+      return;
+    } catch { /* fall back to direct kill */ }
+  } else {
     try {
       process.kill(-child.pid, signal);
       return;
@@ -163,6 +175,58 @@ async function normalizeCoverBytes(pngBytes: Uint8Array, width: number, height: 
 const DEVTOOLS_ACTIVE_PORT_FILENAME = "DevToolsActivePort";
 const DEVTOOLS_ACTIVE_PORT_POLL_MS = 50;
 
+export interface WaitForDevToolsPortOptions {
+  userDataDir?: string;
+  pollIntervalMs?: number;
+  browserPath?: string;
+}
+
+type DevToolsPortChild = Pick<ChildProcess, "stderr" | "once" | "off">
+  & Partial<Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "killed">>;
+
+export function resolveDevToolsStartupTimeoutMs(timeoutMs: number, remainingMs: number = timeoutMs): number {
+  const effective = Math.min(timeoutMs, remainingMs);
+  if (!Number.isFinite(effective) || effective <= 0) return 1;
+  return Math.floor(effective);
+}
+
+function buildHeadlessBrowserArgs(options: {
+  userDataDir: string;
+  width: number;
+  height: number;
+  platform?: NodeJS.Platform;
+  isRootOrCi?: boolean;
+}): string[] {
+  const platform = options.platform ?? process.platform;
+  const isRootOrCi = options.isRootOrCi ?? (process.getuid?.() === 0 || Boolean(process.env.CI));
+  return [
+    "--headless=new",
+    "--remote-debugging-address=127.0.0.1",
+    "--remote-debugging-port=0",
+    `--user-data-dir=${options.userDataDir}`,
+    ...(platform === "darwin" ? ["--use-mock-keychain"] : []),
+    ...(platform === "linux" ? ["--disable-dev-shm-usage", "--password-store=basic"] : []),
+    `--window-size=${options.width},${options.height}`,
+    "--force-device-scale-factor=1",
+    "--hide-scrollbars",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-networking",
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+    "--disable-component-update",
+    "--disable-default-apps",
+    "--disable-sync",
+    "--disable-extensions",
+    "--metrics-recording-only",
+    "--mute-audio",
+    ...(platform === "linux" && isRootOrCi ? ["--no-sandbox"] : []),
+    "about:blank",
+  ];
+}
+
 export function parseDevToolsActivePort(content: string): number | null {
   const match = /^\s*(\d+)\r?\n(\/\S+)/.exec(content);
   if (!match) return null;
@@ -171,17 +235,84 @@ export function parseDevToolsActivePort(content: string): number | null {
   return port;
 }
 
+function describeChildState(child: DevToolsPortChild): string {
+  const pid = typeof child.pid === "number" ? String(child.pid) : "unknown";
+  const exitCode = child.exitCode ?? null;
+  const signalCode = child.signalCode ?? null;
+  const killed = Boolean(child.killed);
+  const status = exitCode !== null || signalCode !== null
+    ? "exited"
+    : killed
+      ? "killed"
+      : "running";
+  return `${status}(pid=${pid}, exitCode=${String(exitCode)}, signal=${String(signalCode)}, killed=${String(killed)})`;
+}
+
+function inspectDevToolsActivePortState(
+  activePortPath: string | null,
+  userDataDir: string | undefined,
+  pollAttempts: number,
+): { port: number | null; state: string } {
+  if (!activePortPath) return { port: null, state: "not-configured" };
+  try {
+    const content = readFileSync(activePortPath, "utf8");
+    const port = parseDevToolsActivePort(content);
+    if (port !== null) {
+      return { port, state: `ready(port=${port}, polls=${pollAttempts})` };
+    }
+    if (content.length === 0) {
+      return { port: null, state: `empty(polls=${pollAttempts})` };
+    }
+    const bytes = Buffer.byteLength(content, "utf8");
+    const preview = JSON.stringify(content.slice(0, 80));
+    return { port: null, state: `unparseable(${bytes}B: ${preview}, polls=${pollAttempts})` };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      if (userDataDir) {
+        try {
+          const entries = readdirSync(userDataDir);
+          return { port: null, state: `missing(profileEntries=${entries.length}, polls=${pollAttempts})` };
+        } catch (dirErr) {
+          const dirCode = (dirErr as NodeJS.ErrnoException | undefined)?.code ?? "unknown";
+          return { port: null, state: `missing(userDataDir=${dirCode}, polls=${pollAttempts})` };
+        }
+      }
+      return { port: null, state: `missing(polls=${pollAttempts})` };
+    }
+    return { port: null, state: `read-error(${code ?? "unknown"}, polls=${pollAttempts})` };
+  }
+}
+
 export function waitForDevToolsPort(
-  child: Pick<ChildProcess, "stderr" | "once" | "off">,
+  child: DevToolsPortChild,
   timeoutMs: number,
-  options?: { userDataDir?: string; pollIntervalMs?: number },
+  options?: WaitForDevToolsPortOptions,
 ): Promise<number> {
   return new Promise((resolvePort, reject) => {
+    const startedAt = Date.now();
     let stderr = "";
     let settled = false;
+    let pollAttempts = 0;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     const activePortPath = options?.userDataDir ? join(options.userDataDir, DEVTOOLS_ACTIVE_PORT_FILENAME) : null;
     const pollIntervalMs = Math.max(10, options?.pollIntervalMs ?? DEVTOOLS_ACTIVE_PORT_POLL_MS);
+
+    const formatEarlyExitError = (code: number | null, signal: NodeJS.Signals | null): Error => {
+      const elapsedMs = Math.max(0, Date.now() - startedAt);
+      const browserLabel = options?.browserPath ? JSON.stringify(options.browserPath) : "<unknown>";
+      const stderrTail = stderr.slice(-300).trim();
+      const stderrLabel = stderrTail ? JSON.stringify(stderrTail) : "<empty>";
+      return new Error(
+        `Headless browser exited early (${code ?? signal}) after ${elapsedMs}ms `
+        + `(browser=${browserLabel}, stderr=${stderrLabel})`,
+      );
+    };
+
+    if ((child.exitCode !== null && child.exitCode !== undefined) || (child.signalCode !== null && child.signalCode !== undefined)) {
+      reject(formatEarlyExitError(child.exitCode ?? null, child.signalCode ?? null));
+      return;
+    }
 
     const done = (fn: () => void) => {
       if (settled) return;
@@ -197,7 +328,24 @@ export function waitForDevToolsPort(
       fn();
     };
 
-    const timer = setTimeout(() => done(() => reject(new Error(`Timed out waiting for headless browser DevTools: ${stderr.slice(-300)}`))), timeoutMs);
+    const timer = setTimeout(() => {
+      if (settled) return;
+      const inspected = inspectDevToolsActivePortState(activePortPath, options?.userDataDir, pollAttempts);
+      const resolvedPort = inspected.port;
+      if (resolvedPort !== null) {
+        done(() => resolvePort(resolvedPort));
+        return;
+      }
+      const elapsedMs = Math.max(0, Date.now() - startedAt);
+      const browserLabel = options?.browserPath ? JSON.stringify(options.browserPath) : "<unknown>";
+      const stderrTail = stderr.slice(-300).trim();
+      const stderrLabel = stderrTail ? JSON.stringify(stderrTail) : "<empty>";
+      done(() => reject(new Error(
+        `Timed out waiting for headless browser DevTools after ${elapsedMs}ms `
+        + `(budget=${timeoutMs}ms, browser=${browserLabel}, devToolsActivePort=${inspected.state}, `
+        + `child=${describeChildState(child)}, stderr=${stderrLabel})`,
+      )));
+    }, timeoutMs);
     const onData = (chunk: Buffer | string) => {
       stderr += String(chunk);
       if (stderr.length > 8_192) stderr = stderr.slice(-8_192);
@@ -206,10 +354,11 @@ export function waitForDevToolsPort(
     };
     const onError = (err: Error) => done(() => reject(new Error(`Failed to launch headless browser: ${err.message}`)));
     const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
-      done(() => reject(new Error(`Headless browser exited early (${code ?? signal}): ${stderr.slice(-300)}`)));
+      done(() => reject(formatEarlyExitError(code, signal)));
 
     const pollActivePort = async () => {
       if (settled || !activePortPath) return;
+      pollAttempts += 1;
       try {
         const content = await readFile(activePortPath, "utf8");
         const port = parseDevToolsActivePort(content);
@@ -234,8 +383,11 @@ export function waitForDevToolsPort(
 
 async function resolvePageTargetWsUrl(port: number, deadlineMs: number): Promise<string> {
   while (Date.now() < deadlineMs) {
+    const remainingMs = deadlineMs - Date.now();
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2_000) });
+      const response = await fetch(`http://127.0.0.1:${port}/json/list`, {
+        signal: AbortSignal.timeout(Math.min(2_000, Math.max(250, remainingMs))),
+      });
       if (response.ok) {
         const targets = (await response.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
         const page = targets.find(target => target.type === "page" && target.webSocketDebuggerUrl);
@@ -394,31 +546,14 @@ async function captureUrlWithCdp(
 
   try {
     const deadline = Date.now() + timeoutMs;
-    child = spawn(browserPath, [
-      "--headless=new",
-      "--remote-debugging-address=127.0.0.1",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${userDataDir}`,
-      ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
-      ...(process.platform === "linux" ? ["--disable-dev-shm-usage", "--password-store=basic"] : []),
-      `--window-size=${width},${height}`,
-      "--force-device-scale-factor=1",
-      "--hide-scrollbars",
-      "--disable-gpu",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-background-networking",
-      "--disable-extensions",
-      "--mute-audio",
-      ...(process.platform === "linux" && (process.getuid?.() === 0 || Boolean(process.env.CI)) ? ["--no-sandbox"] : []),
-      "about:blank",
-    ], {
+    child = spawn(browserPath, buildHeadlessBrowserArgs({ userDataDir, width, height }), {
       stdio: ["ignore", "ignore", "pipe"],
       detached: process.platform !== "win32",
       windowsHide: true,
     });
 
-    const cdpPort = await waitForDevToolsPort(child, Math.min(15_000, timeoutMs), { userDataDir });
+    const startupTimeoutMs = resolveDevToolsStartupTimeoutMs(timeoutMs, deadline - Date.now());
+    const cdpPort = await waitForDevToolsPort(child, startupTimeoutMs, { userDataDir, browserPath });
     const wsUrl = await resolvePageTargetWsUrl(cdpPort, deadline);
     cdp = await CdpSession.connect(wsUrl, Math.max(2_000, deadline - Date.now()));
 

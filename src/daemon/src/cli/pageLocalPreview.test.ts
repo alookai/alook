@@ -2,11 +2,12 @@ import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   captureLocalPagePreview,
   findLocalBrowser,
   parseDevToolsActivePort,
+  resolveDevToolsStartupTimeoutMs,
   startStaticPageServer,
   waitForDevToolsPort,
 } from "./pageLocalPreview";
@@ -43,12 +44,33 @@ describe("parseDevToolsActivePort", () => {
   });
 });
 
+describe("resolveDevToolsStartupTimeoutMs", () => {
+  it("preserves caller timeout budgets above 15_000ms instead of clamping", () => {
+    expect(resolveDevToolsStartupTimeoutMs(25_000)).toBe(25_000);
+    expect(resolveDevToolsStartupTimeoutMs(35_000)).toBe(35_000);
+    expect(resolveDevToolsStartupTimeoutMs(45_000, 44_250)).toBe(44_250);
+  });
+
+  it("caps to the remaining deadline and floors non-positive or non-finite budgets to 1ms", () => {
+    expect(resolveDevToolsStartupTimeoutMs(25_000, 8_500.9)).toBe(8_500);
+    expect(resolveDevToolsStartupTimeoutMs(25_000, 0)).toBe(1);
+    expect(resolveDevToolsStartupTimeoutMs(25_000, -50)).toBe(1);
+    expect(resolveDevToolsStartupTimeoutMs(Number.NaN)).toBe(1);
+  });
+});
+
 describe("waitForDevToolsPort", () => {
-  function createFakeChild() {
+  function createFakeChild(overrides: { pid?: number; exitCode?: number | null; signalCode?: NodeJS.Signals | null; killed?: boolean } = {}) {
     const emitter = new EventEmitter();
     const stderr = new EventEmitter();
     return {
-      child: Object.assign(emitter, { stderr }) as unknown as Parameters<typeof waitForDevToolsPort>[0],
+      child: Object.assign(emitter, {
+        stderr,
+        pid: overrides.pid,
+        exitCode: overrides.exitCode ?? null,
+        signalCode: overrides.signalCode ?? null,
+        killed: overrides.killed ?? false,
+      }) as unknown as Parameters<typeof waitForDevToolsPort>[0],
       emitter,
       stderr,
     };
@@ -122,6 +144,115 @@ describe("waitForDevToolsPort", () => {
     } finally {
       await rm(userDataDir, { recursive: true, force: true });
     }
+  });
+
+  it("honors a 25_000ms DevTools startup budget past 15_000ms and rejects at the full budget", async () => {
+    vi.useFakeTimers();
+    try {
+      const slowStart = createFakeChild({ pid: 9001 });
+      const slowStartPromise = waitForDevToolsPort(
+        slowStart.child,
+        resolveDevToolsStartupTimeoutMs(25_000),
+        { browserPath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" },
+      );
+
+      await vi.advanceTimersByTimeAsync(18_000);
+      slowStart.stderr.emit("data", Buffer.from("DevTools listening on ws://127.0.0.1:9444/devtools/browser/slow-win\n"));
+      await expect(slowStartPromise).resolves.toBe(9444);
+
+      const hungStart = createFakeChild({ pid: 9002 });
+      const hungPromise = waitForDevToolsPort(
+        hungStart.child,
+        resolveDevToolsStartupTimeoutMs(25_000),
+        { browserPath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" },
+      );
+      const rejection = expect(hungPromise).rejects.toThrow(
+        /Timed out waiting for headless browser DevTools after 25000ms \(budget=25000ms, browser="C:\\\\Program Files\\\\Google\\\\Chrome\\\\Application\\\\chrome\.exe", devToolsActivePort=not-configured, child=running\(pid=9002, exitCode=null, signal=null, killed=false\), stderr=<empty>\)/,
+      );
+      await vi.advanceTimersByTimeAsync(25_000);
+      await rejection;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("includes browser path, elapsed ms, DevToolsActivePort state, child state, and stderr on timeout", async () => {
+    const userDataDir = await mkdtemp(join(tmpdir(), "alook-devtools-diag-"));
+    try {
+      await writeFile(join(userDataDir, "Local State"), "{}");
+
+      const missingCase = createFakeChild({ pid: 4242 });
+      const missingErr = await waitForDevToolsPort(missingCase.child, 60, {
+        userDataDir,
+        pollIntervalMs: 15,
+        browserPath: "/opt/chrome/chrome",
+      }).catch((err: unknown) => err);
+      expect(missingErr).toBeInstanceOf(Error);
+      const missingMsg = (missingErr as Error).message;
+      expect(missingMsg).toMatch(/Timed out waiting for headless browser DevTools after \d+ms/);
+      expect(missingMsg).toContain("budget=60ms");
+      expect(missingMsg).toContain('browser="/opt/chrome/chrome"');
+      expect(missingMsg).toMatch(/devToolsActivePort=missing\(profileEntries=1, polls=\d+\)/);
+      expect(missingMsg).toContain("child=running(pid=4242, exitCode=null, signal=null, killed=false)");
+      expect(missingMsg).toContain("stderr=<empty>");
+
+      await writeFile(join(userDataDir, "DevToolsActivePort"), "");
+      const emptyCase = createFakeChild({ pid: 4243 });
+      const emptyErr = await waitForDevToolsPort(emptyCase.child, 50, {
+        userDataDir,
+        pollIntervalMs: 15,
+        browserPath: "/opt/chrome/chrome",
+      }).catch((err: unknown) => err);
+      expect((emptyErr as Error).message).toMatch(/devToolsActivePort=empty\(polls=\d+\)/);
+
+      await writeFile(join(userDataDir, "DevToolsActivePort"), "491");
+      const partialCase = createFakeChild({ pid: 4244, killed: true });
+      const partialPromise = waitForDevToolsPort(partialCase.child, 50, {
+        userDataDir,
+        pollIntervalMs: 15,
+        browserPath: "/opt/chrome/chrome",
+      });
+      partialCase.stderr.emit("data", Buffer.from("gpu init warning\n"));
+      const partialErr = await partialPromise.catch((err: unknown) => err);
+      const partialMsg = (partialErr as Error).message;
+      expect(partialMsg).toMatch(/devToolsActivePort=unparseable\(3B: "491", polls=\d+\)/);
+      expect(partialMsg).toContain("child=killed(pid=4244, exitCode=null, signal=null, killed=true)");
+      expect(partialMsg).toContain('stderr="gpu init warning"');
+    } finally {
+      await rm(userDataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rescues a valid DevToolsActivePort written between the last poll and timeout", async () => {
+    const userDataDir = await mkdtemp(join(tmpdir(), "alook-devtools-final-check-"));
+    try {
+      const { child, emitter, stderr } = createFakeChild({ pid: 4246 });
+      const portPromise = waitForDevToolsPort(child, 60, {
+        userDataDir,
+        pollIntervalMs: 5_000,
+        browserPath: "/opt/chrome/chrome",
+      });
+
+      setTimeout(() => {
+        void writeFile(join(userDataDir, "DevToolsActivePort"), "51234\r\n/devtools/browser/late-write\r\n");
+      }, 20);
+
+      await expect(portPromise).resolves.toBe(51234);
+      expect(stderr.listenerCount("data")).toBe(0);
+      expect(emitter.listenerCount("error")).toBe(0);
+      expect(emitter.listenerCount("exit")).toBe(0);
+    } finally {
+      await rm(userDataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects immediately when the child process has already exited before waiting", async () => {
+    const exitedCase = createFakeChild({ pid: 4245, exitCode: 21 });
+    const started = Date.now();
+    await expect(
+      waitForDevToolsPort(exitedCase.child, 10_000, { browserPath: "/opt/chrome/chrome" }),
+    ).rejects.toThrow(/Headless browser exited early \(21\).*browser="\/opt\/chrome\/chrome"/);
+    expect(Date.now() - started).toBeLessThan(1_000);
   });
 });
 
