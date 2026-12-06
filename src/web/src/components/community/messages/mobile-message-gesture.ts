@@ -2,16 +2,17 @@ const MOBILE_REPLY_EDGE_PX = 24
 const MOBILE_REPLY_INTENT_PX = 8
 const MOBILE_REPLY_AXIS_RATIO = 1.25
 const MOBILE_REPLY_THRESHOLD_PX = 64
+const MOBILE_REPLY_DAMP_START_PX = 72
 export const MOBILE_REPLY_MAX_OFFSET_PX = 88
-const MOBILE_REPLY_RUBBER_BAND_DECAY_PX = 40
+const MOBILE_REPLY_RUBBER_BAND_DECAY_PX = 32
 const MOBILE_LONG_PRESS_TOLERANCE_PX = 10
 
 function applyMobileReplyOffset(dx: number): number {
   const pull = Math.max(0, -dx)
   if (pull <= 0) return 0
-  if (pull <= MOBILE_REPLY_THRESHOLD_PX) return -pull
-  const headroom = MOBILE_REPLY_MAX_OFFSET_PX - MOBILE_REPLY_THRESHOLD_PX
-  const damped = MOBILE_REPLY_THRESHOLD_PX + headroom * (1 - Math.exp(-(pull - MOBILE_REPLY_THRESHOLD_PX) / MOBILE_REPLY_RUBBER_BAND_DECAY_PX))
+  if (pull <= MOBILE_REPLY_DAMP_START_PX) return -pull
+  const headroom = MOBILE_REPLY_MAX_OFFSET_PX - MOBILE_REPLY_DAMP_START_PX
+  const damped = MOBILE_REPLY_DAMP_START_PX + headroom * (1 - Math.exp(-(pull - MOBILE_REPLY_DAMP_START_PX) / MOBILE_REPLY_RUBBER_BAND_DECAY_PX))
   return MOBILE_REPLY_MAX_OFFSET_PX - damped <= 0.25 ? -MOBILE_REPLY_MAX_OFFSET_PX : -damped
 }
 
