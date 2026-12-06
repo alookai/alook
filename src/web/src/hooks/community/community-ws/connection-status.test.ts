@@ -132,7 +132,7 @@ describe("community websocket connection status", () => {
     expect(reconnectTransport).toHaveBeenCalledOnce()
   })
 
-  it("publishes failed immediately on visible offline and recovers on reconnecting or authenticated", () => {
+  it("treats visible offline after auth as a non-blocking outage that escalates to failed after the grace window", () => {
     const { controller, publish } = setup()
     controller.handlePhase("reconnecting")
     controller.handlePhase("authenticated")
@@ -140,21 +140,23 @@ describe("community websocket connection status", () => {
 
     controller.handlePhase("offline")
     expect(publish).toHaveBeenCalledOnce()
-    expect(publish).toHaveBeenLastCalledWith("failed")
-
-    controller.handlePhase("reconnecting")
     expect(publish).toHaveBeenLastCalledWith("reconnecting")
-    vi.advanceTimersByTime(COMMUNITY_WS_FAILED_AFTER_MS)
+
+    vi.advanceTimersByTime(COMMUNITY_WS_FAILED_AFTER_MS - 1)
+    expect(publish).not.toHaveBeenCalledWith("failed")
+    vi.advanceTimersByTime(1)
     expect(publish).toHaveBeenLastCalledWith("failed")
 
     controller.handlePhase("authenticated")
     expect(publish).toHaveBeenLastCalledWith("connected")
   })
 
-  it("publishes failed immediately on visible offline even before initial auth", () => {
+  it("keeps pre-auth offline non-blocking until authentication succeeds", () => {
     const { controller, publish } = setup()
     controller.handlePhase("offline")
-    expect(publish).toHaveBeenLastCalledWith("failed")
+    expect(publish).toHaveBeenLastCalledWith("connected")
+    vi.advanceTimersByTime(COMMUNITY_WS_FAILED_AFTER_MS)
+    expect(publish).not.toHaveBeenCalledWith("failed")
 
     controller.handlePhase("authenticated")
     expect(publish).toHaveBeenLastCalledWith("connected")

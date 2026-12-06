@@ -18,7 +18,6 @@ export function createCommunityWsConnectionStatusController({
 }): CommunityWsConnectionStatusController {
   let failedTimer: ReturnType<typeof setTimeout> | null = null
   let outageActive = false
-  let offlineActive = false
   let hasAuthenticated = false
   let disposed = false
 
@@ -39,34 +38,17 @@ export function createCommunityWsConnectionStatusController({
     if (phase === "authenticated") {
       hasAuthenticated = true
       outageActive = false
-      offlineActive = false
       clearTimers()
       publish("connected")
       return
     }
-    if (phase === "suspended") {
+    if (phase === "suspended" || !hasAuthenticated) {
       outageActive = false
-      offlineActive = false
       clearTimers()
       publish("connected")
       return
     }
-    if (phase === "offline") {
-      outageActive = true
-      offlineActive = true
-      clearTimers()
-      publish("failed")
-      return
-    }
-    if (!hasAuthenticated) {
-      outageActive = false
-      offlineActive = false
-      clearTimers()
-      publish("connected")
-      return
-    }
-    if (outageActive && !offlineActive) return
-    offlineActive = false
+    if (outageActive) return
     outageActive = true
     clearTimers()
     publish("reconnecting")
@@ -76,7 +58,6 @@ export function createCommunityWsConnectionStatusController({
   const reconnectNow = () => {
     if (disposed) return
     clearTimers()
-    offlineActive = false
     outageActive = hasAuthenticated
     publish(hasAuthenticated ? "reconnecting" : "connected")
     if (hasAuthenticated) armFailedTimer()
@@ -86,7 +67,6 @@ export function createCommunityWsConnectionStatusController({
   const dispose = () => {
     disposed = true
     outageActive = false
-    offlineActive = false
     clearTimers()
   }
 
