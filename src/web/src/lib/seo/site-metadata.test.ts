@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { BRAND_DESCRIPTION, BRAND_TITLE } from "../brand-copy"
 import {
@@ -21,12 +23,21 @@ describe("canonical site metadata", () => {
     })
     expect(siteStructuredData.find((entry) => entry["@type"] === "WebApplication")).not.toHaveProperty("slogan")
     expect(siteStructuredData.find((entry) => entry["@type"] === "Organization")).toHaveProperty("slogan")
-    expect(siteViewport).toMatchObject({ width: "device-width", initialScale: 1 })
-    expect(siteViewport.userScalable).not.toBe(false)
-    expect(siteViewport.maximumScale).toBeUndefined()
+    expect(siteViewport).toMatchObject({
+      width: "device-width",
+      initialScale: 1,
+      maximumScale: 1,
+      userScalable: false,
+    })
     expect(siteStructuredData.map((entry) => entry["@type"])).toEqual([
       "WebApplication",
       "Organization",
     ])
+  })
+
+  it("locks iOS WKWebView gesturestart zoom prevention in root layout", () => {
+    const layoutSource = readFileSync(resolve(__dirname, "../../app/layout.tsx"), "utf8")
+    expect(layoutSource).toContain("addEventListener('gesturestart'")
+    expect(layoutSource).toContain("e.preventDefault()")
   })
 })

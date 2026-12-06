@@ -253,6 +253,35 @@ describe("InboxUnreadCardDeck", () => {
     expect(viewport).not.toHaveAttribute("data-deck-dir")
   })
 
+  it("ignores bubbling lostpointercapture from child elements during horizontal card swipe", () => {
+    const onActiveIndexChange = vi.fn()
+    const view = render(
+      <InboxUnreadCardDeck
+        items={ITEMS}
+        getKey={(item) => item.id}
+        activeIndex={1}
+        onActiveIndexChange={onActiveIndexChange}
+        renderCard={(item) => <article data-testid={`card-${item.id}`}>{item.label}</article>}
+      />,
+    )
+    const deck = view.getByTestId("community-inbox-unread-deck")
+    const viewport = deck.querySelector<HTMLElement>("[data-deck-phase]")!
+    const activeCard = view.getByTestId("card-c2")
+
+    dispatchPointer(activeCard, "pointerdown", { clientX: 240, clientY: 200, pointerId: 33 })
+    dispatchPointer(activeCard, "pointermove", { clientX: 160, clientY: 202, pointerId: 33 })
+    expect(viewport).toHaveAttribute("data-deck-phase", "dragging")
+    // iOS WebKit fires implicit lostpointercapture on child targets during touch swipes.
+    const lost = new Event("lostpointercapture", { bubbles: true })
+    Object.defineProperty(lost, "pointerId", { value: 33 })
+    act(() => {
+      activeCard.dispatchEvent(lost)
+    })
+    expect(viewport).toHaveAttribute("data-deck-phase", "dragging")
+    dispatchPointer(activeCard, "pointerup", { clientX: 90, clientY: 202, pointerId: 33 })
+    expect(onActiveIndexChange).toHaveBeenCalledWith(2)
+  })
+
   it("keeps mounted card slot DOM nodes in place when sibling cards reorder ahead of the active card", () => {
     const onActiveIndexChange = vi.fn()
     const renderDeck = (items: typeof ITEMS, activeIndex: number) => (
