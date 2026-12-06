@@ -30,14 +30,13 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
     dismissNonce: number
   } | null>(null)
   const snapshot = open && children
-    ? { children, companion, inbox, modeKey, dismissNonce: effectiveDismissNonce }
+    ? { children, companion, inbox, modeKey, dismissNonce: retained ? retained.dismissNonce : effectiveDismissNonce }
     : null
   if (snapshot && (
     retained?.children !== snapshot.children
     || retained?.companion !== snapshot.companion
     || retained?.inbox !== snapshot.inbox
     || retained?.modeKey !== snapshot.modeKey
-    || retained?.dismissNonce !== snapshot.dismissNonce
   )) {
     setRetained(snapshot)
   }

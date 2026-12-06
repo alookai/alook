@@ -43,9 +43,9 @@ it("clears draft input when switching bots, account epochs, or leaving an inacti
 it("shows filters and playground together and spins refresh while waiting", () => {
   const view = render(<BotPiiView />)
   expect(screen.queryByRole("tablist")).toBeNull()
-  expect(screen.getByRole("heading", { name: "Hide sensitive info before sending", level: 2 })).toBeVisible()
+  expect(screen.getByText("Redact sensitive info before your bot sends messages.")).toBeVisible()
   const headings = Array.from(screen.getByRole("region", { name: "Privacy" }).querySelectorAll("h2,h3")).map(heading => heading.textContent)
-  expect(headings).toEqual(["Hide sensitive info before sending", "Active filters", "Test a message"])
+  expect(headings).toEqual(["Active filters", "Test a message"])
   expect(screen.getByRole("heading", { name: "Test a message", level: 3 })).toBeVisible()
   expect(screen.getByLabelText("Original message")).toBeVisible()
   state.pending = true

@@ -18,6 +18,7 @@ import {
 } from "@alook/shared"
 
 
+import { Bot } from "@/components/icons/lucide"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Button } from "@/components/ui/button"
 import { type AvatarDraft } from "@/components/avatar"
@@ -258,7 +259,6 @@ export function CreateBotSheet({
       onOpenChange={handleOpenChange}
       dirty={dirty && !isSubmitting}
       title="Create a bot"
-      description="Set up a new bot on one of your connected machines."
       bodyClassName="flex flex-col gap-6"
       footer={(requestClose) => (
         <>
@@ -272,10 +272,10 @@ export function CreateBotSheet({
       )}
     >
           {onAskBotToCreate ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/35 p-3">
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <p className="text-sm font-medium text-foreground">Prefer to delegate?</p>
-                <p className="text-xs text-muted-foreground">Ask an existing bot to propose and create bots for you.</p>
+            <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                <Bot aria-hidden="true" className="size-4 shrink-0" />
+                <span className="truncate">Or let a bot set this up</span>
               </div>
               <Button
                 variant="outline"
@@ -284,7 +284,7 @@ export function CreateBotSheet({
                 onClick={() => void onAskBotToCreate()}
                 disabled={askingBotToCreate}
                 aria-busy={askingBotToCreate}
-                className="h-11 shrink-0 sm:h-8"
+                className="h-9 shrink-0 sm:h-7"
               >
                 {askingBotToCreate ? "Opening chat…" : "Ask your bot"}
               </Button>

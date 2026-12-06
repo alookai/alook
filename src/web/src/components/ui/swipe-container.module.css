@@ -48,7 +48,7 @@
   }
 
   .popup[data-starting-style][data-swipe-direction="down"],
-  .popup[data-ending-style][data-swipe-direction="down"] {
+  .popup[data-ending-style][data-swipe-direction="down"]:not([data-inbox="true"]) {
     transform: translate3d(0, 100%, 0);
   }
 
@@ -74,7 +74,7 @@
   }
 
   .popup[data-slot="user-bar-swipe"][data-starting-style],
-  .popup[data-slot="user-bar-swipe"][data-ending-style] {
+  .popup[data-slot="user-bar-swipe"]:not([data-inbox="true"])[data-ending-style] {
     transform: translate3d(0, 100%, 0);
   }
 

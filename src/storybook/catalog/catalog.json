@@ -2258,7 +2258,8 @@
       "candidates": [
         "BotPiiPanel",
         "BotPiiSkeleton",
-        "BotPiiWorkspace"
+        "BotPiiWorkspace",
+        "PiiLocalInfoPopover"
       ],
       "kind": "composition",
       "examples": [

@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useMutation } from "@tanstack/react-query"
 import { AUTOMATION_PERMISSION_LIMITS, isPresenceOnline, type AutomationAccessCodeCreateResponse, type AutomationPermissionPolicy } from "@alook/shared"
-import { Check, CircleHelp, Copy, Loader2, RefreshCw } from "@/components/icons/lucide"
+import { ArrowRight, Check, CircleHelp, Copy, Loader2, RefreshCw, Smartphone } from "@/components/icons/lucide"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
@@ -44,13 +45,14 @@ function buildOnboardingAgentPrompt(input: { baseUrl: string; harness: string; c
   ].join("\n")
 }
 
-export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, onExit, onConnected, onPromptCopied }: {
+export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, onExit, onConnected, onPromptCopied, previewPrompt }: {
   harness: string
   harnessLabel: string
   onChooseAgent: () => void
   onExit: () => void
   onConnected: (result?: OnboardingAgentConnectedResult) => void
   onPromptCopied?: () => void
+  previewPrompt?: string
 }) {
   const origin = useCommunityMutationOrigin()
   const source = useCommunityViewSource(`onboarding-agent:${harness}`)
@@ -110,11 +112,11 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
     finally { if (lock.get() === assert.signal) lock.set(null) }
   }, [lock, source, origin, mutate])
   useEffect(() => {
-    if (!isSuccess || started.get() === source.signal) return
+    if (previewPrompt || !isSuccess || started.get() === source.signal) return
     if (!source.tryCapture()) return
     started.set(source.signal)
     void generate()
-  }, [isSuccess, started, source, generate])
+  }, [previewPrompt, isSuccess, started, source, generate])
   useEffect(() => {
     const refresh = () => setNow(Date.now())
     refresh()
@@ -137,13 +139,13 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
   }, [waiting, machine, createdButlerBot, source, setSetup, onConnected])
 
   const needsConnection = Boolean(isSuccess && setup.code && !machine && !setup.pair && !pending)
-  const codeExpired = Boolean(setup.code && Date.parse(setup.code.accessCode.expiresAt ?? "") <= now)
-  const pairExpired = Boolean(!machine && setup.pair && Date.parse(setup.pair.expiresAt) <= now)
-  const ready = Boolean(setup.code && (machine || setup.pair) && !codeExpired && !pairExpired && !pending)
-  const prompt = ready && setup.code ? buildOnboardingAgentPrompt({
+  const codeExpired = Boolean(!previewPrompt && setup.code && Date.parse(setup.code.accessCode.expiresAt ?? "") <= now)
+  const pairExpired = Boolean(!previewPrompt && !machine && setup.pair && Date.parse(setup.pair.expiresAt) <= now)
+  const ready = Boolean(previewPrompt || (setup.code && (machine || setup.pair) && !codeExpired && !pairExpired && !pending))
+  const prompt = previewPrompt ?? (ready && setup.code ? buildOnboardingAgentPrompt({
     baseUrl: location.origin, harness, secret: setup.code.secret,
     ...(machine ? { machineId: machine.id } : { command: buildPairCommand(setup.pair!.tokenId, setup.pair!.machineId) }),
-  }) : ""
+  }) : "")
   const exit = () => { source.retire(); setSetup({}); onExit() }
   const leave = (action: () => void) => { source.retire(); setSetup({}); action() }
   const handleCopy = useCallback(async () => {
@@ -197,13 +199,14 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
           <DialogDescription>
             {waiting
               ? machine
-                ? `Your computer is online. We’ll open your chat automatically as soon as ${harnessLabel} finishes creating your assistant.`
-                : `Paste the copied prompt into ${harnessLabel}. We’ll take you straight into your assistant chat once setup finishes.`
-              : `Copy and paste this into ${harnessLabel}. It connects your computer, creates your first assistant, and hands off recent context.`}
+                ? `Computer online — opening your chat as soon as ${harnessLabel} finishes.`
+                : `Paste into ${harnessLabel} — your assistant chat opens automatically.`
+              : `Paste into ${harnessLabel} — Alook opens your assistant automatically.`}
           </DialogDescription>
         </DialogHeader>
-        <p className="rounded-lg bg-muted/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground sm:hidden">
-          On your phone? Open <span className="font-medium text-foreground">alook.ai</span> on the computer where {harnessLabel} is installed to connect it — you can still explore Alook here.
+        <p className="flex items-center gap-2 rounded-lg bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground sm:hidden">
+          <Smartphone aria-hidden="true" className="size-3.5 shrink-0 text-foreground" />
+          <span>On mobile? Open <span className="font-medium text-foreground">alook.ai</span> on your computer to connect.</span>
         </p>
         {waiting && !codeExpired && !pairExpired ? <div ref={waitingStatus} tabIndex={-1} data-testid="onboarding-agent-waiting" role="status" className="flex flex-col gap-3 rounded-lg bg-muted/40 px-3.5 py-3 text-sm text-muted-foreground outline-none">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -227,21 +230,23 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
         </div> : <div className="space-y-3">
           {ready ? <>
             <PromptCopyPreview value={prompt} label={`Prompt for ${harnessLabel}`} testId="onboarding-agent-prompt" onCopy={handleCopy} onManualCopy={handleManualCopy} />
-            <ol className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
-              <li><span className="font-medium text-foreground">1.</span> Copy the prompt above.</li>
-              <li><span className="font-medium text-foreground">2.</span> Paste it into {harnessLabel} on your computer.</li>
-              <li><span className="font-medium text-foreground">3.</span> Come back here — Alook will open your assistant chat automatically.</li>
-            </ol>
-            <div className="flex items-center">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div aria-label="Setup steps" className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="secondary">1 Copy</Badge>
+                <ArrowRight aria-hidden="true" className="size-3 text-muted-foreground" />
+                <Badge variant="secondary">2 Paste</Badge>
+                <ArrowRight aria-hidden="true" className="size-3 text-muted-foreground" />
+                <Badge variant="secondary">3 Auto-opens</Badge>
+              </div>
               <Popover>
                 <PopoverTrigger
                   openOnHover
                   delay={150}
                   render={<Button variant="ghost" size="sm" type="button" />}
-                  className="-mx-2 h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  className="-mx-2 h-9 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-8"
                 >
                   <CircleHelp aria-hidden className="size-3.5 shrink-0" />
-                  Is this safe? What will my AI agent do?
+                  Is this safe?
                 </PopoverTrigger>
                 <PopoverContent
                   side="bottom"

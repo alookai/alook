@@ -214,7 +214,7 @@ describe("CreateBotSheet — auto-select defaults", () => {
     useMachinesMock.mockReturnValue({ machines: [] })
     const onAskBotToCreate = vi.fn()
     const view = render({ onAskBotToCreate })
-    expect(view.getByText("Prefer to delegate?")).toBeInTheDocument()
+    expect(view.getByText("Or let a bot set this up")).toBeInTheDocument()
     const button = view.getByRole("button", { name: "Ask your bot" })
     fireEvent.click(button)
     expect(onAskBotToCreate).toHaveBeenCalledOnce()

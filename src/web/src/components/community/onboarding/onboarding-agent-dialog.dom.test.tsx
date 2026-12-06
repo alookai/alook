@@ -211,9 +211,10 @@ describe("Agent Setup", () => {
     const input = props()
     const view = render(<OnboardingAgentDialog {...input} />)
     await waitFor(() => expect(screen.getByRole("button", { name: "Copy prompt" })).toBeEnabled())
-    expect(screen.getByRole("button", { name: "Is this safe? What will my AI agent do?" })).toBeInTheDocument()
-    expect(screen.getByText(/Copy the prompt above/)).toBeInTheDocument()
-    expect(screen.getByText(/Paste it into Codex on your computer/)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Is this safe?" })).toBeInTheDocument()
+    expect(screen.getByText("1 Copy")).toBeInTheDocument()
+    expect(screen.getByText("2 Paste")).toBeInTheDocument()
+    expect(screen.getByText("3 Auto-opens")).toBeInTheDocument()
 
     const promptEl = screen.getByTestId("onboarding-agent-prompt")
     const expectedPrompt = [

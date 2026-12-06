@@ -1,21 +1,58 @@
 "use client"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
+import { ChevronDown } from "@/components/icons/lucide"
+import { Button } from "@/components/ui/button"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
 
 const setupPrompt = "Read https://alook.ai/agent.md and help me configure Alook Automation. Ask what I want to automate, guide me through choosing access-code permissions and limits, then help me configure the code locally and run the right CLI commands."
 
 export function AutomationSetupPrompt() {
+  const [open, setOpen] = useAtom(useCreateAtom(false))
   const [copyState, setCopyState] = useAtom(useCreateAtom<"idle" | "copied" | "error">("idle"))
-  return <section className="space-y-3" data-testid="automation-setup-prompt">
-    <div className="space-y-1">
-      <h2 className="text-sm font-medium text-foreground">Set up with an AI agent</h2>
-      <p className="text-xs leading-5 text-muted-foreground">Copy this prompt into your AI agent to choose permissions and configure the access code safely.</p>
-    </div>
-    <PromptCopyPreview value={setupPrompt} label="Automation setup prompt" copied={copyState === "copied"} onCopy={async () => {
-        try { await navigator.clipboard.writeText(setupPrompt); setCopyState("copied") }
-        catch { setCopyState("error") }
-      }} />
-    <span role="status" className={copyState === "error" ? "block text-xs leading-5 text-muted-foreground" : "sr-only"}>{copyState === "copied" ? "Prompt copied" : copyState === "error" ? "Copy failed. Select the prompt and copy it manually." : ""}</span>
-  </section>
+  return (
+    <section className="space-y-3" data-testid="automation-setup-prompt">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-expanded={open}
+        aria-controls="automation-setup-prompt-panel"
+        onClick={() => setOpen(!open)}
+        className="-ml-2 h-11 w-fit justify-start gap-2 px-2 text-sm text-muted-foreground hover:text-foreground sm:h-8"
+      >
+        <ChevronDown
+          aria-hidden="true"
+          className={`size-4 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${open ? "rotate-0" : "-rotate-90"}`}
+        />
+        Set up with an AI agent
+      </Button>
+      {open ? (
+        <div id="automation-setup-prompt-panel" className="space-y-2.5">
+          <p className="text-xs leading-5 text-muted-foreground">
+            Paste into your AI agent to pick permissions and configure locally.
+          </p>
+          <PromptCopyPreview
+            value={setupPrompt}
+            label="Automation setup prompt"
+            copied={copyState === "copied"}
+            onCopy={async () => {
+              try {
+                await navigator.clipboard.writeText(setupPrompt)
+                setCopyState("copied")
+              } catch {
+                setCopyState("error")
+              }
+            }}
+          />
+          <span
+            role="status"
+            className={copyState === "error" ? "block text-xs leading-5 text-muted-foreground" : "sr-only"}
+          >
+            {copyState === "copied" ? "Prompt copied" : copyState === "error" ? "Copy failed. Select the prompt and copy it manually." : ""}
+          </span>
+        </div>
+      ) : null}
+    </section>
+  )
 }
