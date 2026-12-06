@@ -1,4 +1,5 @@
 import staticContractInput0 from "./composer-accessory-rail.tsx?raw"
+import technostalgiaCssSource from "@/components/brand/technostalgia.module.css?raw"
 import React from "react"
 import { resolve } from "node:path"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -99,6 +100,23 @@ describe("ComposerAccessoryRail", () => {
     const source = staticContractInput0
     expect(source).not.toContain("@/stores/community/ws")
     expect(source).not.toMatch(/max-w-\[calc\([^\]]*vw/)
+  })
+
+  it("renders floating scroll and Jump to New pills on opaque surfaces in light and dark mode", () => {
+    const renderer = render(React.createElement(ComposerAccessoryRail, {
+      ...baseProps,
+      newVisible: true,
+      onNew: vi.fn(),
+    }))
+    for (const testId of [tid.scrollToPresent, tid.scrollToNew]) {
+      const pill = renderer.getByTestId(testId)
+      expect(pill).toHaveClass("bg-popover", "dark:bg-popover", "shadow-(--e2)")
+    }
+    const darkOutlineBlock = technostalgiaCssSource.match(
+      /\.theme\[data-tn-mode="dark"\][^{]*\[data-variant="outline"\][^{]*\{[^}]*\}/,
+    )?.[0]
+    expect(darkOutlineBlock).toBeDefined()
+    expect(darkOutlineBlock).not.toContain("background: transparent")
   })
 })
 

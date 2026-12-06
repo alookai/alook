@@ -132,7 +132,7 @@ function ComposerAccessoryRailView({
             disabled={newPending}
             onClick={onNew}
             className={cn(
-              "alook-fade-in pointer-events-auto h-full min-w-11 max-w-full gap-1.5 justify-self-end rounded-full border-destructive px-2 text-xs font-medium text-destructive hover:text-destructive",
+              "alook-fade-in pointer-events-auto h-full min-w-11 max-w-full gap-1.5 justify-self-end rounded-full border-destructive bg-popover px-2 text-xs font-medium text-destructive shadow-(--e2) hover:bg-muted hover:text-destructive dark:bg-popover dark:hover:bg-accent",
               layout === "centered" ? "col-start-3" : "col-start-2",
             )}
           >
@@ -236,8 +236,10 @@ function ScrollControl({
       data-testid={tid.scrollToPresent}
       onClick={onClick}
       aria-label={error ? "Could not load recent messages. Retry" : aria}
-      className={cn("pointer-events-auto h-full min-w-11 gap-1.5 justify-self-center rounded-full text-xs font-medium",
-        mode === "jump" && !error ? "px-2" : "pl-2 pr-3")}
+      className={cn(
+        "pointer-events-auto h-full min-w-11 gap-1.5 justify-self-center rounded-full bg-popover text-xs font-medium shadow-(--e2) hover:bg-muted dark:bg-popover dark:hover:bg-accent",
+        mode === "jump" && !error ? "px-2" : "pl-2 pr-3",
+      )}
     >
       <ArrowDown aria-hidden="true" className="size-3.5 text-muted-foreground" />
       {error ? <span>Could not load. Retry</span>
