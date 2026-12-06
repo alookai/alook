@@ -91,6 +91,102 @@ describe("useSurfaceContinuityMotion", () => {
       env.restore()
     }
   })
+
+  it("animates when a switch passes through a disabled skeleton phase instead of swallowing entrance motion", () => {
+    const env = stubMotionEnvironment(false)
+    try {
+      function Probe({
+        surfaceKey,
+        orderIndex,
+        enabled,
+      }: {
+        surfaceKey: string
+        orderIndex?: number
+        enabled: boolean
+      }) {
+        const ref = useRef<HTMLDivElement>(null)
+        useSurfaceContinuityMotion({
+          ref,
+          surfaceKey,
+          orderIndex,
+          offsetPx: 12,
+          durationMs: 220,
+          startOpacity: 0.35,
+          enabled,
+        })
+        return createElement("div", { ref })
+      }
+
+      const view = render(createElement(Probe, { surfaceKey: "server:s2", orderIndex: 2, enabled: false }))
+      expect(env.animate).not.toHaveBeenCalled()
+
+      view.rerender(createElement(Probe, { surfaceKey: "server:s2", orderIndex: 2, enabled: true }))
+      expect(env.animate).not.toHaveBeenCalled()
+
+      view.rerender(createElement(Probe, { surfaceKey: "server:s1", orderIndex: 0, enabled: false }))
+      expect(env.animate).not.toHaveBeenCalled()
+
+      view.rerender(createElement(Probe, { surfaceKey: "server:s1", orderIndex: 0, enabled: true }))
+      expect(env.animate).toHaveBeenCalledTimes(1)
+      expect(env.animate.mock.calls[0]?.[0]).toEqual([
+        { opacity: 0.35, transform: "translate3d(0, -12px, 0)" },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" },
+      ])
+
+      view.rerender(createElement(Probe, { surfaceKey: "server:s1", orderIndex: 0, enabled: true }))
+      expect(env.animate).toHaveBeenCalledTimes(1)
+
+      view.rerender(createElement(Probe, { surfaceKey: "server:s3", orderIndex: 3, enabled: false }))
+      expect(env.cancel).toHaveBeenCalledTimes(1)
+      expect(env.listeners.get("finish")?.size).toBe(0)
+      expect(env.listeners.get("cancel")?.size).toBe(0)
+
+      view.rerender(createElement(Probe, { surfaceKey: "server:s3", orderIndex: 3, enabled: true }))
+      expect(env.animate).toHaveBeenCalledTimes(2)
+      expect(env.animate.mock.calls[1]?.[0]).toEqual([
+        { opacity: 0.35, transform: "translate3d(0, 12px, 0)" },
+        { opacity: 1, transform: "translate3d(0, 0, 0)" },
+      ])
+
+      view.unmount()
+      expect(env.cancel).toHaveBeenCalledTimes(2)
+      expect(env.listeners.get("finish")?.size).toBe(0)
+      expect(env.listeners.get("cancel")?.size).toBe(0)
+    } finally {
+      env.restore()
+    }
+  })
+
+  it("suppresses initial animation when ref mounts after an earlier unmounted render and cancels cleanly on rapid switches", () => {
+    const env = stubMotionEnvironment(false)
+    try {
+      function Probe({ surfaceKey, mounted }: { surfaceKey: string; mounted: boolean }) {
+        const ref = useRef<HTMLDivElement>(null)
+        useSurfaceContinuityMotion({ ref, surfaceKey, offsetPx: 10, startOpacity: 0.4 })
+        return mounted ? createElement("div", { ref }) : null
+      }
+
+      const view = render(createElement(Probe, { surfaceKey: "/c", mounted: false }))
+      expect(env.animate).not.toHaveBeenCalled()
+
+      view.rerender(createElement(Probe, { surfaceKey: "/c/me/friends", mounted: true }))
+      expect(env.animate).not.toHaveBeenCalled()
+
+      view.rerender(createElement(Probe, { surfaceKey: "/c/channels/s1/c1", mounted: true }))
+      view.rerender(createElement(Probe, { surfaceKey: "/c/channels/s1/c2", mounted: true }))
+      expect(env.animate).toHaveBeenCalledTimes(2)
+      expect(env.cancel).toHaveBeenCalledTimes(1)
+      expect(env.listeners.get("finish")?.size).toBe(1)
+      expect(env.listeners.get("cancel")?.size).toBe(1)
+
+      view.unmount()
+      expect(env.cancel).toHaveBeenCalledTimes(2)
+      expect(env.listeners.get("finish")?.size).toBe(0)
+      expect(env.listeners.get("cancel")?.size).toBe(0)
+    } finally {
+      env.restore()
+    }
+  })
 })
 
 describe("useExpandRevealMotion", () => {

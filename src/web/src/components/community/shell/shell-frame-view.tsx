@@ -89,17 +89,17 @@ export function ShellFrameView({
     ref: sidebarMotionRef,
     surfaceKey: sidebarSurfaceKey,
     orderIndex: sidebarRailOrderIndex,
-    offsetPx: 6,
-    durationMs: 180,
-    startOpacity: 0.78,
+    offsetPx: 12,
+    durationMs: 220,
+    startOpacity: 0.35,
     enabled: breakpoint !== "unknown" && checkpoint.sidebar.kind === "keep",
   })
   useSurfaceContinuityMotion({
     ref: mainMotionRef,
     surfaceKey: mainSurfaceKey,
-    offsetPx: 4,
-    durationMs: 160,
-    startOpacity: 0.84,
+    offsetPx: 10,
+    durationMs: 200,
+    startOpacity: 0.4,
     enabled: breakpoint === "desktop" && mainKind !== "target-skeleton",
   })
   const { runningBots } = useRunningOwnedBots()
