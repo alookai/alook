@@ -41,8 +41,8 @@ const USER_SETTINGS_TABS: SettingsShellTab<UserSettingsTab>[] = [
   { value: "appearance", label: "Appearance", icon: Palette },
   { value: "automation", label: "Automation", icon: KeyRound },
   { value: "advanced", label: "Advanced", icon: Database },
-  { value: "privacy", label: "Privacy", icon: Shield },
-  { value: "terms", label: "Terms", icon: FileText },
+  { value: "privacy", label: "Privacy Policy", icon: Shield },
+  { value: "terms", label: "Terms of Service", icon: FileText },
 ]
 
 const CACHE_SIZE_QUERY_KEY = ["device", "cache", "size"] as const

@@ -45,7 +45,7 @@ describe("shared settings shell", () => {
 
   it("keeps Privacy last, the nav footer limited to Log Out, and profile actions aligned", () => {
     const source = readSettings("user-settings.tsx")
-    const privacyTab = source.indexOf('{ value: "privacy", label: "Privacy"')
+    const privacyTab = source.indexOf('{ value: "privacy", label: "Privacy Policy"')
     const advancedTab = source.indexOf('{ value: "advanced", label: "Advanced"')
     const navFooterStart = source.indexOf("navFooter={")
     const navFooter = source.slice(navFooterStart, source.indexOf("\n    >", navFooterStart))
