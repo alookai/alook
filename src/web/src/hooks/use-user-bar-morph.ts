@@ -99,7 +99,7 @@ export function useUserBarMorph({
       if (modeKey === "inbox") {
         keyframes = [
           {
-            transform: "translate3d(20px, 22px, 0) scale(0.76, 0.56)",
+            transform: "translate3d(0, 22px, 0) scale(0.74, 0.54)",
             opacity: 0,
           },
           {

@@ -200,4 +200,41 @@ describe("UserBarPopover", () => {
     )
     expect(renderer.queryByTestId("inbox-retract")).toBeNull()
   })
+
+  it("aligns desktop Inbox open morph origin and vertical lift without horizontal drift", () => {
+    const animateSpy = vi.fn(() => ({ cancel: vi.fn(), addEventListener: vi.fn() }))
+    const originalAnimate = HTMLElement.prototype.animate
+    const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    } as unknown as MediaQueryList))
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      left: 8, top: 364, width: 399, height: 524, right: 407, bottom: 888, x: 8, y: 364, toJSON: () => ({}),
+    } as DOMRect)
+    HTMLElement.prototype.animate = animateSpy as unknown as typeof HTMLElement.prototype.animate
+    try {
+      const renderer = render(
+        <UserBarPopover open anchor={{ current: null }} inbox onDismiss={vi.fn()} onEscape={vi.fn()}>
+          <div data-testid="inbox-origin-body">Inbox</div>
+        </UserBarPopover>,
+      )
+      const card = renderer.getByTestId("inbox-origin-body").parentElement
+      expect(card).toHaveClass("origin-[77%_100%]")
+      expect(animateSpy).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ transform: "translate3d(0, 22px, 0) scale(0.74, 0.54)", opacity: 0 }),
+        ]),
+        expect.objectContaining({ duration: 340 }),
+      )
+      renderer.unmount()
+    } finally {
+      HTMLElement.prototype.animate = originalAnimate
+      rectSpy.mockRestore()
+      matchMediaSpy.mockRestore()
+    }
+  })
 })
