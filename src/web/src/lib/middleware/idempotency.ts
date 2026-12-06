@@ -4,7 +4,7 @@ import { writeError } from "./helpers"
 
 const log = createLogger({ service: "api-idempotency" })
 
-export const IDEMPOTENCY_KEY_HEADER = "idempotency-key"
+const IDEMPOTENCY_KEY_HEADER = "idempotency-key"
 export const IDEMPOTENCY_REPLAYED_HEADER = "Idempotency-Replayed"
 const VALID_IDEMPOTENCY_KEY_RE = /^[\x21-\x7e]{1,128}$/
 
@@ -14,7 +14,7 @@ async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-export function buildIdempotencyScopeKey(input: {
+function buildIdempotencyScopeKey(input: {
   userId: string
   method: string
   routeScope: string

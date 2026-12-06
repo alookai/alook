@@ -218,7 +218,7 @@ export type ChannelDndBindingHandle = {
   onHeader: (node: HTMLElement | null) => void
 }
 
-export const CHANNEL_DND_MIDPOINT_DEADBAND_PX = 6
+const CHANNEL_DND_MIDPOINT_DEADBAND_PX = 6
 
 export function resolveChannelRowPlacement(
   y: number,
