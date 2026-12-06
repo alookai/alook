@@ -32,9 +32,9 @@
 
   --background: var(--tn-paper-raised);
   --foreground: var(--tn-ink);
-  --card: var(--tn-paper-raised);
+  --card: #ffffff;
   --card-foreground: var(--tn-ink);
-  --popover: var(--tn-paper-raised);
+  --popover: #ffffff;
   --popover-foreground: var(--tn-ink);
   --primary: var(--tn-blue);
   --primary-foreground: var(--tn-paper-raised);
@@ -128,9 +128,9 @@
 
   --background: var(--tn-paper);
   --foreground: var(--tn-text);
-  --card: var(--tn-paper-raised);
+  --card: #0f0f10;
   --card-foreground: var(--tn-text);
-  --popover: var(--tn-paper-raised);
+  --popover: #171719;
   --popover-foreground: var(--tn-text);
   --primary: var(--tn-blue);
   --primary-foreground: #0d0d0d;
@@ -220,8 +220,47 @@
   text-shadow: none;
 }
 
+.theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]),
+[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]) {
+  border-width: 1px;
+  border-color: rgb(255 255 255 / 18%);
+  background: transparent;
+  color: var(--tn-text);
+  box-shadow: none;
+  text-shadow: none;
+}
+
+.theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover,
+[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover {
+  background: rgb(255 255 255 / 7%);
+  filter: none;
+}
+
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
+[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]) {
+  border-width: 1px;
+  border-color: var(--tn-line);
+  background: var(--tn-paper-raised);
+  color: var(--tn-ink);
+  box-shadow: none;
+  font-weight: 500;
+}
+
+.theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover {
+  background: var(--muted);
+  filter: none;
+}
+
+.theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"])::before {
+  display: none;
+}
+
+.theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
+  transform: scale(0.98);
+  box-shadow: none;
+}
+
+.theme :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
   border-color: #d29a8b;
   --neon: 255 125 110;
   color: #ffd9d2;
@@ -369,6 +408,29 @@
     inset 0 2px 0 rgb(255 255 255 / 30%),
     inset 0 -1px 0 rgb(135 65 0 / 18%),
     0 0 0 #b56100;
+}
+
+.theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]) {
+  border-width: 1px;
+  border-color: var(--tn-line);
+  background: var(--tn-paper-raised);
+  color: var(--tn-ink);
+  box-shadow: none;
+  font-weight: 500;
+}
+
+.theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover {
+  background: var(--muted);
+  filter: none;
+}
+
+.theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"])::before {
+  display: none;
+}
+
+.theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
+  transform: scale(0.98);
+  box-shadow: none;
 }
 
 .theme :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
@@ -2768,7 +2830,7 @@
 
 /* #7 small pill keys: labels keep clear of the rounded ends */
 .theme :is(button, a)[data-variant]:is([data-size="sm"], :not([data-size])):not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"], [class~="px-0"], [class*="w-11"]) {
-  padding-inline: max(12px, 0.75rem) !important;
+  padding-inline: max(12px, 0.75rem);
 }
 .theme :is(button, a)[data-variant][data-size^="icon"] { padding-inline: 0 !important; }
 

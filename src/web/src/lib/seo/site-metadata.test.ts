@@ -21,7 +21,9 @@ describe("canonical site metadata", () => {
     })
     expect(siteStructuredData.find((entry) => entry["@type"] === "WebApplication")).not.toHaveProperty("slogan")
     expect(siteStructuredData.find((entry) => entry["@type"] === "Organization")).toHaveProperty("slogan")
-    expect(siteViewport).toMatchObject({ width: "device-width", maximumScale: 1 })
+    expect(siteViewport).toMatchObject({ width: "device-width", initialScale: 1 })
+    expect(siteViewport.userScalable).not.toBe(false)
+    expect(siteViewport.maximumScale).toBeUndefined()
     expect(siteStructuredData.map((entry) => entry["@type"])).toEqual([
       "WebApplication",
       "Organization",
