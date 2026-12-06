@@ -48,6 +48,8 @@ it("preserves disabled header nodes, retires an open menu and restores only qual
   const user = setupUser()
   await user.click(title)
   expect(await view.findByRole("menuitem", { name: "Overview" })).toBeVisible()
+  expect(await view.findByRole("menuitem", { name: "Create channel" })).toBeVisible()
+  expect(await view.findByRole("menuitem", { name: "Create category" })).toBeVisible()
   view.rerender(node(false))
   assertDisabled()
   view.rerender(node(true))

@@ -20,19 +20,19 @@ function submitComposerForKeyDown(
     || options.channelRefOpen
     || event.isComposing
     || view.composing
-    || event.metaKey
-    || event.ctrlKey
     || event.altKey
   ) {
     return false
   }
   if (options.isForumThreadBody) {
-    if (event.key !== "Enter" || !event.shiftKey) {
+    if (event.key !== "Enter" || event.shiftKey || (!event.metaKey && !event.ctrlKey)) {
       return false
     }
   } else if (
     event.key !== "Enter"
     || event.shiftKey
+    || event.metaKey
+    || event.ctrlKey
     || !options.hoverCapable
   ) {
     return false

@@ -241,7 +241,7 @@ export function CreateForumThread({
         <div className="mt-2 flex items-center gap-3">
           <ForumThreadAddMenu onUpload={() => bodyComposerRef.current?.openFilePicker()} />
           <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
-            <Kbd>⇧</Kbd>
+            <Kbd>⌘/Ctrl</Kbd>
             <span>+</span>
             <Kbd>⏎</Kbd>
           </span>

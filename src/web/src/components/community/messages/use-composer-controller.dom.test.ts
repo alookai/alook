@@ -309,12 +309,14 @@ describe("useComposerController", () => {
     draftKey: "server/channel",
   })
 
-  const enter = async (shiftKey = false) => {
+  const enter = async (shiftKey = false, { metaKey = false, ctrlKey = false } = {}) => {
     const preventDefault = vi.fn()
     await act(async () => {
       editorOptions.editorProps.handleKeyDown({} as never, {
         key: "Enter",
         shiftKey,
+        metaKey,
+        ctrlKey,
         isComposing: false,
         preventDefault,
       } as unknown as KeyboardEvent)
@@ -448,8 +450,8 @@ describe("useComposerController", () => {
       onDeferredSubmit: submit,
     }
     const renderer = render(createElement(Harness, props))
-    await enter(true)
-    await enter(true)
+    await enter(false, { metaKey: true })
+    await enter(false, { metaKey: true })
     expect(submit).toHaveBeenCalledOnce()
     expect(clearContent).not.toHaveBeenCalled()
     await act(async () => {
@@ -468,9 +470,9 @@ describe("useComposerController", () => {
     renderer.rerender(
       createElement(Harness, { ...props, onDeferredSubmit: rejected }),
     )
-    await enter(true)
+    await enter(false, { ctrlKey: true })
     expect(rejected).toHaveBeenCalledOnce()
-    await enter(true)
+    await enter(false, { metaKey: true })
     expect(rejected).toHaveBeenCalledTimes(2)
     expect(clearContent).not.toHaveBeenCalled()
     expect(resetPopups).not.toHaveBeenCalled()

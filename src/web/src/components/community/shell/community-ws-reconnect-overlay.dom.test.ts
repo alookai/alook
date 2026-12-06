@@ -74,6 +74,7 @@ describe("CommunityWsReconnectBoundary", () => {
     expect(status).toHaveAttribute("aria-atomic", "true")
     expect(status).toHaveAttribute("aria-live", "polite")
     expect(status).not.toHaveAttribute("aria-modal")
+    expect(status.className).toContain("top-[calc(var(--app-safe-area-top)+0.75rem)]")
     expect(status).toHaveTextContent("Connection lost")
     expect(status).toHaveTextContent("You can still read messages already loaded here.")
     expect(renderer.container.querySelector(".contents")).not.toHaveAttribute("inert")
