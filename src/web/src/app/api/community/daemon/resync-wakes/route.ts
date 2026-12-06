@@ -1,7 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse } from "next/server"
 import { queries, dispatchOneUnreadWake, withD1Retry } from "@alook/shared"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { wsDoFetch } from "@/lib/broadcast"
 import { log } from "@/lib/logger"
 import { resyncSystemPrivateInboxForBots } from "@/lib/community/bot-webhook.server"
@@ -28,7 +28,7 @@ import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"
  * turns.
  */
 export const POST = withAuth(machineAuthPolicy, async (_req, ctx) => {
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const wakeEnv = {
     WS_DO_WORKER: {
       fetch(input: string, init: RequestInit = {}) {

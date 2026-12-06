@@ -1,7 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { queries } from "@alook/shared"
 import { requireServerAdmin } from "@/lib/community/permissions"
 
@@ -9,7 +9,7 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {
   const token = ctx.params?.token
   if (!token) return writeError("invite token is required", 400)
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
 
   const invite = await queries.communityInvite.getInviteByToken(db, token)
   if (!invite) return writeError("invite not found", 404)

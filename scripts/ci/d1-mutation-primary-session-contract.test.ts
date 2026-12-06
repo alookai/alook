@@ -1,0 +1,118 @@
+import { resolve } from "node:path"
+import { describe, expect, it } from "vitest"
+import { scanMutationReadSessionSites } from "./d1-mutation-primary-session-contract"
+
+const root = resolve(import.meta.dirname, "../..")
+
+// Verified zero-D1-write POST routes that intentionally keep `getDb()`
+// (`first-unconstrained`) so hot batch reads and WS-only control commands do
+// not add primary D1 load. Any D1-writing POST/PUT/PATCH/DELETE must use
+// `getPrimaryDb()`.
+const NON_D1_WRITE_MUTATION_ALLOWLIST: Readonly<Record<string, string>> = {
+  "src/web/src/app/api/community/bots/[id]/reset-session/route.ts:POST":
+    "Reads bot wake context and dispatches WS agent:reset (zero D1 writes)",
+  "src/web/src/app/api/community/bots/me/nap/route.ts:POST":
+    "Reads bot wake context and dispatches WS agent:nap (zero D1 writes)",
+  "src/web/src/app/api/community/channels/participants/batch/route.ts:POST":
+    "Hot UI pure-read batch lookup for thread participants",
+  "src/web/src/app/api/community/machines/[id]/refresh/route.ts:POST":
+    "Reads machine status and dispatches WS machine:refresh (zero D1 writes)",
+  "src/web/src/app/api/community/machines/[id]/reset-agents/route.ts:POST":
+    "Reads machine/bots and dispatches WS batch reset (zero D1 writes)",
+  "src/web/src/app/api/community/machines/[id]/stop/route.ts:POST":
+    "Reads machine status and dispatches WS machine:stop (zero D1 writes)",
+  "src/web/src/app/api/community/machines/[id]/update/route.ts:POST":
+    "Reads machine status and dispatches WS machine:update (zero D1 writes)",
+  "src/web/src/app/api/community/messages/batch/route.ts:POST":
+    "Hot UI pure-read batch lookup for messages and thread openers",
+  "src/web/src/app/api/community/messages/tags/batch/route.ts:POST":
+    "Hot UI pure-read batch lookup for forum message tags",
+}
+
+describe("D1 mutation primary-session contract", () => {
+  it("requires every D1-writing mutation route handler to use getPrimaryDb() with an exact zero-write allowlist", () => {
+    const sites = scanMutationReadSessionSites(root)
+    const actual = sites.map((site) => site.key)
+    const expected = Object.keys(NON_D1_WRITE_MUTATION_ALLOWLIST).sort()
+    expect(actual).toEqual(expected)
+  })
+
+  it("flags direct getDb(), aliased imports, namespace imports, and raw first-unconstrained sessions in mutation handlers", () => {
+    const sites = scanMutationReadSessionSites(root, {
+      "src/web/src/app/api/test/direct/route.ts": `
+        import { getDb } from "@/lib/db"
+        export const POST = async (ctx: any) => { const db = getDb(ctx.env.DB); return db }
+      `,
+      "src/web/src/app/api/test/aliased/route.ts": `
+        import { getDb as readDb } from "@/lib/db"
+        export async function PATCH(ctx: any) { return readDb(ctx.env.DB) }
+      `,
+      "src/web/src/app/api/test/namespace/route.ts": `
+        import * as dbLib from "@/lib/db"
+        export const PUT = async (ctx: any) => dbLib.getDb(ctx.env.DB)
+      `,
+      "src/web/src/app/api/test/raw-session/route.ts": `
+        export const DELETE = async (ctx: any) => ctx.env.DB.withSession("first-unconstrained")
+      `,
+    })
+
+    expect(sites.map((site) => site.key)).toEqual([
+      "src/web/src/app/api/test/aliased/route.ts:PATCH",
+      "src/web/src/app/api/test/direct/route.ts:POST",
+      "src/web/src/app/api/test/namespace/route.ts:PUT",
+      "src/web/src/app/api/test/raw-session/route.ts:DELETE",
+    ])
+  })
+
+  it("traces same-file helpers, re-exported handlers, and imported *.server.ts helpers", () => {
+    const sites = scanMutationReadSessionSites(root, {
+      "src/web/src/app/api/test/local-helper/route.ts": `
+        import { getDb } from "@/lib/db"
+        function authorize(env: any) { return getDb(env.DB) }
+        async function handleDelete(ctx: any) { return authorize(ctx.env) }
+        export { handleDelete as DELETE }
+      `,
+      "src/web/src/lib/community/fake-create.server.ts": `
+        import { getDb } from "@/lib/db"
+        export async function createThing(ctx: any) { return getDb(ctx.env.DB) }
+      `,
+      "src/web/src/app/api/test/server-helper/route.ts": `
+        import { createThing } from "@/lib/community/fake-create.server"
+        export const POST = async (ctx: any) => createThing(ctx)
+      `,
+    })
+
+    expect(sites.map((site) => ({ key: site.key, sourceFile: site.sourceFile }))).toEqual([
+      {
+        key: "src/web/src/app/api/test/local-helper/route.ts:DELETE",
+        sourceFile: "src/web/src/app/api/test/local-helper/route.ts",
+      },
+      {
+        key: "src/web/src/app/api/test/server-helper/route.ts:POST",
+        sourceFile: "src/web/src/lib/community/fake-create.server.ts",
+      },
+    ])
+  })
+
+  it("allows GET handlers to keep getDb() alongside getPrimaryDb() mutations and ignores type-only typeof getDb", () => {
+    const sites = scanMutationReadSessionSites(root, {
+      "src/web/src/lib/community/fake-read.server.ts": `
+        import { getDb } from "@/lib/db"
+        export async function readThing(ctx: any) { return getDb(ctx.env.DB) }
+      `,
+      "src/web/src/app/api/test/mixed/route.ts": `
+        import { getDb, getPrimaryDb } from "@/lib/db"
+        import { readThing } from "@/lib/community/fake-read.server"
+        async function authorize(db: ReturnType<typeof getDb>) { return db }
+        export const GET = async (ctx: any) => {
+          await authorize(getDb(ctx.env.DB))
+          return readThing(ctx)
+        }
+        export const PUT = async (ctx: any) => authorize(getPrimaryDb(ctx.env.DB))
+        export const DELETE = async (ctx: any) => authorize(getPrimaryDb(ctx.env.DB))
+      `,
+    })
+
+    expect(sites).toEqual([])
+  })
+})

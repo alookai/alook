@@ -1,13 +1,13 @@
 import { NextRequest } from "next/server"
 import { queries, MAX_SERVER_NAME_LENGTH, MAX_SERVER_DESCRIPTION_LENGTH, ROLES, WS_EVENTS, slugify, isReservedServerName } from "@alook/shared"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { fanOutToServerMembers } from "@/lib/community/fanout"
 import { canonicalUserImage } from "@/lib/community/storage"
 import type { ResourceCreationContext } from "./create-bot.server"
 
 export async function createServerForUser(req: NextRequest, ctx: ResourceCreationContext & { onCreated?: (server: { id: string; name: string; discriminator: string }) => void }): Promise<Response> {
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
 
   let body: { name?: string; description?: string }
   try {

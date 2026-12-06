@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { getDb, getPrimaryDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { resolveMessageRefForBot } from "@/lib/community/resolve-message-ref"
 import {
   removeReactionForActor,
@@ -83,7 +83,7 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest,
   const emoji = decodeURIComponent(rawEmoji)
 
   const userId = ctx.actor.userId
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const result = await removeReactionForActor(db, { messageId, userId, emoji })
   if (!result.ok) return writeError(result.error, result.status)
 

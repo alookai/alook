@@ -4,7 +4,7 @@ import { NextRequest } from "next/server"
 const mockOwnerDecideOnRow = vi.fn()
 const mockBroadcastToUser = vi.fn(async () => undefined)
 
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
+vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")

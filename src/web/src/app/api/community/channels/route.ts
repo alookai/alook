@@ -3,7 +3,7 @@ import { communityChannelResourceFromStorage } from "@alook/shared"
 import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { getDb, getPrimaryDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import {
   createServerChannelForUser,
   createDmForUser,
@@ -40,10 +40,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
     return writeError("forbidden: creating channels is not available to bots", 403)
   }
   const actorUserId = ctx.actor.userId
-  // Opening a DM is read-before-write authorization. Keep other channel kinds
-  // on their existing session policy, but force the DM guard onto primary so a
-  // recent unfriend/block is immediately authoritative.
-  const db = body.type === "dm" ? getPrimaryDb(ctx.env.DB) : getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
 
   switch (body.type) {
     case "text":

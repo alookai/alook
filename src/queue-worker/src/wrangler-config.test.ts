@@ -42,4 +42,9 @@ describe("queue-worker wrangler.toml", () => {
       dead_letter_queue: '"alook-queue-dlq"',
     })
   })
+
+  it("enables 5% sampled tracing in observability config", () => {
+    const toml = readFileSync(resolve(import.meta.dirname, "../wrangler.toml"), "utf8")
+    expect(toml).toMatch(/^\[observability\.traces\]\nenabled = true\nhead_sampling_rate = 0\.05$/m)
+  })
 })

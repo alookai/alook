@@ -9,7 +9,7 @@ import {
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import { resolveMessageRefForBot } from "@/lib/community/resolve-message-ref"
 import {
   buildScheduleOccurrences,
@@ -103,7 +103,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
     return writeError("sourceMessageRef must be a full message ref such as /Server#1234/channel#42 or /.dm/peer#12", 400)
   }
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const resolvedMessage = await resolveMessageRefForBot(
     db,
     bot.userId,

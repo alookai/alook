@@ -15,7 +15,7 @@ import { pushBotEventToMachine } from "@/lib/community/bot-push"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
 import { createCommunityMessage } from "@/lib/community/message-handler"
 import { ensureBotServerMember } from "@/lib/community/server-bot-join.server"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"
 
@@ -54,7 +54,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const [body, bodyError] = await parseBody(req, CommunityServerOnboardRequestSchema)
   if (bodyError) return bodyError
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const callerMember = await queries.communityMember.getMember(db, serverId, ctx.userId)
   if (!callerMember) return writeError("not a member of this server", 403)
   const server = await queries.communityServer.getServer(db, serverId)

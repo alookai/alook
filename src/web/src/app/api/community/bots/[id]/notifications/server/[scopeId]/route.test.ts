@@ -5,7 +5,7 @@ const getBotOwnedBy = vi.fn()
 const setServerLevel = vi.fn()
 const requireServerMember = vi.fn()
 
-vi.mock("@/lib/db", () => ({ getDb: () => ({}) }))
+vi.mock("@/lib/db", () => ({ getDb: () => ({}), getPrimaryDb: () => ({}) }))
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return {

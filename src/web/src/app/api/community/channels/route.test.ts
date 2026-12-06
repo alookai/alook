@@ -77,9 +77,11 @@ describe("POST /api/community/channels (create door — human arm)", () => {
     const res = await POST(req({ type: "text", serverId: "s1", name: "general" }))
     expect(res.status).toBe(201)
     expect(mockCreateServerChannel).toHaveBeenCalledWith(
-      replicaDb,
+      primaryDb,
       expect.objectContaining({ serverId: "s1", actorUserId: "u1", name: "general", type: "text" }),
     )
+    expect(mockGetPrimaryDb).toHaveBeenCalledOnce()
+    expect(mockGetDb).not.toHaveBeenCalled()
     const body = await res.json()
     expect(body.channel.id).toBe("c-new")
     expect(mockCreateDm).not.toHaveBeenCalled()

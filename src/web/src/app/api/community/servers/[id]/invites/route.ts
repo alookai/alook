@@ -4,7 +4,7 @@ import { readCommunityResourceBundle } from "@/lib/community/attention-resources
 import { writeCommunityContractJSON } from "@/lib/community/read-contract"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import {
   queries,
   MIN_INVITE_MAX_USES,
@@ -36,7 +36,7 @@ export const POST = withAuth(humanAuthPolicy, async (req, ctx) => {
   const serverId = ctx.params?.id
   if (!serverId) return writeError("server id is required", 400)
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   // Any member can create an invite. Growth is bounded by
   // MAX_ACTIVE_INVITES_PER_SERVER + expiry + maxUses, not by role.
   const auth = await requireServerMember(db, serverId, ctx.userId)

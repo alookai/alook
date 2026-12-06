@@ -14,7 +14,7 @@ const mockDeleteThreadParticipantWithCreatorHandoff = vi.fn()
 const mockResolveChannelContentRecipientUserIds = vi.fn()
 const mockBroadcastToUserSafe = vi.fn()
 
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
+vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 vi.mock("@/lib/community/fanout", () => ({
   broadcastToUserSafe: (...args: unknown[]) => mockBroadcastToUserSafe(...args),
 }))

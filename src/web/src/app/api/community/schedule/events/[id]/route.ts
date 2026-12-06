@@ -3,7 +3,7 @@ import { queries, ScheduleUpdateRequestSchema, withD1Retry } from "@alook/shared
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
 import { resolveMessageRefForBot } from "@/lib/community/resolve-message-ref"
 import {
@@ -67,7 +67,7 @@ export const PATCH = withAuth(communityActorPolicy(), async (req: NextRequest, c
   })
   if (!scheduleCheck.ok) return writeError(scheduleCheck.error, 400)
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const ownerUserId = bot.ownerUserId
 
   let sourceMessageId: string | undefined
@@ -150,7 +150,7 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req: NextRequest,
   const eventId = ctx.params?.id?.trim()
   if (!eventId) return writeError("missing event id", 400)
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const ownerUserId = bot.ownerUserId
   const deleted = await withD1Retry(
     () => queries.communitySchedule.deleteScheduleEvent(db, ownerUserId, eventId),

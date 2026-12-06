@@ -2,7 +2,7 @@ import { publishServerMemberLeaves } from "@/lib/community/fanout"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
-import { getDb } from "@/lib/db"
+import { getPrimaryDb } from "@/lib/db"
 import { queries, isServerOwner, parseNameAndTag } from "@alook/shared"
 
 import { requireServerMember } from "@/lib/community/permissions"
@@ -13,7 +13,7 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
   const pathServerId = ctx.params?.id
   if (!pathServerId) return writeError("missing server id", 400)
 
-  const db = getDb(ctx.env.DB)
+  const db = getPrimaryDb(ctx.env.DB)
   const userId = ctx.actor.userId
   let serverId = pathServerId
 
