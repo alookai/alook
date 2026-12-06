@@ -322,6 +322,17 @@ export function useMessageListController({
     setSelectMode(false)
     setSelectedIds(new Set<string>())
   }, [setSelectMode, setSelectedIds])
+  useEffect(() => {
+    if (!selectMode || shareOpen) return
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return
+      event.preventDefault()
+      exitSelect()
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [exitSelect, selectMode, shareOpen])
   const selectedMessages = useMemo<RenderMsg[]>(() => {
     if (selectedIds.size === 0) return []
     const picked = items.flatMap((item) => (

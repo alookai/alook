@@ -89,10 +89,9 @@ describe("CreateForumThread — copy + structure", () => {
     expect(html).not.toContain("Will be saved as")
   })
 
-  it("renders the Shift+Enter keyboard hint", () => {
+  it("renders the Cmd/Ctrl+Enter keyboard hint", () => {
     const html = render()
-    // The <Kbd> component renders the shift + enter glyphs.
-    expect(html).toContain("⇧")
+    expect(html).toContain("⌘/Ctrl")
     expect(html).toContain("⏎")
   })
 

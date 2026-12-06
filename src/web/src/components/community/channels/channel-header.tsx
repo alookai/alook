@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
-import { Bell, BellOff, Pin, Users, MessagesSquare, ChevronLeft, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2 } from "@/components/icons/lucide";
+import { Bell, BellOff, Pin, Users, MessagesSquare, ChevronLeft, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2, Lock } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -102,12 +102,13 @@ export function ChannelHeader({
   kind = "text", server, mobileBack, mobileBackDisplay = "viewport", onBack, tools,
   onRename, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
   leadingIcon, badge, extraActions, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
-  endActions, compactActions, titleState = "ready", onRetryTitle, retryingTitle,
+  endActions, compactActions, titleState = "ready", onRetryTitle, retryingTitle, isPrivate = false,
 }: {
   channel: string
   titleState?: MessageHeaderTitleState
   onRetryTitle?: () => void
   retryingTitle?: boolean
+  isPrivate?: boolean
   kind?: EntityKind
   rightPanel: RightPanel
   onToggle: (k: Exclude<RightPanel, null>) => void
@@ -167,6 +168,16 @@ export function ChannelHeader({
       )}
       {titleState === "ready" ? <span data-testid={leadingIcon ? tid.groupDmHeaderTitle : undefined} className="min-w-0 truncate text-base font-semibold" title={channel}>{channel}</span>
         : <MessageHeaderTitlePlaceholder state={titleState} />}
+      {isPrivate && (
+        <span
+          data-slot="channel-header-private"
+          aria-label="Private channel"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-xs font-medium leading-none text-muted-foreground"
+        >
+          <Lock className="size-3 shrink-0" aria-hidden="true" />
+          <span className="hidden sm:inline">Private</span>
+        </span>
+      )}
       {badge}
       {titleState === "unavailable" && onRetryTitle && <IconButton variant="ghost" size="icon-sm"
         className="size-11 sm:size-7" tooltip="Retry title" disabled={retryingTitle} onClick={onRetryTitle}>

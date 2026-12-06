@@ -30,6 +30,7 @@ export function ForumChannelSurface({
   viewer,
   viewerRole,
   onNavigateParent,
+  isPrivate,
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
@@ -51,6 +52,7 @@ export function ForumChannelSurface({
   viewer: { id: string }
   viewerRole: Role | undefined
   onNavigateParent?: () => void
+  isPrivate?: boolean
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
@@ -119,6 +121,7 @@ export function ForumChannelSurface({
           onSetNotifLevel={onSetNotificationLevel}
           mobileBack={onNavigateParent}
           tools={{ threads: false, pinned: false }}
+          isPrivate={isPrivate}
           showLeave={canShowLeaveChannel}
           onLeave={onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent?.() } : undefined}
         />

@@ -98,6 +98,7 @@ export function useChannelMemberViewModel({
   manageMembersDialog: ReactNode
   resolveUserName: (userId: string) => string
   myRole: Role | undefined
+  isPrivate: boolean
   canShowLeaveChannel: boolean
   onLeaveChannel?: () => Promise<void>
 } {
@@ -528,6 +529,7 @@ export function useChannelMemberViewModel({
     manageMembersDialog,
     resolveUserName,
     myRole,
+    isPrivate: currentChannelPrivate,
     canShowLeaveChannel,
     onLeaveChannel,
   }
