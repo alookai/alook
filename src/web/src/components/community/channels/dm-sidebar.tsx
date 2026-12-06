@@ -214,7 +214,7 @@ export const DmSidebar = memo(function DmSidebar({
         )}
       </div>
       <ScrollAreaRoot className="flex min-h-0 flex-1 flex-col">
-        <ScrollAreaViewport ref={viewportRef} data-slot="dm-sidebar-list" className="flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto scroll-fade-y scroll-fade-4 px-2 pb-4">
+        <ScrollAreaViewport ref={viewportRef} data-slot="dm-sidebar-list" className="flex min-h-0 flex-1 flex-col overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 pb-4">
           <ScrollAreaContent ref={listContentRef} className="flex min-h-full flex-1 flex-col">
             {loadError ? (
               <ConversationResolutionErrorFrame as="div" title="Couldn't load direct messages" {...loadError} />

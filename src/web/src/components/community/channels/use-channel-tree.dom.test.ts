@@ -4,7 +4,8 @@ import { act, renderHook } from "@/test/react-dom-harness"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import { UNCATEGORIZED_CATEGORY_ID } from "@alook/shared"
-import { catOf, projectChannelTreeDrop, resolveChannelTreeDrop, useChannelTree, type ChannelTreeDrop } from "./use-channel-tree"
+import { catOf, collapsedCategoriesKey, projectChannelTreeDrop, resolveChannelTreeDrop, useChannelTree, type ChannelTreeDrop } from "./use-channel-tree"
+import { resolveChannelRowPlacement } from "./channel-dnd"
 import type { Category, Channel } from "@/lib/community/models/navigation"
 
 const ch = (id: string, fields: Partial<Channel> = {}): Channel => ({ id, name: id, active: false, unread: false, ...fields })
@@ -108,6 +109,29 @@ describe("canonical channel tree ownership", () => {
     const tree = treeFrom([root, ...categories])
     expect(tree.catOrder.filter((id) => id === UNCATEGORIZED_CATEGORY_ID)).toHaveLength(1)
     expect(tree.order[UNCATEGORIZED_CATEGORY_ID]).toBe(root.channels)
+  })
+  it("persists collapsed categories per scopeKey across remounts and clears when empty", () => {
+    const scope = "server:srv_persist_test"
+    localStorage.removeItem(collapsedCategoriesKey(scope))
+    const first = renderHook(() => useChannelTree(categories, scope))
+    act(() => first.result.current.toggleCat("opaque-a"))
+    expect(first.result.current.collapsed).toEqual(new Set(["opaque-a"]))
+    first.unmount()
+
+    const restored = renderHook(() => useChannelTree(categories, scope))
+    expect(restored.result.current.collapsed).toEqual(new Set(["opaque-a"]))
+    act(() => restored.result.current.toggleCat("opaque-a"))
+    expect(restored.result.current.collapsed.size).toBe(0)
+    expect(localStorage.getItem(collapsedCategoriesKey(scope))).toBeNull()
+    restored.unmount()
+  })
+  it("applies midpoint deadband to prevent before/after flicker during drag", () => {
+    const rect = { top: 100, height: 40 } // midpoint = 120
+    expect(resolveChannelRowPlacement(110, rect, null)).toBe("before")
+    expect(resolveChannelRowPlacement(123, rect, "before")).toBe("before")
+    expect(resolveChannelRowPlacement(127, rect, "before")).toBe("after")
+    expect(resolveChannelRowPlacement(117, rect, "after")).toBe("after")
+    expect(resolveChannelRowPlacement(113, rect, "after")).toBe("before")
   })
 })
 

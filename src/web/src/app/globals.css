@@ -1980,9 +1980,11 @@
   transition: border-color 150ms ease, background-color 150ms ease;
 }
 
-.composer-quote-chip:has(.composer-quote-chip-body[data-jumpable="true"]):hover {
-  border-color: color-mix(in oklab, var(--ring) 70%, transparent);
-  background: color-mix(in oklab, var(--accent) 60%, var(--background));
+@media (hover: hover) and (pointer: fine) {
+  .composer-quote-chip:has(.composer-quote-chip-body[data-jumpable="true"]):hover {
+    border-color: color-mix(in oklab, var(--ring) 70%, transparent);
+    background: color-mix(in oklab, var(--accent) 60%, var(--background));
+  }
 }
 
 @media (min-width: 640px) {
@@ -2052,9 +2054,11 @@
   transition: background-color 150ms ease, color 150ms ease;
 }
 
-.composer-quote-chip-remove:hover {
-  background: color-mix(in oklab, var(--foreground) 10%, transparent);
-  color: var(--foreground);
+@media (hover: hover) and (pointer: fine) {
+  .composer-quote-chip-remove:hover {
+    background: color-mix(in oklab, var(--foreground) 10%, transparent);
+    color: var(--foreground);
+  }
 }
 
 .composer-quote-chip-remove:focus-visible {
@@ -2268,8 +2272,10 @@
     filter 140ms ease-out;
 }
 
-.community-composer-send:enabled:hover .community-composer-send-fill {
-  background-color: color-mix(in srgb, var(--composer-send-active) 92%, black);
+@media (hover: hover) and (pointer: fine) {
+  .community-composer-send:enabled:hover .community-composer-send-fill {
+    background-color: color-mix(in srgb, var(--composer-send-active) 92%, black);
+  }
 }
 
 .community-composer-send:enabled:active .community-composer-send-fill {
@@ -4125,9 +4131,14 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   opacity: 0;
 }
 
-[data-community-rail] .group:hover [data-slot="community-server-rail-indicator"][data-idle="true"],
 [data-community-rail] .group:focus-within [data-slot="community-server-rail-indicator"][data-idle="true"] {
   opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-community-rail] .group:hover [data-slot="community-server-rail-indicator"][data-idle="true"] {
+    opacity: 1;
+  }
 }
 
 .alook-rail-active-tab {

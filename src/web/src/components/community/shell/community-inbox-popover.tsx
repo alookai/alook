@@ -232,6 +232,8 @@ function UnreadDeckCard({
   read,
   replyPlaceholder,
   onReply,
+  initialScrollTop,
+  onScrollTopChange,
   children,
 }: {
   channelId: string
@@ -258,9 +260,21 @@ function UnreadDeckCard({
   read?: InboxChannelReadAction
   replyPlaceholder?: string
   onReply?: (content: string, nonce: string, options?: InboxChannelReplyOptions) => Promise<unknown>
+  initialScrollTop?: number
+  onScrollTopChange?: (scrollTop: number) => void
   children: ReactNode
 }) {
   const [replyingTo, setReplyingTo] = useState<InboxMessageReplyTarget | null>(null)
+  const restoredScrollRef = useRef(false)
+  const bindCardScrollViewport = useCallback((node: HTMLDivElement | null) => {
+    if (!node) {
+      restoredScrollRef.current = false
+      return
+    }
+    if (!isActive || restoredScrollRef.current) return
+    restoredScrollRef.current = true
+    if (initialScrollTop && initialScrollTop > 0) node.scrollTop = initialScrollTop
+  }, [initialScrollTop, isActive])
   const handleReplyMessage = useCallback((target: InboxMessageReplyTarget) => {
     setReplyingTo({ ...target })
   }, [])
@@ -342,6 +356,8 @@ function UnreadDeckCard({
         className="min-h-0 flex-1 overflow-hidden"
       >
         <ScrollAreaViewport
+          ref={bindCardScrollViewport}
+          onScroll={isActive && onScrollTopChange ? (event) => onScrollTopChange(event.currentTarget.scrollTop) : undefined}
           className={cn(
             "h-full overflow-x-hidden overflow-y-auto",
             styles.deckCardScroll,
@@ -543,6 +559,8 @@ function UnreadsTab({
   mentions,
   profilesByUserId,
   directory,
+  getScrollOffset,
+  onScrollOffsetChange,
 }: {
   friendRequests: Array<ActionableFriendRequest<InboxFriendRequest>>
   todos: InboxTodo[]
@@ -588,6 +606,8 @@ function UnreadsTab({
   mentions: Mention[]
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   directory: InboxCardDirectory
+  getScrollOffset?: () => number
+  onScrollOffsetChange?: (scrollTop: number) => void
 }) {
   const [selection, setSelection] = useState<{
     key: string | null
@@ -988,6 +1008,13 @@ function UnreadsTab({
             className="min-h-0 flex-1 overflow-hidden"
           >
             <ScrollAreaViewport
+              ref={meta.isActive ? (node) => {
+                if (!node || node.dataset.scrollRestored === "true") return
+                node.dataset.scrollRestored = "true"
+                const offset = getScrollOffset?.() ?? 0
+                if (offset > 0) node.scrollTop = offset
+              } : undefined}
+              onScroll={meta.isActive && onScrollOffsetChange ? (event) => onScrollOffsetChange(event.currentTarget.scrollTop) : undefined}
               className={cn(
                 "h-full overflow-x-hidden overflow-y-auto",
                 styles.deckCardScroll,
@@ -1080,6 +1107,8 @@ function UnreadsTab({
           read={channelReadActions?.get(dm.channelId)}
           replyPlaceholder={isGroupDm ? `Reply in ${displayName}…` : `Reply to ${displayName}…`}
           onReply={onReplyChannel ? (content, nonce, options) => handleReplyChannel(dm.channelId, content, nonce, options) : undefined}
+          initialScrollTop={meta.isActive ? getScrollOffset?.() : undefined}
+          onScrollTopChange={meta.isActive ? onScrollOffsetChange : undefined}
         >
           <InboxDmCardIdentity
             name={displayName}
@@ -1131,6 +1160,8 @@ function UnreadsTab({
           read={channelReadActions?.get(channel.channelId)}
           replyPlaceholder={`Reply in /${channel.channelName}…`}
           onReply={onReplyChannel && channel.type !== "forum" ? (content, nonce, options) => handleReplyChannel(channel.channelId, content, nonce, options) : undefined}
+          initialScrollTop={meta.isActive ? getScrollOffset?.() : undefined}
+          onScrollTopChange={meta.isActive ? onScrollOffsetChange : undefined}
         >
           <InboxServerCardIdentity server={server} name={channel.channelName} kind={channel.type}
             location={channelLocation(directory, channel.channelId)} showJumpCue />
@@ -1175,6 +1206,8 @@ function UnreadsTab({
           read={channelReadActions?.get(child.channelId)}
           replyPlaceholder={`Reply in /${child.channelName}…`}
           onReply={onReplyChannel ? (content, nonce, options) => handleReplyChannel(child.channelId, content, nonce, options) : undefined}
+          initialScrollTop={meta.isActive ? getScrollOffset?.() : undefined}
+          onScrollTopChange={meta.isActive ? onScrollOffsetChange : undefined}
         >
           <InboxServerCardIdentity server={server} name={child.channelName} kind={child.type} location={channel.channelName} showJumpCue />
         </UnreadDeckCard>
@@ -1186,7 +1219,7 @@ function UnreadsTab({
     <div ref={unreadsHostRef} data-testid={tid.inboxTabScroll("unreads")} className="pointer-events-none relative flex min-h-0 flex-col justify-end overflow-visible">
       {friendRequests.length > 0 && (
         <ScrollAreaRoot className="pointer-events-auto mb-2 max-h-36 shrink-0 overflow-hidden">
-          <ScrollAreaViewport className="max-h-36 overflow-x-hidden overflow-y-auto">
+          <ScrollAreaViewport className="max-h-36 overflow-x-hidden overflow-y-auto overscroll-contain">
             <ScrollAreaContent className="flex flex-col gap-1.5 px-1.5 py-1">
               <div className={cn("w-fit rounded-full px-2.5 py-0.5 text-xs font-medium text-muted-foreground", styles.floatingPill)}>
                 Friend requests — {friendRequests.length}
@@ -1310,6 +1343,8 @@ function MarkedTab({
   onPreviewAttachment,
   onOpenPage,
   directory,
+  getScrollOffset,
+  onScrollOffsetChange,
 }: {
   marked: Marked[]
   loading?: boolean
@@ -1324,6 +1359,8 @@ function MarkedTab({
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
   directory: InboxCardDirectory
+  getScrollOffset?: () => number
+  onScrollOffsetChange?: (scrollTop: number) => void
 }) {
   const [selection, setSelection] = useState<{
     key: string | null
@@ -1437,6 +1474,13 @@ function MarkedTab({
           className="min-h-0 flex-1 overflow-hidden"
         >
           <ScrollAreaViewport
+            ref={meta.isActive ? (node) => {
+              if (!node || node.dataset.scrollRestored === "true") return
+              node.dataset.scrollRestored = "true"
+              const offset = getScrollOffset?.() ?? 0
+              if (offset > 0) node.scrollTop = offset
+            } : undefined}
+            onScroll={meta.isActive && onScrollOffsetChange ? (event) => onScrollOffsetChange(event.currentTarget.scrollTop) : undefined}
             className={cn(
               "h-full overflow-x-hidden overflow-y-auto",
               styles.deckCardScroll,
@@ -1538,8 +1582,8 @@ export const InboxPopover = memo(function InboxPopover({
   onMarkAllRead,
   activeTab,
   onActiveTabChange,
-  getScrollOffset: _getScrollOffset,
-  onScrollOffsetChange: _onScrollOffsetChange,
+  getScrollOffset,
+  onScrollOffsetChange,
   renderUnreadMessages,
   onMarkChannelRead,
   onReplyChannel,
@@ -1716,6 +1760,8 @@ export const InboxPopover = memo(function InboxPopover({
           onOpenDm={onOpenDm}
           profilesByUserId={profilesByUserId}
           directory={directory}
+          getScrollOffset={getScrollOffset ? () => getScrollOffset("unreads") : undefined}
+          onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange("unreads", scrollTop) : undefined}
         />
       </TabsContent>
       <TabsContent value="marked" className="pointer-events-none flex min-h-0 w-full flex-col justify-end">
@@ -1733,6 +1779,8 @@ export const InboxPopover = memo(function InboxPopover({
           onPreviewAttachment={onPreviewAttachment}
           onOpenPage={onOpenPage}
           directory={directory}
+          getScrollOffset={getScrollOffset ? () => getScrollOffset("marked") : undefined}
+          onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange("marked", scrollTop) : undefined}
         />
       </TabsContent>
       <div

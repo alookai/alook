@@ -497,7 +497,7 @@ function ChannelSidebarContent({
               <ScrollAreaViewport
                 ref={scrollRef}
                 data-testid={tid.channelSidebarScroll}
-                className="min-h-0 flex-1 overflow-x-clip overflow-y-auto scroll-fade-y scroll-fade-4 px-2 py-4"
+                className="min-h-0 flex-1 overflow-x-clip overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 px-2 py-4"
               />
             )}
           >

@@ -92,7 +92,7 @@ export function ChannelSidebarTreeOwner({
   scopeKey,
   ...sidebarProps
 }: ChannelSidebarTreeOwnerProps) {
-  const tree = useChannelTree(categories)
+  const tree = useChannelTree(categories, scopeKey)
 
   return (
     <div

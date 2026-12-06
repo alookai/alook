@@ -408,7 +408,7 @@ export function ReactionDetailsDialog({
             data-testid={tid.reactionScroller(messageId)}
             aria-label="Reaction types"
             onKeyDown={onReactionRailKeyDown}
-            className="w-fit max-w-full flex-nowrap overflow-x-auto overflow-y-hidden overscroll-x-contain scrollbar-none"
+            className="w-fit max-w-full flex-nowrap overflow-x-auto overflow-y-hidden overscroll-x-contain snap-x snap-proximity scrollbar-none"
           >
             {reactions.map((reaction) => (
               <TabsTrigger
