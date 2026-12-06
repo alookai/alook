@@ -26,6 +26,7 @@ import { formatHandle, parseNameAndTag } from "../../../lib/discriminator"
 import { slugify } from "../../../lib/slugify"
 import { withUniqueDiscriminator } from "../user"
 import { jsonTextSet } from "../_json-set"
+import { assertValidServerSetupTransition, canTransitionServerSetup } from "../../../community/state-machines"
 
 export { ServerSetupError } from "../../../community-server-setup"
 
@@ -320,7 +321,9 @@ export async function decideServerSetupRequest(
 ) {
   const row = await getServerSetupRequest(db, requestId, { ownerId })
   if (!row) throw new ServerSetupError("REQUEST_NOT_FOUND", "Server setup request not found", 404)
-  if (row.status !== "pending") return { row, changed: false, joinedMembers: [] as Array<{ id: string; userId: string; name: string; discriminator: string; image: string | null; avatarVersion: number; role: string; joinedAt: string }> }
+  const targetStatus = decision === "decline" ? "declined" : "approved"
+  if (!canTransitionServerSetup(row.status, targetStatus)) return { row, changed: false, joinedMembers: [] as Array<{ id: string; userId: string; name: string; discriminator: string; image: string | null; avatarVersion: number; role: string; joinedAt: string }> }
+  assertValidServerSetupTransition("pending", targetStatus)
 
   const pending = and(eq(requests.id, requestId), eq(requests.ownerId, ownerId), eq(requests.status, "pending"))
   const now = new Date().toISOString()

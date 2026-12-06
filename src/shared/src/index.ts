@@ -712,6 +712,8 @@ export type {
   StoredBotPrivateInboxSummary,
 } from "./db/queries/community/bot-private-inbox";
 export * from "./bot-webhook";
+export * from "./community/state-machines";
+export { communityMediaCleanupPending, communityQueueDlqRecord, apiIdempotencyKey } from "./db/reliability-schema";
 export type {
   StoredBotImReplyRef,
   StoredBotWebhook,

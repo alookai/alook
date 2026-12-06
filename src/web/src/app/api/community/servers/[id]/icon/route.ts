@@ -112,6 +112,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
 
   if (previousKey && previousKey !== iconKey && isOwnedServerIconKey(previousKey, serverId)) {
     scheduleCommunityMediaCleanup(ctx.env.COMMUNITY_MEDIA, executionContext, {
+      db,
       keys: [previousKey],
       warning: {
         event: "community_server_icon_cleanup_failed",

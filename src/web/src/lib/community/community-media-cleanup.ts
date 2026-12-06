@@ -1,4 +1,4 @@
-import { createLogger } from "@alook/shared"
+import { createLogger, queries, type Database } from "@alook/shared"
 
 const log = createLogger({ service: "community-media-cleanup" })
 
@@ -36,23 +36,40 @@ export async function deleteCommunityMediaObjects(
 export function scheduleCommunityMediaCleanup(
   bucket: Pick<R2Bucket, "delete">,
   executionContext: Pick<ExecutionContext, "waitUntil">,
-  input: { keys: string[]; warning: CommunityMediaCleanupWarning },
+  input: { keys: string[]; warning: CommunityMediaCleanupWarning; db?: Database },
 ): void {
   const keys = normalizeCommunityMediaKeys(input.keys)
   if (keys.length === 0) return
 
   let warned = false
   const warnOnce = (error: unknown) => {
-    if (warned) return
-    warned = true
-    log.warn(input.warning.event, {
-      ...input.warning.fields,
-      keyCount: keys.length,
-      errorCategory: communityMediaCleanupErrorCategory(error),
-    })
+    const errorCategory = communityMediaCleanupErrorCategory(error)
+    if (!warned) {
+      warned = true
+      log.warn(input.warning.event, {
+        ...input.warning.fields,
+        keyCount: keys.length,
+        errorCategory,
+      })
+    }
+    return errorCategory
   }
 
-  const cleanup = deleteCommunityMediaObjects(bucket, keys).catch(warnOnce)
+  const cleanup = deleteCommunityMediaObjects(bucket, keys).catch(async (error) => {
+    const errorCategory = warnOnce(error)
+    if (!input.db) return
+    try {
+      await queries.reliability.enqueuePendingMediaCleanupKeys(input.db, keys, {
+        lastError: errorCategory,
+      })
+    } catch (enqueueError) {
+      log.warn("community_media_cleanup_enqueue_failed", {
+        ...input.warning.fields,
+        keyCount: keys.length,
+        errorCategory: communityMediaCleanupErrorCategory(enqueueError),
+      })
+    }
+  })
 
   try {
     executionContext.waitUntil(cleanup)

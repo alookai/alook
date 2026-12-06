@@ -9,6 +9,7 @@ import { user } from "../../schema";
 import { communityBotBinding } from "../../community-machine-schema";
 import type { Database } from "../../index";
 import { isAccepted, isBlocked as isBlockedStatus } from "../../../utils/friendship";
+import { assertValidFriendshipTransition, type StoredFriendshipStatus } from "../../../community/state-machines";
 import { WS_EVENTS } from "../../../community-ws-events";
 import type {
   CommunityWsEvent,
@@ -526,6 +527,7 @@ export async function acceptRequest(
   if (row.needsOwnerApproval != null) return { ok: false, reason: "gated" };
   if (row.addresseeId !== data.actorId) return { ok: false, reason: "gated" };
 
+  assertValidFriendshipTransition("pending", "accepted");
   const rows = await db
     .update(communityFriendship)
     .set({ status: "accepted", resolvedAt: nowIso(), updatedAt: nowIso() })
@@ -563,6 +565,7 @@ export async function rejectRequest(
   db: Database,
   friendshipId: string
 ): Promise<{ row: FriendshipRow | null; broadcasts: FriendshipBroadcast[] }> {
+  assertValidFriendshipTransition("pending", "denied");
   const rows = await db
     .update(communityFriendship)
     .set({ status: "denied", resolvedAt: nowIso(), updatedAt: nowIso() })
@@ -1252,11 +1255,14 @@ async function casTransition(
   friendshipId: string,
   actorId: string,
   set: Partial<{
-    status: string;
+    status: StoredFriendshipStatus;
     resolvedAt: string;
     needsOwnerApproval: string | null;
   }>
 ): Promise<FriendshipRow | null> {
+  if (set.status !== undefined) {
+    assertValidFriendshipTransition("pending", set.status);
+  }
   const rows = await db
     .update(communityFriendship)
     .set({ ...set, updatedAt: nowIso() })
@@ -1282,6 +1288,7 @@ export async function supersedePendingBetween(
   db: Database,
   data: { userA: string; userB: string }
 ): Promise<{ superseded: FriendshipRow[]; broadcasts: FriendshipBroadcast[] }> {
+  assertValidFriendshipTransition("pending", "superseded");
   const rows = await db
     .update(communityFriendship)
     .set({ status: "superseded", resolvedAt: nowIso(), updatedAt: nowIso() })
@@ -1320,6 +1327,7 @@ export async function cancelPendingRequest(
   db: Database,
   friendshipId: string
 ): Promise<{ row: FriendshipRow | null; broadcasts: FriendshipBroadcast[] }> {
+  assertValidFriendshipTransition("pending", "cancelled");
   const rows = await db
     .update(communityFriendship)
     .set({ status: "cancelled", resolvedAt: nowIso(), updatedAt: nowIso() })

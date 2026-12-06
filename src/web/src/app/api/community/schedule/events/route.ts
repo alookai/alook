@@ -9,6 +9,7 @@ import {
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
+import { withIdempotency } from "@/lib/middleware/idempotency"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { resolveMessageRefForBot } from "@/lib/community/resolve-message-ref"
 import {
@@ -76,78 +77,88 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   if (!gate.ok) return gate.response
   const bot = gate.bot
 
-  let rawBody: unknown
-  try {
-    rawBody = await req.json()
-  } catch {
-    return writeError("invalid JSON body", 400)
-  }
+  return withIdempotency(
+    req,
+    {
+      resolveDb: () => getPrimaryDb(ctx.env.DB),
+      userId: bot.userId,
+      routeScope: "/api/community/schedule/events",
+    },
+    async () => {
+      let rawBody: unknown
+      try {
+        rawBody = await req.json()
+      } catch {
+        return writeError("invalid JSON body", 400)
+      }
 
-  const parsed = ScheduleCreateRequestSchema.safeParse(rawBody)
-  if (!parsed.success) {
-    return writeError(parsed.error.issues[0]?.message ?? "invalid schedule event payload", 400)
-  }
+      const parsed = ScheduleCreateRequestSchema.safeParse(rawBody)
+      if (!parsed.success) {
+        return writeError(parsed.error.issues[0]?.message ?? "invalid schedule event payload", 400)
+      }
 
-  const scheduleCheck = validateScheduleFields({
-    timeZone: parsed.data.timeZone,
-    startAt: parsed.data.startAt,
-    durationMinutes: parsed.data.durationMinutes ?? SCHEDULE_DEFAULT_DURATION_MINUTES,
-    recurrence: parsed.data.recurrence ?? null,
-  })
-  if (!scheduleCheck.ok || scheduleCheck.startAtMs === undefined) {
-    return writeError(scheduleCheck.ok ? "invalid startAt" : scheduleCheck.error, 400)
-  }
+      const scheduleCheck = validateScheduleFields({
+        timeZone: parsed.data.timeZone,
+        startAt: parsed.data.startAt,
+        durationMinutes: parsed.data.durationMinutes ?? SCHEDULE_DEFAULT_DURATION_MINUTES,
+        recurrence: parsed.data.recurrence ?? null,
+      })
+      if (!scheduleCheck.ok || scheduleCheck.startAtMs === undefined) {
+        return writeError(scheduleCheck.ok ? "invalid startAt" : scheduleCheck.error, 400)
+      }
 
-  const refParts = parseFullMessageRef(parsed.data.sourceMessageRef)
-  if (!refParts) {
-    return writeError("sourceMessageRef must be a full message ref such as /Server#1234/channel#42 or /.dm/peer#12", 400)
-  }
+      const refParts = parseFullMessageRef(parsed.data.sourceMessageRef)
+      if (!refParts) {
+        return writeError("sourceMessageRef must be a full message ref such as /Server#1234/channel#42 or /.dm/peer#12", 400)
+      }
 
-  const db = getPrimaryDb(ctx.env.DB)
-  const resolvedMessage = await resolveMessageRefForBot(
-    db,
-    bot.userId,
-    { channel: refParts.channelRef, seq: refParts.seq },
-    { requireSurfaceAccess: true },
+      const db = getPrimaryDb(ctx.env.DB)
+      const resolvedMessage = await resolveMessageRefForBot(
+        db,
+        bot.userId,
+        { channel: refParts.channelRef, seq: refParts.seq },
+        { requireSurfaceAccess: true },
+      )
+      if (!resolvedMessage.ok) {
+        return writeError(resolvedMessage.error, resolvedMessage.status)
+      }
+
+      const created = await withD1Retry(
+        () => queries.communitySchedule.createScheduleEvent(db, {
+          ownerUserId: bot.ownerUserId,
+          createdByUserId: bot.userId,
+          title: parsed.data.title,
+          description: parsed.data.description ?? "",
+          startAtMs: scheduleCheck.startAtMs!,
+          durationMinutes: parsed.data.durationMinutes ?? SCHEDULE_DEFAULT_DURATION_MINUTES,
+          timeZone: parsed.data.timeZone,
+          recurrence: scheduleCheck.recurrence ?? null,
+          sourceMessageId: resolvedMessage.messageId,
+          sourceChannelId: resolvedMessage.channelId,
+        }),
+        { route: "schedule:create" },
+      )
+
+      if (!created.ok) {
+        return writeError(`schedule event limit reached (${SCHEDULE_MAX_EVENTS_PER_OWNER})`, 409)
+      }
+
+      await syncOwnerScheduleAlarm(ctx.env, bot.ownerUserId, {
+        eventId: created.event.id,
+        reason: "created",
+      })
+
+      const creators = await listHouseholdCreators(db, bot.ownerUserId)
+      const [event] = await hydrateScheduleEvents(
+        db,
+        bot.ownerUserId,
+        bot.userId,
+        [created.event],
+        { [created.event.id]: created.latestRun },
+        creators,
+      )
+
+      return writeJSON({ event }, 201)
+    },
   )
-  if (!resolvedMessage.ok) {
-    return writeError(resolvedMessage.error, resolvedMessage.status)
-  }
-
-  const created = await withD1Retry(
-    () => queries.communitySchedule.createScheduleEvent(db, {
-      ownerUserId: bot.ownerUserId,
-      createdByUserId: bot.userId,
-      title: parsed.data.title,
-      description: parsed.data.description ?? "",
-      startAtMs: scheduleCheck.startAtMs!,
-      durationMinutes: parsed.data.durationMinutes ?? SCHEDULE_DEFAULT_DURATION_MINUTES,
-      timeZone: parsed.data.timeZone,
-      recurrence: scheduleCheck.recurrence ?? null,
-      sourceMessageId: resolvedMessage.messageId,
-      sourceChannelId: resolvedMessage.channelId,
-    }),
-    { route: "schedule:create" },
-  )
-
-  if (!created.ok) {
-    return writeError(`schedule event limit reached (${SCHEDULE_MAX_EVENTS_PER_OWNER})`, 409)
-  }
-
-  await syncOwnerScheduleAlarm(ctx.env, bot.ownerUserId, {
-    eventId: created.event.id,
-    reason: "created",
-  })
-
-  const creators = await listHouseholdCreators(db, bot.ownerUserId)
-  const [event] = await hydrateScheduleEvents(
-    db,
-    bot.ownerUserId,
-    bot.userId,
-    [created.event],
-    { [created.event.id]: created.latestRun },
-    creators,
-  )
-
-  return writeJSON({ event }, 201)
 })

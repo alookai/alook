@@ -41,6 +41,15 @@ describe("queue-worker wrangler.toml", () => {
       max_retries: "3",
       dead_letter_queue: '"alook-queue-dlq"',
     })
+
+    const dlqConsumers = readQueueConsumers(toml).filter((entry) => entry.queue === '"alook-queue-dlq"')
+    expect(dlqConsumers).toHaveLength(1)
+    expect(dlqConsumers[0]).toMatchObject({
+      queue: '"alook-queue-dlq"',
+      max_batch_size: "10",
+      max_concurrency: "1",
+      max_retries: "1",
+    })
   })
 
   it("enables 5% sampled tracing in observability config", () => {

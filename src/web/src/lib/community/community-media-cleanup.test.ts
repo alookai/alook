@@ -1,9 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-const { warn } = vi.hoisted(() => ({ warn: vi.fn() }))
+const { warn, enqueuePending } = vi.hoisted(() => ({ warn: vi.fn(), enqueuePending: vi.fn() }))
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return { ...actual, createLogger: () => ({ warn }) }
+  return {
+    ...actual,
+    createLogger: () => ({ warn }),
+    queries: {
+      ...actual.queries,
+      reliability: {
+        ...actual.queries.reliability,
+        enqueuePendingMediaCleanupKeys: enqueuePending,
+      },
+    },
+  }
 })
 
 import {
@@ -102,5 +112,26 @@ describe("community media cleanup", () => {
   it("exposes an awaited delete path for CAS compensation", async () => {
     await deleteCommunityMediaObjects({ delete: deleteObjects }, ["new", "new", ""])
     expect(deleteObjects).toHaveBeenCalledWith(["new"])
+  })
+
+  it("enqueues failed keys into D1 retry queue only on R2 delete failure (zero DB calls on success)", async () => {
+    const fakeDb = { fake: true } as never
+    scheduleCommunityMediaCleanup({ delete: deleteObjects }, { waitUntil }, {
+      db: fakeDb,
+      keys: ["ok/key"],
+      warning: { event: "cleanup_failed", fields: { serverId: "s1" } },
+    })
+    await waitUntil.mock.calls[0]![0]
+    expect(enqueuePending).not.toHaveBeenCalled()
+
+    deleteObjects.mockRejectedValueOnce(new Error("r2 unavailable"))
+    enqueuePending.mockResolvedValueOnce(1)
+    scheduleCommunityMediaCleanup({ delete: deleteObjects }, { waitUntil }, {
+      db: fakeDb,
+      keys: ["failed/key"],
+      warning: { event: "cleanup_failed", fields: { serverId: "s1" } },
+    })
+    await waitUntil.mock.calls[1]![0]
+    expect(enqueuePending).toHaveBeenCalledWith(fakeDb, ["failed/key"], { lastError: "Error" })
   })
 })

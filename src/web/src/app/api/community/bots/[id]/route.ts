@@ -317,6 +317,7 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {
   if (!ok) return writeError("bot not found", 404)
 
   scheduleCommunityMediaCleanup(ctx.env.COMMUNITY_MEDIA, executionContext, {
+    db,
     keys: [
       ...(before.avatarObjectKey && isOwnedBotAvatarObjectKey(before.avatarObjectKey, id)
         ? [before.avatarObjectKey]

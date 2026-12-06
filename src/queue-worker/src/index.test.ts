@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mockCreateDb = vi.fn((..._args: unknown[]) => ({ database: true }))
-const { mockLogWarn } = vi.hoisted(() => ({ mockLogWarn: vi.fn() }))
+const { mockLogWarn, mockLogError, mockRecordQueueDlqMessage } = vi.hoisted(() => ({
+  mockLogWarn: vi.fn(),
+  mockLogError: vi.fn(),
+  mockRecordQueueDlqMessage: vi.fn(),
+}))
 vi.mock("@alook/shared", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@alook/shared")>()
   return {
@@ -10,10 +14,17 @@ vi.mock("@alook/shared", async (importOriginal) => {
       debug: vi.fn(),
       info: vi.fn(),
       warn: mockLogWarn,
-      error: vi.fn(),
+      error: mockLogError,
       child() { return this },
     }),
     createDb: (...args: unknown[]) => mockCreateDb(...args),
+    queries: {
+      ...actual.queries,
+      reliability: {
+        ...actual.queries.reliability,
+        recordQueueDlqMessage: (...args: unknown[]) => mockRecordQueueDlqMessage(...args),
+      },
+    },
   }
 })
 
@@ -55,6 +66,74 @@ describe("queue-worker queue consumer", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockExecuteQueueTask.mockResolvedValue(undefined)
+    mockRecordQueueDlqMessage.mockResolvedValue({ inserted: true })
+  })
+
+  it("persists exhausted DLQ messages, emits queue_dlq_exhausted error, and acks without executing", async () => {
+    const validMsg = { id: "dlq-1", body: botWake, ack: vi.fn(), retry: vi.fn() }
+    const circular: Record<string, unknown> = { kind: "weird" }
+    circular.self = circular
+    const malformedMsg = { id: "dlq-2", body: circular, ack: vi.fn(), retry: vi.fn() }
+    const hugeMsg = { id: "dlq-3", body: { note: "x".repeat(20_000) }, ack: vi.fn(), retry: vi.fn() }
+
+    await handler.queue(
+      { queue: "alook-queue-dlq", messages: [validMsg, malformedMsg, hugeMsg] } as never,
+      env,
+    )
+
+    expect(mockExecuteQueueTask).not.toHaveBeenCalled()
+    expect(mockRecordQueueDlqMessage).toHaveBeenCalledTimes(3)
+    expect(mockRecordQueueDlqMessage).toHaveBeenNthCalledWith(1, { database: true }, {
+      id: "dlq-1",
+      kind: "bot-wake",
+      messageId: "message-1",
+      targetId: "bot-1",
+      payloadJson: JSON.stringify(botWake),
+    })
+    expect(mockRecordQueueDlqMessage).toHaveBeenNthCalledWith(2, { database: true }, {
+      id: "dlq-2",
+      kind: "weird",
+      messageId: "",
+      targetId: "",
+      payloadJson: "[object Object]",
+    })
+    const thirdPayload = (mockRecordQueueDlqMessage.mock.calls[2]![1] as { payloadJson: string }).payloadJson
+    expect(thirdPayload.length).toBeLessThanOrEqual(16 * 1024 + 2)
+    expect(thirdPayload.endsWith("...[truncated]")).toBe(true)
+    expect(mockLogError).toHaveBeenCalledWith("queue_dlq_exhausted", {
+      dlqId: "dlq-1",
+      kind: "bot-wake",
+      messageId: "message-1",
+      targetId: "bot-1",
+      persisted: true,
+    })
+    expect(validMsg.ack).toHaveBeenCalledTimes(1)
+    expect(malformedMsg.ack).toHaveBeenCalledTimes(1)
+    expect(hugeMsg.ack).toHaveBeenCalledTimes(1)
+    expect(validMsg.retry).not.toHaveBeenCalled()
+  })
+
+  it("still logs and acks a DLQ message if D1 persistence throws", async () => {
+    mockRecordQueueDlqMessage.mockRejectedValueOnce(new Error("D1 down"))
+    const msg = { id: "dlq-err", body: mobilePush, ack: vi.fn(), retry: vi.fn() }
+
+    await handler.queue({ queue: "alook-queue-dlq", messages: [msg] } as never, env)
+
+    expect(mockLogError).toHaveBeenCalledWith("queue_dlq_persist_failed", {
+      dlqId: "dlq-err",
+      kind: "mobile-push",
+      messageId: "message-1",
+      targetId: "user-1",
+      errorName: "Error",
+    })
+    expect(mockLogError).toHaveBeenCalledWith("queue_dlq_exhausted", {
+      dlqId: "dlq-err",
+      kind: "mobile-push",
+      messageId: "message-1",
+      targetId: "user-1",
+      persisted: false,
+    })
+    expect(msg.ack).toHaveBeenCalledTimes(1)
   })
 
   it.each([

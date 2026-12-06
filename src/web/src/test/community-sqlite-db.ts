@@ -2,6 +2,7 @@ import type { SQLInputValue } from "node:sqlite"
 import { createRequire } from "node:module"
 import { createDb } from "@alook/shared"
 import * as machineTables from "../../../shared/src/db/community-machine-schema"
+import * as reliabilityTables from "../../../shared/src/db/reliability-schema"
 import * as tables from "../../../shared/src/db/community-schema"
 import { user } from "../../../shared/src/db/schema"
 import { prepareNativeD1BatchStatement } from "../../../shared/test/helpers/native-batch-prepare"
@@ -18,7 +19,7 @@ const { SQLiteTable, getTableConfig, SQLiteSyncDialect } = requireShared("drizzl
 export function createCommunitySqliteDb() {
   const sqlite = new DatabaseSync(":memory:")
   const dialect = new SQLiteSyncDialect()
-  for (const table of [user, ...Object.values({ ...tables, ...machineTables }).filter(value => is(value, SQLiteTable))]) {
+  for (const table of [user, ...Object.values({ ...tables, ...machineTables, ...reliabilityTables }).filter(value => is(value, SQLiteTable))]) {
     const config = getTableConfig(table)
     sqlite.exec(`CREATE TABLE "${config.name}" (${config.columns.map(column => {
       const value = column.default

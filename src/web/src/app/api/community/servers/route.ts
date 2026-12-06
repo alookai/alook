@@ -5,6 +5,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
 import { serverIconUrl } from "@/lib/community/storage"
 import { createServerForUser } from "@/lib/community/create-server.server"
+import { withIdempotency } from "@/lib/middleware/idempotency"
 
 export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {
   const db = getPrimaryDb(ctx.env.DB)
@@ -62,5 +63,13 @@ export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {
 export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
   const denied = rejectBot(ctx.actor)
   if (denied) return denied
-  return createServerForUser(req, { env: ctx.env, userId: ctx.actor.userId })
+  return withIdempotency(
+    req,
+    {
+      resolveDb: () => getPrimaryDb(ctx.env.DB),
+      userId: ctx.actor.userId,
+      routeScope: "/api/community/servers",
+    },
+    () => createServerForUser(req, { env: ctx.env, userId: ctx.actor.userId }),
+  )
 })

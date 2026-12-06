@@ -1,11 +1,175 @@
-import { createLogger, queries } from "@alook/shared"
+import { createLogger, queries, type Database } from "@alook/shared"
 import { getPrimaryDb } from "./db"
 import { executeAccountDeletion } from "./account-deletion/execution"
 import { billingClient } from "./billing/client"
 import { reconcileBilling } from "./billing/reconcile"
+import {
+  communityMediaCleanupErrorCategory,
+  deleteCommunityMediaObjects,
+} from "./community/community-media-cleanup"
 
 const log = createLogger({ service: "account-maintenance" })
 const billingCursorKey = "account-maintenance:billing-cursor"
+const orphanAttachmentCursorKey = "account-maintenance:orphan-attachment-cursor"
+const RELIABILITY_BUDGET_MS = 2 * 60_000
+const RELIABILITY_BATCH_LIMIT = 200
+
+export async function maintainReliabilityStorage(db: Database, env: Env) {
+  const deadline = Date.now() + RELIABILITY_BUDGET_MS
+
+  // Step A: Retry failed R2 media deletions with zero-reference check and exponential backoff
+  if (Date.now() < deadline && env.COMMUNITY_MEDIA) {
+    try {
+      const nowIso = new Date().toISOString()
+      const dueRows = await queries.reliability.listDuePendingMediaCleanup(db, nowIso, RELIABILITY_BATCH_LIMIT)
+      if (dueRows.length > 0) {
+        const referenced = await queries.reliability.findReferencedAttachmentMediaKeys(
+          db,
+          dueRows.map((row) => row.r2Key),
+        )
+        const resolvedKeys: string[] = []
+        for (const row of dueRows) {
+          if (referenced.has(row.r2Key)) {
+            resolvedKeys.push(row.r2Key)
+            continue
+          }
+          if (Date.now() >= deadline) break
+          try {
+            await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA, [row.r2Key])
+            resolvedKeys.push(row.r2Key)
+          } catch (error) {
+            const nextAttempts = row.attempts + 1
+            const errorCategory = communityMediaCleanupErrorCategory(error)
+            if (nextAttempts >= queries.reliability.MEDIA_CLEANUP_MAX_ATTEMPTS) {
+              log.error("community_media_cleanup_retry_exhausted", {
+                r2Key: row.r2Key,
+                attempts: nextAttempts,
+                errorCategory,
+              })
+              resolvedKeys.push(row.r2Key)
+            } else {
+              await queries.reliability.reschedulePendingMediaCleanupKey(db, row.r2Key, {
+                attempts: nextAttempts,
+                nextRetryAt: queries.reliability.nextMediaCleanupRetryAt(nextAttempts, Date.now()),
+                lastError: errorCategory,
+              })
+            }
+          }
+        }
+        if (resolvedKeys.length > 0) {
+          await queries.reliability.deletePendingMediaCleanupKeys(db, resolvedKeys)
+        }
+      }
+    } catch {
+      log.warn("media_cleanup_retry_pass_failed")
+    }
+  }
+
+  // Step B: O(batch) >24h orphan attachment GC with KV cursor and double zero-reference safety
+  if (Date.now() < deadline && env.COMMUNITY_MEDIA) {
+    let cursor: queries.reliability.OrphanAttachmentGcCursor | undefined
+    try {
+      const saved = await env.CACHE_KV.get<queries.reliability.OrphanAttachmentGcCursor>(
+        orphanAttachmentCursorKey,
+        "json",
+      )
+      if (saved && typeof saved.createdAt === "string" && typeof saved.id === "string") {
+        cursor = saved
+      }
+    } catch {
+      log.warn("orphan_attachment_cursor_read_failed")
+    }
+
+    try {
+      const cutoffIso = new Date(Date.now() - queries.reliability.ORPHAN_ATTACHMENT_GRACE_MS).toISOString()
+      const page = await queries.reliability.listAttachmentGcPage(
+        db,
+        cutoffIso,
+        cursor,
+        RELIABILITY_BATCH_LIMIT,
+      )
+      if (page.length === 0) {
+        if (cursor) {
+          try {
+            await env.CACHE_KV.delete(orphanAttachmentCursorKey)
+          } catch {
+            log.warn("orphan_attachment_cursor_write_failed")
+          }
+        }
+      } else {
+        const boundIds = await queries.reliability.findBoundAttachmentIds(
+          db,
+          page.map((row) => row.id),
+        )
+        const candidateR2Keys: string[] = []
+        let nextCursor: queries.reliability.OrphanAttachmentGcCursor | undefined
+        let processedAll = true
+        for (const row of page) {
+          if (Date.now() >= deadline) {
+            processedAll = false
+            break
+          }
+          nextCursor = { createdAt: row.createdAt, id: row.id }
+          if (boundIds.has(row.id)) continue
+          const deleted = await queries.reliability.deleteUnboundOrphanAttachment(db, row.id, cutoffIso)
+          if (!deleted) continue
+          candidateR2Keys.push(deleted.r2Key)
+          if (deleted.thumbnailR2Key) candidateR2Keys.push(deleted.thumbnailR2Key)
+        }
+
+        if (candidateR2Keys.length > 0) {
+          const stillReferenced = await queries.reliability.findReferencedAttachmentMediaKeys(db, candidateR2Keys)
+          const unreferencedKeys = [...new Set(candidateR2Keys)].filter((key) => !stillReferenced.has(key))
+          if (unreferencedKeys.length > 0) {
+            try {
+              await deleteCommunityMediaObjects(env.COMMUNITY_MEDIA, unreferencedKeys)
+            } catch (error) {
+              const errorCategory = communityMediaCleanupErrorCategory(error)
+              log.warn("orphan_attachment_r2_delete_failed", {
+                keyCount: unreferencedKeys.length,
+                errorCategory,
+              })
+              await queries.reliability.enqueuePendingMediaCleanupKeys(db, unreferencedKeys, {
+                lastError: errorCategory,
+              })
+            }
+          }
+        }
+
+        try {
+          if (processedAll && page.length < RELIABILITY_BATCH_LIMIT) {
+            if (cursor) await env.CACHE_KV.delete(orphanAttachmentCursorKey)
+          } else if (nextCursor) {
+            await env.CACHE_KV.put(orphanAttachmentCursorKey, JSON.stringify(nextCursor))
+          }
+        } catch {
+          log.warn("orphan_attachment_cursor_write_failed")
+        }
+      }
+    } catch {
+      log.warn("orphan_attachment_gc_pass_failed")
+    }
+  }
+
+  // Step C: Prune DLQ records older than 14 days
+  if (Date.now() < deadline) {
+    try {
+      const dlqCutoffIso = new Date(Date.now() - queries.reliability.QUEUE_DLQ_RETENTION_MS).toISOString()
+      await queries.reliability.pruneExpiredQueueDlqRecords(db, dlqCutoffIso, RELIABILITY_BATCH_LIMIT)
+    } catch {
+      log.warn("queue_dlq_prune_failed")
+    }
+  }
+
+  // Step D: Prune expired API Idempotency-Key rows
+  if (Date.now() < deadline) {
+    try {
+      await queries.reliability.pruneExpiredIdempotencyKeys(db, new Date().toISOString(), RELIABILITY_BATCH_LIMIT)
+    } catch {
+      log.warn("idempotency_key_prune_failed")
+    }
+  }
+}
 
 export async function maintainAccounts(env: Env, ctx: Pick<ExecutionContext, "waitUntil">) {
   const db = getPrimaryDb(env.DB)
@@ -54,4 +218,5 @@ export async function maintainAccounts(env: Env, ctx: Pick<ExecutionContext, "wa
       catch { log.warn("billing_recovery_cursor_write_failed") }
     }
   }
+  await maintainReliabilityStorage(db, env)
 }
