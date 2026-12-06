@@ -53,10 +53,17 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
 
   const thumbnailReady = !!image.thumbnailUrl && thumbnailStatus === "ready"
   const originalReady = originalStatus === "ready"
-  const { frameRef, view, reset, zoomIn, zoomOut, handlers } = useImageLightboxZoom(originalReady)
   const stageRef = useRef<HTMLDivElement>(null)
   const gestureRef = useRef<{ pointerId: number; x: number; y: number; suppressClose: boolean; swipe: boolean } | null>(null)
   const activePointersRef = useRef(new Set<number>())
+  const clearRootInteraction = useCallback(() => {
+    activePointersRef.current.clear()
+    gestureRef.current = null
+  }, [])
+  const { frameRef, view, reset, zoomIn, zoomOut, handlers } = useImageLightboxZoom(originalReady, {
+    disableFitTouchPan: Boolean(onNavigate),
+    onInteractionReset: clearRootInteraction,
+  })
   const naturalDimensions = dimensions
     ?? validImageDimensions(originalImage?.naturalWidth, originalImage?.naturalHeight)
     ?? validImageDimensions(thumbnailImage?.naturalWidth, thumbnailImage?.naturalHeight)
@@ -178,6 +185,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
       onPointerMoveCapture={handleRootPointerMove}
       onPointerUpCapture={handleRootPointerEnd}
       onPointerCancelCapture={handleRootPointerEnd}
+      onLostPointerCaptureCapture={handleRootPointerEnd}
       onClick={handleBackdropClick}
     >
       <div

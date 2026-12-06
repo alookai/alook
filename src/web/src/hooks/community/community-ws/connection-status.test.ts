@@ -132,6 +132,34 @@ describe("community websocket connection status", () => {
     expect(reconnectTransport).toHaveBeenCalledOnce()
   })
 
+  it("publishes failed immediately on visible offline and recovers on reconnecting or authenticated", () => {
+    const { controller, publish } = setup()
+    controller.handlePhase("reconnecting")
+    controller.handlePhase("authenticated")
+    publish.mockClear()
+
+    controller.handlePhase("offline")
+    expect(publish).toHaveBeenCalledOnce()
+    expect(publish).toHaveBeenLastCalledWith("failed")
+
+    controller.handlePhase("reconnecting")
+    expect(publish).toHaveBeenLastCalledWith("reconnecting")
+    vi.advanceTimersByTime(COMMUNITY_WS_FAILED_AFTER_MS)
+    expect(publish).toHaveBeenLastCalledWith("failed")
+
+    controller.handlePhase("authenticated")
+    expect(publish).toHaveBeenLastCalledWith("connected")
+  })
+
+  it("publishes failed immediately on visible offline even before initial auth", () => {
+    const { controller, publish } = setup()
+    controller.handlePhase("offline")
+    expect(publish).toHaveBeenLastCalledWith("failed")
+
+    controller.handlePhase("authenticated")
+    expect(publish).toHaveBeenLastCalledWith("connected")
+  })
+
   it("dispose clears timers and ignores callbacks or retries", () => {
     const { controller, publish, reconnectTransport } = setup()
     controller.handlePhase("reconnecting")

@@ -285,6 +285,18 @@ describe("MessageReactions", () => {
     expect(focus).toHaveBeenCalledOnce()
     expect(focus).toHaveBeenCalledWith({ preventScroll: true })
   })
+
+  it("cancels pending mobile reaction long-press on window blur", () => {
+    vi.useFakeTimers()
+    const { renderer } = renderReactions()
+    const chip = reactionChip(renderer, "👍")
+    fireEvent.pointerDown(chip, { pointerType: "touch", clientX: 10, clientY: 10 })
+    act(() => {
+      window.dispatchEvent(new Event("blur"))
+      vi.advanceTimersByTime(500)
+    })
+    expect(renderer.container.querySelector("[data-mock-dialog-content]")).toBeNull()
+  })
 })
 
 describe("reconcileReactionSelection", () => {

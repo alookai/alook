@@ -30,6 +30,7 @@ import { useSession, currentSessionViewer } from "@/lib/auth-client"
 import { useRouter } from "next/navigation"
 import { usePersistedAccountLifecycle } from "@/lib/use-persisted-account-lifecycle"
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
+import { bindAccountLocalStorageOwner } from "@/lib/community/account-local-storage"
 import {
   queuePendingMobileSystemNotificationUnregistration,
   suspendMobileSystemNotificationRegistration,
@@ -131,7 +132,10 @@ function ScopedQueryProvider({
   const [restore] = useState(() => createCommunityRestorePersister(persister, userId))
   const active = useSelector(communityDb.runtime.lifecycle, (state) => state.active)
   const router = useRouter()
-  useLayoutEffect(() => { communityDb.bindAuthentication(sessionViewer, persister.retireAccount, persister.retireChannels, persister.retireAuxiliaryScopes, persister.captureAuxiliaryReadEpoch) }, [communityDb, sessionViewer, persister])
+  useLayoutEffect(() => {
+    bindAccountLocalStorageOwner(userId)
+    communityDb.bindAuthentication(sessionViewer, persister.retireAccount, persister.retireChannels, persister.retireAuxiliaryScopes, persister.captureAuxiliaryReadEpoch)
+  }, [communityDb, sessionViewer, persister, userId])
   useLayoutEffect(() => {
     if (!communityDb.confirmAuthentication()) return
     void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "community" || query.queryKey[1] !== "db" }).catch(() => undefined)

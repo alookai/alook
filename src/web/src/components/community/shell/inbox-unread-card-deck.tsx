@@ -232,16 +232,36 @@ export function InboxUnreadCardDeck<T>({
       touchLock = null
     }
 
+    const abortInFlightInteraction = () => {
+      touchLock = null
+      if (gestureRef.current) {
+        gestureRef.current = null
+        resetDeckImmediate()
+      }
+      if (scrubRef.current) {
+        scrubRef.current = null
+        dotsPillRef.current?.removeAttribute("data-scrubbing")
+      }
+    }
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") abortInFlightInteraction()
+    }
+
     node.addEventListener("touchstart", onTouchStart, { passive: true })
     node.addEventListener("touchmove", onTouchMove, { passive: false })
     node.addEventListener("touchend", clearTouchLock, { passive: true })
     node.addEventListener("touchcancel", clearTouchLock, { passive: true })
+    window.addEventListener("blur", abortInFlightInteraction)
+    document.addEventListener("visibilitychange", onVisibilityChange)
 
     return () => {
       node.removeEventListener("touchstart", onTouchStart)
       node.removeEventListener("touchmove", onTouchMove)
       node.removeEventListener("touchend", clearTouchLock)
       node.removeEventListener("touchcancel", clearTouchLock)
+      window.removeEventListener("blur", abortInFlightInteraction)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
       if (settleCleanupRef.current) {
         settleCleanupRef.current()
         settleCleanupRef.current = null
@@ -256,7 +276,7 @@ export function InboxUnreadCardDeck<T>({
       }
       settlingRef.current = false
     }
-  }, [])
+  }, [resetDeckImmediate])
 
   const animateToStep = useCallback((direction: "next" | "prev" | "cancel", fromGesture = false) => {
     setEntering(false)
@@ -604,6 +624,7 @@ export function InboxUnreadCardDeck<T>({
           onPointerMove={onPointerMove}
           onPointerUp={(event) => finishGesture(event, false)}
           onPointerCancel={(event) => finishGesture(event, true)}
+          onLostPointerCapture={(event) => finishGesture(event, true)}
           onClickCapture={onClickCapture}
         >
           {nextMountedKeys.map((key) => {
@@ -747,6 +768,7 @@ export function InboxUnreadCardDeck<T>({
                 onPointerMove={onScrubPointerMove}
                 onPointerUp={finishScrub}
                 onPointerCancel={finishScrub}
+                onLostPointerCapture={finishScrub}
                 onClickCapture={onScrubClickCapture}
                 className={cn(
                   "inline-flex touch-none items-center gap-1.5 rounded-full px-3 py-2 transition duration-150 motion-reduce:transition-none data-[scrubbing=true]:scale-105",

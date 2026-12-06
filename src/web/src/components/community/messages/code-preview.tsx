@@ -6,6 +6,7 @@ import { useEffect, useRef, type CSSProperties } from "react"
 import { Check, Copy, WrapText } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { copyTextToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
 import { highlightCode, MAX_CODE_HIGHLIGHT_LINES, type CodeHighlightResult, type CodeToken } from "@/lib/community/code-highlight"
 import { formatCodeLanguageLabel, type ShikiLanguage } from "@/lib/community/attachment-presentation"
@@ -69,7 +70,7 @@ export function CodePreview({
     const original = source.capture()
     original()
     try {
-      await navigator.clipboard.writeText(content)
+      await copyTextToClipboard(content)
       original()
       setCopyState("copied")
     } catch {
