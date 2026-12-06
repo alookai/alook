@@ -1,17 +1,24 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { Bot, Check, Search, Users, X } from "@/components/icons/lucide"
+import { Bot, Search, X } from "@/components/icons/lucide"
 import { MAX_GROUP_DM_MEMBERS, MAX_GROUP_DM_NAME_LENGTH, isSelfBotFriendship, type CommunityGroupDmReadItem } from "@alook/shared"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogFooter } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { cn } from "@/lib/utils"
 import { Avatar } from "../avatar"
-import { EmptyState } from "../empty-state"
 import { AddMembersDialog } from "../members/add-members-dialog"
-import { PeoplePickerRowsSkeleton } from "../people-picker"
+import {
+  PeoplePickerBody,
+  PeoplePickerHeader,
+  PeoplePickerRowsSkeleton,
+  resolvePeoplePickerViewState,
+} from "../people-picker"
 import { useFriends } from "@/hooks/community/use-friends"
 import { useBots } from "@/hooks/community/use-bots"
 import { useCreateGroupDm, useInviteGroupDmMembers } from "@/hooks/community/use-group-dm-mutations"
@@ -90,7 +97,7 @@ function useGroupDmInviteeCandidates(enabled: boolean, excludeUserIds?: Readonly
 
   return {
     candidates,
-    resolved: !friendsQuery.isLoading || candidates.length > 0,
+    resolved: (!friendsQuery.isLoading && !friendsQuery.isError) || candidates.length > 0,
     loading: friendsQuery.isLoading && candidates.length === 0,
     error: friendsQuery.isError && candidates.length === 0,
     retrying: friendsQuery.isFetching,
@@ -111,7 +118,7 @@ export function CreateGroupDmDialog({
   const [name, setName] = useState("")
   const [query, setQuery] = useState("")
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const { candidates, loading } = useGroupDmInviteeCandidates(open)
+  const { candidates, resolved, error, retrying, retry } = useGroupDmInviteeCandidates(open)
 
   const remainingSlots = MAX_GROUP_DM_MEMBERS - 1
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds])
@@ -157,6 +164,13 @@ export function CreateGroupDmDialog({
   const projectedTotal = Math.min(MAX_GROUP_DM_MEMBERS, 1 + selectedIds.length)
   const atLimit = selectedIds.length >= remainingSlots
   const submitting = createGroupDm.isPending
+  const pickerState = resolvePeoplePickerViewState({
+    resolved,
+    error,
+    sourceCount: candidates.length,
+    visibleCount: filtered.length,
+    query,
+  })
 
   return (
     <Dialog
@@ -173,27 +187,23 @@ export function CreateGroupDmDialog({
       <DialogContent
         data-testid={tid.groupDmCreateDialog}
         data-own-padding=""
-        className="flex max-h-dvh w-110 max-w-full flex-col overflow-hidden p-0"
+        className="flex h-[max(75%,min(34rem,calc(100%-2rem)))] max-h-[calc(100%-2rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-120"
       >
-        <DialogHeader className="shrink-0 border-b border-border px-5 pt-5 pb-3.5">
-          <div className="flex items-center justify-between gap-3 pr-6">
-            <DialogTitle className="flex items-center gap-2 font-heading text-base font-medium">
-              <Users className="size-4 text-muted-foreground" />
-              New Group Chat
-            </DialogTitle>
-            <span
+        <PeoplePickerHeader
+          title="New Group Chat"
+          subtitle="Pick friends or your bots. Members can also invite theirs."
+          trailing={(
+            <Badge
+              variant="secondary"
               data-testid={tid.groupDmCreateCounter}
-              className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium tabular-nums text-muted-foreground"
+              className="shrink-0 tabular-nums text-muted-foreground"
             >
               {projectedTotal} / {MAX_GROUP_DM_MEMBERS}
-            </span>
-          </div>
-          <DialogDescription className="text-xs text-muted-foreground">
-            Pick friends or your bots to start a temporary group chat. Members can also invite their own friends.
-          </DialogDescription>
-        </DialogHeader>
+            </Badge>
+          )}
+        />
 
-        <div className="flex shrink-0 flex-col gap-2.5 border-b border-border/70 px-5 py-3">
+        <div className="flex shrink-0 flex-col gap-2.5 px-5 pt-3 pb-2">
           <Input
             data-testid={tid.groupDmCreateName}
             placeholder="Group name (optional)"
@@ -201,33 +211,34 @@ export function CreateGroupDmDialog({
             maxLength={MAX_GROUP_DM_NAME_LENGTH}
             onChange={(event) => setName(event.target.value)}
             aria-label="Group name"
+            className="h-10 rounded-xl text-sm"
           />
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+          <label className="relative block">
+            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               data-testid={tid.groupDmCreateSearch}
-              className="pl-8"
+              className="h-10 rounded-xl pl-9.5 text-sm"
               placeholder="Search friends or your bots"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               aria-label="Search friends or bots"
             />
-          </div>
+          </label>
           {selectedIds.length > 0 && (
             <div className="flex flex-wrap gap-1.5 pt-0.5">
               {selectedIds.map((userId) => {
                 const candidate = candidateById.get(userId)
                 if (!candidate) return null
                 return (
-                  <button
+                  <Badge
                     key={userId}
-                    type="button"
-                    onClick={() => toggleCandidate(userId)}
-                    className="inline-flex items-center gap-1 rounded-full bg-accent px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/80"
+                    variant="secondary"
+                    render={<button type="button" onClick={() => toggleCandidate(userId)} />}
+                    className="cursor-pointer gap-1 pr-1.5 text-foreground hover:bg-secondary/80"
                   >
                     <span className="max-w-32 truncate">{candidate.name}</span>
-                    <X className="size-3 text-muted-foreground" />
-                  </button>
+                    <X className="size-3 text-muted-foreground" aria-hidden />
+                  </Badge>
                 )
               })}
             </div>
@@ -239,36 +250,35 @@ export function CreateGroupDmDialog({
           )}
         </div>
 
-        <ScrollArea className="min-h-48 flex-1" viewportClassName="max-h-72 px-3 py-2">
-          {loading ? (
-            <PeoplePickerRowsSkeleton actionClassName="size-5 rounded-md" />
-          ) : filtered.length === 0 ? (
-            <EmptyState
-              icon={Users}
-              label={
-                candidates.length === 0
-                  ? "Add friends or bots first to create a group."
-                  : "No matching friends or bots."
-              }
-            />
-          ) : (
+        <ScrollArea
+          className="min-h-0 flex-1"
+          viewportClassName="overflow-x-hidden overflow-y-auto"
+          contentClassName="flex min-h-full flex-col px-2 pt-1.5 pb-3"
+        >
+          <PeoplePickerBody
+            state={pickerState}
+            loading={<PeoplePickerRowsSkeleton secondaryLine actionClassName="size-4 rounded-xs" />}
+            errorMessage="Couldn't load friends."
+            emptyMessage="Add friends or bots first to create a group."
+            retrying={retrying}
+            refreshFailed={resolved && error}
+            onRetry={retry}
+          >
             <div className="flex flex-col gap-0.5">
               {filtered.map((candidate) => {
                 const selected = selectedSet.has(candidate.userId)
                 const disabled = !selected && atLimit
                 return (
-                  <button
+                  <FieldLabel
                     key={candidate.userId}
-                    type="button"
                     data-testid={tid.groupDmCreateCandidate(candidate.userId)}
-                    aria-pressed={selected}
-                    disabled={disabled}
-                    onClick={() => toggleCandidate(candidate.userId)}
-                    className={[
-                      "flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                      selected ? "bg-accent text-foreground" : "hover:bg-accent/60",
-                      disabled ? "cursor-not-allowed opacity-45" : "",
-                    ].join(" ")}
+                    data-selected={selected || undefined}
+                    className={cn(
+                      "flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors sm:min-h-0",
+                      "has-data-checked:border-transparent has-data-checked:bg-accent has-data-checked:text-foreground dark:has-data-checked:border-transparent dark:has-data-checked:bg-accent",
+                      !selected && "hover:bg-accent/60",
+                      disabled && "cursor-not-allowed opacity-45 hover:bg-transparent",
+                    )}
                   >
                     <Avatar label={candidate.avatar} seed={candidate.userId} size={32} presence={candidate.status} />
                     <div className="min-w-0 flex-1">
@@ -282,23 +292,21 @@ export function CreateGroupDmDialog({
                         )}
                       </div>
                       {candidate.discriminator && (
-                        <div className="truncate text-xs text-muted-foreground">#{candidate.discriminator}</div>
+                        <div className="truncate text-xs font-normal text-muted-foreground">#{candidate.discriminator}</div>
                       )}
                     </div>
-                    <span
-                      aria-hidden
-                      className={[
-                        "grid size-5 shrink-0 place-items-center rounded-md border transition-colors",
-                        selected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background",
-                      ].join(" ")}
-                    >
-                      {selected && <Check className="size-3.5" />}
-                    </span>
-                  </button>
+                    <Checkbox
+                      checked={selected}
+                      disabled={disabled}
+                      onCheckedChange={() => toggleCandidate(candidate.userId)}
+                      aria-label={`Select ${candidate.name}`}
+                      className="shrink-0"
+                    />
+                  </FieldLabel>
                 )
               })}
             </div>
-          )}
+          </PeoplePickerBody>
         </ScrollArea>
 
         <DialogFooter className="shrink-0 border-t border-border px-5 py-3">

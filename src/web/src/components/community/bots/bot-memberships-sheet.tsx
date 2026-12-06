@@ -2,11 +2,11 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useLayoutEffect } from "react"
-import { Loader2, Lock, LogOut, Network, Users } from "@/components/icons/lucide";
+import { Lock, LogOut, Network, Users } from "@/components/icons/lucide";
 import { AgentAvatar } from "@/components/avatar"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { CommunitySheet } from "../shell/community-sheet"
 import { ServerIcon } from "../server-icon"
 import { EmptyState } from "../empty-state"
@@ -74,18 +74,21 @@ export function BotMembershipsSheet({ bot, open, onOpenChange }: {
           </section>}
         </div>}
     </CommunitySheet>
-    <AlertDialog open={open && target !== null && target.botId === bot.id} onOpenChange={(next) => { if (!next && !memberships.pending) setTarget(null) }}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle className="wrap-break-word">Remove {bot.name} from {target?.publicChannelName ?? target?.name}{target?.publicChannelName ? ` in ${target.name}` : target?.kind === "channel" ? ` in ${target.serverName}` : ""}?</AlertDialogTitle>
-          <AlertDialogDescription>{target?.publicChannelName ? `This is a public channel. To leave it, this bot must leave ${target.name} and all its channels and threads.` : target?.kind === "server" ? "This bot will leave the server and all its channels and threads." : target?.kind === "group_dm" ? "This bot will leave this group chat and its threads, and lose access to them." : "This bot will leave the channel and its threads, and lose access to them."} Its past messages will remain.</AlertDialogDescription>
-        </AlertDialogHeader>
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <AlertDialogFooter>
-          <AlertDialogCancel className="min-h-11 sm:min-h-0" disabled={memberships.pending}>Cancel</AlertDialogCancel>
-          <AlertDialogAction variant="destructive" data-testid={tid.botMembershipsConfirm} disabled={memberships.pending || !memberships.confirmed} onClick={() => void confirm()} className="min-h-11 sm:min-h-0">{memberships.pending && <Loader2 className="size-4 animate-spin motion-reduce:animate-none" />}{memberships.pending ? "Leaving…" : target?.kind === "server" ? "Leave server" : target?.kind === "group_dm" ? "Leave group chat" : "Leave channel"}</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <ConfirmDialog
+      alert
+      open={open && target !== null && target.botId === bot.id}
+      onOpenChange={(next) => { if (!next && !memberships.pending) setTarget(null) }}
+      title={`Remove ${bot.name} from ${target?.publicChannelName ?? target?.name}${target?.publicChannelName ? ` in ${target.name}` : target?.kind === "channel" ? ` in ${target.serverName}` : ""}?`}
+      description={`${target?.publicChannelName ? `This is a public channel. To leave it, this bot must leave ${target.name} and all its channels and threads.` : target?.kind === "server" ? "This bot will leave the server and all its channels and threads." : target?.kind === "group_dm" ? "This bot will leave this group chat and its threads, and lose access to them." : "This bot will leave the channel and its threads, and lose access to them."} Its past messages will remain.`}
+      error={error}
+      confirmLabel={target?.kind === "server" ? "Leave server" : target?.kind === "group_dm" ? "Leave group chat" : "Leave channel"}
+      loadingLabel="Leaving…"
+      loading={memberships.pending}
+      confirmDisabled={!memberships.confirmed}
+      confirmTestId={tid.botMembershipsConfirm}
+      actionClassName="min-h-11 sm:min-h-0"
+      showLoadingSpinner
+      onConfirm={() => void confirm()}
+    />
   </>
 }

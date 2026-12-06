@@ -1,7 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
+import { http } from "msw"
 import { useState } from "react"
+import { BUSINESS_SCHEMA_VERSION, CommunityPresenceReadSchema } from "@alook/shared"
 import { AccountFixtures } from "../../preview/business-fixtures"
+import { communityJson } from "../../preview/community-response"
+import { emptyResources, fixtureProfiles, fixtureViewer } from "../../preview/read-fixtures"
+import { readHandlers } from "../../preview/read-handlers"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
@@ -136,7 +143,7 @@ export const SidebarHeaderAndPill: Story = {
           <ChannelHeader
             channel="Launch Crew"
             leadingIcon={<GroupDmAvatar members={SAMPLE_PREVIEWS} size={24} />}
-            badge={<span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">4 / 32</span>}
+            badge={<Badge variant="secondary" className="tabular-nums text-muted-foreground">4 / 32</Badge>}
             rightPanel={null}
             onToggle={fn()}
             tools={{ threads: false, pinned: false, members: true }}
@@ -164,15 +171,37 @@ function InteractiveGroupDmDialogs() {
   const [inviteOpen, setInviteOpen] = useState(false)
   return (
     <div className="flex flex-wrap gap-3">
-      <button type="button" className="rounded-md border border-border px-3 py-1.5 text-sm" onClick={() => setCreateOpen(true)}>Open Create Dialog</button>
-      <button type="button" className="rounded-md border border-border px-3 py-1.5 text-sm" onClick={() => setInviteOpen(true)}>Open Invite Dialog</button>
+      <Button variant="outline" size="sm" onClick={() => setCreateOpen(true)}>Open Create Dialog</Button>
+      <Button variant="outline" size="sm" onClick={() => setInviteOpen(true)}>Open Invite Dialog</Button>
       <CreateGroupDmDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={fn()} />
       <GroupDmInviteDialog channelId="k7m3p9x2" open={inviteOpen} onOpenChange={setInviteOpen} existingMemberIds={new Set(["u1", "u2"])} currentMemberCount={4} />
     </div>
   )
 }
 
+const SAMPLE_DIALOG_PROFILES = fixtureProfiles.filter((profile) => profile.id !== fixtureViewer).slice(0, 4)
+
+const SAMPLE_DIALOG_HANDLERS = [
+  http.get("*/api/community/friends/accepted", () => communityJson({
+    contractVersion: BUSINESS_SCHEMA_VERSION,
+    friends: SAMPLE_DIALOG_PROFILES.map((profile) => ({
+      id: profile.kind === "bot" && profile.ownerUserId === fixtureViewer ? `selfbot:${profile.id}` : `rel-${profile.id}`,
+      userId: profile.id,
+      sub: profile.aboutMe ?? "",
+    })),
+    resources: {
+      ...emptyResources(),
+      profiles: SAMPLE_DIALOG_PROFILES,
+    },
+  })),
+  http.get("*/api/community/friends/presence", () => communityJson(CommunityPresenceReadSchema.parse({
+    online: SAMPLE_DIALOG_PROFILES.slice(0, 2).map((profile) => profile.id),
+    offline: SAMPLE_DIALOG_PROFILES.slice(2).map((profile) => profile.id),
+  }))),
+]
+
 export const InteractiveDialogs: Story = {
+  parameters: { msw: { handlers: [...SAMPLE_DIALOG_HANDLERS, ...readHandlers] } },
   render: () => <InteractiveGroupDmDialogs />,
 }
 

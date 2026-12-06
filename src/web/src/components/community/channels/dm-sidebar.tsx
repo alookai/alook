@@ -12,6 +12,7 @@ import { ConversationResolutionErrorFrame } from "./conversation-resolution-erro
 import { Avatar } from "../avatar"
 import { GroupDmAvatar } from "../group-dm-avatar"
 import { ChannelRowFollowingBots } from "./channel-following-bots"
+import { Badge } from "@/components/ui/badge"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Separator } from "@/components/ui/separator"
@@ -68,9 +69,9 @@ const DmSidebarRow = memo(function DmSidebarRow({
         <div className="flex items-center gap-1.5">
           <span className="min-w-0 truncate text-sm leading-tight text-foreground">{dm.name}</span>
           {isGroup && dm.memberCount != null && (
-            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-xs leading-none font-medium tabular-nums text-muted-foreground">
+            <Badge variant="secondary" className="h-4.5 px-1.5 py-0 leading-none tabular-nums text-muted-foreground">
               {dm.memberCount}
-            </span>
+            </Badge>
           )}
         </div>
         <div className="truncate text-xs leading-tight text-muted-foreground">{previewText}</div>

@@ -7,6 +7,7 @@ import {
   RefreshCw,
   TriangleAlertIcon,
 } from "@/components/icons/lucide"
+import { Badge } from "@/components/ui/badge"
 import { ChannelPill } from "@/components/community/messages/inline-marks"
 import { tagHue } from "@/lib/community/tag-color"
 import { cn } from "@/lib/utils"
@@ -17,8 +18,7 @@ import type {
 } from "./schedule-types"
 import styles from "./schedule.module.css"
 
-const PILL_BASE_CLASS =
-  "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium leading-4 whitespace-nowrap"
+const SCHEDULE_BADGE_CLASS = "py-0.5 text-[11px] leading-4"
 
 function scheduleBotHue(actorId: string): number {
   return tagHue(actorId)
@@ -60,16 +60,16 @@ export function ScheduleRecurrenceBadge({
   if (!recurrence.recurring) {
     if (compact) return null
     return (
-      <span className={cn(PILL_BASE_CLASS, "bg-muted text-muted-foreground")}>
+      <Badge variant="secondary" className={cn(SCHEDULE_BADGE_CLASS, "bg-muted text-muted-foreground")}>
         One-time
-      </span>
+      </Badge>
     )
   }
   return (
-    <span className={cn(PILL_BASE_CLASS, "bg-muted text-foreground/85")}>
+    <Badge variant="secondary" className={cn(SCHEDULE_BADGE_CLASS, "bg-muted text-foreground/85")}>
       <RefreshCw className="size-3 shrink-0 text-muted-foreground" aria-hidden />
       <span className="truncate">{recurrence.label}</span>
-    </span>
+    </Badge>
   )
 }
 
@@ -85,10 +85,10 @@ export function ScheduleSourceStatusBadge({
   if (source.accessible) return null
   if (runStatus === "blocked_access") return null
   return (
-    <span className={cn(PILL_BASE_CLASS, "bg-warning/14 text-warning")}>
+    <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/14 text-warning hover:bg-warning/14 hover:text-warning")}>
       <TriangleAlertIcon className="size-3 shrink-0" aria-hidden />
       <span>{compact ? "Chat lost" : "Chat unavailable"}</span>
-    </span>
+    </Badge>
   )
 }
 
@@ -103,31 +103,31 @@ export function ScheduleRunStatusBadge({
   switch (status) {
     case "completed":
       return (
-        <span className={cn(PILL_BASE_CLASS, "bg-approval-pass/12 text-approval-pass", className)}>
+        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-approval-pass/12 text-approval-pass hover:bg-approval-pass/12 hover:text-approval-pass", className)}>
           <Check className="size-3 shrink-0" aria-hidden />
           <span>Completed</span>
-        </span>
+        </Badge>
       )
     case "dispatched":
       return (
-        <span className={cn(PILL_BASE_CLASS, "bg-primary/12 text-primary", className)}>
+        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-primary/12 text-primary hover:bg-primary/12 hover:text-primary", className)}>
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-primary" />
           <span>Running</span>
-        </span>
+        </Badge>
       )
     case "pending":
       return (
-        <span className={cn(PILL_BASE_CLASS, "bg-warning/14 text-warning", className)}>
+        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/14 text-warning hover:bg-warning/14 hover:text-warning", className)}>
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" />
           <span>Pending</span>
-        </span>
+        </Badge>
       )
     case "blocked_access":
       return (
-        <span className={cn(PILL_BASE_CLASS, "bg-warning/14 text-warning", className)}>
+        <Badge variant="ghost" className={cn(SCHEDULE_BADGE_CLASS, "bg-warning/14 text-warning hover:bg-warning/14 hover:text-warning", className)}>
           <TriangleAlertIcon className="size-3 shrink-0" aria-hidden />
           <span>Can&apos;t post</span>
-        </span>
+        </Badge>
       )
   }
 }

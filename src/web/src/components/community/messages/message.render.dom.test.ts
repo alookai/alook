@@ -185,7 +185,9 @@ describe("Message author line", () => {
       onToggleSelect,
     }))
     expect(view.container.querySelectorAll("[data-message-author-line]")).toHaveLength(grouped ? 0 : 1)
-    expect(view.container.querySelectorAll("[data-message-selection-checkbox]")).toHaveLength(1)
+    const checkboxes = view.container.querySelectorAll('[data-message-selection-checkbox][data-slot="checkbox"]')
+    expect(checkboxes).toHaveLength(1)
+    expect(checkboxes[0]).toHaveAttribute("data-checked")
     fireEvent.click(view.getByText("hello"))
     expect(onToggleSelect).toHaveBeenCalledOnce()
   })

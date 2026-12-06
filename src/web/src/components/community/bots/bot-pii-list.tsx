@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 
 
 export function BotPiiList({
@@ -90,22 +90,20 @@ export function BotPiiList({
           </ol>
         </>
       )}
-      <AlertDialog open={Boolean(deleting)} onOpenChange={(open) => { if (!open && !pending) setDeletingId(null) }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {deleting?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>This removes the filter from {botName}’s filters on this machine. Disable it instead if you may need it again.</AlertDialogDescription>
-          </AlertDialogHeader>
-          {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
-          {unavailable ? <p role="status" className="text-sm text-muted-foreground">{unavailable}</p> : null}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-            <AlertDialogAction disabled={disabled} variant="destructive" onClick={async () => { if (deleting && await onDelete(deleting.id)) setDeletingId(null) }}>
-              {pending ? "Deleting…" : "Delete filter"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        alert
+        open={Boolean(deleting)}
+        onOpenChange={(open) => { if (!open && !pending) setDeletingId(null) }}
+        title={`Delete ${deleting?.name}?`}
+        description={`This removes the filter from ${botName}’s filters on this machine. Disable it instead if you may need it again.`}
+        error={error}
+        status={unavailable}
+        confirmLabel="Delete filter"
+        loadingLabel="Deleting…"
+        loading={pending}
+        confirmDisabled={disabled}
+        onConfirm={() => { void (async () => { if (deleting && await onDelete(deleting.id)) setDeletingId(null) })() }}
+      />
     </div>
   )
 }

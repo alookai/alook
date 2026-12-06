@@ -134,7 +134,7 @@ test.describe("cold auxiliary lists", () => {
     const open = async () => {
       if (forum) return
       await page.getByRole("button", { name: "More channel options", exact: true }).click()
-      await page.getByRole("menuitem", { name: surface === "pins" ? "Pinned messages" : "Threads", exact: true }).click()
+      await page.getByRole("menuitemcheckbox", { name: surface === "pins" ? "Pinned messages" : "Threads", exact: true }).click()
     }
     const assertKnown = async () => {
       if (surface === "tags") {

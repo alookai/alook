@@ -24,7 +24,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/components/ui/tabs"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, isKeyboardContextMenu } from "@/components/ui/context-menu"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Avatar } from "../avatar"
 import { EmptyState } from "../empty-state"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
@@ -703,38 +703,22 @@ export function FriendsPage({
         </TabsContent>
         </div>
       </ScrollArea>
-      <AlertDialog
+      <ConfirmDialog
+        alert
         open={activeRemoveTarget !== null}
         onOpenChange={(next) => {
           if (!next && !removingRef.current) setPendingRemove(null)
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="wrap-break-word">
-              Remove {activeRemoveTarget?.name} from friends?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              You won&apos;t be able to DM each other unless you share a server or add each other again. Past messages will remain.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel className="min-h-11 sm:min-h-0" disabled={removing}>
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              data-testid={tid.friendRemoveConfirm}
-              disabled={removing}
-              onClick={() => void confirmRemove()}
-              className="min-h-11 sm:min-h-0"
-            >
-              {removing && <LoaderCircle className="size-4 animate-spin motion-reduce:animate-none" />}
-              {removing ? "Removing…" : "Remove friend"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title={`Remove ${activeRemoveTarget?.name} from friends?`}
+        description="You won't be able to DM each other unless you share a server or add each other again. Past messages will remain."
+        confirmLabel="Remove friend"
+        loadingLabel="Removing…"
+        loading={removing}
+        confirmTestId={tid.friendRemoveConfirm}
+        actionClassName="min-h-11 sm:min-h-0"
+        showLoadingSpinner
+        onConfirm={() => void confirmRemove()}
+      />
     </Tabs>
   )
 }

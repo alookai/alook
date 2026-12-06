@@ -1,8 +1,14 @@
 import type { ReactNode } from "react"
-import { Bell, BellOff, Check, RotateCcw } from "@/components/icons/lucide";
+import { Bell, BellOff, RotateCcw } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { IconButton } from "@/components/ui/icon-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -74,12 +80,16 @@ function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?
         </DropdownMenuTrigger>
       )}
       <DropdownMenuContent align="end" className="w-60">
-        {NOTIF_LEVELS.map((option) => (
-          <DropdownMenuItem key={option.value} onClick={() => onSetLevel?.(option.display)}>
-            <span className="min-w-0 flex-1">{option.label}</span>
-            {level === option.display && <Check className="size-4 text-primary" />}
-          </DropdownMenuItem>
-        ))}
+        <DropdownMenuRadioGroup
+          value={level}
+          onValueChange={(next) => onSetLevel?.(next as NotifLevel)}
+        >
+          {NOTIF_LEVELS.map((option) => (
+            <DropdownMenuRadioItem key={option.value} value={option.display}>
+              <span className="min-w-0 flex-1">{option.label}</span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
         <div className="px-2 py-1.5 text-xs text-muted-foreground">Changes clear existing unread in this conversation.</div>
       </DropdownMenuContent>
     </DropdownMenu>

@@ -1,6 +1,7 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   Fragment,
   useEffect,
@@ -180,10 +181,10 @@ function ContentImageAttempt({
   const media = (
     <Fragment>
       {status === "pending" && (
-        <span
-          data-remote-image-placeholder
+        <Skeleton
+          data-remote-image-placeholder=""
           aria-hidden
-          className="absolute inset-0 bg-muted/70 animate-pulse motion-reduce:animate-none"
+          className="absolute inset-0 rounded-none bg-muted/70"
         />
       )}
       {status === "pending" && loadingLabel && (
