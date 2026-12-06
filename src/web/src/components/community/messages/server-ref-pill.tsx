@@ -98,7 +98,7 @@ export function ServerRefPill({ children }: { children?: React.ReactNode }) {
   // silent no-op (same pre-existing bug as ChannelRefPill). The shell registers
   // `navigate` off its live router.
   return (
-    <ServerPill onClick={() => uiHandlers.navigate?.(view.serverId)}>
+    <ServerPill canonicalText={ref} onClick={() => uiHandlers.navigate?.(view.serverId)}>
       {view.label}
     </ServerPill>
   )

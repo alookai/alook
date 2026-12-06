@@ -37,6 +37,7 @@ describe("ServerRefPill direct community-db resolution", () => {
 
     const button = screen.getByRole("button", { name: "Alook" })
     expect(button).toBeTruthy()
+    expect(button).toHaveAttribute("data-canonical-text", "/Alook#5620")
     expect(m.api).not.toHaveBeenCalled()
     fireEvent.click(button)
     expect(m.navigate).toHaveBeenCalledExactlyOnceWith("srv_alook")

@@ -7,12 +7,15 @@ import type { Msg, ReplyTarget, SendAttachment } from "@/lib/community/models/me
 import { tid } from "@/lib/community/testids"
 import {
   buildTextSelectionQuote,
+  CANONICAL_TEXT_ATTR,
   formatQuoteSourceRef,
   resolveMessageSelectionQuote,
   SELECTION_QUOTE_ATTR,
+  serializeSelectionRange,
   type QuotableMessageSnapshot,
   type QuoteChipJumpTarget,
 } from "@/lib/community/message-selection-quote"
+import { ChannelPill, MentionPill, ServerPill } from "./inline-marks"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "./conversation-footer-shell"
 import { MessageList } from "./message-list"
 import { Composer, type ComposerHandle } from "./composer"
@@ -279,6 +282,215 @@ describe("resolveMessageSelectionQuote DOM guards", () => {
     } finally {
       container.remove()
     }
+  })
+
+  it("serializes ChannelPill, ServerPill, and MentionPill to canonical inline text without bogus newlines while preserving partial selections", () => {
+    const view = render(
+      <div data-testid="pill-quote-root">
+        <div data-msg-id="m-pills">
+          <div data-community-message-body="">
+            <p>
+              Check{" "}
+              <ChannelPill
+                state="ready"
+                serverPrefix="Alook"
+                seqSuffix={18}
+                canonicalText="/Alook#5620/fix/#259#18"
+                onClick={() => {}}
+              >
+                Archived post
+              </ChannelPill>{" "}
+              on{" "}
+              <ServerPill canonicalText="/Alook#5620" onClick={() => {}}>
+                Alook
+              </ServerPill>{" "}
+              with{" "}
+              <MentionPill canonicalText="@Alli#0042" onClick={() => {}}>
+                @Alli
+              </MentionPill>{" "}
+              and{" "}
+              <ChannelPill
+                muted
+                showIcon={false}
+                state="loading"
+                statusLabel="Loading link…"
+                canonicalText="/Alook#5620/general"
+              >
+                /Alook#5620/general
+              </ChannelPill>{" "}
+              today.
+            </p>
+          </div>
+        </div>
+      </div>,
+    )
+
+    const container = view.getByTestId("pill-quote-root")
+    const body = container.querySelector("[data-community-message-body]")!
+    const resolveMessage = (id: string): QuotableMessageSnapshot | null =>
+      id === "m-pills"
+        ? { id: "m-pills", authorName: "Gus", text: "Check /Alook#5620/fix/#259#18" }
+        : null
+
+    const nodes = allTextNodes(body)
+    const first = nodes[0]!
+    const last = nodes[nodes.length - 1]!
+
+    // Full sentence across all pills emits canonical inline text with zero bogus newlines
+    selectTextRange(first, 0, last, last.length)
+    expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })?.quotedText).toBe(
+      "Check /Alook#5620/fix/#259#18 on /Alook#5620 with @Alli#0042 and /Alook#5620/general today.",
+    )
+
+    // Partial outer text spanning pills keeps exact outer slices and canonical pills
+    selectTextRange(first, 2, last, 3)
+    expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })?.quotedText).toBe(
+      "eck /Alook#5620/fix/#259#18 on /Alook#5620 with @Alli#0042 and /Alook#5620/general tod",
+    )
+
+    // Selecting a full MentionPill alone emits its canonical @name#tag text
+    const mentionEl = body.querySelector<HTMLElement>(`[${CANONICAL_TEXT_ATTR}="@Alli#0042"]`)!
+    const mentionText = firstTextNode(mentionEl)
+    selectTextRange(mentionText, 0, mentionText, mentionText.length)
+    expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })?.quotedText).toBe(
+      "@Alli#0042",
+    )
+
+    // Selecting a strict partial substring inside a single MentionPill preserves partial text
+    selectTextRange(mentionText, 1, mentionText, 4)
+    expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })?.quotedText).toBe(
+      "All",
+    )
+
+    // Selecting a full multi-span ChannelPill alone emits its canonical ref
+    const channelEl = body.querySelector<HTMLElement>(`[${CANONICAL_TEXT_ATTR}="/Alook#5620/fix/#259#18"]`)!
+    const channelNodes = allTextNodes(channelEl)
+    selectTextRange(channelNodes[0]!, 0, channelNodes[channelNodes.length - 1]!, channelNodes[channelNodes.length - 1]!.length)
+    expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })?.quotedText).toBe(
+      "/Alook#5620/fix/#259#18",
+    )
+
+    // Boundary range starting at the very end of a pill does not leak that pill's canonical text
+    const serverEl = body.querySelector<HTMLElement>(`[${CANONICAL_TEXT_ATTR}="/Alook#5620"]`)!
+    const serverText = firstTextNode(serverEl)
+    selectTextRange(serverText, serverText.length, mentionText, mentionText.length)
+    expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })?.quotedText).toBe(
+      "with @Alli#0042",
+    )
+
+    // Boundary range starting mid-pill emits only the selected slice of that boundary pill
+    selectTextRange(mentionText, 2, last, last.length)
+    expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })?.quotedText).toBe(
+      "lli and /Alook#5620/general today.",
+    )
+  })
+
+  it("preserves real breaks across paragraphs, <br>, lists, tables, and code blocks while skipping excluded action bars", () => {
+    const container = document.createElement("div")
+    container.innerHTML = `
+      <div data-msg-id="m-blocks">
+        <div data-community-message-body="">
+          <p>Para one<br>line two with <button data-canonical-text="/Alook#5620/general"><span>general</span></button></p>
+          <p>Para two</p>
+          <ul>
+            <li>First item</li>
+            <li>Second item</li>
+          </ul>
+          <div data-streamdown="code-block">
+            <div data-slot="message-block-action-bar"><button>Copy</button><button>Quote</button></div>
+            <div data-streamdown="code-block-body"><pre><code><span class="block"><span>const a = 1</span></span><span class="block">\n</span><span class="block"><span>const b = 2</span></span></code></pre></div>
+          </div>
+          <table>
+            <thead><tr><th>Col A</th><th>Col B</th></tr></thead>
+            <tbody><tr><td>Val 1</td><td>Val 2</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    `
+    document.body.appendChild(container)
+    const resolveMessage = (id: string): QuotableMessageSnapshot | null =>
+      id === "m-blocks" ? { id: "m-blocks", authorName: "Alli", text: "Para one" } : null
+
+    try {
+      const body = container.querySelector("[data-community-message-body]")!
+      const nodes = allTextNodes(body)
+      const first = nodes.find((n) => n.nodeValue === "Para one")!
+      const last = nodes.find((n) => n.nodeValue === "Val 2")!
+
+      selectTextRange(first, 0, last, last.length)
+      expect(resolveMessageSelectionQuote({ selection: window.getSelection(), container, resolveMessage })?.quotedText).toBe(
+        [
+          "Para one",
+          "line two with /Alook#5620/general",
+          "",
+          "Para two",
+          "",
+          "First item",
+          "Second item",
+          "",
+          "const a = 1",
+          "",
+          "const b = 2",
+          "",
+          "Col A\tCol B",
+          "Val 1\tVal 2",
+        ].join("\n"),
+      )
+
+      // Partial selection strictly inside a Streamdown code block preserves block-span line breaks
+      const codeA = nodes.find((n) => n.nodeValue === "const a = 1")!
+      const codeB = nodes.find((n) => n.nodeValue === "const b = 2")!
+      const codeRange = document.createRange()
+      codeRange.setStart(codeA, 6)
+      codeRange.setEnd(codeB, 7)
+      expect(serializeSelectionRange(codeRange)).toBe("a = 1\n\nconst b")
+    } finally {
+      container.remove()
+    }
+  })
+
+  it("quotes real rendered messages containing tagged mentions with canonical #tag text", async () => {
+    const onSendCapture = vi.fn()
+    const messagesWithTag: Msg[] = [
+      {
+        id: "m-tag",
+        type: "chat",
+        seq: 5,
+        authorId: "u-alli",
+        authorName: "Alli",
+        authorAvatar: "A",
+        content: "Ping @Gus#0042 about /Alook#5620/general#42 please.",
+        createdAt: "2026-12-02T10:00:00.000Z",
+      },
+    ]
+    const view = render(
+      <QuoteConversationHarness
+        hoverCapable
+        messages={messagesWithTag}
+        onSendCapture={onSendCapture}
+      />,
+    )
+    const body = view.getByTestId(tid.message("m-tag")).querySelector("[data-community-message-body]")!
+    const nodes = allTextNodes(body)
+    act(() => {
+      selectTextRange(nodes[0]!, 0, nodes[nodes.length - 1]!, nodes[nodes.length - 1]!.length)
+      document.dispatchEvent(new Event("selectionchange"))
+    })
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Quote" }))
+    })
+    const sendButton = await waitFor(() => {
+      const btn = view.getByTestId(tid.composerSend)
+      expect(btn).not.toBeDisabled()
+      return btn
+    })
+    await act(async () => {
+      fireEvent.click(sendButton)
+    })
+    await waitFor(() => expect(onSendCapture).toHaveBeenCalledOnce())
+    expect(onSendCapture.mock.calls[0]![0].markdown).toBe(
+      "> /Alook#5620/general#5\n> Ping @Gus#0042 about /Alook#5620/general#42 please.",
+    )
   })
 })
 
