@@ -2356,7 +2356,8 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(backdrop).not.toBeNull()
     expect(header).not.toBeNull()
     expect(emptyCard).not.toBeNull()
-    expect(header!.compareDocumentPosition(emptyCard!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(emptyCard!.compareDocumentPosition(header!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(emptyCard!.parentElement?.querySelectorAll('[aria-hidden="true"]')).toHaveLength(1)
     expect(view.getByText("Caught up")).toBeInTheDocument()
 
     view.rerender(

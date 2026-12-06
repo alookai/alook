@@ -80,13 +80,13 @@
 
 .cardHalo {
   position: absolute;
-  inset: -52px -34px -18px -34px;
+  inset: -34px -34px -26px -34px;
   z-index: -1;
   pointer-events: none;
   background: color-mix(in oklch, var(--background) 32%, rgb(24 20 15 / 0.1));
   backdrop-filter: blur(18px) saturate(92%);
   mask-image: radial-gradient(
-    50% 48% at 50% 52%,
+    50% 48% at 50% 50%,
     black 48%,
     rgb(0 0 0 / 0.52) 70%,
     rgb(0 0 0 / 0.14) 87%,
@@ -96,9 +96,9 @@
 
 @media (min-width: 640px) {
   .cardHalo {
-    inset: -56px -42px -20px -46px;
+    inset: -38px -42px -28px -46px;
     mask-image: radial-gradient(
-      49% 48% at 49% 52%,
+      49% 48% at 49% 50%,
       black 46%,
       rgb(0 0 0 / 0.5) 68%,
       rgb(0 0 0 / 0.14) 86%,

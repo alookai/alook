@@ -156,4 +156,48 @@ describe("UserBarPopover", () => {
     renderer.unmount()
     outsideButton.remove()
   })
+
+  it("retains closing DOM when dismissNonce increments before open turns false, and unmounts immediately on programmatic close", () => {
+    const anchor = { current: document.createElement("div") }
+    const renderer = render(
+      <UserBarPopover open anchor={anchor} inbox dismissNonce={0} onDismiss={vi.fn()} onEscape={vi.fn()}>
+        <div data-testid="inbox-retract">Inbox v1</div>
+      </UserBarPopover>,
+    )
+    expect(renderer.getByTestId("inbox-retract")).toBeInTheDocument()
+
+    // Simulate dismissNonce incrementing while open is still true on an intermediate render
+    renderer.rerender(
+      <UserBarPopover open anchor={anchor} inbox dismissNonce={1} onDismiss={vi.fn()} onEscape={vi.fn()}>
+        <div data-testid="inbox-retract">Inbox v2</div>
+      </UserBarPopover>,
+    )
+    // Next render closes the popover — retained snapshot must remain mounted so the close morph plays
+    renderer.rerender(
+      <UserBarPopover open={false} anchor={anchor} inbox dismissNonce={1} onDismiss={vi.fn()} onEscape={vi.fn()}>
+        {null}
+      </UserBarPopover>,
+    )
+    expect(renderer.getByTestId("inbox-retract")).toBeInTheDocument()
+
+    // Complete close animation -> clears retained DOM
+    const onOpenChangeComplete = popoverPropsSpy.mock.calls.at(-1)?.[0].onOpenChangeComplete as (open: boolean) => void
+    act(() => {
+      onOpenChangeComplete(false)
+    })
+    expect(renderer.queryByTestId("inbox-retract")).toBeNull()
+
+    // Programmatic close without incrementing dismissNonce unmounts immediately
+    renderer.rerender(
+      <UserBarPopover open anchor={anchor} inbox dismissNonce={1} onDismiss={vi.fn()} onEscape={vi.fn()}>
+        <div data-testid="inbox-retract">Inbox v3</div>
+      </UserBarPopover>,
+    )
+    renderer.rerender(
+      <UserBarPopover open={false} anchor={anchor} inbox dismissNonce={1} onDismiss={vi.fn()} onEscape={vi.fn()}>
+        {null}
+      </UserBarPopover>,
+    )
+    expect(renderer.queryByTestId("inbox-retract")).toBeNull()
+  })
 })

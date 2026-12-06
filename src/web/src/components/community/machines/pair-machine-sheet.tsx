@@ -10,6 +10,8 @@ import { toast } from "sonner"
 import { ChevronDown, CircleHelp, Copy, Loader2, RefreshCw, TerminalIcon } from "@/components/icons/lucide";
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
+import { ProviderLogo } from "@/components/provider-logo"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
@@ -237,8 +239,8 @@ export function PairMachineSheet({
       }}
       title={isReconnect ? `Reconnect ${mode.hostname || "machine"}` : "Connect a machine"}
       description={isReconnect
-        ? "Reconnect this machine before the key expires (15 minutes). It safely replaces the running connector."
-        : "Connect the machine where your bots will run. The pairing key is valid for 15 minutes."}
+        ? "Safely replace this machine’s running connector."
+        : "Link the computer where your bots run."}
       bodyClassName="flex flex-col gap-6"
       footer={(requestClose) => (
         <Button variant="secondary" onClick={requestClose}>
@@ -265,11 +267,25 @@ export function PairMachineSheet({
               <h3 className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
                 Paste into your AI agent
               </h3>
-              <MachinePairHelpPopover triggerLabel="Is this safe? What will it do?" />
+              <MachinePairHelpPopover
+                triggerLabel="Is this safe?"
+                popoverTitle="Is this safe? What will it do?"
+              />
             </header>
-            <p className="text-sm text-muted-foreground">
-              Paste this prompt into Claude Code, Codex, Cursor, or another AI agent on the machine you want to connect.
-            </p>
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-2">
+              {([
+                ["claude", "Claude Code"],
+                ["agy", "Antigravity CLI"],
+                ["codex", "Codex"],
+                ["cursor", "Cursor"],
+              ] as const).map(([provider, label]) => (
+                <Badge key={provider} variant="outline" className="gap-1.5 font-normal">
+                  <ProviderLogo provider={provider} className="size-3" />
+                  {label}
+                </Badge>
+              ))}
+              <span className="text-xs text-muted-foreground">+ any local agent</span>
+            </div>
             {generationError ? (
               <div className="flex flex-col items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 p-3">
                 <p role="alert" className="text-sm text-destructive">
@@ -408,9 +424,12 @@ export function PairMachineSteps({
 
 function MachinePairHelpPopover({
   triggerLabel = "Why do I need to run this command?",
+  popoverTitle,
 }: {
   triggerLabel?: string
+  popoverTitle?: string
 }) {
+  const title = popoverTitle ?? triggerLabel
   return (
     <Popover>
       <PopoverTrigger
@@ -435,7 +454,7 @@ function MachinePairHelpPopover({
           contentClassName="flex flex-col gap-4 p-4 sm:p-6"
         >
           <div className="flex flex-col gap-2">
-            <PopoverTitle className="text-lg leading-tight tracking-tight">{triggerLabel}</PopoverTitle>
+            <PopoverTitle className="text-lg leading-tight tracking-tight">{title}</PopoverTitle>
             <p className="text-sm leading-relaxed text-muted-foreground">Your AI agent runs on your computer. This command only lets your local agent send and receive Alook messages using your existing setup.</p>
           </div>
           <MachinePairMessageDiagram />
@@ -488,23 +507,20 @@ function Step1({
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Marker n={1} done={!generating} />
         <Heading className="font-heading text-sm font-medium leading-tight tracking-tight text-foreground">
-          {concise ? "Run one command" : "Run this on your machine"}
+          {concise ? "Run one command" : "Run in Terminal"}
         </Heading>
-        <MachinePairHelpPopover />
+        <MachinePairHelpPopover
+          triggerLabel={concise ? "Why do I need to run this command?" : "Why run this?"}
+          popoverTitle="Why do I need to run this command?"
+        />
       </header>
       <p className="text-sm text-muted-foreground">
-        {concise
-          ? (
-              <>
-                Paste it into{" "}
-                <span className="inline-flex items-center gap-1 align-middle text-foreground">
-                  <TerminalIcon aria-hidden className="size-3.5" />
-                  Terminal.
-                </span>{" "}
-                Node.js and npm are required.
-              </>
-            )
-          : "Open a terminal on the computer you want to connect, paste the command, and hit enter. Node.js with npm is required."}
+        Paste it into{" "}
+        <span className="inline-flex items-center gap-1 align-middle text-foreground">
+          <TerminalIcon aria-hidden className="size-3.5" />
+          Terminal.
+        </span>{" "}
+        Requires Node.js &amp; npm.
       </p>
       {generationError ? (
         <div className="flex flex-col items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/5 p-3">

@@ -413,12 +413,6 @@ function InboxEmptyCard({
         )}
       >
         <div className={cn(styles.deckViewport, "pointer-events-none w-full shrink-0")}>
-          <div aria-hidden="true" className={cn("pointer-events-none absolute inset-0", styles.deckSkeletonFar)}>
-            <div className={cn("h-full w-full rounded-3xl opacity-50", styles.deckTailCard)} />
-          </div>
-          <div aria-hidden="true" className={cn("pointer-events-none absolute inset-0", styles.deckSkeletonBack)}>
-            <div className={cn("h-full w-full rounded-3xl opacity-70", styles.deckTailCard)} />
-          </div>
           <div
             data-slot="inbox-empty-card"
             className={cn(
@@ -1685,51 +1679,6 @@ export const InboxPopover = memo(function InboxPopover({
       )}
     >
       <div aria-hidden="true" data-slot="inbox-backdrop" className={styles.cardHalo} />
-      <div
-        data-slot="inbox-header"
-        className={cn(
-          "pointer-events-auto relative mx-auto flex w-fit max-w-full shrink-0 items-center gap-2.5 rounded-full py-1 pl-3.5 pr-1.5",
-          styles.inboxHeader,
-          styles.floatingPill,
-        )}
-      >
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Inbox className="size-4 shrink-0 text-muted-foreground" />
-          <h2 className="text-sm font-semibold leading-none tracking-tight text-foreground">Inbox</h2>
-        </div>
-        <TabsList
-          data-testid={tid.inboxTabList}
-          variant="default"
-          className={cn(styles.headerTabs, "min-w-0 shrink")}
-        >
-          <TabsTrigger value="unreads">
-            <span className="inline-flex items-center gap-1.5">
-              Unreads
-              {todos.length > 0 ? (
-                <TabsCount
-                  aria-label={`${todos.length}${todosTruncated ? "+" : ""} pending ${todos.length === 1 && !todosTruncated ? "question" : "questions"}`}
-                >
-                  {todosTruncated ? `${todos.length}+` : todos.length}
-                </TabsCount>
-              ) : showUnreadDot ? (
-                <span className="size-1.5 rounded-full bg-primary" />
-              ) : null}
-            </span>
-          </TabsTrigger>
-          <TabsTrigger value="marked">Marked</TabsTrigger>
-        </TabsList>
-        {showMarkAllRead && (
-          <IconButton
-            variant="ghost"
-            size="icon-sm"
-            tooltip="Mark all read"
-            onClick={onMarkAllRead}
-            className="relative size-8 shrink-0 rounded-full text-muted-foreground hover:bg-foreground/7 hover:text-foreground dark:hover:bg-foreground/9 after:absolute after:-inset-1.5 after:rounded-full sm:after:hidden"
-          >
-            <CheckCheck aria-hidden="true" className="size-4" />
-          </IconButton>
-        )}
-      </div>
       <TabsContent value="unreads" className="pointer-events-none flex min-h-0 w-full flex-col justify-end">
         <UnreadsTab
           friendRequests={friendRequests}
@@ -1786,6 +1735,51 @@ export const InboxPopover = memo(function InboxPopover({
           directory={directory}
         />
       </TabsContent>
+      <div
+        data-slot="inbox-header"
+        className={cn(
+          "pointer-events-auto relative mx-auto flex w-fit max-w-full shrink-0 items-center gap-2.5 rounded-full py-1 pl-3.5 pr-1.5",
+          styles.inboxHeader,
+          styles.floatingPill,
+        )}
+      >
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Inbox className="size-4 shrink-0 text-muted-foreground" />
+          <h2 className="text-sm font-semibold leading-none tracking-tight text-foreground">Inbox</h2>
+        </div>
+        <TabsList
+          data-testid={tid.inboxTabList}
+          variant="default"
+          className={cn(styles.headerTabs, "min-w-0 shrink")}
+        >
+          <TabsTrigger value="unreads">
+            <span className="inline-flex items-center gap-1.5">
+              Unreads
+              {todos.length > 0 ? (
+                <TabsCount
+                  aria-label={`${todos.length}${todosTruncated ? "+" : ""} pending ${todos.length === 1 && !todosTruncated ? "question" : "questions"}`}
+                >
+                  {todosTruncated ? `${todos.length}+` : todos.length}
+                </TabsCount>
+              ) : showUnreadDot ? (
+                <span className="size-1.5 rounded-full bg-primary" />
+              ) : null}
+            </span>
+          </TabsTrigger>
+          <TabsTrigger value="marked">Marked</TabsTrigger>
+        </TabsList>
+        {showMarkAllRead && (
+          <IconButton
+            variant="ghost"
+            size="icon-sm"
+            tooltip="Mark all read"
+            onClick={onMarkAllRead}
+            className="relative size-8 shrink-0 rounded-full text-muted-foreground hover:bg-foreground/7 hover:text-foreground dark:hover:bg-foreground/9 after:absolute after:-inset-1.5 after:rounded-full sm:after:hidden"
+          >
+            <CheckCheck aria-hidden="true" className="size-4" />
+          </IconButton>
+        )}
+      </div>
     </Tabs>
   )
 })

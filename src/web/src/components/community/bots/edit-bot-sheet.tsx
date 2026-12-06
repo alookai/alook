@@ -10,6 +10,7 @@ import { useEffect, useMemo } from "react"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
+import { WifiOff } from "@/components/icons/lucide"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Button } from "@/components/ui/button"
 import {
@@ -35,7 +36,7 @@ import { BotRuntimeFields } from "./bot-runtime-fields"
 import { validateBotModel } from "./bot-form-validation"
 import { randomBotName } from "@/lib/community/bot-random-name"
 import { normalizeRuntimes } from "@/lib/community/machines"
-import { requiresExplicitModel, type ReasoningEffort } from "@alook/shared"
+import { isPresenceOnline, requiresExplicitModel, type ReasoningEffort } from "@alook/shared"
 
 function draftFromBot(bot: BotSummary): AvatarDraft {
   if (isPhotoAvatarUrl(bot.image)) return { kind: "photo", file: null, previewUrl: bot.image! }
@@ -108,6 +109,7 @@ export function EditBotSheet({
   const uploadBotAvatar = useUploadBotAvatar()
   const { machines } = useMachines()
   const selectedMachine = machines.find((machine) => machine.id === bot?.machineId)
+  const machineOffline = Boolean(selectedMachine && !isPresenceOnline(selectedMachine.status))
   const runtimeOptions = useMemo(() => {
     const options = normalizeRuntimes(selectedMachine, runtime)
     if (runtime && !options.some((option) => option.id === runtime)) {
@@ -270,7 +272,7 @@ export function EditBotSheet({
         onOpenChange={handleOpenChange}
         dirty={dirty && !isSubmitting}
         title={`Edit ${bot?.name ?? "bot"}`}
-        description="Changes apply automatically on the bot's next reply. Your bot must be online to switch its AI agent or model."
+        description="Changes apply on the next reply."
         bodyClassName="flex flex-col gap-6"
         footer={(requestClose) => (
           <>
@@ -294,17 +296,25 @@ export function EditBotSheet({
             nameError={nameError}
           />
           {bot && (
-            <BotRuntimeFields
-              machineId={selectedMachine?.id}
-              options={runtimeOptions}
-              runtime={runtime}
-              model={model}
-              daemonVersion={selectedMachine?.daemonVersion}
-              reasoningEffort={reasoningEffort}
-              onRuntimeChange={setRuntime}
-              onModelChange={setModel}
-              onReasoningEffortChange={setReasoningEffort}
-            />
+            <div className="flex flex-col gap-3">
+              {machineOffline ? (
+                <div role="status" className="flex items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                  <WifiOff aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span>Machine offline — reconnect it to switch AI agent or model.</span>
+                </div>
+              ) : null}
+              <BotRuntimeFields
+                machineId={selectedMachine?.id}
+                options={runtimeOptions}
+                runtime={runtime}
+                model={model}
+                daemonVersion={selectedMachine?.daemonVersion}
+                reasoningEffort={reasoningEffort}
+                onRuntimeChange={setRuntime}
+                onModelChange={setModel}
+                onReasoningEffortChange={setReasoningEffort}
+              />
+            </div>
           )}
       </CommunitySheet>
       <AlertDialog open={confirmProviderSwitch} onOpenChange={setConfirmProviderSwitch}>

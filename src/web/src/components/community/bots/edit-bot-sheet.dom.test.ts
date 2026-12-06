@@ -492,4 +492,23 @@ describe("EditBotSheet — current unhealthy runtime stays selectable (Alli #128
     expect(runtimeRadio(renderer, "codex-cli").checked).toBe(true)
     expect(updateMutateAsync).not.toHaveBeenCalled()
   })
+
+  it("shows the offline reconnect notice only when the bot's machine is offline", () => {
+    useMachinesMock.mockReturnValue({
+      machines: [
+        { id: "mac1", status: "online", availableRuntimes: [{ id: "claude", status: "healthy" }] },
+      ],
+    })
+    const onlineView = renderSheet(BOT)
+    expect(onlineView.queryByText(/Machine offline/)).toBeNull()
+    onlineView.unmount()
+
+    useMachinesMock.mockReturnValue({
+      machines: [
+        { id: "mac1", status: "offline", availableRuntimes: [{ id: "claude", status: "healthy" }] },
+      ],
+    })
+    const offlineView = renderSheet(BOT)
+    expect(offlineView.getByRole("status")).toHaveTextContent("Machine offline — reconnect it to switch AI agent or model.")
+  })
 })

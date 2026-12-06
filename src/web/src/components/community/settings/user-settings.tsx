@@ -98,14 +98,12 @@ export function AdvancedSettings() {
         }}
       />
       <div className="flex min-h-full w-full flex-col">
-        <section className="space-y-2">
-          <h2 className="text-base font-medium tracking-tight">Temporary files on this device</h2>
-          {clearError && <p role="alert" className="text-sm text-destructive">{clearError}</p>}
-          <p className="flex items-baseline justify-between gap-4 text-sm">
-            <span className="text-muted-foreground">Temporary messages and files</span>
+        <section className="space-y-3">
+          <div className="flex items-baseline justify-between gap-4">
+            <h2 className="text-base font-medium tracking-tight">Device cache</h2>
             <span
               data-testid={tid.settingsCacheSize}
-              className="font-mono tabular-nums text-foreground"
+              className="font-mono text-sm tabular-nums text-foreground"
             >
               {cacheSize === "loading"
                 ? "Calculating…"
@@ -113,15 +111,13 @@ export function AdvancedSettings() {
                   ? "Unavailable"
                   : formatBytes(cacheSize)}
             </span>
-          </p>
-          <p className="max-w-[65ch] text-sm leading-6 text-muted-foreground">
-            Clears temporary copies of messages and images on this device to free up
-            space or fix loading glitches. Your messages stay safe in your account and
-            reload automatically.
+          </div>
+          {clearError && <p role="alert" className="text-sm text-destructive">{clearError}</p>}
+          <p className="text-sm text-muted-foreground">
+            Safe to clear — messages reload from your account.
           </p>
           <Button
             variant="outline"
-            className="mt-2"
             onClick={() => setConfirmOpen(true)}
           >
             Clear temporary files

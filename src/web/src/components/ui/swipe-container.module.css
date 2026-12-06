@@ -47,8 +47,8 @@
     transform: translate3d(-100vw, 0, 0);
   }
 
-  .popup[data-starting-style][data-swipe-direction="down"],
-  .popup[data-ending-style][data-swipe-direction="down"] {
+  .popup[data-starting-style][data-swipe-direction="down"]:not([data-inbox="true"]),
+  .popup[data-ending-style][data-swipe-direction="down"]:not([data-inbox="true"]) {
     transform: translate3d(0, 100%, 0);
   }
 
@@ -73,8 +73,8 @@
     transform: none;
   }
 
-  .popup[data-slot="user-bar-swipe"][data-starting-style],
-  .popup[data-slot="user-bar-swipe"][data-ending-style] {
+  .popup[data-slot="user-bar-swipe"]:not([data-inbox="true"])[data-starting-style],
+  .popup[data-slot="user-bar-swipe"]:not([data-inbox="true"])[data-ending-style] {
     transform: translate3d(0, 100%, 0);
   }
 

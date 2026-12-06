@@ -14,6 +14,7 @@ import type { BillingController } from "@/hooks/community/use-billing"
 import { DEMO_PROFILES } from "@/components/home/landing-interactive-shell-data"
 import { CommunityOnboardingForm } from "@/components/community/onboarding/community-onboarding-form"
 import { OnboardingSelectDialogPreview } from "@/components/community/onboarding/onboarding-select-dialog.preview"
+import { OnboardingAgentDialog } from "@/components/community/onboarding/onboarding-agent-dialog"
 import { OnboardingMachineDialog } from "@/components/community/onboarding/onboarding-machine-dialog"
 import { OnboardingModelDialog } from "@/components/community/onboarding/onboarding-model-dialog"
 import { OnboardingStatusDialog } from "@/components/community/onboarding/onboarding-status-dialog"
@@ -219,17 +220,27 @@ function StatusDialogLaunchers() {
 }
 
 function MachineDialogLaunchers() {
-  const [dialog, setDialog] = useState<null | "command" | "connected">(null)
+  const [dialog, setDialog] = useState<null | "command" | "connected" | "agent">(null)
   const [model, setModel] = useState<string | null>(null)
   const [modelOpen, setModelOpen] = useState(false)
   return (
     <>
       <div style={row}>
-        <Button size="sm" onClick={() => setDialog("command")}>Pair command</Button>
+        <Button size="sm" onClick={() => setDialog("agent")}>Agent setup</Button>
+        <Button size="sm" variant="outline" onClick={() => setDialog("command")}>Pair command</Button>
         <Button size="sm" variant="outline" onClick={() => setDialog("connected")}>Connected</Button>
         <Button size="sm" variant="outline" onClick={() => setModelOpen(true)}>Model</Button>
       </div>
-      {dialog ? (
+      {dialog === "agent" ? (
+        <OnboardingAgentDialog
+          harness="claude"
+          harnessLabel="Claude Code"
+          previewPrompt="Follow https://alook.ai/onboard.md to set up my Alook assistant. Agent: claude Connector: npx --yes @alook/daemon@latest daemon start --machine-key mk_7F3C2A91"
+          onChooseAgent={() => setDialog(null)}
+          onExit={() => setDialog(null)}
+          onConnected={() => setDialog(null)}
+        />
+      ) : dialog ? (
         <OnboardingMachineDialog
           open harness="claude" harnessLabel="Claude Code" totalSteps={3}
           {...(dialog === "connected"
