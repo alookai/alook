@@ -1,3 +1,4 @@
+import "katex/dist/katex.min.css"
 import { unified } from "unified"
 import type { Plugin } from "unified"
 import type { Root } from "hast"

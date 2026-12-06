@@ -1,4 +1,4 @@
-import "katex/dist/katex.min.css"
+import "./streamdown-message.css"
 import { createContext, useContext, useMemo, useRef, type ComponentProps } from "react"
 import { Code2Icon } from "@/components/icons/lucide"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"

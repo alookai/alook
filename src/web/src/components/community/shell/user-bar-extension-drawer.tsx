@@ -1,5 +1,6 @@
 "use client"
 
+import "./user-bar-extension-drawer.css"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { cloneElement, useLayoutEffect, useRef, useState, type ReactElement } from "react"
