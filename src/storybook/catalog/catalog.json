@@ -5531,6 +5531,7 @@
         "InboxServerCardIdentity",
         "InboxUnreadMessagesSlot",
         "InboxUnreadsSkeleton",
+        "MarkedDeckCard",
         "MarkedTab",
         "UnreadDeckCard",
         "UnreadsTab"

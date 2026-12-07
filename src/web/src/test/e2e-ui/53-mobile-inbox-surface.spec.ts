@@ -1,4 +1,6 @@
 import { communityFixtureFetch } from "./_fixtures/business-contract"
+import { enrollBot, prepareCase } from "./_fixtures/bot-profile-audit"
+import { connectMachine } from "./_fixtures/community-machine"
 import { expectInertBackground } from "./_fixtures/inert-background"
 import { expectPaintedInboxCardSurface, expectSeamlessInboxCard } from "./_fixtures/inbox-divider"
 import type { Page, Request } from "@playwright/test"
@@ -1656,5 +1658,322 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       (window as unknown as { __alookArrivalLog: Array<{ msgId: string | null; inInbox: boolean; duration: number | null }> }).__alookArrivalLog
         .some((entry) => !entry.inInbox && entry.msgId === expectedId && entry.duration === 220)
     ), liveChannelId)).toBe(true)
+  })
+
+  test("preserves Inbox scroll memory across tab switches and reopen, keeps Inbox open across in-card overlays and backdrops, and jumps cleanly from Unreads, Marked, and Todo on desktop and mobile", async ({ caseActors, caseResources }) => {
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser } = actors
+    const { memberInfo, seedChannel, seedJoinServer, seedMark, seedMessage, seedServer } = actors.seed
+    const { createBot, headersFor, joinBotToServer, jsonRequest, pairMachine } = await prepareCase(actors, caseResources)
+
+    const stamp = Date.now()
+    const serverId = await seedServer("alice", `Inbox sweep ${stamp}`)
+    const homeId = await seedChannel("alice", serverId, `home-${stamp}`)
+    const todoChannelName = `todo-jump-${stamp}`
+    const todoChId = await seedChannel("alice", serverId, todoChannelName)
+    const markedChId = await seedChannel("alice", serverId, `marked-jump-${stamp}`)
+    const mediaChId = await seedChannel("alice", serverId, `media-overlay-${stamp}`)
+    const scrollChId = await seedChannel("alice", serverId, `scroll-mem-${stamp}`)
+    await seedJoinServer("alice", "bob", serverId)
+
+    const markedMsgId = await seedMessage("alice", markedChId, `Marked jump target ${stamp}`)
+    await seedMark("bob", markedChId, markedMsgId)
+
+    // Seed a real bot DecisionCard (Todo) assigned to Bob in todoChId.
+    const { credential, machineId } = await pairMachine()
+    const machine = connectMachine(credential, caseResources, { machineId, headers: headersFor("alice") })
+    await machine.opened
+    const botId = await createBot(machineId, `InboxTodoBot-${stamp}`)
+    const runnerKey = await enrollBot(credential, botId)
+    await joinBotToServer(runnerKey, botId, serverId)
+    const { servers } = await jsonRequest<{
+      servers: Array<{ id: string; name: string; discriminator: string }>
+    }>("alice", "/api/community/servers")
+    const serverMeta = servers.find((candidate) => candidate.id === serverId)
+    expect(serverMeta).toBeTruthy()
+    const bobMember = await memberInfo("alice", serverId, actors.userId("bob"))
+    const todoRes = await fetch(`${WEB_URL}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${runnerKey}`,
+        "Content-Type": "application/json",
+        Origin: WEB_URL,
+      },
+      body: JSON.stringify({
+        channel: `/${serverMeta!.name}#${serverMeta!.discriminator}/${todoChannelName}`,
+        content: { text: "" },
+        question: {
+          mentions: [`@${bobMember.name}#${bobMember.discriminator}`],
+          summary: `Inbox Todo jump probe ${stamp}`,
+          questions: [{ question: "Confirm Inbox Todo jump?", options: [{ label: "Yes" }, { label: "No" }] }],
+        },
+        attachments: [],
+        seenUpToSeq: 0,
+        nonce: `inbox-todo-sweep:${crypto.randomUUID()}`,
+      }),
+    })
+    const todoRaw = await todoRes.text()
+    expect(todoRes.status, todoRaw).toBe(200)
+    const todoPayload = JSON.parse(todoRaw) as { state: string }
+    expect(todoPayload.state).toBe("sent")
+    const todoMessages = await jsonRequest<{ messages: Array<{ id: string }> }>(
+      "alice",
+      `/api/community/channels/${todoChId}/messages`,
+    )
+    const todoMsgId = todoMessages.messages.at(-1)?.id
+    if (!todoMsgId) throw new Error("Expected seeded Todo message id")
+
+    // Alice uploads a real 64x64 PNG image in mediaChId so Bob receives a visible image preview inside Inbox.
+    const png64x64 = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAeUlEQVR4nO3PwQkAIBDAsNvL7Rzat0P4CEKhA6Sz9vm64YIGtKABLWhACxrQgga0oAEtaEALGtCCBrSgAS1oQAsa0IIGtKABLWhACxrQgga0oAEtaEALGtCCBrSgAS1oQAsa0IIGtKABLWhACxrQgga0oAEtaEALHrvwQDGWF3tzjQAAAABJRU5ErkJggg==",
+      "base64",
+    )
+    const alice = await asUser("alice", { viewport: { width: 1280, height: 800 } })
+    await gotoAfterUserWsAuth(alice.page, `/c/channels/${serverId}/${mediaChId}`)
+    await alice.page.getByTestId(tid.composerFileInput).setInputFiles({
+      name: "inbox-lightbox-test.png",
+      mimeType: "image/png",
+      buffer: png64x64,
+    })
+    const aliceEditable = composerEditable(alice.page)
+    await aliceEditable.click()
+    await alice.page.keyboard.type(`Image overlay probe ${stamp}`)
+    const uploadPost = alice.page.waitForResponse((response) => (
+      response.request().method() === "POST"
+      && response.url().includes(`/api/community/channels/${mediaChId}/messages`)
+    ))
+    await alice.page.keyboard.press("Enter")
+    expect((await uploadPost).status()).toBe(201)
+
+    // Seed scrollChId last so it starts at deck slot 0 with plenty of vertical overflow.
+    for (let index = 1; index <= 16; index += 1) {
+      await seedMessage(
+        "alice",
+        scrollChId,
+        `Scroll memory message #${index} (${stamp}) — enough text to guarantee vertical overflow inside the Inbox card`,
+      )
+    }
+
+    const bob = await asUser("bob", { viewport: { width: 1280, height: 800 } })
+    await gotoAfterUserWsAuth(bob.page, `/c/channels/${serverId}/${homeId}`)
+
+    const inboxTrigger = bob.page.getByTestId(tid.inboxTrigger)
+    const inboxSurface = bob.page.getByTestId(tid.userBarExtension)
+    await inboxTrigger.click()
+    await expect(inboxSurface).toBeVisible()
+
+    // 1) Todo card appears first in Unreads deck; advance to scrollChId for scroll-memory checks.
+    const activeSlot = bob.page.getByTestId(tid.inboxUnreadDeck).locator('[data-deck-slot="0"]')
+    const todoCard = activeSlot.getByTestId(tid.inboxTodoCard(todoMsgId))
+    await expect(todoCard).toBeVisible()
+    await bob.page.getByTestId(tid.inboxDeckNext).click()
+
+    // Scroll memory across tab switches (Unreads -> Marked -> Unreads), close/reopen, and live WS update
+    const scrollCard = activeSlot.getByTestId(tid.inboxUnreadCard(scrollChId))
+    await expect(scrollCard).toBeVisible()
+    const scrollViewport = scrollCard.locator('[data-slot="inbox-card-preview"] [data-slot="scroll-area-viewport"]')
+    await expect.poll(() => scrollViewport.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(80)
+
+    const savedTop = await scrollViewport.evaluate((el) => {
+      const target = Math.min(el.scrollHeight - el.clientHeight, 160)
+      el.scrollTop = target
+      el.dispatchEvent(new Event("scroll", { bubbles: false }))
+      return el.scrollTop
+    })
+    expect(savedTop).toBeGreaterThanOrEqual(80)
+
+    await bob.page.getByRole("tab", { name: "Marked" }).click()
+    await expect(bob.page.getByTestId(tid.inboxTabScroll("marked"))).toContainText(`Marked jump target ${stamp}`)
+    await bob.page.getByRole("tab", { name: "Unreads" }).click()
+    await expect(todoCard).toBeVisible()
+    await bob.page.getByTestId(tid.inboxDeckNext).click()
+    await expect(scrollCard).toBeVisible()
+    await expect.poll(() => scrollViewport.evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(savedTop - 4)
+
+    // Close and reopen Inbox -> scroll offset is restored on scrollCard
+    await inboxTrigger.click()
+    await expect(inboxSurface).toHaveCount(0)
+    await inboxTrigger.click()
+    await expect(todoCard).toBeVisible()
+    await bob.page.getByTestId(tid.inboxDeckNext).click()
+    await expect(scrollCard).toBeVisible()
+    await expect.poll(() => scrollViewport.evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(savedTop - 4)
+
+    // Live WS update does not reset scroll position
+    const liveAfterRestore = `Live update preserves restored scroll ${stamp}`
+    await seedMessage("alice", scrollChId, liveAfterRestore)
+    await expect(scrollCard).toContainText(liveAfterRestore)
+    const afterLiveTop = await scrollViewport.evaluate((el) => el.scrollTop)
+    expect(Math.abs(afterLiveTop - savedTop)).toBeLessThanOrEqual(4)
+
+    // 2) In-card overlays (Emoji picker, Image Lightbox + Escape + backdrop click) must keep Inbox open
+    await bob.page.getByTestId(tid.inboxDeckNext).click()
+    const mediaCard = activeSlot.getByTestId(tid.inboxUnreadCard(mediaChId))
+    await expect(mediaCard).toBeVisible()
+    await expect(mediaCard).toContainText(`Image overlay probe ${stamp}`)
+
+    const mediaRow = mediaCard.locator("[data-message-renderer]").first()
+    await mediaRow.hover()
+    await mediaCard.getByRole("button", { name: "Add reaction" }).first().click()
+    await expect(bob.page.locator('[data-slot="popover-content"]:not([data-alook-userbar-popover])')).toBeVisible()
+    await bob.page.keyboard.press("Escape")
+    await expect(bob.page.locator('[data-slot="popover-content"]:not([data-alook-userbar-popover])')).toHaveCount(0)
+    await expect(inboxSurface).toBeVisible()
+
+    // Open Image Lightbox from Inbox -> Escape closes only Lightbox, backdrop click closes only Lightbox
+    const imageButton = mediaCard.getByRole("button", { name: "Open inbox-lightbox-test.png" })
+    await expect(imageButton).toBeVisible()
+    await imageButton.click()
+    const lightbox = bob.page.locator('[data-slot="dialog-content"]')
+    await expect(lightbox).toBeVisible()
+    await bob.page.keyboard.press("Escape")
+    await expect(lightbox).toHaveCount(0)
+    await expect(inboxSurface).toBeVisible()
+
+    await imageButton.click()
+    await expect(lightbox).toBeVisible()
+    const backdrop = bob.page.locator('[data-slot="dialog-overlay"]')
+    await backdrop.click({ position: { x: 12, y: 12 }, force: true })
+    await expect(lightbox).toHaveCount(0)
+    await expect(inboxSurface).toBeVisible()
+
+    // With no child overlay open, Escape from inside desktop Inbox must dismiss Inbox cleanly
+    await bob.page.keyboard.press("Escape")
+    await expect(inboxSurface).toHaveCount(0)
+    await inboxTrigger.click()
+    await expect(inboxSurface).toBeVisible()
+
+    // 3) Desktop Todo jump + Marked jump close Inbox and land on their target messages
+    await bob.page.getByTestId(tid.inboxDeckDots).locator("button").first().click()
+    await expect(todoCard).toBeVisible()
+    await bob.page.getByTestId(tid.inboxTodoOpen(todoMsgId)).click()
+    await expect(inboxSurface).toHaveCount(0)
+    await expect(bob.page).toHaveURL(new RegExp(`/c/channels/${serverId}/${todoChId}(\\?seq=\\d+)?$`))
+    await expect(bob.page.getByTestId(tid.message(todoMsgId))).toBeVisible()
+
+    await inboxTrigger.click()
+    await expect(inboxSurface).toBeVisible()
+    await bob.page.getByRole("tab", { name: "Marked" }).click()
+    const markedCard = bob.page.getByTestId(tid.inboxTabScroll("marked")).locator('[data-deck-slot="0"]').getByRole("article")
+    await expect(markedCard).toBeVisible()
+    await markedCard.locator("header button").first().click()
+    await expect(inboxSurface).toHaveCount(0)
+    await expect(bob.page).toHaveURL(new RegExp(`/c/channels/${serverId}/${markedChId}(\\?seq=\\d+)?$`))
+    await expect(bob.page.getByTestId(tid.message(markedMsgId))).toBeVisible()
+
+    // 4) Mobile viewport Todo jump + Marked jump + Unreads channel jump (Inbox lives on the mobile drawer route /c/channels/:serverId)
+    await bob.page.setViewportSize({ width: 390, height: 844 })
+    await gotoAfterUserWsAuth(bob.page, `/c/channels/${serverId}`)
+    await inboxTrigger.click()
+    await expect(inboxSurface).toBeVisible()
+    await bob.page.getByRole("tab", { name: "Unreads" }).click()
+    await expect(activeSlot.getByTestId(tid.inboxTodoCard(todoMsgId))).toBeVisible()
+    await bob.page.getByTestId(tid.inboxTodoOpen(todoMsgId)).click()
+    await expect(inboxSurface).toHaveCount(0)
+    await expect(bob.page).toHaveURL(new RegExp(`/c/channels/${serverId}/${todoChId}(\\?seq=\\d+)?$`))
+    await expect(bob.page.getByTestId(tid.message(todoMsgId))).toBeVisible()
+
+    await gotoAfterUserWsAuth(bob.page, `/c/channels/${serverId}`)
+    await inboxTrigger.click()
+    await expect(inboxSurface).toBeVisible()
+    await bob.page.getByRole("tab", { name: "Marked" }).click()
+    const mobileMarkedCard = bob.page.getByTestId(tid.inboxTabScroll("marked")).locator('[data-deck-slot="0"]').getByRole("article")
+    await expect(mobileMarkedCard).toBeVisible()
+    await mobileMarkedCard.locator("header button").first().click()
+    await expect(inboxSurface).toHaveCount(0)
+    await expect(bob.page).toHaveURL(new RegExp(`/c/channels/${serverId}/${markedChId}(\\?seq=\\d+)?$`))
+    await expect(bob.page.getByTestId(tid.message(markedMsgId))).toBeVisible()
+
+    await gotoAfterUserWsAuth(bob.page, `/c/channels/${serverId}`)
+    await inboxTrigger.click()
+    await expect(inboxSurface).toBeVisible()
+    await bob.page.getByRole("tab", { name: "Unreads" }).click()
+    await expect(activeSlot.getByTestId(tid.inboxTodoCard(todoMsgId))).toBeVisible()
+    await bob.page.getByTestId(tid.inboxDeckDots).locator("button").nth(1).click()
+    const activeUnreadCard = activeSlot.getByTestId(tid.inboxUnreadCard(scrollChId))
+    await expect(activeUnreadCard).toBeVisible()
+    await bob.page.getByTestId(tid.inboxUnreadChannel(scrollChId)).click()
+    await expect(inboxSurface).toHaveCount(0)
+    await expect(bob.page).toHaveURL(new RegExp(`/c/channels/${serverId}/${scrollChId}$`))
+  })
+
+  test("interrupts an in-flight mobile Inbox deck settle on rapid back-to-back touch swipes without stalling", async ({ caseActors }) => {
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser } = actors
+    const { seedChannel, seedJoinServer, seedMessage, seedServer } = actors.seed
+
+    const stamp = Date.now()
+    const serverId = await seedServer("alice", `Inbox fast interrupt ${stamp}`)
+    const ch1 = await seedChannel("alice", serverId, `fast-1-${stamp}`)
+    const ch2 = await seedChannel("alice", serverId, `fast-2-${stamp}`)
+    const ch3 = await seedChannel("alice", serverId, `fast-3-${stamp}`)
+    const ch4 = await seedChannel("alice", serverId, `fast-4-${stamp}`)
+    await seedJoinServer("alice", "bob", serverId)
+
+    await seedMessage("alice", ch1, `Fast card 1 ${stamp}`)
+    await seedMessage("alice", ch2, `Fast card 2 ${stamp}`)
+    await seedMessage("alice", ch3, `Fast card 3 ${stamp}`)
+    await seedMessage("alice", ch4, `Fast card 4 ${stamp}`)
+
+    const bob = await asUser("bob", {
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    })
+    await installInputCapability(bob.page, false)
+    await gotoAfterUserWsAuth(bob.page, `/c/channels/${serverId}`)
+    await ignoreNextDevToolsPointerCapture(bob.page)
+
+    await bob.page.getByTestId(tid.inboxTrigger).tap()
+    const extension = bob.page.getByTestId(tid.userBarExtension)
+    await expect(extension).toBeVisible()
+    await waitForElementMotion(extension)
+    const deck = bob.page.getByTestId(tid.inboxUnreadDeck)
+    await expect(deck).toBeVisible()
+    await expect(bob.page.getByTestId(tid.inboxDeckDots).locator("button")).toHaveCount(4)
+
+    const activeDotIndex = () => bob.page.getByTestId(tid.inboxDeckDots).evaluate((pill) => {
+      const buttons = Array.from(pill.querySelectorAll("button"))
+      return buttons.findIndex((button) => button.getAttribute("aria-current") === "true")
+    })
+    const viewport = deck.locator("[data-deck-phase]")
+    const input = await bob.context.newCDPSession(bob.page)
+
+    const fireQuickSwipeNext = async () => {
+      const preview = deck.locator('[data-deck-slot="0"] [data-slot="inbox-card-preview"]')
+      const box = await preview.boundingBox()
+      expect(box).not.toBeNull()
+      const startX = box!.x + box!.width * 0.82
+      const endX = box!.x + box!.width * 0.12
+      const y = box!.y + box!.height * 0.5
+      await input.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: startX, y, id: 1 }],
+      })
+      for (let step = 1; step <= 4; step += 1) {
+        const x = startX + ((endX - startX) * step) / 4
+        await input.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x, y, id: 1 }],
+        })
+      }
+      await input.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      })
+    }
+
+    try {
+      await expect.poll(activeDotIndex).toBe(0)
+      // Swipe #1 enters settling; immediately fire swipe #2 mid-settle without waiting for idle.
+      await fireQuickSwipeNext()
+      await expect(viewport).toHaveAttribute("data-deck-phase", "settling")
+      await fireQuickSwipeNext()
+
+      await expect.poll(activeDotIndex).toBe(2)
+      await expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+    } finally {
+      await input.detach()
+    }
   })
 })

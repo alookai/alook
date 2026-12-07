@@ -237,4 +237,57 @@ describe("UserBarPopover", () => {
       matchMediaSpy.mockRestore()
     }
   })
+
+  it("cancels desktop Inbox outside-press and Escape while a child overlay or backdrop is open", () => {
+    popoverPropsSpy.mockClear()
+    const onDismiss = vi.fn()
+    const onEscape = vi.fn()
+    const dialogOverlay = document.createElement("div")
+    dialogOverlay.setAttribute("data-slot", "dialog-overlay")
+    const dialogContent = document.createElement("div")
+    dialogContent.setAttribute("data-slot", "dialog-content")
+    document.body.appendChild(dialogOverlay)
+    document.body.appendChild(dialogContent)
+    const renderer = render(
+      <UserBarPopover open anchor={{ current: null }} inbox onDismiss={onDismiss} onEscape={onEscape}>
+        <div data-testid="community-user-bar-extension">
+          <button type="button" data-testid="inbox-inner-focus">Inbox</button>
+        </div>
+      </UserBarPopover>,
+    )
+    try {
+      const innerFocus = renderer.getByTestId("inbox-inner-focus")
+      const onOpenChange = popoverPropsSpy.mock.calls.at(-1)?.[0].onOpenChange as (
+        open: boolean,
+        details: { reason: string; event: Event; cancel: () => void },
+      ) => void
+
+      const overlayCancel = vi.fn()
+      onOpenChange(false, { reason: "outside-press", event: { target: dialogOverlay } as unknown as Event, cancel: overlayCancel })
+      expect(overlayCancel).toHaveBeenCalledOnce()
+      expect(onDismiss).not.toHaveBeenCalled()
+
+      const escapeCancel = vi.fn()
+      onOpenChange(false, { reason: "escape-key", event: { target: innerFocus } as unknown as Event, cancel: escapeCancel })
+      expect(escapeCancel).toHaveBeenCalledOnce()
+      expect(onEscape).not.toHaveBeenCalled()
+
+      // Closing/removed child overlay must allow Escape from inside Inbox to dismiss Inbox cleanly
+      dialogContent.setAttribute("data-closed", "")
+      const escapeWhileClosing = vi.fn()
+      onOpenChange(false, { reason: "escape-key", event: { target: innerFocus } as unknown as Event, cancel: escapeWhileClosing })
+      expect(escapeWhileClosing).not.toHaveBeenCalled()
+      expect(onEscape).toHaveBeenCalledTimes(1)
+
+      dialogContent.remove()
+      const escapeAfterClose = vi.fn()
+      onOpenChange(false, { reason: "escape-key", event: { target: innerFocus } as unknown as Event, cancel: escapeAfterClose })
+      expect(escapeAfterClose).not.toHaveBeenCalled()
+      expect(onEscape).toHaveBeenCalledTimes(2)
+    } finally {
+      renderer.unmount()
+      dialogOverlay.remove()
+      dialogContent.remove()
+    }
+  })
 })

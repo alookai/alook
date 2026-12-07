@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
 import {
+  hasOpenInboxChildOverlay,
   installInboxOutsideDismissGuard,
   isInboxOutsideDismissExempt,
 } from "./use-inbox-outside-dismiss"
@@ -68,6 +69,16 @@ describe("use-inbox-outside-dismiss", () => {
     const sheetButton = document.createElement("button")
     sheet.appendChild(sheetButton)
     expect(isInboxOutsideDismissExempt(sheetButton)).toBe(true)
+
+    for (const overlaySlot of ["dialog-overlay", "alert-dialog-overlay", "sheet-overlay", "popover-backdrop"]) {
+      const overlay = track(document.createElement("div"))
+      overlay.setAttribute("data-slot", overlaySlot)
+      expect(isInboxOutsideDismissExempt(overlay)).toBe(true)
+    }
+
+    const viewport = track(document.createElement("div"))
+    viewport.className = "app-safe-overlay-viewport"
+    expect(isInboxOutsideDismissExempt(viewport)).toBe(true)
 
     const channelLink = track(document.createElement("a"))
     channelLink.href = "#channel"
@@ -169,5 +180,35 @@ describe("use-inbox-outside-dismiss", () => {
     } finally {
       cleanup()
     }
+  })
+
+  it("detects open Inbox child overlays while ignoring the UserBar popover, Inbox descendants, and closed/hidden overlays", () => {
+    expect(hasOpenInboxChildOverlay(document)).toBe(false)
+
+    const userBarPopover = track(document.createElement("div"))
+    userBarPopover.setAttribute("data-slot", "popover-content")
+    userBarPopover.setAttribute("data-alook-userbar-popover", "")
+    expect(hasOpenInboxChildOverlay(document)).toBe(false)
+
+    const inboxShell = track(document.createElement("div"))
+    inboxShell.setAttribute("data-testid", tid.userBarExtension)
+    const nested = document.createElement("div")
+    nested.setAttribute("data-slot", "popover-content")
+    inboxShell.appendChild(nested)
+    expect(hasOpenInboxChildOverlay(document)).toBe(false)
+
+    const closingLightbox = track(document.createElement("div"))
+    closingLightbox.setAttribute("data-slot", "dialog-content")
+    closingLightbox.setAttribute("data-closed", "")
+    expect(hasOpenInboxChildOverlay(document)).toBe(false)
+
+    const hiddenSheet = track(document.createElement("div"))
+    hiddenSheet.setAttribute("data-slot", "sheet-content")
+    hiddenSheet.setAttribute("hidden", "")
+    expect(hasOpenInboxChildOverlay(document)).toBe(false)
+
+    const lightbox = track(document.createElement("div"))
+    lightbox.setAttribute("data-slot", "dialog-content")
+    expect(hasOpenInboxChildOverlay(document)).toBe(true)
   })
 })
