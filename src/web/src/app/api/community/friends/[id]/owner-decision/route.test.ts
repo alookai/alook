@@ -6,15 +6,9 @@ const mockBroadcastToUser = vi.fn(async () => undefined)
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityFriendship: { ownerDecideOnRow: (...a: unknown[]) => mockOwnerDecideOnRow(...a) },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityFriendship: { ownerDecideOnRow: (...a: unknown[]) => mockOwnerDecideOnRow(...a) },
+}))
 
 vi.mock("@/lib/broadcast", () => ({
   broadcastToUser: (...a: unknown[]) => mockBroadcastToUser(...a),
@@ -26,14 +20,6 @@ vi.mock("@/lib/middleware/auth", () => ({
     return ({ context: { env: {}, userId: "owner_bob", email: "b@t.com", user: { isBot: false } } })
   } },
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { POST } from "./route"
 

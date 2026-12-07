@@ -24,17 +24,9 @@ vi.mock("@/lib/middleware/auth", async () => {
   }
 })
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityInvite: {
-        useInvite: (...a: unknown[]) => mockUseInvite(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityInvite: { useInvite: (...a: unknown[]) => mockUseInvite(...a) },
+}))
 
 async function callPOST(token: string) {
   const { POST } = await import("./route")

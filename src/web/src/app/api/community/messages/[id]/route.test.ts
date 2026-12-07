@@ -58,50 +58,18 @@ vi.mock("@/lib/community/fanout", () => ({
   broadcastDeliveriesSafe: (...a: unknown[]) => mockBroadcastDeliveriesSafe(...a),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityUserProfile: { getResourceProfiles: async (_db: unknown, ids: string[]) => ids.map(id => ({ id, name: "Alice", discriminator: "0042", avatar: null, avatarVersion: 0 })) },
-      communityChannel: {
-        getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a),
-        getChannelType: (...a: unknown[]) => mockGetChannelType(...a),
-        getChannel: (...a: unknown[]) => mockGetChannel(...a),
-        getThreadChannelByParentMessage: (...a: unknown[]) => mockGetThreadChannelByParentMessage(...a),
-        isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a),
-        getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a),
-      },
-      communityMessage: {
-        getMessage: (...a: unknown[]) => mockGetMessage(...a),
-        getMessagesByIdsInScope: (...a: unknown[]) => mockGetMessagesByIdsInScope(...a),
-        getMessageByChannelAndSeq: (...a: unknown[]) => mockGetMessageByChannelAndSeq(...a),
-      },
-      communityAgentInbox: {
-        toAgentMessage: (...a: unknown[]) => mockToAgentMessage(...a),
-      },
-      communityAttachment: {
-        listByMessageIds: (...a: unknown[]) => mockListByMessageIds(...a),
-      },
-      communityReaction: {
-        listReactionsByMessageIds: (...a: unknown[]) => mockListReactionsByMessageIds(...a),
-      },
-      communityMember: {
-        getMember: (...a: unknown[]) => mockGetMember(...a),
-      },
-      communityForumPostDelete: {
-        deleteForumPost: (...a: unknown[]) => mockDeleteForumPost(...a),
-      },
-      communityDm: {
-        getDM: (...a: unknown[]) => mockGetDM(...a),
-        getDMPeer: (...a: unknown[]) => mockGetDMPeer(...a),
-      },
-      communityFriendship: {
-        isBlocked: (...a: unknown[]) => mockIsBlocked(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityUserProfile: { getResourceProfiles: async (_db: unknown, ids: string[]) => ids.map(id => ({ id, name: "Alice", discriminator: "0042", avatar: null, avatarVersion: 0 })) },
+  communityChannel: { getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), getChannelType: (...a: unknown[]) => mockGetChannelType(...a), getChannel: (...a: unknown[]) => mockGetChannel(...a), getThreadChannelByParentMessage: (...a: unknown[]) => mockGetThreadChannelByParentMessage(...a), isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },
+  communityMessage: { getMessage: (...a: unknown[]) => mockGetMessage(...a), getMessagesByIdsInScope: (...a: unknown[]) => mockGetMessagesByIdsInScope(...a), getMessageByChannelAndSeq: (...a: unknown[]) => mockGetMessageByChannelAndSeq(...a) },
+  communityAgentInbox: { toAgentMessage: (...a: unknown[]) => mockToAgentMessage(...a) },
+  communityAttachment: { listByMessageIds: (...a: unknown[]) => mockListByMessageIds(...a) },
+  communityReaction: { listReactionsByMessageIds: (...a: unknown[]) => mockListReactionsByMessageIds(...a) },
+  communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a) },
+  communityForumPostDelete: { deleteForumPost: (...a: unknown[]) => mockDeleteForumPost(...a) },
+  communityDm: { getDM: (...a: unknown[]) => mockGetDM(...a), getDMPeer: (...a: unknown[]) => mockGetDMPeer(...a) },
+  communityFriendship: { isBlocked: (...a: unknown[]) => mockIsBlocked(...a) },
+}, { replace: true }))
 
 // Dual-actor: crk_ bearer → bot (folded resolve), else human. Human arm carries
 // messageId in the path; bot arm carries ref+seq on the query.
@@ -122,14 +90,6 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     } })
   } }),
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { DELETE, GET } from "./route"
 

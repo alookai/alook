@@ -3,10 +3,6 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/share
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 const mockResolveChannelAccessContext = vi.fn()
 const mockGetMember = vi.fn()
 const mockGetChannel = vi.fn()
@@ -46,42 +42,16 @@ vi.mock("@/lib/community/member-presence", async () => {
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityChannel: {
-        getChannel: (...a: unknown[]) => mockGetChannel(...a),
-        getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a),
-        resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a),
-        createChannelMember: (...a: unknown[]) => mockCreateChannelMember(...a),
-        listChannelMembers: (...a: unknown[]) => mockListChannelMembers(...a),
-        getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a),
-      },
-      communityMember: {
-        getMember: (...a: unknown[]) => mockGetMember(...a),
-        getMembersByUserIds: (...a: unknown[]) => mockGetMembersByUserIds(...a),
-      },
-      communityMembersResolver: {
-        resolveScopeMembers: (...a: unknown[]) => mockResolveScopeMembers(...a),
-      },
-      communityGroupDm: {
-        listGroupDmMembersWithMeta: (...a: unknown[]) => mockListGroupDmMembersWithMeta(...a),
-      },
-      communityUserProfile: {
-        getProfilesByUserIds: (...a: unknown[]) => mockGetProfilesByUserIds(...a),
-      },
-      communityThread: {
-        addThreadParticipants: (...a: unknown[]) => mockAddThreadParticipants(...a),
-        listThreadParticipants: (...a: unknown[]) => mockListThreadParticipants(...a),
-        listThreadParticipantUserIds: (...a: unknown[]) => mockListThreadParticipantUserIds(...a),
-      },
-      communityServer: { getServer: (...a: unknown[]) => mockGetServer(...a) },
-      user: { getUsersByIds: (...a: unknown[]) => mockGetUsersByIds(...a) },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityChannel: { getChannel: (...a: unknown[]) => mockGetChannel(...a), getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a), createChannelMember: (...a: unknown[]) => mockCreateChannelMember(...a), listChannelMembers: (...a: unknown[]) => mockListChannelMembers(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },
+  communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a), getMembersByUserIds: (...a: unknown[]) => mockGetMembersByUserIds(...a) },
+  communityMembersResolver: { resolveScopeMembers: (...a: unknown[]) => mockResolveScopeMembers(...a) },
+  communityGroupDm: { listGroupDmMembersWithMeta: (...a: unknown[]) => mockListGroupDmMembersWithMeta(...a) },
+  communityUserProfile: { getProfilesByUserIds: (...a: unknown[]) => mockGetProfilesByUserIds(...a) },
+  communityThread: { addThreadParticipants: (...a: unknown[]) => mockAddThreadParticipants(...a), listThreadParticipants: (...a: unknown[]) => mockListThreadParticipants(...a), listThreadParticipantUserIds: (...a: unknown[]) => mockListThreadParticipantUserIds(...a) },
+  communityServer: { getServer: (...a: unknown[]) => mockGetServer(...a) },
+  user: { getUsersByIds: (...a: unknown[]) => mockGetUsersByIds(...a) },
+}))
 
 vi.mock("@/lib/community/fanout", () => ({
   broadcastToUserSafe: (...a: unknown[]) => mockBroadcastToUserSafe(...a),
@@ -105,14 +75,6 @@ vi.mock("@/lib/middleware/community-actor", () => ({
       : null
   },
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { GET, POST } from "./route"
 

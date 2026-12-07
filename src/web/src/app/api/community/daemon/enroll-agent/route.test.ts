@@ -13,24 +13,11 @@ const mockFindCred = vi.fn()
 const mockGetUserInternal = vi.fn()
 const mockGetBotBinding = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<any>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityMachine: {
-        mintAgentRunnerKey: (...a: unknown[]) => mockMint(...a),
-        findActiveCredentialByBearer: (...a: unknown[]) => mockFindCred(...a),
-      },
-      user: {
-        getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a),
-      },
-      communityBot: {
-        getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMachine: { mintAgentRunnerKey: (...a: unknown[]) => mockMint(...a), findActiveCredentialByBearer: (...a: unknown[]) => mockFindCred(...a) },
+  user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
+  communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
+}))
 
 import { POST } from "./route"
 

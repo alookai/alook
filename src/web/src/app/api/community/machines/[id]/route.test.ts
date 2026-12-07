@@ -23,27 +23,10 @@ vi.mock("@opennextjs/cloudflare", () => ({
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityBot: {
-        getMachineForOwner: (...args: unknown[]) => mockGetMachineForOwner(...args),
-        getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args),
-        listBotsBoundToMachine: (...args: unknown[]) => mockListBotsBoundToMachine(...args),
-        listBotServerMemberships: (...args: unknown[]) => mockListBotServerMemberships(...args),
-        softDeleteBot: (...args: unknown[]) => mockSoftDeleteBot(...args),
-      },
-      communityMachine: {
-        getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args),
-        revokeCredentialsForMachine: (...args: unknown[]) => mockRevokeCredentialsForMachine(...args),
-        revokeRunnerKeysForMachine: (...args: unknown[]) => mockRevokeRunnerKeysForMachine(...args),
-        deleteMachineForUser: (...args: unknown[]) => mockDeleteMachineForUser(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityBot: { getMachineForOwner: (...args: unknown[]) => mockGetMachineForOwner(...args), getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args), listBotsBoundToMachine: (...args: unknown[]) => mockListBotsBoundToMachine(...args), listBotServerMemberships: (...args: unknown[]) => mockListBotServerMemberships(...args), softDeleteBot: (...args: unknown[]) => mockSoftDeleteBot(...args) },
+  communityMachine: { getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args), revokeCredentialsForMachine: (...args: unknown[]) => mockRevokeCredentialsForMachine(...args), revokeRunnerKeysForMachine: (...args: unknown[]) => mockRevokeRunnerKeysForMachine(...args), deleteMachineForUser: (...args: unknown[]) => mockDeleteMachineForUser(...args) },
+}))
 
 vi.mock("@/lib/community/machine-disconnect", () => ({
   forceCloseCommunityMachinesByDoNames: (...args: unknown[]) =>
@@ -67,15 +50,6 @@ vi.mock("@/lib/middleware/auth", () => ({
     } })
   } },
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) =>
-      NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { DELETE, GET } from "./route"
 import { GET as modelOptionsGET } from "./models/route"

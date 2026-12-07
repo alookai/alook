@@ -12,52 +12,22 @@ const mockToAgentMessages = vi.fn()
 const mockListByMessageIds = vi.fn()
 const mockGetMessageResources = vi.fn()
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityMessageMark: {
-        listOtherBotMarks: (...args: unknown[]) => mockOtherBotMarks(...args),
-        listMarksForUser: (...args: unknown[]) => mockListMarksForUser(...args),
-      },
-      communityAgentInbox: {
-        listAccessVisibleAnchorScopeForUser: (...args: unknown[]) => mockListAccessVisibleAnchorScope(...args),
-        toAgentMessages: (...args: unknown[]) => mockToAgentMessages(...args),
-      },
-      communityMessage: { getMessagesByIdsInChannels: async (db: unknown, ids: string[], channels: string[]) => (await mockGetMessageResources(db, ids, channels)).filter((row: { id: string; channelId: string }) => ids.includes(row.id) && channels.includes(row.channelId)) },
-      communityReaction: { listReactionsByMessageIds: vi.fn(async () => []) },
-      communityUserProfile: { getResourceProfiles: vi.fn(async (_db: unknown, ids: string[]) => ids.map(id => ({ id, name: "Alice", discriminator: "0001", avatar: null, avatarVersion: 0 }))), getProfilesByUserIds: vi.fn(async () => []) },
-      user: { getUsersByIds: vi.fn(async (_db: unknown, ids: string[]) => ids.map(id => ({ id, name: id === "u-alice" ? "Alice" : "Viewer", discriminator: "0001", image: null, avatarVersion: 0 }))) },
-      communityAttachment: {
-        listByMessageIds: (...args: unknown[]) => mockListByMessageIds(...args),
-      },
-      communityChannel: {
-        listReadableMessageChannelsForUser: vi.fn(async (_db: unknown, _viewer: string, ids: string[]) => ids.map(id => channelResourceFixture({ id, serverId: "s1", type: id === "c1" ? "thread" : "text", name: id === "c1" ? "general" : "Parent", parentChannelId: id === "c1" ? "parent1" : null, parentMessageId: id === "c1" ? "opener" : null }))),
-        listChannelMembershipsForUserInChannels: vi.fn(async () => []),
-        getChannelsByIds: (...args: unknown[]) => mockGetChannelsByIds(...args),
-      },
-      communityServer: {
-        listUserServers: vi.fn(async () => [{ ...serverResourceFixture({ id: "s1", ownerId: "u1" }), role: "owner", memberId: "server-member" }]),
-        getServersByIds: (...args: unknown[]) => mockGetServersByIds(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMessageMark: { listOtherBotMarks: (...args: unknown[]) => mockOtherBotMarks(...args), listMarksForUser: (...args: unknown[]) => mockListMarksForUser(...args) },
+  communityAgentInbox: { listAccessVisibleAnchorScopeForUser: (...args: unknown[]) => mockListAccessVisibleAnchorScope(...args), toAgentMessages: (...args: unknown[]) => mockToAgentMessages(...args) },
+  communityMessage: { getMessagesByIdsInChannels: async (db: unknown, ids: string[], channels: string[]) => (await mockGetMessageResources(db, ids, channels)).filter((row: { id: string; channelId: string }) => ids.includes(row.id) && channels.includes(row.channelId)) },
+  communityReaction: { listReactionsByMessageIds: vi.fn(async () => []) },
+  communityUserProfile: { getResourceProfiles: vi.fn(async (_db: unknown, ids: string[]) => ids.map(id => ({ id, name: "Alice", discriminator: "0001", avatar: null, avatarVersion: 0 }))), getProfilesByUserIds: vi.fn(async () => []) },
+  user: { getUsersByIds: vi.fn(async (_db: unknown, ids: string[]) => ids.map(id => ({ id, name: id === "u-alice" ? "Alice" : "Viewer", discriminator: "0001", image: null, avatarVersion: 0 }))) },
+  communityAttachment: { listByMessageIds: (...args: unknown[]) => mockListByMessageIds(...args) },
+  communityChannel: { listReadableMessageChannelsForUser: vi.fn(async (_db: unknown, _viewer: string, ids: string[]) => ids.map(id => channelResourceFixture({ id, serverId: "s1", type: id === "c1" ? "thread" : "text", name: id === "c1" ? "general" : "Parent", parentChannelId: id === "c1" ? "parent1" : null, parentMessageId: id === "c1" ? "opener" : null }))), listChannelMembershipsForUserInChannels: vi.fn(async () => []), getChannelsByIds: (...args: unknown[]) => mockGetChannelsByIds(...args) },
+  communityServer: { listUserServers: vi.fn(async () => [{ ...serverResourceFixture({ id: "s1", ownerId: "u1" }), role: "owner", memberId: "server-member" }]), getServersByIds: (...args: unknown[]) => mockGetServersByIds(...args) },
+}, { replace: true }))
 
 vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceAccess: async (_db: unknown, id: string) => ({ ok: true, value: { channel: channelResourceFixture({ id, serverId: "s1", type: id === "c1" ? "thread" : "text", name: id === "c1" ? "general" : "Parent", parentChannelId: id === "c1" ? "parent1" : null, parentMessageId: id === "c1" ? "opener" : null }) } }) }))
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } })
-  } },
-}))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
 
 vi.mock("@/lib/middleware/community-actor", () => ({
   communityActorPolicy: () => ({ resolve: async (req: any) => {
@@ -72,14 +42,6 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     } })
   } }),
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { GET } from "./route"
 

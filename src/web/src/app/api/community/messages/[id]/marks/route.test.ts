@@ -7,28 +7,12 @@ const mockIsMessageMarked = vi.fn()
 const mockGetMessage = vi.fn()
 const mockRequireMessageSurfaceAccess = vi.fn()
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityMessageMark: {
-        markMessage: (...args: unknown[]) => mockMarkMessage(...args),
-        unmarkMessage: (...args: unknown[]) => mockUnmarkMessage(...args),
-        isMessageMarked: (...args: unknown[]) => mockIsMessageMarked(...args),
-      },
-      communityMessage: {
-        getMessage: (...args: unknown[]) => mockGetMessage(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMessageMark: { markMessage: (...args: unknown[]) => mockMarkMessage(...args), unmarkMessage: (...args: unknown[]) => mockUnmarkMessage(...args), isMessageMarked: (...args: unknown[]) => mockIsMessageMarked(...args) },
+  communityMessage: { getMessage: (...args: unknown[]) => mockGetMessage(...args) },
+}))
 
 vi.mock("@/lib/community/permissions", () => ({
   requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args),
@@ -44,14 +28,6 @@ vi.mock("@/lib/middleware/auth", () => ({
     return ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } })
   } },
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { PUT, DELETE, GET } from "./route"
 

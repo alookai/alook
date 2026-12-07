@@ -10,32 +10,10 @@ vi.mock("@/lib/db", () => ({ getDb: () => ({}), getPrimaryDb: () => ({}) }));
 vi.mock("@/lib/community/diagnostic-report-push", () => ({
   pushDiagnosticReportToMachine: (...args: unknown[]) => pushDiagnostic(...args),
 }));
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: NextRequest) => {
-
-    return ({ context: {
-      env: { DB: {} },
-      userId: "owner_1",
-      email: "owner@example.test",
-
-    } });
-  } },
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "owner_1", email: "owner@example.test" }));
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityDiagnosticReport: { createOrGetPendingDiagnosticReport: (...args: unknown[]) => createOrGet(...args), failPendingDiagnosticReport: (...args: unknown[]) => failPending(...args), getDiagnosticReportForOwner: (...args: unknown[]) => getForOwner(...args) },
 }));
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared");
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityDiagnosticReport: {
-        ...actual.queries.communityDiagnosticReport,
-        createOrGetPendingDiagnosticReport: (...args: unknown[]) => createOrGet(...args),
-        failPendingDiagnosticReport: (...args: unknown[]) => failPending(...args),
-        getDiagnosticReportForOwner: (...args: unknown[]) => getForOwner(...args),
-      },
-    },
-  };
-});
 
 import { POST } from "./route";
 import { queries } from "@alook/shared";

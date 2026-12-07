@@ -1,10 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 const mockGetMember = vi.fn()
 const mockResolveServerByNameForMember = vi.fn()
 const mockRemoveMemberAndOwnerBots = vi.fn()
@@ -15,22 +11,10 @@ const mockBroadcastToUserSafe = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityMember: {
-        getMember: (...a: unknown[]) => mockGetMember(...a),
-        removeMemberAndOwnerBots: (...a: unknown[]) => mockRemoveMemberAndOwnerBots(...a),
-        listOwnerBotsInServer: (...a: unknown[]) => mockListOwnerBotsInServer(...a),
-      },
-      communityServer: {
-        resolveServerByNameForMember: (...a: unknown[]) => mockResolveServerByNameForMember(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a), removeMemberAndOwnerBots: (...a: unknown[]) => mockRemoveMemberAndOwnerBots(...a), listOwnerBotsInServer: (...a: unknown[]) => mockListOwnerBotsInServer(...a) },
+  communityServer: { resolveServerByNameForMember: (...a: unknown[]) => mockResolveServerByNameForMember(...a) },
+}))
 
 vi.mock("@/lib/community/fanout", () => ({
   publishServerMemberLeaves: (...args: unknown[]) => mockPublishLeaves(...args),
@@ -51,15 +35,6 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     } })
   } }),
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) =>
-      NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { POST } from "./route"
 

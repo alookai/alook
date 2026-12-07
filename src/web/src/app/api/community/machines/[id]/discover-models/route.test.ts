@@ -4,10 +4,9 @@ import { NextRequest } from "next/server"
 const mocks = vi.hoisted(() => ({ machine: vi.fn(), dispatch: vi.fn(), bot: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getDb: () => ({ authDb: true }), getPrimaryDb: () => ({ db: true }) }))
 vi.mock("@/lib/broadcast", () => ({ wsDoFetch: mocks.dispatch }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return { ...actual, queries: { ...actual.queries, communityMachine: { getMachineByIdForUser: mocks.machine } } }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMachine: { getMachineByIdForUser: mocks.machine },
+}))
 vi.mock("@/lib/middleware/auth", () => ({
   resolveHumanAuth: async () => ({ context: { env: { DB: {} }, userId: "owner" } }),
 }))
@@ -61,7 +60,6 @@ describe("model discovery owner route", () => {
     expect(mocks.dispatch).not.toHaveBeenCalled()
   })
 })
-
 
 describe("bot model discovery error and dispatch contract", () => {
   const botRequest = () => new NextRequest("http://localhost/api/community/machines/machine/discover-models", { method: "POST", headers: { authorization: "Bearer crk_synthetic" }, body: JSON.stringify(payload) })

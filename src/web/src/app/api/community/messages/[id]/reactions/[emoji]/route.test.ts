@@ -1,10 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}));
-
 const mockGetMessage = vi.fn();
 const mockGetChannelType = vi.fn();
 const mockRequireSurfaceAccess = vi.fn();
@@ -22,24 +18,11 @@ vi.mock("@/lib/db", () => ({
   getPrimaryDb: (...a: unknown[]) => mockGetPrimaryDb(...a),
 }));
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared");
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMessage: {
-        getMessage: (...a: unknown[]) => mockGetMessage(...a),
-        getMessageIdentityByChannelAndSeq: (...a: unknown[]) => mockGetMessageIdentityByChannelAndSeq(...a),
-      },
-      communityChannel: { getChannelType: (...a: unknown[]) => mockGetChannelType(...a) },
-      communityReaction: {
-        addReaction: (...a: unknown[]) => mockAddReaction(...a),
-        removeReaction: (...a: unknown[]) => mockRemoveReaction(...a),
-      },
-    },
-  };
-});
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMessage: { getMessage: (...a: unknown[]) => mockGetMessage(...a), getMessageIdentityByChannelAndSeq: (...a: unknown[]) => mockGetMessageIdentityByChannelAndSeq(...a) },
+  communityChannel: { getChannelType: (...a: unknown[]) => mockGetChannelType(...a) },
+  communityReaction: { addReaction: (...a: unknown[]) => mockAddReaction(...a), removeReaction: (...a: unknown[]) => mockRemoveReaction(...a) },
+}));
 
 vi.mock("@/lib/community/permissions", () => ({
   requireMessageSurfaceAccess: (...a: unknown[]) => mockRequireSurfaceAccess(...a),
@@ -71,16 +54,6 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     return ({ context: { env: { DB: {} }, actor } });
   } }),
 }));
-
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server");
-  const actual = await vi.importActual("@/lib/middleware/helpers");
-  return {
-    ...actual,
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  };
-});
 
 import { PUT, DELETE } from "./route";
 

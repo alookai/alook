@@ -31,34 +31,15 @@ const mockToAgentMessages = vi.fn()
 const mockListByMessageIds = vi.fn()
 const mockCountMarksForUser = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
-      user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
-      communityBot: {
-        getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a),
-      },
-      communityAgentInbox: {
-        listAccessVisibleAnchorScopeForUser: (...a: unknown[]) => mockListAccessVisibleAnchorScopeForUser(...a),
-        listUnreadMessagesForAgent: (...a: unknown[]) => mockListUnreadMessagesForAgent(...a),
-        toAgentMessages: (...a: unknown[]) => mockToAgentMessages(...a),
-      },
-      communityNotificationEligibility: {
-        loadUserNotificationSettingLookup: (...a: unknown[]) => mockLoadUserNotificationSettingLookup(...a),
-      },
-      communityMessageMark: {
-        countMarksForUser: (...a: unknown[]) => mockCountMarksForUser(...a),
-      },
-      communityAttachment: {
-        listByMessageIds: (...a: unknown[]) => mockListByMessageIds(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
+  user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
+  communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
+  communityAgentInbox: { listAccessVisibleAnchorScopeForUser: (...a: unknown[]) => mockListAccessVisibleAnchorScopeForUser(...a), listUnreadMessagesForAgent: (...a: unknown[]) => mockListUnreadMessagesForAgent(...a), toAgentMessages: (...a: unknown[]) => mockToAgentMessages(...a) },
+  communityNotificationEligibility: { loadUserNotificationSettingLookup: (...a: unknown[]) => mockLoadUserNotificationSettingLookup(...a) },
+  communityMessageMark: { countMarksForUser: (...a: unknown[]) => mockCountMarksForUser(...a) },
+  communityAttachment: { listByMessageIds: (...a: unknown[]) => mockListByMessageIds(...a) },
+}))
 
 import { POST } from "./route"
 

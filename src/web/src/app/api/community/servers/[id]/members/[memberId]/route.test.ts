@@ -1,10 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 // getMember is used by requireServerAdmin to load the *caller*'s row.
 // getMemberById is the new scoped helper for the *target* row.
 // listMembers must never be called by the routes under test — the whole
@@ -21,30 +17,10 @@ const mockBroadcastToUserSafe = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityMember: {
-        getMember: (...a: unknown[]) => mockGetMember(...a),
-        getMemberById: (...a: unknown[]) => mockGetMemberById(...a),
-        listMembers: (...a: unknown[]) => mockListMembers(...a),
-        updateRole: (...a: unknown[]) => mockUpdateRole(...a),
-        removeMemberAndOwnerBots: (...a: unknown[]) => mockRemoveMemberAndOwnerBots(...a),
-        listOwnerBotsInServer: (...a: unknown[]) => mockListOwnerBotsInServer(...a),
-      },
-      user: {
-        getUserInternal: vi.fn().mockResolvedValue({
-          id: "u_target",
-          isBot: false,
-          ownerUserId: null,
-          deletedAt: null,
-        }),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a), getMemberById: (...a: unknown[]) => mockGetMemberById(...a), listMembers: (...a: unknown[]) => mockListMembers(...a), updateRole: (...a: unknown[]) => mockUpdateRole(...a), removeMemberAndOwnerBots: (...a: unknown[]) => mockRemoveMemberAndOwnerBots(...a), listOwnerBotsInServer: (...a: unknown[]) => mockListOwnerBotsInServer(...a) },
+  user: { getUserInternal: vi.fn().mockResolvedValue({ id: "u_target", isBot: false, ownerUserId: null, deletedAt: null, }) },
+}))
 
 vi.mock("@/lib/community/fanout", () => ({
   publishServerMemberLeaves: (...args: unknown[]) => mockPublishLeaves(...args),
@@ -52,21 +28,7 @@ vi.mock("@/lib/community/fanout", () => ({
   broadcastToUserSafe: (...a: unknown[]) => mockBroadcastToUserSafe(...a),
 }))
 
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: { DB: {} }, userId: "u_admin", email: "admin@t.com" } })
-  } },
-}))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) =>
-      NextResponse.json({ error: message }, { status }),
-  }
-})
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "u_admin", email: "admin@t.com" }))
 
 import { PATCH, DELETE } from "./route"
 

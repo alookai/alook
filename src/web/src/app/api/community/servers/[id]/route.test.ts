@@ -16,29 +16,13 @@ vi.mock("@opennextjs/cloudflare", () => ({
   getCloudflareContext: (...a: unknown[]) => mockGetCloudflareContext(...a),
 }))
 
-vi.mock("@/lib/db", () => ({
-  getDb: vi.fn(() => ({})),
-  getPrimaryDb: vi.fn(() => ({})),
-}))
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityMember: {
-        getMember: (...a: unknown[]) => mockGetMember(...a),
-        listMemberUserIds: (...a: unknown[]) => mockListMemberUserIds(...a),
-      },
-      communityServer: {
-        updateServer: (...a: unknown[]) => mockUpdateServer(...a),
-      },
-      communityDeleteMedia: {
-        deleteServerWithMedia: (...a: unknown[]) => mockDeleteServerWithMedia(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a), listMemberUserIds: (...a: unknown[]) => mockListMemberUserIds(...a) },
+  communityServer: { updateServer: (...a: unknown[]) => mockUpdateServer(...a) },
+  communityDeleteMedia: { deleteServerWithMedia: (...a: unknown[]) => mockDeleteServerWithMedia(...a) },
+}))
 
 vi.mock("@/lib/community/fanout", () => ({
   fanOutToServerMembers: (...a: unknown[]) => mockFanOut(...a),
@@ -70,15 +54,6 @@ vi.mock("@/lib/middleware/auth", () => ({
     } })
   } },
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) =>
-      NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { DELETE, PATCH } from "./route"
 

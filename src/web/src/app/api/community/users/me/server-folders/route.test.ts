@@ -3,16 +3,10 @@ import { NextRequest } from "next/server"
 
 const { listFolders } = vi.hoisted(() => ({ listFolders: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getDb: () => ({ id: "db" }), getPrimaryDb: () => ({ id: "db" }) }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return { ...actual, queries: { communityServerFolder: { listFolders } } }
-})
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (request: NextRequest) => ({ context: {
-    userId: "viewer",
-    env: { DB: {} },
-  } }) },
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityServerFolder: { listFolders },
 }))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "viewer" }))
 import { GET } from "./route"
 
 describe("GET server folders", () => {

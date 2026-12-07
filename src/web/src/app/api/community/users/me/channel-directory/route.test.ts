@@ -9,27 +9,11 @@ const db = { scoped: true }
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => db) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityChannel: {
-        listChannelRefDirectoryForUser: (...args: unknown[]) =>
-          listChannelRefDirectoryForUser(...args),
-      },
-    },
-  }
-})
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => ({ context: { env: { DB: {} }, userId: "viewer_1", email: "viewer@alook.test" } }) },
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityChannel: { listChannelRefDirectoryForUser: (...args: unknown[]) => listChannelRefDirectoryForUser(...args) },
 }))
 
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return { writeJSON: (data: unknown) => NextResponse.json(data) }
-})
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "viewer_1", email: "viewer@alook.test" }))
 
 import { GET } from "./route"
 

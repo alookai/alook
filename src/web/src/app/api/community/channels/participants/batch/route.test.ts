@@ -1,34 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
-vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })) }))
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
 const mockRequireMessageSurfaceAccess = vi.fn()
 const mockGetDirectChildThreadsByIds = vi.fn()
 const mockListParticipantsForChannels = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        getDirectChildThreadsByIds: (...args: unknown[]) => mockGetDirectChildThreadsByIds(...args),
-      },
-      communityThread: {
-        ...actual.queries.communityThread,
-        listParticipantsForChannels: (...args: unknown[]) => mockListParticipantsForChannels(...args),
-      },
-    },
-  }
-})
-vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args) }))
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => ({ context: { env: { DB: {} }, userId: "user_1" } }) },
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityChannel: { getDirectChildThreadsByIds: (...args: unknown[]) => mockGetDirectChildThreadsByIds(...args) },
+  communityThread: { listParticipantsForChannels: (...args: unknown[]) => mockListParticipantsForChannels(...args) },
 }))
+vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args) }))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "user_1" }))
 
 import { POST } from "./route"
 

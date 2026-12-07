@@ -15,20 +15,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: async () => ({ env: mocks.env }) }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: (...args: unknown[]) => mocks.rate(...args) }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityPage: {
-        ...actual.queries.communityPage,
-        getPageByPublicShareToken: (...args: unknown[]) => mocks.byToken(...args),
-        createPageViewerTicket: (...args: unknown[]) => mocks.register(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityPage: { getPageByPublicShareToken: (...args: unknown[]) => mocks.byToken(...args), createPageViewerTicket: (...args: unknown[]) => mocks.register(...args) },
+}))
 
 import { POST } from "./route"
 

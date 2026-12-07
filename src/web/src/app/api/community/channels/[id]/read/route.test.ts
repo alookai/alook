@@ -2,10 +2,6 @@ import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 const mockGetChannel = vi.fn()
 const mockGetChannelForMember = vi.fn()
 const mockGetDM = vi.fn()
@@ -27,64 +23,20 @@ vi.mock("@/lib/db", () => ({
   getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityChannel: {
-        getChannel: (...args: unknown[]) => mockGetChannel(...args),
-        getChannelForMember: (...args: unknown[]) => mockGetChannelForMember(...args),
-      },
-      communityDm: {
-        getDM: (...args: unknown[]) => mockGetDM(...args),
-        getDMPeer: (...args: unknown[]) => mockGetDMPeer(...args),
-      },
-      communityFriendship: {
-        isBlocked: (...args: unknown[]) => mockIsBlocked(...args),
-      },
-      communityMessage: {
-        getMessage: (...args: unknown[]) => mockGetMessage(...args),
-      },
-      communityReadState: {
-        canonicalReadTargetExistsCondition: (...args: unknown[]) =>
-          mockCanonicalReadTargetExistsCondition(...args),
-        markReadToExistingMessageBuilder: (...args: unknown[]) =>
-          mockMarkReadToExistingMessageBuilder(...args),
-        readStateAdvancesCondition: (...args: unknown[]) => mockReadStateAdvancesCondition(...args),
-        advanceReadStateRevisionWhenAnyBuilder: (...args: unknown[]) =>
-          mockAdvanceReadStateRevisionWhenAnyBuilder(...args),
-        accountReadStateRevisionBuilder: (...args: unknown[]) =>
-          mockAccountReadStateRevisionBuilder(...args),
-      },
-      communityMention: {
-        unreadChannelMentionThroughSeqCondition: (...args: unknown[]) =>
-          mockUnreadChannelMentionThroughSeqCondition(...args),
-        markChannelMentionsReadBuilder: (...args: unknown[]) =>
-          mockMarkChannelMentionsReadBuilder(...args),
-      },
-    },
-  }
-})
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } })
-  } },
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityChannel: { getChannel: (...args: unknown[]) => mockGetChannel(...args), getChannelForMember: (...args: unknown[]) => mockGetChannelForMember(...args) },
+  communityDm: { getDM: (...args: unknown[]) => mockGetDM(...args), getDMPeer: (...args: unknown[]) => mockGetDMPeer(...args) },
+  communityFriendship: { isBlocked: (...args: unknown[]) => mockIsBlocked(...args) },
+  communityMessage: { getMessage: (...args: unknown[]) => mockGetMessage(...args) },
+  communityReadState: { canonicalReadTargetExistsCondition: (...args: unknown[]) => mockCanonicalReadTargetExistsCondition(...args), markReadToExistingMessageBuilder: (...args: unknown[]) => mockMarkReadToExistingMessageBuilder(...args), readStateAdvancesCondition: (...args: unknown[]) => mockReadStateAdvancesCondition(...args), advanceReadStateRevisionWhenAnyBuilder: (...args: unknown[]) => mockAdvanceReadStateRevisionWhenAnyBuilder(...args), accountReadStateRevisionBuilder: (...args: unknown[]) => mockAccountReadStateRevisionBuilder(...args) },
+  communityMention: { unreadChannelMentionThroughSeqCondition: (...args: unknown[]) => mockUnreadChannelMentionThroughSeqCondition(...args), markChannelMentionsReadBuilder: (...args: unknown[]) => mockMarkChannelMentionsReadBuilder(...args) },
 }))
+
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
 
 vi.mock("@/lib/community/fanout", () => ({
   broadcastToUserSafe: (...args: unknown[]) => mockBroadcastToUserSafe(...args),
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { PUT } from "./route"
 

@@ -39,34 +39,16 @@ const mockGetDMPeer = vi.fn()
 const mockIsBlocked = vi.fn()
 const mockBumpReadCursor = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
-      user: {
-        getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a),
-        getUserByNameAndDiscriminator: (...a: unknown[]) => mockGetUserByNameAndDiscriminator(...a),
-      },
-      communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
-      communityFriendship: { isBlocked: (...a: unknown[]) => mockIsBlocked(...a) },
-      communityServer: { resolveServerByNameForMember: (...a: unknown[]) => mockResolveServerByNameForMember(...a) },
-      communityChannel: {
-        resolveChannelByNameForMember: (...a: unknown[]) => mockResolveChannelByNameForMember(...a),
-        getChannel: (...a: unknown[]) => mockGetChannel(...a),
-        getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a),
-      },
-      communityDm: {
-        getDM: (...a: unknown[]) => mockGetDM(...a),
-        getDMBetween: (...a: unknown[]) => mockGetDMBetween(...a),
-        getDMPeer: (...a: unknown[]) => mockGetDMPeer(...a),
-      },
-      communityReadState: { bumpReadCursor: (...a: unknown[]) => mockBumpReadCursor(...a) },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
+  user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a), getUserByNameAndDiscriminator: (...a: unknown[]) => mockGetUserByNameAndDiscriminator(...a) },
+  communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
+  communityFriendship: { isBlocked: (...a: unknown[]) => mockIsBlocked(...a) },
+  communityServer: { resolveServerByNameForMember: (...a: unknown[]) => mockResolveServerByNameForMember(...a) },
+  communityChannel: { resolveChannelByNameForMember: (...a: unknown[]) => mockResolveChannelByNameForMember(...a), getChannel: (...a: unknown[]) => mockGetChannel(...a), getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a) },
+  communityDm: { getDM: (...a: unknown[]) => mockGetDM(...a), getDMBetween: (...a: unknown[]) => mockGetDMBetween(...a), getDMPeer: (...a: unknown[]) => mockGetDMPeer(...a) },
+  communityReadState: { bumpReadCursor: (...a: unknown[]) => mockBumpReadCursor(...a) },
+}))
 
 import { POST } from "./route"
 

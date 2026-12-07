@@ -9,28 +9,13 @@ const listPending = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityFriendship: {
-        listPending: (...a: unknown[]) => listPending(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityFriendship: { listPending: (...a: unknown[]) => listPending(...a) },
+}))
 
 vi.mock("@/lib/middleware/auth", () => ({
   resolveHumanAuth: async () => ({ context: { env: {}, userId: "u1", email: "u@t.com" } }),
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-  }
-})
 
 import { GET } from "./route"
 

@@ -2,10 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 import { MAX_SERVER_RAIL_REQUEST_BYTES } from "@alook/shared"
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 const mockReadSnapshot = vi.fn()
 const mockApplyProjection = vi.fn()
 const mockBroadcast = vi.fn()
@@ -16,26 +12,10 @@ vi.mock("nanoid", async () => {
   const actual = await vi.importActual<typeof import("nanoid")>("nanoid")
   return { ...actual, nanoid: vi.fn(() => "folder_generated") }
 })
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityServerRail: {
-        readServerRailSnapshot: (...args: unknown[]) => mockReadSnapshot(...args),
-        applyServerRailProjection: (...args: unknown[]) => mockApplyProjection(...args),
-      },
-    },
-  }
-})
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => ({ context: {
-    env: { DB: {} },
-    userId: "user_1",
-    email: "u@example.com",
-  } }) },
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityServerRail: { readServerRailSnapshot: (...args: unknown[]) => mockReadSnapshot(...args), applyServerRailProjection: (...args: unknown[]) => mockApplyProjection(...args) },
 }))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "user_1", email: "u@example.com" }))
 
 import { PATCH } from "./route"
 

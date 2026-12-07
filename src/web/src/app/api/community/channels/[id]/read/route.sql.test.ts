@@ -4,11 +4,8 @@ import { NextRequest } from "next/server"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 
 const state = vi.hoisted(() => ({ db: null as unknown, broadcast: vi.fn() }))
-vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: () => ({ env: { DB: {} } }) }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => state.db }))
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async () => ({ context: { env: { DB: {} }, userId: "reader", email: "reader@example.test" } }) },
-}))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "reader", email: "reader@example.test" }))
 vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: state.broadcast }))
 
 import { PUT } from "./route"

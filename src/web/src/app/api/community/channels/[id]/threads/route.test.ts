@@ -74,13 +74,6 @@ vi.mock("@/lib/middleware/auth", () => ({
   } },
 }))
 
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { GET } from "./route"
 

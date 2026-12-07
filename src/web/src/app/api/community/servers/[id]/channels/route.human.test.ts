@@ -12,32 +12,13 @@ const mockGetMessagesByIds = vi.fn()
 const mockListEligibleUnreadChannels = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMember: { getMember: (...args: unknown[]) => mockGetMember(...args) },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        listServerChannelsForViewer: (...args: unknown[]) => mockListServerChannelsForViewer(...args),
-      },
-      communityThread: {
-        ...actual.queries.communityThread,
-        listParticipatingForumThreads: (...args: unknown[]) => mockListParticipatingForumThreads(...args),
-      },
-      communityMessage: {
-        ...actual.queries.communityMessage,
-        getMessagesByIdsInChannels: (...args: unknown[]) => mockGetMessagesByIds(...args),
-      },
-      communityInbox: {
-        ...actual.queries.communityInbox,
-        listEligibleUnreadChannels: (...args: unknown[]) => mockListEligibleUnreadChannels(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMember: { getMember: (...args: unknown[]) => mockGetMember(...args) },
+  communityChannel: { listServerChannelsForViewer: (...args: unknown[]) => mockListServerChannelsForViewer(...args) },
+  communityThread: { listParticipatingForumThreads: (...args: unknown[]) => mockListParticipatingForumThreads(...args) },
+  communityMessage: { getMessagesByIdsInChannels: (...args: unknown[]) => mockGetMessagesByIds(...args) },
+  communityInbox: { listEligibleUnreadChannels: (...args: unknown[]) => mockListEligibleUnreadChannels(...args) },
+}))
 vi.mock("@/lib/middleware/community-actor", () => ({
   communityActorPolicy: () => ({ resolve: async (req: any) => ({ context: { env: { DB: {} }, actor: { kind: "human", userId: "user_1", email: "u@example.com" } } }) }),
 }))

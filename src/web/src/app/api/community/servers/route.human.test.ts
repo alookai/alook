@@ -19,32 +19,11 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     } }) }),
   rejectBot: vi.fn(() => null),
 }))
-vi.mock("@/lib/middleware/helpers", () => ({
-  writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-  writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityServer: { listUserServers: (...args: unknown[]) => mocks.listUserServers(...args), listUnreadMentionSources: (...args: unknown[]) => mocks.listUnreadMentionSources(...args) },
+  communityChannel: { listVisibleTopLevelChannelsForUser: (...args: unknown[]) => mocks.listVisibleTopLevelChannelsForUser(...args) },
+  communityInbox: { listEligibleUnreadChannels: (...args: unknown[]) => mocks.listEligibleUnreadChannels(...args) },
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityServer: {
-        ...actual.queries.communityServer,
-        listUserServers: (...args: unknown[]) => mocks.listUserServers(...args),
-        listUnreadMentionSources: (...args: unknown[]) => mocks.listUnreadMentionSources(...args),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        listVisibleTopLevelChannelsForUser: (...args: unknown[]) => mocks.listVisibleTopLevelChannelsForUser(...args),
-      },
-      communityInbox: {
-        ...actual.queries.communityInbox,
-        listEligibleUnreadChannels: (...args: unknown[]) => mocks.listEligibleUnreadChannels(...args),
-      },
-    },
-  }
-})
 
 import { GET } from "./route"
 import { getDb, getPrimaryDb } from "@/lib/db"

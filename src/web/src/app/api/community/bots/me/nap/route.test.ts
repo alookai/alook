@@ -6,27 +6,12 @@ const mockInsertBotAuditNap = vi.fn()
 const mockTouchBotRefreshContext = vi.fn()
 const mockPushAgentNapToMachine = vi.fn()
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityBot: {
-        getBotWakeContext: (...a: unknown[]) => mockGetBotWakeContext(...a),
-        touchBotRefreshContext: (...a: unknown[]) => mockTouchBotRefreshContext(...a),
-      },
-      communityBotAuditLog: {
-        insertBotAuditNap: (...a: unknown[]) => mockInsertBotAuditNap(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityBot: { getBotWakeContext: (...a: unknown[]) => mockGetBotWakeContext(...a), touchBotRefreshContext: (...a: unknown[]) => mockTouchBotRefreshContext(...a) },
+  communityBotAuditLog: { insertBotAuditNap: (...a: unknown[]) => mockInsertBotAuditNap(...a) },
+}))
 
 vi.mock("@/lib/community/bot-push", () => ({
   pushAgentNapToMachine: (...a: unknown[]) => mockPushAgentNapToMachine(...a),

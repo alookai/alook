@@ -2,10 +2,6 @@ import { channelResourceFixture } from "@/test/community-resource-fixtures"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 const mockListDMs = vi.fn()
 const mockListEligibleUnreadDms = vi.fn()
 const mockListGroupDMs = vi.fn()
@@ -13,49 +9,19 @@ const mockListEligibleUnreadGroupDms = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityDm: {
-        listDMs: (...a: unknown[]) => mockListDMs(...a),
-      },
-      communityGroupDm: {
-        listGroupDMs: (...a: unknown[]) => mockListGroupDMs(...a),
-      },
-      communityInbox: {
-        listEligibleUnreadDms: (...a: unknown[]) => mockListEligibleUnreadDms(...a),
-        listEligibleUnreadGroupDms: (...a: unknown[]) => mockListEligibleUnreadGroupDms(...a),
-      },
-      communityFriendship: {
-        isBlocked: vi.fn(),
-      },
-      user: {
-        getUser: vi.fn(),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityDm: { listDMs: (...a: unknown[]) => mockListDMs(...a) },
+  communityGroupDm: { listGroupDMs: (...a: unknown[]) => mockListGroupDMs(...a) },
+  communityInbox: { listEligibleUnreadDms: (...a: unknown[]) => mockListEligibleUnreadDms(...a), listEligibleUnreadGroupDms: (...a: unknown[]) => mockListEligibleUnreadGroupDms(...a) },
+  communityFriendship: { isBlocked: vi.fn() },
+  user: { getUser: vi.fn() },
+}))
 
 vi.mock("@/lib/community/permissions", () => ({
   requireNotBlocked: vi.fn(),
 }))
 
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } })
-  } },
-}))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
 
 import { GET } from "./route"
 

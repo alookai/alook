@@ -4,23 +4,10 @@ import { NextRequest } from "next/server"
 const mockGetMachineByIdForUser = vi.fn()
 const mockPushMachineUpdate = vi.fn()
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMachine: { getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args) },
+}))
 vi.mock("@/lib/community/bot-push", () => ({
   pushMachineUpdate: (...args: unknown[]) => mockPushMachineUpdate(...args),
 }))

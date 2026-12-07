@@ -13,24 +13,10 @@ vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() =>
 vi.mock("@/lib/community/diagnostic-report-push", () => ({
   pushDiagnosticReportToMachine: (...args: unknown[]) => pushDiagnostic(...args),
 }));
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared");
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMachine: {
-        ...actual.queries.communityMachine,
-        findActiveCredentialByBearer: (...args: unknown[]) => findCredential(...args),
-      },
-      communityDiagnosticReport: {
-        ...actual.queries.communityDiagnosticReport,
-        timeoutPendingDiagnosticReportsForMachine: (...args: unknown[]) => timeoutPending(...args),
-        listPendingDiagnosticReportsForMachine: (...args: unknown[]) => listPending(...args),
-      },
-    },
-  };
-});
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMachine: { findActiveCredentialByBearer: (...args: unknown[]) => findCredential(...args) },
+  communityDiagnosticReport: { timeoutPendingDiagnosticReportsForMachine: (...args: unknown[]) => timeoutPending(...args), listPendingDiagnosticReportsForMachine: (...args: unknown[]) => listPending(...args) },
+}));
 
 import { POST } from "./route";
 

@@ -7,31 +7,14 @@ const mockListMachineBackendQuotasForUser = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      productPlan: { ...actual.queries.productPlan, resolveMachinesMaxForUser: vi.fn(async () => ({ plan: { id: "free", displayName: "Free" }, isFounder: false, value: 1 })) },
-      communityMachine: {
-        listMachinesForUser: (...args: unknown[]) => mockListMachinesForUser(...args),
-        listMachineBackendQuotasForUser: (...args: unknown[]) =>
-          mockListMachineBackendQuotasForUser(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  productPlan: { resolveMachinesMaxForUser: vi.fn(async () => ({ plan: { id: "free", displayName: "Free" }, isFounder: false, value: 1 })) },
+  communityMachine: { listMachinesForUser: (...args: unknown[]) => mockListMachinesForUser(...args), listMachineBackendQuotasForUser: (...args: unknown[]) => mockListMachineBackendQuotasForUser(...args) },
+}))
 
 vi.mock("@/lib/middleware/auth", () => ({
   resolveHumanAuth: async () => ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } }),
 }))
-
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-  }
-})
 
 import { GET } from "./route"
 import { queries } from "@alook/shared"

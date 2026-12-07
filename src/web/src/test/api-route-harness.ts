@@ -36,8 +36,12 @@ export function mockHumanAuth(options?: {
 
 export async function mockSharedQueries(
   overrides: Record<string, Record<string, AnyFn>>,
+  options?: { replace?: boolean },
 ) {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
+  if (options?.replace) {
+    return { ...actual, queries: overrides }
+  }
   const mergedQueries: Record<string, unknown> = { ...actual.queries }
   for (const [namespace, fns] of Object.entries(overrides)) {
     const existing = mergedQueries[namespace]

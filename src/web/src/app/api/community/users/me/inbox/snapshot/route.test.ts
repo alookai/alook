@@ -21,24 +21,12 @@ const mockGetBotBinding = vi.fn()
 const mockGetInboxSnapshotForAgent = vi.fn()
 const mockToInboxRows = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
-      user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
-      communityBot: {
-        getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a),
-      },
-      communityAgentInbox: {
-        getInboxSnapshotForAgent: (...a: unknown[]) => mockGetInboxSnapshotForAgent(...a),
-        toInboxRows: (...a: unknown[]) => mockToInboxRows(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
+  user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
+  communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
+  communityAgentInbox: { getInboxSnapshotForAgent: (...a: unknown[]) => mockGetInboxSnapshotForAgent(...a), toInboxRows: (...a: unknown[]) => mockToInboxRows(...a) },
+}))
 
 import { GET } from "./route"
 

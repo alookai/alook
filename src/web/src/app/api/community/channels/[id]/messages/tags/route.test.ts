@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })) }))
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
 const mockRequireChannelAccess = vi.fn()
@@ -9,22 +8,10 @@ const mockListDistinctTagsForChannel = vi.fn()
 vi.mock("@/lib/community/permissions", () => ({
   requireChannelAccess: (...args: unknown[]) => mockRequireChannelAccess(...args),
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMessageTag: {
-        ...actual.queries.communityMessageTag,
-        listDistinctTagsForChannel: (...args: unknown[]) => mockListDistinctTagsForChannel(...args),
-      },
-    },
-  }
-})
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => ({ context: { env: { DB: {} }, userId: "user_1" } }) },
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMessageTag: { listDistinctTagsForChannel: (...args: unknown[]) => mockListDistinctTagsForChannel(...args) },
 }))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "user_1" }))
 
 import { GET } from "./route"
 

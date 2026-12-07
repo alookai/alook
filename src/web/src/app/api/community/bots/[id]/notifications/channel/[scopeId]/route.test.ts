@@ -8,20 +8,10 @@ const removeChannelOverride = vi.fn()
 const requireMessageSurfaceAccess = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: () => ({}), getPrimaryDb: () => ({}) }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityBot: { getBotOwnedBy: (...args: unknown[]) => getBotOwnedBy(...args) },
-      communityNotificationSetting: {
-        getChannelSetting: (...args: unknown[]) => getChannelSetting(...args),
-        setChannelLevel: (...args: unknown[]) => setChannelLevel(...args),
-        removeChannelOverride: (...args: unknown[]) => removeChannelOverride(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityBot: { getBotOwnedBy: (...args: unknown[]) => getBotOwnedBy(...args) },
+  communityNotificationSetting: { getChannelSetting: (...args: unknown[]) => getChannelSetting(...args), setChannelLevel: (...args: unknown[]) => setChannelLevel(...args), removeChannelOverride: (...args: unknown[]) => removeChannelOverride(...args) },
+}))
 vi.mock("@/lib/community/permissions", () => ({
   requireMessageSurfaceAccess: (...args: unknown[]) => requireMessageSurfaceAccess(...args),
 }))

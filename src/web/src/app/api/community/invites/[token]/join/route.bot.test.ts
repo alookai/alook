@@ -29,26 +29,13 @@ const mockGetServer = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
 const mockBroadcastToUserSafe = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMachine: {
-        findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a),
-        isBotOnline: vi.fn(async () => true),
-      },
-      user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
-      communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
-      communityInvite: {
-        getInviteByToken: (...a: unknown[]) => mockGetInviteByToken(...a),
-        useInvite: (...a: unknown[]) => mockUseInvite(...a),
-      },
-      communityServer: { getServer: (...a: unknown[]) => mockGetServer(...a) },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a), isBotOnline: vi.fn(async () => true) },
+  user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
+  communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
+  communityInvite: { getInviteByToken: (...a: unknown[]) => mockGetInviteByToken(...a), useInvite: (...a: unknown[]) => mockUseInvite(...a) },
+  communityServer: { getServer: (...a: unknown[]) => mockGetServer(...a) },
+}))
 
 vi.mock("@/lib/community/fanout", () => ({
   fanOutToServerMembers: (...a: unknown[]) => mockFanOutToServerMembers(...a),

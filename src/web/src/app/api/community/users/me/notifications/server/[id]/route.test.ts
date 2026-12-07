@@ -12,20 +12,10 @@ vi.mock("@/lib/community/fanout", () => ({
 vi.mock("@/lib/community/permissions", () => ({
   requireServerMember: (...args: unknown[]) => requireServerMember(...args),
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityNotificationSetting: {
-        setServerLevel: (...args: unknown[]) => setServerLevel(...args),
-      },
-    },
-  }
-})
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: NextRequest) => ({ context: { env: { DB: {} }, userId: "user_1" } }) },
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityNotificationSetting: { setServerLevel: (...args: unknown[]) => setServerLevel(...args) },
 }))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "user_1" }))
 
 import { PUT } from "./route"
 

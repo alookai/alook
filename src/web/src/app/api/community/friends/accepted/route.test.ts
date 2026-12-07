@@ -11,21 +11,10 @@ const getMembersByUserIds = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityFriendship: {
-        listFriends: (...a: unknown[]) => listFriends(...a),
-      },
-      communityMember: {
-        getMember: (...a: unknown[]) => getMember(...a),
-        getMembersByUserIds: (...a: unknown[]) => getMembersByUserIds(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityFriendship: { listFriends: (...a: unknown[]) => listFriends(...a) },
+  communityMember: { getMember: (...a: unknown[]) => getMember(...a), getMembersByUserIds: (...a: unknown[]) => getMembersByUserIds(...a) },
+}))
 
 // Human arm delegates through the real communityActorPolicy → withAuth; mock
 // withAuth to inject a human ctx (this route's accepted human arm is the
