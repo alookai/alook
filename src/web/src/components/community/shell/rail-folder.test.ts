@@ -22,9 +22,23 @@ describe("RailFolder memo boundary", () => {
     expect(collapsed).toContain("h-8")
     expect(collapsed).not.toContain("opacity-0")
   })
-  it("rerenders for aggregate unread/open/active but ignores callback identity", () => {
+  it("renders collapsed mention badge and unread indicator when mentions > 0 and hides both when open or dragging", () => {
+    const collapsedMentions = renderToStaticMarkup(createElement(RailFolder, { ...base, unread: false, mentions: 4 }))
+    expect(collapsedMentions).toContain("community-rail-folder-unread-badge-folder")
+    expect(collapsedMentions).toContain("h-2.5")
+
+    const expandedMentions = renderToStaticMarkup(createElement(RailFolder, { ...base, open: true, unread: false, mentions: 4 }))
+    expect(expandedMentions).not.toContain("community-rail-folder-unread-badge-folder")
+    expect(expandedMentions).toContain("h-0 opacity-0")
+
+    const draggingMentions = renderToStaticMarkup(createElement(RailFolder, { ...base, dragging: true, unread: false, mentions: 4 }))
+    expect(draggingMentions).not.toContain("community-rail-folder-unread-badge-folder")
+  })
+
+  it("rerenders for aggregate unread/mentions/open/active but ignores callback identity", () => {
     expect(railFolderPropsEqual(base, { ...base, onToggle: vi.fn() })).toBe(true)
     expect(railFolderPropsEqual(base, { ...base, unread: true })).toBe(false)
+    expect(railFolderPropsEqual(base, { ...base, mentions: 2 })).toBe(false)
     expect(railFolderPropsEqual(base, { ...base, open: true })).toBe(false)
     expect(railFolderPropsEqual(base, { ...base, active: true })).toBe(false)
     expect(railFolderPropsEqual(base, { ...base, name: "Team" })).toBe(false)

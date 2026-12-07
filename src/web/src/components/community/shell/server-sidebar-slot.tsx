@@ -395,6 +395,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     toast("Only admins can create channels in a private category")
   }, [])
 
+  const serverMuted = notifLevel === notifLevelDisplay("nothing")
   const mutedChannels = useMemo(
     () => Object.fromEntries(
       Object.entries(channelNotif).map(([k, v]) => [k, v === notifLevelDisplay("nothing")])
@@ -453,6 +454,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     onOpenSettings: !sidebarHintOnly && isAdmin ? onSidebarOpenSettings : undefined,
     onBlockedCreate,
     mutedChannels,
+    serverMuted,
     onCreateChannel: sidebarHintOnly ? undefined : onCreateChannelInSidebar,
     onCreateCategory: sidebarHintOnly ? undefined : onCreateCategoryInSidebar,
     onRenameChannel: sidebarHintOnly ? undefined : onRenameChannel,
@@ -464,7 +466,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     serverId,
     invitePopoverOpen,
     onInvitePopoverOpenChange: sidebarHintOnly ? undefined : setInvitePopoverOpen,
-  }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer?.name, currentServer?.icon, currentServer?.official, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, sidebarHintOnly, onSidebarOpenSettings, onBlockedCreate, mutedChannels, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
+  }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer?.name, currentServer?.icon, currentServer?.official, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, sidebarHintOnly, onSidebarOpenSettings, onBlockedCreate, mutedChannels, serverMuted, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
 
   const openProfile = (name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => {
 

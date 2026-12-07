@@ -18,12 +18,12 @@ import { userProfileQueryFn } from "@/hooks/community/use-user-profile"
 import { reconcileFocusedMessageQueries } from "@/lib/community/message-reconcile"
 import { recoverActiveConversationEntries } from "@/lib/community/conversation-entry"
 import { reconcileAccountReadState } from "@/hooks/community/community-ws/read-state-reconciliation"
+import { reconcileNotificationSettings } from "@/hooks/community/use-notification-settings"
 import {
   type CommunityWsReconcilePolicy,
 } from "@/lib/community/ws-connection-types"
 
 const RESET_POLICIES = new Set<CommunityWsReconcilePolicy>([
-  "status-overlay",
   "ephemeral-typing",
 ])
 
@@ -179,13 +179,14 @@ function hasActiveServerRailQuery(queryClient: QueryClient) {
 
 function hasActiveServerQuery(queryClient: QueryClient, serverId: string) {
   return hasActiveQuery(queryClient, communityKeys.server(serverId), true)
-    || hasActiveQuery(queryClient, communityKeys.members(serverId), true)
+    || hasActiveQuery(queryClient, communityKeys.members(serverId), false)
     || hasActiveQuery(queryClient, communityKeys.presence(serverId), true)
     || hasActiveQuery(queryClient, communityKeys.invites(serverId), true)
+    || hasActiveQuery(queryClient, communityKeys.invitableFriends(serverId), true)
     || hasActiveQuery(queryClient, communityKeys.forumSidebarThreads(serverId), true)
 }
 
-const EXACT_SERVER_QUERY_FAMILIES = new Set([
+export const EXACT_SERVER_QUERY_FAMILIES = new Set([
   "forum-sidebar-base",
   "forum-sidebar-unread-fallbacks",
   "members",
@@ -209,8 +210,44 @@ function isServerQueryPrefix(key: QueryKey, serverId?: string): key is ServerQue
     && (serverId === undefined || key[2] === serverId)
 }
 
+function isSearchedServerMembersQueryKey(
+  key: QueryKey,
+): key is readonly ["community", "servers", string, "members", "search", string] {
+  return isServerQueryPrefix(key)
+    && key.length === 6
+    && key[3] === "members"
+    && key[4] === "search"
+    && typeof key[5] === "string"
+    && key[5].length > 0
+}
+
+function isForumTagsQueryKey(
+  key: QueryKey,
+): key is readonly ["community", "channel", string, "forum-tags"] {
+  return key.length === 4
+    && key[0] === "community"
+    && key[1] === "channel"
+    && typeof key[2] === "string"
+    && key[2].length > 0
+    && key[2] !== "__none__"
+    && key[3] === "forum-tags"
+}
+
+function isChannelPresenceQueryKey(
+  key: QueryKey,
+): key is readonly ["community", "channel", string, "presence"] {
+  return key.length === 4
+    && key[0] === "community"
+    && key[1] === "channel"
+    && typeof key[2] === "string"
+    && key[2].length > 0
+    && key[2] !== "__none__"
+    && key[3] === "presence"
+}
+
 function isRecognizedServerQueryKey(key: QueryKey): key is ServerQueryKey {
   if (isCommunityServerDetailQueryKey(key)) return true
+  if (isSearchedServerMembersQueryKey(key)) return true
   if (!isServerQueryPrefix(key)) return false
   if (key.length === 4) {
     return typeof key[3] === "string" && EXACT_SERVER_QUERY_FAMILIES.has(key[3])
@@ -292,7 +329,7 @@ async function reconcileCachedServer(
     }),
     queryClient.invalidateQueries({
       queryKey: communityKeys.members(serverId),
-      exact: true,
+      exact: false,
       refetchType,
     }),
     queryClient.invalidateQueries({
@@ -302,6 +339,11 @@ async function reconcileCachedServer(
     }),
     queryClient.invalidateQueries({
       queryKey: communityKeys.invites(serverId),
+      exact: true,
+      refetchType,
+    }),
+    queryClient.invalidateQueries({
+      queryKey: communityKeys.invitableFriends(serverId),
       exact: true,
       refetchType,
     }),
@@ -421,6 +463,45 @@ export async function reconcileCommunityForeground(
   if (focusedResult.status === "rejected") throw focusedResult.reason
 }
 
+function resolveFocusedDmPeerId(
+  queryClient: QueryClient,
+  dmConversationId?: string | null,
+): string | null {
+  if (!dmConversationId) return null
+  const registry = getCommunityDbRegistry(queryClient)
+  if (!registry) return null
+  const channel = registry.collections.channels.get(dmConversationId)
+  if (channel && channel.type !== "dm") return null
+  for (const membership of registry.collections.channelMemberships.values()) {
+    if (
+      membership.channelId === dmConversationId
+      && membership.relation === "access"
+      && membership.userId !== registry.accountId
+    ) {
+      return membership.userId
+    }
+  }
+  return null
+}
+
+function resolveFocusedParentChannelIds(
+  queryClient: QueryClient,
+  channelIds: readonly string[],
+): string[] {
+  const focusedSet = new Set(channelIds)
+  const parentIds = new Set<string>()
+  const currentMetaParent = readCurrentCommunityChannelMeta(queryClient)?.parentChannelId
+  if (currentMetaParent && !focusedSet.has(currentMetaParent)) parentIds.add(currentMetaParent)
+  const registry = getCommunityDbRegistry(queryClient)
+  const scopes = getCommunityRuntime(queryClient).ws.get().channelAccessScopes
+  for (const channelId of channelIds) {
+    const parentId = registry?.collections.channels.get(channelId)?.parentChannelId
+      ?? scopes.get(channelId)?.parentChannelId
+    if (parentId && !focusedSet.has(parentId)) parentIds.add(parentId)
+  }
+  return [...parentIds]
+}
+
 function policyExecutors(
   queryClient: QueryClient,
   viewerUserId?: string | null,
@@ -449,8 +530,18 @@ function policyExecutors(
       })
     },
     "focused-channel-roster": async () => {
-      const channelIds = [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
-        .filter((channelId): channelId is string => !!channelId)
+      const channelIds = [...new Set(
+        [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
+          .filter((channelId): channelId is string => !!channelId),
+      )]
+      const focusedChannelIdSet = new Set(channelIds)
+      const parentChannelIds = resolveFocusedParentChannelIds(queryClient, channelIds)
+      const inactiveCachedPresenceChannelIds = new Set<string>()
+      for (const key of queryKeys) {
+        if (isChannelPresenceQueryKey(key) && !focusedChannelIdSet.has(key[2])) {
+          inactiveCachedPresenceChannelIds.add(key[2])
+        }
+      }
       const settled = await Promise.allSettled([
         ...channelIds.map((channelId) => queryClient.invalidateQueries({
           queryKey: communityKeys.channelMembers(channelId),
@@ -458,6 +549,20 @@ function policyExecutors(
         })),
         ...channelIds.map((channelId) => queryClient.invalidateQueries({
           queryKey: communityKeys.channelAddableMembers(channelId),
+          refetchType: "active",
+        })),
+        ...channelIds.map((channelId) => queryClient.invalidateQueries({
+          queryKey: communityKeys.channelPresence(channelId),
+          exact: true,
+          refetchType: "active",
+        })),
+        ...[...inactiveCachedPresenceChannelIds].map((channelId) => queryClient.invalidateQueries({
+          queryKey: communityKeys.channelPresence(channelId),
+          exact: true,
+          refetchType: "none",
+        })),
+        ...parentChannelIds.map((parentChannelId) => queryClient.invalidateQueries({
+          queryKey: communityKeys.channelMembers(parentChannelId, "access"),
           refetchType: "active",
         })),
       ])
@@ -492,15 +597,40 @@ function policyExecutors(
       await Promise.all(tasks)
     },
     "focused-threads": async () => {
-      if (!sub.channelId) return
-      const settled = await Promise.allSettled([
-        queryClient.invalidateQueries({ queryKey: communityKeys.threads(sub.channelId), refetchType: "active" }),
-        queryClient.invalidateQueries({ queryKey: communityKeys.threadParticipants(sub.channelId), refetchType: "active" }),
-        ...(sub.secondaryChannelId ? [
-          queryClient.invalidateQueries({ queryKey: communityKeys.threads(sub.secondaryChannelId), refetchType: "active" }),
-          queryClient.invalidateQueries({ queryKey: communityKeys.threadParticipants(sub.secondaryChannelId), refetchType: "active" }),
-        ] : []),
+      const focusedChannelIds = [sub.channelId, sub.secondaryChannelId]
+        .filter((channelId): channelId is string => !!channelId)
+      const focusedForumTagIds = new Set([
+        ...focusedChannelIds,
+        ...resolveFocusedParentChannelIds(queryClient, focusedChannelIds),
       ])
+      const inactiveCachedForumTagIds = new Set<string>()
+      for (const key of queryKeys) {
+        if (isForumTagsQueryKey(key) && !focusedForumTagIds.has(key[2])) {
+          inactiveCachedForumTagIds.add(key[2])
+        }
+      }
+      const tasks: Promise<unknown>[] = [
+        ...focusedChannelIds.flatMap((channelId) => [
+          queryClient.invalidateQueries({ queryKey: communityKeys.threads(channelId), refetchType: "active" }),
+          queryClient.invalidateQueries({ queryKey: communityKeys.threadParticipants(channelId), refetchType: "active" }),
+        ]),
+        ...[...focusedForumTagIds].map((channelId) => (
+          queryClient.invalidateQueries({
+            queryKey: communityKeys.forumTags(channelId),
+            exact: true,
+            refetchType: "active",
+          })
+        )),
+        ...[...inactiveCachedForumTagIds].map((channelId) => (
+          queryClient.invalidateQueries({
+            queryKey: communityKeys.forumTags(channelId),
+            exact: true,
+            refetchType: "none",
+          })
+        )),
+      ]
+      if (tasks.length === 0) return
+      const settled = await Promise.allSettled(tasks)
       if (settled.some((result) => result.status === "rejected")) throw new Error("focused threads failed")
     },
     "inbox-dms": async () => {
@@ -512,7 +642,13 @@ function policyExecutors(
       await invalidateInboxDms(queryClient)
     },
     "cached-read-state": async () => {
-      await reconcileAccountReadState(queryClient, { reconcileAttention: false })
+      const settled = await Promise.allSettled([
+        reconcileAccountReadState(queryClient, { reconcileAttention: false }),
+        reconcileNotificationSettings(queryClient),
+      ])
+      if (settled.some((result) => result.status === "rejected")) {
+        throw new Error("cached read-state reconciliation failed")
+      }
     },
     "server-rail": async () => {
       const reusable = findReusableForegroundRun(queryClient, "server-rail", "server-rail")
@@ -555,11 +691,58 @@ function policyExecutors(
     "friends": async () => {
       await queryClient.invalidateQueries({ queryKey: communityKeys.friends(), refetchType: "active" })
     },
-    "status-overlay": async () => undefined,
+    "status-overlay": async () => {
+      const focusedDmPeerId = resolveFocusedDmPeerId(queryClient, sub.dmConversationId)
+      const hasStatusSurface = queryClient.getQueryCache().getAll().some((query) => (
+        query.queryKey[0] === "community"
+        && (
+          query.queryKey[1] === "self-profile"
+          || (
+            query.queryKey[1] === "profile"
+            && (!viewerUserId || query.queryKey[2] !== viewerUserId)
+            && (!focusedDmPeerId || query.queryKey[2] !== focusedDmPeerId)
+          )
+        )
+      ))
+      const tasks: Promise<unknown>[] = []
+      if (focusedDmPeerId && focusedDmPeerId !== viewerUserId) {
+        tasks.push(
+          queryClient.query({
+            queryKey: communityKeys.profile(focusedDmPeerId),
+            queryFn: userProfileQueryFn(focusedDmPeerId),
+            staleTime: 0,
+            select: undefined,
+          }),
+        )
+      }
+      if (hasStatusSurface) {
+        tasks.push(
+          queryClient.invalidateQueries({
+            predicate: (query) => (
+              query.queryKey[0] === "community"
+              && (
+                query.queryKey[1] === "self-profile"
+                || (
+                  query.queryKey[1] === "profile"
+                  && (!viewerUserId || query.queryKey[2] !== viewerUserId)
+                  && (!focusedDmPeerId || query.queryKey[2] !== focusedDmPeerId)
+                )
+              )
+            ),
+            refetchType: "active",
+          }),
+        )
+      }
+      if (tasks.length === 0) return
+      const settled = await Promise.allSettled(tasks)
+      if (settled.some((result) => result.status === "rejected")) {
+        throw new Error("status reconciliation failed")
+      }
+    },
     "identity-surfaces": async () => {
       const hasIdentitySurface = queryClient.getQueryCache().getAll().some((query) => (
         query.queryKey[0] === "community"
-        && ["profile", "bots", "invite-info"].includes(String(query.queryKey[1]))
+        && ["bots", "invite-info"].includes(String(query.queryKey[1]))
       ))
       const settled = await Promise.allSettled([
         ...(viewerUserId
@@ -568,7 +751,7 @@ function policyExecutors(
         ...(hasIdentitySurface
           ? [queryClient.invalidateQueries({
               predicate: (query) => query.queryKey[0] === "community"
-                && ["profile", "bots", "invite-info"].includes(String(query.queryKey[1])),
+                && ["bots", "invite-info"].includes(String(query.queryKey[1])),
               refetchType: "active",
             })]
           : []),

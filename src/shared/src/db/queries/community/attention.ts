@@ -69,10 +69,14 @@ export async function getAccountAttentionProjection(
     listEligibleUnreadDms(db, userId, { settings: notificationSettings, dmChannelIds: readableDmChannelIds }),
     listEligibleUnreadGroupDms(db, userId, { settings: notificationSettings, groupDmChannelIds }),
     listActionableIncomingRequests(db, userId),
-    listUnreadMentionScopes(db, userId, mentionAnchorChannelIds, { anchorScoped: true }),
+    listUnreadMentionScopes(db, userId, mentionAnchorChannelIds, {
+      anchorScoped: true,
+      settings: notificationSettings,
+    }),
     listUnreadMentions(db, userId, {
       limit: limit + 1,
       visibleAnchorChannelIds: mentionAnchorChannelIds,
+      settings: notificationSettings,
     }),
     listPendingQuestionMessages(db, userId, mentionAnchorChannelIds, readableDmChannelIds, {
       limit: todoLimit + 1,
@@ -288,8 +292,8 @@ export async function getAccountAttentionProjection(
     Boolean(row.message.channelId && survivingScopeIds.has(row.message.channelId))
   ))
   const displayedMentionRows = eligibleMentionRows.slice(0, limit)
-  const exactMentionCount = mentionScopeRows.reduce(
-    (total, row) => total + row.attentionCount,
+  const exactMentionCount = scopes.reduce(
+    (total, scope) => total + scope.attentionCount,
     0,
   )
   const mentionItems: AttentionItem[] = displayedMentionRows.map((row) => ({

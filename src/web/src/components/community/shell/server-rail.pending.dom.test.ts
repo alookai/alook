@@ -611,6 +611,33 @@ describe("ServerRail one-in-flight structural guard", () => {
     expect(mocks.mutate).not.toHaveBeenCalled()
   })
 
+  it("aggregates child server mentions into collapsed folder unread and mention badge props", async () => {
+    const view = render(createElement(ServerRail, {
+      servers: [
+        { id: "a", name: "A", initial: "A", active: true, unread: false, mentions: 0 },
+        { id: "b", name: "B", initial: "B", active: false, unread: false, mentions: 2 },
+        { id: "c", name: "C", initial: "C", active: false, unread: false, mentions: 3 },
+      ],
+      folders: [{
+        id: "one",
+        name: "One",
+        position: 0,
+        servers: [
+          { id: "b", name: "B", initial: "B" },
+          { id: "c", name: "C", initial: "C" },
+        ],
+      }],
+      view: "server",
+      onHome: vi.fn(),
+    }))
+    expect(latestFolderProps("one")).toMatchObject({ open: false, unread: true, mentions: 5 })
+
+    // Expanding clears the collapsed folder aggregate indicators while individual child servers are visible.
+    await act(async () => (latestFolderProps("one").onToggle as () => void)())
+    expect(latestFolderProps("one")).toMatchObject({ open: true, unread: false, mentions: 0 })
+    view.unmount()
+  })
+
 })
 
 vi.mock("next/link", async () => ({ default: (await import("@/test/community-link-mock")).CommunityLinkMock }))

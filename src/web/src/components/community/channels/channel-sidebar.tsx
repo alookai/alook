@@ -43,11 +43,29 @@ import {
 const FORUM_SIDEBAR_ROW_HEIGHT = 28
 const CHANNEL_SIDEBAR_VIRTUALIZE_THRESHOLD = 60
 
+function resolveEffectiveThreadMute({
+  threadId,
+  parentId,
+  mutedChannels,
+  parentMuted,
+  serverMuted,
+}: {
+  threadId: string
+  parentId: string
+  mutedChannels?: Readonly<Record<string, boolean>>
+  parentMuted?: boolean
+  serverMuted?: boolean
+}): boolean {
+  if (mutedChannels && threadId in mutedChannels) return Boolean(mutedChannels[threadId])
+  if (mutedChannels && parentId in mutedChannels) return Boolean(mutedChannels[parentId])
+  return Boolean(serverMuted || parentMuted)
+}
+
 type SidebarVirtualEntry =
   | { kind: "category-header"; key: string; id: string; name: string; open: boolean; isPrivate: boolean; pending: boolean; hasChannels: boolean; canCreate: boolean }
   | { kind: "channel"; key: string; channel: Channel; categoryId: string; isPrivate: boolean }
   | { kind: "pending-channel"; key: string; channel: Channel }
-  | { kind: "forum-threads"; key: string; parentId: string; threads: ForumSidebarThread[] }
+  | { kind: "forum-threads"; key: string; parentId: string; parentMuted?: boolean; threads: ForumSidebarThread[] }
   | { kind: "drop-end"; key: string; categoryId: string; before: boolean; lastRowId?: string }
 
 type Dialog =
@@ -73,6 +91,7 @@ export type ChannelSidebarProps = {
   currentUserId?: string
   onBlockedCreate?: () => void
   mutedChannels?: Record<string, boolean>
+  serverMuted?: boolean
   onCreateChannel?: (categoryId: string, name: string, type: ChannelType) => Promise<string | null> | void
   onCreateCategory?: (name: string, opts?: { private?: boolean }) => Promise<string | null> | void
   onDeleteChannel?: (channelId: string) => void
@@ -91,7 +110,7 @@ export type ChannelSidebarProps = {
 
 function ChannelSidebarContent({
   tree, serverName, official, activeChannel, setActiveChannel, noHeader, onOpenSettings,
-  isAdmin = true, reorderPending = false, currentUserId, onBlockedCreate, mutedChannels,
+  isAdmin = true, reorderPending = false, currentUserId, onBlockedCreate, mutedChannels, serverMuted,
   onCreateChannel, onCreateCategory, onDeleteChannel, onDeleteCategory,
   onUpdateCategory, onRenameChannel, onReorderCategories, onReorderChannels,
   serverId, invitePopoverOpen, onInvitePopoverOpenChange,
@@ -180,7 +199,7 @@ function ChannelSidebarContent({
           entries.push({ kind: "channel", key: `ch:${ch.id}`, channel: ch, categoryId: noneCatId, isPrivate: false })
           const threads = forumThreadsByParent[ch.id]
           if (threads && threads.length > 0) {
-            entries.push({ kind: "forum-threads", key: `threads:${ch.id}`, parentId: ch.id, threads })
+            entries.push({ kind: "forum-threads", key: `threads:${ch.id}`, parentId: ch.id, parentMuted: ch.muted, threads })
           }
         }
       }
@@ -214,7 +233,7 @@ function ChannelSidebarContent({
             entries.push({ kind: "channel", key: `ch:${ch.id}`, channel: ch, categoryId: id, isPrivate: !!catPrivate[id] })
             const threads = forumThreadsByParent[ch.id]
             if (threads && threads.length > 0) {
-              entries.push({ kind: "forum-threads", key: `threads:${ch.id}`, parentId: ch.id, threads })
+              entries.push({ kind: "forum-threads", key: `threads:${ch.id}`, parentId: ch.id, parentMuted: ch.muted, threads })
             }
           }
         }
@@ -252,7 +271,7 @@ function ChannelSidebarContent({
   })
   const virtualEntries = shouldVirtualize ? sidebarVirtualizer.getVirtualItems() : []
 
-  const renderForumThreads = (parentId: string, threads: ForumSidebarThread[]) => {
+  const renderForumThreads = (parentId: string, threads: ForumSidebarThread[], parentMuted?: boolean) => {
     if (threads.length === 0) return null
     const branchY = (index: number) => index * FORUM_SIDEBAR_ROW_HEIGHT + FORUM_SIDEBAR_ROW_HEIGHT / 2
     const lastY = branchY(threads.length - 1)
@@ -286,7 +305,13 @@ function ChannelSidebarContent({
             thread={thread}
             href={serverId ? channelHref(serverId, thread.id) : undefined}
             active={thread.id === activeThreadId}
-            muted={!!mutedChannels?.[parentId]}
+            muted={resolveEffectiveThreadMute({
+              threadId: thread.id,
+              parentId,
+              mutedChannels,
+              parentMuted,
+              serverMuted,
+            })}
             onSelectForumThread={onSelectForumThread}
           />
         ))}
@@ -351,7 +376,7 @@ function ChannelSidebarContent({
                     </div>
                   )
                 })() : entry.kind === "forum-threads" ? (
-                  renderForumThreads(entry.parentId, entry.threads)
+                  renderForumThreads(entry.parentId, entry.threads, entry.parentMuted)
                 ) : (
                   <div className="pb-3">
                     <ChannelDropContainer id={entry.categoryId} before={entry.before} lastRowId={entry.lastRowId} />
@@ -384,7 +409,7 @@ function ChannelSidebarContent({
                         onEdit={isAdmin ? handleEditChannel : undefined}
                         onRequestDelete={isAdmin ? handleRequestDeleteChannel : undefined}
                       />
-                      {threads && threads.length > 0 ? renderForumThreads(ch.id, threads) : null}
+                      {threads && threads.length > 0 ? renderForumThreads(ch.id, threads, ch.muted) : null}
                     </Fragment>
                   )
                 })}
@@ -433,7 +458,7 @@ function ChannelSidebarContent({
                         onRequestDelete={canManageChannel ? handleRequestDeleteChannel : undefined}
                         onManageMembers={(catPrivate[id] && canManageChannel) ? handleManageChannelMembers : undefined}
                       />
-                      {threads && threads.length > 0 ? renderForumThreads(ch.id, threads) : null}
+                      {threads && threads.length > 0 ? renderForumThreads(ch.id, threads, ch.muted) : null}
                     </Fragment>
                   )
                 })}

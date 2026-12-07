@@ -9,6 +9,13 @@ import {
   accountReadStateRevisionBuilder,
   advanceReadStateRevisionWhenBuilder,
 } from "./read-state";
+import {
+  hasSuppressedNotificationSetting,
+  mentionNotificationEligibleSql,
+  notificationLevelAllowsMentions,
+  resolveEffectiveNotificationLevel,
+  type NotificationSettingLookup,
+} from "./notification-eligibility";
 
 export async function listMessageAttentionTargets(
   db: Database,
@@ -34,8 +41,16 @@ export async function listUnreadMentions(
     limit?: number;
     visibleChannelIds?: string[];
     visibleAnchorChannelIds?: string[];
+    settings?: NotificationSettingLookup;
   }
 ) {
+  const settings = opts.settings;
+  const suppressMuted = settings !== undefined && hasSuppressedNotificationSetting(settings);
+  const channelSql = {
+    id: communityChannel.id,
+    serverId: communityChannel.serverId,
+    parentChannelId: communityChannel.parentChannelId,
+  };
   const baseConditions = [
     eq(communityMention.userId, userId),
     // SQL literal so Cloudflare D1 (no STAT4) matches partial index
@@ -51,6 +66,8 @@ export async function listUnreadMentions(
         mention: communityMention,
         message: communityMessage,
         author: user,
+        channelServerId: communityChannel.serverId,
+        channelParentChannelId: communityChannel.parentChannelId,
       })
       .from(communityMention)
       .innerJoin(
@@ -69,13 +86,60 @@ export async function listUnreadMentions(
             sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
             jsonTextSet(db, uniqueAnchorIds),
           ),
+          ...(suppressMuted ? [mentionNotificationEligibleSql(userId, channelSql)] : []),
         ),
       )
       .orderBy(desc(communityMention.createdAt));
-    return opts.limit !== undefined ? q.limit(opts.limit) : q;
+    const rows = await (opts.limit !== undefined ? q.limit(opts.limit) : q);
+    const filtered = suppressMuted
+      ? rows.filter((row) =>
+          notificationLevelAllowsMentions(
+            resolveEffectiveNotificationLevel(settings, {
+              id: row.message.channelId,
+              serverId: row.channelServerId,
+              parentChannelId: row.channelParentChannelId,
+            }),
+          ),
+        )
+      : rows;
+    return filtered.map(({ mention, message, author }) => ({ mention, message, author }));
   }
 
-  const runQuery = (extra: ReturnType<typeof inArray>[] = []) => {
+  const runQuery = async (extra: ReturnType<typeof inArray>[] = []) => {
+    if (suppressMuted) {
+      const q = db
+        .select({
+          mention: communityMention,
+          message: communityMessage,
+          author: user,
+          channelServerId: communityChannel.serverId,
+          channelParentChannelId: communityChannel.parentChannelId,
+        })
+        .from(communityMention)
+        .innerJoin(
+          communityMessage,
+          eq(communityMention.messageId, communityMessage.id)
+        )
+        .innerJoin(
+          communityChannel,
+          eq(communityChannel.id, communityMessage.channelId)
+        )
+        .innerJoin(user, eq(communityMessage.authorId, user.id))
+        .where(and(...baseConditions, ...extra, mentionNotificationEligibleSql(userId, channelSql)))
+        .orderBy(desc(communityMention.createdAt));
+      const rows = await (opts.limit !== undefined ? q.limit(opts.limit) : q);
+      return rows
+        .filter((row) =>
+          notificationLevelAllowsMentions(
+            resolveEffectiveNotificationLevel(settings, {
+              id: row.message.channelId,
+              serverId: row.channelServerId,
+              parentChannelId: row.channelParentChannelId,
+            }),
+          ),
+        )
+        .map(({ mention, message, author }) => ({ mention, message, author }));
+    }
     const q = db
       .select({
         mention: communityMention,
@@ -118,12 +182,28 @@ export async function listUnreadMentionScopes(
   db: Database,
   userId: string,
   visibleChannelIds: string[],
-  opts?: { anchorScoped?: boolean },
+  opts?: { anchorScoped?: boolean; settings?: NotificationSettingLookup },
 ) {
   const uniqueIds = [...new Set(visibleChannelIds)];
   if (uniqueIds.length === 0) return [];
+  const settings = opts?.settings;
+  const suppressMuted = settings !== undefined && hasSuppressedNotificationSetting(settings);
+  const filterScopes = <T extends { channelId: string; serverId: string | null; parentChannelId: string | null }>(
+    rows: T[],
+  ): T[] => {
+    if (!suppressMuted) return rows;
+    return rows.filter((row) =>
+      notificationLevelAllowsMentions(
+        resolveEffectiveNotificationLevel(settings, {
+          id: row.channelId,
+          serverId: row.serverId,
+          parentChannelId: row.parentChannelId,
+        }),
+      ),
+    );
+  };
   if (opts?.anchorScoped) {
-    return db
+    const rows = await db
       .select({
         channelId: communityChannel.id,
         serverId: communityChannel.serverId,
@@ -145,8 +225,9 @@ export async function listUnreadMentionScopes(
         ),
       ))
       .groupBy(communityChannel.id);
+    return filterScopes(rows);
   }
-  return (
+  const rows = (
     await Promise.all(
       chunk(uniqueIds, D1_MAX_IN_PARAMS).map((ids) =>
         db
@@ -171,6 +252,7 @@ export async function listUnreadMentionScopes(
       )
     )
   ).flat();
+  return filterScopes(rows);
 }
 
 export async function markAllMentionsReadWithRevision(

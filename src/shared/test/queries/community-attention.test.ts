@@ -147,7 +147,11 @@ describe("account attention snapshot", () => {
     expect(mocks.mentions).toHaveBeenCalledWith(
       {},
       "viewer",
-      { limit: 3, visibleAnchorChannelIds: ["c1"] },
+      {
+        limit: 3,
+        visibleAnchorChannelIds: ["c1"],
+        settings: { byChannelId: new Map(), byServerId: new Map() },
+      },
     )
   })
 
@@ -213,7 +217,11 @@ describe("account attention snapshot", () => {
     expect(mocks.mentions).toHaveBeenCalledWith(
       {},
       "viewer",
-      { limit: 3, visibleAnchorChannelIds: ["forum1"] },
+      {
+        limit: 3,
+        visibleAnchorChannelIds: ["forum1"],
+        settings: { byChannelId: new Map(), byServerId: new Map() },
+      },
     )
   })
 
