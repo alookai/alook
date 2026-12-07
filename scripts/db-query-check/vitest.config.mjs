@@ -26,7 +26,7 @@ export default defineConfig({
       root: resolve(root, directory),
       plugins: [plugin],
       test: { name: `db-${name}`, setupFiles: [setup], fsModuleCachePath, ...(name === 'web' && { env: { ALOOK_DB_QUERY_AUTH_TRACE: '1' } }) },
-    })), { root, plugins: [plugin], test: { name: 'db-tool-integration', environment: 'node', include: ['scripts/db-query-check/native-queries.test.ts'], setupFiles: [setup], fsModuleCachePath } }],
+    })), { root, plugins: [plugin], test: { name: 'db-tool-integration', environment: 'node', include: ['scripts/db-query-check/native-queries.test.ts', 'scripts/db-query-check/hot-path-budgets.test.ts'], setupFiles: [setup], fsModuleCachePath } }],
     maxWorkers: 1,
     fileParallelism: false,
     fsModuleCachePath,
