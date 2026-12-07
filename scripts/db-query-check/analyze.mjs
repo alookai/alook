@@ -564,6 +564,117 @@ function extractPlanIndexConstraints(plan, schema, tableName) {
   return results
 }
 
+function expandShortInLists(sql, params, minSize = 4) {
+  let out = ''
+  const expandedParams = []
+  let paramIdx = 0
+  let i = 0
+  let expandedAny = false
+  while (i < sql.length) {
+    const ch = sql[i]
+    if (ch === "'" || ch === '"') {
+      const quote = ch
+      out += ch
+      i++
+      while (i < sql.length) {
+        out += sql[i]
+        if (sql[i] === quote) {
+          if (sql[i + 1] === quote) {
+            out += sql[i + 1]
+            i += 2
+            continue
+          }
+          i++
+          break
+        }
+        i++
+      }
+      continue
+    }
+    if (ch === '?') {
+      out += '?'
+      if (paramIdx < params.length) expandedParams.push(params[paramIdx])
+      paramIdx++
+      i++
+      continue
+    }
+    const rest = sql.slice(i)
+    const inMatch = /^in\s*\(\s*(\?(?:\s*,\s*\?)*)\s*\)/i.exec(rest)
+    const prevCh = i > 0 ? sql[i - 1] : ' '
+    if (inMatch && !/[a-zA-Z0-9_$]/.test(prevCh)) {
+      const count = (inMatch[1].match(/\?/g) || []).length
+      const groupParams = params.slice(paramIdx, paramIdx + count)
+      paramIdx += count
+      if (count > 0 && count < minSize && groupParams.length === count) {
+        expandedAny = true
+        const padded = [...groupParams]
+        const template = groupParams[groupParams.length - 1]
+        while (padded.length < minSize) {
+          padded.push(typeof template === 'string' ? `${template}__${padded.length}` : template)
+        }
+        out += `IN (${padded.map(() => '?').join(', ')})`
+        expandedParams.push(...padded)
+      } else {
+        out += inMatch[0]
+        expandedParams.push(...groupParams)
+      }
+      i += inMatch[0].length
+      continue
+    }
+    out += ch
+    i++
+  }
+  return { expandedAny, sql: out, params: expandedParams }
+}
+
+function inListNullPlannerTrapRisks(db, sql, params, schema, userOwned, lowCardinality, existingRisks) {
+  if (!params.length || !/\bis\s+null\b/i.test(sql) || !/\bin\s*\(\s*\?/i.test(sql)) return []
+  const expanded = expandShortInLists(sql, params, 4)
+  if (!expanded.expandedAny) return []
+  let expandedPlan
+  let expandedBytecode
+  try {
+    expandedPlan = db.prepare(`EXPLAIN QUERY PLAN ${expanded.sql}`).all(...expanded.params)
+    expandedBytecode = db.prepare(`EXPLAIN ${expanded.sql}`).all(...expanded.params)
+  } catch {
+    return []
+  }
+  const alreadyReportedIndexes = new Set(existingRisks.map(r => `${r.table}:${r.index}`))
+  const risks = []
+  const seen = new Set()
+  for (const row of expandedPlan) {
+    const match = /\bSEARCH .*? USING (?:COVERING )?INDEX (\S+) \(([^()]*)\)/.exec(row.detail)
+    if (!match) continue
+    const source = schema.find(item => item.type === 'index' && item.name === match[1])
+    if (!source || !userOwned(source.tbl_name)) continue
+    const key = `${source.tbl_name}:${source.name}`
+    if (alreadyReportedIndexes.has(key) || seen.has(key)) continue
+    const constraints = match[2].split(' AND ').map(term => {
+      const field = /^([a-zA-Z_][a-zA-Z_0-9]*)([=<>])/.exec(term)
+      return field ? { column: field[1], operator: field[2] } : undefined
+    })
+    if (!constraints.length || constraints.some(term => !term)) continue
+    const seeks = literalNullSeeks(db, expandedBytecode, source, constraints, lowCardinality)
+    for (const seek of seeks) {
+      if (boundedIndexWork(expandedBytecode, source.rootpage, expanded.params, seek) !== undefined) continue
+      seen.add(key)
+      const { addr: address, opcode, p1: cursor } = expandedBytecode[seek.offset]
+      risks.push({
+        table: source.tbl_name,
+        index: source.name,
+        columns: constraints.map(term => term.column),
+        cursor,
+        opcode,
+        address,
+        detail: `multi-element IN (...) degrades to ${opcode} on index ${source.name} (${constraints.map(t => t.column).join(', ')})`,
+        reason: `multi-element IN (...) with IS NULL degrades to literal-NULL index ${source.name} on ${source.tbl_name}; drive from json_each(...) CROSS JOIN instead`,
+      })
+      break
+    }
+  }
+  return risks
+}
+
 function partialIndexBindPeekRisks(db, sql, params, plan, schema) {
   if (!params.length) return []
   const usedPartialIndexes = new Map()
@@ -1222,8 +1333,9 @@ function unscopedSearches(db, sql, plan, schema, bytecode, params, roots) {
   const correlatedRisks = uncorrelatedSubquerySeeks(db, bytecode, roots, plan, params, recordBound)
   const offsetRisks = offsetClauseRisks(bytecode, risks.length > 0)
   const partialRisks = partialIndexBindPeekRisks(db, sql, params, plan, schema)
+  const inNullRisks = inListNullPlannerTrapRisks(db, sql, params, schema, userOwned, lowCardinality, risks)
   const extendedRisks = extendedSeekRisks(db, bytecode, roots, plan, params, recordBound, reportedNullSeeks, reportedFlagsIndexes)
-  return { risks: [...risks, ...rangeRisks, ...correlatedRisks, ...offsetRisks, ...partialRisks, ...extendedRisks], bounded }
+  return { risks: [...risks, ...rangeRisks, ...correlatedRisks, ...offsetRisks, ...partialRisks, ...inNullRisks, ...extendedRisks], bounded }
 }
 
 export function analyzeQuery(db, sql, params = [], context = { inTransaction: db.inTransaction, deferForeignKeys: db.pragma('defer_foreign_keys', { simple: true }) === 1 }) {

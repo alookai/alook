@@ -709,6 +709,7 @@ export const communityBotChannelFollow = sqliteTable(
     channelId: text("channel_id")
       .notNull()
       .references(() => communityChannel.id, { onDelete: "cascade" }),
+    serverId: text("server_id"),
     createdAt: text("created_at")
       .notNull()
       .$defaultFn(() => new Date().toISOString()),
@@ -719,5 +720,8 @@ export const communityBotChannelFollow = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.botId, t.channelId] }),
     index("idx_community_bot_channel_follow_channel_id").on(t.channelId),
+    index("idx_bot_channel_follow_server")
+      .on(t.serverId, t.channelId)
+      .where(sql`server_id IS NOT NULL`),
   ]
 );

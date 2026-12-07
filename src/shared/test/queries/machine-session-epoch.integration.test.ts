@@ -230,6 +230,75 @@ describe("machine session epoch SQL transaction", () => {
     expect(stored.updatedAt).not.toBe("2026-08-18T00:00:00.000Z");
   });
 
+  it("skips funnel batch and updated_at churn on steady-state ready with unchanged metadata", async () => {
+    const capturedQueries: string[] = [];
+    const loggedDb = drizzle(sqlite, {
+      logger: {
+        logQuery(query) {
+          capturedQueries.push(query);
+        },
+      },
+    });
+    const result = await transitionMachineSessionEpoch(loggedDb as never, {
+      type: "ready",
+      epoch: { userId: "u_1", machineId: "cm_machine", credentialHash: OLD_HASH },
+      metadata: {
+        hostname: "old-host",
+        platform: "darwin",
+        arch: "arm64",
+        osRelease: "23",
+        daemonVersion: "0.1.0",
+        availableRuntimes: [],
+      },
+    });
+    expect(result.type).toBe("transitioned");
+    expect(capturedQueries.some((q) => /community_funnel_analytics_event/i.test(q))).toBe(false);
+    expect(capturedQueries.some((q) => /^update "community_machine" set "last_seen_at" = \? where /i.test(q))).toBe(true);
+    const stored = sqlite.prepare(`
+      SELECT updated_at AS updatedAt FROM community_machine WHERE id = 'cm_machine'
+    `).get() as { updatedAt: string };
+    expect(stored.updatedAt).toBe("2026-08-18T00:00:00.000Z");
+  });
+
+  it("falls back to full ready UPDATE when status concurrently flips offline between SELECT and fast-path UPDATE", async () => {
+    let flipped = false;
+    const racingDb = new Proxy(db as any, {
+      get(target, prop, receiver) {
+        if (prop === "update") {
+          return (...args: unknown[]) => {
+            if (!flipped) {
+              flipped = true;
+              sqlite.prepare("UPDATE community_machine SET status = 'offline' WHERE id = 'cm_machine'").run();
+            }
+            return target.update(...args);
+          };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const result = await transitionMachineSessionEpoch(racingDb as never, {
+      type: "ready",
+      epoch: { userId: "u_1", machineId: "cm_machine", credentialHash: OLD_HASH },
+      metadata: {
+        hostname: "old-host",
+        platform: "darwin",
+        arch: "arm64",
+        osRelease: "23",
+        daemonVersion: "0.1.0",
+        availableRuntimes: [],
+      },
+    });
+    expect(result.type).toBe("transitioned");
+    if (result.type !== "transitioned") throw new Error("expected concurrent offline race to recover");
+    expect(result.priorStatus).toBe("offline");
+    expect(result.machine.status).toBe("online");
+    const stored = sqlite.prepare(`
+      SELECT status, updated_at AS updatedAt FROM community_machine WHERE id = 'cm_machine'
+    `).get() as { status: string; updatedAt: string };
+    expect(stored.status).toBe("online");
+    expect(stored.updatedAt).not.toBe("2026-08-18T00:00:00.000Z");
+  });
+
   it("rolls back DB state but keeps the token consumed when a dispatched batch rejects", async () => {
     sqlite.exec(`
       CREATE TRIGGER reject_new_machine_credential

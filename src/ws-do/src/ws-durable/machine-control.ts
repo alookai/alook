@@ -109,8 +109,13 @@ export async function handleMachineControlFetch(
           : typeof parsed.botId === "string" && parsed.botId.length > 0
             ? parsed.botId
             : null
-        if (targetId) context.botTypingAuthCache?.invalidateAgent(targetId)
-        else context.botTypingAuthCache?.clear()
+        if (targetId) {
+          context.botTypingAuthCache?.invalidateAgent(targetId)
+          context.telemetryCache?.invalidateAgent(targetId)
+        } else {
+          context.botTypingAuthCache?.clear()
+          context.telemetryCache?.clear()
+        }
       }
     } catch {
       // Non-JSON /push payload does not affect typing cache invalidation.
@@ -159,6 +164,7 @@ export async function handleMachineControlFetch(
       launchId,
     })
     const sent = forwardToCommunityMachine(context, frame).sent
+    context.telemetryCache?.invalidateAgent(agentId)
     if (sent > 0) {
       const createdAt = Date.now()
       const attribution: RestartAttribution = providerSwitch
@@ -194,6 +200,7 @@ export async function handleMachineControlFetch(
       agentId: raw.agentId,
       config: raw.config,
     })).sent
+    context.telemetryCache?.invalidateAgent(raw.agentId)
     return new Response(JSON.stringify({ sent }), {
       headers: { "Content-Type": "application/json" },
     })

@@ -24,7 +24,12 @@ const USAGE_UPSERT_SQL = `
     cache_tokens = excluded.cache_tokens,
     active_ms = COALESCE(excluded.active_ms, community_bot_daily_token_usage.active_ms),
     breakdowns = excluded.breakdowns,
-    updated_at = excluded.updated_at`;
+    updated_at = excluded.updated_at
+  WHERE community_bot_daily_token_usage.input_tokens IS NOT excluded.input_tokens
+     OR community_bot_daily_token_usage.output_tokens IS NOT excluded.output_tokens
+     OR community_bot_daily_token_usage.cache_tokens IS NOT excluded.cache_tokens
+     OR COALESCE(excluded.active_ms, community_bot_daily_token_usage.active_ms) IS NOT community_bot_daily_token_usage.active_ms
+     OR community_bot_daily_token_usage.breakdowns IS NOT excluded.breakdowns`;
 
 const QUOTA_REPLACE_SQL = `
   INSERT INTO community_machine_backend_quota (
@@ -129,7 +134,8 @@ export function prepareMachineTimeZoneUpdate(
     UPDATE community_machine
     SET time_zone = ?
     WHERE id = ? AND user_id = ?
-  `).bind(timeZone, identity.machineId, identity.userId);
+      AND (time_zone IS NULL OR time_zone != ?)
+  `).bind(timeZone, identity.machineId, identity.userId, timeZone);
 }
 
 export function prepareQuotaReplace(

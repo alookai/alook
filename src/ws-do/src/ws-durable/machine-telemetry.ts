@@ -133,17 +133,32 @@ export async function handleActivityFrame(
     && Date.parse(modelParse.data.observedAt) <= now.getTime() + IDLE_RESET_MAX_FUTURE_SKEW_MS
     ? modelParse.data : undefined
   const db = createDb(context.env.DB)
+  const frameNowMs = now.getTime()
   await handleFrameForBoundBot(context, {
     frameType: "agent_activity",
     agentId,
     machineId: identity.machineId,
-    resolveBinding: () => queries.communityBot.getBotBinding(db, agentId),
+    resolveBinding: async () => {
+      const cached = context.telemetryCache?.getBotBinding(identity.machineId, agentId, frameNowMs)
+      if (cached) return cached
+      const fetched = await queries.communityBot.getBotBinding(db, agentId)
+      if (fetched && fetched.machineId === identity.machineId) {
+        context.telemetryCache?.setBotBinding(identity.machineId, agentId, fetched, frameNowMs)
+      }
+      return fetched
+    },
     isMatch: (binding) => binding.machineId === identity.machineId,
     write: async (binding) => {
-      const prior = await withD1Retry(
-        () => queries.communityUserProfile.getProfile(db, agentId),
-        { route: "ws-do:agent-activity-profile-read" },
-      )
+      const cachedProfile = context.telemetryCache?.getBotProfile(agentId, frameNowMs)
+      const prior = cachedProfile?.hit
+        ? cachedProfile.value
+        : await withD1Retry(
+            () => queries.communityUserProfile.getProfile(db, agentId),
+            { route: "ws-do:agent-activity-profile-read" },
+          ).then((profile) => {
+            context.telemetryCache?.setBotProfile(agentId, profile, frameNowMs)
+            return profile
+          })
       const priorEmoji = prior?.statusEmoji ?? null
       // `status_text` defaults to "". Normalize it to null so an unset status
       // is writable and does not look like an owner-authored custom status.
@@ -172,7 +187,7 @@ export async function handleActivityFrame(
         && (preset.emoji !== priorEmoji || preset.text !== priorText)
       const quota = validQuota?.agentBackendId === binding.runtime ? validQuota : undefined
       const nowIso = now.toISOString()
-      const nowMs = now.getTime()
+      const nowMs = frameNowMs
       let quotaDay: string | undefined
       if (quota) {
         quotaDay = validUsageCalendar?.day ?? nowIso.slice(0, 10)
@@ -190,8 +205,25 @@ export async function handleActivityFrame(
       )
         ? { snapshot: quota, day: quotaDay }
         : undefined
-      const hasTelemetry = validUsageCalendar !== undefined
-        || (validUsage?.length ?? 0) > 0
+      const timeZoneToPersist = validUsageCalendar
+        && validUsageCalendar.timeZone !== binding.machineTimeZone
+        ? validUsageCalendar.timeZone
+        : undefined
+      const usageToPersist = (validUsage ?? []).filter(
+        (snapshot) => !context.telemetryCache?.shouldSkipUsage(identity.machineId, snapshot),
+      )
+      const usagePruneOldestDay = validUsageCalendar
+        ? calendarDayKeyDaysAgo(validUsageCalendar.day, TOKEN_USAGE_RETENTION_DAYS - 1)
+        : validUsage && validUsage.length > 0
+          ? utcDayKeyDaysAgo(now, TOKEN_USAGE_RETENTION_DAYS - 1)
+          : undefined
+      const pruneDayToPersist = usagePruneOldestDay
+        && !context.telemetryCache?.shouldSkipUsagePrune(identity.machineId, agentId, usagePruneOldestDay)
+        ? usagePruneOldestDay
+        : undefined
+      const hasTelemetry = timeZoneToPersist !== undefined
+        || usageToPersist.length > 0
+        || pruneDayToPersist !== undefined
         || quotaToPersist !== undefined
       if (!hasTelemetry) {
         if (!profileChanged || !preset) return
@@ -202,6 +234,7 @@ export async function handleActivityFrame(
           }),
           { route: "ws-do:agent-activity-profile" },
         )
+        context.telemetryCache?.updateBotProfileStatus(agentId, preset.emoji, preset.text, nowMs)
         await broadcastToAudience(context, agentId, {
           type: WS_EVENTS.STATUS_UPDATE,
           userId: agentId,
@@ -221,29 +254,22 @@ export async function handleActivityFrame(
           preset.text,
         ))
       }
-      if (validUsageCalendar) {
+      if (timeZoneToPersist) {
         statements.push(prepareMachineTimeZoneUpdate(
           context.env.DB,
           identity,
-          validUsageCalendar.timeZone,
+          timeZoneToPersist,
         ))
       }
-      for (const snapshot of validUsage ?? []) {
+      for (const snapshot of usageToPersist) {
         statements.push(prepareUsageUpsert(context.env.DB, identity.machineId, snapshot, nowIso))
       }
-      if (validUsageCalendar) {
+      if (pruneDayToPersist) {
         statements.push(prepareUsagePrune(
           context.env.DB,
           identity.machineId,
           agentId,
-          calendarDayKeyDaysAgo(validUsageCalendar.day, TOKEN_USAGE_RETENTION_DAYS - 1),
-        ))
-      } else if (validUsage && validUsage.length > 0) {
-        statements.push(prepareUsagePrune(
-          context.env.DB,
-          identity.machineId,
-          agentId,
-          utcDayKeyDaysAgo(now, TOKEN_USAGE_RETENTION_DAYS - 1),
+          pruneDayToPersist,
         ))
       }
       if (quotaToPersist) {
@@ -256,6 +282,15 @@ export async function handleActivityFrame(
         ))
       }
       const results = await context.env.DB.batch(statements)
+      if (timeZoneToPersist) {
+        context.telemetryCache?.updateMachineTimeZone(identity.machineId, timeZoneToPersist)
+      }
+      for (const snapshot of usageToPersist) {
+        context.telemetryCache?.recordUsage(identity.machineId, snapshot)
+      }
+      if (pruneDayToPersist) {
+        context.telemetryCache?.recordUsagePrune(identity.machineId, agentId, pruneDayToPersist)
+      }
       if (quotaToPersist) {
         context.quotaPersistenceCache?.record(
           identity.machineId,
@@ -269,6 +304,7 @@ export async function handleActivityFrame(
         && preset
         && (results[profileStatementIndex]?.meta.changes ?? 0) > 0
       ) {
+        context.telemetryCache?.updateBotProfileStatus(agentId, preset.emoji, preset.text, nowMs)
         await broadcastToAudience(context, agentId, {
           type: WS_EVENTS.STATUS_UPDATE,
           userId: agentId,
@@ -278,10 +314,11 @@ export async function handleActivityFrame(
       }
     },
   })
-  if (observedModel) {
+  if (observedModel && !context.telemetryCache?.shouldSkipModelObservation(identity.machineId, observedModel)) {
     try {
       await withD1Retry(() => queries.communityBot.recordBotModelObservation(db, identity.userId, identity.machineId, observedModel),
         { route: "ws-do:agent-activity-model" })
+      context.telemetryCache?.recordModelObservation(identity.machineId, observedModel)
     } catch (err) { context.log.warn("agent model observation write failed", { agentId, err: String(err) }) }
   }
   return true
@@ -363,14 +400,23 @@ export async function handleTypingStopFrame(
 
   const { agentId, channelId } = typingStopParse.data
   const db = createDb(context.env.DB)
+  const nowMs = Date.now()
   await handleFrameForBoundBot(context, {
     frameType: "agent_typing_stop",
     agentId,
     machineId: identity.machineId,
-    resolveBinding: () => withD1Retry(
-      () => queries.communityBot.getBotBindingWithOwner(db, agentId),
-      { route: "ws-do:agent-typing-stop-binding" },
-    ),
+    resolveBinding: async () => {
+      const cached = context.telemetryCache?.getBotBindingWithOwner(identity.machineId, agentId, nowMs)
+      if (cached) return cached
+      const fetched = await withD1Retry(
+        () => queries.communityBot.getBotBindingWithOwner(db, agentId),
+        { route: "ws-do:agent-typing-stop-binding" },
+      )
+      if (fetched && fetched.machineId === identity.machineId) {
+        context.telemetryCache?.setBotBindingWithOwner(identity.machineId, agentId, fetched, nowMs)
+      }
+      return fetched
+    },
     isMatch: (binding) => binding.machineId === identity.machineId,
     write: () => fanOutTypingStop(context, agentId, channelId),
   })
@@ -433,15 +479,24 @@ export async function handleAuditFrame(
     return true
   }
   const db = createDb(context.env.DB)
+  const auditNowMs = Date.now()
   await handleFrameForBoundBot(context, {
     frameType: "bot_audit_event",
     agentId: frame.agentId,
     machineId: identity.machineId,
     writeCategory: "ws_frame_dropped_write",
-    resolveBinding: () => withD1Retry(
-      () => queries.communityBot.getBotBindingWithOwner(db, frame.agentId),
-      { route: "ws-do:bot-audit-binding" },
-    ),
+    resolveBinding: async () => {
+      const cached = context.telemetryCache?.getBotBindingWithOwner(identity.machineId, frame.agentId, auditNowMs)
+      if (cached) return cached
+      const fetched = await withD1Retry(
+        () => queries.communityBot.getBotBindingWithOwner(db, frame.agentId),
+        { route: "ws-do:bot-audit-binding" },
+      )
+      if (fetched && fetched.machineId === identity.machineId) {
+        context.telemetryCache?.setBotBindingWithOwner(identity.machineId, frame.agentId, fetched, auditNowMs)
+      }
+      return fetched
+    },
     isMatch: (binding) => binding.machineId === identity.machineId,
     write: async (binding) => {
       const createdAt = isIdleReset

@@ -1276,6 +1276,31 @@ describe("findCredentialByHash", () => {
       expect.objectContaining({ lastUsedAt: expect.any(String) })
     );
   });
+
+  it("skips last_used_at write when credential was touched within 5 minutes", async () => {
+    const chain: any = {};
+    chain.select = vi.fn(() => chain);
+    chain.from = vi.fn(() => chain);
+    chain.innerJoin = vi.fn(() => chain);
+    chain.where = vi.fn(() => chain);
+    chain.limit = vi.fn(() =>
+      Promise.resolve([
+        {
+          id: "cmkid_a",
+          userId: "u_1",
+          machineId: "cm_1",
+          credentialHash: "h",
+          doName: "d",
+          lastUsedAt: new Date(Date.now() - 60_000).toISOString(),
+        },
+      ])
+    );
+    chain.update = vi.fn(() => chain);
+    chain.set = vi.fn(() => chain);
+    const r = await q.findCredentialByHash(chain, "h");
+    expect(r?.credentialId).toBe("cmkid_a");
+    expect(chain.update).not.toHaveBeenCalled();
+  });
 });
 
 describe("findActiveCredentialByBearer", () => {

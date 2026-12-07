@@ -571,4 +571,28 @@ test('historical regression (Batch 2): detects OFFSET, post-seek PK, Cartesian j
     LIMIT ?
   `
   assert.deepEqual(analyzeQuery(db, joinedPlanLookup, ['bots.max', 1, 1, 1]).unscopedSearches, [])
+
+  // 8. IN (...) + literal IS NULL planner trap: single-element IN (?) looks safe locally
+  //    but degrades to literal-NULL index idx_channel_parent once IN has multiple server IDs.
+  const badChannelServerIn = `
+    SELECT c.id
+    FROM community_channel c
+    LEFT JOIN community_category cat ON cat.id = c.category_id
+    WHERE c.server_id IN (?) AND c.parent_channel_id IS NULL
+  `
+  assert.equal(
+    analyzeQuery(db, badChannelServerIn, ['srv_1']).unscopedSearches.some(r => /multi-element IN \(\.\.\.\) with IS NULL/.test(r.reason)),
+    true,
+  )
+  const goodChannelServerJsonEach = `
+    SELECT c.id
+    FROM (SELECT CAST(value AS TEXT) AS sid FROM json_each(?)) s
+    CROSS JOIN community_channel c
+    LEFT JOIN community_category cat ON cat.id = c.category_id
+    WHERE c.server_id = s.sid AND c.parent_channel_id IS NULL
+  `
+  assert.deepEqual(
+    analyzeQuery(db, goodChannelServerJsonEach, ['["srv_1","srv_2","srv_3","srv_4"]']).unscopedSearches,
+    [],
+  )
 })

@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import {
   communityBotActivityEvent,
   communityBotChannelFollow,
@@ -39,14 +39,18 @@ export async function hasBotChannelFollow(
 
 export function buildSetBotChannelFollowStatement(
   db: Database,
-  data: { botId: string; channelId: string; now?: string },
+  data: { botId: string; channelId: string; serverId?: string | null; now?: string },
 ) {
   const now = data.now ?? new Date().toISOString();
+  const resolvedServerId = data.serverId !== undefined
+    ? data.serverId
+    : sql<string | null>`(SELECT ${communityChannel.serverId} FROM ${communityChannel} WHERE ${communityChannel.id} = ${data.channelId} LIMIT 1)`;
   return db
     .insert(communityBotChannelFollow)
     .values({
       botId: data.botId,
       channelId: data.channelId,
+      serverId: resolvedServerId,
       createdAt: now,
       updatedAt: now,
     });
@@ -377,8 +381,8 @@ export async function listFollowingBotsForServer(
       statusText: communityUserProfile.statusText,
       followUpdatedAt: communityBotChannelFollow.updatedAt,
     })
-    .from(communityChannel)
-    .crossJoin(communityBotChannelFollow)
+    .from(communityBotChannelFollow)
+    .crossJoin(communityChannel)
     .crossJoin(user)
     .crossJoin(communityBotBinding)
     .leftJoin(
@@ -387,9 +391,11 @@ export async function listFollowingBotsForServer(
     )
     .where(
       and(
+        isNotNull(communityBotChannelFollow.serverId),
+        eq(communityBotChannelFollow.serverId, serverId),
+        eq(communityChannel.id, communityBotChannelFollow.channelId),
         eq(communityChannel.serverId, serverId),
         eq(communityChannel.archived, 0),
-        eq(communityBotChannelFollow.channelId, communityChannel.id),
         eq(user.id, communityBotChannelFollow.botId),
         eq(communityBotBinding.userId, communityBotChannelFollow.botId),
         channelReadableSql(viewerUserId, channel),

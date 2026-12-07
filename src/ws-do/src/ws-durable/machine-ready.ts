@@ -146,6 +146,9 @@ export async function handleReadyFrame(
       return true
     }
     const { machine, priorAvailableRuntimes, priorDaemonVersion, priorStatus } = result
+    if (timeZone) {
+      context.telemetryCache?.updateMachineTimeZone(identity.machineId, timeZone)
+    }
     const acceptedQuotas = providerQuotas.filter((snapshot) =>
       ready.runtimeReport.some((runtime) => runtime.id === snapshot.agentBackendId)
     )

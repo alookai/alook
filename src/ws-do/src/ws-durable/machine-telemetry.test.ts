@@ -48,6 +48,7 @@ import {
   mockMarkMachineOffline,
   mockMarkMachineOnlineIfOffline,
   mockRateLimitFetch,
+  mockRecordBotModelObservation,
   mockReconcileBotActivityFromRunningAgents,
   mockResolveScopeMemberUserIds,
   mockStubFetch,
@@ -925,6 +926,169 @@ describe("WebSocketDurableObject", () => {
             providerQuotas: [quotaSnapshot],
           }))
           expect(mockD1Batch).toHaveBeenCalledTimes(2)
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it("deduplicates model_observation writes in DO memory, retries after error, and invalidates on bot:updated", async () => {
+        mockRecordBotModelObservation.mockReset().mockResolvedValue(undefined)
+        const { durable, store } = createDO()
+        store.set("community-machine-identity", {
+          userId: "u_1",
+          machineId: "cm_1",
+          credentialHash: "0".repeat(64),
+        })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex", isActive: true })
+        mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })
+
+        const ws = createMockWebSocket()
+        ws.serializeAttachment({
+          type: "community-machine",
+          machineId: "cm_1",
+          userId: "u_1",
+          authenticated: true,
+        })
+
+        const report = (observedAt: string, model = "gpt-5.4") => ({
+          agentId: "bot_1",
+          backendId: "codex",
+          runtimeConfigRevision: 1,
+          sessionInstanceId: "sess_1",
+          model,
+          source: "response" as const,
+          observedAt,
+        })
+        const nowIso = new Date().toISOString()
+        const olderIso = new Date(Date.now() - 10_000).toISOString()
+        const newerIso = new Date(Date.now() + 1_000).toISOString()
+
+        // Failure must NOT cache; retry writes.
+        mockRecordBotModelObservation.mockRejectedValueOnce(new Error("transient D1 error"))
+        await durable.webSocketMessage(ws as any, JSON.stringify({
+          type: "agent_activity",
+          agentId: "bot_1",
+          state: "running",
+          modelObservation: report(nowIso),
+        }))
+        expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(1)
+
+        await durable.webSocketMessage(ws as any, JSON.stringify({
+          type: "agent_activity",
+          agentId: "bot_1",
+          state: "running",
+          modelObservation: report(nowIso),
+        }))
+        expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(2)
+
+        // Equal or older observedAt is skipped in DO memory.
+        await durable.webSocketMessage(ws as any, JSON.stringify({
+          type: "agent_activity",
+          agentId: "bot_1",
+          state: "running",
+          modelObservation: report(nowIso),
+        }))
+        await durable.webSocketMessage(ws as any, JSON.stringify({
+          type: "agent_activity",
+          agentId: "bot_1",
+          state: "running",
+          modelObservation: report(olderIso),
+        }))
+        expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(2)
+
+        // Newer observedAt writes through.
+        await durable.webSocketMessage(ws as any, JSON.stringify({
+          type: "agent_activity",
+          agentId: "bot_1",
+          state: "running",
+          modelObservation: report(newerIso, "gpt-5.4-pro"),
+        }))
+        expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(3)
+
+        // Push bot:updated invalidates cache immediately so equal observedAt writes again.
+        await durable.fetch(new Request("https://do/push", {
+          method: "POST",
+          body: JSON.stringify({ type: "bot:updated", agentId: "bot_1" }),
+        }))
+        await durable.webSocketMessage(ws as any, JSON.stringify({
+          type: "agent_activity",
+          agentId: "bot_1",
+          state: "running",
+          modelObservation: report(newerIso, "gpt-5.4-pro"),
+        }))
+        expect(mockRecordBotModelObservation).toHaveBeenCalledTimes(4)
+      })
+
+      it("coalesces unchanged usage, usage prune, and time_zone writes and caches bot_binding/profile for 30s", async () => {
+        vi.useFakeTimers()
+        try {
+          vi.setSystemTime(new Date("2026-12-07T04:00:00.000Z"))
+          const { durable, store } = createDO()
+          store.set("community-machine-identity", {
+            userId: "u_1",
+            machineId: "cm_1",
+            credentialHash: "0".repeat(64),
+          })
+          mockGetBotBinding.mockResolvedValue({
+            machineId: "cm_1",
+            runtime: "codex",
+            machineTimeZone: "UTC",
+            isActive: true,
+          })
+          mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
+
+          const ws = createMockWebSocket()
+          ws.serializeAttachment({
+            type: "community-machine",
+            machineId: "cm_1",
+            userId: "u_1",
+            authenticated: true,
+          })
+
+          const idleFrame = (inputTokens: number, timeZone = "Asia/Shanghai") => JSON.stringify({
+            type: "agent_activity",
+            agentId: "bot_1",
+            state: "idle",
+            usageTimeZone: timeZone,
+            usageDay: "2026-12-07",
+            dailyUsage: [{
+              botId: "bot_1",
+              day: "2026-12-07",
+              metrics: { input: inputTokens, output: 5, cache: 0 },
+            }],
+          })
+
+          // First frame persists time_zone + usage + prune and caches binding/profile.
+          await durable.webSocketMessage(ws as any, idleFrame(100))
+          expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
+          expect(mockGetProfile).toHaveBeenCalledTimes(1)
+          expect(mockD1Batch).toHaveBeenCalledTimes(1)
+          const firstStmts = mockD1Batch.mock.calls[0]![0] as Array<{ sql: string }>
+          expect(firstStmts.some((s) => s.sql.includes("time_zone"))).toBe(true)
+          expect(firstStmts.some((s) => s.sql.includes("community_bot_daily_token_usage"))).toBe(true)
+          expect(firstStmts.some((s) => s.sql.includes("DELETE FROM community_bot_daily_token_usage"))).toBe(true)
+
+          // Identical second frame within 30s hits binding/profile cache and skips DB.batch completely.
+          vi.advanceTimersByTime(10_000)
+          await durable.webSocketMessage(ws as any, idleFrame(100))
+          expect(mockGetBotBinding).toHaveBeenCalledTimes(1)
+          expect(mockGetProfile).toHaveBeenCalledTimes(1)
+          expect(mockD1Batch).toHaveBeenCalledTimes(1)
+
+          // Changed token usage writes ONLY the changed usage row (time_zone & prune stay skipped).
+          vi.advanceTimersByTime(5_000)
+          await durable.webSocketMessage(ws as any, idleFrame(150))
+          expect(mockD1Batch).toHaveBeenCalledTimes(2)
+          const secondStmts = mockD1Batch.mock.calls[1]![0] as Array<{ sql: string }>
+          expect(secondStmts.map((s) => s.sql)).toEqual([
+            expect.stringContaining("INSERT INTO community_bot_daily_token_usage"),
+          ])
+
+          // After 30s TTL expires, binding and profile re-read from D1.
+          vi.advanceTimersByTime(31_000)
+          await durable.webSocketMessage(ws as any, idleFrame(150))
+          expect(mockGetBotBinding).toHaveBeenCalledTimes(2)
+          expect(mockGetProfile).toHaveBeenCalledTimes(2)
         } finally {
           vi.useRealTimers()
         }

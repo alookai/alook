@@ -4,6 +4,7 @@ import type { WsDurableContext } from "./ws-durable/internal"
 import { BotTypingAuthCache } from "./ws-durable/bot-typing-auth-cache"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
 import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
+import { MachineTelemetryCache } from "./ws-durable/telemetry-cache"
 import { createScopeRoomState, handleScopeRoomFetch } from "./ws-durable/scope-room"
 import {
   acceptUserWebSocket,
@@ -46,6 +47,8 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   private quotaPersistenceCache = new QuotaPersistenceCache()
 
+  private telemetryCache = new MachineTelemetryCache()
+
   private scopeRoom = createScopeRoomState()
 
   private static readonly SUBREQUEST_BATCH_SIZE = 40
@@ -62,6 +65,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       channelAccessCache: this.channelAccessCache,
       botTypingAuthCache: this.botTypingAuthCache,
       quotaPersistenceCache: this.quotaPersistenceCache,
+      telemetryCache: this.telemetryCache,
       scopeRoom: this.scopeRoom,
     }
   }

@@ -142,6 +142,7 @@ async function markIdentityOffline(
   await clearAllPendingRestarts(context)
   context.botTypingAuthCache?.clear()
   context.quotaPersistenceCache?.clear()
+  context.telemetryCache?.clear()
   return true
 }
 
