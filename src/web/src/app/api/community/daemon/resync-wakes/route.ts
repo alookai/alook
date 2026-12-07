@@ -27,6 +27,25 @@ import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"
  * can wake only idle/unregistered bots locally without interrupting active
  * turns.
  */
+const RESYNC_BOT_CONCURRENCY = 6
+
+async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex++
+      results[current] = await worker(items[current]!)
+    }
+  })
+  await Promise.all(runners)
+  return results
+}
+
 export const POST = withAuth(machineAuthPolicy, async (_req, ctx) => {
   const db = getPrimaryDb(ctx.env.DB)
   const wakeEnv = {
@@ -49,52 +68,74 @@ export const POST = withAuth(machineAuthPolicy, async (_req, ctx) => {
     return NextResponse.json({ attempted: 0, markedBotIds: [] })
   }
 
-  let attempted = 0
-  const wokenBotIds = new Set<string>()
+  const botIds = bots.map((bot) => bot.id)
+  const canBatchSettings =
+    typeof queries.communityNotificationEligibility?.loadNotificationSettingLookupsForUsers === "function"
+  const canPrefilterMarks =
+    typeof queries.communityMessageMark?.listUserIdsWithAnyMarks === "function"
+
+  const [settingsByBot, botIdsWithAnyMarks, privateInboxResync] = await Promise.all([
+    canBatchSettings
+      ? withD1Retry(
+          () => queries.communityNotificationEligibility.loadNotificationSettingLookupsForUsers(db, botIds),
+          { route: "community/daemon/resync-wakes:notification-settings" },
+        )
+      : Promise.resolve(null),
+    canPrefilterMarks
+      ? withD1Retry(
+          () => queries.communityMessageMark.listUserIdsWithAnyMarks(db, botIds),
+          { route: "community/daemon/resync-wakes:mark-prefilter" },
+        ).catch(() => null)
+      : Promise.resolve(null),
+    resyncSystemPrivateInboxForBots(db, ctx.env, ctx.userId, botIds),
+  ])
+
+  const wokenBotIds = new Set<string>(privateInboxResync.dispatchedBotIds ?? [])
   const anchorScopeByBot = new Map<
     string,
     Awaited<ReturnType<typeof queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser>>
   >()
 
-  for (const bot of bots) {
+  const unreadOutcomes = await runWithConcurrency(bots, RESYNC_BOT_CONCURRENCY, async (bot) => {
     const anchorScope = await withD1Retry(
       () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, bot.id),
       { route: "community/daemon/resync-wakes:visibility" },
     )
     anchorScopeByBot.set(bot.id, anchorScope)
-    if (anchorScope.anchorChannelIds.length === 0) continue
+    if (anchorScope.anchorChannelIds.length === 0) return false
 
+    const botSettings = settingsByBot?.get(bot.id)
     const latest = await withD1Retry(
       () =>
         queries.communityAgentInbox.getLatestUnreadMessageForAgent(db, bot.id, {
           anchorScope,
+          ...(botSettings ? { settings: botSettings } : {}),
         }),
       { route: "community/daemon/resync-wakes:latest-unread" },
     )
-    if (!latest) continue
+    if (!latest) return false
     const result = await dispatchOneUnreadWake(db, wakeEnv, { messageId: latest.messageId, botUserId: bot.id })
     if (result.outcome === "attempted") {
-      attempted++
       wokenBotIds.add(bot.id)
+      return true
     }
-  }
+    return false
+  })
 
-  const privateInboxResync = await resyncSystemPrivateInboxForBots(
-    db,
-    ctx.env,
-    ctx.userId,
-    bots.map((bot) => bot.id),
-  )
-  attempted += privateInboxResync.dispatched
-  for (const botId of privateInboxResync.dispatchedBotIds ?? []) {
-    wokenBotIds.add(botId)
-  }
+  const attempted =
+    privateInboxResync.dispatched
+    + unreadOutcomes.filter(Boolean).length
 
-  const markedBotIds: string[] = []
-  for (const bot of bots) {
-    if (wokenBotIds.has(bot.id)) continue
+  const botsToCheckMarks = bots.filter((bot) => {
+    if (wokenBotIds.has(bot.id)) return false
     const anchorScope = anchorScopeByBot.get(bot.id)
-    if (!anchorScope || anchorScope.anchorChannelIds.length === 0) continue
+    if (!anchorScope || anchorScope.anchorChannelIds.length === 0) return false
+    if (botIdsWithAnyMarks !== null && !botIdsWithAnyMarks.has(bot.id)) return false
+    return true
+  })
+
+  const markResults = await runWithConcurrency(botsToCheckMarks, RESYNC_BOT_CONCURRENCY, async (bot) => {
+    const anchorScope = anchorScopeByBot.get(bot.id)!
     const markedCount = await withD1Retry(
       () => queries.communityMessageMark.countMarksForUser(db, bot.id, {
         visibleAnchorChannelIds: anchorScope.anchorChannelIds,
@@ -107,10 +148,9 @@ export const POST = withAuth(machineAuthPolicy, async (_req, ctx) => {
       })
       return 0
     })
-    if (markedCount > 0) {
-      markedBotIds.push(bot.id)
-    }
-  }
+    return markedCount > 0 ? bot.id : null
+  })
+  const markedBotIds = markResults.filter((id): id is string => id !== null)
 
   return NextResponse.json({ attempted, markedBotIds })
 })

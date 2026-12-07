@@ -441,6 +441,9 @@
     "key": "src/shared/src/db/queries/community/mark.ts:listOtherBotMarks:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/mark.ts:listUserIdsWithAnyMarks:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/member.ts:findServerMembersByHandles:inArray:1"
   },
   {
@@ -526,6 +529,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/message.ts:listReplierUserIdsByReplyTargets:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/notification-eligibility.ts:loadNotificationSettingLookupsForUsers:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/notification-eligibility.ts:resolveNotificationEligibilityForUsers:inArray:1"

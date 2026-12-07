@@ -1039,7 +1039,11 @@ export async function toInboxRows(
 export async function getLatestUnreadMessageForAgent(
   db: Database,
   botUserId: string,
-  opts?: { accessVisibleChannelIds?: string[]; anchorScope?: AccessVisibleAnchorScope },
+  opts?: {
+    accessVisibleChannelIds?: string[];
+    anchorScope?: AccessVisibleAnchorScope;
+    settings?: NotificationSettingLookup;
+  },
 ): Promise<{ messageId: string } | null> {
   const { allIds, mentionsIds } = await resolveAgentDeliverableChannelsByPolicy(
     db,
@@ -1047,6 +1051,7 @@ export async function getLatestUnreadMessageForAgent(
     {
       accessVisibleChannelIds: opts?.accessVisibleChannelIds,
       anchorScope: opts?.anchorScope,
+      settings: opts?.settings,
     },
   );
   if (allIds.length === 0 && mentionsIds.length === 0) return null;

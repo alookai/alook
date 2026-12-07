@@ -83,6 +83,24 @@ export async function isMessageMarked(
   return rows.length > 0;
 }
 
+/**
+ * Cheap covering-index prefilter returning the subset of `userIds` that hold
+ * at least one mark row, allowing multi-bot callers (e.g. daemon resync-wakes)
+ * to skip scoped `countMarksForUser` joins for bots with zero marks.
+ */
+export async function listUserIdsWithAnyMarks(
+  db: Database,
+  userIds: readonly string[],
+): Promise<Set<string>> {
+  const uniqueUserIds = [...new Set(userIds)];
+  if (uniqueUserIds.length === 0) return new Set();
+  const rows = await db
+    .selectDistinct({ userId: communityMessageMark.userId })
+    .from(communityMessageMark)
+    .where(inArray(communityMessageMark.userId, jsonTextSet(db, uniqueUserIds)));
+  return new Set(rows.map((row) => row.userId));
+}
+
 // Cross-channel Marked list for the inbox tab. Scoped to the viewer's visible
 // channels in-query (NOT a post-fetch filter) so a mark in a private channel the
 // user has since left never surfaces — same guard as listUnreadMentions. Joins

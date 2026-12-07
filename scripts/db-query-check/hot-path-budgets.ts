@@ -2,11 +2,14 @@ import type Sqlite from "better-sqlite3"
 import type { DailyUsageSnapshot, ProviderQuotaSnapshot } from "../../src/shared/src/provider-telemetry"
 import { createMigratedDb } from "../../src/shared/test/helpers/migrated-db"
 import {
+  getLatestUnreadMessageForAgent,
   listAccessVisibleAnchorScopeForUser,
   listUnreadMessagesForAgent,
   toAgentMessages,
   type PrefetchedScopeChannel,
 } from "../../src/shared/src/db/queries/community/agent-inbox"
+import { listByMessageIds } from "../../src/shared/src/db/queries/community/attachment"
+import { getAccountAttentionProjection } from "../../src/shared/src/db/queries/community/attention"
 import { recordBotModelObservation } from "../../src/shared/src/db/queries/community/bot"
 import { listFollowingBotsForServer } from "../../src/shared/src/db/queries/community/bot-follow"
 import {
@@ -16,9 +19,14 @@ import {
 import { listParticipatingUnreadCandidateThreads } from "../../src/shared/src/db/queries/community/inbox"
 import { findCredentialByHash } from "../../src/shared/src/db/queries/community/machine"
 import { transitionMachineSessionEpoch } from "../../src/shared/src/db/queries/community/machine-session-epoch"
+import { listUserIdsWithAnyMarks } from "../../src/shared/src/db/queries/community/mark"
 import { createMessage } from "../../src/shared/src/db/queries/community/message"
-import { loadUserNotificationSettingLookup } from "../../src/shared/src/db/queries/community/notification-eligibility"
+import {
+  loadNotificationSettingLookupsForUsers,
+  loadUserNotificationSettingLookup,
+} from "../../src/shared/src/db/queries/community/notification-eligibility"
 import { bumpReadCursor } from "../../src/shared/src/db/queries/community/read-state"
+import { listParticipatingForumThreads } from "../../src/shared/src/db/queries/community/thread"
 import {
   prepareMachineTimeZoneUpdate,
   prepareQuotaReplace,
@@ -47,6 +55,10 @@ interface HotPathPreset {
     readonly followingBots: number
     readonly notifyThreads: number
     readonly inboxPullPipeline: number
+    readonly attachmentBatch: number
+    readonly sidebarThreads: number
+    readonly attentionProjection: number
+    readonly resyncWakesPrefilter: number
   }
 }
 
@@ -71,6 +83,10 @@ const HOT_PATH_PRESETS: Record<HotPathPresetName, HotPathPreset> = {
       followingBots: 40,
       notifyThreads: 40,
       inboxPullPipeline: 20,
+      attachmentBatch: 40,
+      sidebarThreads: 20,
+      attentionProjection: 10,
+      resyncWakesPrefilter: 20,
     },
   },
   bench: {
@@ -93,6 +109,10 @@ const HOT_PATH_PRESETS: Record<HotPathPresetName, HotPathPreset> = {
       followingBots: 500,
       notifyThreads: 1_000,
       inboxPullPipeline: 200,
+      attachmentBatch: 1_000,
+      sidebarThreads: 200,
+      attentionProjection: 100,
+      resyncWakesPrefilter: 200,
     },
   },
 }
@@ -870,6 +890,185 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
           totalSql,
           0,
           "prefetched channels (0 channel re-reads) + notify partial idx",
+          elapsed,
+          failures,
+        ),
+      )
+    }
+
+    // 13. attachment.list_by_message_ids (CROSS JOIN drives attachment-link index before community_message)
+    {
+      const failures: string[] = []
+      const fiftyMessageIds: string[] = []
+      sqlite.exec("BEGIN")
+      const insMsg = sqlite.prepare(
+        `INSERT INTO community_message (id, author_id, content, type, created_at, channel_id, seq)
+         VALUES (?, 'owner_1', 'bench msg', 'default', '2026-06-02T00:00:00.000Z', 'ch_0_0', ?)`,
+      )
+      for (let i = 0; i < 50; i++) {
+        const mid = `att_bench_msg_${i}`
+        fiftyMessageIds.push(mid)
+        insMsg.run(mid, 100 + i)
+      }
+      sqlite.prepare(
+        `INSERT INTO community_attachment (id, uploader_id, r2_key, filename, content_type, size, created_at)
+         VALUES ('att_b_1', 'owner_1', 'k/1', 'a.png', 'image/png', 100, '2026-06-02T00:00:00.000Z'),
+                ('att_b_2', 'owner_1', 'k/2', 'b.png', 'image/png', 200, '2026-06-02T00:00:01.000Z')`,
+      ).run()
+      sqlite.prepare(
+        `INSERT INTO community_message_attachment (message_id, attachment_id, position)
+         VALUES ('att_bench_msg_0', 'att_b_1', 0), ('att_bench_msg_49', 'att_b_2', 0)`,
+      ).run()
+      sqlite.exec("COMMIT")
+
+      captured.length = 0
+      capturing = true
+      const rows = await listByMessageIds(db, fiftyMessageIds)
+      capturing = false
+
+      const sqlCount = captured.length
+      const plan = captured[0] ? explainDetails(sqlite, captured[0]) : []
+      if (sqlCount !== 1) failures.push(`expected 1 SQL for 50-id attachment batch, got ${sqlCount}`)
+      if (rows.length !== 2) failures.push(`expected 2 attachments from 50 messages, got ${rows.length}`)
+      const attLinkIdx = plan.findIndex((line) => /community_message_attachment/i.test(line))
+      const msgTableIdx = plan.findIndex((line) => /\bcommunity_message\b/i.test(line) && !/community_message_attachment/i.test(line))
+      if (attLinkIdx < 0 || msgTableIdx < 0 || attLinkIdx > msgTableIdx) {
+        failures.push(`attachment query did not drive community_message_attachment before community_message: ${plan.join(" | ")}`)
+      }
+
+      const t0 = performance.now()
+      for (let i = 0; i < preset.iterations.attachmentBatch; i++) {
+        await listByMessageIds(db, fiftyMessageIds)
+      }
+      const elapsed = performance.now() - t0
+      budgets.push(
+        recordMetric(
+          "attachment.list_by_message_ids",
+          preset.iterations.attachmentBatch,
+          sqlCount,
+          0,
+          "CROSS JOIN community_message_attachment -> attachment -> message (2/50 hits)",
+          elapsed,
+          failures,
+        ),
+      )
+    }
+
+    // 14. sidebar.participating_threads (member covering index probed before archive-tag LEFT JOIN)
+    {
+      const failures: string[] = []
+      captured.length = 0
+      capturing = true
+      const res = await listParticipatingForumThreads(db, {
+        parentChannelIds: ["ch_0_0"],
+        userId: "bot_1",
+        activeAfter: "2026-01-01T00:00:00.000Z",
+        limitPerParent: 5,
+      })
+      capturing = false
+
+      const sqlCount = captured.length
+      const plan = captured[0] ? explainDetails(sqlite, captured[0]) : []
+      if (sqlCount !== 1) failures.push(`expected 1 SQL for sidebar threads, got ${sqlCount}`)
+      if (res.canonical.length === 0) failures.push("expected participating sidebar threads for bot_1")
+      const memberIdx = plan.findIndex((line) => /uq_channel_member/i.test(line))
+      const tagIdx = plan.findIndex((line) => /community_message_tag|uq_message_tag/i.test(line))
+      if (memberIdx < 0 || tagIdx < 0 || memberIdx > tagIdx) {
+        failures.push(`sidebar threads did not filter uq_channel_member before community_message_tag: ${plan.join(" | ")}`)
+      }
+
+      const t0 = performance.now()
+      for (let i = 0; i < preset.iterations.sidebarThreads; i++) {
+        await listParticipatingForumThreads(db, {
+          parentChannelIds: ["ch_0_0"],
+          userId: "bot_1",
+          activeAfter: "2026-01-01T00:00:00.000Z",
+          limitPerParent: 5,
+        })
+      }
+      const elapsed = performance.now() - t0
+      budgets.push(
+        recordMetric(
+          "sidebar.participating_threads",
+          preset.iterations.sidebarThreads,
+          sqlCount,
+          0,
+          "idx_channel_parent_activity -> uq_channel_member -> uq_message_tag LEFT-JOIN",
+          elapsed,
+          failures,
+        ),
+      )
+    }
+
+    // 15. attention.account_projection (combined DM+group anchor read + parallel owner/server wave)
+    {
+      const failures: string[] = []
+      captured.length = 0
+      capturing = true
+      const projection = await getAccountAttentionProjection(db, "owner_1", 50)
+      capturing = false
+
+      const sqlCount = captured.length
+      if (sqlCount > 16) failures.push(`expected <= 16 SQLs for attention projection, got ${sqlCount}`)
+      if (!Array.isArray(projection.scopes)) failures.push("expected scopes array from attention projection")
+
+      const t0 = performance.now()
+      for (let i = 0; i < preset.iterations.attentionProjection; i++) {
+        await getAccountAttentionProjection(db, "owner_1", 50)
+      }
+      const elapsed = performance.now() - t0
+      budgets.push(
+        recordMetric(
+          "attention.account_projection",
+          preset.iterations.attentionProjection,
+          sqlCount,
+          0,
+          "combined DM/group anchor + notify partial idx + parallel owner/server wave",
+          elapsed,
+          failures,
+        ),
+      )
+    }
+
+    // 16. daemon.resync_wakes_prefilter (batched settings + mark prefilter + settings-injected latest unread)
+    {
+      const failures: string[] = []
+      const botIds = ["bot_1", "bot_2", "bot_3", "bot_4", "bot_5"]
+      const runResyncBot = async () => {
+        const [settingsByBot, markedBotIds, anchorScope] = await Promise.all([
+          loadNotificationSettingLookupsForUsers(db, botIds),
+          listUserIdsWithAnyMarks(db, botIds),
+          listAccessVisibleAnchorScopeForUser(db, "bot_1"),
+        ])
+        const latest = await getLatestUnreadMessageForAgent(db, "bot_1", {
+          anchorScope,
+          settings: settingsByBot.get("bot_1"),
+        })
+        return { latest, markedBotIds }
+      }
+
+      captured.length = 0
+      capturing = true
+      const out = await runResyncBot()
+      capturing = false
+
+      const sqlCount = captured.length
+      if (!out.latest?.messageId) failures.push("expected latest unread message for bot_1 during resync")
+      if (out.markedBotIds.size !== 0) failures.push(`expected 0 marked bots, got ${out.markedBotIds.size}`)
+      if (sqlCount > 9) failures.push(`expected <= 9 SQLs for batched resync-wakes check, got ${sqlCount}`)
+
+      const t0 = performance.now()
+      for (let i = 0; i < preset.iterations.resyncWakesPrefilter; i++) {
+        await runResyncBot()
+      }
+      const elapsed = performance.now() - t0
+      budgets.push(
+        recordMetric(
+          "daemon.resync_wakes_prefilter",
+          preset.iterations.resyncWakesPrefilter,
+          sqlCount,
+          0,
+          "batched settings + mark covering-idx prefilter + notify partial idx",
           elapsed,
           failures,
         ),
