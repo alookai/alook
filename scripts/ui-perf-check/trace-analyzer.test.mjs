@@ -7,6 +7,8 @@ import {
   analyzeResizeGeometry,
   analyzeSidebarDragGeometry,
   analyzeLiveCssom,
+  analyzeCommunityBootBundle,
+  COMMUNITY_BOOT_JS_BUDGET,
   isTimingOnlyFailure,
   selectMedianTimingAnalysis,
 } from './trace-analyzer.mjs'
@@ -323,4 +325,35 @@ test('confirm-on-timing-breach median suppresses 1/3 runner spikes while blockin
   // Deterministic error on any attempt is NEVER masked by median selection
   const neverMasked = selectMedianTimingAnalysis([passSample, detFail, passSample])
   assert.equal(neverMasked.hazards.some(h => h.ruleId === 'runtime-timer-fire-storm' && h.severity === 'error'), true)
+})
+
+test('analyzeCommunityBootBundle passes within budget and fails on excess chunks, decoded size, or single-chunk bloat', () => {
+  const clean = analyzeCommunityBootBundle({
+    route: '/c',
+    chunks: [
+      { name: 'a.js', decodedBytes: 120 * 1024, transferBytes: 40 * 1024 },
+      { name: 'b.js', decodedBytes: 180 * 1024, transferBytes: 60 * 1024 },
+      { name: 'a.js', decodedBytes: 120 * 1024, transferBytes: 40 * 1024 },
+    ],
+  })
+  assert.equal(clean.chunkCount, 2)
+  assert.equal(clean.totalDecodedBytes, 300 * 1024)
+  assert.equal(clean.hazards.length, 0)
+
+  const bloated = analyzeCommunityBootBundle({
+    route: '/c',
+    chunks: [
+      { name: 'a.js', decodedBytes: 600 * 1024, transferBytes: 200 * 1024 },
+      { name: 'b.js', decodedBytes: 600 * 1024, transferBytes: 200 * 1024 },
+      { name: 'c.js', decodedBytes: 600 * 1024, transferBytes: 200 * 1024 },
+    ],
+    budget: {
+      ...COMMUNITY_BOOT_JS_BUDGET,
+      maxJsChunkCount: 2,
+      maxJsDecodedBytes: 1000 * 1024,
+      maxSingleJsChunkDecodedBytes: 500 * 1024,
+    },
+  })
+  assert.equal(bloated.hazards.length, 3)
+  assert.ok(bloated.hazards.every(h => h.ruleId === 'runtime-community-initial-js-budget' && h.severity === 'error'))
 })

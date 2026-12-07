@@ -661,6 +661,82 @@ export function analyzeSidebarDragGeometry({
   }
 }
 
+// Calibrated to the live authenticated `/c` boot baseline (~15-20% headroom):
+//   62 chunks, 6,072.5 KiB decoded (1,588.1 KiB transferred), max single chunk 991.0 KiB decoded.
+export const COMMUNITY_BOOT_JS_BUDGET = {
+  maxJsChunkCount: 75,
+  maxJsDecodedBytes: 7000 * 1024,
+  maxSingleJsChunkDecodedBytes: 1150 * 1024,
+}
+
+/**
+ * Inspect live `/_next/static/chunks/*.js` resources fetched on authenticated `/c`
+ * initial boot to prevent eager vendor leaks or shell chunk bloat.
+ */
+export function analyzeCommunityBootBundle({
+  route = '/c',
+  chunks = [],
+  budget = COMMUNITY_BOOT_JS_BUDGET,
+}) {
+  const unique = new Map()
+  for (const c of chunks) {
+    if (!c || !c.name) continue
+    if (!unique.has(c.name)) {
+      unique.set(c.name, {
+        name: c.name,
+        decodedBytes: Math.max(0, Number(c.decodedBytes ?? 0)),
+        transferBytes: Math.max(0, Number(c.transferBytes ?? 0)),
+      })
+    }
+  }
+  const items = [...unique.values()]
+  const totalDecodedBytes = items.reduce((sum, item) => sum + item.decodedBytes, 0)
+  const totalTransferBytes = items.reduce((sum, item) => sum + item.transferBytes, 0)
+  let largestChunk = null
+  for (const item of items) {
+    if (!largestChunk || item.decodedBytes > largestChunk.decodedBytes) largestChunk = item
+  }
+
+  const hazards = []
+  if (items.length > budget.maxJsChunkCount) {
+    hazards.push({
+      ruleId: 'runtime-community-initial-js-budget',
+      category: 'bundle-budget',
+      severity: 'error',
+      route,
+      reason: `Authenticated "${route}" boot loaded ${items.length} JS chunks (budget: ≤ ${budget.maxJsChunkCount}).`,
+    })
+  }
+  if (totalDecodedBytes > budget.maxJsDecodedBytes) {
+    hazards.push({
+      ruleId: 'runtime-community-initial-js-budget',
+      category: 'bundle-budget',
+      severity: 'error',
+      route,
+      reason: `Authenticated "${route}" boot decoded JS size ${(totalDecodedBytes / 1024).toFixed(1)} KiB exceeds ${(budget.maxJsDecodedBytes / 1024).toFixed(1)} KiB budget.`,
+    })
+  }
+  if (largestChunk && largestChunk.decodedBytes > budget.maxSingleJsChunkDecodedBytes) {
+    hazards.push({
+      ruleId: 'runtime-community-initial-js-budget',
+      category: 'bundle-budget',
+      severity: 'error',
+      route,
+      reason: `Largest authenticated "${route}" boot JS chunk "${largestChunk.name}" is ${(largestChunk.decodedBytes / 1024).toFixed(1)} KiB decoded (budget: ≤ ${(budget.maxSingleJsChunkDecodedBytes / 1024).toFixed(1)} KiB).`,
+    })
+  }
+
+  return {
+    route,
+    chunkCount: items.length,
+    totalDecodedBytes,
+    totalTransferBytes,
+    largestChunk,
+    budget,
+    hazards,
+  }
+}
+
 /**
  * Inspect live CSSOM @container rules loaded on `/c` to detect leaked unrelated-route
  * container queries (e.g., eager video/media/landing stylesheets imported into `/c`).

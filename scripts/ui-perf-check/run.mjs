@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { analyzeCssTree } from './css-analyzer.mjs'
 import { analyzeSourceTree } from './source-analyzer.mjs'
-import { runRuntimeProbe } from './runtime-probe.mjs'
+import { analyzeSurfaceCoverage } from './surface-inventory.mjs'
+import { ALL_DECLARED_SURFACES, runRuntimeProbe } from './runtime-probe.mjs'
 import { buildReport, markdownReport } from './report.mjs'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -55,8 +56,12 @@ try {
   const css = analyzeCssTree(targetRoot)
   const source = analyzeSourceTree(targetRoot)
   const runtime = runRuntime ? await runRuntimeProbe({ root, webUrl }) : null
+  const surfaceInventory = analyzeSurfaceCoverage(targetRoot, {
+    declaredRuntimeSurfaces: ALL_DECLARED_SURFACES,
+    coveredRuntimeSurfaces: runtime ? runtime.surfaceCoverage.covered : null,
+  })
 
-  const report = buildReport({ head, css, source, runtime })
+  const report = buildReport({ head, css, source, surfaceInventory, runtime })
   const md = markdownReport(report)
   writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 2) + '\n')
   writeFileSync(join(outDir, 'report.md'), md)

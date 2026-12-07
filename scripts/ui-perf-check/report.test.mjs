@@ -101,3 +101,66 @@ test('fails run and renders markdown section when sidebarDragGeometry reports er
   assert.match(md, /Sidebar Drag & Post-Drag UserBar Alignment/)
   assert.match(md, /runtime-sidebar-drag-stuck/)
 })
+
+test('fails run and renders AST surface inventory and /c boot JS bundle sections in markdown', () => {
+  const report = buildReport({
+    head: 'cafebabe',
+    css: { filesScanned: 1, totalRules: 1, hasSelectors: [], containerQueries: [], containerDeclarations: [], hazards: [] },
+    source: { filesScanned: 1, mutationObservers: [], resizeObservers: [], layoutReadSites: [], hazards: [] },
+    surfaceInventory: {
+      summary: {
+        totalDiscovered: 10,
+        overlaysDiscovered: 6,
+        routePagesDiscovered: 2,
+        routeModulesDiscovered: 2,
+        runtimeMapped: 4,
+        primitiveWrappers: 1,
+        legacyBacklog: 4,
+        maxLegacyBacklogCount: 4,
+        uncoveredCount: 1,
+        staleCount: 0,
+        unexercisedCount: 0,
+      },
+      hazards: [
+        {
+          ruleId: 'ts-uncovered-interactive-surface',
+          severity: 'error',
+          file: 'src/web/src/components/community/shell/new-dialog.tsx',
+          line: 12,
+          target: 'overlay:src/web/src/components/community/shell/new-dialog.tsx',
+          reason: 'New interactive surface is not covered.',
+        },
+      ],
+    },
+    runtime: {
+      webUrl: 'http://localhost:3160',
+      runtimeErrors: [],
+      cssomAnalysis: { route: '/c', rootHasCount: 0, leakedContainerCount: 0, hazards: [] },
+      communityBootBundle: {
+        route: '/c',
+        chunkCount: 25,
+        totalDecodedBytes: 1500 * 1024,
+        totalTransferBytes: 450 * 1024,
+        largestChunk: { name: 'shell.js', decodedBytes: 220 * 1024, transferBytes: 70 * 1024 },
+        budget: { maxJsChunkCount: 75, maxJsDecodedBytes: 7000 * 1024, maxSingleJsChunkDecodedBytes: 1150 * 1024 },
+        hazards: [],
+      },
+      scalingProbes: [],
+      leakProbes: [],
+      resizeGeometry: { sidebarBounceMaxPx: 0, shellTopDriftPx: 0, userBarDesyncMaxPx: 0, hazards: [] },
+      scenarioTraces: [],
+      surfaceCoverage: {
+        declared: ALL_DECLARED_SURFACES.length,
+        covered: [...ALL_DECLARED_SURFACES],
+        uncovered: [],
+        coveragePercent: 100,
+      },
+    },
+  })
+  assert.equal(report.outcome, 'failed')
+  assert.equal(report.summary.astUncoveredSurfaces, 1)
+  const md = markdownReport(report)
+  assert.match(md, /AST Interactive Surface Auto-Discovery/)
+  assert.match(md, /Community \(`\/c`\) Authenticated Boot JS Bundle/)
+  assert.match(md, /ts-uncovered-interactive-surface/)
+})

@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "policy": "Zero-growth interactive surface coverage ratchet. Every new community Dialog/AlertDialog/Drawer/Popover/Sheet/SwipePopup or /c route entry must map to an executed runtime CDP probe in scripts/ui-perf-check/runtime-probe.mjs under runtimeMapped. legacyBacklog and primitiveWrappers may only shrink.",
+  "maxLegacyBacklogCount": 56,
+  "maxPrimitiveWrapperCount": 6,
+  "runtimeMapped": {
+    "overlay:src/web/src/components/community/channels/forum-post-item.tsx": [
+      "forum_channel"
+    ],
+    "overlay:src/web/src/components/community/messages/composer-view.tsx": [
+      "composer_typing"
+    ],
+    "overlay:src/web/src/components/community/shell/community-panel.tsx": [
+      "member_sidebar"
+    ],
+    "overlay:src/web/src/components/community/shell/quick-switcher-dialog.tsx": [
+      "quick_switcher"
+    ],
+    "overlay:src/web/src/components/community/shell/server-sidebar-slot.tsx": [
+      "channel_switch",
+      "server_switch"
+    ],
+    "overlay:src/web/src/components/community/shell/shell-frame-overlays.tsx": [
+      "settings_modal"
+    ],
+    "overlay:src/web/src/components/community/shell/user-bar.tsx": [
+      "inbox_popover",
+      "mobile_viewport"
+    ],
+    "route-module:community-root-redirect": [
+      "channel_message_list"
+    ],
+    "route-module:dm-detail": [
+      "dm_switch"
+    ],
+    "route-module:me-bots": [
+      "home_module_routes"
+    ],
+    "route-module:me-friends": [
+      "home_module_routes"
+    ],
+    "route-module:me-machines": [
+      "home_module_routes"
+    ],
+    "route-module:me-privacy": [
+      "home_module_routes"
+    ],
+    "route-module:me-root": [
+      "dm_switch"
+    ],
+    "route-module:me-schedule": [
+      "home_module_routes"
+    ],
+    "route-module:server-detail": [
+      "channel_message_list",
+      "channel_switch",
+      "forum_channel"
+    ],
+    "route-module:server-root": [
+      "server_switch",
+      "mobile_viewport"
+    ],
+    "route-page:src/web/src/app/c/me/bots/page.tsx": [
+      "home_module_routes"
+    ],
+    "route-page:src/web/src/app/c/me/machines/page.tsx": [
+      "home_module_routes"
+    ],
+    "route-page:src/web/src/app/c/me/page.tsx": [
+      "dm_switch"
+    ],
+    "route-page:src/web/src/app/c/page.tsx": [
+      "channel_message_list"
+    ]
+  },
+  "primitiveWrappers": {
+    "overlay:src/web/src/components/community/onboarding/onboarding-surface.tsx": "Shared onboarding modal primitive wrapper",
+    "overlay:src/web/src/components/community/settings/create-dialog-shell.tsx": "Shared create-dialog shell wrapper",
+    "overlay:src/web/src/components/community/shell/community-sheet.tsx": "Shared community side-sheet shell wrapper",
+    "overlay:src/web/src/components/community/shell/mobile-page.tsx": "Shared mobile swipe-container wrapper",
+    "overlay:src/web/src/components/community/shell/user-bar-extension-drawer.tsx": "Shared mobile UserBar drawer wrapper",
+    "overlay:src/web/src/components/community/shell/user-bar-popover.tsx": "Shared desktop UserBar popover wrapper"
+  },
+  "legacyBacklog": {
+    "overlay:src/web/src/components/community/billing/billing-sheet.tsx": "Pre-existing billing dialog",
+    "overlay:src/web/src/components/community/billing/founder-plan-change-dialog.tsx": "Pre-existing founder plan dialog",
+    "overlay:src/web/src/components/community/bots/bot-active-summary.tsx": "Pre-existing bot active summary popover",
+    "overlay:src/web/src/components/community/bots/bot-activity-modal.tsx": "Pre-existing bot activity sheet",
+    "overlay:src/web/src/components/community/bots/bot-activity-row.tsx": "Pre-existing bot activity detail dialog",
+    "overlay:src/web/src/components/community/bots/bot-memberships-sheet.tsx": "Pre-existing bot memberships sheet",
+    "overlay:src/web/src/components/community/bots/bot-pii-panel.tsx": "Pre-existing bot PII help popover",
+    "overlay:src/web/src/components/community/bots/bot-quota-summary.tsx": "Pre-existing bot quota popover",
+    "overlay:src/web/src/components/community/bots/bot-token-usage-chart.tsx": "Pre-existing bot token usage dialog",
+    "overlay:src/web/src/components/community/bots/bot-webhooks-sheet.tsx": "Pre-existing bot webhooks sheet",
+    "overlay:src/web/src/components/community/bots/bug-report-dialog.tsx": "Pre-existing bug report alert dialog",
+    "overlay:src/web/src/components/community/bots/create-bot-sheet.tsx": "Pre-existing create bot sheet",
+    "overlay:src/web/src/components/community/bots/edit-bot-sheet.tsx": "Pre-existing edit bot sheet",
+    "overlay:src/web/src/components/community/channels/channel-header.tsx": "Pre-existing channel settings dialog",
+    "overlay:src/web/src/components/community/channels/create-group-dm-dialog.tsx": "Pre-existing create/invite group DM dialog",
+    "overlay:src/web/src/components/community/channels/post-tag-dialog.tsx": "Pre-existing forum post tag dialog/popover",
+    "overlay:src/web/src/components/community/image-crop-dialog.tsx": "Pre-existing image crop dialog",
+    "overlay:src/web/src/components/community/machines/machine-capacity.tsx": "Pre-existing machine capacity dialog/popover",
+    "overlay:src/web/src/components/community/machines/machine-refresh-dialog.tsx": "Pre-existing machine refresh alert dialog",
+    "overlay:src/web/src/components/community/machines/machine-runtimes.tsx": "Pre-existing machine runtimes popover",
+    "overlay:src/web/src/components/community/machines/pair-machine-sheet.tsx": "Pre-existing pair machine sheet/popover",
+    "overlay:src/web/src/components/community/members/add-members-dialog.tsx": "Pre-existing add members dialog",
+    "overlay:src/web/src/components/community/messages/attachment-preview-sheet.tsx": "Pre-existing attachment preview sheet",
+    "overlay:src/web/src/components/community/messages/code-block-sheet.tsx": "Pre-existing code block sheet",
+    "overlay:src/web/src/components/community/messages/emoji-picker.tsx": "Pre-existing emoji picker popover",
+    "overlay:src/web/src/components/community/messages/image-lightbox.tsx": "Pre-existing image lightbox dialog",
+    "overlay:src/web/src/components/community/messages/message-block-fullscreen-modal.tsx": "Pre-existing block fullscreen dialog",
+    "overlay:src/web/src/components/community/messages/message-context-sheet.tsx": "Pre-existing message context sheet",
+    "overlay:src/web/src/components/community/messages/message-reactions.tsx": "Pre-existing reaction details dialog",
+    "overlay:src/web/src/components/community/messages/message-share-dialog.tsx": "Pre-existing message share dialog",
+    "overlay:src/web/src/components/community/messages/open-artifact-sheet.tsx": "Pre-existing open artifact sheet/popover",
+    "overlay:src/web/src/components/community/messages/table-block-sheet.tsx": "Pre-existing table block sheet",
+    "overlay:src/web/src/components/community/messages/video-attachment-block.tsx": "Pre-existing video fullscreen dialog",
+    "overlay:src/web/src/components/community/onboarding-tiles/agent-help-gallery.tsx": "Pre-existing onboarding gallery dialog",
+    "overlay:src/web/src/components/community/onboarding/community-onboarding-form.tsx": "Pre-existing onboarding setup dialog",
+    "overlay:src/web/src/components/community/onboarding/onboarding-agent-dialog.tsx": "Pre-existing onboarding agent dialog/popover",
+    "overlay:src/web/src/components/community/onboarding/onboarding-machine-dialog.tsx": "Pre-existing onboarding machine dialog",
+    "overlay:src/web/src/components/community/onboarding/onboarding-model-dialog.tsx": "Pre-existing onboarding model dialog",
+    "overlay:src/web/src/components/community/onboarding/onboarding-select-dialog.tsx": "Pre-existing onboarding select dialog",
+    "overlay:src/web/src/components/community/onboarding/onboarding-status-dialog.tsx": "Pre-existing onboarding status dialog",
+    "overlay:src/web/src/components/community/schedule/schedule-bot-notice.tsx": "Pre-existing schedule notice popover",
+    "overlay:src/web/src/components/community/schedule/schedule-detail-sheet.tsx": "Pre-existing schedule detail sheet",
+    "overlay:src/web/src/components/community/schedule/schedule-week-view.tsx": "Pre-existing schedule week popover",
+    "overlay:src/web/src/components/community/schedule/schedule-workspace.tsx": "Pre-existing schedule filter popover",
+    "overlay:src/web/src/components/community/settings/category-settings-dialog.tsx": "Pre-existing category settings dialog",
+    "overlay:src/web/src/components/community/settings/create-category-dialog.tsx": "Pre-existing create category dialog",
+    "overlay:src/web/src/components/community/settings/create-channel-dialog.tsx": "Pre-existing create channel dialog",
+    "overlay:src/web/src/components/community/settings/create-server-dialog.tsx": "Pre-existing create server dialog",
+    "overlay:src/web/src/components/community/social/invite-dialog.tsx": "Pre-existing invite dialog",
+    "overlay:src/web/src/components/community/social/profile-card.tsx": "Pre-existing profile card popover/sheet",
+    "overlay:src/web/src/components/community/social/status-editor.tsx": "Pre-existing status editor popover",
+    "route-module:message-resolution": "Pre-existing message permalink redirect route",
+    "route-module:onboarding-preview": "Pre-existing onboarding preview redirect route",
+    "route-module:public-invite": "Pre-existing public invite route",
+    "route-module:server-settings-redirect": "Pre-existing server settings redirect route",
+    "route-page:src/web/src/app/(public-community)/c/invite/[token]/page.tsx": "Pre-existing public invite page entry"
+  }
+}

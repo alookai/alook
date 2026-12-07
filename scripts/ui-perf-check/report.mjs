@@ -1,10 +1,14 @@
 import { ALL_DECLARED_SURFACES } from './runtime-probe.mjs'
 
-export function buildReport({ head, css, source, runtime = null }) {
-  const staticHazards = [...(css?.hazards ?? []), ...(source?.hazards ?? [])]
-  const runtimeHazards = []
+export function buildReport({ head, css, source, surfaceInventory = null, runtime = null }) {
+  const surfaceHazards = surfaceInventory?.hazards ?? []
+  const staticSurfaceHazards = surfaceHazards.filter(h => !String(h.ruleId).startsWith('runtime-'))
+  const runtimeSurfaceHazards = surfaceHazards.filter(h => String(h.ruleId).startsWith('runtime-'))
+  const staticHazards = [...(css?.hazards ?? []), ...(source?.hazards ?? []), ...staticSurfaceHazards]
+  const runtimeHazards = [...runtimeSurfaceHazards]
   if (runtime) {
     if (runtime.cssomAnalysis?.hazards) runtimeHazards.push(...runtime.cssomAnalysis.hazards)
+    if (runtime.communityBootBundle?.hazards) runtimeHazards.push(...runtime.communityBootBundle.hazards)
     for (const p of runtime.scalingProbes ?? []) runtimeHazards.push(...p.hazards)
     for (const p of runtime.leakProbes ?? []) runtimeHazards.push(...p.hazards)
     if (runtime.resizeGeometry?.hazards) runtimeHazards.push(...runtime.resizeGeometry.hazards)
@@ -54,6 +58,9 @@ export function buildReport({ head, css, source, runtime = null }) {
       surfaceCoveragePercent: surfaceCoverage.coveragePercent,
       coveredSurfaces: surfaceCoverage.covered.length,
       uncoveredSurfaces: surfaceCoverage.uncovered.length,
+      astDiscoveredSurfaces: surfaceInventory?.summary?.totalDiscovered ?? 0,
+      astUncoveredSurfaces: surfaceInventory?.summary?.uncoveredCount ?? 0,
+      astLegacyBacklog: surfaceInventory?.summary?.legacyBacklog ?? 0,
       hazardsByRule,
     },
     limitations: [
@@ -71,7 +78,9 @@ export function buildReport({ head, css, source, runtime = null }) {
       mutationObservers: source?.mutationObservers ?? [],
       resizeObserversCount: source?.resizeObservers?.length ?? 0,
       layoutReadSitesCount: source?.layoutReadSites?.length ?? 0,
+      surfaceInventory: surfaceInventory?.summary ?? null,
     },
+    surfaceInventory,
     staticHazards,
     runtime,
     runtimeHazards,
@@ -104,6 +113,21 @@ export function markdownReport(report) {
   if (!report.runtime) {
     lines.push('_Runtime probe was not executed in this run (static-only mode)._', '')
   } else {
+    if (report.runtime.communityBootBundle) {
+      const b = report.runtime.communityBootBundle
+      const largest = b.largestChunk
+        ? `${b.largestChunk.name} (${(b.largestChunk.decodedBytes / 1024).toFixed(1)} KiB decoded)`
+        : 'none'
+      lines.push(
+        '### Community (`/c`) Authenticated Boot JS Bundle',
+        `- JS chunks loaded: **${b.chunkCount}** (budget: ≤ ${b.budget.maxJsChunkCount})`,
+        `- Total decoded JS: **${(b.totalDecodedBytes / 1024).toFixed(1)} KiB** (budget: ≤ ${(b.budget.maxJsDecodedBytes / 1024).toFixed(1)} KiB)`,
+        `- Total transferred JS: **${(b.totalTransferBytes / 1024).toFixed(1)} KiB**`,
+        `- Largest JS chunk: **${largest}** (budget: ≤ ${(b.budget.maxSingleJsChunkDecodedBytes / 1024).toFixed(1)} KiB)`,
+        '',
+      )
+    }
+
     if (report.runtime.scalingProbes?.length) {
       lines.push('### Algorithmic List DOM Scaling (`O(1)` vs `O(N)`)', '', '| Surface | Small (N -> DOM / Rows) | Large (N -> DOM / Rows) | ΔDOM / Δitems | ΔRows / Δitems | Complexity |', '|---|---|---|---:|---:|---|')
       for (const p of report.runtime.scalingProbes) {
@@ -207,6 +231,20 @@ export function markdownReport(report) {
       if (items.length > 30) lines.push(`- _...and ${items.length - 30} more_`)
       lines.push('')
     }
+  }
+
+  if (report.surfaceInventory?.summary) {
+    const si = report.surfaceInventory.summary
+    lines.push(
+      '## AST Interactive Surface Auto-Discovery',
+      '',
+      `- **Discovered**: ${si.totalDiscovered} (${si.overlaysDiscovered} community overlays, ${si.routePagesDiscovered} \`/c\` App Router pages, ${si.routeModulesDiscovered} \`CommunityModuleRoute\` entries)`,
+      `- **Mapped to runtime CDP probes**: ${si.runtimeMapped}`,
+      `- **Primitive shell wrappers**: ${si.primitiveWrappers}`,
+      `- **Frozen legacy backlog**: ${si.legacyBacklog}/${si.maxLegacyBacklogCount}`,
+      `- **Violations**: ${si.uncoveredCount} uncovered, ${si.staleCount} stale, ${si.unexercisedCount} unexercised`,
+      '',
+    )
   }
 
   lines.push(
