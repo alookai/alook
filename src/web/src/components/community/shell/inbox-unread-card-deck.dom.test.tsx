@@ -240,7 +240,7 @@ describe("InboxUnreadCardDeck", () => {
       />,
     )
     const deck = view.getByTestId("community-inbox-unread-deck")
-    expect(deck).toHaveAttribute("data-base-ui-swipe-ignore", "")
+    expect(deck).toHaveAttribute("data-base-ui-swipe-ignore", "x")
 
     const viewport = deck.querySelector<HTMLElement>("[data-deck-phase]")!
     // Dragging right sets data-deck-dir="prev" so slot -1 stacks cleanly above slot +1

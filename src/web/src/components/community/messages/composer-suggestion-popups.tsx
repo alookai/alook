@@ -137,6 +137,7 @@ export function CommunityMentionList({
   const virtualItems = virtualized ? virtualizer.getVirtualItems() : []
   return createPortal(
     <div
+      data-slot="composer-suggestion-popup"
       data-testid={tid.mentionPopup}
       className="alook-fade-in fixed z-100 w-64 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-(--e2)"
       style={anchoredPopoverStyle(
@@ -287,6 +288,7 @@ export function ChannelRefList({
   const virtualItems = virtualized ? virtualizer.getVirtualItems() : []
   return createPortal(
     <div
+      data-slot="composer-suggestion-popup"
       data-testid={tid.channelRefPopup}
       className="alook-fade-in fixed z-100 w-64 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-(--e2)"
       style={anchoredPopoverStyle(

@@ -101,7 +101,7 @@ function SelectContent({
           data-slot="select-content"
           data-alook-popup-motion=""
           data-align-trigger={alignItemWithTrigger}
-          className={cn("relative isolate z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-36 origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10", className )}
+          className={cn("pointer-events-auto relative isolate z-50 flex max-h-(--available-height) w-(--anchor-width) min-w-36 origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10", className )}
           {...props}
           render={renderPopup}
         >

@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react"
 import { tid } from "@/lib/community/testids"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "@/components/community/shell/user-bar-extension-state"
 
-const SWALLOW_FALLBACK_MS = 400
+const SWALLOW_AFTER_RELEASE_MS = 450
+const SWALLOW_HELD_MAX_MS = 4000
 
 // Portaled overlays launched from inside Inbox (message context menus, reaction
 // pickers, select lists, confirmation dialogs, image lightboxes, sheets, and
@@ -18,6 +19,8 @@ const PORTALED_CHILD_OVERLAY_CONTENT_SELECTOR = [
   "[data-slot='dialog-content']",
   "[data-slot='alert-dialog-content']",
   "[data-slot='sheet-content']",
+  "[data-slot='composer-suggestion-popup']",
+  "[data-slot='message-selection-quote-overlay']",
   "[data-message-touch-menu]",
 ].join(",")
 
@@ -57,71 +60,134 @@ function swallowEvent(event: Event) {
   event.stopImmediatePropagation()
 }
 
-// Keeps swallowing the paired mousedown/click of the outside press that closed
-// Inbox even after Inbox unmounts, while immediately releasing on any new press.
+function isTouchPointerEvent(event: Event): boolean {
+  return (event as { pointerType?: string }).pointerType === "touch"
+}
+
+// Keeps swallowing the paired follow-up events (touch/pointer/mouse/click) of
+// the outside press that closed Inbox even after Inbox unmounts, while
+// immediately releasing on any new press.
 function installOneShotOutsideClickSwallower(
-  doc: Document,
+  target: EventTarget,
   originEvent: Event,
   onRelease: () => void,
 ) {
   let active = true
+  let released = false
+  let pairedTouchPointerPending = originEvent.type === "touchstart"
+  let pairedTouchStartPending = originEvent.type === "pointerdown" && isTouchPointerEvent(originEvent)
+  let timer = globalThis.setTimeout(() => cleanup(), SWALLOW_HELD_MAX_MS)
+
+  const armPostReleaseCleanup = () => {
+    if (!active || released) return
+    released = true
+    pairedTouchPointerPending = false
+    pairedTouchStartPending = false
+    globalThis.clearTimeout(timer)
+    timer = globalThis.setTimeout(cleanup, SWALLOW_AFTER_RELEASE_MS)
+  }
+
   const cleanup = () => {
     if (!active) return
     active = false
     globalThis.clearTimeout(timer)
-    doc.removeEventListener("pointerdown", onNextPointerDown, true)
-    doc.removeEventListener("mousedown", onMouseDown, true)
-    doc.removeEventListener("click", onClick, true)
+    target.removeEventListener("touchstart", onNextTouchStart, true)
+    target.removeEventListener("pointerdown", onNextPointerDown, true)
+    target.removeEventListener("touchend", onReleaseEvent, true)
+    target.removeEventListener("touchcancel", onReleaseEvent, true)
+    target.removeEventListener("pointerup", onReleaseEvent, true)
+    target.removeEventListener("pointercancel", onReleaseEvent, true)
+    target.removeEventListener("mousedown", onMouseDown, true)
+    target.removeEventListener("mouseup", onReleaseEvent, true)
+    target.removeEventListener("click", onClick, true)
     onRelease()
   }
-  const onNextPointerDown = (event: Event) => {
+
+  const onNextTouchStart = (event: Event) => {
     if (event === originEvent) return
+    if (pairedTouchStartPending && !released) {
+      pairedTouchStartPending = false
+      if (!isInboxOutsideDismissExempt(event.target)) swallowEvent(event)
+      return
+    }
     cleanup()
   }
-  const onMouseDown = (event: MouseEvent) => {
+
+  const onNextPointerDown = (event: Event) => {
+    if (event === originEvent) return
+    if (pairedTouchPointerPending && !released && isTouchPointerEvent(event)) {
+      pairedTouchPointerPending = false
+      if (!isInboxOutsideDismissExempt(event.target)) swallowEvent(event)
+      return
+    }
+    cleanup()
+  }
+
+  const onMouseDown = (event: Event) => {
     if (!active || isInboxOutsideDismissExempt(event.target)) return
     swallowEvent(event)
   }
-  const onClick = (event: MouseEvent) => {
+
+  const onReleaseEvent = (event: Event) => {
+    if (!active) return
+    armPostReleaseCleanup()
+    if (isInboxOutsideDismissExempt(event.target)) return
+    swallowEvent(event)
+  }
+
+  const onClick = (event: Event) => {
     if (!active) return
     cleanup()
     if (isInboxOutsideDismissExempt(event.target)) return
     swallowEvent(event)
   }
-  const timer = globalThis.setTimeout(cleanup, SWALLOW_FALLBACK_MS)
-  doc.addEventListener("pointerdown", onNextPointerDown, true)
-  doc.addEventListener("mousedown", onMouseDown, true)
-  doc.addEventListener("click", onClick, true)
+
+  target.addEventListener("touchstart", onNextTouchStart, { capture: true, passive: false })
+  target.addEventListener("pointerdown", onNextPointerDown, true)
+  target.addEventListener("touchend", onReleaseEvent, { capture: true, passive: false })
+  target.addEventListener("touchcancel", onReleaseEvent, true)
+  target.addEventListener("pointerup", onReleaseEvent, true)
+  target.addEventListener("pointercancel", onReleaseEvent, true)
+  target.addEventListener("mousedown", onMouseDown, true)
+  target.addEventListener("mouseup", onReleaseEvent, true)
+  target.addEventListener("click", onClick, true)
 }
 
 export function installInboxOutsideDismissGuard(
   doc: Document,
   onDismiss: () => void,
 ): () => void {
-  let dismissedByPointerDown = false
-  const onPointerDown = (event: PointerEvent) => {
+  // Listen on window in capture phase when available so Inbox intercepts
+  // outside presses strictly before document-level dismiss listeners (e.g. Base
+  // UI Popover's useDismiss) and swallows the full press-to-click sequence.
+  const target: EventTarget = doc.defaultView ?? doc
+  let dismissedByPress = false
+  const dismissFromPress = (event: Event) => {
     if (isInboxOutsideDismissExempt(event.target)) return
     swallowEvent(event)
-    dismissedByPointerDown = true
-    installOneShotOutsideClickSwallower(doc, event, () => {
-      dismissedByPointerDown = false
+    if (dismissedByPress) return
+    dismissedByPress = true
+    installOneShotOutsideClickSwallower(target, event, () => {
+      dismissedByPress = false
     })
     onDismiss()
   }
-  const onClick = (event: MouseEvent) => {
+  const onClick = (event: Event) => {
     if (isInboxOutsideDismissExempt(event.target)) return
     swallowEvent(event)
-    if (dismissedByPointerDown) {
-      dismissedByPointerDown = false
+    if (dismissedByPress) {
+      dismissedByPress = false
       return
     }
     onDismiss()
   }
-  doc.addEventListener("pointerdown", onPointerDown, true)
-  doc.addEventListener("click", onClick, true)
+  target.addEventListener("touchstart", dismissFromPress, { capture: true, passive: false })
+  target.addEventListener("pointerdown", dismissFromPress, true)
+  target.addEventListener("click", onClick, true)
   return () => {
-    doc.removeEventListener("pointerdown", onPointerDown, true)
-    doc.removeEventListener("click", onClick, true)
+    target.removeEventListener("touchstart", dismissFromPress, true)
+    target.removeEventListener("pointerdown", dismissFromPress, true)
+    target.removeEventListener("click", onClick, true)
   }
 }
 

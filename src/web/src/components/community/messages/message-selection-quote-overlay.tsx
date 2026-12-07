@@ -49,6 +49,7 @@ export function SelectionQuotePill({
 
   return createPortal(
     <div
+      data-slot="message-selection-quote-overlay"
       data-testid={tid.messageSelectionQuotePill}
       data-placement={position.placement}
       {...{ [SELECTION_QUOTE_ATTR]: "floating" }}

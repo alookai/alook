@@ -1976,4 +1976,223 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       await input.detach()
     }
   })
+
+  test("guards Inbox @mention click, outside-link non-navigation, mobile touch menu, Marked scroll memory, and non-message swipe-down dismiss", async ({ caseActors }) => {
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser } = actors
+    const { memberInfo, seedChannel, seedJoinServer, seedMark, seedMessage, seedServer } = actors.seed
+
+    const stamp = Date.now()
+    const serverId = await seedServer("alice", `Inbox mention gaps ${stamp}`)
+    const homeId = await seedChannel("alice", serverId, `home-${stamp}`)
+    const otherChId = await seedChannel("alice", serverId, `outside-click-${stamp}`)
+    const targetChName = `mention-target-${stamp}`
+    const targetChId = await seedChannel("alice", serverId, targetChName)
+    const markedChId = await seedChannel("alice", serverId, `marked-scroll-${stamp}`)
+    await seedJoinServer("alice", "bob", serverId)
+
+    const aliceMember = await memberInfo("alice", serverId, actors.userId("alice"))
+    await seedMessage("alice", targetChId, `Ping me back with @mention ${stamp}`)
+    const longMarkedBody = Array.from(
+      { length: 24 },
+      (_, idx) => `Marked scroll line #${idx + 1} (${stamp}) — enough vertical content to overflow the Inbox Marked card viewport.`,
+    ).join("\n\n")
+    const markedMsgId = await seedMessage("alice", markedChId, longMarkedBody)
+    await seedMark("bob", markedChId, markedMsgId)
+
+    // 1) Desktop Inbox: @mention autocomplete Escape + click insertion must keep Inbox open
+    const bob = await asUser("bob", { viewport: { width: 1280, height: 800 } })
+    await gotoAfterUserWsAuth(bob.page, `/c/channels/${serverId}/${homeId}`)
+
+    const inboxTrigger = bob.page.getByTestId(tid.inboxTrigger)
+    const inboxSurface = bob.page.getByTestId(tid.userBarExtension)
+    await inboxTrigger.click()
+    await expect(inboxSurface).toBeVisible()
+
+    const activeSlot = bob.page.getByTestId(tid.inboxUnreadDeck).locator('[data-deck-slot="0"]')
+    if (await activeSlot.getByTestId(tid.inboxUnreadCard(targetChId)).count() === 0) {
+      await bob.page.getByTestId(tid.inboxDeckNext).click()
+    }
+    const replyCard = activeSlot.getByTestId(tid.inboxUnreadCard(targetChId))
+    await expect(replyCard).toBeVisible()
+
+    const replyComposer = replyCard.getByTestId(tid.inboxReplyInput(targetChId))
+    const replyEditable = replyComposer.locator("[contenteditable='true']")
+    await replyEditable.click()
+    await expect(replyEditable).toBeFocused()
+
+    // Typing @ opens portaled mention popup; Escape closes ONLY the popup and keeps Inbox open
+    await bob.page.keyboard.type("@")
+    const mentionPopup = bob.page.getByTestId(tid.mentionPopup)
+    await expect(mentionPopup).toBeVisible()
+    await bob.page.keyboard.press("Escape")
+    await expect(mentionPopup).toHaveCount(0)
+    await expect(inboxSurface).toBeVisible()
+
+    // Re-open @mention popup and CLICK a suggestion item -> inserts mention AND keeps Inbox open
+    await bob.page.keyboard.press("Backspace")
+    await bob.page.keyboard.type(`@${aliceMember.name.slice(0, 6)}`)
+    await expect(mentionPopup).toBeVisible()
+    const aliceOption = mentionPopup.getByRole("option", { name: new RegExp(aliceMember.name) }).first()
+    await expect(aliceOption).toBeVisible()
+    await aliceOption.click()
+    await expect(mentionPopup).toHaveCount(0)
+    await expect(inboxSurface).toBeVisible()
+    await expect(replyEditable).toContainText(`@${aliceMember.name}`)
+
+    // Sending the composed reply with @mention succeeds cleanly
+    const replyPost = bob.page.waitForResponse((response) => (
+      response.request().method() === "POST"
+      && response.url().includes(`/api/community/channels/${targetChId}/messages`)
+    ))
+    await replyCard.getByTestId(tid.inboxReplySend(targetChId)).click()
+    expect((await replyPost).status()).toBe(201)
+
+    // Clicking an outside sidebar channel link (including a >450ms slow press) dismisses Inbox WITHOUT navigating
+    const desktopOtherChannel = bob.page.getByTestId(tid.channelRow(otherChId))
+    await expect(desktopOtherChannel).toBeVisible()
+    const otherBox = await desktopOtherChannel.boundingBox()
+    expect(otherBox).not.toBeNull()
+    await bob.page.mouse.move(otherBox!.x + otherBox!.width / 2, otherBox!.y + otherBox!.height / 2)
+    await bob.page.mouse.down()
+    await bob.page.waitForTimeout(500)
+    await bob.page.mouse.up()
+    await expect(inboxSurface).toHaveCount(0)
+    await expect(bob.page).toHaveURL(new RegExp(`/c/channels/${serverId}/${homeId}$`))
+
+    // 2) Mobile Inbox: touch menu, Marked scroll memory, outside-link non-navigation, and non-message swipe-down dismiss
+    await seedMessage("alice", targetChId, `Mobile touch menu probe ${stamp}`)
+    const mobileBob = await asUser("bob", {
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    })
+    await installInputCapability(mobileBob.page, false)
+    await gotoAfterUserWsAuth(mobileBob.page, `/c/channels/${serverId}`)
+    await ignoreNextDevToolsPointerCapture(mobileBob.page)
+
+    const mobileTrigger = mobileBob.page.getByTestId(tid.inboxTrigger)
+    const mobileSurface = mobileBob.page.getByTestId(tid.userBarExtension)
+    await mobileTrigger.tap()
+    await expect(mobileSurface).toBeVisible()
+    await waitForElementMotion(mobileSurface)
+
+    const mobileActiveSlot = mobileBob.page.getByTestId(tid.inboxUnreadDeck).locator('[data-deck-slot="0"]')
+    if (await mobileActiveSlot.getByTestId(tid.inboxUnreadCard(targetChId)).count() === 0) {
+      await mobileBob.page.getByTestId(tid.inboxDeckNext).click()
+    }
+    const mobileUnreadCard = mobileActiveSlot.getByTestId(tid.inboxUnreadCard(targetChId))
+    await expect(mobileUnreadCard).toBeVisible()
+
+    // Tap message body inside mobile Inbox card -> touch menu opens; tapping Reply keeps Inbox open
+    const probeText = mobileUnreadCard.getByText(`Mobile touch menu probe ${stamp}`)
+    await expect(probeText).toBeVisible()
+    await probeText.tap()
+
+    const touchMenu = mobileBob.page.locator("[data-message-touch-menu][data-open]")
+    await expect(touchMenu).toBeVisible()
+    await expect(mobileSurface).toBeVisible()
+    const touchReplyAction = touchMenu.getByRole("menuitem", { name: "Reply", exact: true })
+    await expect(touchReplyAction).toBeVisible()
+    await touchReplyAction.click()
+    await expect(touchMenu).toHaveCount(0)
+    await expect(mobileSurface).toBeVisible()
+    await expect(mobileUnreadCard.locator("[data-slot='composer-reply-preview']")).toBeVisible()
+
+    // Switch to Marked tab -> scroll Marked card -> switch tabs & reopen Inbox -> Marked scrollTop restored
+    await mobileBob.page.getByRole("tab", { name: "Marked" }).click()
+    const markedViewport = mobileBob.page
+      .getByTestId(tid.inboxTabScroll("marked"))
+      .locator('[data-deck-slot="0"] [data-slot="inbox-card-preview"] [data-slot="scroll-area-viewport"]')
+    await expect(markedViewport).toBeVisible()
+    await expect.poll(() => markedViewport.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(80)
+    const savedMarkedTop = await markedViewport.evaluate((el) => {
+      const target = Math.min(el.scrollHeight - el.clientHeight, 160)
+      el.scrollTop = target
+      el.dispatchEvent(new Event("scroll", { bubbles: false }))
+      return el.scrollTop
+    })
+    expect(savedMarkedTop).toBeGreaterThanOrEqual(80)
+
+    await mobileBob.page.getByRole("tab", { name: "Unreads" }).click()
+    await expect(mobileUnreadCard).toBeVisible()
+    await mobileBob.page.getByRole("tab", { name: "Marked" }).click()
+    await expect(markedViewport).toBeVisible()
+    await expect.poll(() => markedViewport.evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(savedMarkedTop - 4)
+
+    await mobileTrigger.tap()
+    await expect(mobileSurface).toHaveCount(0)
+    await mobileTrigger.tap()
+    await expect(mobileSurface).toBeVisible()
+    await waitForElementMotion(mobileSurface)
+    await expect.poll(() => markedViewport.evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(savedMarkedTop - 4)
+
+    // Switch back to Unreads for outside-link tap and swipe-down checks
+    await mobileBob.page.getByRole("tab", { name: "Unreads" }).click()
+    await expect(mobileBob.page.getByTestId(tid.inboxUnreadDeck)).toBeVisible()
+
+    // Tapping a visible channel row behind mobile Inbox dismisses Inbox WITHOUT navigating into that channel
+    const mobileOutsideChannel = mobileBob.page.getByTestId(tid.channelRow(homeId))
+    await expect(mobileOutsideChannel).toBeVisible()
+    const mobileOutsideBox = await mobileOutsideChannel.boundingBox()
+    expect(mobileOutsideBox).not.toBeNull()
+    await mobileBob.page.touchscreen.tap(
+      mobileOutsideBox!.x + mobileOutsideBox!.width / 2,
+      mobileOutsideBox!.y + mobileOutsideBox!.height / 2,
+    )
+    await expect(mobileSurface).toHaveCount(0)
+    await expect(mobileBob.page).toHaveURL(new RegExp(`/c/channels/${serverId}$`))
+
+    // Swiping down from non-message Inbox chrome (card header link, Unreads tab, dots pill) dismisses Inbox
+    const cdp = await mobileBob.context.newCDPSession(mobileBob.page)
+    const swipeDownFrom = async (locator: ReturnType<typeof mobileBob.page.locator>) => {
+      await expect(locator).toBeVisible()
+      const box = await locator.boundingBox()
+      expect(box).not.toBeNull()
+      const x = box!.x + box!.width / 2
+      const startY = box!.y + box!.height / 2
+      const endY = startY + 260
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x, y: startY, id: 1 }],
+      })
+      for (let step = 1; step <= 6; step += 1) {
+        const y = startY + ((endY - startY) * step) / 6
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x, y, id: 1 }],
+        })
+      }
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      })
+    }
+
+    try {
+      // A) Swipe down starting on the card header channel sticker dismisses Inbox without navigating
+      await mobileTrigger.tap()
+      await expect(mobileSurface).toBeVisible()
+      await waitForElementMotion(mobileSurface)
+      await swipeDownFrom(mobileActiveSlot.locator('[data-slot="inbox-card-header"] :is(a, button)').first())
+      await expect(mobileSurface).toHaveCount(0)
+      await expect(mobileBob.page).toHaveURL(new RegExp(`/c/channels/${serverId}$`))
+
+      // B) Swipe down starting on the bottom floating Inbox tab trigger dismisses Inbox
+      await mobileTrigger.tap()
+      await expect(mobileSurface).toBeVisible()
+      await waitForElementMotion(mobileSurface)
+      await swipeDownFrom(mobileSurface.locator('[data-slot="inbox-header"] [role="tab"]').first())
+      await expect(mobileSurface).toHaveCount(0)
+
+      // C) Swipe down starting on the deck dots pill dismisses Inbox
+      await mobileTrigger.tap()
+      await expect(mobileSurface).toBeVisible()
+      await waitForElementMotion(mobileSurface)
+      await swipeDownFrom(mobileBob.page.getByTestId(tid.inboxDeckDots))
+      await expect(mobileSurface).toHaveCount(0)
+    } finally {
+      await cdp.detach()
+    }
+  })
 })

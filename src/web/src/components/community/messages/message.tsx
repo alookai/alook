@@ -373,7 +373,7 @@ function useMessageRowView({
 
   const row = (
     <div
-      data-base-ui-swipe-ignore={interactions.pageSwipe.page ? "y" : ""}
+      data-base-ui-swipe-ignore={interactions.swipeReplyEnabled ? (interactions.pageSwipe.page ? "y" : "x") : undefined}
       data-page-swipe-reply-row=""
       data-msg-read-only={readOnly ? "true" : undefined}
       data-msg-failed={m.failed ? "true" : undefined}

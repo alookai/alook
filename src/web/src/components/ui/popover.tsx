@@ -148,7 +148,7 @@ function PopoverContent({
           data-slot="popover-content"
           data-alook-popup-motion=""
           className={cn(
-            "w-72 origin-(--transform-origin) rounded-lg border bg-popover p-2 text-popover-foreground shadow-md outline-none",
+            "pointer-events-auto w-72 origin-(--transform-origin) rounded-lg border bg-popover p-2 text-popover-foreground shadow-md outline-none",
             className
           )}
           {...props}
