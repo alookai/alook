@@ -14,12 +14,17 @@ const nextConfig: NextConfig = {
   },
   experimental: { turbopackFileSystemCacheForDev: false },
   async headers() {
-    return [{ source: "/community-shell/:hash", headers: [
-      { key: "Cache-Control", value: "public, max-age=31536000, immutable, no-transform" },
-      { key: "Content-Type", value: "text/html; charset=utf-8" },
-      { key: "X-Content-Type-Options", value: "nosniff" },
-      { key: "X-Robots-Tag", value: "noindex" },
-    ] }];
+    return [
+      { source: "/community-shell/:hash", headers: [
+        { key: "Cache-Control", value: "public, max-age=31536000, immutable, no-transform" },
+        { key: "Content-Type", value: "text/html; charset=utf-8" },
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "X-Robots-Tag", value: "noindex" },
+      ] },
+      { source: "/fonts/ma-shan-zheng/:path*", headers: [
+        { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+      ] },
+    ];
   },
 	images: { unoptimized: true },
 	env: {

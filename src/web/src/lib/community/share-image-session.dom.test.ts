@@ -1884,4 +1884,76 @@ describe("capturePreparedShareImage", () => {
       }
     }
   })
+
+  it("skips Ma Shan Zheng slice fetches on English share cards while embedding only matching unicode-range slices for CJK brand text", async () => {
+    const styleEl = document.createElement("style")
+    styleEl.textContent = [
+      `@font-face { font-family: "Ma Shan Zheng"; font-style: normal; font-weight: 400; }`,
+      `@font-face { font-family: "Ma Shan Zheng"; font-style: normal; font-weight: 400; }`,
+    ].join("\n")
+    document.head.appendChild(styleEl)
+    const sliceDescriptors = [
+      {
+        src: 'url("/fonts/ma-shan-zheng/5.3.2/files/ma-shan-zheng-116-400-normal.woff2") format("woff2")',
+        unicodeRange: "U+798f",
+      },
+      {
+        src: 'url("/fonts/ma-shan-zheng/5.3.2/files/ma-shan-zheng-119-400-normal.woff2") format("woff2")',
+        unicodeRange: "U+4e00",
+      },
+    ]
+    Array.from(styleEl.sheet!.cssRules).forEach((rule, index) => {
+      const declaration = (rule as CSSFontFaceRule).style
+      const original = declaration.getPropertyValue.bind(declaration)
+      vi.spyOn(declaration, "getPropertyValue").mockImplementation((name) => {
+        if (name === "src") return sliceDescriptors[index]!.src
+        if (name === "unicode-range") return sliceDescriptors[index]!.unicodeRange
+        return original(name)
+      })
+    })
+
+    let seenBrandFontDuringExtract = ""
+    vi.mocked(createContext).mockImplementation(async (node) => {
+      const card = node as HTMLElement
+      seenBrandFontDuringExtract = card.querySelector<HTMLElement>("[data-share-brand]")?.style.fontFamily ?? ""
+      return { fontCssTexts: new Map([["brand", FONT_CSS]]) } as never
+    })
+    vi.mocked(domToForeignObjectSvg).mockResolvedValue(document.createElementNS("http://www.w3.org/2000/svg", "svg"))
+
+    try {
+      const fetchAsset = vi.fn(async () => new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { "Content-Type": "font/woff2" },
+      }))
+
+      const englishSource = sourceCard("<span>Hello English</span>")
+      const englishBrand = englishSource.querySelector<HTMLElement>("[data-share-brand]")!
+      englishBrand.style.fontFamily = '"Brand", "Ma Shan Zheng", cursive'
+
+      const englishSession = await prepareShareImageSession(englishSource, {
+        fetchAsset,
+        waitForPaint: async () => undefined,
+      })
+      expect(seenBrandFontDuringExtract).toBe('"Brand", cursive')
+      expect(fetchAsset).not.toHaveBeenCalled()
+      expect(englishSession.fontEmbedCSS).toBe(FONT_CSS)
+      expect(englishSession.markup).toContain("Ma Shan Zheng")
+
+      const cjkSource = sourceCard('<span style=\'font-family:"Brand", "Ma Shan Zheng", cursive\'>\u798f Alook</span>')
+      const cjkBrand = cjkSource.querySelector<HTMLElement>("[data-share-brand]")!
+      cjkBrand.style.fontFamily = '"Brand", "Ma Shan Zheng", cursive'
+
+      const cjkSession = await prepareShareImageSession(cjkSource, {
+        fetchAsset,
+        waitForPaint: async () => undefined,
+      })
+      expect(fetchAsset).toHaveBeenCalledTimes(1)
+      expect(String(fetchAsset.mock.calls[0]?.[0])).toContain("/fonts/ma-shan-zheng/5.3.2/files/ma-shan-zheng-116-400-normal.woff2")
+      expect(cjkSession.fontEmbedCSS).toContain("Ma Shan Zheng")
+      expect(cjkSession.fontEmbedCSS).toContain("data:font/woff2;base64,AQIDBA==")
+      expect(cjkSession.fontEmbedCSS).not.toContain("ma-shan-zheng-119")
+    } finally {
+      styleEl.remove()
+    }
+  })
 })
