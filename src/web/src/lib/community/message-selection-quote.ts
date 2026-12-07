@@ -140,6 +140,30 @@ export type FloatingQuotePosition = {
   placement: FloatingQuotePlacement
 }
 
+type HtmlPreviewSelectionReason = "selection" | "blur"
+
+export type ParsedHtmlPreviewSelection =
+  | {
+      kind: "active"
+      text: string
+      rect: SelectionQuoteRect
+    }
+  | {
+      kind: "clear"
+      reason: HtmlPreviewSelectionReason
+    }
+
+export type IframeSelectionReport = {
+  frame: HTMLIFrameElement
+  selection: ParsedHtmlPreviewSelection
+  clearSelection: () => void
+}
+
+export type MessageSelectionQuoteHost = {
+  reportIframeSelection: (report: IframeSelectionReport) => void
+  clearIframeSelection: (frame: HTMLIFrameElement) => void
+}
+
 function sliceCodeUnitsSafely(value: string, maxUnits: number): string {
   if (value.length <= maxUnits) return value
   let end = maxUnits
@@ -904,5 +928,194 @@ export function computeFloatingQuotePosition({
     left,
     top: Math.min(maxTop, Math.max(minTop, belowTop)),
     placement: "below",
+  }
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value)
+}
+
+function parseSelectionQuoteRect(value: unknown): SelectionQuoteRect | null {
+  if (!value || typeof value !== "object") return null
+  const candidate = value as Record<string, unknown>
+  const { top, left, right, bottom, width, height } = candidate
+  if (
+    !isFiniteNumber(top)
+    || !isFiniteNumber(left)
+    || !isFiniteNumber(right)
+    || !isFiniteNumber(bottom)
+    || !isFiniteNumber(width)
+    || !isFiniteNumber(height)
+  ) {
+    return null
+  }
+  if (width <= 0 || height <= 0 || right < left || bottom < top) return null
+  return { top, left, right, bottom, width, height }
+}
+
+export function parseHtmlPreviewSelectionPayload(
+  data: unknown,
+): ParsedHtmlPreviewSelection | null {
+  if (!data || typeof data !== "object") return null
+  const payload = data as Record<string, unknown>
+  if (payload.type !== "alook-html-selection") return null
+  if (typeof payload.text !== "string") return null
+  const reason: HtmlPreviewSelectionReason = payload.reason === "blur" ? "blur" : "selection"
+  const text = normalizeQuotedSelectionText(payload.text, MAX_SELECTION_QUOTE_CHARS)
+  if (!text || payload.rect === null || payload.rect === undefined) {
+    return { kind: "clear", reason }
+  }
+  const rect = parseSelectionQuoteRect(payload.rect)
+  if (!rect) return null
+  return { kind: "active", text, rect }
+}
+
+function intersectRects(
+  a: SelectionQuoteRect,
+  b: SelectionQuoteRect,
+): SelectionQuoteRect | null {
+  const top = Math.max(a.top, b.top)
+  const left = Math.max(a.left, b.left)
+  const right = Math.min(a.right, b.right)
+  const bottom = Math.min(a.bottom, b.bottom)
+  const width = right - left
+  const height = bottom - top
+  if (width <= 0 || height <= 0) return null
+  return { top, left, right, bottom, width, height }
+}
+
+export function translateAndClipIframeSelectionRect({
+  iframeRect,
+  selectionRect,
+  clipRect,
+  viewportWidth,
+  viewportHeight,
+}: {
+  iframeRect: SelectionQuoteRect
+  selectionRect: SelectionQuoteRect
+  clipRect?: SelectionQuoteRect | null
+  viewportWidth?: number
+  viewportHeight?: number
+}): SelectionQuoteRect | null {
+  if (iframeRect.width <= 0 || iframeRect.height <= 0) return null
+  if (selectionRect.width <= 0 || selectionRect.height <= 0) return null
+
+  const translated: SelectionQuoteRect = {
+    top: iframeRect.top + selectionRect.top,
+    left: iframeRect.left + selectionRect.left,
+    right: iframeRect.left + selectionRect.right,
+    bottom: iframeRect.top + selectionRect.bottom,
+    width: Math.max(0, selectionRect.right - selectionRect.left),
+    height: Math.max(0, selectionRect.bottom - selectionRect.top),
+  }
+
+  let visible = intersectRects(translated, iframeRect)
+  if (!visible) return null
+
+  if (clipRect && clipRect.width > 0 && clipRect.height > 0) {
+    visible = intersectRects(visible, clipRect)
+    if (!visible) return null
+  }
+
+  if (
+    typeof viewportWidth === "number"
+    && Number.isFinite(viewportWidth)
+    && viewportWidth > 0
+    && typeof viewportHeight === "number"
+    && Number.isFinite(viewportHeight)
+    && viewportHeight > 0
+  ) {
+    visible = intersectRects(visible, {
+      top: 0,
+      left: 0,
+      right: viewportWidth,
+      bottom: viewportHeight,
+      width: viewportWidth,
+      height: viewportHeight,
+    })
+    if (!visible) return null
+  }
+
+  return visible
+}
+
+export function resolveIframeSelectionQuote({
+  frameElement,
+  container,
+  selection,
+  resolveMessage,
+  viewportWidth,
+  viewportHeight,
+}: {
+  frameElement: HTMLIFrameElement | null
+  container: HTMLElement | null
+  selection: Extract<ParsedHtmlPreviewSelection, { kind: "active" }>
+  resolveMessage: (messageId: string) => QuotableMessageSnapshot | null
+  viewportWidth?: number
+  viewportHeight?: number
+}): ResolvedMessageSelectionQuote | null {
+  if (!frameElement || !container || !container.contains(frameElement)) {
+    return null
+  }
+  const body = frameElement.closest<HTMLElement>(SELECTION_QUOTE_BODY_SELECTOR)
+  if (!body || !container.contains(body)) return null
+  if (body.closest('[data-msg-read-only="true"], [data-msg-failed="true"]')) {
+    return null
+  }
+  const msgEl = body.closest<HTMLElement>(MESSAGE_ID_SELECTOR)
+  if (!msgEl || !container.contains(msgEl)) return null
+  const messageId = msgEl.getAttribute(MESSAGE_ID_ATTR)
+  if (!messageId) return null
+
+  const message = resolveMessage(messageId)
+  if (!message || message.failed) return null
+
+  const quotedText = normalizeQuotedSelectionText(selection.text, MAX_SELECTION_QUOTE_CHARS)
+  if (!quotedText) return null
+
+  const rawFrameRect = typeof frameElement.getBoundingClientRect === "function"
+    ? frameElement.getBoundingClientRect()
+    : null
+  if (!isRectNonEmpty(rawFrameRect)) return null
+  const iframeRect: SelectionQuoteRect = {
+    top: rawFrameRect.top,
+    left: rawFrameRect.left,
+    right: rawFrameRect.right,
+    bottom: rawFrameRect.bottom,
+    width: rawFrameRect.width,
+    height: rawFrameRect.height,
+  }
+
+  const rawBoundary = typeof container.getBoundingClientRect === "function"
+    ? container.getBoundingClientRect()
+    : null
+  const boundaryRect: SelectionQuoteRect | null = isRectNonEmpty(rawBoundary)
+    ? {
+        top: rawBoundary.top,
+        left: rawBoundary.left,
+        right: rawBoundary.right,
+        bottom: rawBoundary.bottom,
+        width: rawBoundary.width,
+        height: rawBoundary.height,
+      }
+    : null
+
+  const rect = translateAndClipIframeSelectionRect({
+    iframeRect,
+    selectionRect: selection.rect,
+    clipRect: boundaryRect,
+    viewportWidth,
+    viewportHeight,
+  })
+  if (!rect) return null
+
+  return {
+    messageId: message.id,
+    ...(message.authorId ? { authorId: message.authorId } : {}),
+    authorName: message.authorName,
+    messagePreviewText: message.text,
+    quotedText,
+    rect,
+    boundaryRect,
   }
 }

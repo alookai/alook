@@ -12,6 +12,7 @@ import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApp
 import { HTML_PREVIEW_SANDBOX } from "@/lib/community/html-preview-policy"
 import { useHtmlPreviewHeight } from "@/hooks/community/use-html-preview-height"
 import { useHtmlPreviewBridge, useHtmlPreviewViewport, useHtmlPreviewVisibility } from "@/hooks/community/use-html-preview-viewport"
+import { useMessageSelectionQuoteHost } from "@/hooks/community/use-message-selection-quote"
 import { usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
 import { buildHtmlPreviewBlockQuote } from "@/lib/community/message-selection-quote"
 import type { FileAttachment } from "@/lib/community/models/message"
@@ -97,6 +98,7 @@ export function HtmlAttachmentPreview({ attachment }: { attachment: FileAttachme
 function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id: string } }) {
   const owner = useApplicationOwner()
   const { onQuoteBlock } = useMessageBlockActions()
+  const selectionQuoteHost = useMessageSelectionQuoteHost()
   const { resolvedTheme } = useTheme()
   const fonts = useMemo(() => typeof document === "undefined" ? [] : collectHtmlPreviewFonts(document,
     getComputedStyle(document.documentElement).getPropertyValue("--font-dm-sans") + "," + getComputedStyle(document.documentElement).getPropertyValue("--font-dm-mono")), [])
@@ -145,6 +147,8 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     fontSheet,
     recordHeight,
     reportScrollMetrics,
+    onSelectionChange: selectionQuoteHost?.reportIframeSelection,
+    onSelectionClear: selectionQuoteHost?.clearIframeSelection,
   })
   const url = `${attachment.url}?preview=html&v=${encodeURIComponent(process.env.NEXT_PUBLIC_APP_VERSION ?? "")}`
 

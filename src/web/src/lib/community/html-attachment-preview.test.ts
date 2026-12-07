@@ -2,6 +2,7 @@ import { JSDOM } from "jsdom"
 import { describe, expect, it, vi } from "vitest"
 import { HTML_PREVIEW_CSP, HtmlPreviewValidationError, prepareHtmlPreview, readHtmlPreview } from "./html-attachment-preview"
 import { MAX_HTML_PREVIEW_BYTES } from "./html-preview-policy"
+import { MAX_SELECTION_QUOTE_CHARS } from "./message-selection-quote"
 
 const stream = (text: string) => new Response(text).body!
 describe("HTML preview response preparation", () => {
@@ -357,5 +358,142 @@ describe("generated HTML bootstrap", () => {
       expect(schemeIdx).toBeGreaterThanOrEqual(0)
       expect(readyIdx).toBeGreaterThan(schemeIdx)
     } finally { dom.window.close() }
+  })
+
+  it("reports iframe text selections on selectionchange, mouseup, touchend, and scroll, caps text, ignores form inputs, reports blur, and clears only for parent", async () => {
+    const post = vi.fn()
+    const frames = new Map<number, FrameRequestCallback>()
+    let frameId = 0
+    const longBody = `${"x".repeat(MAX_SELECTION_QUOTE_CHARS - 2)}🚀tail-overflow`
+    const html = `<!doctype html><html><body>
+      <p id="prose">Hello   iframe selection world</p>
+      <p id="long">${longBody}</p>
+      <input id="field" value="secret input text">
+      <textarea id="area">secret textarea text</textarea>
+      <div id="editable" contenteditable="true">editable draft text</div>
+    </body></html>`
+    const dom = new JSDOM(prepareHtmlPreview(html), {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window, "parent", { value: { postMessage: post } })
+        window.requestAnimationFrame = (callback) => { frames.set(++frameId, callback); return frameId }
+        window.cancelAnimationFrame = (id) => { frames.delete(id) }
+      },
+    })
+    const flushFrames = () => {
+      for (const [id, callback] of [...frames]) {
+        frames.delete(id)
+        callback(0)
+      }
+    }
+    const setRange = (node: Node, start: number, end: number, rect: { top: number; left: number; right: number; bottom: number; width: number; height: number }) => {
+      const range = dom.window.document.createRange()
+      range.setStart(node, start)
+      range.setEnd(node, end)
+      range.getBoundingClientRect = () => ({ ...rect, x: rect.left, y: rect.top, toJSON: () => rect })
+      const sel = dom.window.getSelection()!
+      sel.removeAllRanges()
+      sel.addRange(range)
+      return range
+    }
+    try {
+      await new Promise<void>((resolve) => dom.window.document.addEventListener("DOMContentLoaded", () => resolve(), { once: true }))
+      flushFrames()
+      post.mockClear()
+
+      // 1. Reports active selection on selectionchange with bounding rect
+      const proseText = dom.window.document.getElementById("prose")!.firstChild!
+      const rect1 = { top: 24, left: 16, right: 180, bottom: 44, width: 164, height: 20 }
+      const range = setRange(proseText, 0, proseText.textContent!.length, rect1)
+      dom.window.document.dispatchEvent(new dom.window.Event("selectionchange"))
+      flushFrames()
+      expect(post).toHaveBeenCalledWith({
+        type: "alook-html-selection",
+        text: "Hello   iframe selection world",
+        rect: rect1,
+      }, "*")
+
+      // 2. Scroll updates selection rect; mouseup/touchend with identical rect dedupe cleanly
+      post.mockClear()
+      dom.window.document.dispatchEvent(new dom.window.Event("mouseup", { bubbles: true }))
+      flushFrames()
+      expect(post).not.toHaveBeenCalled()
+
+      const rect2 = { top: 8, left: 16, right: 180, bottom: 28, width: 164, height: 20 }
+      range.getBoundingClientRect = () => ({ ...rect2, x: rect2.left, y: rect2.top, toJSON: () => rect2 })
+      dom.window.dispatchEvent(new dom.window.Event("scroll"))
+      flushFrames()
+      expect(post).toHaveBeenCalledWith({
+        type: "alook-html-selection",
+        text: "Hello   iframe selection world",
+        rect: rect2,
+      }, "*")
+
+      // 3. touchend reports newly adjusted selection
+      post.mockClear()
+      const rect3 = { top: 10, left: 20, right: 120, bottom: 30, width: 100, height: 20 }
+      setRange(proseText, 0, 5, rect3)
+      dom.window.document.dispatchEvent(new dom.window.Event("touchend", { bubbles: true }))
+      flushFrames()
+      expect(post).toHaveBeenCalledWith({
+        type: "alook-html-selection",
+        text: "Hello",
+        rect: rect3,
+      }, "*")
+
+      // 4. Blur emits reason: "blur" synchronously when a selection was active
+      post.mockClear()
+      dom.window.dispatchEvent(new dom.window.Event("blur"))
+      expect(post).toHaveBeenCalledWith({
+        type: "alook-html-selection",
+        text: "",
+        rect: null,
+        reason: "blur",
+      }, "*")
+      // Subsequent blur with no active selection is a no-op
+      post.mockClear()
+      dom.window.dispatchEvent(new dom.window.Event("blur"))
+      expect(post).not.toHaveBeenCalled()
+
+      // 5. Caps over-long selections at MAX_SELECTION_QUOTE_CHARS without splitting surrogate pairs
+      post.mockClear()
+      const longText = dom.window.document.getElementById("long")!.firstChild!
+      setRange(longText, 0, longText.textContent!.length, rect1)
+      dom.window.document.dispatchEvent(new dom.window.Event("selectionchange"))
+      flushFrames()
+      const longCall = post.mock.calls.find(([msg]) => (msg as { type?: string }).type === "alook-html-selection")?.[0] as { text: string }
+      expect(longCall.text.length).toBeLessThanOrEqual(MAX_SELECTION_QUOTE_CHARS)
+      expect(longCall.text.endsWith("…")).toBe(true)
+      const prevCode = longCall.text.charCodeAt(longCall.text.length - 2)
+      expect(prevCode < 0xd800 || prevCode > 0xdbff).toBe(true)
+
+      // 6. alook-html-clear-selection ignores non-parent source and clears ranges for parent
+      expect(dom.window.getSelection()!.isCollapsed).toBe(false)
+      dom.window.dispatchEvent(new dom.window.MessageEvent("message", { source: dom.window, data: { type: "alook-html-clear-selection" } }))
+      expect(dom.window.getSelection()!.isCollapsed).toBe(false)
+      dom.window.dispatchEvent(new dom.window.MessageEvent("message", { source: dom.window.parent, data: { type: "alook-html-clear-selection" } }))
+      expect(dom.window.getSelection()!.isCollapsed).toBe(true)
+
+      // 7. Ignores selections inside textarea, contenteditable, and active input controls
+      post.mockClear()
+      const areaText = dom.window.document.getElementById("area")!.firstChild!
+      setRange(areaText, 0, 6, rect1)
+      dom.window.document.dispatchEvent(new dom.window.Event("selectionchange"))
+      flushFrames()
+      expect(post).not.toHaveBeenCalled()
+
+      const editableText = dom.window.document.getElementById("editable")!.firstChild!
+      setRange(editableText, 0, 8, rect1)
+      dom.window.document.dispatchEvent(new dom.window.Event("selectionchange"))
+      flushFrames()
+      expect(post).not.toHaveBeenCalled()
+
+      const inputEl = dom.window.document.getElementById("field") as HTMLInputElement
+      inputEl.focus()
+      inputEl.setSelectionRange(0, 6)
+      dom.window.document.dispatchEvent(new dom.window.Event("selectionchange"))
+      flushFrames()
+      expect(post).not.toHaveBeenCalled()
+    } finally { frames.clear(); dom.window.close() }
   })
 })

@@ -12,6 +12,8 @@ import {
   MAX_SELECTION_QUOTE_CHARS,
   normalizeQuotedSelectionText,
   normalizeQuoteSourceRef,
+  parseHtmlPreviewSelectionPayload,
+  translateAndClipIframeSelectionRect,
 } from "./message-selection-quote"
 
 describe("message-selection-quote formatting", () => {
@@ -225,5 +227,126 @@ describe("computeFloatingQuotePosition", () => {
       boundaryRect: { top: 60, left: 40, right: 560, bottom: 540, width: 520, height: 480 },
     })
     expect(rightClamped.left).toBe(464)
+  })
+})
+
+describe("HTML preview iframe selection payload and rect translation", () => {
+  it("parses valid active/clear payloads, caps over-long host text, and rejects malformed payloads", () => {
+    expect(parseHtmlPreviewSelectionPayload(null)).toBeNull()
+    expect(parseHtmlPreviewSelectionPayload({ type: "other", text: "hi" })).toBeNull()
+    expect(parseHtmlPreviewSelectionPayload({ type: "alook-html-selection", text: 123 })).toBeNull()
+
+    expect(parseHtmlPreviewSelectionPayload({
+      type: "alook-html-selection",
+      text: "  hello\r\nworld  ",
+      rect: { top: 10, left: 20, right: 120, bottom: 30, width: 100, height: 20 },
+    })).toEqual({
+      kind: "active",
+      text: "hello\nworld",
+      rect: { top: 10, left: 20, right: 120, bottom: 30, width: 100, height: 20 },
+    })
+
+    // Host enforces MAX_SELECTION_QUOTE_CHARS even if an iframe posts an uncapped string
+    const overLong = parseHtmlPreviewSelectionPayload({
+      type: "alook-html-selection",
+      text: "z".repeat(MAX_SELECTION_QUOTE_CHARS + 200),
+      rect: { top: 10, left: 20, right: 120, bottom: 30, width: 100, height: 20 },
+    })
+    expect(overLong?.kind).toBe("active")
+    if (overLong?.kind === "active") {
+      expect(overLong.text.length).toBe(MAX_SELECTION_QUOTE_CHARS)
+      expect(overLong.text.endsWith("…")).toBe(true)
+    }
+
+    expect(parseHtmlPreviewSelectionPayload({
+      type: "alook-html-selection",
+      text: "",
+      rect: null,
+      reason: "blur",
+    })).toEqual({ kind: "clear", reason: "blur" })
+
+    expect(parseHtmlPreviewSelectionPayload({
+      type: "alook-html-selection",
+      text: "   \n ",
+      rect: { top: 10, left: 20, right: 120, bottom: 30, width: 100, height: 20 },
+    })).toEqual({ kind: "clear", reason: "selection" })
+
+    // Invalid rects rejected
+    for (const badRect of [
+      { top: NaN, left: 0, right: 10, bottom: 10, width: 10, height: 10 },
+      { top: 0, left: 0, right: 0, bottom: 10, width: 0, height: 10 },
+      { top: 20, left: 0, right: 10, bottom: 10, width: 10, height: 10 },
+      "not-a-rect",
+    ]) {
+      expect(parseHtmlPreviewSelectionPayload({
+        type: "alook-html-selection",
+        text: "hello",
+        rect: badRect,
+      })).toBeNull()
+    }
+  })
+
+  it("translates iframe-local rects to host viewport coords and hides clipped selections", () => {
+    const iframeRect = { top: 100, left: 50, right: 450, bottom: 350, width: 400, height: 250 }
+    const clipRect = { top: 60, left: 20, right: 500, bottom: 500, width: 480, height: 440 }
+
+    // Inside iframe and host container
+    expect(translateAndClipIframeSelectionRect({
+      iframeRect,
+      selectionRect: { top: 25, left: 30, right: 150, bottom: 45, width: 120, height: 20 },
+      clipRect,
+      viewportWidth: 1024,
+      viewportHeight: 768,
+    })).toEqual({
+      top: 125,
+      left: 80,
+      right: 200,
+      bottom: 145,
+      width: 120,
+      height: 20,
+    })
+
+    // Scrolled above iframe viewport -> clipped out
+    expect(translateAndClipIframeSelectionRect({
+      iframeRect,
+      selectionRect: { top: -30, left: 10, right: 100, bottom: -5, width: 90, height: 25 },
+      clipRect,
+      viewportWidth: 1024,
+      viewportHeight: 768,
+    })).toBeNull()
+
+    // Scrolled below iframe viewport -> clipped out
+    expect(translateAndClipIframeSelectionRect({
+      iframeRect,
+      selectionRect: { top: 260, left: 10, right: 100, bottom: 280, width: 90, height: 20 },
+      clipRect,
+      viewportWidth: 1024,
+      viewportHeight: 768,
+    })).toBeNull()
+
+    // Inside iframe, but iframe top is scrolled above host scroll container clipRect -> clipped out
+    expect(translateAndClipIframeSelectionRect({
+      iframeRect: { top: -120, left: 50, right: 450, bottom: 130, width: 400, height: 250 },
+      selectionRect: { top: 20, left: 10, right: 100, bottom: 40, width: 90, height: 20 },
+      clipRect,
+      viewportWidth: 1024,
+      viewportHeight: 768,
+    })).toBeNull()
+
+    // Partially overlapping iframe bottom -> clamped to visible intersection
+    expect(translateAndClipIframeSelectionRect({
+      iframeRect,
+      selectionRect: { top: 240, left: 20, right: 120, bottom: 270, width: 100, height: 30 },
+      clipRect,
+      viewportWidth: 1024,
+      viewportHeight: 768,
+    })).toEqual({
+      top: 340,
+      left: 70,
+      right: 170,
+      bottom: 350,
+      width: 100,
+      height: 10,
+    })
   })
 })
