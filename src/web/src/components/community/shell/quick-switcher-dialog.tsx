@@ -150,7 +150,7 @@ type FuzzyMatchResult = {
 }
 
 /**
- * Ordered subsequence fuzzy matcher (e.g. `gux` -> `gus-uiux`, `dc` -> `design-crit`).
+ * Ordered subsequence fuzzy matcher (e.g. `dc` -> `design-crit`, `rel` -> `release-ops`).
  * Rewards exact matches, prefixes, contiguous runs, and word-boundary initials.
  */
 function fuzzyMatchField(text: string, token: string): FuzzyMatchResult | null {
