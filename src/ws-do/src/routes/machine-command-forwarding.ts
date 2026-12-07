@@ -137,3 +137,33 @@ export async function dispatchMachineCommandRoute(
   }
   return Response.json({ sent: outcome.sent })
 }
+
+export async function fanOutStrictGatedMachineCommand(
+  env: RouterContext["env"],
+  doNames: readonly string[],
+  destination: string,
+  payload: unknown,
+): Promise<{ sent: number; unsupported: number }> {
+  let sent = 0
+  let unsupported = 0
+  const body = JSON.stringify(payload)
+  for (const name of doNames) {
+    const stub = env.WS_DO.get(env.WS_DO.idFromName("community-machine:" + name))
+    const response = await stub.fetch(new Request(`http://internal${destination}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    }))
+    if (!response.ok) throw 0
+    const receipt = await response.json() as { sent?: unknown; unsupported?: unknown }
+    if (
+      !Number.isSafeInteger(receipt.sent) || (receipt.sent as number) < 0
+      || !Number.isSafeInteger(receipt.unsupported) || (receipt.unsupported as number) < 0
+    ) {
+      throw 0
+    }
+    sent += receipt.sent as number
+    unsupported += receipt.unsupported as number
+  }
+  return { sent, unsupported }
+}

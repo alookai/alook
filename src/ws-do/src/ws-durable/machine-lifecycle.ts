@@ -124,6 +124,20 @@ export function handleDiagnosticCommandAck(
   return true
 }
 
+async function clearLocalMachineLifecycle(
+  context: WsDurableContext,
+  options?: { readonly clearCaches?: boolean; readonly deleteIdentity?: boolean },
+): Promise<void> {
+  await context.ctx.storage.delete(HANDLE_KEY)
+  if (options?.deleteIdentity !== false) await context.ctx.storage.delete(IDENTITY_KEY)
+  await clearAllPendingRestarts(context)
+  if (options?.clearCaches) {
+    context.botTypingAuthCache?.clear()
+    context.quotaPersistenceCache?.clear()
+    context.telemetryCache?.clear()
+  }
+}
+
 async function markIdentityOffline(
   context: WsDurableContext,
   identity: CommunityMachineIdentity,
@@ -141,12 +155,7 @@ async function markIdentityOffline(
     status: "offline",
     lastSeenAt: result.machine.lastSeenAt ?? new Date().toISOString(),
   }).catch(() => { })
-  await context.ctx.storage.delete(HANDLE_KEY)
-  await context.ctx.storage.delete(IDENTITY_KEY)
-  await clearAllPendingRestarts(context)
-  context.botTypingAuthCache?.clear()
-  context.quotaPersistenceCache?.clear()
-  context.telemetryCache?.clear()
+  await clearLocalMachineLifecycle(context, { clearCaches: true })
   return true
 }
 
@@ -201,9 +210,7 @@ export async function handleCommunityMachineClose(
     if (!flipped) {
       // The guarded row belongs to a newer credential (or is already
       // offline), so this close is terminal for the old DO identity.
-      await context.ctx.storage.delete(HANDLE_KEY)
-      await context.ctx.storage.delete(IDENTITY_KEY)
-      await clearAllPendingRestarts(context)
+      await clearLocalMachineLifecycle(context)
       return
     }
   } catch (err) {
@@ -344,9 +351,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
         // (or another actor already won the offline transition). Forget only
         // this DO's stale lifecycle state; do not broadcast over the current
         // credential's presence.
-        await context.ctx.storage.delete(HANDLE_KEY)
-        await context.ctx.storage.delete(IDENTITY_KEY)
-        await clearAllPendingRestarts(context)
+        await clearLocalMachineLifecycle(context)
       }
     } catch (err) {
       context.log.warn("session expiry transition failed", { err: String(err) })
@@ -364,9 +369,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
   const db = createDb(context.env.DB)
   const machine = await queries.communityMachine.getMachineByIdForUser(db, stored.userId, stored.machineId)
   if (!machine) {
-    await context.ctx.storage.delete(HANDLE_KEY)
-    await context.ctx.storage.delete(IDENTITY_KEY)
-    await clearAllPendingRestarts(context)
+    await clearLocalMachineLifecycle(context)
     await scheduleHeartbeatAlarm(context)
     return
   }
@@ -387,9 +390,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
       // guarded flip was already won elsewhere. A thrown update is transient
       // and retains the identity for the retry path above.
       if (!flipped) {
-        await context.ctx.storage.delete(HANDLE_KEY)
-        await context.ctx.storage.delete(IDENTITY_KEY)
-        await clearAllPendingRestarts(context)
+        await clearLocalMachineLifecycle(context)
       }
     } else {
       await publishMachinePresence(context, stored.userId, {
@@ -398,8 +399,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
         status: "offline",
         lastSeenAt: machine.lastSeenAt ?? new Date().toISOString(),
       }).catch(() => { })
-      await context.ctx.storage.delete(HANDLE_KEY)
-      await clearAllPendingRestarts(context)
+      await clearLocalMachineLifecycle(context, { deleteIdentity: false })
     }
     await scheduleHeartbeatAlarm(context)
     return

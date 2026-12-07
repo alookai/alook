@@ -706,26 +706,16 @@ export async function fanOutTypingStop(
     { route: "ws-do:agent-typing-stop-communication" },
   )
   if (!communication.ok) return
-  const event = {
-    type: WS_EVENTS.TYPING_STOP,
+  const route: TypingFanOutRoute = membership.type === "dm"
+    ? { kind: "dm", dmPeerUserId: communication.dmPeerUserId ?? "" }
+    : { kind: "room" }
+  await dispatchTypingEvent(
+    context,
+    senderUserId,
     channelId,
-    userId: senderUserId,
-  }
-  if (membership.type === "dm") {
-    if (!communication.dmPeerUserId || communication.dmPeerUserId === senderUserId) return
-    const doId = context.env.WS_DO.idFromName("user:" + communication.dmPeerUserId)
-    const stub = context.env.WS_DO.get(doId)
-    await stub.fetch(createInternalBrowserBroadcastRequest(communication.dmPeerUserId, event)).catch(() => { })
-    return
-  }
-
-  const roomDoId = context.env.WS_DO.idFromName(channelRoomDoName(channelId))
-  const roomStub = context.env.WS_DO.get(roomDoId)
-  await roomStub.fetch(new Request("http://internal/room/typing", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ senderUserId, event }),
-  })).catch(() => { })
+    { type: WS_EVENTS.TYPING_STOP, channelId, userId: senderUserId },
+    route,
+  )
 }
 
 export async function broadcastPresence(

@@ -392,6 +392,20 @@ export async function checkBatchPresenceTargetsWithRelay(
   }
 }
 
+async function readJsonBody<T>(request: Request): Promise<{ ok: true; body: T } | { ok: false; response: Response }> {
+  try {
+    return { ok: true, body: await request.json() as T }
+  } catch {
+    return { ok: false, response: Response.json({ error: "invalid json" }, { status: 400 }) }
+  }
+}
+
+function parseRelayHop(value: unknown, minHop = 0): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= minHop && value <= MAX_RELAY_HOPS
+    ? value
+    : null
+}
+
 export async function handleScopeRoomFetch(
   context: WsDurableContext,
   request: Request,
@@ -400,12 +414,9 @@ export async function handleScopeRoomFetch(
   if (request.method !== "POST") return null
 
   if (url.pathname === "/room/focus") {
-    let body: { userId?: unknown; active?: unknown; includeSnapshot?: unknown }
-    try {
-      body = await request.json() as typeof body
-    } catch {
-      return Response.json({ error: "invalid json" }, { status: 400 })
-    }
+    const parsed = await readJsonBody<{ userId?: unknown; active?: unknown; includeSnapshot?: unknown }>(request)
+    if (!parsed.ok) return parsed.response
+    const { body } = parsed
     if (!isValidCommunityUserTarget(body.userId) || typeof body.active !== "boolean") {
       return Response.json({ error: "invalid focus payload" }, { status: 400 })
     }
@@ -431,12 +442,9 @@ export async function handleScopeRoomFetch(
   }
 
   if (url.pathname === "/room/presence-change") {
-    let body: { userId?: unknown; online?: unknown }
-    try {
-      body = await request.json() as typeof body
-    } catch {
-      return Response.json({ error: "invalid json" }, { status: 400 })
-    }
+    const parsed = await readJsonBody<{ userId?: unknown; online?: unknown }>(request)
+    if (!parsed.ok) return parsed.response
+    const { body } = parsed
     if (!isValidCommunityUserTarget(body.userId) || typeof body.online !== "boolean") {
       return Response.json({ error: "invalid presence payload" }, { status: 400 })
     }
@@ -466,12 +474,9 @@ export async function handleScopeRoomFetch(
   }
 
   if (url.pathname === "/room/presence-renew") {
-    let body: { userId?: unknown }
-    try {
-      body = await request.json() as typeof body
-    } catch {
-      return Response.json({ error: "invalid json" }, { status: 400 })
-    }
+    const parsed = await readJsonBody<{ userId?: unknown }>(request)
+    if (!parsed.ok) return parsed.response
+    const { body } = parsed
     if (!isValidCommunityUserTarget(body.userId)) {
       return Response.json({ error: "invalid presence renew payload" }, { status: 400 })
     }
@@ -486,12 +491,9 @@ export async function handleScopeRoomFetch(
   }
 
   if (url.pathname === "/room/server-broadcast") {
-    let body: { userId?: unknown; event?: unknown }
-    try {
-      body = await request.json() as typeof body
-    } catch {
-      return Response.json({ error: "invalid json" }, { status: 400 })
-    }
+    const parsed = await readJsonBody<{ userId?: unknown; event?: unknown }>(request)
+    if (!parsed.ok) return parsed.response
+    const { body } = parsed
     if (!isValidCommunityUserTarget(body.userId)) {
       return Response.json({ error: "invalid server broadcast payload" }, { status: 400 })
     }
@@ -513,12 +515,9 @@ export async function handleScopeRoomFetch(
   }
 
   if (url.pathname === "/room/typing") {
-    let body: { senderUserId?: unknown; event?: unknown }
-    try {
-      body = await request.json() as typeof body
-    } catch {
-      return Response.json({ error: "invalid json" }, { status: 400 })
-    }
+    const parsed = await readJsonBody<{ senderUserId?: unknown; event?: unknown }>(request)
+    if (!parsed.ok) return parsed.response
+    const { body } = parsed
     if (!isValidCommunityUserTarget(body.senderUserId)) {
       return Response.json({ error: "invalid typing payload" }, { status: 400 })
     }
@@ -540,18 +539,13 @@ export async function handleScopeRoomFetch(
   }
 
   if (url.pathname === "/room/relay-broadcast") {
-    let body: { recipients?: unknown; payload?: unknown; hop?: unknown }
-    try {
-      body = await request.json() as typeof body
-    } catch {
-      return Response.json({ error: "invalid json" }, { status: 400 })
-    }
+    const parsed = await readJsonBody<{ recipients?: unknown; payload?: unknown; hop?: unknown }>(request)
+    if (!parsed.ok) return parsed.response
+    const { body } = parsed
     if (!Array.isArray(body.recipients) || !body.recipients.every((id) => isValidCommunityUserTarget(id))) {
       return Response.json({ error: "invalid relay recipients" }, { status: 400 })
     }
-    const hop = typeof body.hop === "number" && Number.isInteger(body.hop) && body.hop >= 0 && body.hop <= MAX_RELAY_HOPS
-      ? body.hop
-      : null
+    const hop = parseRelayHop(body.hop)
     if (hop === null) {
       return Response.json({ error: "invalid relay hop" }, { status: 400 })
     }
@@ -564,18 +558,13 @@ export async function handleScopeRoomFetch(
   }
 
   if (url.pathname === "/room/relay-presence-check") {
-    let body: { userIds?: unknown; hop?: unknown }
-    try {
-      body = await request.json() as typeof body
-    } catch {
-      return Response.json({ error: "invalid json" }, { status: 400 })
-    }
+    const parsed = await readJsonBody<{ userIds?: unknown; hop?: unknown }>(request)
+    if (!parsed.ok) return parsed.response
+    const { body } = parsed
     if (!Array.isArray(body.userIds) || !body.userIds.every((id) => isValidCommunityUserTarget(id))) {
       return Response.json({ error: "invalid relay userIds" }, { status: 400 })
     }
-    const hop = typeof body.hop === "number" && Number.isInteger(body.hop) && body.hop >= 0 && body.hop <= MAX_RELAY_HOPS
-      ? body.hop
-      : null
+    const hop = parseRelayHop(body.hop)
     if (hop === null) {
       return Response.json({ error: "invalid relay hop" }, { status: 400 })
     }
@@ -584,21 +573,16 @@ export async function handleScopeRoomFetch(
   }
 
   if (url.pathname === "/room/relay-batch-presence") {
-    let body: { userIds?: unknown; hop?: unknown }
-    try {
-      body = await request.json() as typeof body
-    } catch {
-      return Response.json({ error: "invalid json" }, { status: 400 })
-    }
+    const parsed = await readJsonBody<{ userIds?: unknown; hop?: unknown }>(request)
+    if (!parsed.ok) return parsed.response
+    const { body } = parsed
     if (
       !Array.isArray(body.userIds)
       || !body.userIds.every((id): id is string => typeof id === "string" && id.length > 0)
     ) {
       return Response.json({ error: "invalid relay userIds" }, { status: 400 })
     }
-    const hop = typeof body.hop === "number" && Number.isInteger(body.hop) && body.hop >= 1 && body.hop <= MAX_RELAY_HOPS
-      ? body.hop
-      : null
+    const hop = parseRelayHop(body.hop, 1)
     if (hop === null) {
       return Response.json({ error: "invalid relay hop" }, { status: 400 })
     }

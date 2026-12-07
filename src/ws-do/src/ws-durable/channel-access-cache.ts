@@ -1,16 +1,13 @@
 import type { CommunityWsEvent } from "@alook/shared"
+import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-map"
 
-export type CachedReadableChannel = {
-  serverId: string | null
-  parentChannelId: string | null
-  expiresAt: number
-}
+type ReadableChannelScope = { serverId: string | null; parentChannelId: string | null }
 
 const DEFAULT_ACCESS_CACHE_TTL_MS = 30_000
 const DEFAULT_MAX_CHANNELS_PER_USER = 512
 
 export class ChannelAccessCache {
-  private readonly byUser = new Map<string, Map<string, CachedReadableChannel>>()
+  private readonly byUser = new Map<string, Map<string, TtlEntry<ReadableChannelScope>>>()
   private readonly ttlMs: number
   private readonly maxPerUser: number
 
@@ -23,17 +20,15 @@ export class ChannelAccessCache {
     userId: string,
     channelId: string,
     now = Date.now(),
-  ): { serverId: string | null; parentChannelId: string | null } | undefined {
+  ): ReadableChannelScope | undefined {
     const userCache = this.byUser.get(userId)
     if (!userCache) return undefined
-    const entry = userCache.get(channelId)
-    if (!entry) return undefined
-    if (entry.expiresAt <= now) {
-      userCache.delete(channelId)
+    const entry = getUnexpiredEntry(userCache, channelId, now)
+    if (!entry.hit) {
       if (userCache.size === 0) this.byUser.delete(userId)
       return undefined
     }
-    return { serverId: entry.serverId, parentChannelId: entry.parentChannelId }
+    return entry.value
   }
 
   setReadable(
@@ -49,17 +44,12 @@ export class ChannelAccessCache {
     }
     const expiresAt = now + this.ttlMs
     for (const row of rows) {
-      if (userCache.has(row.id)) userCache.delete(row.id)
-      userCache.set(row.id, {
-        serverId: row.serverId,
-        parentChannelId: row.parentChannelId,
-        expiresAt,
-      })
-    }
-    while (userCache.size > this.maxPerUser) {
-      const oldestKey = userCache.keys().next().value
-      if (oldestKey === undefined) break
-      userCache.delete(oldestKey)
+      setBoundedMapEntry(
+        userCache,
+        row.id,
+        { value: { serverId: row.serverId, parentChannelId: row.parentChannelId }, expiresAt },
+        this.maxPerUser,
+      )
     }
   }
 
@@ -68,7 +58,7 @@ export class ChannelAccessCache {
     if (!userCache) return
     userCache.delete(channelId)
     for (const [id, entry] of userCache) {
-      if (entry.parentChannelId === channelId) userCache.delete(id)
+      if (entry.value.parentChannelId === channelId) userCache.delete(id)
     }
     if (userCache.size === 0) this.byUser.delete(userId)
   }
@@ -77,7 +67,7 @@ export class ChannelAccessCache {
     const userCache = this.byUser.get(userId)
     if (!userCache) return
     for (const [id, entry] of userCache) {
-      if (entry.serverId === serverId) userCache.delete(id)
+      if (entry.value.serverId === serverId) userCache.delete(id)
     }
     if (userCache.size === 0) this.byUser.delete(userId)
   }
@@ -86,7 +76,7 @@ export class ChannelAccessCache {
     const userCache = this.byUser.get(userId)
     if (!userCache) return
     for (const [id, entry] of userCache) {
-      if (entry.serverId === null) userCache.delete(id)
+      if (entry.value.serverId === null) userCache.delete(id)
     }
     if (userCache.size === 0) this.byUser.delete(userId)
   }

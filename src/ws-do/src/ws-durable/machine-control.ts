@@ -1,9 +1,8 @@
 import { waitForModelDiscovery } from "./model-discovery-wait"
 import { getCachedImQrStatus, waitForImQrStart } from "./machine-im"
-import { readBoundedJsonRequest } from "../community-browser-event-ingress"
+import { parseAgentWakeBatchBody, readBoundedJsonRequest } from "../community-browser-event-ingress"
 import {
   AGENT_WAKE_BATCH_BODY_MAX_BYTES,
-  AGENT_WAKE_BATCH_MAX_COMMANDS,
   ImCommandSchema,
   MachineRefreshCommandSchema,
   createDb,
@@ -44,40 +43,37 @@ export async function handleMachineControlFetch(
 ): Promise<Response | null> {
   if (url.pathname === "/force-close" && request.method === "POST") {
     const closed = await forceCloseCommunityMachine(context, hooks.fanOutMachineUpdated)
-    return new Response(JSON.stringify({ closed }), {
-      headers: { "Content-Type": "application/json" },
-    })
+    return Response.json({ closed })
   }
 
   if (url.pathname === "/discover-models" && request.method === "POST") {
     const input = await readBoundedJsonRequest(request, 4096)
     const command = RuntimeModelDiscoveryCommandSchema.safeParse(input.ok ? input.value : null)
-    if (!command.success) return new Response(JSON.stringify({ error: "invalid request" }), { status: 400, headers: { "Content-Type": "application/json" } })
+    if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
     const dispatch = () => forwardToCommunityMachine(context, JSON.stringify(command.data), "modelDiscovery")
     if (url.searchParams.get("wait") === "1") {
       try { return Response.json(await waitForModelDiscovery(context, command.data, dispatch, { useCache: url.searchParams.get("cache") === "1", catalogFingerprint: request.headers.get(RUNTIME_MODEL_CATALOG_FINGERPRINT_HEADER) ?? undefined })) }
       catch { return Response.json({ error: "model discovery unavailable" }, { status: 503 }) }
     }
-    return new Response(JSON.stringify(dispatch()), { headers: { "Content-Type": "application/json" } })
+    return Response.json(dispatch())
   }
 
   if (url.pathname === "/pii" && request.method === "POST") {
     const input = await readBoundedJsonRequest(request, PII_REQUEST_MAX_BYTES)
     const command = PiiCommandSchema.safeParse(input.ok ? input.value : null)
-    if (!command.success) return new Response(JSON.stringify({ error: "invalid request" }), { status: 400, headers: { "Content-Type": "application/json" } })
-    return new Response(JSON.stringify(forwardToCommunityMachine(context, JSON.stringify(command.data), "pii")), { headers: { "Content-Type": "application/json" } })
+    if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
+    return Response.json(forwardToCommunityMachine(context, JSON.stringify(command.data), "pii"))
   }
 
   if (url.pathname === "/im" && request.method === "POST") {
     const input = await readBoundedJsonRequest(request, 16 * 1024)
     const command = ImCommandSchema.safeParse(input.ok ? input.value : null)
-    if (!command.success) return new Response(JSON.stringify({ error: "invalid request" }), { status: 400, headers: { "Content-Type": "application/json" } })
+    if (!command.success) return Response.json({ error: "invalid request" }, { status: 400 })
     const dispatch = () => forwardToCommunityMachine(context, JSON.stringify(command.data), "imConnector")
     if (url.searchParams.get("wait") === "1" && command.data.type === "im:qr_start") {
-      const result = await waitForImQrStart(context, command.data, dispatch)
-      return Response.json(result)
+      return Response.json(await waitForImQrStart(context, command.data, dispatch))
     }
-    return new Response(JSON.stringify(dispatch()), { headers: { "Content-Type": "application/json" } })
+    return Response.json(dispatch())
   }
 
   if (url.pathname === "/im-qr-status" && request.method === "GET") {
@@ -95,8 +91,7 @@ export async function handleMachineControlFetch(
   }
 
   if (url.pathname === "/stop" && request.method === "POST") {
-    const result = forwardToCommunityMachine(context, JSON.stringify({ type: "machine:stop" }), "machineStop")
-    return new Response(JSON.stringify(result), { headers: { "Content-Type": "application/json" } })
+    return Response.json(forwardToCommunityMachine(context, JSON.stringify({ type: "machine:stop" }), "machineStop"))
   }
 
   if (url.pathname === "/push" && request.method === "POST") {
@@ -122,9 +117,7 @@ export async function handleMachineControlFetch(
     }
     const sent = forwardToCommunityMachine(context, body).sent
     if (sent > 0) await hooks.recordPendingRestarts(body)
-    return new Response(JSON.stringify({ sent }), {
-      headers: { "Content-Type": "application/json" },
-    })
+    return Response.json({ sent })
   }
 
   if (
@@ -135,10 +128,10 @@ export async function handleMachineControlFetch(
     try {
       payload = await request.json()
     } catch {
-      return new Response(JSON.stringify({ sent: 0 }), { status: 400 })
+      return Response.json({ sent: 0 }, { status: 400 })
     }
     if (!payload || typeof payload !== "object") {
-      return new Response(JSON.stringify({ sent: 0 }), { status: 400 })
+      return Response.json({ sent: 0 }, { status: 400 })
     }
     const raw = payload as Record<string, unknown>
     const { agentId, config, launchId, from, to } = raw
@@ -147,7 +140,7 @@ export async function handleMachineControlFetch(
       typeof launchId !== "string" || launchId.length === 0 ||
       !config || typeof config !== "object"
     ) {
-      return new Response(JSON.stringify({ sent: 0 }), { status: 400 })
+      return Response.json({ sent: 0 }, { status: 400 })
     }
     const providerSwitch = url.pathname === "/push-provider-switch"
     if (
@@ -155,7 +148,7 @@ export async function handleMachineControlFetch(
         ? typeof from !== "string" || from.length === 0 || typeof to !== "string" || to.length === 0
         : (from !== null && typeof from !== "string") || (to !== null && typeof to !== "string")
     ) {
-      return new Response(JSON.stringify({ sent: 0 }), { status: 400 })
+      return Response.json({ sent: 0 }, { status: 400 })
     }
     const frame = JSON.stringify({
       type: providerSwitch ? "agent:reset" : "agent:model_switch",
@@ -172,9 +165,7 @@ export async function handleMachineControlFetch(
         : { kind: "model_switch", from: from as string | null, to: to as string | null, createdAt }
       await context.ctx.storage.put<RestartAttribution>(restartPendingKey(launchId), attribution)
     }
-    return new Response(JSON.stringify({ sent }), {
-      headers: { "Content-Type": "application/json" },
-    })
+    return Response.json({ sent })
   }
 
   if (url.pathname === "/push-runtime-config-update" && request.method === "POST") {
@@ -182,7 +173,7 @@ export async function handleMachineControlFetch(
     try {
       payload = await request.json()
     } catch {
-      return new Response(JSON.stringify({ sent: 0 }), { status: 400 })
+      return Response.json({ sent: 0 }, { status: 400 })
     }
     const raw = payload && typeof payload === "object" ? payload as Record<string, unknown> : null
     if (
@@ -193,7 +184,7 @@ export async function handleMachineControlFetch(
       !raw.config ||
       typeof raw.config !== "object"
     ) {
-      return new Response(JSON.stringify({ sent: 0 }), { status: 400 })
+      return Response.json({ sent: 0 }, { status: 400 })
     }
     const sent = forwardToCommunityMachine(context, JSON.stringify({
       type: "agent:runtime_config_update",
@@ -201,50 +192,26 @@ export async function handleMachineControlFetch(
       config: raw.config,
     })).sent
     context.telemetryCache?.invalidateAgent(raw.agentId)
-    return new Response(JSON.stringify({ sent }), {
-      headers: { "Content-Type": "application/json" },
-    })
+    return Response.json({ sent })
   }
 
   if (url.pathname === "/forward-agent-wake" && request.method === "POST") {
     const body = await request.text()
     const attempted = forwardToCommunityMachine(context, body).sent
     await hooks.clearRuntimeErrorOverlay().catch(() => { })
-    return new Response(JSON.stringify({ attempted, sent: attempted }), {
-      headers: { "Content-Type": "application/json" },
-    })
+    return Response.json({ attempted, sent: attempted })
   }
 
   if (url.pathname === "/forward-agent-wake-batch" && request.method === "POST") {
     const parsed = await readBoundedJsonRequest(request, AGENT_WAKE_BATCH_BODY_MAX_BYTES)
-    const raw = parsed.ok && typeof parsed.value === "object" && parsed.value !== null && !Array.isArray(parsed.value)
-      ? parsed.value as Record<string, unknown>
-      : null
-    const commands = raw && Object.keys(raw).every((key) => key === "commands") && Array.isArray(raw.commands)
-      ? raw.commands
-      : null
-    if (
-      !commands
-      || commands.length === 0
-      || commands.length > AGENT_WAKE_BATCH_MAX_COMMANDS
-      || commands.some((command) => (
-        typeof command !== "object"
-        || command === null
-        || Array.isArray(command)
-        || (command as { type?: unknown }).type !== "agent:wake"
-      ))
-    ) {
-      return new Response(JSON.stringify({ error: "invalid agent wake batch" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json" },
-      })
+    const commands = parsed.ok ? parseAgentWakeBatchBody(parsed.value) : null
+    if (!commands) {
+      return Response.json({ error: "invalid agent wake batch" }, { status: 400 })
     }
     const frames = commands.map((command) => JSON.stringify(command))
     const attempted = forwardBatchToCommunityMachine(context, frames).sent
     await hooks.clearRuntimeErrorOverlay().catch(() => { })
-    return new Response(JSON.stringify({ attempted, sent: attempted }), {
-      headers: { "Content-Type": "application/json" },
-    })
+    return Response.json({ attempted, sent: attempted })
   }
 
   if (url.pathname === "/register-diagnostic-deadline" && request.method === "POST") {
@@ -252,7 +219,7 @@ export async function handleMachineControlFetch(
     try {
       raw = await request.json()
     } catch {
-      return new Response(JSON.stringify({ registered: false }), { status: 400 })
+      return Response.json({ registered: false }, { status: 400 })
     }
     const machineId = url.searchParams.get("machineId")
     const record = raw && typeof raw === "object" ? raw as Record<string, unknown> : null
@@ -263,12 +230,10 @@ export async function handleMachineControlFetch(
       !Number.isSafeInteger(record.deadlineAt) ||
       (record.deadlineAt as number) < 0
     ) {
-      return new Response(JSON.stringify({ registered: false }), { status: 400 })
+      return Response.json({ registered: false }, { status: 400 })
     }
     await registerDiagnosticDeadline(context, machineId, record.deadlineAt as number)
-    return new Response(JSON.stringify({ registered: true }), {
-      headers: { "Content-Type": "application/json" },
-    })
+    return Response.json({ registered: true })
   }
 
   if (url.pathname === "/forward-diagnostics-collect" && request.method === "POST") {
@@ -276,16 +241,14 @@ export async function handleMachineControlFetch(
     try {
       raw = await request.json()
     } catch {
-      return new Response(JSON.stringify({ attempted: 0 }), { status: 400 })
+      return Response.json({ attempted: 0 }, { status: 400 })
     }
     const command = DiagnosticCollectCommandSchema.safeParse(raw)
     if (!command.success) {
-      return new Response(JSON.stringify({ attempted: 0 }), { status: 400 })
+      return Response.json({ attempted: 0 }, { status: 400 })
     }
     const attempted = forwardToCommunityMachine(context, JSON.stringify(command.data)).sent
-    return new Response(JSON.stringify({ attempted, sent: attempted }), {
-      headers: { "Content-Type": "application/json" },
-    })
+    return Response.json({ attempted, sent: attempted })
   }
 
   return null
