@@ -6310,5 +6310,19 @@
       }
     ],
     "reason": "Composes ChannelHeader, GroupDmAvatar, and CommunityPanel around useGroupDmView for temporary group chats; its header and avatar visuals render in the Group DM story."
+  },
+  "src/web/src/components/marketing/directory-shell.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-pages-agents--hub",
+        "region": "Shared marketing directory page shell, FAQ accordion, and closing CTA"
+      },
+      {
+        "story": "web-pages-compare--detail",
+        "region": "Shared marketing breadcrumb, FAQ accordion, and closing CTA"
+      }
+    ],
+    "reason": "Shared shell primitives composed directly by the /agents and /compare hub and detail views."
   }
 }

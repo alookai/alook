@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 401,
+    "composition": 402,
     "environment": 16,
     "direct": 178,
     "nonvisual": 34
@@ -9123,6 +9123,28 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/marketing/directory-shell.tsx",
+      "application": "Web",
+      "candidates": [
+        "DirectoryBreadcrumb",
+        "DirectoryClosingCta",
+        "DirectoryFaqSection",
+        "DirectoryPageShell"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-agents--hub",
+          "region": "Shared marketing directory page shell, FAQ accordion, and closing CTA"
+        },
+        {
+          "story": "web-pages-compare--detail",
+          "region": "Shared marketing breadcrumb, FAQ accordion, and closing CTA"
+        }
+      ],
+      "reason": "Shared shell primitives composed directly by the /agents and /compare hub and detail views."
     },
     {
       "source": "src/web/src/components/mock-network-banner.tsx",
