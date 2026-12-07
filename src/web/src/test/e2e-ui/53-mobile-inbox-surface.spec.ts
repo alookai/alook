@@ -1273,6 +1273,7 @@ test.describe("mobile Inbox interactive user-bar base", () => {
         }
       }
       const scroll = document.querySelector<HTMLElement>(`[data-testid="${ids.scroll}"]`)
+      const unreadCard = document.querySelector<HTMLElement>(`[data-testid="${ids.unreadCard}"]`)
       const input = document.querySelector<HTMLElement>(`[data-testid="${ids.input}"]`)
       const composer = input?.closest<HTMLElement>('[data-slot="inbox-reply-composer"]') ?? null
       const send = document.querySelector<HTMLElement>(`[data-testid="${ids.send}"]`)
@@ -1281,16 +1282,19 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       const bounds = document.querySelector<HTMLElement>('[data-slot="app-safe-bounds"]')
       return {
         userBarPaddingBottom: userBar?.style.paddingBottom ?? "",
+        keyboardExpanded: el.getAttribute("data-inbox-keyboard-expanded"),
         userBar: box(userBar),
         userBarBase: box(userBarBase),
         bounds: box(bounds),
         card: box(el),
+        unreadCard: box(unreadCard),
         scroll: box(scroll),
         composer: box(composer),
         send: box(send),
       }
     }, {
       scroll: tid.inboxTabScroll("unreads"),
+      unreadCard: tid.inboxUnreadCard(unreadId),
       input: tid.inboxReplyInput(unreadId),
       send: tid.inboxReplySend(unreadId),
       userBar: tid.userBar,
@@ -1334,6 +1338,11 @@ test.describe("mobile Inbox interactive user-bar base", () => {
           && g.send!.bottom <= g.scroll!.bottom + GEOMETRY_EPSILON
       }).toBe(true)
       const legacyOpen = await readGeometry()
+      // Typing / keyboard open pushes the unread card flush to the top safe area instead of squishing it under 72px+ dead headroom.
+      expect(legacyOpen.keyboardExpanded).toBe("true")
+      expect(legacyOpen.unreadCard!.top).toBeGreaterThanOrEqual(59 - GEOMETRY_EPSILON)
+      expect(legacyOpen.unreadCard!.top).toBeLessThanOrEqual(59 + 16)
+      expect(legacyOpen.unreadCard!.height).toBeGreaterThanOrEqual(380)
       await testInfo.attach("native-iphone-52px-legacy-inset-open", {
         body: await bob.page.screenshot(),
         contentType: "image/png",
@@ -1348,6 +1357,8 @@ test.describe("mobile Inbox interactive user-bar base", () => {
           && Math.abs(g.card!.bottom - (758 - FLOATING_INBOX_GAP_PX)) <= GEOMETRY_EPSILON
       }).toBe(true)
       const legacyClosed = await readGeometry()
+      expect(legacyClosed.keyboardExpanded).toBeNull()
+      expect(legacyClosed.unreadCard!.top).toBeGreaterThan(59 + 40)
 
       // 3) Native resize / constrained 390x480 viewport (no --alook-keyboard-progress):
       //    52px UserBar + 8px floating gap keeps bottom at 420px and top >= 59px unclipped.
@@ -1376,6 +1387,9 @@ test.describe("mobile Inbox interactive user-bar base", () => {
           && g.send!.bottom <= g.scroll!.bottom + GEOMETRY_EPSILON
       }).toBe(true)
       const resizeOpen = await readGeometry()
+      expect(resizeOpen.unreadCard!.top).toBeGreaterThanOrEqual(59 - GEOMETRY_EPSILON)
+      expect(resizeOpen.unreadCard!.top).toBeLessThanOrEqual(59 + 16)
+      expect(resizeOpen.unreadCard!.height).toBeGreaterThanOrEqual(285)
       await testInfo.attach("native-iphone-52px-resize-open", {
         body: await bob.page.screenshot(),
         contentType: "image/png",

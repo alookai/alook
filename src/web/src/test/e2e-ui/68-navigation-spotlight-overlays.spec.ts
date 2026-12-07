@@ -73,6 +73,93 @@ test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gest
     await expect(dialog).toBeHidden()
   })
 
+  test("Spotlight orders default rows by MRU visit footprint without grouping and scrolls smoothly on touch mobile", async ({ caseActors }, testInfo) => {
+    test.setTimeout(90_000)
+    const actors = await caseActors(["alice"])
+    const { seedServer, seedChannel } = actors.seed
+
+    const serverId = await seedServer("alice", `MobileSpot ${Date.now().toString(36)}`)
+    const channels: Array<{ id: string; name: string }> = []
+    for (let i = 1; i <= 10; i += 1) {
+      const name = `room-${String(i).padStart(2, "0")}`
+      const id = await seedChannel("alice", serverId, name)
+      channels.push({ id, name })
+    }
+
+    const { page } = await actors.asUser("alice", {
+      viewport: MOBILE_VIEWPORT,
+      hasTouch: true,
+      isMobile: true,
+    })
+    await installInputCapability(page, false)
+
+    // Visit room-02 -> room-07 -> room-04 in order to build an explicit MRU footprint.
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channels[1]!.id}`)
+    await ignoreNextDevToolsPointerCapture(page)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channels[6]!.id}`)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channels[3]!.id}`)
+
+    // Return to server channel list on mobile so the ServerRail Spotlight trigger is visible.
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}`)
+    const railTrigger = page.getByTestId(tid.serverRailQuickSwitcher)
+    await expect(railTrigger).toBeVisible({ timeout: 15_000 })
+    await railTrigger.tap()
+
+    const dialog = page.locator('[data-slot="quick-switcher-dialog"]')
+    await expect(dialog).toBeVisible({ timeout: 10_000 })
+
+    // 1. Flat self-contained rows: zero section group headers; top 3 rows match exact MRU visit order.
+    await expect(dialog.getByRole("group")).toHaveCount(0)
+    const options = dialog.getByRole("option")
+    await expect(options.nth(0)).toContainText("room-04", { timeout: 10_000 })
+    await expect(options.nth(1)).toContainText("room-07")
+    await expect(options.nth(2)).toContainText("room-02")
+    await expect(options.nth(0).locator('[data-slot="quick-switcher-kind-tag"]')).toHaveText("Channel")
+
+    // Verify centered drop-in settles symmetrically inside the 390px mobile viewport without horizontal clipping.
+    await expect.poll(async () => {
+      const rect = await dialog.boundingBox()
+      if (!rect) return false
+      return rect.x >= 12 && rect.x + rect.width <= MOBILE_VIEWPORT.width - 12
+    }).toBe(true)
+
+    await testInfo.attach("spotlight-mobile-flat-footprint", {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    })
+
+    // 2. Real vertical touch scroll inside the results viewport must NOT be prevented by Drawer swipe capture.
+    const viewport = dialog.locator('[data-slot="scroll-area-viewport"]')
+    await expect.poll(async () => viewport.evaluate((el) => el.scrollHeight > el.clientHeight + 20)).toBe(true)
+
+    const box = await viewport.boundingBox()
+    expect(box).toBeTruthy()
+    const cx = Math.round(box!.x + box!.width / 2)
+    const startY = Math.round(box!.y + box!.height * 0.78)
+    const endY = Math.round(box!.y + box!.height * 0.22)
+
+    const cdp = await page.context().newCDPSession(page)
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x: cx, y: startY, id: 1 }],
+    })
+    for (let step = 1; step <= 8; step += 1) {
+      const y = Math.round(startY + ((endY - startY) * step) / 8)
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: cx, y, id: 1 }],
+      })
+    }
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    })
+    await cdp.detach()
+
+    await expect.poll(async () => viewport.evaluate((el) => el.scrollTop), { timeout: 5_000 }).toBeGreaterThan(20)
+    await expect(dialog).toBeVisible()
+  })
+
   test("category collapse state persists across reload (#1792)", async ({ caseActors }) => {
     test.setTimeout(90_000)
     const actors = await caseActors(["alice"])

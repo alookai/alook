@@ -98,8 +98,10 @@ describe("UserBarExtensionSlot", () => {
     expect(slot.className).toContain("overflow-visible")
     expect(slot.style.height).toBe("")
     expect(slot.style.maxHeight).not.toContain("35rem")
-    expect(slot.style.maxHeight).toContain("var(--app-native-window-height, 100dvh) * 0.75")
+    expect(slot.style.maxHeight).toContain("var(--app-native-window-height, 100lvh) * 0.75")
     expect(slot.style.maxHeight).toContain("max(0px, calc(60px - var(--alook-keyboard-progress, 0px)))")
+    expect(slot.style.getPropertyValue("--inbox-max-height")).toBe(slot.style.maxHeight)
+    expect(slot).not.toHaveAttribute("data-inbox-keyboard-expanded")
     expect(renderer.getByTestId("inbox-content")).toBeInTheDocument()
     expect(renderer.queryByTestId("profile-content")).not.toBeInTheDocument()
     expect(renderer.queryByTestId(tid.daemonUpdateNotice)).not.toBeInTheDocument()
@@ -119,6 +121,60 @@ describe("UserBarExtensionSlot", () => {
     expect(slot.style.maxHeight).toContain("40rem")
     expect(slot.style.maxHeight).toContain("--app-popup-user-bar-clearance")
     expect(slot.style.maxHeight).toContain("1rem")
+  })
+
+  it("expands mobile Inbox to full safe height when a text input is focused and restores resting cap on blur", async () => {
+    const renderer = render(createElement(UserBarExtensionSlot, {
+      active: "inbox",
+      inbox: createElement("div", null,
+        createElement("div", { "data-testid": "inbox-editor", contentEditable: true, tabIndex: 0 }),
+        createElement("button", { type: "button", "data-testid": "inbox-other" }, "Other"),
+      ),
+      update: null,
+      eligibleMachines: [],
+      onDismiss: vi.fn(),
+      onRequestUpdate: vi.fn(),
+      presentation: "slot",
+    }))
+
+    const slot = renderer.getByTestId(tid.userBarExtension)
+    const editor = renderer.getByTestId("inbox-editor")
+    const other = renderer.getByTestId("inbox-other")
+
+    expect(slot).not.toHaveAttribute("data-inbox-keyboard-expanded")
+    expect(slot.style.maxHeight).toContain("0.75")
+
+    await act(async () => {
+      editor.focus()
+    })
+    expect(slot).toHaveAttribute("data-inbox-keyboard-expanded", "true")
+    expect(slot.style.maxHeight).not.toContain("0.75")
+    expect(slot.style.maxHeight).toContain("var(--app-overlay-safe-height)")
+    expect(slot.style.getPropertyValue("--inbox-max-height")).toBe(slot.style.maxHeight)
+
+    await act(async () => {
+      other.focus()
+    })
+    expect(slot).not.toHaveAttribute("data-inbox-keyboard-expanded")
+    expect(slot.style.maxHeight).toContain("0.75")
+
+    // Desktop popup must never enter mobile keyboard-expanded mode on focus.
+    renderer.rerender(createElement(UserBarExtensionSlot, {
+      active: "inbox",
+      inbox: createElement("div", null,
+        createElement("div", { "data-testid": "inbox-editor", contentEditable: true, tabIndex: 0 }),
+      ),
+      update: null,
+      eligibleMachines: [],
+      onDismiss: vi.fn(),
+      onRequestUpdate: vi.fn(),
+      presentation: "popup",
+    }))
+    await act(async () => {
+      renderer.getByTestId("inbox-editor").focus()
+    })
+    expect(slot).not.toHaveAttribute("data-inbox-keyboard-expanded")
+    expect(slot.style.maxHeight).toContain("40rem")
   })
 
   it.each([

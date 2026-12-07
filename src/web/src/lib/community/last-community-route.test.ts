@@ -7,7 +7,10 @@ import {
   commitCommunityChannelRoute,
   consumeCommunityColdEntryFailure,
   getLastCommunityRoute,
+  getRecentCommunityRoutes,
   lastCommunityRouteKey,
+  recentCommunityRoutesKey,
+  recordRecentCommunityRoute,
   retireCommunityColdEntryAttempt,
   resolveCommunityColdEntryDestination,
 } from "./last-community-route"
@@ -35,6 +38,28 @@ describe("last-community-route", () => {
     commitLastCommunityRoute("user-b", "/c/me/machines")
     expect(getLastCommunityRoute("user-a")).toBe("/c/me/bots")
     expect(getLastCommunityRoute("user-b")).toBe("/c/me/machines")
+    expect(getRecentCommunityRoutes("user-a")).toEqual(["/c/me/bots"])
+    expect(getRecentCommunityRoutes("user-b")).toEqual(["/c/me/machines"])
+  })
+
+  it("tracks deduplicated MRU recent routes per account up to 20 entries", () => {
+    expect(recentCommunityRoutesKey("user/a")).toBe("community:recentRoutes:user%2Fa")
+    commitLastCommunityRoute("user-a", "/c/channels/s1/c1")
+    commitLastCommunityRoute("user-a", "/c/me/dm1?seq=9")
+    commitLastCommunityRoute("user-a", "/c/me/bots")
+    commitLastCommunityRoute("user-a", "/c/channels/s1/c1")
+    expect(getRecentCommunityRoutes("user-a")).toEqual([
+      "/c/channels/s1/c1",
+      "/c/me/bots",
+      "/c/me/dm1",
+    ])
+    for (let i = 0; i < 25; i += 1) {
+      recordRecentCommunityRoute("user-a", `/c/channels/s1/ch_${i}`)
+    }
+    const recent = getRecentCommunityRoutes("user-a")
+    expect(recent).toHaveLength(20)
+    expect(recent[0]).toBe("/c/channels/s1/ch_24")
+    expect(recent[19]).toBe("/c/channels/s1/ch_5")
   })
 
   it("commits the qualified target to both account and scope navigation memories", () => {

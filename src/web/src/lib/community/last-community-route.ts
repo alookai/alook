@@ -9,6 +9,8 @@ import {
 } from "./navigation-memory"
 
 const PREFIX = "community:lastRoute:"
+const RECENT_ROUTES_PREFIX = "community:recentRoutes:"
+const MAX_RECENT_COMMUNITY_ROUTES = 20
 export const COMMUNITY_COLD_ENTRY_FALLBACK = "/c/me/machines"
 
 const activeRestoreByAccount = createStore<ReadonlyMap<string, string>>(new Map())
@@ -24,6 +26,44 @@ function setActiveRestore(accountId: string, destination?: string) {
 
 export function lastCommunityRouteKey(accountId: string): string {
   return `${PREFIX}${encodeURIComponent(accountId)}`
+}
+
+export function recentCommunityRoutesKey(accountId: string): string {
+  return `${RECENT_ROUTES_PREFIX}${encodeURIComponent(accountId)}`
+}
+
+export function getRecentCommunityRoutes(accountId: string): string[] {
+  if (!accountId) return []
+  const key = recentCommunityRoutesKey(accountId)
+  const raw = readNavigationMemory(key)
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (const entry of parsed) {
+      if (typeof entry !== "string") continue
+      const canonical = canonicalCommunityLeafPathname(entry)
+      if (!canonical || seen.has(canonical)) continue
+      seen.add(canonical)
+      out.push(canonical)
+      if (out.length >= MAX_RECENT_COMMUNITY_ROUTES) break
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+export function recordRecentCommunityRoute(accountId: string, href: string): string[] {
+  const canonical = canonicalCommunityLeafPathname(href)
+  if (!accountId || !canonical) return []
+  const current = getRecentCommunityRoutes(accountId)
+  if (current[0] === canonical) return current
+  const next = [canonical, ...current.filter((entry) => entry !== canonical)].slice(0, MAX_RECENT_COMMUNITY_ROUTES)
+  writeNavigationMemory(recentCommunityRoutesKey(accountId), JSON.stringify(next))
+  return next
 }
 
 export function canonicalCommunityLeafPathname(href: string): string | null {
@@ -62,6 +102,7 @@ export function commitLastCommunityRoute(accountId: string, href: string): strin
   const canonical = canonicalCommunityLeafPathname(href)
   if (!accountId || !canonical) return null
   writeNavigationMemory(lastCommunityRouteKey(accountId), canonical)
+  recordRecentCommunityRoute(accountId, canonical)
   setActiveRestore(accountId)
   return canonical
 }
