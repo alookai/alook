@@ -5,6 +5,7 @@ import {
   type Options as ModernScreenshotOptions,
 } from "modern-screenshot"
 import { renderFaceSvg } from "@/lib/avatar/face"
+import { BRAND_CJK_FONT_FAMILY, matchesUnicodeRange } from "@/lib/brand-cjk-font"
 import { syncShareStickerFrame } from "./share-sticker-frame"
 
 const SHARE_IMAGE_ASSET_TIMEOUT_MS = 15_000
@@ -365,17 +366,165 @@ function parseDeclaredCardWidth(source: HTMLElement): number {
   return parseCssPx(source.style.width)
 }
 
-async function extractFontEmbedCSS(card: HTMLElement): Promise<string> {
-  const context = await createContext(card, {
-    autoDestruct: false,
-    fetch: { bypassingCache: false },
-    filter: (node) => !(node instanceof Element && node.tagName === "IMG"),
-  })
+function stripFontQuotes(raw: string): string {
+  const trimmed = raw.trim()
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
+    return trimmed.slice(1, -1).replace(/\\(.)/g, "$1").trim()
+  }
+  return trimmed.replace(/\\(.)/g, "$1").trim()
+}
+
+function parseFontFamilyTokens(fontFamily: string): { raw: string; name: string }[] {
+  const tokens: { raw: string; name: string }[] = []
+  let current = ""
+  let quote: '"' | "'" | null = null
+  for (let i = 0; i < fontFamily.length; i += 1) {
+    const ch = fontFamily[i]!
+    if (quote) {
+      current += ch
+      if (ch === "\\" && i + 1 < fontFamily.length) {
+        current += fontFamily[i + 1]!
+        i += 1
+      } else if (ch === quote) {
+        quote = null
+      }
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      current += ch
+      continue
+    }
+    if (ch === ",") {
+      const raw = current.trim()
+      if (raw) tokens.push({ raw, name: stripFontQuotes(raw) })
+      current = ""
+      continue
+    }
+    current += ch
+  }
+  const raw = current.trim()
+  if (raw) tokens.push({ raw, name: stripFontQuotes(raw) })
+  return tokens
+}
+
+function isBrandCjkFamilyName(name: string): boolean {
+  return name.toLowerCase() === BRAND_CJK_FONT_FAMILY.toLowerCase()
+}
+
+function collectBrandCjkFontRules(
+  doc: Document,
+  codePoints: ReadonlySet<number>,
+): { url: string; style: string; weight: string; unicodeRange: string }[] {
+  if (codePoints.size === 0) return []
+  const matched = new Map<string, { url: string; style: string; weight: string; unicodeRange: string }>()
+  const visit = (rules: CSSRuleList, baseHref: string) => {
+    for (const rule of Array.from(rules)) {
+      if (typeof CSSFontFaceRule !== "undefined" && rule instanceof CSSFontFaceRule) {
+        const style = rule.style
+        const family = stripFontQuotes(style.getPropertyValue("font-family"))
+        if (!isBrandCjkFamilyName(family)) continue
+        const unicodeRange = style.getPropertyValue("unicode-range").trim()
+        if (!matchesUnicodeRange(unicodeRange, codePoints)) continue
+        const source = /url\(["']?([^\s"')]+)["']?\)/i.exec(style.getPropertyValue("src"))?.[1]
+        if (!source) continue
+        try {
+          const url = new URL(source, baseHref)
+          if (url.origin !== doc.location.origin || !url.pathname.endsWith(".woff2")) continue
+          if (!matched.has(url.href)) {
+            matched.set(url.href, {
+              url: url.href,
+              style: style.getPropertyValue("font-style").trim() || "normal",
+              weight: style.getPropertyValue("font-weight").trim() || "400",
+              unicodeRange,
+            })
+          }
+        } catch {
+          continue
+        }
+      } else if ("cssRules" in rule) {
+        visit((rule as CSSGroupingRule).cssRules, baseHref)
+      }
+    }
+  }
+  for (const sheet of Array.from(doc.styleSheets)) {
+    try {
+      visit(sheet.cssRules, sheet.href || doc.location.href)
+    } catch {
+      continue
+    }
+  }
+  return [...matched.values()]
+}
+
+async function embedMatchedBrandCjkFonts(
+  doc: Document,
+  codePoints: ReadonlySet<number>,
+  fetchAsset: ShareImageFetch,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const rules = collectBrandCjkFontRules(doc, codePoints)
+  if (rules.length === 0) return []
+  const embedded = await Promise.all(rules.map(async (rule) => {
+    const response = await fetchAsset(rule.url, { credentials: "omit", cache: "force-cache", signal })
+    throwIfAborted(signal)
+    if (!response.ok) return ""
+    const buffer = await response.arrayBuffer()
+    throwIfAborted(signal)
+    const dataUrl = await blobToDataUrl(new Blob([buffer], { type: "font/woff2" }), signal)
+    const rangeDecl = rule.unicodeRange ? `;unicode-range:${rule.unicodeRange}` : ""
+    return `@font-face{font-family:${JSON.stringify(BRAND_CJK_FONT_FAMILY)};font-style:${rule.style};font-weight:${rule.weight};font-display:swap;src:url(${dataUrl}) format("woff2")${rangeDecl}}`
+  }))
+  return embedded.filter(Boolean)
+}
+
+async function extractFontEmbedCSS(
+  card: HTMLElement,
+  fetchAsset: ShareImageFetch,
+  signal: AbortSignal,
+): Promise<string> {
+  const originalFamilies = new Map<HTMLElement, string>()
+  const cjkCodePoints = new Set<number>()
+  for (const element of [card, ...card.querySelectorAll<HTMLElement>("*")]) {
+    const family = element.style.fontFamily
+    if (!family) continue
+    const tokens = parseFontFamilyTokens(family)
+    const cjkIndex = tokens.findIndex((token) => isBrandCjkFamilyName(token.name))
+    if (cjkIndex < 0) continue
+    originalFamilies.set(element, family)
+    for (const child of Array.from(element.childNodes)) {
+      if (child.nodeType !== Node.TEXT_NODE) continue
+      for (const ch of child.textContent ?? "") {
+        const cp = ch.codePointAt(0)
+        if (cp === undefined) continue
+        if (cjkIndex === 0 ? !/\s/.test(ch) : cp > 0x00ff) {
+          cjkCodePoints.add(cp)
+        }
+      }
+    }
+    const withoutCjk = tokens.filter((token) => !isBrandCjkFamilyName(token.name)).map((token) => token.raw).join(", ")
+    element.style.fontFamily = withoutCjk
+  }
+
   try {
-    await domToForeignObjectSvg(context)
-    return [...context.fontCssTexts.values()].join("\n")
+    const context = await createContext(card, {
+      autoDestruct: false,
+      fetch: { bypassingCache: false },
+      filter: (node) => !(node instanceof Element && node.tagName === "IMG"),
+    })
+    let baseCss = ""
+    try {
+      await domToForeignObjectSvg(context)
+      baseCss = [...context.fontCssTexts.values()].join("\n")
+    } finally {
+      destroyContext(context)
+    }
+    const cjkCss = await embedMatchedBrandCjkFonts(card.ownerDocument, cjkCodePoints, fetchAsset, signal)
+    return [baseCss, ...cjkCss].filter(Boolean).join("\n")
   } finally {
-    destroyContext(context)
+    for (const [element, family] of originalFamilies) {
+      element.style.fontFamily = family
+    }
   }
 }
 
@@ -1144,7 +1293,11 @@ export async function prepareShareImageSession(
     }
 
     const fontEmbedCSS = await withDeadline("fonts", timeoutMs, options.signal, (signal) => (
-      loadAndEmbedFonts(card, options.getFontCSS ?? extractFontEmbedCSS, signal)
+      loadAndEmbedFonts(
+        card,
+        options.getFontCSS ?? ((node) => extractFontEmbedCSS(node, options.fetchAsset ?? fetch, signal)),
+        signal,
+      )
     ))
     const frozen = await withDeadline("freeze", timeoutMs, options.signal, async (signal) => {
       await waitForPaint()

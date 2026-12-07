@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { AnalyticsConsent } from "@/components/analytics-consent";
 import { ServiceWorkerRegistration } from "@/components/service-worker-registration";
 import { caveat, dmMono, dmSans, instrumentSerif, literata, vt323 } from "@/app/fonts";
+import { BRAND_CJK_FONT_STYLESHEET_HREF, brandCjkFontBootstrapScript } from "@/lib/brand-cjk-font";
 import { ThemeColorSync } from "@/components/theme-color-sync";
 import { ThemeProvider } from "@/components/theme-provider";
 import { siteMetadata, siteStructuredData, siteViewport } from "@/lib/seo/site-metadata";
@@ -22,6 +23,10 @@ export default function BlogRootLayout({
 			suppressHydrationWarning
 		>
 			<head>
+				<script dangerouslySetInnerHTML={{ __html: brandCjkFontBootstrapScript }} />
+				<noscript>
+					<link rel="stylesheet" href={BRAND_CJK_FONT_STYLESHEET_HREF} />
+				</noscript>
 				<link rel="manifest" href="/manifest.json" />
 				<meta name="mobile-web-app-capable" content="yes" />
 				<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />

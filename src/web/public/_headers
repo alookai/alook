@@ -37,6 +37,9 @@
 /fonts/jgs5/jgs5.ttf
   Cache-Control: public, max-age=300, must-revalidate
 
+/fonts/ma-shan-zheng/*
+  Cache-Control: public, max-age=31536000, immutable
+
 /social/readme-card-5bd18df22853.png
   Cache-Control: public, max-age=300, must-revalidate
 
