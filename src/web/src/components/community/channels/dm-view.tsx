@@ -5,7 +5,7 @@ import { EmptyState } from "../empty-state"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQueryClient } from "@tanstack/react-query"
-import { useSearchParams } from "next/navigation"
+import { usePathname, useSearchParams } from "next/navigation"
 import { parsePositiveSeqParam } from "@/lib/community/messages"
 import { deriveThreadName, messagePreviewText, type MentionType } from "@alook/shared"
 import { dmHref } from "@/lib/community/community-route"
@@ -91,10 +91,20 @@ import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 import { useDmSeqContext } from "./use-dm-seq-context"
 
-function useDmAnchorSeq(dmId: string, routeCommitted: boolean): number | null {
+function useDmAnchorSeq(dmId: string, routeCommitted: boolean, embedded: boolean): number | null {
+  const pathname = usePathname()
   const searchParams = useSearchParams()
-  const routeAnchorSeq = parsePositiveSeqParam(searchParams?.get("seq") ?? null) ?? null
+  const routeMatchesDm = !embedded && pathname === dmHref(dmId)
+  const routeAnchorSeq = routeMatchesDm
+    ? (parsePositiveSeqParam(searchParams?.get("seq") ?? null) ?? null)
+    : null
   const [captured, setCaptured] = useState({ dmId, anchorSeq: routeAnchorSeq })
+  if (!routeMatchesDm) {
+    if (captured.dmId !== dmId || captured.anchorSeq !== null) {
+      setCaptured({ dmId, anchorSeq: null })
+    }
+    return null
+  }
   if (captured.dmId !== dmId) {
     setCaptured({ dmId, anchorSeq: routeAnchorSeq })
     return routeAnchorSeq
@@ -192,7 +202,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       : dmsQuery.isError || dmsQuery.isSuccess ? "unavailable" : "pending"
   const dmBlocked = !isGroupDm && !!peerId && blocked.some((b) => (b.userId ?? b.id) === peerId)
   const historyAllowed = !dmBlocked && metadata.canRead
-  const anchorSeq = useDmAnchorSeq(dmId, routeCommitted)
+  const anchorSeq = useDmAnchorSeq(dmId, routeCommitted, embedded)
 
   const dmFeed = useDmMessages(dmId, {
     enabled: !dmBlocked && !metadata.revoked && !metadata.denied,
@@ -351,20 +361,20 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   // target prop (unlike the channel page), so always open the context sheet,
   // which resolves seq→id and shows the message with surrounding context.
   useEffect(() => {
-    if (embedded) return
+    if (embedded || !conversationActive) return
     communityRuntime.ui.actions.registerUiHandlers({ jumpToSeq })
     return () => communityRuntime.ui.actions.registerUiHandlers({ jumpToSeq: undefined })
-  }, [communityRuntime, embedded, jumpToSeq])
+  }, [communityRuntime, conversationActive, embedded, jumpToSeq])
 
   useEffect(() => {
-    if (embedded) return
+    if (embedded || !conversationActive) return
     communityRuntime.ui.actions.setCurrentChannelId(dmId)
     communityWsSubscribe(communityRuntime, { dmConversationId: dmId })
     return () => {
       communityRuntime.ui.actions.setCurrentChannelId(null)
       communityWsUnsubscribe(communityRuntime)
     }
-  }, [communityRuntime, dmId, embedded])
+  }, [communityRuntime, conversationActive, dmId, embedded])
 
   const [replyIntent, setReplyTo] = useAtom(useCreateAtom<ReplyTarget | null>(null))
   const replyIds = useMemo(() => replyIntent ? [replyIntent.id] : [], [replyIntent])
@@ -617,13 +627,13 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
 
   const routeReady = historyAllowed && !navigationBlocked
   useEffect(() => {
-    if (embedded || !routeCommitted || !routeReady) return
+    if (embedded || !conversationActive || !routeCommitted || !routeReady) return
     commitCommunityChannelRoute(currentUser.id, null, dmId)
-  }, [currentUser.id, dmId, embedded, routeCommitted, routeReady])
+  }, [conversationActive, currentUser.id, dmId, embedded, routeCommitted, routeReady])
   useNativeSystemNotificationConversationDismissal(
     currentUser.id,
     { kind: "dm", channelId: dmId },
-    routeCommitted && routeReady,
+    conversationActive && routeCommitted && routeReady,
     ...(embedded ? [{ embedded: true }] : []),
   )
   const followingBots = useConversationFollowingBots(dmId, {

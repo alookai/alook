@@ -278,7 +278,7 @@ export function DmRoute({
           <ConversationActivityContext value={false}>
             <ConversationPresentationContext value={false}>
               <MobilePage active={false} backgroundVisible parentPath={ME_ROOT}>
-                <DmView dmId={parentGroupDmId} routeCommitted onOpenThread={enterThread} onExitGroupDm={() => router.replace(ME_ROOT)} />
+                <DmView dmId={parentGroupDmId} routeCommitted embedded onOpenThread={enterThread} onExitGroupDm={() => router.replace(ME_ROOT)} />
               </MobilePage>
             </ConversationPresentationContext>
           </ConversationActivityContext>
