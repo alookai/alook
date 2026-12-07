@@ -17,6 +17,7 @@ import {
   listEligibleUnreadChannels,
   listEligibleUnreadDms,
   listEligibleUnreadGroupDms,
+  listEligibleUnreadGroupDmThreads,
   listPendingQuestionMessages,
   listReadableDmChannelIds,
   listReadableDmSummariesByChannelIds,
@@ -61,13 +62,14 @@ export async function getAccountAttentionProjection(
   const mentionAnchorChannelIds = groupDmChannelIds.length > 0
     ? [...visibleTopLevelIds, ...groupDmChannelIds]
     : visibleTopLevelIds
-  const [channelRows, dmRows, groupDmRows, friendRows, mentionScopeRows, allMentionRows, rawPendingQuestionRows] = await Promise.all([
+  const [channelRows, dmRows, groupDmRows, groupDmThreadRows, friendRows, mentionScopeRows, allMentionRows, rawPendingQuestionRows] = await Promise.all([
     listEligibleUnreadChannels(db, userId, [], {
       settings: notificationSettings,
       visibleTopLevelChannels,
     }),
     listEligibleUnreadDms(db, userId, { settings: notificationSettings, dmChannelIds: readableDmChannelIds }),
     listEligibleUnreadGroupDms(db, userId, { settings: notificationSettings, groupDmChannelIds }),
+    listEligibleUnreadGroupDmThreads(db, userId, { settings: notificationSettings, groupDmChannelIds }),
     listActionableIncomingRequests(db, userId),
     listUnreadMentionScopes(db, userId, mentionAnchorChannelIds, {
       anchorScoped: true,
@@ -132,6 +134,20 @@ export async function getAccountAttentionProjection(
       attentionCount: attention?.attentionCount ?? 0,
     })
   }
+  for (const row of groupDmThreadRows) {
+    const attention = attentionByScope.get(row.channelId)
+    scopesById.set(row.channelId, {
+      scopeId: row.channelId,
+      channelId: row.channelId,
+      serverId: null,
+      parentChannelId: row.parentChannelId,
+      ordinaryUnread: true,
+      lastUnreadSeq: row.lastUnreadSeq,
+      unreadCount: row.unreadCount,
+      lastAttentionSeq: attention?.lastAttentionSeq ?? null,
+      attentionCount: attention?.attentionCount ?? 0,
+    })
+  }
   for (const row of mentionScopeRows) {
     if (scopesById.has(row.channelId)) continue
     scopesById.set(row.channelId, {
@@ -151,7 +167,7 @@ export async function getAccountAttentionProjection(
     !row.parentChannelId && row.type === "forum" ? [row.channelId] : []
   )))]
   const unreadChildIds = [...new Set(preliminaryScopes.flatMap((scope) => (
-    scope.serverId && scope.parentChannelId ? [scope.channelId] : []
+    scope.parentChannelId ? [scope.channelId] : []
   )))]
   const unreadDmIdSet = new Set(dmRows.map((row) => row.channelId))
   const missingQuestionDmIds = [...new Set(assignedQuestionRows.flatMap((row) => (
@@ -162,8 +178,21 @@ export async function getAccountAttentionProjection(
   )))]
   const referencedGroupDmIds = [...new Set([
     ...groupDmRows.map((row) => row.channelId),
-    ...mentionScopeRows.flatMap((row) => groupDmIdSet.has(row.channelId) ? [row.channelId] : []),
-    ...assignedQuestionRows.flatMap((row) => groupDmIdSet.has(row.channelId) ? [row.channelId] : []),
+    ...groupDmThreadRows.map((row) => row.parentChannelId),
+    ...mentionScopeRows.flatMap((row) => (
+      groupDmIdSet.has(row.channelId)
+        ? [row.channelId]
+        : row.parentChannelId && groupDmIdSet.has(row.parentChannelId)
+          ? [row.parentChannelId]
+          : []
+    )),
+    ...assignedQuestionRows.flatMap((row) => (
+      groupDmIdSet.has(row.channelId)
+        ? [row.channelId]
+        : row.parentChannelId && groupDmIdSet.has(row.parentChannelId)
+          ? [row.parentChannelId]
+          : []
+    )),
   ])]
   const [allForumOpeners, childThreadOpeners, extraQuestionDmRows, groupDmSummaries] = await Promise.all([
     listUnreadForumOpeners(db, userId, forumParentIds, { limit: limit + 1, settings: notificationSettings }),
@@ -182,15 +211,19 @@ export async function getAccountAttentionProjection(
     displayedForumOpeners.map((opener) => [opener.childChannelId, opener]),
   )
   const channelOwnerIds = [...new Set([
-    ...preliminaryScopes.flatMap((scope) => scope.serverId ? [scope.channelId] : []),
-    ...preliminaryScopes.flatMap((scope) => scope.parentChannelId ? [scope.parentChannelId] : []),
+    ...preliminaryScopes.flatMap((scope) => (
+      scope.serverId || scope.parentChannelId ? [scope.channelId] : []
+    )),
+    ...preliminaryScopes.flatMap((scope) => (
+      scope.serverId && scope.parentChannelId ? [scope.parentChannelId] : []
+    )),
     ...displayedForumOpeners.map((opener) => opener.childChannelId),
     ...questionServerChannelIds,
   ])]
   const initialChannelOwners = await getChannelsByIds(db, channelOwnerIds)
   const initialChannelOwnerIds = new Set(initialChannelOwners.map((channel) => channel.id))
   const missingQuestionParentIds = [...new Set(initialChannelOwners.flatMap((channel) => (
-    channel.parentChannelId && !initialChannelOwnerIds.has(channel.parentChannelId)
+    channel.serverId && channel.parentChannelId && !initialChannelOwnerIds.has(channel.parentChannelId)
       ? [channel.parentChannelId]
       : []
   )))]
@@ -199,8 +232,11 @@ export async function getAccountAttentionProjection(
     : []
   const channelOwners = [...initialChannelOwners, ...extraParentChannels]
   const includedChannels = channelOwners.flatMap((channel) => {
+    const isGroupDmSideThread = !channel.serverId
+      && channel.type === "thread"
+      && Boolean(channel.parentChannelId)
     if (
-      !channel.serverId
+      (!channel.serverId && !isGroupDmSideThread)
       || !channel.name
       || channel.type !== "text" && channel.type !== "forum" && channel.type !== "thread"
     ) return []
@@ -208,7 +244,7 @@ export async function getAccountAttentionProjection(
       ?? displayedForumOpenerByChildId.get(channel.id)
     return [{
       id: channel.id,
-      serverId: channel.serverId,
+      serverId: channel.serverId ?? null,
       name: channel.name,
       type: channel.type,
       parentChannelId: channel.parentChannelId ?? null,
@@ -223,7 +259,9 @@ export async function getAccountAttentionProjection(
     }]
   })
   const channelOwnerById = new Map(includedChannels.map((channel) => [channel.id, channel]))
-  const serverOwnerIds = [...new Set(includedChannels.map((channel) => channel.serverId))]
+  const serverOwnerIds = [...new Set(includedChannels.flatMap((channel) => (
+    channel.serverId ? [channel.serverId] : []
+  )))]
   const serverOwners = await getServersByIds(db, serverOwnerIds)
   const includedServers = serverOwners.map((server) => ({
     id: server.id,
@@ -269,7 +307,22 @@ export async function getAccountAttentionProjection(
   })
   const groupDmOwnerById = new Map(includedGroupDms.map((group) => [group.id, group]))
   const scopes = preliminaryScopes.filter((scope) => {
-    if (!scope.serverId) return dmOwnerById.has(scope.channelId) || groupDmOwnerById.has(scope.channelId)
+    if (!scope.serverId) {
+      if (!scope.parentChannelId) {
+        return dmOwnerById.has(scope.channelId) || groupDmOwnerById.has(scope.channelId)
+      }
+      const channel = channelOwnerById.get(scope.channelId)
+      const opener = childThreadOpenerByChildId.get(scope.channelId)
+      return Boolean(
+        channel
+        && channel.serverId === null
+        && channel.type === "thread"
+        && channel.parentChannelId === scope.parentChannelId
+        && groupDmOwnerById.has(scope.parentChannelId)
+        && opener
+        && channel.parentMessageId === opener.openerMessageId,
+      )
+    }
     const channel = channelOwnerById.get(scope.channelId)
     if (!channel || channel.serverId !== scope.serverId || !serverOwnerById.has(scope.serverId)) {
       return false
@@ -341,7 +394,15 @@ export async function getAccountAttentionProjection(
   }))
   const eligibleQuestionRows = assignedQuestionRows.filter((row) => {
     const channel = channelOwnerById.get(row.channelId)
-    if (channel && serverOwnerById.has(channel.serverId)) return true
+    if (channel) {
+      if (channel.serverId && serverOwnerById.has(channel.serverId)) return true
+      if (
+        channel.serverId === null
+        && channel.type === "thread"
+        && channel.parentChannelId !== null
+        && groupDmOwnerById.has(channel.parentChannelId)
+      ) return true
+    }
     return dmOwnerById.has(row.channelId) || groupDmOwnerById.has(row.channelId)
   })
   const questionItems: AttentionItem[] = eligibleQuestionRows.map((row) => ({

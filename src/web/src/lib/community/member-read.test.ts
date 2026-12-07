@@ -123,4 +123,64 @@ describe("common member relations", () => {
       ]),
     )
   })
+
+  it("supports group_dm side threads for both access (parent-scoped with search/pagination/meta) and notify with kind and status", async () => {
+    mocks.access.mockResolvedValue({
+      ok: true,
+      value: {
+        surface: "channel",
+        channel: {
+          id: "th_gdm_1",
+          type: "thread",
+          serverId: null,
+          parentChannelId: "grp_1",
+          creatorId: "viewer",
+        },
+      },
+    })
+    mocks.groupMembers.mockResolvedValue([
+      { userId: "u_alice", source: "explicit", name: "Alice", addedBy: null, addedAt: "2026-12-07T00:00:00Z" },
+      { userId: "u_bot", source: "added", name: "HelperBot", addedBy: "viewer", addedAt: "2026-12-07T00:01:00Z" },
+      { userId: "viewer", source: "explicit", name: "Viewer", addedBy: null, addedAt: "2026-12-07T00:00:00Z" },
+    ])
+    mocks.usersInternal.mockResolvedValue([
+      { id: "u_bot", name: "HelperBot", discriminator: "0009", image: null, avatarVersion: 0, isBot: true, ownerUserId: "viewer" },
+    ])
+    mocks.userProfiles.mockResolvedValue([
+      { userId: "u_bot", statusEmoji: "⚡", statusText: "Working" },
+    ])
+
+    const accessResp = await readCommunityMembers({} as never, "th_gdm_1", "viewer", "access", undefined, { limit: 1, q: "Bot" })
+    const accessBody = await accessResp.json()
+    expect(mocks.groupMembers).toHaveBeenCalledWith({}, "grp_1")
+    expect(mocks.resolve).not.toHaveBeenCalled()
+    expect(accessBody.members).toEqual([
+      expect.objectContaining({
+        channelId: "th_gdm_1",
+        userId: "u_bot",
+        relation: "access",
+        addedBy: "viewer",
+        addedAt: "2026-12-07T00:01:00Z",
+      }),
+    ])
+    expect(accessBody.profiles).toEqual([
+      expect.objectContaining({
+        id: "u_bot",
+        kind: "bot",
+        ownedByViewer: true,
+        statusEmoji: "⚡",
+        statusText: "Working",
+      }),
+    ])
+
+    mocks.participants.mockResolvedValue([{ userId: "u_bot", source: "mention" }])
+    const notifyResp = await readCommunityMembers({} as never, "th_gdm_1", "viewer", "notify")
+    const notifyBody = await notifyResp.json()
+    expect(notifyBody.members).toEqual([
+      expect.objectContaining({ channelId: "th_gdm_1", userId: "u_bot", relation: "notify", source: "mention" }),
+    ])
+    expect(notifyBody.profiles).toEqual([
+      expect.objectContaining({ id: "u_bot", kind: "bot", ownedByViewer: true, statusEmoji: "⚡", statusText: "Working" }),
+    ])
+  })
 })

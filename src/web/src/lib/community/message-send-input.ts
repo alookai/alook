@@ -31,7 +31,7 @@ export function sendNonce(): string {
 export type SendMessageArgs = {
   assertActive?: OriginalView
   assertCommand?: () => void
-  serverId: string
+  serverId: string | null
   channelId: string
   forumParentChannelId?: string
   content: string

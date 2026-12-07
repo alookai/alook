@@ -74,10 +74,12 @@ async function persistTreeChange<T>(
   return result
 }
 
-function settleTree(origin: ReturnType<typeof useCommunityMutationOrigin>, queryClient: ReturnType<typeof useQueryClient>, args: CommunityCommandArgs<{ serverId: string }>, error: unknown) {
+function settleTree(origin: ReturnType<typeof useCommunityMutationOrigin>, queryClient: ReturnType<typeof useQueryClient>, args: CommunityCommandArgs<{ serverId: string | null }>, error: unknown) {
   if (isAbortError(error) || !origin.registry?.runtime.lifecycle.get().active) return
-  void queryClient.invalidateQueries({ queryKey: communityKeys.server(args.serverId), exact: true, predicate: (query) => args.resources.includes(query) })
-  invalidateChannelRefDirectory(queryClient, args)
+  if (args.serverId) {
+    void queryClient.invalidateQueries({ queryKey: communityKeys.server(args.serverId), exact: true, predicate: (query) => args.resources.includes(query) })
+    invalidateChannelRefDirectory(queryClient, args)
+  }
 }
 
 export function useCreateChannel() {
@@ -109,7 +111,7 @@ export function useCreateChannel() {
 }
 
 export type RenameChannelArgs = {
-  serverId: string
+  serverId: string | null
   channelId: string
   name: string
 }
@@ -127,7 +129,9 @@ export function useRenameChannel() {
       await registry?.ready
       origin.assert(original)
       await Promise.all([
-        queryClient.cancelQueries({ queryKey: communityKeys.server(args.serverId), exact: true, predicate: (query) => args.resources.includes(query) }),
+        ...(args.serverId
+          ? [queryClient.cancelQueries({ queryKey: communityKeys.server(args.serverId), exact: true, predicate: (query) => args.resources.includes(query) })]
+          : []),
         queryClient.cancelQueries({ queryKey: communityKeys.channelRefDirectory(), exact: true, predicate: (query) => args.resources.includes(query) }),
       ])
       origin.assert(original)

@@ -71,6 +71,19 @@ describe("ordinary message page",()=>{
     await waitFor(() => expect(navigation.replace).toHaveBeenCalledExactlyOnceWith(isDmLike ? "/c/me/actual_channel?seq=1" : "/c/channels/actual_server/actual_channel?seq=1"))
     expect(api.read.mock.calls.map(([path]) => path)).toEqual(["/api/community/messages/message_1", "/api/community/channels/actual_channel"])
   })
+
+  it("resolves a group_dm side thread (type=thread, serverId=null) to /c/me/<threadId>?seq=<seq> without 404", async () => {
+    api.read.mockResolvedValueOnce(currentMessageRead("gdm_thread_1"))
+      .mockResolvedValueOnce({
+        id: "gdm_thread_1",
+        type: "thread",
+        serverId: null,
+        parentChannelId: "gdm_1",
+        archived: false,
+      })
+    render(<MessageRoute messageId="message_1" />, { wrapper })
+    await waitFor(() => expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/c/me/gdm_thread_1?seq=1"))
+  })
   it("does not use a cached canonical message as permission proof",async()=>{
     owner.client.setQueryData(communityKeys.message("message_1"),{id:"message_1",channelId:"cached_channel"})
     api.read.mockRejectedValueOnce(new ApiError("Denied",403))

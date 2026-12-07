@@ -27,6 +27,7 @@ import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { MessageReactions } from "./message-reactions"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 
 // Thread opener — the parent message the thread was created from, pinned at
 // the top of the thread's message list. Deliberately styled like a REGULAR
@@ -54,7 +55,7 @@ export function ThreadOpener({
 }: {
   parentMessageId: string
   parentChannelId: string | null
-  serverId: string
+  serverId: string | null
   viewerUserId: string
   onOpenProfile?: OpenProfile
   onPreviewImage?: (image: ImagePreview) => void
@@ -141,7 +142,10 @@ export function ThreadOpener({
         <Button variant="ghost" size="sm"
           type="button"
           onClick={() => onJump(msg.seq)}
-          className="absolute right-0 top-0 flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none group-hover:opacity-100"
+          className={cn(
+            "absolute right-0 top-0 flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+            hoverCapable ? "opacity-0 group-hover:opacity-100" : "opacity-100",
+          )}
           aria-label="Jump to message"
           title="Jump to message"
         >

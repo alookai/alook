@@ -63,7 +63,7 @@ type MessagesOpts = {
   anchorSeq?: number | null
 }
 
-type ChannelMessagesOpts = MessagesOpts & { serverId: string }
+type ChannelMessagesOpts = MessagesOpts & { serverId: string | null }
 type DisplayWindow = NonNullable<ReturnType<typeof findConversationEntryWindow>>
 type PresentSelection = { attempt: number; pending: boolean; window: DisplayWindow | null; version: number; error: Error | null; request: MessageRequest | null; reading: { query: object; key: string } | null }
 

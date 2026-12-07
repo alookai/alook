@@ -185,12 +185,29 @@ export function dispatchCommunityWsEvents(
         : event.type === "community:channel.child_create" ? event.channel.id
         : event.type === "community:channel.create" ? event.channel.id
         : undefined
-      const serverId = "serverId" in event ? event.serverId : undefined
+      const rawServerId = "serverId" in event
+        ? event.serverId
+        : event.type === "community:channel.child_create"
+          ? event.channel.serverId
+          : undefined
       const parentChannelId = "parentChannelId" in event ? event.parentChannelId : undefined
+      const wsActions = getCommunityRuntime(context.queryClient).ws.actions
+      const knownServerId = rawServerId !== undefined
+        ? rawServerId
+        : channelId
+          ? (registry?.collections.channels.get(channelId)?.serverId
+            ?? (parentChannelId ? registry?.collections.channels.get(parentChannelId)?.serverId : undefined)
+            ?? getCommunityRuntime(context.queryClient).ws.get().channelAccessScopes.get(channelId)?.serverId
+            ?? (parentChannelId
+              ? getCommunityRuntime(context.queryClient).ws.get().channelAccessScopes.get(parentChannelId)?.serverId
+              : undefined))
+          : undefined
       if (channelId
         && !["community:channel.membership.change", "community:channel.delete"].includes(event.type)
-        && getCommunityRuntime(context.queryClient).ws.actions.isChannelAccessRevoked(channelId, serverId, parentChannelId ?? undefined)) continue
-      if (channelId && serverId) getCommunityRuntime(context.queryClient).ws.actions.observeChannelScope(serverId, channelId, parentChannelId)
+        && wsActions.isChannelAccessRevoked(channelId, knownServerId, parentChannelId ?? undefined)) continue
+      if (channelId && (knownServerId !== undefined || parentChannelId !== undefined)) {
+        wsActions.observeChannelScope(knownServerId ?? null, channelId, parentChannelId)
+      }
       const entry = communityWsRegistry[event.type] as RegistryEntry<typeof event.type>
       const publication = entry.handler?.(event, handlerContext)
       if (publication) publications.push(publication)

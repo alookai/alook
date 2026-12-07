@@ -467,7 +467,9 @@ export function appendContiguousTailMessageToWindow(
       || parent.pending
       || parent.archived
       || parent.serverId !== channel.serverId
-      || (parent.type !== "text" && parent.type !== "forum")
+      || (channel.serverId === null
+        ? parent.type !== "group_dm"
+        : (parent.type !== "text" && parent.type !== "forum"))
       || !channel.parentMessageId
     )
   ) {

@@ -381,7 +381,9 @@ export async function evictRevokedFocusForControlEvents(
 
   if (recheckFocusedChannels && candidateChannelIds.size > 0) {
     try {
-      const db = createDb(context.env.DB)
+      const db = typeof context.env.DB.withSession === "function"
+        ? createPrimaryDb(context.env.DB)
+        : createDb(context.env.DB)
       const now = Date.now()
       const readableRows = await withD1Retry(
         () => queries.communityChannel.listReadableChannelsForUser(db, targetUserId, [...candidateChannelIds]),

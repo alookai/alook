@@ -585,4 +585,78 @@ describe("desktop system notification activation bridge", () => {
     expect(channelMetadataMocks.fetch).not.toHaveBeenCalled()
   })
 
+  it("classifies group_dm side threads as group_dm_thread and formats title with parent group and thread names", async () => {
+    const queryClient = await createClient()
+    const registry = getCommunityDbRegistry(queryClient)!
+    await registry.collections.channels.utils.writeInsert([
+      {
+        id: "grp12345",
+        serverId: null,
+        categoryId: null,
+        name: "Launch Crew",
+        type: "group_dm",
+        topic: "",
+        position: 0,
+        parentChannelId: null,
+        parentMessageId: null,
+        creatorId: "author_1",
+        messageCount: 1,
+        archived: false,
+        muted: false,
+        lastMessageAt: "2026-09-12T00:00:00.000Z",
+        createdAt: "2026-09-12T00:00:00.000Z",
+        tags: [],
+        pending: false,
+      },
+      {
+        id: "th_grp_1",
+        serverId: null,
+        categoryId: null,
+        name: "Release notes",
+        type: "thread",
+        topic: "",
+        position: 0,
+        parentChannelId: "grp12345",
+        parentMessageId: "op_1",
+        creatorId: "author_1",
+        messageCount: 2,
+        archived: false,
+        muted: false,
+        lastMessageAt: "2026-09-12T00:01:00.000Z",
+        createdAt: "2026-09-12T00:01:00.000Z",
+        tags: [],
+        pending: false,
+      },
+    ])
+    const threadCreate: CommunityMessageCreate = {
+      type: "community:message.create",
+      channelId: "th_grp_1",
+      parentChannelId: "grp12345",
+      message: create.message,
+    }
+    const threadBump: UnreadBump = {
+      type: "community:unread.bump",
+      userId: "viewer_1",
+      channelId: "th_grp_1",
+    }
+    const candidate = await resolveDesktopSystemNotificationCandidate(
+      threadCreate,
+      threadBump,
+      "viewer_1",
+      queryClient,
+    )
+    expect(candidate).toEqual({
+      viewerUserId: "viewer_1",
+      title: "Launch Crew · Release notes",
+      body: "Ada: Hello there",
+      target: {
+        kind: "dm",
+        channelId: "th_grp_1",
+        messageId: "message_1",
+        seq: 7,
+      },
+    })
+    expect(channelMetadataMocks.fetch).not.toHaveBeenCalled()
+  })
+
 })

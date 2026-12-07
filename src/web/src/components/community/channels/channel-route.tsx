@@ -241,17 +241,19 @@ function DeferredSplitParentMount<TParent>({
   return ready ? renderParent(parent) : null
 }
 
-function QualifiedThreadSurface({ routeLifecycle, ...props }: ComponentProps<typeof ThreadChannelSurface> & {
+function QualifiedThreadSurface({ routeLifecycle, serverId, serverParam, ...props }: Omit<ComponentProps<typeof ThreadChannelSurface>, "serverId" | "serverParam"> & {
+  serverId: string
+  serverParam: string
   routeLifecycle: RouteTarget["routeModel"]["routeLifecycle"]
 }) {
   const threadOpenerHandoff = useThreadOpenerRouteGate({
-    serverId: props.serverId,
+    serverId,
     childChannelId: props.channelId,
     parentChannelId: props.parentChannelId,
     openerMessageId: props.parentMessageId,
     lifecycle: routeLifecycle,
   })
-  return <ThreadChannelSurface {...props} threadOpenerHandoff={threadOpenerHandoff} />
+  return <ThreadChannelSurface {...props} serverId={serverId} serverParam={serverParam} threadOpenerHandoff={threadOpenerHandoff} />
 }
 
 function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, routeCommitted,

@@ -38,7 +38,7 @@ import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import type { ChannelMemberPanelProps } from "@/components/community/members/channel-member-view-model"
 import { tid } from "@/lib/community/testids"
-import { channelHref } from "@/lib/community/community-route"
+import { channelHref, dmHref } from "@/lib/community/community-route"
 import { useConversationActivity } from "@/contexts/view-activity"
 import {
   useClaimThreadOpenerReadHandoff,
@@ -84,8 +84,8 @@ export function ThreadChannelSurface({
   layoutPending = false,
 }: {
   channelId: string
-  serverId: string
-  serverParam: string
+  serverId: string | null
+  serverParam: string | null
   channelName: string
   channelTitleState?: MessageHeaderTitleState
   onRetryTitle?: () => void
@@ -113,6 +113,7 @@ export function ThreadChannelSurface({
   uiHandlers: {
     cancelPendingNavigation?: () => void
     navigate?: (serverId: string, channelId: string, options?: { seq?: number }) => void
+    navigatePath?: (path: string) => void
     previewImage?: (image: ImagePreview) => void
     previewAttachment?: (attachment: FileAttachment) => void
   }
@@ -138,13 +139,22 @@ export function ThreadChannelSurface({
   const toggleReactionApi = useToggleReactionApi()
   const toggleOpenerReaction = useCallback((emoji: string) => {
     if (!parentChannelId || !parentMessageId) return
-    toggleReactionApi({
-      serverId,
-      channelId: parentChannelId,
-      messageId: parentMessageId,
-      emoji,
-      userId: viewer.id,
-    })
+    if (serverId) {
+      toggleReactionApi({
+        serverId,
+        channelId: parentChannelId,
+        messageId: parentMessageId,
+        emoji,
+        userId: viewer.id,
+      })
+    } else {
+      toggleReactionApi({
+        dmId: parentChannelId,
+        messageId: parentMessageId,
+        emoji,
+        userId: viewer.id,
+      })
+    }
   }, [parentChannelId, parentMessageId, serverId, toggleReactionApi, viewer.id])
   useClaimThreadOpenerReadHandoff(threadOpenerHandoff)
   const feed = useChannelMessageFeed({
@@ -176,17 +186,21 @@ export function ThreadChannelSurface({
   }, [mentionInsertion.composerRef])
   const quoteOpenerBlock = useCallback((messageId: string, block: BlockQuotePayload, seq?: number) => {
     const registry = getCommunityDbRegistry(queryClient)
-    const server = registry?.collections.servers.get(serverId)
-    const parentChannel = parentChannelId ? registry?.collections.channels.get(parentChannelId) : undefined
-    const serverHandle = server?.name && server?.discriminator
-      ? formatHandle(server.name, server.discriminator)
-      : null
-    const sourceRef = formatQuoteSourceRef({
-      kind: "channel",
-      serverHandle,
-      channelName: parentChannel?.name ?? null,
-      seq: seq ?? null,
-    })
+    const sourceRef = serverId
+      ? (() => {
+          const server = registry?.collections.servers.get(serverId)
+          const parentChannel = parentChannelId ? registry?.collections.channels.get(parentChannelId) : undefined
+          const serverHandle = server?.name && server?.discriminator
+            ? formatHandle(server.name, server.discriminator)
+            : null
+          return formatQuoteSourceRef({
+            kind: "channel",
+            serverHandle,
+            channelName: parentChannel?.name ?? null,
+            seq: seq ?? null,
+          })
+        })()
+      : formatQuoteSourceRef({ kind: "dm", seq: seq ?? null })
     mentionInsertion.composerRef.current?.insertQuote({
       messageId,
       ...block,
@@ -230,7 +244,8 @@ export function ThreadChannelSurface({
         ? (seq) => {
             uiHandlers.cancelPendingNavigation?.()
             const query = seq != null ? `?seq=${seq}` : ""
-            router.push(`${channelHref(serverParam, parentChannelId)}${query}`)
+            const base = serverParam ? channelHref(serverParam, parentChannelId) : dmHref(parentChannelId)
+            router.push(`${base}${query}`)
           }
         : undefined}
     />
@@ -271,11 +286,12 @@ export function ThreadChannelSurface({
               rightPanel={rightPanel}
               onToggle={togglePanel}
               extraActions={followingBots.toggle}
+              noServerDefaultNotif={serverId === null}
               notifLevel={notificationLevel}
               onSetNotifLevel={onSetNotificationLevel}
               mobileBack={compactActions ? undefined : onNavigateParent}
               mobileBackDisplay="always"
-              tools={{ threads: false }}
+              tools={{ threads: false, ...(serverId === null ? { pinned: false } : {}) }}
               onRename={parentChannelId && !compactActions ? rename : undefined}
               isPrivate={isPrivate}
               showLeave={!compactActions && canShowLeaveChannel}
@@ -341,7 +357,7 @@ export function ThreadChannelSurface({
               onCancelReply={() => controller.setReplyTo(null)}
               autoFocus={breakpoint === "desktop"}
               deferEditorMount={breakpoint === "mobile"}
-              draftKey={`${serverId}/${channelId}`}
+              draftKey={`${serverId ?? "dm"}/${channelId}`}
             />
           )}
           sidePanel={(
@@ -372,7 +388,8 @@ export function ThreadChannelSurface({
                 open={controller.contextTarget !== null}
                 onOpenChange={(open) => { if (!open) controller.setContextTarget(null) }}
                 channelId={controller.contextTarget?.channelId ?? channelId}
-                serverId={controller.contextTarget?.serverId ?? serverId}
+                serverId={(controller.contextTarget?.serverId ?? serverId) ?? undefined}
+                type={(controller.contextTarget?.serverId ?? serverId) ? "channel" : "dm"}
                 channelLabel={controller.contextTarget?.label}
                 targetSeq={controller.contextTarget?.seq ?? null}
                 targetMessageId={controller.contextTarget?.messageId}

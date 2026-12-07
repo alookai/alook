@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   listEligibleUnreadChannels: vi.fn(),
   listEligibleUnreadDms: vi.fn(),
   listEligibleUnreadGroupDms: vi.fn(),
+  listEligibleUnreadGroupDmThreads: vi.fn(),
   listGroupDmChannelIdsForUser: vi.fn(),
   listGroupDmSummariesByChannelIds: vi.fn(),
   listPendingQuestionMessages: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock("./inbox", () => ({
   listEligibleUnreadChannels: mocks.listEligibleUnreadChannels,
   listEligibleUnreadDms: mocks.listEligibleUnreadDms,
   listEligibleUnreadGroupDms: mocks.listEligibleUnreadGroupDms,
+  listEligibleUnreadGroupDmThreads: mocks.listEligibleUnreadGroupDmThreads,
   listPendingQuestionMessages: mocks.listPendingQuestionMessages,
   listReadableDmChannelIds: mocks.listReadableDmChannelIds,
   listReadableDmSummariesByChannelIds: mocks.listReadableDmSummariesByChannelIds,
@@ -81,6 +83,7 @@ beforeEach(() => {
   mocks.listGroupDmChannelIdsForUser.mockResolvedValue([])
   mocks.listGroupDmSummariesByChannelIds.mockResolvedValue([])
   mocks.listEligibleUnreadGroupDms.mockResolvedValue([])
+  mocks.listEligibleUnreadGroupDmThreads.mockResolvedValue([])
   mocks.loadUserNotificationSettingLookup.mockResolvedValue({ byChannelId: new Map(), byServerId: new Map() })
 })
 

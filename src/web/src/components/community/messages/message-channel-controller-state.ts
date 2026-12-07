@@ -45,7 +45,7 @@ import {
   acceptChannelMessage,
   runAcceptedMessageIntent,
 } from "./message-channel-controller-send"
-import { channelHref, removeCommunityParam } from "@/lib/community/community-route"
+import { channelHref, dmHref, removeCommunityParam } from "@/lib/community/community-route"
 import { THREAD_OPENER_HANDOFF_PARAM } from "@/hooks/community/thread-opener-read-handoff"
 import type {
   MessageChannelControllerProps,
@@ -74,7 +74,7 @@ export function useMessageChannelController({
   useLayoutEffect(() => { committedFeed.current = feed }, [feed])
   const profileQueryClient = useQueryClient()
   const communityRuntime = useCommunityRuntime()
-  const source = useCommunityViewSource(`message-actions:${serverId}:${channelId}`)
+  const source = useCommunityViewSource(`message-actions:${serverId ?? "dm"}:${channelId}`)
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -187,7 +187,8 @@ export function useMessageChannelController({
     if (contextTarget && contextTarget.channelId !== channelId) {
       communityRuntime.ui.actions.setPendingReply({ channelId: contextTarget.channelId, target })
       setContextTarget(null)
-      uiHandlers.navigate?.(contextTarget.serverId, contextTarget.channelId)
+      if (contextTarget.serverId) uiHandlers.navigate?.(contextTarget.serverId, contextTarget.channelId)
+      else uiHandlers.navigatePath?.(dmHref(contextTarget.channelId))
       return
     }
     setReplyTo(target)
@@ -222,7 +223,9 @@ export function useMessageChannelController({
     const row = registry?.collections.messages.get(id)
     let message: Msg | undefined = row?.channelId === channelId ? presentCanonicalMessage(row, row.replyToId ? registry?.collections.messages.get(row.replyToId) : undefined) : undefined
     if (!message) {
-      const intents = communityRuntime.messageStream.get().entries.get(messageScopeKey({ kind: "channel", id: channelId }))?.state.outboxByNonce.values()
+      const intents = communityRuntime.messageStream.get().entries.get(
+        messageScopeKey({ kind: serverId ? "channel" : "dm", id: channelId }),
+      )?.state.outboxByNonce.values()
       const intent = [...(intents ?? [])].find((item) => item.tempId === id)
       if (intent) message = materializeIntent(intent)
     }
@@ -230,7 +233,7 @@ export function useMessageChannelController({
     const profile = message.authorId ? registry?.collections.profiles.get(message.authorId) : undefined
     const identity = profile ? readCommunityProfile(profile, profile.id) : null
     return identity ? { ...message, authorName: identity.name, authorAvatar: identity.avatar, authorAvatarVersion: identity.avatarVersion } : message
-  }, [profileQueryClient, communityRuntime, channelId])
+  }, [profileQueryClient, communityRuntime, channelId, serverId])
 
   const jumpToSeq = useCallback((seq: number) => {
     source.capture()()
@@ -242,7 +245,8 @@ export function useMessageChannelController({
   const jumpToQuote = useCallback((target: QuoteChipJumpTarget) => {
     if (target.sourceChannelId && target.sourceChannelId !== channelId) {
       if (target.sourceSeq !== null) {
-        uiHandlers.navigate?.(serverId, target.sourceChannelId, { seq: target.sourceSeq })
+        if (serverId) uiHandlers.navigate?.(serverId, target.sourceChannelId, { seq: target.sourceSeq })
+        else uiHandlers.navigatePath?.(`${dmHref(target.sourceChannelId)}?seq=${target.sourceSeq}`)
       }
       return
     }
@@ -260,6 +264,9 @@ export function useMessageChannelController({
 
   const resolveQuoteSourceRef = useCallback((seq?: number): string | null => {
     if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 1) return null
+    if (!serverId) {
+      return formatQuoteSourceRef({ kind: "dm", seq })
+    }
     const registry = getCommunityDbRegistry(profileQueryClient)
     const server = registry?.collections.servers.get(serverId)
     const serverHandle = server?.name && server?.discriminator
@@ -292,7 +299,8 @@ export function useMessageChannelController({
   const hasOpenerHandoff = searchParams.get(THREAD_OPENER_HANDOFF_PARAM) !== null
   const searchParamsString = searchParams.toString()
   useEffect(() => {
-    if (!active || pathname !== channelHref(serverParam, channelId) || !seqParam || hasOpenerHandoff) return
+    const expectedPath = serverParam ? channelHref(serverParam, channelId) : dmHref(channelId)
+    if (!active || pathname !== expectedPath || !seqParam || hasOpenerHandoff) return
     const seq = Number(seqParam)
     if (!Number.isSafeInteger(seq) || seq < 1) return
     const takenOverEntryAnchor = anchorSeq === seq && targetEntry.userTakenOver
@@ -360,7 +368,11 @@ export function useMessageChannelController({
   ])
 
   const messageScope = useMemo(
-    () => ({ kind: "channel" as const, id: channelId, serverId }),
+    () => (
+      serverId
+        ? { kind: "channel" as const, id: channelId, serverId }
+        : { kind: "dm" as const, id: channelId }
+    ),
     [channelId, serverId],
   )
 

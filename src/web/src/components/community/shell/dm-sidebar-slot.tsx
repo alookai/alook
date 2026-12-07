@@ -10,6 +10,7 @@ import { CreateGroupDmDialog } from "@/components/community/channels/create-grou
 import { useDms } from "@/hooks/community/use-dms"
 import { useFriends, useFriendsPresence } from "@/hooks/community/use-friends"
 import { useInboxUnreads } from "@/hooks/community/use-inbox"
+import { useRouteChannelProjection } from "@/lib/community-db/projections"
 
 export function DmSidebarSlot({ visible = true, href, routeCommitted = true }: { visible?: boolean; href?: string; routeCommitted?: boolean }) {
   const { frame } = useCommunityRouteFrame()
@@ -34,7 +35,11 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
   const dmsLoading = !isDisplayReady && !initialError
   const friendRequestCount = useInboxUnreads().friendRequests.length
   const main = resolveCommunityModulePlan(pathname).main
-  const currentChannelId = main.kind === "dm" ? main.dmId : null
+  const routeDmId = main.kind === "dm" ? main.dmId : null
+  const routeChannel = useRouteChannelProjection(routeDmId)
+  const currentChannelId = routeChannel?.serverId === null && routeChannel.parentChannelId
+    ? routeChannel.parentChannelId
+    : routeDmId
 
   // Seed online friends into the global profile map. The endpoint is a subset
   // of the full WS audience, so it only patches the ids it explicitly returns.

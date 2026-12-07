@@ -14,12 +14,13 @@ export type Viewer = Pick<CommunityResourceProfile, "id"> & Pick<CommunityUserCo
 
 export type MessageUiHandlers = {
   navigate?: (serverId: string, channelId: string, options?: { seq?: number }) => void
+  navigatePath?: (path: string) => void
   previewImage?: (image: ImagePreview) => void
   previewAttachment?: (attachment: FileAttachment) => void
 }
 
 export type MessageContextTarget = {
-  serverId: string
+  serverId: string | null
   channelId: string
   label: string
 } & ({ seq: number; messageId?: never } | { messageId: string; seq?: never })
@@ -77,8 +78,8 @@ export type MessageChannelControllerValue = {
 
 export type MessageChannelControllerProps = {
   channelId: string
-  serverId: string
-  serverParam: string
+  serverId: string | null
+  serverParam: string | null
   channelName: string
   forumParentChannelId?: string
   viewer: Viewer

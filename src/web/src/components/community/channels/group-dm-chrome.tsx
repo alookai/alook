@@ -10,8 +10,6 @@ import type { OpenProfile } from "@/components/community/social/profile-types"
 import { tid } from "@/lib/community/testids"
 import type { GroupDmViewController } from "./use-group-dm-view"
 
-const ignoreGroupDmThread = () => {}
-
 export function GroupDmHeader({
   group,
   notifLevel,
@@ -42,7 +40,7 @@ export function GroupDmHeader({
       rightPanel={group.rightPanel}
       onToggle={group.toggleRightPanel}
       extraActions={extraActions}
-      tools={{ threads: false, pinned: false, members: true }}
+      tools={{ threads: true, pinned: false, members: true }}
       mobileBack={onBack}
       noServerDefaultNotif
       notifLevel={notifLevel}
@@ -85,12 +83,14 @@ export function GroupDmSidePanel({
   viewerUserId,
   historyAllowed,
   group,
+  onOpenThread,
   onOpenProfile,
 }: {
   dmId: string
   viewerUserId: string
   historyAllowed: boolean
   group: GroupDmViewController
+  onOpenThread: (threadId: string) => void
   onOpenProfile: OpenProfile
 }) {
   return (
@@ -115,8 +115,12 @@ export function GroupDmSidePanel({
         onRemove: group.onRemoveMember,
       }}
       pinned={[]}
-      threads={[]}
-      onOpenThread={ignoreGroupDmThread}
+      threads={group.threads}
+      threadsLoading={group.threadsLoading}
+      threadsKnown={group.threadsKnown}
+      threadsError={group.threadsError}
+      onRetryThreads={group.retryThreads}
+      onOpenThread={onOpenThread}
       onOpenProfile={onOpenProfile}
     />
   )

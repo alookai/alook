@@ -125,11 +125,9 @@ export function handleChildChannelUpdate(
     changes.archived === true &&
     getCommunityRuntime(queryClient).ui.get().currentChannelId === event.channelId
   ) {
-    if (sidebarServerId) {
-      queryClient.removeQueries({
-        queryKey: communityKeys.conversationEntries(event.channelId),
-      })
-    }
+    queryClient.removeQueries({
+      queryKey: communityKeys.conversationEntries(event.channelId),
+    })
   }
 }
 

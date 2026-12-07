@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { aliasedTable, and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import {
   communityBotActivityEvent,
   communityBotChannelFollow,
@@ -411,60 +411,102 @@ export async function listFollowingBotsForUserDms(
   db: Database,
   viewerUserId: string,
 ): Promise<ChannelScopedFollowingBotRow[]> {
-  return db
-    .select({
-      channelId: communityBotChannelFollow.channelId,
-      id: user.id,
-      name: user.name,
-      discriminator: user.discriminator,
-      image: user.image,
-      avatarVersion: user.avatarVersion,
-      statusEmoji: communityUserProfile.statusEmoji,
-      statusText: communityUserProfile.statusText,
-      followUpdatedAt: communityBotChannelFollow.updatedAt,
-    })
-    .from(communityChannelMember)
-    .innerJoin(
-      communityChannel,
-      eq(communityChannel.id, communityChannelMember.channelId),
-    )
-    .innerJoin(
-      communityBotChannelFollow,
-      eq(communityBotChannelFollow.channelId, communityChannel.id),
-    )
-    .innerJoin(user, eq(user.id, communityBotChannelFollow.botId))
-    .innerJoin(
-      communityBotBinding,
-      eq(communityBotBinding.userId, communityBotChannelFollow.botId),
-    )
-    .leftJoin(
-      communityUserProfile,
-      eq(communityUserProfile.userId, communityBotChannelFollow.botId),
-    )
-    .where(
-      and(
-        eq(communityChannelMember.userId, viewerUserId),
-        eq(communityChannelMember.relation, "access"),
-        or(
-          eq(communityChannel.type, "dm"),
-          eq(communityChannel.type, "group_dm"),
-        ),
-        eq(communityChannel.archived, 0),
-        eq(user.isBot, true),
-        isNull(user.deletedAt),
-        eq(communityBotBinding.isActive, true),
-        channelReadableSql(communityBotChannelFollow.botId, {
-          id: communityChannel.id,
-          type: communityChannel.type,
-          serverId: communityChannel.serverId,
-          parentChannelId: communityChannel.parentChannelId,
-        }),
-        or(
-          ne(communityChannel.type, "dm"),
-          dmPeerReadableSql(db, communityBotChannelFollow.botId, communityChannel.id),
+  const selectFields = {
+    channelId: communityBotChannelFollow.channelId,
+    id: user.id,
+    name: user.name,
+    discriminator: user.discriminator,
+    image: user.image,
+    avatarVersion: user.avatarVersion,
+    statusEmoji: communityUserProfile.statusEmoji,
+    statusText: communityUserProfile.statusText,
+    followUpdatedAt: communityBotChannelFollow.updatedAt,
+  };
+  const parentChannel = aliasedTable(communityChannel, "dm_follow_parent");
+  const [topLevelRows, threadRows] = await Promise.all([
+    db
+      .select(selectFields)
+      .from(communityChannelMember)
+      .innerJoin(
+        communityChannel,
+        eq(communityChannel.id, communityChannelMember.channelId),
+      )
+      .innerJoin(
+        communityBotChannelFollow,
+        eq(communityBotChannelFollow.channelId, communityChannel.id),
+      )
+      .innerJoin(user, eq(user.id, communityBotChannelFollow.botId))
+      .innerJoin(
+        communityBotBinding,
+        eq(communityBotBinding.userId, communityBotChannelFollow.botId),
+      )
+      .leftJoin(
+        communityUserProfile,
+        eq(communityUserProfile.userId, communityBotChannelFollow.botId),
+      )
+      .where(
+        and(
+          eq(communityChannelMember.userId, viewerUserId),
+          eq(communityChannelMember.relation, "access"),
+          or(
+            eq(communityChannel.type, "dm"),
+            eq(communityChannel.type, "group_dm"),
+          ),
+          eq(communityChannel.archived, 0),
+          eq(user.isBot, true),
+          isNull(user.deletedAt),
+          eq(communityBotBinding.isActive, true),
+          channelReadableSql(communityBotChannelFollow.botId, {
+            id: communityChannel.id,
+            type: communityChannel.type,
+            serverId: communityChannel.serverId,
+            parentChannelId: communityChannel.parentChannelId,
+          }),
+          or(
+            ne(communityChannel.type, "dm"),
+            dmPeerReadableSql(db, communityBotChannelFollow.botId, communityChannel.id),
+          ),
         ),
       ),
-    );
+    db
+      .select(selectFields)
+      .from(communityChannelMember)
+      .crossJoin(parentChannel)
+      .crossJoin(communityChannel)
+      .crossJoin(communityBotChannelFollow)
+      .crossJoin(user)
+      .crossJoin(communityBotBinding)
+      .leftJoin(
+        communityUserProfile,
+        eq(communityUserProfile.userId, communityBotChannelFollow.botId),
+      )
+      .where(
+        and(
+          eq(communityChannelMember.userId, viewerUserId),
+          eq(communityChannelMember.relation, "access"),
+          eq(parentChannel.id, communityChannelMember.channelId),
+          eq(parentChannel.type, "group_dm"),
+          eq(parentChannel.archived, 0),
+          eq(communityChannel.parentChannelId, parentChannel.id),
+          eq(communityChannel.type, "thread"),
+          isNull(communityChannel.serverId),
+          eq(communityChannel.archived, 0),
+          eq(communityBotChannelFollow.channelId, communityChannel.id),
+          eq(user.id, communityBotChannelFollow.botId),
+          eq(communityBotBinding.userId, communityBotChannelFollow.botId),
+          eq(user.isBot, true),
+          isNull(user.deletedAt),
+          eq(communityBotBinding.isActive, true),
+          channelReadableSql(communityBotChannelFollow.botId, {
+            id: communityChannel.id,
+            type: communityChannel.type,
+            serverId: communityChannel.serverId,
+            parentChannelId: communityChannel.parentChannelId,
+          }),
+        ),
+      ),
+  ]);
+  return [...topLevelRows, ...threadRows];
 }
 
 export async function getFollowingBotPublicProfile(

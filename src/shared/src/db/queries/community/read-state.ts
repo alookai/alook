@@ -13,6 +13,7 @@ import {
 } from "./message";
 import { listDMs } from "./dm";
 import { listGroupDmChannelIdsForUser } from "./group-dm";
+import { listParticipatingThreadIdsByParentIds } from "./thread";
 
 /**
  * # Community read-state invariant
@@ -581,7 +582,10 @@ export async function markAllDmsRead(
     listDMs(db, userId),
     listGroupDmChannelIdsForUser(db, userId),
   ]);
-  const dmChannelIds = [...new Set([...dms.map((d) => d.id), ...groupDmIds])];
+  const groupDmThreadIds = groupDmIds.length > 0
+    ? await listParticipatingThreadIdsByParentIds(db, userId, groupDmIds)
+    : [];
+  const dmChannelIds = [...new Set([...dms.map((d) => d.id), ...groupDmIds, ...groupDmThreadIds])];
   if (dmChannelIds.length === 0) {
     return {
       count: 0,

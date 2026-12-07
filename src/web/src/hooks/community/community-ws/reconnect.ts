@@ -372,12 +372,16 @@ export async function reconcileFocusedCommunityMessages(
   sub = getCommunityRuntime(queryClient).ui.get().subscription,
   initialMode?: "newest",
 ) {
+  const isDirectScope = (id: string) => {
+    const channel = getCommunityDbRegistry(queryClient)?.collections.channels.get(id)
+    return channel ? channel.serverId === null : false
+  }
   const operations: Promise<unknown>[] = []
   if (sub.channelId) {
     operations.push(recoverActiveConversationEntries(queryClient, sub.channelId))
     operations.push(reconcileFocusedMessageQueries(
       queryClient,
-      "channel",
+      isDirectScope(sub.channelId) ? "dm" : "channel",
       sub.channelId,
       undefined,
       initialMode,
@@ -387,7 +391,7 @@ export async function reconcileFocusedCommunityMessages(
     operations.push(recoverActiveConversationEntries(queryClient, sub.secondaryChannelId))
     operations.push(reconcileFocusedMessageQueries(
       queryClient,
-      "channel",
+      isDirectScope(sub.secondaryChannelId) ? "dm" : "channel",
       sub.secondaryChannelId,
       undefined,
       initialMode,
@@ -597,24 +601,30 @@ function policyExecutors(
       await Promise.all(tasks)
     },
     "focused-threads": async () => {
-      const focusedChannelIds = [sub.channelId, sub.secondaryChannelId]
-        .filter((channelId): channelId is string => !!channelId)
-      const focusedForumTagIds = new Set([
+      const focusedChannelIds = [
+        ...new Set(
+          [sub.channelId, sub.secondaryChannelId, sub.dmConversationId]
+            .filter((channelId): channelId is string => !!channelId),
+        ),
+      ]
+      const focusedParentIds = new Set([
         ...focusedChannelIds,
         ...resolveFocusedParentChannelIds(queryClient, focusedChannelIds),
       ])
       const inactiveCachedForumTagIds = new Set<string>()
       for (const key of queryKeys) {
-        if (isForumTagsQueryKey(key) && !focusedForumTagIds.has(key[2])) {
+        if (isForumTagsQueryKey(key) && !focusedParentIds.has(key[2])) {
           inactiveCachedForumTagIds.add(key[2])
         }
       }
       const tasks: Promise<unknown>[] = [
-        ...focusedChannelIds.flatMap((channelId) => [
-          queryClient.invalidateQueries({ queryKey: communityKeys.threads(channelId), refetchType: "active" }),
-          queryClient.invalidateQueries({ queryKey: communityKeys.threadParticipants(channelId), refetchType: "active" }),
-        ]),
-        ...[...focusedForumTagIds].map((channelId) => (
+        ...[...focusedParentIds].map((channelId) => (
+          queryClient.invalidateQueries({ queryKey: communityKeys.threads(channelId), refetchType: "active" })
+        )),
+        ...focusedChannelIds.map((channelId) => (
+          queryClient.invalidateQueries({ queryKey: communityKeys.threadParticipants(channelId), refetchType: "active" })
+        )),
+        ...[...focusedParentIds].map((channelId) => (
           queryClient.invalidateQueries({
             queryKey: communityKeys.forumTags(channelId),
             exact: true,

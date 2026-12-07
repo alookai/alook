@@ -84,9 +84,9 @@ export function handleMessageCreate(
     })
   }
   if (event.channelId === sub.channelId || event.channelId === sub.secondaryChannelId) {
+    const channelRow = getCommunityDbRegistry(queryClient)?.collections.channels.get(event.channelId)
     const serverId = event.serverId
-      ?? getCommunityDbRegistry(queryClient)?.collections.channels.get(event.channelId)?.serverId
-      ?? getCommunityRuntime(queryClient).ui.get().currentServerId
+      ?? (channelRow ? channelRow.serverId : getCommunityRuntime(queryClient).ui.get().currentServerId)
     if (serverId) {
       void scheduleFocusedMessageGapRepair(
         queryClient,
@@ -95,6 +95,16 @@ export function handleMessageCreate(
       )
       getCommunityRuntime(queryClient).messageStream.actions.dispatch(
         { kind: "channel", id: event.channelId, serverId },
+        { type: "wsMessage", message: projected },
+      )
+    } else if (event.channelId !== sub.dmConversationId) {
+      void scheduleFocusedMessageGapRepair(
+        queryClient,
+        { kind: "dm", scopeId: event.channelId },
+        event.message.seq,
+      )
+      getCommunityRuntime(queryClient).messageStream.actions.dispatch(
+        { kind: "dm", id: event.channelId },
         { type: "wsMessage", message: projected },
       )
     }

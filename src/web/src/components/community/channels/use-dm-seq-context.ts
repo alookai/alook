@@ -3,7 +3,7 @@
 import { useEffect } from "react"
 import { usePathname, useSearchParams } from "next/navigation"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
-import { removeCommunityParam } from "@/lib/community/community-route"
+import { dmHref, removeCommunityParam } from "@/lib/community/community-route"
 
 export function useDmSeqContext({
   dmId,
@@ -49,7 +49,7 @@ export function useDmSeqContext({
       setContextSeq(null)
       return
     }
-    if (pathname !== `/c/me/${dmId}` || !seqParam) return
+    if (pathname !== dmHref(dmId) || !seqParam) return
     const seq = Number(seqParam)
     if (!Number.isSafeInteger(seq) || seq < 1) return
     const loaded = messages?.find((message) => message.seq === seq)

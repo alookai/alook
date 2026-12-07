@@ -31,7 +31,7 @@ import { mergeOptimisticForumTags, useOptimisticForumAddedTags } from "./forum-o
 
 export type ThreadsResponse = {
   threads: Array<Pick<CommunityChannelResource, "id"> & { openerMessageId?: CommunityMessageResource["id"] }>
-  serverId: NonNullable<CommunityChannelResource["serverId"]>
+  serverId: CommunityChannelResource["serverId"]
   parentType: string
   parentChannelId: CommunityChannelResource["id"]
 }
@@ -51,7 +51,7 @@ export const threadsQueryFn = (channelId: string, queryClient: QueryClient) => a
   assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
   const data = await loadThreadResources(queryClient, channelId, { token, signal })
   await publishCommunityForumFeed(queryClient, channelId, data, { token, signal })
-  return { threads: data.threads.map((thread) => ({ id: thread.id, ...(thread.parentMessageId ? { openerMessageId: thread.parentMessageId } : {}) })), parentType: data.channel.type, serverId: data.channel.serverId ?? "", parentChannelId: channelId }
+  return { threads: data.threads.map((thread) => ({ id: thread.id, ...(thread.parentMessageId ? { openerMessageId: thread.parentMessageId } : {}) })), parentType: data.channel.type, serverId: data.channel.serverId ?? null, parentChannelId: channelId }
 }
 
 export function materializeThreadsResponse(data: ThreadsResponse | undefined, messages: ReadonlyMap<string, Msg> | undefined, channels: ReadonlyMap<string, ChannelRow>): Thread[] {

@@ -5,7 +5,9 @@ import { toast } from "sonner"
 import { MAX_GROUP_DM_MEMBERS } from "@alook/shared"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import { useChannelMembers } from "@/hooks/community/use-channel-members"
+import { useThreads } from "@/hooks/community/use-channel-panels"
 import { useChannelPresence } from "@/hooks/community/use-server-panels"
+import type { Thread } from "@/lib/community/models/message"
 import {
   useDissolveGroupDm,
   useRemoveGroupDmMember,
@@ -33,6 +35,11 @@ export interface GroupDmViewController {
   membersKnown: boolean
   membersFailed: boolean
   refetchMembers: () => void
+  threads: Thread[]
+  threadsLoading: boolean
+  threadsKnown: boolean
+  threadsError: boolean
+  retryThreads: () => void
   isCreator: boolean
   isLastHumanCreator: boolean
   isFull: boolean
@@ -77,7 +84,8 @@ export function useGroupDmView({
   const renameGroupDm = useRenameGroupDm(dmId)
   const removeGroupDmMember = useRemoveGroupDmMember(dmId)
   const dissolveGroupDm = useDissolveGroupDm(dmId)
-  const membersQuery = useChannelMembers(dmId, isGroupDm && !readDenied)
+  const membersQuery = useChannelMembers(dmId, isGroupDm && !readDenied, null)
+  const threadsQuery = useThreads(dmId, isGroupDm && !readDenied && rightPanel === "threads")
   useChannelPresence(isGroupDm && !readDenied ? dmId : null, isGroupDm && !readDenied)
   const members = membersQuery.members
 
@@ -171,6 +179,10 @@ export function useGroupDmView({
     void membersQuery.refetch({ cancelRefetch: false })
   }, [membersQuery])
 
+  const retryThreads = useCallback(() => {
+    void threadsQuery.refetch({ cancelRefetch: false })
+  }, [threadsQuery])
+
   const exitGroup = useCallback(() => {
     if (onExitGroupDm) onExitGroupDm()
     else navigatePath?.(ME_ROOT)
@@ -229,6 +241,11 @@ export function useGroupDmView({
     membersKnown: members.length > 0,
     membersFailed: membersQuery.failed,
     refetchMembers,
+    threads: threadsQuery.threads,
+    threadsLoading: (threadsQuery.data === undefined && !threadsQuery.isError) || threadsQuery.canonicalPending,
+    threadsKnown: threadsQuery.data !== undefined,
+    threadsError: threadsQuery.isError,
+    retryThreads,
     isCreator,
     isLastHumanCreator,
     isFull,

@@ -34,14 +34,22 @@ export async function readCommunityMembers(
     : undefined
 
   const isGroupSurface = access.value.surface === "group_dm"
-  const isAccessRosterSurface = access.value.surface === "dm" || isGroupSurface
+  const isGroupThread = access.value.surface === "channel"
+    && !channel.serverId
+    && channel.type === "thread"
+    && Boolean(channel.parentChannelId)
+  const isGroupScoped = isGroupSurface || isGroupThread
+  const isAccessRosterSurface = access.value.surface === "dm" || isGroupScoped
   let rawRelations: Array<{ userId: string; source: string; addedBy?: string | null; addedAt?: string; name?: string | null }> = relation === "notify"
     ? (pageOpts
         ? await queries.communityThread.listThreadParticipants(db, channelId, pageOpts)
         : await queries.communityThread.listThreadParticipants(db, channelId)
       ).map((row) => ({ userId: row.userId, source: row.source }))
-    : isGroupSurface
-      ? (await queries.communityGroupDm.listGroupDmMembersWithMeta(db, channelId)).map((row) => ({
+    : isGroupScoped
+      ? (await queries.communityGroupDm.listGroupDmMembersWithMeta(
+          db,
+          isGroupThread ? channel.parentChannelId! : channelId,
+        )).map((row) => ({
           userId: row.userId,
           source: row.source ?? "explicit",
           addedBy: row.addedBy,
@@ -54,14 +62,17 @@ export async function readCommunityMembers(
           ? await queries.communityMembersResolver.resolveScopeMembers(db, channelId, pageOpts)
           : await queries.communityMembersResolver.resolveScopeMembers(db, channelId)
 
-  if (isAccessRosterSurface) {
-    if (searchQuery && isGroupSurface) {
+  if (relation === "access" && isAccessRosterSurface) {
+    if (searchQuery && isGroupScoped) {
       const lower = searchQuery.toLowerCase()
       rawRelations = rawRelations.filter((row) => (row.name ?? "").toLowerCase().includes(lower))
     }
-    if (pagination?.cursor) {
-      const cursor = pagination.cursor
-      rawRelations = [...rawRelations].sort((a, b) => a.userId.localeCompare(b.userId)).filter((row) => row.userId > cursor)
+    if (pagination?.cursor || rawRelations.length > limit) {
+      rawRelations = [...rawRelations].sort((a, b) => a.userId.localeCompare(b.userId))
+      if (pagination?.cursor) {
+        const cursor = pagination.cursor
+        rawRelations = rawRelations.filter((row) => row.userId > cursor)
+      }
     }
   }
 
@@ -71,7 +82,7 @@ export async function readCommunityMembers(
 
   const ids = relations.map((row) => row.userId)
   const [users, serverMembers, userProfiles] = await Promise.all([
-    isGroupSurface
+    isGroupScoped
       ? queries.user.getUsersByIdsInternal(db, ids)
       : queries.user.getUsersByIds(db, ids),
     channel.serverId

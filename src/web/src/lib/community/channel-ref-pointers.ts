@@ -8,7 +8,7 @@ import { parseChannelRefDestination, type ChannelRefTarget } from "./channel-ref
 const MAX_PERSISTED_CHANNEL_REF_POINTERS = 500
 
 const pointerEntrySchema = z.strictObject({
-  serverId: z.string().min(1),
+  serverId: z.string().min(1).nullable(),
   channelId: z.string().min(1),
 })
 
@@ -61,9 +61,10 @@ export function scrubChannelRefPointers(
   for (const [ref, entry] of Object.entries(window.pointers)) {
     const destination = parseChannelRefDestination(ref)
     if (!destination || destination.ref !== ref || destination.threadRootSeq === undefined) continue
-    if (!serverIds.has(entry.serverId) || retiredIds.has(entry.channelId)) continue
+    if ((entry.serverId !== null && !serverIds.has(entry.serverId)) || retiredIds.has(entry.channelId)) continue
     const channel = channelById.get(entry.channelId)
     if (!channel || channel.serverId !== entry.serverId || channel.pending) continue
+    if (entry.serverId === null && (!channel.parentChannelId || channelById.get(channel.parentChannelId)?.type !== "group_dm")) continue
     if (channel.parentChannelId && retiredIds.has(channel.parentChannelId)) continue
     kept.push([ref, entry])
   }
@@ -80,7 +81,7 @@ export function scrubChannelRefPointers(
 
 export function upsertChannelRefPointers(
   registry: CommunityDbRegistry,
-  updates: readonly { ref: string; serverId: string; channelId: string }[],
+  updates: readonly { ref: string; serverId: string | null; channelId: string }[],
   removals: readonly string[] = [],
 ) {
   if (!registry.accountId || !registry.runtime.lifecycle.get().active) return
@@ -182,14 +183,20 @@ export function pruneChannelRefPointersAgainstDb(
   let changed = false
   const ws = registry.runtime.ws.get()
   for (const [ref, entry] of Object.entries(existing.pointers)) {
-    const server = readCommunityCollectionRow(registry, "servers", entry.serverId)
+    const server = entry.serverId ? readCommunityCollectionRow(registry, "servers", entry.serverId) : undefined
     const channel = readCommunityCollectionRow(registry, "channels", entry.channelId)
-    const invalid = !server || !channel || channel.serverId !== server.id || channel.pending
-      || options?.blockedServers?.has(server.id)
-      || ws.revokedServerIds.has(server.id)
+    const parent = channel?.parentChannelId
+      ? readCommunityCollectionRow(registry, "channels", channel.parentChannelId)
+      : undefined
+    const invalid = !channel || channel.serverId !== entry.serverId || channel.pending
+      || (entry.serverId !== null
+        ? (!server
+          || options?.blockedServers?.has(server.id)
+          || ws.revokedServerIds.has(server.id))
+        : (!parent || parent.type !== "group_dm" || parent.pending))
       || options?.isRetiredChannel?.(channel.id)
       || (channel.parentChannelId !== null && options?.isRetiredChannel?.(channel.parentChannelId))
-      || registry.runtime.ws.actions.isChannelAccessRevoked(channel.id, server.id, channel.parentChannelId ?? undefined)
+      || registry.runtime.ws.actions.isChannelAccessRevoked(channel.id, entry.serverId, channel.parentChannelId ?? undefined)
     if (invalid) {
       changed = true
       continue
@@ -248,16 +255,30 @@ export function resolveChannelRefFromCommunityDb(
   if (!window || window.accountId !== registry.accountId) return { status: "miss" }
   const pointer = window.pointers[destination.ref]
   if (!pointer) return { status: "miss" }
-  const server = readCommunityCollectionRow(registry, "servers", pointer.serverId)
+  const server = pointer.serverId ? readCommunityCollectionRow(registry, "servers", pointer.serverId) : undefined
   const channel = readCommunityCollectionRow(registry, "channels", pointer.channelId)
   if (registry.runtime.ws.actions.isChannelAccessRevoked(pointer.channelId, pointer.serverId, channel?.parentChannelId ?? undefined)) {
     return { status: "revoked" }
   }
-  if (!server || !channel || channel.serverId !== server.id || channel.pending) return { status: "miss" }
+  if (!channel || channel.serverId !== pointer.serverId || channel.pending) return { status: "miss" }
+  if (pointer.serverId !== null) {
+    if (!server) return { status: "miss" }
+    return {
+      status: "ready",
+      target: {
+        server: { id: server.id, name: server.name },
+        channel: { id: channel.id, name: channel.name ?? "", parentChannelId: channel.parentChannelId },
+      },
+    }
+  }
+  const parent = channel.parentChannelId
+    ? readCommunityCollectionRow(registry, "channels", channel.parentChannelId)
+    : undefined
+  if (!parent || parent.type !== "group_dm" || parent.pending) return { status: "miss" }
   return {
     status: "ready",
     target: {
-      server: { id: server.id, name: server.name },
+      server: null,
       channel: { id: channel.id, name: channel.name ?? "", parentChannelId: channel.parentChannelId },
     },
   }

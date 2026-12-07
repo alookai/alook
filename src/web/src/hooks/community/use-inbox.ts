@@ -102,6 +102,27 @@ export function useInboxAttention() {
       if (!scope.ordinaryUnread && scope.attentionCount <= 0) continue
       const channel = channelsById.get(scope.channelId)
       if (!scope.serverId) {
+        if (scope.parentChannelId) {
+          const parentDm = dmById.get(scope.parentChannelId)
+          if (!channel || !parentDm) continue
+          dms.push({
+            channelId: channel.id,
+            kind: "group_dm_thread",
+            parentChannelId: parentDm.id,
+            threadName: channel.name ?? "Thread",
+            otherUserId: parentDm.userId,
+            otherUserName: parentDm.name,
+            otherUserDiscriminator: parentDm.discriminator,
+            otherUserAvatar: parentDm.avatar,
+            otherUserAvatarVersion: parentDm.avatarVersion,
+            ...(parentDm.memberCount !== undefined ? { memberCount: parentDm.memberCount } : {}),
+            ...(parentDm.memberPreviews ? { memberPreviews: parentDm.memberPreviews } : {}),
+            lastMessageAt: channel.lastMessageAt ?? "",
+            lastUnreadSeq: Math.max(scope.lastUnreadSeq, scope.lastAttentionSeq ?? 0),
+            unreadCount: scope.unreadCount,
+          })
+          continue
+        }
         const dm = dmById.get(scope.channelId)
         if (!channel || !dm) continue
         dms.push({
@@ -244,7 +265,7 @@ export function useInboxAttention() {
         kind: item.kind,
         server: scope.serverId
           ? serversById.get(scope.serverId)?.name ?? ""
-          : dmById.get(scope.channelId)?.name ?? "",
+          : dmById.get(scope.parentChannelId ?? scope.channelId)?.name ?? "",
         ...(scope.serverId ? { serverId: scope.serverId } : {}),
         channel: channel.name ?? "",
         channelId: channel.id,
@@ -259,7 +280,7 @@ export function useInboxAttention() {
       if (!channel || !message?.decisionCard) return []
       if (viewerId && message.decisionCard.respondedUserIds?.includes(viewerId)) return []
       const serverId = channel.serverId ?? null
-      const dm = !serverId ? dmById.get(channel.id) : undefined
+      const dm = !serverId ? dmById.get(channel.parentChannelId ?? channel.id) : undefined
       return [{
         id: item.id,
         messageId: item.messageId,

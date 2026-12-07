@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   channels: vi.fn(),
   dms: vi.fn(),
   groupDms: vi.fn(),
+  groupDmThreads: vi.fn(),
   groupDmIds: vi.fn(),
   groupDmSummaries: vi.fn(),
   questions: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock("../../src/db/queries/community/inbox", () => ({
   listEligibleUnreadChannels: (...args: unknown[]) => mocks.channels(...args),
   listEligibleUnreadDms: (...args: unknown[]) => mocks.dms(...args),
   listEligibleUnreadGroupDms: (...args: unknown[]) => mocks.groupDms(...args),
+  listEligibleUnreadGroupDmThreads: (...args: unknown[]) => mocks.groupDmThreads(...args),
   listPendingQuestionMessages: (...args: unknown[]) => mocks.questions(...args),
   listReadableDmChannelIds: (...args: unknown[]) => mocks.readableDmIds(...args),
   listReadableDmSummariesByChannelIds: (...args: unknown[]) => mocks.readableDmSummaries(...args),
@@ -98,6 +100,7 @@ describe("account attention snapshot", () => {
     mocks.readableDmSummaries.mockResolvedValue([])
     mocks.groupDmIds.mockResolvedValue([])
     mocks.groupDms.mockResolvedValue([])
+    mocks.groupDmThreads.mockResolvedValue([])
     mocks.groupDmSummaries.mockResolvedValue([])
     mocks.notificationSettings.mockResolvedValue({ byChannelId: new Map(), byServerId: new Map() })
     mocks.mentionScopes.mockResolvedValue([{
