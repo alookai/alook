@@ -19,9 +19,11 @@ const memberPage = z.object({ members: identities, hasMore: z.boolean(), cursor:
 const memberPages = z.object({ pages: z.array(memberPage).min(1), pageParams: z.array(z.union([id, z.null(), z.undefined()])).min(1) })
   .refine(value => value.pages.length === value.pageParams.length && value.pageParams[0] == null
     && value.pages.every((_, index) => index === 0 || value.pages[index - 1].hasMore && value.pageParams[index] === value.pages[index - 1].cursor))
-const channelRoster = z.object({ serverId: id.nullable(), relation: z.enum(["access", "notify"]), creatorIds: ids, members: identities, observed, auxiliaryReadEpoch })
+const channelRoster = z.object({ serverId: id.nullable(), relation: z.enum(["access", "notify"]), creatorIds: ids, members: identities, hasMore: z.boolean().optional(), cursor: id.optional(), observed, auxiliaryReadEpoch })
   .refine(value => value.creatorIds.every(userId => value.members.some(member => member.userId === userId)))
-const addable = z.object({ serverId: id, relation: z.enum(["access", "notify"]), members: identities, observed, auxiliaryReadEpoch })
+  .refine(value => !value.hasMore || !!value.cursor)
+const addable = z.object({ serverId: id, relation: z.enum(["access", "notify"]), members: identities, hasMore: z.boolean().optional(), cursor: id.optional(), observed, auxiliaryReadEpoch })
+  .refine(value => !value.hasMore || !!value.cursor)
 const invitable = z.object({ serverId: id, friendIds: ids, totalFriends: z.number().int().nonnegative(), observed, auxiliaryReadEpoch })
   .refine(value => value.totalFriends >= value.friendIds.length)
 const search = z.object({ ids, observed, auxiliaryReadEpoch })

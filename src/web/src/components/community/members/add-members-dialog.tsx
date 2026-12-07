@@ -90,6 +90,10 @@ export function AddMembersDialog({
   subtitle,
   candidates,
   queryState,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
+  onSearch,
   onAdd,
   onClose,
 }: {
@@ -98,6 +102,10 @@ export function AddMembersDialog({
   subtitle: string
   candidates: AddableCandidate[]
   queryState: PeoplePickerAsyncState
+  hasMore?: boolean
+  loadingMore?: boolean
+  onLoadMore?: () => void
+  onSearch?: (query: string) => void
   onAdd: (userId: string, assert?: MemberOriginalView) => Promise<unknown> | void
   onClose: () => void
 }) {
@@ -130,11 +138,12 @@ export function AddMembersDialog({
     return [...rows.values()]
   }, [candidates, attempts, source.signal])
 
+  const remoteSearch = Boolean(onSearch && query.trim())
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return visibleCandidates
+    if (!q || remoteSearch) return visibleCandidates
     return visibleCandidates.filter((m) => (m.name ?? "").toLowerCase().includes(q))
-  }, [visibleCandidates, query])
+  }, [visibleCandidates, query, remoteSearch])
 
   const pickerState = resolvePeoplePickerViewState({
     resolved: queryState.resolved,
@@ -183,7 +192,11 @@ export function AddMembersDialog({
             <Search aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value
+                setQuery(next)
+                onSearch?.(next)
+              }}
               placeholder="Search members"
               className="h-10 rounded-xl pl-9.5 text-sm"
             />
@@ -227,6 +240,19 @@ export function AddMembersDialog({
                 )
               })}
             </div>
+            {hasMore && onLoadMore && (
+              <div className="flex justify-center pt-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={loadingMore}
+                  onClick={() => { source.capture()(); onLoadMore() }}
+                >
+                  {loadingMore ? "Loading…" : "Load more"}
+                </Button>
+              </div>
+            )}
           </PeoplePickerBody>
         </ScrollArea>
       </DialogContent>

@@ -46,13 +46,14 @@ export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx
   if (!resolved.ok) return writeError(resolved.error, resolved.status)
   const limit = parseBoundedInt(req.nextUrl.searchParams.get("limit"), 200, 200)
   const cursor = req.nextUrl.searchParams.get("cursor")?.trim() || undefined
+  const q = req.nextUrl.searchParams.get("q")?.trim() || undefined
   return readCommunityMembers(
     db,
     resolved.value.target.channelId,
     ctx.actor.userId,
     req.nextUrl.searchParams.get("relation"),
     COMMUNITY_RESOURCE_CONTRACT_VERSION,
-    { limit, ...(cursor ? { cursor } : {}) },
+    { limit, ...(cursor ? { cursor } : {}), ...(q ? { q } : {}) },
   )
 })
 
@@ -249,7 +250,7 @@ async function handleBotChannelMember(
       handle: formatHandle(m.name ?? "", m.discriminator ?? "0000"),
       role: m.userId === channel.creatorId ? "owner" : "member",
       online: onlineSet.has(m.userId),
-      status: { emoji: null, text: "" },
+      status: toMemberStatus(m),
     }))
     return writeJSON({ visibility: "private", members, hasMore: false })
   }
@@ -259,14 +260,21 @@ async function handleBotChannelMember(
   if (isThread(channel.type)) {
     const userIds = await queries.communityThread.listThreadParticipantUserIds(db, channelId)
     if (!channel.serverId) {
-      const users = await queries.user.getUsersByIds(db, userIds)
+      const [users, userProfiles] = await Promise.all([
+        queries.user.getUsersByIds(db, userIds),
+        userIds.length > 0 ? queries.communityUserProfile.getProfilesByUserIds(db, userIds) : Promise.resolve([]),
+      ])
+      const profileByUser = new Map(userProfiles.map((p) => [p.userId, p]))
       const onlineSet = await fetchOnlineUserIds(env, users.map((u) => u.id), `group-thread:${channelId}`)
-      const members: ServerMember[] = users.map((u) => ({
-        handle: formatHandle(u.name ?? "", u.discriminator ?? "0000"),
-        role: "member",
-        online: onlineSet.has(u.id),
-        status: { emoji: null, text: "" },
-      }))
+      const members: ServerMember[] = users.map((u) => {
+        const profile = profileByUser.get(u.id)
+        return {
+          handle: formatHandle(u.name ?? "", u.discriminator ?? "0000"),
+          role: "member",
+          online: onlineSet.has(u.id),
+          status: toMemberStatus({ statusEmoji: profile?.statusEmoji ?? null, statusText: profile?.statusText ?? null }),
+        }
+      })
       return writeJSON({ visibility: "private", members, hasMore: false })
     }
     const members = await hydrateBotMembers(db, env, channel.serverId, userIds)

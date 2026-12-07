@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
-import { useInfiniteQuery, useMutationState, useQueryClient, replaceEqualDeep, type Query, type QueryKey, type QueryClient } from "@tanstack/react-query"
+import { useInfiniteQuery, useMutationState, useQueryClient, replaceEqualDeep, type InfiniteData, type Query, type QueryKey, type QueryClient } from "@tanstack/react-query"
 import { apiFetch, toastApiError } from "@/lib/api/client"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityMembersSnapshot } from "@/lib/community-db/sync"
@@ -74,7 +74,7 @@ export const membersPageQueryFn = (serverId: string, search = "", limit?: number
     const data = parseCommunityServerMembersRead(await apiFetch<unknown>(path, communityRequestOptions(client, token, signal, assert)), serverId, registry.accountId!, !!search)
     assert()
     if (data.hasMore && !data.cursor) throw new Error("members page missing cursor")
-    await writeCommunityProfilePatches(data.members.map((member) => communityUserProfilePatch(member.userId, member)), registry, { snapshot: profileSnapshot })
+    await writeCommunityProfilePatches(data.members.map((member) => communityUserProfilePatch(member.userId, { ...member, ...(member.isBot ? { kind: "bot" as const } : {}) })), registry, { snapshot: profileSnapshot })
     await publishCommunityMembersSnapshot(client, serverId, data.members, { token, signal })
     assert()
     return { members: data.members.map(({ id, userId }) => ({ id, userId })), hasMore: data.hasMore, cursor: data.cursor, limit: data.limit, ...("total" in data ? { total: data.total } : {}), liveRevision: protocol.liveRevision, observed: true, ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}) }
@@ -155,15 +155,12 @@ export function patchMemberWindows(client: QueryClient, event: CommunityMemberJo
 }
 
 type MemberSearchStatus = "idle" | "loading" | "loading-more" | "ready" | "empty" | "error"
-export type UseServerMembers = {
+export type UseServerMembersBase = {
   members: Member[]
   loading: boolean
   loadingMore: boolean
   hasMore: boolean
   total: number
-  isSearching: boolean
-  searchQuery: string
-  searchStatus: MemberSearchStatus
   failed: boolean
   observed: boolean
   refreshing: boolean
@@ -171,14 +168,139 @@ export type UseServerMembers = {
   displayReady: boolean
   isCurrentRead: () => boolean
   loadMore: () => void
-  reset: () => void
   refresh: () => void
+}
+export type UseServerMembers = UseServerMembersBase & {
+  isSearching: boolean
+  searchQuery: string
+  searchStatus: MemberSearchStatus
+  reset: () => void
   searchMembers: (q: string) => void
 }
 
-export function useServerMembers(serverId: string | null): UseServerMembers {
+function useProjectedServerMemberWindow(
+  serverId: string | null,
+  data: InfiniteData<MemberWindow, unknown> | undefined,
+  enabled: boolean,
+  queryState: { isRefetching: boolean; isError: boolean; isFetching: boolean },
+) {
+  const identities = useMemo(() => {
+    const seen = new Set<string>()
+    return data?.pages.flatMap((page) => page.members).filter((member) => {
+      if (seen.has(member.id)) return false
+      seen.add(member.id)
+      return true
+    }) ?? []
+  }, [data])
+  const memberUserIds = useMemo(() => identities.map((member) => member.userId), [identities])
+  const membershipProjection = useServerMemberProjection(enabled ? serverId : null, memberUserIds)
+  const profileProjection = useCanonicalProfilesProjection(enabled ? memberUserIds : [])
+  const profiles = profileProjection.data
+  const membershipByUserId = useMemo(
+    () => new Map((membershipProjection.data ?? []).map((row) => [row.userId, row])),
+    [membershipProjection.data],
+  )
+  const members = useMemo(() => {
+    return identities.flatMap((identity) => {
+      const row = membershipByUserId.get(identity.userId)
+      if (!row || row.memberId !== identity.id || !profileProjection.resourceProfiles.has(identity.userId)) return []
+      const rawProfile = profiles.get(identity.userId)
+      const profile = readCommunityProfile(rawProfile, identity.userId)
+      return [{
+        id: identity.id,
+        userId: identity.userId,
+        name: row.nickname ?? profile.name,
+        discriminator: profile.discriminator,
+        avatar: profile.avatar,
+        avatarVersion: profile.avatarVersion,
+        role: row.role as CommunityRole,
+        status: profile.presence,
+        sub: "",
+        statusEmoji: profile.statusEmoji,
+        statusText: profile.statusText,
+        ...(rawProfile?.kind ? { kind: rawProfile.kind } : {}),
+      }]
+    })
+  }, [identities, membershipByUserId, profiles, profileProjection.resourceProfiles])
+  const complete = useMemo(() => (
+    !!data && membershipProjection.isReady && membershipProjection.isEnabled && !membershipProjection.isError
+    && profileProjection.isReady && profileProjection.isEnabled && !profileProjection.isError
+    && identities.every(identity => membershipByUserId.get(identity.userId)?.memberId === identity.id
+      && profileProjection.resourceProfiles.has(identity.userId))
+  ), [data, identities, membershipByUserId, membershipProjection.isEnabled, membershipProjection.isError, membershipProjection.isReady, profileProjection.isEnabled, profileProjection.isError, profileProjection.isReady, profileProjection.resourceProfiles])
+  const projectionsReady = membershipProjection.isReady && profileProjection.isReady
+  const nonViewerUserIds = useMemo(
+    () => memberUserIds.filter((userId) => userId !== membershipProjection.registry?.accountId),
+    [memberUserIds, membershipProjection.registry?.accountId],
+  )
+  const readState = getMemberReadState(
+    enabled && !!serverId,
+    {
+      pending: !complete && (!data || queryState.isRefetching),
+      failed: !complete && (queryState.isError && !queryState.isFetching || !!data && projectionsReady),
+    },
+    [membershipProjection, profileProjection],
+    nonViewerUserIds,
+    profileProjection.resourceProfiles,
+  )
+  return { members, complete, readState, profileRegistry: profileProjection.registry }
+}
+
+export function useServerMemberBase(serverId: string | null): UseServerMembersBase {
   const queryClient = useQueryClient()
-  const source = useCommunityViewSource("server-members:" + serverId, !!serverId)
+  const source = useCommunityViewSource("server-members-base:" + serverId, !!serverId)
+  const key = communityKeys.members(serverId ?? "__none__")
+  const infinite = useInfiniteQuery({
+    queryKey: key, queryFn: membersPageQueryFn(serverId ?? "__none__"),
+    initialPageParam: null as string | null | undefined,
+    getNextPageParam: (last) => last.hasMore ? last.cursor : undefined,
+    enabled: !!serverId, subscribed: !!serverId,
+    staleTime: query => query.state.data?.pages.some(page => page.observed === false) ? 0 : Infinity, refetchOnReconnect: true,
+    structuralSharing: (previous, next) => mergeMemberWindows(queryClient, key, previous, next),
+  })
+  const projected = useProjectedServerMemberWindow(serverId, infinite.data, !!serverId, infinite)
+  const pendingKicks = useMutationState({ filters: { mutationKey: ["community", "member-command"], status: "pending" }, select: (mutation) => {
+    const variables = mutation.state.variables as { kind: string; input: { serverId: string; memberId: string } }
+    const current = queryClient.getQueryData<MembersWindowCache>(key)
+    return variables.kind === "kick" && variables.input.serverId === serverId && current?.pages.some((page) => page.members.some((member) => member.id === variables.input.memberId)) ? 1 : 0
+  } })
+  const assertView = useCallback(() => source.capture()(), [source])
+  const isCurrentRead = useCallback(() => {
+    const state = queryClient.getQueryState<MembersWindowCache>(key)
+    return !!serverId && projected.complete && getCommunityDbRegistry(queryClient) === projected.profileRegistry && state?.status === "success"
+      && !state.isInvalidated && state.data !== undefined && state.data === infinite.data && state.data.pages.every(page => page.observed === true)
+  }, [infinite.data, key, projected.complete, projected.profileRegistry, queryClient, serverId])
+  const fetchNextPage = infinite.fetchNextPage
+  const hasNextPage = infinite.hasNextPage
+  const isFetching = infinite.isFetching
+  const loadMore = useCallback(() => {
+    assertView()
+    if (hasNextPage && !isFetching) void fetchNextPage({ cancelRefetch: false })
+  }, [assertView, fetchNextPage, hasNextPage, isFetching])
+  const refresh = useCallback(() => {
+    assertView()
+    void queryClient.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
+  }, [assertView, key, queryClient])
+  return {
+    members: serverId ? projected.members : EMPTY_MEMBERS,
+    loading: projected.readState.loading,
+    observed: isCurrentRead(),
+    isCurrentRead,
+    displayReady: projected.complete,
+    refreshing: infinite.isFetching,
+    refreshFailed: projected.complete && infinite.isError && !infinite.isFetching,
+    loadingMore: infinite.isFetchingNextPage,
+    hasMore: infinite.hasNextPage,
+    total: Math.max(0, (infinite.data?.pages.at(-1)?.total ?? 0) - pendingKicks.reduce<number>((sum, value) => sum + value, 0)),
+    failed: projected.readState.failed,
+    loadMore,
+    refresh,
+  }
+}
+
+export function useServerMemberSearch(serverId: string | null, base: UseServerMembersBase): UseServerMembers {
+  const queryClient = useQueryClient()
+  const source = useCommunityViewSource("server-members-search:" + serverId, !!serverId)
   const intent = useMemo(() => createStore({ queryClient, serverId, query: "", debounced: "" }), [queryClient, serverId])
   const searchIntent = useSelector(intent, (state) => state)
   useEffect(() => {
@@ -193,15 +315,7 @@ export function useServerMembers(serverId: string | null): UseServerMembers {
   }, [intent, searchIntent.query, searchIntent.debounced, serverId, source.signal, source])
   const key = communityKeys.members(serverId ?? "__none__")
   const searching = !!serverId && !!searchIntent.query
-  const infinite = useInfiniteQuery({
-    queryKey: key, queryFn: membersPageQueryFn(serverId ?? "__none__"),
-    initialPageParam: null as string | null | undefined,
-    getNextPageParam: (last) => last.hasMore ? last.cursor : undefined,
-    enabled: !!serverId, subscribed: !!serverId,
-    staleTime: query => query.state.data?.pages.some(page => page.observed === false) ? 0 : Infinity, refetchOnReconnect: true,
-    structuralSharing: (previous, next) => mergeMemberWindows(queryClient, key, previous, next),
-  })
-  const searchKey = [...key, "search", searchIntent.debounced] as const
+  const searchKey = useMemo(() => [...key, "search", searchIntent.debounced] as const, [key, searchIntent.debounced])
   const searchReady = searching && searchIntent.query === searchIntent.debounced
   const search = useInfiniteQuery({
     queryKey: searchKey, queryFn: membersPageQueryFn(serverId ?? "__none__", searchIntent.debounced),
@@ -217,87 +331,65 @@ export function useServerMembers(serverId: string | null): UseServerMembers {
     if (!assertActive) return
     toastApiError(search.error, "Search failed", assertActive)
   }, [searchReady, search.error, search.isFetching, source])
-  const data = searching ? searchReady ? search.data : undefined : infinite.data
-  const identities = useMemo(() => {
-    const seen = new Set<string>()
-    return data?.pages.flatMap((page) => page.members).filter((member) => {
-      if (seen.has(member.id)) return false
-      seen.add(member.id)
-      return true
-    }) ?? []
-  }, [data])
-  const memberUserIds = useMemo(() => identities.map((member) => member.userId), [identities])
-  const membershipProjection = useServerMemberProjection(serverId, memberUserIds)
-  const profileProjection = useCanonicalProfilesProjection(memberUserIds)
-  const profiles = profileProjection.data
-  const membershipByUserId = useMemo(
-    () => new Map((membershipProjection.data ?? []).map((row) => [row.userId, row])),
-    [membershipProjection.data],
-  )
-  const members = useMemo(() => {
-    return identities.flatMap((identity) => {
-      const row = membershipByUserId.get(identity.userId)
-      if (!row || row.memberId !== identity.id || !profileProjection.resourceProfiles.has(identity.userId)) return []
-      const profile = readCommunityProfile(profiles.get(identity.userId), identity.userId)
-      return [{ id: identity.id, userId: identity.userId, name: row.nickname ?? profile.name, discriminator: profile.discriminator, avatar: profile.avatar, avatarVersion: profile.avatarVersion, role: row.role as CommunityRole, status: profile.presence, sub: "", statusEmoji: profile.statusEmoji, statusText: profile.statusText }]
-    })
-  }, [identities, membershipByUserId, profiles, profileProjection.resourceProfiles])
-  const active = searching ? search : infinite
-  const complete = useMemo(() => (
-    !!data && membershipProjection.isReady && membershipProjection.isEnabled && !membershipProjection.isError
-    && profileProjection.isReady && profileProjection.isEnabled && !profileProjection.isError
-    && identities.every(identity => membershipByUserId.get(identity.userId)?.memberId === identity.id
-      && profileProjection.resourceProfiles.has(identity.userId))
-  ), [data, identities, membershipByUserId, membershipProjection.isEnabled, membershipProjection.isError, membershipProjection.isReady, profileProjection.isEnabled, profileProjection.isError, profileProjection.isReady, profileProjection.resourceProfiles])
-  const projectionsReady = membershipProjection.isReady && profileProjection.isReady
-  const nonViewerUserIds = useMemo(
-    () => memberUserIds.filter((userId) => userId !== membershipProjection.registry?.accountId),
-    [memberUserIds, membershipProjection.registry?.accountId],
-  )
-  const readState = getMemberReadState(!!serverId, { pending: !complete && (!data || active.isRefetching), failed: !complete && (!searching || searchReady)
-    && (active.isError && !active.isFetching || !!data && projectionsReady) }, [membershipProjection, profileProjection], nonViewerUserIds, profileProjection.resourceProfiles)
-  const pendingKicks = useMutationState({ filters: { mutationKey: ["community", "member-command"], status: "pending" }, select: (mutation) => {
-    const variables = mutation.state.variables as { kind: string; input: { serverId: string; memberId: string } }
-    const current = queryClient.getQueryData<MembersWindowCache>(key)
-    return variables.kind === "kick" && variables.input.serverId === serverId && current?.pages.some((page) => page.members.some((member) => member.id === variables.input.memberId)) ? 1 : 0
-  } })
+  const searchData = searchReady ? search.data : undefined
+  const projectedSearch = useProjectedServerMemberWindow(serverId, searchData, searching, search)
   const assertView = useCallback(() => source.capture()(), [source])
-  const activeQueryKey = searching ? searchKey : key
-  const isCurrentRead = useCallback(() => {
-    const state = queryClient.getQueryState<MembersWindowCache>(activeQueryKey)
-    return !!serverId && complete && getCommunityDbRegistry(queryClient) === profileProjection.registry && state?.status === "success"
-      && !state.isInvalidated && state.data !== undefined && state.data === data && state.data.pages.every(page => page.observed === true)
-  }, [activeQueryKey, complete, data, profileProjection.registry, queryClient, serverId])
-  const fetchNextPage = active.fetchNextPage
-  const hasNextPage = active.hasNextPage
-  const activeIsFetching = active.isFetching
-  const loadMore = useCallback(() => {
+  const isSearchCurrentRead = useCallback(() => {
+    const state = queryClient.getQueryState<MembersWindowCache>(searchKey)
+    return !!serverId && projectedSearch.complete && getCommunityDbRegistry(queryClient) === projectedSearch.profileRegistry && state?.status === "success"
+      && !state.isInvalidated && state.data !== undefined && state.data === searchData && state.data.pages.every(page => page.observed === true)
+  }, [projectedSearch.complete, projectedSearch.profileRegistry, queryClient, searchData, searchKey, serverId])
+  const searchFetchNextPage = search.fetchNextPage
+  const searchHasNextPage = search.hasNextPage
+  const searchIsFetching = search.isFetching
+  const loadMoreSearch = useCallback(() => {
     assertView()
-    if ((!searching || searchReady) && hasNextPage && !activeIsFetching) void fetchNextPage({ cancelRefetch: false })
-  }, [activeIsFetching, assertView, fetchNextPage, hasNextPage, searchReady, searching])
+    if (searchReady && searchHasNextPage && !searchIsFetching) void searchFetchNextPage({ cancelRefetch: false })
+  }, [assertView, searchFetchNextPage, searchHasNextPage, searchIsFetching, searchReady])
   const reset = useCallback(() => {
     assertView()
     intent.setState((state) => ({ ...state, query: "", debounced: "" }))
   }, [assertView, intent])
-  const refresh = useCallback(() => {
-    assertView()
-    void queryClient.invalidateQueries({ queryKey: key }, { cancelRefetch: false })
-  }, [assertView, key, queryClient])
   const searchMembers = useCallback((query: string) => {
     try { assertView() } catch { return }
     intent.setState((state) => { const trimmed = query.trim(); return state.query === trimmed ? state : { ...state, query: trimmed, debounced: trimmed ? state.debounced : "" } })
   }, [assertView, intent])
+
+  const searchFailed = searching && searchReady && projectedSearch.readState.failed
+  const searchLoading = searching && (!searchReady || projectedSearch.readState.loading)
+  if (!searching) {
+    return {
+      ...base,
+      isSearching: false,
+      searchQuery: "",
+      searchStatus: "idle",
+      reset,
+      searchMembers,
+    }
+  }
   return {
-    members: serverId ? members : EMPTY_MEMBERS, loading: readState.loading,
-    observed: isCurrentRead(), isCurrentRead, displayReady: complete, refreshing: active.isFetching, refreshFailed: complete && active.isError && !active.isFetching,
-    loadingMore: active.isFetchingNextPage, hasMore: active.hasNextPage,
-    total: Math.max(0, (infinite.data?.pages.at(-1)?.total ?? 0) - pendingKicks.reduce<number>((sum, value) => sum + value, 0)), isSearching: searching,
-    searchQuery: searching ? searchIntent.query : "",
-    searchStatus: !searching ? "idle" : !searchReady ? "loading" : search.isFetchingNextPage ? "loading-more" : search.isFetching ? "loading" : readState.failed || active.isError ? "error" : readState.loading ? "loading" : members.length ? "ready" : "empty",
-    failed: readState.failed,
-    loadMore,
+    members: projectedSearch.members,
+    loading: searchLoading,
+    observed: isSearchCurrentRead(),
+    isCurrentRead: isSearchCurrentRead,
+    displayReady: projectedSearch.complete,
+    refreshing: search.isFetching,
+    refreshFailed: projectedSearch.complete && search.isError && !search.isFetching,
+    loadingMore: search.isFetchingNextPage,
+    hasMore: search.hasNextPage,
+    total: base.total,
+    isSearching: true,
+    searchQuery: searchIntent.query,
+    searchStatus: !searchReady ? "loading" : search.isFetchingNextPage ? "loading-more" : search.isFetching ? "loading" : searchFailed || search.isError ? "error" : searchLoading ? "loading" : projectedSearch.members.length ? "ready" : "empty",
+    failed: searchFailed,
+    loadMore: loadMoreSearch,
     reset,
-    refresh,
+    refresh: base.refresh,
     searchMembers,
   }
+}
+
+export function useServerMembers(serverId: string | null): UseServerMembers {
+  const base = useServerMemberBase(serverId)
+  return useServerMemberSearch(serverId, base)
 }

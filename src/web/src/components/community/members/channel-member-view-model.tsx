@@ -21,7 +21,7 @@ import {
   useChannelMembers,
   useRemoveChannelMember,
 } from "@/hooks/community/use-channel-members"
-import { useServerMembers } from "@/hooks/community/use-server-members"
+import { useServerMemberBase, useServerMemberSearch } from "@/hooks/community/use-server-members"
 import { useViewerServerRole } from "@/hooks/community/use-servers"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import {
@@ -110,9 +110,12 @@ export function useChannelMemberViewModel({
     && accessAllowed
     && currentServer,
   )
-  const localMembersHook = useServerMembers(!useSharedMembers && accessAllowed && currentServer ? serverId : null)
+  const localBaseMembersHook = useServerMemberBase(!useSharedMembers && accessAllowed && currentServer ? serverId : null)
   const myRole = useViewerServerRole(roleDisplayAllowed && currentServer ? serverId : null, currentUser.id)
-  const membersHook = useSharedMembers ? sharedServer!.membersHook : localMembersHook
+  const baseMembersHook = useSharedMembers ? sharedServer!.membersHook : localBaseMembersHook
+  const searchServerId = accessAllowed && currentServer ? serverId : null
+  const panelMembersHook = useServerMemberSearch(searchServerId, baseMembersHook)
+  const composerMembersHook = useServerMemberSearch(searchServerId, baseMembersHook)
   const source = useCommunityViewSource(`channel-members:${serverId}:${channelId}`, accessAllowed)
   const leaveSource = useCommunityViewSource(`channel-leave:${serverId}:${channelId}`, routeActive)
   const originalView = useCallback((caller?: MemberOriginalView) => {
@@ -123,7 +126,8 @@ export function useChannelMemberViewModel({
     const local = leaveSource.capture()
     return Object.assign(() => { local.assertOwner(); caller?.() }, { signal: caller?.signal ?? local.signal })
   }, [leaveSource])
-  const members = membersHook.members
+  const panelServerMembers = panelMembersHook.members
+  const composerServerMembers = composerMembersHook.members
   const [memberUi, setMemberUi] = useAtom(useCreateAtom({ channelId, query: "", dialogOpen: false }))
   const memberQuery = memberUi.channelId === channelId ? memberUi.query : ""
   const manageMembersOpen = memberUi.channelId === channelId && memberUi.dialogOpen
@@ -156,6 +160,12 @@ export function useChannelMemberViewModel({
   const parentChannelMembersHook = useChannelMembers(
     parentChannelId ?? "",
     accessAllowed && !!parentChannelId && (manageMembersOpen || currentChannelPrivate),
+    serverId,
+    "access",
+  )
+  const privateComposerChannelMembersHook = useChannelMembers(
+    channelId,
+    accessAllowed && currentChannelPrivate && !isNotifyUnit,
     serverId,
     "access",
   )
@@ -220,28 +230,37 @@ export function useChannelMemberViewModel({
   )
   const setMemberRoleMut = useSetMemberRole()
   const kickMemberMut = useKickMember()
-  const profileIds = useMemo(() => [...new Set([...members.map((member) => member.userId), ...channelMembersHook.members.map((member) => member.userId), ...parentChannelMembersHook.members.map((member) => member.userId), ...addableMembers.map((member) => member.userId)])], [members, channelMembersHook.members, parentChannelMembersHook.members, addableMembers])
+  const profileIds = useMemo(() => [...new Set([
+    ...panelServerMembers.map((member) => member.userId),
+    ...composerServerMembers.map((member) => member.userId),
+    ...channelMembersHook.members.map((member) => member.userId),
+    ...privateComposerChannelMembersHook.members.map((member) => member.userId),
+    ...parentChannelMembersHook.members.map((member) => member.userId),
+    ...addableMembers.map((member) => member.userId),
+  ])], [panelServerMembers, composerServerMembers, channelMembersHook.members, privateComposerChannelMembersHook.members, parentChannelMembersHook.members, addableMembers])
   const profilesByUserId = useCanonicalProfilesByUserId(profileIds)
 
   const panelMembers = useMemo(() => {
     const query = memberQuery.trim().toLowerCase()
+    const remoteSearch = channelMembersHook.isSearching
     const matches = (name: string, discriminator?: string | null) =>
-      !query || name.toLowerCase().includes(query) || (discriminator ?? "").toLowerCase().includes(query)
+      !query || remoteSearch || name.toLowerCase().includes(query) || (discriminator ?? "").toLowerCase().includes(query)
     const withPresence = (member: {
       userId: string
+      nickname?: string | null
       sub: string
       role?: Role | null
       isCreator?: boolean
       source?: Member["source"]
+      kind?: Member["kind"]
     }): Member => {
-      const profile = readCommunityProfile(
-        profilesByUserId.get(member.userId),
-        member.userId,
-      )
+      const rawProfile = profilesByUserId.get(member.userId)
+      const profile = readCommunityProfile(rawProfile, member.userId)
+      const kind = rawProfile?.kind ?? member.kind
       return {
         id: member.userId,
         userId: member.userId,
-        name: profile.name,
+        name: member.nickname || profile.name,
         discriminator: profile.discriminator,
         avatar: profile.avatar,
         avatarVersion: profile.avatarVersion,
@@ -252,6 +271,7 @@ export function useChannelMemberViewModel({
         statusText: profile.statusText,
         isCreator: member.isCreator,
         source: member.source,
+        ...(kind ? { kind } : {}),
       }
     }
 
@@ -260,80 +280,103 @@ export function useChannelMemberViewModel({
         .map((member) => withPresence({ ...member, source: undefined }))
         .filter((member) => matches(member.name, member.discriminator))
     }
-    if (!currentChannelPrivate) return members
+    if (!currentChannelPrivate) return panelServerMembers
     return channelMembersHook.members
       .map(withPresence)
       .filter((member) => matches(member.name, member.discriminator))
   }, [
+    channelMembersHook.isSearching,
     channelMembersHook.members,
     currentChannelPrivate,
     isNotifyUnit,
     memberQuery,
-    members,
+    panelServerMembers,
     profilesByUserId,
   ])
 
-  const composerMemberSource = isNotifyUnit ? parentChannelMembersHook : channelMembersHook
+  const composerMemberSource = isNotifyUnit ? parentChannelMembersHook : privateComposerChannelMembersHook
   const composerMembers = useMemo(() => {
     if (!accessAllowed) return []
     if (!currentChannelPrivate) {
-      return members.filter((member) => member.userId !== currentUser.id)
+      return composerServerMembers.filter((member) => member.userId !== currentUser.id)
     }
     return composerMemberSource.members
       .filter((member): member is typeof member & { role: Role } => member.role !== null)
       .filter((member) => member.userId !== currentUser.id)
       .map((member) => {
-        const profile = readCommunityProfile(
-          composerMemberSource.profiles.get(member.userId),
-          member.userId,
-        )
+        const rawProfile = composerMemberSource.profiles.get(member.userId)
+        const profile = readCommunityProfile(rawProfile, member.userId)
+        const kind = rawProfile?.kind ?? member.kind
         return {
           ...member,
-          name: profile.name,
+          name: member.nickname || profile.name,
           discriminator: profile.discriminator,
           avatar: profile.avatar,
           avatarVersion: profile.avatarVersion,
           status: profile.presence,
           statusEmoji: profile.statusEmoji,
           statusText: profile.statusText,
+          ...(kind ? { kind } : {}),
         }
       })
   }, [
     accessAllowed,
     composerMemberSource.members,
     composerMemberSource.profiles,
+    composerServerMembers,
     currentChannelPrivate,
     currentUser.id,
-    members,
   ])
 
+  const retryComposerChannelMembers = useCallback(() => {
+    void composerMemberSource.refetch()
+  }, [composerMemberSource])
   const composerMentionCandidates = useMemo<MentionCandidateSource | undefined>(
     () => currentChannelPrivate
-      ? { loading: composerMemberSource.loading, failed: composerMemberSource.failed }
+      ? {
+          loading: composerMemberSource.loading,
+          failed: composerMemberSource.failed,
+          ...(composerMemberSource.hasMore ? { hasMore: true, loadMore: composerMemberSource.loadMore } : {}),
+          ...(composerMemberSource.loadingMore ? { loadingMore: true } : {}),
+          ...(composerMemberSource.hasMore || composerMemberSource.isSearching
+            ? {
+                search: composerMemberSource.searchMembers,
+                searchQuery: composerMemberSource.searchQuery,
+                retry: retryComposerChannelMembers,
+              }
+            : {}),
+        }
       : {
-          loading: membersHook.loading,
-          loadingMore: membersHook.loadingMore,
-          hasMore: membersHook.hasMore,
-          failed: membersHook.failed,
-          searchQuery: membersHook.searchQuery,
-          searchStatus: membersHook.searchStatus,
-          loadMore: membersHook.loadMore,
-          retry: membersHook.refresh,
-          search: membersHook.searchMembers,
+          loading: composerMembersHook.loading,
+          loadingMore: composerMembersHook.loadingMore,
+          hasMore: composerMembersHook.hasMore,
+          failed: composerMembersHook.failed,
+          searchQuery: composerMembersHook.searchQuery,
+          searchStatus: composerMembersHook.searchStatus,
+          loadMore: composerMembersHook.loadMore,
+          retry: composerMembersHook.refresh,
+          search: composerMembersHook.searchMembers,
         },
     [
       currentChannelPrivate,
       composerMemberSource.loading,
       composerMemberSource.failed,
-      membersHook.failed,
-      membersHook.hasMore,
-      membersHook.loadMore,
-      membersHook.refresh,
-      membersHook.loading,
-      membersHook.loadingMore,
-      membersHook.searchMembers,
-      membersHook.searchQuery,
-      membersHook.searchStatus,
+      composerMemberSource.hasMore,
+      composerMemberSource.loadingMore,
+      composerMemberSource.loadMore,
+      composerMemberSource.isSearching,
+      composerMemberSource.searchMembers,
+      composerMemberSource.searchQuery,
+      retryComposerChannelMembers,
+      composerMembersHook.failed,
+      composerMembersHook.hasMore,
+      composerMembersHook.loadMore,
+      composerMembersHook.refresh,
+      composerMembersHook.loading,
+      composerMembersHook.loadingMore,
+      composerMembersHook.searchMembers,
+      composerMembersHook.searchQuery,
+      composerMembersHook.searchStatus,
     ],
   )
 
@@ -368,7 +411,7 @@ export function useChannelMemberViewModel({
     }
   }, [canLeaveChannel, currentUser.id, leaveSource, removeMember, channelMembersHook])
   const isChannelMembersCurrentRead = channelMembersHook.isCurrentRead
-  const isMembersCurrentRead = membersHook.isCurrentRead
+  const isMembersCurrentRead = panelMembersHook.isCurrentRead
   const manageContext = useMemo(() => scopedDrawer
     ? {
         viewerUserId: currentUser.id,
@@ -387,10 +430,13 @@ export function useChannelMemberViewModel({
       }
     : undefined, [channelMembersHook.observed, channelName, currentChannelMeta?.name, currentUser.id, isChannelMembersCurrentRead, isNotifyUnit, leaveView, originalView, removeMember, scopedDrawer, viewerIsUnitCreator])
 
+  const searchChannelMembers = channelMembersHook.searchMembers
+  const channelHasMoreOrSearching = channelMembersHook.hasMore || channelMembersHook.isSearching
   const searchLocalMembers = useCallback((query: string) => {
     setMemberUi(current => current.channelId === channelId && current.query === query ? current
       : { channelId, query, dialogOpen: current.channelId === channelId && current.dialogOpen })
-  }, [channelId, setMemberUi])
+    if (channelHasMoreOrSearching) searchChannelMembers?.(query)
+  }, [channelHasMoreOrSearching, channelId, searchChannelMembers, setMemberUi])
 
   const retryScopedMembers = useCallback(() => { void refetchParticipantMembers() }, [refetchParticipantMembers])
   const openManageMembers = useCallback(() => {
@@ -415,16 +461,16 @@ export function useChannelMemberViewModel({
   const memberPanelProps = useMemo<ChannelMemberPanelProps>(() => ({
     memberScopeId: `${serverId}:${channelId}`,
     members: panelMembers,
-    membersLoading: scopedDrawer ? channelMembersHook.loading : membersHook.loading,
-    membersKnown: scopedDrawer ? channelMembersHook.data !== undefined : membersHook.displayReady,
-    memberActionsEnabled: scopedDrawer ? channelMembersHook.observed : membersHook.observed,
-    membersFailed: scopedDrawer ? channelMembersHook.failed || channelMembersHook.isError : membersHook.failed || membersHook.refreshFailed,
-    membersRefreshing: scopedDrawer ? channelMembersHook.isFetching : membersHook.refreshing,
-    onRetryMembers: scopedDrawer ? retryScopedMembers : membersHook.refresh,
-    membersLoadingMore: scopedDrawer ? false : membersHook.loadingMore,
-    membersHasMore: scopedDrawer ? false : membersHook.hasMore,
-    onLoadMoreMembers: scopedDrawer ? undefined : membersHook.loadMore,
-    onSearchMembers: scopedDrawer ? searchLocalMembers : membersHook.searchMembers,
+    membersLoading: scopedDrawer ? channelMembersHook.loading : panelMembersHook.loading,
+    membersKnown: scopedDrawer ? channelMembersHook.data !== undefined : panelMembersHook.displayReady,
+    memberActionsEnabled: scopedDrawer ? channelMembersHook.observed : panelMembersHook.observed,
+    membersFailed: scopedDrawer ? channelMembersHook.failed || channelMembersHook.isError : panelMembersHook.failed || panelMembersHook.refreshFailed,
+    membersRefreshing: scopedDrawer ? channelMembersHook.isFetching : panelMembersHook.refreshing,
+    onRetryMembers: scopedDrawer ? retryScopedMembers : panelMembersHook.refresh,
+    membersLoadingMore: scopedDrawer ? Boolean(channelMembersHook.loadingMore) : panelMembersHook.loadingMore,
+    membersHasMore: scopedDrawer ? Boolean(channelMembersHook.hasMore) : panelMembersHook.hasMore,
+    onLoadMoreMembers: scopedDrawer ? channelMembersHook.loadMore : panelMembersHook.loadMore,
+    onSearchMembers: scopedDrawer ? searchLocalMembers : panelMembersHook.searchMembers,
     onAddMember: scopedDrawer ? openManageMembers : undefined,
     manageContext,
     myRole,
@@ -434,22 +480,25 @@ export function useChannelMemberViewModel({
     channelId,
     channelMembersHook.data,
     channelMembersHook.failed,
+    channelMembersHook.hasMore,
     channelMembersHook.isError,
     channelMembersHook.isFetching,
+    channelMembersHook.loadMore,
     channelMembersHook.loading,
+    channelMembersHook.loadingMore,
     channelMembersHook.observed,
     manageContext,
-    membersHook.displayReady,
-    membersHook.failed,
-    membersHook.hasMore,
-    membersHook.loadMore,
-    membersHook.loading,
-    membersHook.loadingMore,
-    membersHook.observed,
-    membersHook.refresh,
-    membersHook.refreshFailed,
-    membersHook.refreshing,
-    membersHook.searchMembers,
+    panelMembersHook.displayReady,
+    panelMembersHook.failed,
+    panelMembersHook.hasMore,
+    panelMembersHook.loadMore,
+    panelMembersHook.loading,
+    panelMembersHook.loadingMore,
+    panelMembersHook.observed,
+    panelMembersHook.refresh,
+    panelMembersHook.refreshFailed,
+    panelMembersHook.refreshing,
+    panelMembersHook.searchMembers,
     myRole,
     onKickMember,
     onSetRole,
@@ -476,6 +525,10 @@ export function useChannelMemberViewModel({
           title={`Add participants to /${currentChannelMeta?.name ?? channelName}`}
           subtitle="Added people are notified of new replies. Anyone with access can already read it."
           candidates={candidates}
+          hasMore={Boolean(parentChannelMembersHook.hasMore)}
+          loadingMore={Boolean(parentChannelMembersHook.loadingMore)}
+          onLoadMore={parentChannelMembersHook.loadMore}
+          onSearch={parentChannelMembersHook.hasMore || parentChannelMembersHook.isSearching ? parentChannelMembersHook.searchMembers : undefined}
           queryState={{
             resolved: participantCandidatesResolved,
             actionable: channelMembersHook.observed && parentChannelMembersHook.observed,
@@ -503,11 +556,15 @@ export function useChannelMemberViewModel({
         title={`Add members to /${channelName}`}
         subtitle="Added members can see and post here."
         candidates={candidates}
+        hasMore={Boolean(addableChannelMembers.hasMore)}
+        loadingMore={Boolean(addableChannelMembers.loadingMore)}
+        onLoadMore={addableChannelMembers.loadMore}
+        onSearch={addableChannelMembers.hasMore || addableChannelMembers.isSearching ? addableChannelMembers.searchMembers : undefined}
         queryState={{
           resolved: addableMembersData !== undefined,
           actionable: addableChannelMembers.observed,
           loading: addableMembersLoading,
-          error: addableMembersError,
+          error: addableMembersError || Boolean(addableChannelMembers.failed),
           retrying: addableMembersFetching,
           retry: () => { void refetchAddableMembers() },
         }}
@@ -520,7 +577,7 @@ export function useChannelMemberViewModel({
     )
   }, [manageMembersOpen, isNotifyUnit, addableMembers, serverId, channelId, channelName, addableMembersData, addableMembersLoading, addableMembersError, addableMembersFetching, participantMembersData, parentMembersData, currentChannelMeta?.name, participantCandidatesResolved, participantCandidatesLoading, participantCandidatesError, participantCandidatesRetrying, retryParticipantCandidates, currentUser.id, addThreadParticipantMut, originalView, setMemberUi, memberQuery, refetchAddableMembers, addChannelMemberMut, channelMembersHook, parentChannelMembersHook, addableChannelMembers])
 
-  const localResolveUserName = useMemoizedMemberNameResolver(useSharedMembers ? [] : membersHook.members)
+  const localResolveUserName = useMemoizedMemberNameResolver(useSharedMembers ? [] : baseMembersHook.members)
   const resolveUserName = useSharedMembers ? sharedServer!.resolveUserName : localResolveUserName
 
   return {

@@ -442,6 +442,57 @@ export function formatFollowingBotAbsoluteTime(iso: string): string {
   }
 }
 
+function mergeFollowingBotWithCanonicalIdentity(
+  bot: ChannelFollowingBot,
+  liveProfiles: ReadonlyMap<string, { name?: string; avatar?: string | null }>,
+): ChannelFollowingBot {
+  const profile = liveProfiles.get(bot.id)
+  if (!profile) return bot
+  const name = profile.name || bot.name
+  const avatar = profile.avatar !== undefined ? profile.avatar : bot.avatar
+  if (name === bot.name && avatar === bot.avatar) {
+    return bot
+  }
+  return { ...bot, name, avatar }
+}
+
+function useCanonicalSidebarFollowingBots(
+  rawChannels: Record<string, ChannelFollowingBot[]> | undefined,
+  active: boolean,
+): Record<string, ChannelFollowingBot[]> {
+  const botIds = useMemo(() => {
+    if (!rawChannels) return EMPTY_IDS
+    const ids = new Set<string>()
+    for (const list of Object.values(rawChannels)) {
+      for (const bot of list) ids.add(bot.id)
+    }
+    return ids.size > 0 ? [...ids] : EMPTY_IDS
+  }, [rawChannels])
+  const liveProfiles = useCanonicalIdentitiesByUserId(botIds, active && botIds.length > 0)
+
+  return useMemo(() => {
+    if (!rawChannels) return EMPTY_SIDEBAR_MAP
+    if (liveProfiles.size === 0) return rawChannels
+    let changed = false
+    const next: Record<string, ChannelFollowingBot[]> = {}
+    for (const [channelId, list] of Object.entries(rawChannels)) {
+      let listChanged = false
+      const merged = list.map((bot) => {
+        const updated = mergeFollowingBotWithCanonicalIdentity(bot, liveProfiles)
+        if (updated !== bot) listChanged = true
+        return updated
+      })
+      if (listChanged) {
+        changed = true
+        next[channelId] = sortFollowingBots(merged)
+      } else {
+        next[channelId] = list
+      }
+    }
+    return changed ? next : rawChannels
+  }, [liveProfiles, rawChannels])
+}
+
 export function useChannelFollowingBots(
   channelId: string | null,
   options?: { enabled?: boolean },
@@ -481,16 +532,7 @@ export function useChannelFollowingBots(
 
   const bots = useMemo(() => {
     if (rawBots.length === 0) return EMPTY_BOTS
-    const merged = rawBots.map((bot) => {
-      const profile = liveProfiles.get(bot.id)
-      if (!profile) return bot
-      const name = profile.name || bot.name
-      const avatar = profile.avatar ?? bot.avatar
-      if (name === bot.name && avatar === bot.avatar) {
-        return bot
-      }
-      return { ...bot, name, avatar }
-    })
+    const merged = rawBots.map((bot) => mergeFollowingBotWithCanonicalIdentity(bot, liveProfiles))
     return sortFollowingBots(merged)
   }, [liveProfiles, rawBots])
 
@@ -526,7 +568,7 @@ export function useServerFollowingBots(
     enabled: active,
     staleTime: FOLLOWING_BOTS_STALE_MS,
   })
-  return query.data?.channels ?? EMPTY_SIDEBAR_MAP
+  return useCanonicalSidebarFollowingBots(query.data?.channels, active)
 }
 
 export function useDmFollowingBots(
@@ -544,7 +586,7 @@ export function useDmFollowingBots(
     enabled: active,
     staleTime: FOLLOWING_BOTS_STALE_MS,
   })
-  return query.data?.channels ?? EMPTY_SIDEBAR_MAP
+  return useCanonicalSidebarFollowingBots(query.data?.channels, active)
 }
 
 export function useChannelFollowingBotsDrawerState(channelId: string | null) {

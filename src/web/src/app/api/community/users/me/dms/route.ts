@@ -37,6 +37,8 @@ export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
       discriminator: r.otherUserDiscriminator,
       avatar: canonicalUserImage(r.otherUserId, r.otherUserImage, r.otherUserAvatarVersion),
       avatarVersion: r.otherUserAvatarVersion,
+      statusEmoji: r.otherUserStatusEmoji ?? null,
+      statusText: r.otherUserStatusText ?? null,
       ...(r.otherUserIsBot === true
         ? {
             kind: "bot" as const,

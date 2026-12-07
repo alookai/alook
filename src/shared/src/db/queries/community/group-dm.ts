@@ -3,6 +3,7 @@ import { nanoid } from "nanoid";
 import {
   communityChannel,
   communityChannelMember,
+  communityUserProfile,
 } from "../../community-schema";
 import { user } from "../../schema";
 import {
@@ -201,9 +202,12 @@ export async function listGroupDmMembersWithMeta(
       avatarVersion: user.avatarVersion,
       isBot: user.isBot,
       ownerUserId: user.ownerUserId,
+      statusEmoji: communityUserProfile.statusEmoji,
+      statusText: communityUserProfile.statusText,
     })
     .from(communityChannelMember)
     .crossJoin(user)
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
     .where(
       and(
         eq(communityChannelMember.channelId, channelId),
@@ -275,9 +279,12 @@ async function hydrateGroupDmSummaries(
       avatarVersion: user.avatarVersion,
       isBot: user.isBot,
       ownerUserId: user.ownerUserId,
+      statusEmoji: communityUserProfile.statusEmoji,
+      statusText: communityUserProfile.statusText,
     })
     .from(communityChannelMember)
     .crossJoin(user)
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
     .where(
       and(
         inArray(communityChannelMember.channelId, jsonTextSet(db, groupIds)),

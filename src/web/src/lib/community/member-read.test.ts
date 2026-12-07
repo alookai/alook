@@ -1,11 +1,15 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-const mocks = vi.hoisted(() => ({ access: vi.fn(), channel: vi.fn(), participants: vi.fn(), audience: vi.fn(), users: vi.fn(), serverMembers: vi.fn(), resolve: vi.fn() }))
+const mocks = vi.hoisted(() => ({ access: vi.fn(), channel: vi.fn(), participants: vi.fn(), audience: vi.fn(), users: vi.fn(), usersInternal: vi.fn(), groupMembers: vi.fn(), serverMembers: vi.fn(), userProfiles: vi.fn(), resolve: vi.fn() }))
 vi.mock("./permissions", () => ({ requireMessageSurfaceAccess: mocks.access }))
 vi.mock("@alook/shared", async (original) => ({ ...await original<typeof import("@alook/shared")>(), queries: {
   communityChannel: { getChannelForMember: mocks.channel, listChannelMemberUserIds: mocks.audience },
-  communityThread: { listThreadParticipants: mocks.participants }, user: { getUsersByIds: mocks.users },
-  communityMember: { getMembersByUserIds: mocks.serverMembers }, communityMembersResolver: { resolveScopeMembers: mocks.resolve },
+  communityGroupDm: { listGroupDmMembersWithMeta: mocks.groupMembers },
+  communityThread: { listThreadParticipants: mocks.participants },
+  user: { getUsersByIds: mocks.users, getUsersByIdsInternal: mocks.usersInternal },
+  communityMember: { getMembersByUserIds: mocks.serverMembers },
+  communityUserProfile: { getProfilesByUserIds: mocks.userProfiles },
+  communityMembersResolver: { resolveScopeMembers: mocks.resolve },
 } }))
 import { readCommunityMembers } from "./member-read"
 beforeEach(() => {
@@ -14,7 +18,10 @@ beforeEach(() => {
   mocks.channel.mockResolvedValue({ id: "dm", type: "dm", serverId: null, creatorId: null })
   mocks.audience.mockResolvedValue(["viewer", "peer"])
   mocks.participants.mockResolvedValue([])
+  mocks.groupMembers.mockResolvedValue([])
+  mocks.userProfiles.mockResolvedValue([])
   mocks.users.mockResolvedValue(["viewer", "peer"].map((id) => ({ id, name: id, discriminator: "1234", image: null, avatarVersion: 0, email: "private@example.test" })))
+  mocks.usersInternal.mockResolvedValue([])
 })
 describe("common member relations", () => {
   it("keeps the current notify roster distinct from readable users", async () => {
@@ -64,5 +71,56 @@ describe("common member relations", () => {
     mocks.access.mockResolvedValue({ ok: false, status: 403, error: "blocked" })
     expect((await readCommunityMembers({} as never, "dm", "viewer", "access")).status).toBe(403)
     expect(mocks.audience).not.toHaveBeenCalled()
+  })
+  it("seeds statusEmoji and statusText for DM and group_dm members via communityUserProfile", async () => {
+    mocks.access.mockResolvedValue({ ok: true, value: { surface: "group_dm" } })
+    mocks.channel.mockResolvedValue({ id: "grp_1", type: "group_dm", serverId: null, creatorId: "viewer" })
+    mocks.groupMembers.mockResolvedValue([
+      { userId: "viewer", source: "explicit", name: "Viewer", addedBy: null, addedAt: "2026-12-07T00:00:00Z" },
+      { userId: "peer", source: "added", name: "Peer", addedBy: "viewer", addedAt: "2026-12-07T00:01:00Z" },
+    ])
+    mocks.usersInternal.mockResolvedValue([
+      { id: "viewer", name: "Viewer", discriminator: "0001", image: null, avatarVersion: 0, isBot: false, ownerUserId: null },
+      { id: "peer", name: "Peer", discriminator: "0002", image: null, avatarVersion: 0, isBot: true, ownerUserId: "viewer" },
+    ])
+    mocks.userProfiles.mockResolvedValue([
+      { userId: "peer", statusEmoji: "🔥", statusText: "On fire" },
+    ])
+    const response = await readCommunityMembers({} as never, "grp_1", "viewer", "access")
+    const body = await response.json()
+    expect(body.profiles).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "peer", kind: "bot", ownedByViewer: true, statusEmoji: "🔥", statusText: "On fire" }),
+      ]),
+    )
+    expect(mocks.userProfiles).toHaveBeenCalledWith({}, ["viewer", "peer"])
+  })
+  it("forwards cursor and q search pagination and exposes owned bot kind on server channels", async () => {
+    mocks.access.mockResolvedValue({ ok: true, value: { surface: "channel", channel: { id: "priv", type: "text", serverId: "srv_1", creatorId: "viewer" } } })
+    mocks.resolve.mockResolvedValue([
+      { userId: "u_205", source: "explicit" },
+      { userId: "bot_1", source: "explicit" },
+    ])
+    mocks.users.mockResolvedValue([
+      { id: "u_205", name: "Target205", discriminator: "0205", image: null, avatarVersion: 0 },
+      { id: "bot_1", name: "HelperBot", discriminator: "0999", image: null, avatarVersion: 0 },
+    ])
+    mocks.serverMembers.mockResolvedValue([
+      { id: "mem_205", userId: "u_205", role: "member", statusEmoji: null, statusText: null, userIsBot: false, userOwnerUserId: null },
+      { id: "mem_bot", userId: "bot_1", role: "member", statusEmoji: "🤖", statusText: "Ready", userIsBot: true, userOwnerUserId: "viewer" },
+    ])
+    const response = await readCommunityMembers({} as never, "priv", "viewer", "access", undefined, { limit: 1, cursor: "u_200", q: "Target" })
+    const body = await response.json()
+    expect(mocks.resolve).toHaveBeenCalledWith({}, "priv", { limit: 2, cursor: "u_200", q: "Target" })
+    expect(body.page).toEqual({ hasMore: true, nextCursor: "u_205" })
+    expect(body.members).toHaveLength(1)
+
+    const fullResponse = await readCommunityMembers({} as never, "priv", "viewer", "access", undefined, { limit: 10 })
+    const fullBody = await fullResponse.json()
+    expect(fullBody.profiles).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "bot_1", kind: "bot", ownedByViewer: true, statusEmoji: "🤖", statusText: "Ready" }),
+      ]),
+    )
   })
 })

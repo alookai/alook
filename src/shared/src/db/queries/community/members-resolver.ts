@@ -1,10 +1,12 @@
-import { and, asc, eq, gt, inArray } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   communityChannel,
   communityServerMember,
 } from "../../community-schema";
+import { user } from "../../schema";
 import type { Database } from "../../index";
 import { jsonTextSet } from "../_json-set";
+import { escapeLikePattern } from "../../../utils/sql-like";
 import type { CommunityRole } from "../../../utils/community-roles";
 import {
   canManageServer,
@@ -196,7 +198,7 @@ export async function resolveScopeMemberUserIds(
 export async function resolveScopeMembers(
   db: Database,
   scopeId: string,
-  opts?: { limit?: number; cursor?: string }
+  opts?: { limit?: number; cursor?: string; q?: string }
 ): Promise<ScopeMember[]> {
   const target = await db
     .select({
@@ -211,8 +213,38 @@ export async function resolveScopeMembers(
   if (target.length === 0) return [];
   const serverId = target[0]!.serverId;
   const isPrivate = await isChannelPrivate(db, scopeId);
+  const queryText = opts?.q?.trim();
 
   if (!isPrivate) {
+    if (queryText) {
+      const pattern = `${escapeLikePattern(queryText)}%`;
+      const conditions = [
+        eq(communityServerMember.serverId, serverId),
+        isNull(user.deletedAt),
+        or(
+          sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
+          sql`${user.email} LIKE ${pattern} ESCAPE '\\'`,
+        )!,
+      ];
+      if (opts?.cursor) {
+        conditions.push(gt(communityServerMember.userId, opts.cursor));
+      }
+      const searchQuery = db
+        .select({ userId: communityServerMember.userId, role: communityServerMember.role })
+        .from(communityServerMember)
+        .innerJoin(user, eq(user.id, communityServerMember.userId))
+        .where(and(...conditions))
+        .orderBy(asc(communityServerMember.userId));
+      const rows = opts?.limit !== undefined ? await searchQuery.limit(opts.limit) : await searchQuery;
+      return rows.map((r) => {
+        const role = (r.role as CommunityRole) ?? "member";
+        return {
+          userId: r.userId,
+          role,
+          source: canManageServer(role) ? "admin" : "inherited",
+        };
+      });
+    }
     const conditions = [eq(communityServerMember.serverId, serverId)];
     if (opts?.cursor) {
       conditions.push(gt(communityServerMember.userId, opts.cursor));
@@ -246,6 +278,35 @@ export async function resolveScopeMembers(
   if (anchorCreatorId) explicit.add(anchorCreatorId);
 
   let userIds = [...explicit];
+  if (userIds.length === 0) return [];
+  if (queryText) {
+    const pattern = `${escapeLikePattern(queryText)}%`;
+    const conditions = [
+      eq(communityServerMember.serverId, serverId),
+      inArray(communityServerMember.userId, jsonTextSet(db, userIds)),
+      isNull(user.deletedAt),
+      or(
+        sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
+        sql`${user.email} LIKE ${pattern} ESCAPE '\\'`,
+      )!,
+    ];
+    if (opts?.cursor) {
+      conditions.push(gt(communityServerMember.userId, opts.cursor));
+    }
+    const searchQuery = db
+      .select({ userId: communityServerMember.userId, role: communityServerMember.role })
+      .from(communityServerMember)
+      .innerJoin(user, eq(user.id, communityServerMember.userId))
+      .where(and(...conditions))
+      .orderBy(asc(communityServerMember.userId));
+    const matchedRows = opts?.limit !== undefined ? await searchQuery.limit(opts.limit) : await searchQuery;
+    return matchedRows.map((r) => ({
+      userId: r.userId,
+      role: (r.role as CommunityRole) ?? "member",
+      source: "explicit",
+    }));
+  }
+
   if (opts?.cursor !== undefined || opts?.limit !== undefined) {
     userIds.sort();
     if (opts.cursor !== undefined) {

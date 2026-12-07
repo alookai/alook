@@ -108,7 +108,7 @@ export function useGroupDmView({
     [memberPreviews, members],
   )
 
-  const composerMembers = useMemo<Member[]>(() => {
+  const allMembers = useMemo<Member[]>(() => {
     if (!isGroupDm) return []
     const nameById = new Map(members.map((member) => [member.userId, member.name]))
     return members.map((member) => {
@@ -121,6 +121,8 @@ export function useGroupDmView({
         avatar: member.avatar,
         avatarVersion: member.avatarVersion,
         status: member.status,
+        statusEmoji: member.statusEmoji ?? null,
+        statusText: member.statusText ?? "",
         sub: inviterName ? `Invited by ${inviterName}` : "",
         role: "member",
         source: member.source,
@@ -130,14 +132,19 @@ export function useGroupDmView({
     })
   }, [isGroupDm, members])
 
+  const composerMembers = useMemo<Member[]>(
+    () => allMembers.filter((member) => member.userId !== currentUserId),
+    [allMembers, currentUserId],
+  )
+
   const panelMembers = useMemo<Member[]>(() => {
     const q = memberSearchQuery.trim().toLowerCase()
-    if (!q) return composerMembers
-    return composerMembers.filter((member) =>
+    if (!q) return allMembers
+    return allMembers.filter((member) =>
       member.name.toLowerCase().includes(q)
       || (member.discriminator ?? "").toLowerCase().includes(q),
     )
-  }, [composerMembers, memberSearchQuery])
+  }, [allMembers, memberSearchQuery])
 
   const isLastHumanCreator = isCreator
     && !membersQuery.loading

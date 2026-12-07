@@ -208,4 +208,17 @@ describe("confirmed native DM receipt", () => {
     expect(await owner.settle(receipt)).toMatchObject({ ok: false, error: expect.any(Error) })
     expect(mocks.post).not.toHaveBeenCalled()
   })
+  it("forwards mentionType on group_dm sends and preserves it across retry", async () => {
+    const owner = await setup()
+    mocks.post
+      .mockRejectedValueOnce(new ApiError("temporary outage", 503))
+      .mockResolvedValueOnce(posted("server_everyone", 18, "@everyone heads up"))
+    const receipt = owner.accept({ content: "@everyone heads up", mentionType: "everyone" })
+    expect(await owner.settle(receipt)).toMatchObject({ ok: false, error: expect.any(Error) })
+    expect(mocks.post).toHaveBeenNthCalledWith(1, { content: "@everyone heads up", mentionType: "everyone", nonce: "fresh_nonce" })
+
+    const retryResult = await owner.retry("fresh_nonce")
+    expect(retryResult).toMatchObject({ ok: true, message: { id: "server_everyone", seq: 18 } })
+    expect(mocks.post).toHaveBeenNthCalledWith(2, { content: "@everyone heads up", mentionType: "everyone", nonce: "fresh_nonce" })
+  })
 })

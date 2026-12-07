@@ -55,6 +55,11 @@ describe("listDMs ordering", () => {
         ownerUserId TEXT,
         deletedAt TEXT
       );
+      CREATE TABLE community_user_profile (
+        user_id TEXT PRIMARY KEY,
+        status_emoji TEXT,
+        status_text TEXT
+      );
     `)
     db = drizzle(sqlite) as unknown as Database
   })

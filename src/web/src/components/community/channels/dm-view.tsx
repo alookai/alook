@@ -506,12 +506,11 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
     return { replyToId: messageId, queued: true }
   }, [acceptDmMessage, communityRuntime, currentUser.avatar, currentUser.id, currentUser.name, dmId, hasMoreNewerMessages, jumpToPresent, messages, sendAllowed, sendView, setLocalSubmitVersion])
 
-  // DM endpoint ignores mentionType. Replies are supported — the backend
-  // persists replyToId for DMs too.
+  // 1:1 DM ignores mentionType; group_dm forwards mentionType (e.g. @everyone).
   const acceptDmSend = (
     markdown: string,
     attachments?: SendAttachment[],
-    _mentionType?: MentionType,
+    mentionType?: MentionType,
     meta?: ComposerSendMeta,
   ): boolean => {
     if (!sendAllowed) return false
@@ -533,6 +532,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
       dmId,
       content: markdown,
       replyTo: effectiveReplyTo,
+      ...(isGroupDm && mentionType ? { mentionType } : {}),
       attachments,
       author: {
         id: currentUser.id,
@@ -712,6 +712,11 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
           channelType={metadata.data?.type}
           context={isGroupDm ? "channel" : "dm"}
           members={group.composerMembers}
+          mentionCandidates={isGroupDm ? {
+            loading: group.membersLoading,
+            failed: group.membersFailed,
+            retry: group.refetchMembers,
+          } : undefined}
           channelRefCandidates={channelRefCandidates}
           channelRefCandidateSource={channelRefCandidateSource}
           onChannelRefIntent={handleChannelRefIntent}

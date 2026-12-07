@@ -89,6 +89,8 @@ export function serializeGroupDmConversation(
         discriminator: m.discriminator,
         avatar: canonicalUserImage(m.userId, m.image, m.avatarVersion),
         avatarVersion: m.avatarVersion,
+        statusEmoji: m.statusEmoji ?? null,
+        statusText: m.statusText ?? null,
         ...(m.isBot === true
           ? {
               kind: "bot" as const,

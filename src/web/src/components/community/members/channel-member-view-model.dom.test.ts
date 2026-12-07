@@ -50,28 +50,48 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("sonner", () => ({ toast: vi.fn() }))
 vi.mock("@/lib/api/client", () => ({ toastApiError: vi.fn() }))
-vi.mock("@/hooks/community/use-server-members", () => ({
-  useServerMembers: (serverId: string | null) => {
-    mocks.serverMemberArgs.push(serverId)
-    return {
-      members: mocks.serverMembers,
-      loading: false,
-      failed: false,
-      observed: !!serverId && mocks.serverReadCurrent,
-      isCurrentRead: () => !!serverId && mocks.serverReadCurrent,
-      displayReady: !!serverId,
-      refreshing: false,
-      refreshFailed: false,
-      refresh: vi.fn(),
+vi.mock("@/hooks/community/use-server-members", () => {
+  const buildBase = (serverId: string | null) => ({
+    members: mocks.serverMembers,
+    loading: false,
+    failed: false,
+    observed: !!serverId && mocks.serverReadCurrent,
+    isCurrentRead: () => !!serverId && mocks.serverReadCurrent,
+    displayReady: !!serverId,
+    refreshing: false,
+    refreshFailed: false,
+    refresh: vi.fn(),
+    loadingMore: false,
+    hasMore: true,
+    total: mocks.serverMembers.length,
+    loadMore: mocks.loadMore,
+  })
+  return {
+    useServerMemberBase: (serverId: string | null) => {
+      mocks.serverMemberArgs.push(serverId)
+      return buildBase(serverId)
+    },
+    useServerMemberSearch: (_serverId: string | null, base: ReturnType<typeof buildBase>) => ({
+      ...base,
+      isSearching: false,
       searchQuery: "",
       searchStatus: "idle",
-      loadingMore: false,
-      hasMore: true,
-      loadMore: mocks.loadMore,
+      reset: vi.fn(),
       searchMembers: mocks.serverSearch,
-    }
-  },
-}))
+    }),
+    useServerMembers: (serverId: string | null) => {
+      mocks.serverMemberArgs.push(serverId)
+      return {
+        ...buildBase(serverId),
+        isSearching: false,
+        searchQuery: "",
+        searchStatus: "idle",
+        reset: vi.fn(),
+        searchMembers: mocks.serverSearch,
+      }
+    },
+  }
+})
 vi.mock("@/hooks/community/use-servers", () => ({
   useViewerServerRole: (serverId: string | null) => serverId ? mocks.viewerRole : undefined,
 }))

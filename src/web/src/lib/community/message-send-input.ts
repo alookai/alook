@@ -49,7 +49,7 @@ export type SendMessageArgs = {
 // it must not trigger another send.
 export type SendMessageResult = Pick<CommunityMessagePosted, "message" | "profiles" | "relatedMessages"> & { deduped?: boolean }
 
-export type SendDmMessageArgs = Pick<SendMessageArgs, "assertActive" | "assertCommand" | "content" | "replyToId" | "replyTo" | "attachments"> & {
+export type SendDmMessageArgs = Pick<SendMessageArgs, "assertActive" | "assertCommand" | "content" | "replyToId" | "replyTo" | "mentionType" | "attachments"> & {
   dmId: string
   nonce: string
 }

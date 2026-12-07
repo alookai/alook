@@ -126,10 +126,10 @@ export function getCanonicalCommunityTypingMembership(
     const presence = canonicalMembershipPresence(registry, "channelMemberships", channelMembershipKey(id, userId, relation))
     if (presence !== undefined) return presence
     if (completeRoster?.channelId === id && completeRoster.relation === relation) return false
-    const roster = queryClient.getQueryData<{ serverId: string | null; relation: "access" | "notify"; members: readonly { userId: string }[] }>(communityKeys.channelMembers(id, relation))
+    const roster = queryClient.getQueryData<{ serverId: string | null; relation: "access" | "notify"; members: readonly { userId: string }[]; hasMore?: boolean }>(communityKeys.channelMembers(id, relation))
     const rosterChannel = readChannel(id)
     if (roster?.relation === relation && (!rosterChannel || roster.serverId === rosterChannel.serverId)
-      && !roster.members.some((member) => member.userId === userId)) return false
+      && !roster.hasMore && !roster.members.some((member) => member.userId === userId)) return false
     return undefined
   }
   const serverPresence = serverId ? canonicalMembershipPresence(registry, "serverMemberships", serverMembershipKey(serverId, userId)) : undefined

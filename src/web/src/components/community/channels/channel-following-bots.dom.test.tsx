@@ -350,4 +350,60 @@ describe("FollowingBotsToggleButton + FollowingBotsTray", () => {
     expect(qc.getQueryData(dmKey)).toEqual({ channels: {} })
     qc.clear()
   })
+
+  it("projects canonical identities onto channel, server, and DM following-bots hooks and clears avatar to null", async () => {
+    const { act, renderHook, waitFor } = await import("@/test/react-dom-harness")
+    const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
+    const { CommunityTestProvider } = await import("@/test/community-owner-fixture")
+    const { communityKeys } = await import("@/lib/query-keys")
+    const { profileSchema } = await import("@/lib/community-db/schema")
+    const { writeCommunityCollectionRows } = await import("@/lib/community-db/write")
+    const {
+      useChannelFollowingBots,
+      useDmFollowingBots,
+      useServerFollowingBots,
+    } = await import("@/hooks/community/use-channel-following-bots")
+
+    const { client: qc, registry } = await createCommunityQueryOwner("u_me", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    const initialBot = makeBot(1, { name: "StaleBot", avatar: "/api/community/users/bot_1/avatar?v=1" })
+    qc.setQueryData(communityKeys.channelFollowingBots("ch_1"), { bots: [initialBot] })
+    qc.setQueryData(communityKeys.serverFollowingBots("srv_1"), { channels: { ch_1: [initialBot] } })
+    qc.setQueryData(communityKeys.dmFollowingBots(), { channels: { dm_1: [initialBot] } })
+
+    const wrapper = ({ children }: { children?: React.ReactNode }) =>
+      createElement(CommunityTestProvider, { client: qc, registry, userId: "u_me", retainOwner: true }, children)
+
+    const view = renderHook(() => ({
+      channel: useChannelFollowingBots("ch_1"),
+      server: useServerFollowingBots("srv_1"),
+      dm: useDmFollowingBots(),
+    }), { wrapper })
+
+    await waitFor(() => {
+      expect(view.result.current.channel.bots[0]?.name).toBe("StaleBot")
+      expect(view.result.current.server.ch_1?.[0]?.avatar).toBe("/api/community/users/bot_1/avatar?v=1")
+      expect(view.result.current.dm.dm_1?.[0]?.avatar).toBe("/api/community/users/bot_1/avatar?v=1")
+    })
+
+    // Updating canonical profile with a new name and avatar: null must clear rendered avatar everywhere
+    await act(async () => {
+      await writeCommunityCollectionRows(
+        registry,
+        "profiles",
+        [profileSchema.parse({ id: "bot_1", name: "RenamedBot", discriminator: "6011", avatar: null, avatarVersion: 2, kind: "bot" })],
+        (row) => row.id,
+      )
+    })
+
+    await waitFor(() => {
+      expect(view.result.current.channel.bots[0]).toMatchObject({ name: "RenamedBot", avatar: null })
+      expect(view.result.current.server.ch_1?.[0]).toMatchObject({ name: "RenamedBot", avatar: null })
+      expect(view.result.current.dm.dm_1?.[0]).toMatchObject({ name: "RenamedBot", avatar: null })
+    })
+
+    view.unmount()
+    qc.clear()
+  })
 })

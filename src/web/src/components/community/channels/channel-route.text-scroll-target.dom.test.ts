@@ -293,16 +293,42 @@ vi.mock("@/components/community/channels/thread-split-view", () => ({
 vi.mock("@/hooks/community/use-forum-opener-hint", () => ({
   useForumOpenerHint: () => mockForumOpener,
 }))
-vi.mock("@/hooks/community/use-server-members", () => ({
-  useServerMembers: () => ({
+vi.mock("@/hooks/community/use-server-members", () => {
+  const base = () => ({
     members: [],
     loading: false,
     loadingMore: false,
     hasMore: false,
+    total: 0,
+    failed: false,
+    observed: true,
+    refreshing: false,
+    refreshFailed: false,
+    displayReady: true,
+    isCurrentRead: () => true,
     loadMore: vi.fn(),
-    searchMembers: vi.fn(),
-  }),
-}))
+    refresh: vi.fn(),
+  })
+  return {
+    useServerMemberBase: base,
+    useServerMemberSearch: (_serverId: string | null, currentBase: ReturnType<typeof base>) => ({
+      ...currentBase,
+      isSearching: false,
+      searchQuery: "",
+      searchStatus: "idle",
+      reset: vi.fn(),
+      searchMembers: vi.fn(),
+    }),
+    useServerMembers: () => ({
+      ...base(),
+      isSearching: false,
+      searchQuery: "",
+      searchStatus: "idle",
+      reset: vi.fn(),
+      searchMembers: vi.fn(),
+    }),
+  }
+})
 vi.mock("@/hooks/community/use-channel-members", () => ({
   useChannelMembers: () => ({ members: [], isLoading: false }),
   useAddableMembers: () => ({ members: [] }),

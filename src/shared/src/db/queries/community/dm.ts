@@ -1,7 +1,7 @@
 import { eq, and, asc, desc, exists, inArray, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { alias } from "drizzle-orm/sqlite-core";
-import { communityChannel, communityChannelMember, communityFriendship } from "../../community-schema";
+import { communityChannel, communityChannelMember, communityFriendship, communityUserProfile } from "../../community-schema";
 import { user } from "../../schema";
 import { PARTICIPANT_SOURCE } from "../../../constants/community";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
@@ -346,6 +346,8 @@ export async function listDMs(db: Database, userId: string) {
       otherUserDiscriminator: user.discriminator,
       otherUserIsBot: user.isBot,
       otherUserOwnerUserId: user.ownerUserId,
+      otherUserStatusEmoji: communityUserProfile.statusEmoji,
+      otherUserStatusText: communityUserProfile.statusText,
       lastMessageAt: communityChannel.lastMessageAt,
       createdAt: communityChannel.createdAt,
     })
@@ -367,6 +369,7 @@ export async function listDMs(db: Database, userId: string) {
       )
     )
     .innerJoin(user, eq(user.id, peerMember.userId))
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
     .where(
       and(
         eq(communityChannel.type, "dm"),

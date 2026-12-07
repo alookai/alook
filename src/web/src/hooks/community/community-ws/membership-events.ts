@@ -15,6 +15,10 @@ import { communityKeys } from "@/lib/query-keys"
 
 import { patchMemberWindows } from "@/hooks/community/use-server-members"
 import {
+  invalidateChannelAddableMembersForServer,
+  patchChannelMemberWindowsOnServerLeave,
+} from "@/hooks/community/use-channel-members"
+import {
   isKnownNonForumSidebarChannel,
 } from "@/hooks/community/use-forum-sidebar-threads"
 
@@ -109,6 +113,7 @@ export function handleMemberJoin(
 ) {
   const { queryClient, viewerUserIdRef, projection, wsStore } = context
   patchMemberWindows(queryClient, event)
+  invalidateChannelAddableMembersForServer(queryClient, event.serverId)
   if (event.online !== undefined) {
     const snapshot = wsStore.actions.beginPresenceSnapshot()
     wsStore.actions.seedPresence(snapshot, [[event.member.userId, event.online ? "online" : "offline"]])
@@ -132,6 +137,7 @@ export function handleMemberLeave(
 ) {
   const { queryClient, viewerUserIdRef, projection } = context
   patchMemberWindows(queryClient, event)
+  patchChannelMemberWindowsOnServerLeave(queryClient, event.serverId, event.userId)
 
   if (event.userId === viewerUserIdRef.current) {
     evictServerChannelScopes(queryClient, event.serverId)
