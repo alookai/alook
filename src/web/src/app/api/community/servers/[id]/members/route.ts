@@ -1,6 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextResponse, type NextRequest } from "next/server"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import {
   queries, parseCommunityServerMembersRead,
@@ -38,12 +39,8 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   const serverId = ctx.params?.id
   if (!serverId) return writeError("missing server id", 400)
 
-  let body: unknown
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<unknown>(req)
+  if (bodyErr) return bodyErr
   if (!body || typeof body !== "object") {
     return writeError("invalid request body", 400)
   }

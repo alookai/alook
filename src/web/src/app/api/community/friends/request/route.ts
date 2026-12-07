@@ -10,6 +10,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import type { BotActor, CommunityActor } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { withIdempotency } from "@/lib/middleware/idempotency"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
 import { requireNotBlocked } from "@/lib/community/permissions"
@@ -53,12 +54,8 @@ async function handleHumanFriendRequest(
   // handler runs; this is the future-auth-regression backstop.)
   if (actor.isBot) return writeError("forbidden", 403)
 
-  let body: { userId?: string; username?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<{ userId?: string; username?: string }>(req)
+  if (bodyErr) return bodyErr
 
   let targetUserId = body.userId
   if (!targetUserId && body.username) {

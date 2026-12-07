@@ -3,6 +3,7 @@ import { readCommunityResourceBundle } from "@/lib/community/attention-resources
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { queries, isUniqueConstraintError, WS_EVENTS } from "@alook/shared"
 import { fanOutToChannel } from "@/lib/community/fanout"
@@ -42,12 +43,8 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const adminCheck = await requireServerAdmin(db, channel.serverId, ctx.userId)
   if (!adminCheck.ok) return writeError(adminCheck.error, adminCheck.status)
 
-  let body: { messageId: string }
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<{ messageId: string }>(req)
+  if (bodyErr) return bodyErr
   if (!body.messageId) return writeError("missing messageId", 400)
 
   // Ensure the target message belongs to this channel.

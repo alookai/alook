@@ -3,6 +3,7 @@ import { CommunityCategoryResourceSchema } from "@alook/shared"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import {
   queries,
@@ -32,12 +33,8 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const auth = await requireServerAdmin(db, serverId, ctx.userId)
   if (!auth.ok) return writeError(auth.error, auth.status)
 
-  let body: { name?: string; private?: boolean }
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<{ name?: string; private?: boolean }>(req)
+  if (bodyErr) return bodyErr
 
   if (!body.name || typeof body.name !== "string") {
     return writeError("name is required", 400)

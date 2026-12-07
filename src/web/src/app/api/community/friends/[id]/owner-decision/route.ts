@@ -4,6 +4,7 @@ import { queries } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
 
 /**
@@ -20,12 +21,8 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
 
   if (!id) return writeError("friendship id is required", 400)
 
-  let body: { decision?: unknown }
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<{ decision?: unknown }>(req)
+  if (bodyErr) return bodyErr
   if (body.decision !== "approve" && body.decision !== "deny") {
     return writeError("decision must be 'approve' or 'deny'", 400)
   }

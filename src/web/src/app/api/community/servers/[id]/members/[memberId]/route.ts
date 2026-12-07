@@ -3,6 +3,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
 import {
   queries,
@@ -26,12 +27,8 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   if (!auth.ok) return writeError(auth.error, auth.status)
   const caller = auth.value!
 
-  let body: { role?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<{ role?: string }>(req)
+  if (bodyErr) return bodyErr
 
   if (!isAssignableRole(body.role)) {
     return writeError(`role must be one of: ${ASSIGNABLE_ROLES.join(", ")}`, 400)
