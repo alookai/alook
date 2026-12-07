@@ -231,11 +231,11 @@ function clearStaleOwnership(filePath: string, liveError: (pid: number) => Error
   } catch {  }
 }
 
-export function replacementLockPathById(baseDir: string, machineId: string): string {
+function replacementLockPathById(baseDir: string, machineId: string): string {
   return path.join(daemonDirById(baseDir, machineId), "daemon.replace.lock");
 }
 
-export function readReplacementLock(filePath: string): DaemonReplacementLock | null {
+function readReplacementLock(filePath: string): DaemonReplacementLock | null {
   if (!fs.existsSync(filePath)) return null;
   try {
     const stat = fs.lstatSync(filePath);

@@ -20,16 +20,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     "0"
   ],
   [
-    "1",
-    "(?:268|[58]\\d\\d|900)\\d{7}",
-    "1"
-  ],
-  [
-    "1",
-    "(?:264|[58]\\d\\d|900)\\d{7}",
-    "1"
-  ],
-  [
     "355",
     "(?:700\\d\\d|900)\\d{3}|8\\d{5,7}|(?:[2-5]|6\\d)\\d{7}",
     "0"
@@ -48,11 +38,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     "54",
     "(?:11|[89]\\d\\d)\\d{8}|[2368]\\d{9}",
     "0"
-  ],
-  [
-    "1",
-    "(?:[58]\\d\\d|684|900)\\d{7}",
-    "1"
   ],
   [
     "43",
@@ -83,11 +68,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     "387",
     "6\\d{8}|(?:[35689]\\d|49|70)\\d{6}",
     "0"
-  ],
-  [
-    "1",
-    "(?:246|[58]\\d\\d|900)\\d{7}",
-    "1"
   ],
   [
     "880",
@@ -130,11 +110,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     "0"
   ],
   [
-    "1",
-    "(?:441|[58]\\d\\d|900)\\d{7}",
-    "1"
-  ],
-  [
     "673",
     "[2-578]\\d{6}",
     ""
@@ -153,11 +128,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     "55",
     "[1-467]\\d{9,10}|55[0-46-9]\\d{8}|[34]\\d{7}|55\\d{7,8}|(?:5[0-46-9]|[89]\\d)\\d{7,9}",
     "0"
-  ],
-  [
-    "1",
-    "(?:242|[58]\\d\\d|900)\\d{7}",
-    "1"
   ],
   [
     "975",
@@ -285,16 +255,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     ""
   ],
   [
-    "1",
-    "(?:[58]\\d\\d|767|900)\\d{7}",
-    "1"
-  ],
-  [
-    "1",
-    "(?:[58]\\d\\d|900)\\d{7}",
-    "1"
-  ],
-  [
     "213",
     "(?:[1-4]|[5-79]\\d|80)\\d{7}",
     "0"
@@ -375,11 +335,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     "0"
   ],
   [
-    "1",
-    "(?:473|[58]\\d\\d|900)\\d{7}",
-    "1"
-  ],
-  [
     "995",
     "(?:[3-57]\\d\\d|800)\\d{6}",
     "0"
@@ -433,11 +388,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     "502",
     "80\\d{6}|(?:1\\d{3}|[2-7])\\d{7}",
     ""
-  ],
-  [
-    "1",
-    "(?:[58]\\d\\d|671|900)\\d{7}",
-    "1"
   ],
   [
     "245",
@@ -530,11 +480,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     "0"
   ],
   [
-    "1",
-    "(?:[58]\\d\\d|658|900)\\d{7}",
-    "1"
-  ],
-  [
     "962",
     "(?:(?:[2689]|7\\d)\\d|32|427|53)\\d{6}",
     "0"
@@ -585,16 +530,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     ""
   ],
   [
-    "1",
-    "(?:345|[58]\\d\\d|900)\\d{7}",
-    "1"
-  ],
-  [
-    "7",
-    "8\\d{13}|[78]\\d{9}",
-    "8"
-  ],
-  [
     "856",
     "[23]\\d{9}|3\\d{8}|(?:[235-8]\\d|41)\\d{6}",
     "0"
@@ -603,11 +538,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     "961",
     "[27-9]\\d{7}|[13-9]\\d{6}",
     "0"
-  ],
-  [
-    "1",
-    "(?:[58]\\d\\d|758|900)\\d{7}",
-    "1"
   ],
   [
     "423",
@@ -700,11 +630,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     ""
   ],
   [
-    "1",
-    "[58]\\d{9}|(?:67|90)0\\d{7}",
-    "1"
-  ],
-  [
     "596",
     "7091\\d{5}|(?:[56]9|[89]\\d)\\d{7}",
     "0"
@@ -713,11 +638,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     "222",
     "(?:[2-4]\\d\\d|800)\\d{5}",
     ""
-  ],
-  [
-    "1",
-    "(?:[58]\\d\\d|664|900)\\d{7}",
-    "1"
   ],
   [
     "356",
@@ -860,11 +780,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     "0"
   ],
   [
-    "1",
-    "(?:[589]\\d\\d|787)\\d{7}",
-    "1"
-  ],
-  [
     "970",
     "[2489]2\\d{6}|(?:1\\d|5)\\d{8}",
     "0"
@@ -1005,11 +920,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     ""
   ],
   [
-    "1",
-    "7215\\d{6}|(?:[58]\\d\\d|900)\\d{7}",
-    "1"
-  ],
-  [
     "963",
     "[1-359]\\d{8}|[1-5]\\d{7}",
     "0"
@@ -1018,16 +928,6 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     "268",
     "0800\\d{4}|(?:[237]\\d|900)\\d{6}",
     ""
-  ],
-  [
-    "290",
-    "8\\d{3}",
-    ""
-  ],
-  [
-    "1",
-    "(?:[58]\\d\\d|649|900)\\d{7}",
-    "1"
   ],
   [
     "235",
@@ -1120,24 +1020,9 @@ export const PHONE_NUMBER_PLANS: readonly (readonly [string, string, string])[] 
     ""
   ],
   [
-    "1",
-    "(?:[58]\\d\\d|784|900)\\d{7}",
-    "1"
-  ],
-  [
     "58",
     "[68]00\\d{7}|(?:[24]\\d|[59]0)\\d{8}",
     "0"
-  ],
-  [
-    "1",
-    "(?:284|[58]\\d\\d|900)\\d{7}",
-    "1"
-  ],
-  [
-    "1",
-    "[58]\\d{9}|(?:34|90)0\\d{7}",
-    "1"
   ],
   [
     "84",

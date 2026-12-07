@@ -1,4 +1,5 @@
 import { registerOnboardSetup } from "./use-onboard-setup.js"
+import { silentCommand } from "./commandHelpers.js"
 import { randomUUID } from "node:crypto"
 import type { Command } from "commander"
 import { readFile, stat } from "node:fs/promises"
@@ -62,10 +63,9 @@ const InviteInput = z.strictObject({
 })
 
 export function registerUseCommands(program: Command, output: (value: { success: unknown }) => void) {
-  const use = program.command("use").description("user Automation access: read lists, create resources, invite friends and send messages; no daemon connection required")
+  const use = silentCommand(program, "use", "user Automation access: read lists, create resources, invite friends and send messages; no daemon connection required")
     .option("--access-code-file <path>", "read the code from a file instead of ALOOK_ACCESS_CODE")
     .option("--server-url <url>", "server origin (or ALOOK_SERVER_URL; defaults to production)")
-    .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
   const request = async (path: string, body?: unknown, timeoutMs = 30_000) => {
     const options = use.opts<{ accessCodeFile?: string; serverUrl?: string }>()
     const origin = serverOrigin(options.serverUrl || process.env.ALOOK_SERVER_URL || "https://alook.ai")
@@ -99,7 +99,7 @@ export function registerUseCommands(program: Command, output: (value: { success:
     if (result.expired !== true) throw new Error("Automation returned an invalid expiration result")
     output({ success: { expired: true } })
   })
-  use.command("message").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} }).description("send a UTF-8 file as yourself or an owned bot")
+  silentCommand(use, "message", "send a UTF-8 file as yourself or an owned bot")
     .option("--send", "send one message")
     .requiredOption("--target <ref>", "channel or DM ref")
     .requiredOption("--as <identity>", "me or @name#NNNN of your bot")
@@ -120,7 +120,7 @@ export function registerUseCommands(program: Command, output: (value: { success:
       output({ success: sent.data })
     })
   for (const kind of ["bot", "server", "machine", "friend"] as const) {
-    const command = use.command(kind).description(`Automation ${kind} operations`).exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
+    const command = silentCommand(use, kind, `Automation ${kind} operations`)
     if (kind === "bot" || kind === "server") command.option("--create <json>", kind === "bot" ? 'bot JSON (required: name, machineId, backendId; optional: description, model, reasoningEffort), e.g. {"name":"Mireille","machineId":"m_123","backendId":"claude","description":"Personal butler"}' : 'server JSON (required: name; optional: description), e.g. {"name":"CastPulse","description":"Product hub"}')
     if (kind !== "bot") command.option("--list", `list minimal ${kind} identities`)
     if (kind === "machine") command.option("--list-models", "fetch fresh backend models and reasoning efforts").option("--refresh", "bypass the five-minute model cache").option("--id <machine-id>", "target machine ID for --list-models").option("--backend <backend-id>", "target backend ID for --list-models")

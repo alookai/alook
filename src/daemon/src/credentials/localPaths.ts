@@ -5,8 +5,8 @@ export const LOCAL_MEMORY_COMMIT_PATH = "/__alook/local/commit";
 export const LOCAL_PII_PATH = "/__alook/local/pii";
 
 export const LOCAL_BRIDGE_PATH_ENV = "ALOOK_LOCAL_BRIDGE_PATH";
-export const LOCAL_BRIDGE_SOCKET_FILENAME = "local-bridge.sock";
-export const WINDOWS_LOCAL_BRIDGE_PIPE_PREFIX = "\\\\.\\pipe\\alook-daemon-bridge-";
+const LOCAL_BRIDGE_SOCKET_FILENAME = "local-bridge.sock";
+const WINDOWS_LOCAL_BRIDGE_PIPE_PREFIX = "\\\\.\\pipe\\alook-daemon-bridge-";
 
 export function resolveLocalBridgePath(options?: {
   explicitPath?: string;

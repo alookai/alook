@@ -6,6 +6,7 @@ import type {
 } from "@alook/shared";
 import type { ServerApi } from "../server/contract.js";
 import { toLocalISO } from "../util/localTime.js";
+import { silentCommand } from "./commandHelpers.js";
 
 const WEEKDAY_TOKENS: Record<string, number> = {
   "0": 0, sun: 0, sunday: 0,
@@ -150,20 +151,12 @@ export function registerScheduleCommands(
   getApi: () => ServerApi,
   output: (value: { success: unknown }) => void,
 ): void {
-  const schedule = program
-    .command("schedule")
-    .description("manage the household shared schedule (owner and bots)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} });
+  const schedule = silentCommand(program, "schedule", "manage the household shared schedule (owner and bots)");
 
-  schedule
-    .command("list")
-    .description("list shared schedule events and, with --from/--to (up to 62 days), expanded occurrences including past completed runs and ackResult summaries")
+  silentCommand(schedule, "list", "list shared schedule events and, with --from/--to (up to 62 days), expanded occurrences including past completed runs and ackResult summaries")
     .option("--from <iso>", "window start (ISO-8601, pair with --to; max 62-day window)")
     .option("--to <iso>", "window end (ISO-8601, pair with --from; max 62-day window)")
     .option("--creator <handle>", "filter by creator handle (e.g. @Elwira#8700)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const opts = this.opts() as {
         from?: string;
@@ -188,9 +181,7 @@ export function registerScheduleCommands(
       });
     });
 
-  schedule
-    .command("create")
-    .description("create a shared schedule event bound to a concrete message")
+  silentCommand(schedule, "create", "create a shared schedule event bound to a concrete message")
     .requiredOption("--title <text>", "event title (1-160 chars)")
     .requiredOption("--at <iso>", "first scheduled trigger time (ISO-8601)")
     .requiredOption("--message <ref>", "full message ref bound for reply context (e.g. /Server#1234/chan#42)")
@@ -201,8 +192,6 @@ export function registerScheduleCommands(
     .option("--weekdays <days>", "comma-separated weekdays for weekly repeat (0-6 or sun..sat)")
     .option("--until <iso>", "recurrence end timestamp (ISO-8601)")
     .option("--count <n>", "maximum total occurrences (1-1000)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const opts = this.opts() as {
         title: string;
@@ -234,10 +223,8 @@ export function registerScheduleCommands(
       output({ success: { event: presentScheduleEventForAgent(res.event) } });
     });
 
-  schedule
-    .command("update")
+  silentCommand(schedule, "update", "update a shared schedule event")
     .argument("<id>", "schedule event id (sch_...)")
-    .description("update a shared schedule event")
     .option("--title <text>", "new title")
     .option("--description <text>", "new instructions/context")
     .option("--at <iso>", "new start time (ISO-8601)")
@@ -249,8 +236,6 @@ export function registerScheduleCommands(
     .option("--count <n>", "maximum total occurrences")
     .option("--message <ref>", "rebind to another accessible message ref")
     .option("--ack <result>", "mark the current scheduled execution as completed with a short result summary (<= 1 KiB UTF-8)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command, id: string) {
       const opts = this.opts() as {
         title?: string;
@@ -298,12 +283,8 @@ export function registerScheduleCommands(
       output({ success: { event: presentScheduleEventForAgent(res.event) } });
     });
 
-  schedule
-    .command("delete")
+  silentCommand(schedule, "delete", "delete a shared schedule event")
     .argument("<id>", "schedule event id (sch_...)")
-    .description("delete a shared schedule event")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async (id: string) => {
       const api = getApi();
       if (!api.scheduleDelete) throw new Error("Schedule commands are unavailable");

@@ -186,177 +186,128 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
   // REST path unchanged.
   const REF_PLACEHOLDER_ID = "resolve";
 
-  async function callSend(req: SendRequest): Promise<SendResponse> {
-    // agentId stripped like `call()` does — identity rides the voucher only.
-    // Route through `unknown` first: SendRequest is a typed shape with no index
-    // signature, so a direct `as Record<string, unknown>` is rejected (call()
-    // gets this for free because its param is already `unknown`).
-    const { agentId: _omit, ...wire } = (req ?? {}) as unknown as Record<string, unknown>;
-    const res = await fetchImpl(`${base}${communityProxyRoutes.channelMessages(REF_PLACEHOLDER_ID)}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${config.voucher}`,
-      },
-      body: JSON.stringify(wire),
-    });
-    return parseJsonResponse<SendResponse>(res, "send");
+  function omitAgentId(req: unknown): Record<string, unknown> {
+    const { agentId: _omit, ...wire } = (req ?? {}) as Record<string, unknown>;
+    return wire;
   }
 
-  async function callExternalSend(
+  async function requestJson<T>(
+    endpointPath: string,
+    method: string,
+    label: string,
+    body?: unknown,
+  ): Promise<T> {
+    const res = await fetchImpl(`${base}${endpointPath}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${config.voucher}`,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return parseJsonResponse<T>(res, label);
+  }
+
+  function callSend(req: SendRequest): Promise<SendResponse> {
+    return requestJson<SendResponse>(
+      communityProxyRoutes.channelMessages(REF_PLACEHOLDER_ID),
+      "POST",
+      "send",
+      omitAgentId(req),
+    );
+  }
+
+  function callExternalSend(
     req: Parameters<NonNullable<ServerApi["externalSend"]>>[0],
   ): Promise<Awaited<ReturnType<NonNullable<ServerApi["externalSend"]>>>> {
-    const res = await fetchImpl(`${base}${communityProxyRoutes.externalSend}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${config.voucher}`,
-      },
-      body: JSON.stringify(req),
-    });
-    return parseJsonResponse(res, "externalSend");
+    return requestJson(communityProxyRoutes.externalSend, "POST", "externalSend", req);
   }
 
-  async function callRead(req: ReadRequest): Promise<Page<Message>> {
-    // The ref + seq anchors go on the query string (a GET has no body). Encode
-    // the ref — it carries `/` and can carry `#`/`@` in DM handles. Precedent:
-    // callUpload's `?target=${encodeURIComponent(...)}`.
-    const q = new URLSearchParams()
-    q.set("ref", req.channel)
-    if (req.before !== undefined) q.set("before", String(req.before))
-    if (req.after !== undefined) q.set("after", String(req.after))
-    if (req.around !== undefined) q.set("around", String(req.around))
-    if (req.limit !== undefined) q.set("limit", String(req.limit))
-    const res = await fetchImpl(
-      `${base}${communityProxyRoutes.channelMessages(REF_PLACEHOLDER_ID)}?${q.toString()}`,
-      {
-        method: "GET",
-        headers: { authorization: `Bearer ${config.voucher}` },
-      },
-    );
-    return parseJsonResponse<Page<Message>>(res, "read");
-  }
-
-  async function callChannelMember(
-    req: { agentId?: AgentId; channel: ChannelRef },
-  ): Promise<ChannelMemberResult> {
-    // Canonical members door: GET channels/{id}/members. The bot holds a ref
-    // (not an id), so it uses the `resolve` placeholder id and carries the ref on
-    // the query; the door resolves it server-side (member-scoped → 404, ①-C) and
-    // returns the lean `ChannelMemberResult` (visibility + members/hint).
-    const res = await fetchImpl(
-      `${base}/api/community/channels/${REF_PLACEHOLDER_ID}/members?ref=${encodeURIComponent(req.channel)}`,
-      {
-        method: "GET",
-        headers: { authorization: `Bearer ${config.voucher}` },
-      },
-    );
-    return parseJsonResponse<ChannelMemberResult>(res, "channelMember");
-  }
-
-  async function callResolve(req: ResolveRequest): Promise<{ message: Message }> {
-    // Canonical hydrate door: GET messages/{id}. The bot holds a ref+seq (not a
-    // messageId), so it uses the `resolve` placeholder id and carries ref+seq on
-    // the query; the door resolves ref+seq → message server-side (member-scoped
-    // → 404, ①-C) and returns the `{ message }` agent shape. Encode the ref (it
-    // carries `/`, and `#`/`@` in DM handles). resolve is locate∘hydrate — a
-    // SEPARATE door from the seq→id lookup (which returns `{ id }`), NOT folded.
-    const q = new URLSearchParams()
-    q.set("ref", req.channel)
-    q.set("seq", String(req.seq))
-    const res = await fetchImpl(
-      `${base}/api/community/messages/${REF_PLACEHOLDER_ID}?${q.toString()}`,
-      {
-        method: "GET",
-        headers: { authorization: `Bearer ${config.voucher}` },
-      },
-    );
-    return parseJsonResponse<{ message: Message }>(res, "resolve");
-  }
-
-  async function callMessagePropertySet(
-    req: Parameters<ServerApi["messagePropertySet"]>[0],
-  ): Promise<Awaited<ReturnType<ServerApi["messagePropertySet"]>>> {
-    const res = await fetchImpl(
-      `${base}${communityProxyRoutes.messageProperties(REF_PLACEHOLDER_ID)}${propertyAuditQuery(req.property)}`,
-      {
-        method: "PUT",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${config.voucher}`,
-        },
-        body: JSON.stringify(req),
-      },
-    );
-    return parseJsonResponse(res, "messagePropertySet");
-  }
-
-  async function callMessagePropertyList(
-    req: Parameters<ServerApi["messagePropertyList"]>[0],
-  ): Promise<Awaited<ReturnType<ServerApi["messagePropertyList"]>>> {
+  function callRead(req: ReadRequest): Promise<Page<Message>> {
     const q = new URLSearchParams();
     q.set("ref", req.channel);
-    q.set("seq", String(req.seq));
-    const res = await fetchImpl(
-      `${base}${communityProxyRoutes.messageProperties(REF_PLACEHOLDER_ID)}?${q.toString()}`,
-      {
-        method: "GET",
-        headers: { authorization: `Bearer ${config.voucher}` },
-      },
+    if (req.before !== undefined) q.set("before", String(req.before));
+    if (req.after !== undefined) q.set("after", String(req.after));
+    if (req.around !== undefined) q.set("around", String(req.around));
+    if (req.limit !== undefined) q.set("limit", String(req.limit));
+    return requestJson<Page<Message>>(
+      `${communityProxyRoutes.channelMessages(REF_PLACEHOLDER_ID)}?${q.toString()}`,
+      "GET",
+      "read",
     );
-    return parseJsonResponse(res, "messagePropertyList");
   }
 
-  async function callMessagePropertyRemove(
+  function callChannelMember(
+    req: { agentId?: AgentId; channel: ChannelRef },
+  ): Promise<ChannelMemberResult> {
+    return requestJson<ChannelMemberResult>(
+      `/api/community/channels/${REF_PLACEHOLDER_ID}/members?ref=${encodeURIComponent(req.channel)}`,
+      "GET",
+      "channelMember",
+    );
+  }
+
+  function callResolve(req: ResolveRequest): Promise<{ message: Message }> {
+    const q = new URLSearchParams({ ref: req.channel, seq: String(req.seq) });
+    return requestJson<{ message: Message }>(
+      `/api/community/messages/${REF_PLACEHOLDER_ID}?${q.toString()}`,
+      "GET",
+      "resolve",
+    );
+  }
+
+  function callMessagePropertySet(
+    req: Parameters<ServerApi["messagePropertySet"]>[0],
+  ): Promise<Awaited<ReturnType<ServerApi["messagePropertySet"]>>> {
+    return requestJson(
+      `${communityProxyRoutes.messageProperties(REF_PLACEHOLDER_ID)}${propertyAuditQuery(req.property)}`,
+      "PUT",
+      "messagePropertySet",
+      req,
+    );
+  }
+
+  function callMessagePropertyList(
+    req: Parameters<ServerApi["messagePropertyList"]>[0],
+  ): Promise<Awaited<ReturnType<ServerApi["messagePropertyList"]>>> {
+    const q = new URLSearchParams({ ref: req.channel, seq: String(req.seq) });
+    return requestJson(
+      `${communityProxyRoutes.messageProperties(REF_PLACEHOLDER_ID)}?${q.toString()}`,
+      "GET",
+      "messagePropertyList",
+    );
+  }
+
+  function callMessagePropertyRemove(
     req: Parameters<ServerApi["messagePropertyRemove"]>[0],
   ): Promise<Awaited<ReturnType<ServerApi["messagePropertyRemove"]>>> {
-    const res = await fetchImpl(
-      `${base}${communityProxyRoutes.messageProperties(REF_PLACEHOLDER_ID)}${propertyAuditQuery(req.property)}`,
-      {
-        method: "DELETE",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${config.voucher}`,
-        },
-        body: JSON.stringify(req),
-      },
+    return requestJson(
+      `${communityProxyRoutes.messageProperties(REF_PLACEHOLDER_ID)}${propertyAuditQuery(req.property)}`,
+      "DELETE",
+      "messagePropertyRemove",
+      req,
     );
-    return parseJsonResponse(res, "messagePropertyRemove");
   }
 
-  async function callListMembers(
+  function callListMembers(
     req: { agentId?: AgentId; server: string; limit?: number; cursor?: string },
   ): Promise<ServerMemberListResult> {
-    // Canonical server-member door: GET servers/{id}/members. RETARGETED off the
-    // flat `listMembers` verb. The bot addresses by server ref/name (not id), so
-    // it uses the `resolve` placeholder id and carries the ref on `?server=`
-    // (plus optional `limit`/`cursor` for the paginated roster); the door
-    // resolves it member-scoped (→ 404, ①-C) and returns the lean
-    // `{ members: [{handle, role, online, status}], hasMore, cursor? }` shape.
-    // Encode the ref (server names can carry `#`/spaces).
-    const q = new URLSearchParams()
-    q.set("server", req.server)
-    if (req.limit !== undefined) q.set("limit", String(req.limit))
-    if (req.cursor !== undefined) q.set("cursor", req.cursor)
-    const res = await fetchImpl(
-      `${base}/api/community/servers/${REF_PLACEHOLDER_ID}/members?${q.toString()}`,
-      {
-        method: "GET",
-        headers: { authorization: `Bearer ${config.voucher}` },
-      },
+    const q = new URLSearchParams();
+    q.set("server", req.server);
+    if (req.limit !== undefined) q.set("limit", String(req.limit));
+    if (req.cursor !== undefined) q.set("cursor", req.cursor);
+    return requestJson<ServerMemberListResult>(
+      `/api/community/servers/${REF_PLACEHOLDER_ID}/members?${q.toString()}`,
+      "GET",
+      "listMembers",
     );
-    return parseJsonResponse<ServerMemberListResult>(res, "listMembers");
   }
 
   async function callListChannels(req: ListChannelsRequest): Promise<{ groups: ChannelGroup[] }> {
-    const url = req.server
-      ? `${base}/api/community/servers/${REF_PLACEHOLDER_ID}/channels?server=${encodeURIComponent(req.server)}`
-      : `${base}/api/community/servers/channels`;
-    const res = await fetchImpl(url, {
-      method: "GET",
-      headers: { authorization: `Bearer ${config.voucher}` },
-    });
-    const body = await parseJsonResponse<{ groups?: ChannelGroup[] }>(res, "listChannels");
+    const endpointPath = req.server
+      ? `/api/community/servers/${REF_PLACEHOLDER_ID}/channels?server=${encodeURIComponent(req.server)}`
+      : "/api/community/servers/channels";
+    const body = await requestJson<{ groups?: ChannelGroup[] }>(endpointPath, "GET", "listChannels");
     return {
       groups: (body.groups ?? []).map((group) => ({
         category: group.category,
@@ -377,19 +328,14 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     pendingIncoming: FriendCard[];
   }> {
     // Blocked-friend data is owner-only. Both reads derive the bot from its credential.
-    const get = async (path: string) => {
-      const res = await fetchImpl(`${base}/api/community/friends/${path}`, {
-        method: "GET",
-        headers: { authorization: `Bearer ${config.voucher}` },
-      });
-      return res;
-    };
-    const [acceptedRes, pendingRes] = await Promise.all([get("accepted"), get("pending")]);
-    const acceptedBody = await parseJsonResponse<{ accepted: FriendCard[] }>(acceptedRes, "listFriends");
-    const pendingBody = await parseJsonResponse<{
-      pendingIncoming: FriendCard[];
-      pendingOutgoing: FriendCard[];
-    }>(pendingRes, "listFriends");
+    const [acceptedBody, pendingBody] = await Promise.all([
+      requestJson<{ accepted: FriendCard[] }>("/api/community/friends/accepted", "GET", "listFriends"),
+      requestJson<{ pendingIncoming: FriendCard[]; pendingOutgoing: FriendCard[] }>(
+        "/api/community/friends/pending",
+        "GET",
+        "listFriends",
+      ),
+    ]);
     return {
       accepted: acceptedBody.accepted ?? [],
       pendingIncoming: pendingBody.pendingIncoming ?? [],
@@ -397,76 +343,37 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     };
   }
 
-  async function callInboxPull(req: InboxPullRequest): Promise<InboxPullResponse> {
-    // Self-scoped on the server; never forward a target-user identity.
-    const { agentId: _omit, ...wire } = (req ?? {}) as unknown as Record<string, unknown>;
-    const res = await fetchImpl(`${base}${communityProxyRoutes.inboxPull}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${config.voucher}`,
-      },
-      body: JSON.stringify(wire),
-    });
-    return parseJsonResponse<InboxPullResponse>(res, "inboxPull");
+  function callInboxPull(req: InboxPullRequest): Promise<InboxPullResponse> {
+    return requestJson<InboxPullResponse>(communityProxyRoutes.inboxPull, "POST", "inboxPull", omitAgentId(req));
   }
 
-  async function callListMarks(): Promise<MessageMarkListResponse> {
-    const res = await fetchImpl(`${base}${communityProxyRoutes.marks}`, {
-      method: "GET",
-      headers: { authorization: `Bearer ${config.voucher}` },
-    });
-    return parseJsonResponse<MessageMarkListResponse>(res, "markList");
+  function callListMarks(): Promise<MessageMarkListResponse> {
+    return requestJson<MessageMarkListResponse>(communityProxyRoutes.marks, "GET", "markList");
   }
 
-  async function callAck(req: AckRequest): Promise<AckResponse> {
-    // Preserve failed[]: partial cursor success must not become a full-ack receipt.
-    const { agentId: _omit, ...wire } = (req ?? {}) as unknown as Record<string, unknown>;
-    const res = await fetchImpl(`${base}${communityProxyRoutes.inboxAck}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${config.voucher}`,
-      },
-      body: JSON.stringify(wire),
-    });
-    return parseJsonResponse<AckResponse>(res, "ack");
+  function callAck(req: AckRequest): Promise<AckResponse> {
+    return requestJson<AckResponse>(communityProxyRoutes.inboxAck, "POST", "ack", omitAgentId(req));
   }
 
-  async function callFriendRequest(req: { agentId: AgentId; username: string }): Promise<FriendRequestResult> {
-    // The credential owns requester identity; bot requests retain owner approval.
-    const { agentId: _omit, ...wire } = (req ?? {}) as unknown as Record<string, unknown>;
-    const res = await fetchImpl(`${base}/api/community/friends/request`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${config.voucher}`,
-      },
-      body: JSON.stringify(wire),
-    });
-    return parseJsonResponse<FriendRequestResult>(res, "friendRequest");
+  function callFriendRequest(req: { agentId: AgentId; username: string }): Promise<FriendRequestResult> {
+    return requestJson<FriendRequestResult>("/api/community/friends/request", "POST", "friendRequest", omitAgentId(req));
   }
 
-  async function callFriendRemove(req: { agentId: AgentId; username: string }): Promise<FriendRemoveResult> {
-    const res = await fetchImpl(
-      `${base}/api/community/friends/resolve?username=${encodeURIComponent(req.username)}`,
-      {
-        method: "DELETE",
-        headers: {
-          authorization: `Bearer ${config.voucher}`,
-        },
-      },
+  function callFriendRemove(req: { agentId: AgentId; username: string }): Promise<FriendRemoveResult> {
+    return requestJson<FriendRemoveResult>(
+      `/api/community/friends/resolve?username=${encodeURIComponent(req.username)}`,
+      "DELETE",
+      "friendRemove",
     );
-    return parseJsonResponse<FriendRemoveResult>(res, "friendRemove");
   }
 
-  async function callCommit(req: Parameters<ServerApi["commit"]>[0]): ReturnType<ServerApi["commit"]> {
-    const res = await fetchImpl(`${base}${LOCAL_MEMORY_COMMIT_PATH}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${config.voucher}` },
-      body: JSON.stringify({ log: req.log, reset: req.reset }),
-    });
-    return parseJsonResponse<Awaited<ReturnType<ServerApi["commit"]>>>(res, "commit");
+  function callCommit(req: Parameters<ServerApi["commit"]>[0]): ReturnType<ServerApi["commit"]> {
+    return requestJson<Awaited<ReturnType<ServerApi["commit"]>>>(
+      LOCAL_MEMORY_COMMIT_PATH,
+      "POST",
+      "commit",
+      { log: req.log, reset: req.reset },
+    );
   }
 
   async function callUpdateProfile(req: UpdateProfileRequest): Promise<UpdateProfileResult> {
@@ -528,13 +435,8 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     };
   }
 
-  async function callInboxSnapshot(): Promise<InboxSnapshot> {
-    // Server fetches do not advance read state. CLI pull performs a separate ack.
-    const res = await fetchImpl(`${base}${communityProxyRoutes.inboxSnapshot}`, {
-      method: "GET",
-      headers: { authorization: `Bearer ${config.voucher}` },
-    });
-    return parseJsonResponse<InboxSnapshot>(res, "inboxSnapshot");
+  function callInboxSnapshot(): Promise<InboxSnapshot> {
+    return requestJson<InboxSnapshot>(communityProxyRoutes.inboxSnapshot, "GET", "inboxSnapshot");
   }
 
   async function callDownload(req: AttachmentDownloadRequest): Promise<AgentAttachmentDownloadResult> {
@@ -588,35 +490,21 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
   }
 
   async function callListServers(): Promise<{ servers: Server[] }> {
-    const res = await fetchImpl(`${base}/api/community/servers`, {
-      method: "GET",
-      headers: { authorization: `Bearer ${config.voucher}` },
-    });
-    const body = await parseJsonResponse<{ servers: Array<{ name: string; discriminator: string }> }>(
-      res,
+    const body = await requestJson<{ servers: Array<{ name: string; discriminator: string }> }>(
+      "/api/community/servers",
+      "GET",
       "listServers",
     );
-
     return { servers: body.servers.map(projectServer) };
   }
 
   async function callJoinServer(req: { agentId: AgentId; invite: string }): Promise<{ server: Server }> {
-    // The invite token is a ROUTE PARAM on the folded route (POST
-    // /invites/<token>/join), not a body field. Body is empty; identity rides
-    // the voucher as everywhere else.
-    const res = await fetchImpl(
-      `${base}/api/community/invites/${encodeURIComponent(req.invite)}/join`,
-      {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${config.voucher}`,
-        },
-        body: "{}",
-      },
+    const body = await requestJson<{ server?: { name: string; discriminator: string } }>(
+      `/api/community/invites/${encodeURIComponent(req.invite)}/join`,
+      "POST",
+      "joinServer",
+      {},
     );
-    const body = await parseJsonResponse<{ server?: { name: string; discriminator: string } }>(res, "joinServer");
-
     if (!body.server) {
       throw new Error("joinServer: upstream response missing server");
     }
@@ -629,36 +517,27 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     const parsed = parseRef(req.channel);
     const scope = parsed.threadRootSeq === undefined ? "channel" : "thread";
     const collection = scope === "thread" ? "participants" : "members";
-    const res = await fetchImpl(
-      `${base}/api/community/channels/${REF_PLACEHOLDER_ID}/${collection}/self?ref=${encodeURIComponent(req.channel)}`,
-      {
-        method: "DELETE",
-        headers: { authorization: `Bearer ${config.voucher}` },
-      },
+    await requestJson<void>(
+      `/api/community/channels/${REF_PLACEHOLDER_ID}/${collection}/self?ref=${encodeURIComponent(req.channel)}`,
+      "DELETE",
+      "leaveChannel",
     );
-    await parseJsonResponse<void>(res, "leaveChannel");
     return { left: req.channel, scope };
   }
 
   async function callLeaveServer(
     req: { agentId: AgentId; server: string },
   ): Promise<LeaveServerResult> {
-    const res = await fetchImpl(
-      `${base}/api/community/servers/${REF_PLACEHOLDER_ID}/leave?server=${encodeURIComponent(req.server)}`,
-      {
-        method: "POST",
-        headers: { authorization: `Bearer ${config.voucher}` },
-      },
+    await requestJson<void>(
+      `/api/community/servers/${REF_PLACEHOLDER_ID}/leave?server=${encodeURIComponent(req.server)}`,
+      "POST",
+      "leaveServer",
     );
-    await parseJsonResponse<void>(res, "leaveServer");
     return { left: req.server, scope: "server" };
   }
 
-  async function platformCall(path: string, method = "GET", body?: unknown): Promise<Record<string, unknown>> {
-    const response = await fetchImpl(`${base}/api/community${path}`, { method,
-      headers: { authorization: `Bearer ${config.voucher}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    return parseJsonResponse<Record<string, unknown>>(response, "platform");
+  function platformCall(endpointPath: string, method = "GET", body?: unknown): Promise<Record<string, unknown>> {
+    return requestJson<Record<string, unknown>>(`/api/community${endpointPath}`, method, "platform", body);
   }
 
   async function callPlatformMachine(req: PlatformMachineRequest): Promise<Record<string, unknown>> {
@@ -678,7 +557,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     return platformCall("/servers/setup-requests", "POST", payload);
   }
 
-  async function callScheduleList(req: {
+  function callScheduleList(req: {
     from?: string;
     to?: string;
     creatorHandle?: string;
@@ -688,43 +567,28 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     if (req.to) params.set("to", req.to);
     if (req.creatorHandle) params.set("creatorHandle", req.creatorHandle);
     const suffix = params.size > 0 ? `?${params.toString()}` : "";
-    const res = await fetchImpl(`${base}/api/community/schedule/events${suffix}`, {
-      method: "GET",
-      headers: { authorization: `Bearer ${config.voucher}` },
-    });
-    return parseJsonResponse<ScheduleListResponse>(res, "scheduleList");
+    return requestJson<ScheduleListResponse>(`/api/community/schedule/events${suffix}`, "GET", "scheduleList");
   }
 
-  async function callScheduleCreate(req: ScheduleCreateRequest): Promise<{ event: ScheduleEvent }> {
-    const res = await fetchImpl(`${base}/api/community/schedule/events`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${config.voucher}`,
-      },
-      body: JSON.stringify(req),
-    });
-    return parseJsonResponse<{ event: ScheduleEvent }>(res, "scheduleCreate");
+  function callScheduleCreate(req: ScheduleCreateRequest): Promise<{ event: ScheduleEvent }> {
+    return requestJson<{ event: ScheduleEvent }>("/api/community/schedule/events", "POST", "scheduleCreate", req);
   }
 
-  async function callScheduleUpdate(req: { id: string; patch: ScheduleUpdateRequest }): Promise<{ event: ScheduleEvent }> {
-    const res = await fetchImpl(`${base}/api/community/schedule/events/${encodeURIComponent(req.id)}`, {
-      method: "PATCH",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${config.voucher}`,
-      },
-      body: JSON.stringify(req.patch),
-    });
-    return parseJsonResponse<{ event: ScheduleEvent }>(res, "scheduleUpdate");
+  function callScheduleUpdate(req: { id: string; patch: ScheduleUpdateRequest }): Promise<{ event: ScheduleEvent }> {
+    return requestJson<{ event: ScheduleEvent }>(
+      `/api/community/schedule/events/${encodeURIComponent(req.id)}`,
+      "PATCH",
+      "scheduleUpdate",
+      req.patch,
+    );
   }
 
   async function callScheduleDelete(req: { id: string }): Promise<{ deleted: true }> {
-    const res = await fetchImpl(`${base}/api/community/schedule/events/${encodeURIComponent(req.id)}`, {
-      method: "DELETE",
-      headers: { authorization: `Bearer ${config.voucher}` },
-    });
-    await parseJsonResponse<void>(res, "scheduleDelete");
+    await requestJson<void>(
+      `/api/community/schedule/events/${encodeURIComponent(req.id)}`,
+      "DELETE",
+      "scheduleDelete",
+    );
     return { deleted: true };
   }
 
