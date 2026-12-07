@@ -74,6 +74,16 @@ export function createMockWebSocket(readyState = WebSocket.OPEN): MockWebSocket 
   return ws
 }
 
+export function createUserSocket(overrides: Record<string, unknown> = {}): MockWebSocket {
+  const ws = createMockWebSocket()
+  ws.serializeAttachment({
+    type: "user",
+    authenticated: true,
+    ...overrides,
+  })
+  return ws
+}
+
 // --- WebSocketPair mock ---
 
 export function createMockWebSocketPair() {

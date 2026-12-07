@@ -4,7 +4,7 @@ import {
   COMMUNITY_FOCUS_SET_EVENT,
   WS_EVENTS,
 } from "@alook/shared"
-import { createMockCtx, createMockWebSocket } from "../__mocks__/cf"
+import { createMockCtx, createUserSocket } from "../__mocks__/cf"
 import { createInternalBrowserBroadcastRequest } from "../internal-user-broadcast"
 import { createCountingSqliteD1, seedServerWithMembers } from "../test/sqlite-d1"
 
@@ -81,13 +81,7 @@ describe("scope room coordination", () => {
 
     const { ctx } = createMockCtx()
     const durable = new WebSocketDurableObject(ctx, env)
-    const ws = createMockWebSocket()
-    ws.serializeAttachment({
-      type: "user",
-      userId: "",
-      targetUserId: "user-0",
-      authenticated: false,
-    })
+    const ws = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
 
     await durable.webSocketMessage(
       ws as unknown as WebSocket,
@@ -111,16 +105,7 @@ describe("scope room coordination", () => {
     expect(snapshotFrames[0]!.onlineUserIds?.sort()).toEqual(["user-1", "user-2", "user-3"])
     expect(individualPresenceFrames).toHaveLength(0)
 
-    const viewerWs = createMockWebSocket()
-    viewerWs.serializeAttachment({
-      type: "user",
-      userId: "user-9",
-      targetUserId: "user-9",
-      authenticated: true,
-      communityContract: BUSINESS_SCHEMA_VERSION,
-      sessionId: "sess-9",
-      sessionValidUntil: Date.now() + 60_000,
-    })
+    const viewerWs = createUserSocket({ userId: "user-9", targetUserId: "user-9", communityContract: BUSINESS_SCHEMA_VERSION, sessionId: "sess-9", sessionValidUntil: Date.now() + 60_000 })
     await durable.webSocketMessage(
       viewerWs as unknown as WebSocket,
       JSON.stringify({
@@ -193,17 +178,7 @@ describe("scope room coordination", () => {
 
       const { ctx: userCtx } = createMockCtx()
       const userDo = new WebSocketDurableObject(userCtx, env)
-      const viewerWs = createMockWebSocket()
-      viewerWs.serializeAttachment({
-        type: "user",
-        userId: "user-1",
-        targetUserId: "user-1",
-        authenticated: true,
-        communityContract: BUSINESS_SCHEMA_VERSION,
-        sessionId: "sess-1",
-        sessionValidUntil: nowMs + 60 * 60_000,
-        focusRenewedAt: nowMs,
-      })
+      const viewerWs = createUserSocket({ userId: "user-1", targetUserId: "user-1", communityContract: BUSINESS_SCHEMA_VERSION, sessionId: "sess-1", sessionValidUntil: nowMs + 60 * 60_000, focusRenewedAt: nowMs })
 
       await userDo.webSocketMessage(
         viewerWs as unknown as WebSocket,
@@ -351,13 +326,7 @@ describe("scope room coordination", () => {
     deliveredViewers.clear()
     const { ctx: userCtx } = createMockCtx()
     const userDo = new WebSocketDurableObject(userCtx, makeEnvForCaller("user:user-0"))
-    const ws = createMockWebSocket()
-    ws.serializeAttachment({
-      type: "user",
-      userId: "",
-      targetUserId: "user-0",
-      authenticated: false,
-    })
+    const ws = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
     await userDo.webSocketMessage(
       ws as unknown as WebSocket,
       JSON.stringify({ type: "auth", token: "token-0", communityContract: BUSINESS_SCHEMA_VERSION }),
@@ -426,13 +395,7 @@ describe("scope room coordination", () => {
 
     const { ctx } = createMockCtx()
     const userDo = new WebSocketDurableObject(ctx, env)
-    const ws = createMockWebSocket()
-    ws.serializeAttachment({
-      type: "user",
-      userId: "",
-      targetUserId: "user-0",
-      authenticated: false,
-    })
+    const ws = createUserSocket({ userId: "", targetUserId: "user-0", authenticated: false })
 
     await userDo.webSocketMessage(
       ws as unknown as WebSocket,
@@ -546,19 +509,7 @@ describe("scope room coordination", () => {
       const viewerDo = new WebSocketDurableObject(viewerCtx, env)
       userInstances.set("user:user-0", viewerDo)
 
-      const viewerWs = createMockWebSocket()
-      viewerWs.serializeAttachment({
-        type: "user",
-        userId: "user-0",
-        targetUserId: "user-0",
-        authenticated: true,
-        sessionId: "sess-0",
-        sessionValidUntil: startMs + 2 * 60 * 60_000,
-        name: "User 0",
-        discriminator: "0000",
-        communityContract: BUSINESS_SCHEMA_VERSION,
-        focusRenewedAt: startMs,
-      })
+      const viewerWs = createUserSocket({ userId: "user-0", targetUserId: "user-0", sessionId: "sess-0", sessionValidUntil: startMs + 2 * 60 * 60_000, name: "User 0", discriminator: "0000", communityContract: BUSINESS_SCHEMA_VERSION, focusRenewedAt: startMs })
       viewerSockets.mockReturnValue([viewerWs])
 
       // Viewer focuses srv-1 + ch-1 at t = 0.
@@ -674,19 +625,7 @@ describe("scope room coordination", () => {
       const viewerDo = new WebSocketDurableObject(viewerCtx, env)
       userInstances.set("user:user-0", viewerDo)
 
-      const viewerWs = createMockWebSocket()
-      viewerWs.serializeAttachment({
-        type: "user",
-        userId: "user-0",
-        targetUserId: "user-0",
-        authenticated: true,
-        sessionId: "sess-0",
-        sessionValidUntil: startMs + 2 * 60 * 60_000,
-        name: "User 0",
-        discriminator: "0000",
-        communityContract: BUSINESS_SCHEMA_VERSION,
-        focusRenewedAt: startMs,
-      })
+      const viewerWs = createUserSocket({ userId: "user-0", targetUserId: "user-0", sessionId: "sess-0", sessionValidUntil: startMs + 2 * 60 * 60_000, name: "User 0", discriminator: "0000", communityContract: BUSINESS_SCHEMA_VERSION, focusRenewedAt: startMs })
       viewerSockets.mockReturnValue([viewerWs])
 
       // Register online presence in room:server:srv-1 at t = 0 and focus split-view [ch-1, ch-2] at t = 20s (startup offset).
@@ -829,19 +768,7 @@ describe("scope room coordination", () => {
     const viewerDo = new WebSocketDurableObject(viewerCtx, env)
     userInstances.set("user:user-0", viewerDo)
 
-    const viewerWs = createMockWebSocket()
-    viewerWs.serializeAttachment({
-      type: "user",
-      userId: "user-0",
-      targetUserId: "user-0",
-      authenticated: true,
-      sessionId: "sess-0",
-      sessionValidUntil: Date.now() + 60 * 60_000,
-      name: "User 0",
-      discriminator: "0000",
-      communityContract: BUSINESS_SCHEMA_VERSION,
-      focusRenewedAt: Date.now(),
-    })
+    const viewerWs = createUserSocket({ userId: "user-0", targetUserId: "user-0", sessionId: "sess-0", sessionValidUntil: Date.now() + 60 * 60_000, name: "User 0", discriminator: "0000", communityContract: BUSINESS_SCHEMA_VERSION, focusRenewedAt: Date.now() })
     viewerSockets.mockReturnValue([viewerWs])
 
     // Focus the open DM while unblocked -> allowed.
@@ -931,19 +858,7 @@ describe("scope room coordination", () => {
       const kickedDo = new WebSocketDurableObject(kickedCtx, env)
       userInstances.set("user:user-1", kickedDo)
 
-      const kickedWs = createMockWebSocket()
-      kickedWs.serializeAttachment({
-        type: "user",
-        userId: "user-1",
-        targetUserId: "user-1",
-        authenticated: true,
-        sessionId: "sess-1",
-        sessionValidUntil: startMs + 2 * 60 * 60_000,
-        name: "User 1",
-        discriminator: "0001",
-        communityContract: BUSINESS_SCHEMA_VERSION,
-        focusRenewedAt: startMs,
-      })
+      const kickedWs = createUserSocket({ userId: "user-1", targetUserId: "user-1", sessionId: "sess-1", sessionValidUntil: startMs + 2 * 60 * 60_000, name: "User 1", discriminator: "0001", communityContract: BUSINESS_SCHEMA_VERSION, focusRenewedAt: startMs })
       kickedSockets.mockReturnValue([kickedWs])
 
       // Focus srv-1 + ch-1.
@@ -1001,19 +916,7 @@ describe("scope room coordination", () => {
       const { ctx: staleCtx, getWebSockets: staleSockets } = createMockCtx()
       const staleDo = new WebSocketDurableObject(staleCtx, env)
       userInstances.set("user:user-2", staleDo)
-      const staleWs = createMockWebSocket()
-      staleWs.serializeAttachment({
-        type: "user",
-        userId: "user-2",
-        targetUserId: "user-2",
-        authenticated: true,
-        sessionId: "sess-2",
-        sessionValidUntil: startMs + 2 * 60 * 60_000,
-        name: "User 2",
-        discriminator: "0002",
-        communityContract: BUSINESS_SCHEMA_VERSION,
-        focusRenewedAt: startMs,
-      })
+      const staleWs = createUserSocket({ userId: "user-2", targetUserId: "user-2", sessionId: "sess-2", sessionValidUntil: startMs + 2 * 60 * 60_000, name: "User 2", discriminator: "0002", communityContract: BUSINESS_SCHEMA_VERSION, focusRenewedAt: startMs })
       staleSockets.mockReturnValue([staleWs])
 
       await staleDo.webSocketMessage(

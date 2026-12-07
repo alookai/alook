@@ -1,7 +1,36 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMockWebSocket } from "../__mocks__/cf"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
-import { cleanupHarness, createDO, flushAsyncWork, mockD1WithSession, mockGetChannelForMember, mockGetChannelType, mockGetCoMemberUserIds, mockGetDMPeer, mockIsBlocked, mockIsThreadParticipant, mockAreFriends, mockGetFriendUserIds, mockGetUserInternal, mockGetValidSessionWithIdentity, mockIsBotOnline, mockListBotsForMachine, mockListChannelMemberUserIds, mockListGroupDmPeerUserIds, mockListMembers, mockListServerIdsForUser, mockListThreadParticipantUserIds, mockLogWarn, mockResolveScopeMemberUserIds, mockResolveChannelRecipientUserIds, mockStubFetch, mockWithD1Retry, resetHarness } from "./test-harness"
+import {
+  cleanupHarness,
+  createDO,
+  flushAsyncWork,
+  mockD1WithSession,
+  mockGetChannelForMember,
+  mockGetChannelType,
+  mockGetCoMemberUserIds,
+  mockGetDMPeer,
+  mockIsBlocked,
+  mockIsThreadParticipant,
+  mockAreFriends,
+  mockGetFriendUserIds,
+  mockGetUserInternal,
+  mockGetValidSessionWithIdentity,
+  mockIsBotOnline,
+  mockListBotsForMachine,
+  mockListChannelMemberUserIds,
+  mockListGroupDmPeerUserIds,
+  mockListMembers,
+  mockListServerIdsForUser,
+  mockListThreadParticipantUserIds,
+  mockLogWarn,
+  mockResolveScopeMemberUserIds,
+  mockResolveChannelRecipientUserIds,
+  mockStubFetch,
+  mockWithD1Retry,
+  resetHarness,
+  createUserSocket,
+} from "./test-harness"
 import { publishMachinePresence } from "./machine-presence"
 import { broadcastPresence, broadcastToAudience, sendPresenceSnapshot } from "./presence-typing"
 import { ChannelAccessCache } from "./channel-access-cache"
@@ -413,13 +442,7 @@ describe("WebSocketDurableObject", () => {
           throw new Error("unreachable user DO")
         }),
       }))
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({
-        type: "user",
-        userId: "",
-        targetUserId: "user-1",
-        authenticated: false,
-      })
+      const ws = createUserSocket({ userId: "", targetUserId: "user-1", authenticated: false })
 
       await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
       await flushAsyncWork()

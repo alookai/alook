@@ -17,51 +17,21 @@ import {
   cleanupHarness,
   createDO,
   flushAsyncWork,
-  mockCheckAliveFetch,
   mockCreateDb,
   mockEncodeCommunityBrowserEventBatchForContract,
-  mockFindCredentialByHash,
-  mockGetBotBinding,
-  mockGetBotBindingWithOwner,
   mockGetChannelForMember,
   mockListReadableChannelsForUser,
-  mockGetChannelType,
   mockGetCoMemberUserIds,
-  mockGetDM,
   mockGetFriendUserIds,
-  mockGetMachineByIdForUser,
-  mockGetPrivateChannelAudienceUserIds,
-  mockGetProfile,
-  mockGetRuntimeIdsByDaemon,
-  mockGetUserInternal,
   mockGetValidSession,
   mockGetValidSessionWithIdentity,
   mockGetValidSessionByIdForUser,
-  mockHashCredential,
-  mockInsertBotActivityEventAndPrune,
-  mockInsertBotAuditModelChanged,
-  mockInsertBotAuditNap,
-  mockInsertBotAuditProviderChanged,
-  mockInsertBotAuditSessionReset,
-  mockIsBotOnline,
-  mockIsChannelPrivate,
-  mockListBotsForMachine,
-  mockListChannelMemberUserIds,
-  mockListMembers,
-  mockListThreadParticipantUserIds,
-  mockMarkMachineOffline,
-  mockMarkMachineOnlineIfOffline,
   mockLogWarn,
-  mockReconcileBotActivityFromRunningAgents,
-  mockResolveScopeMemberUserIds,
   mockStubFetch,
-  mockToSummary,
-  mockTouchBotRefreshContext,
-  mockTouchMachineHeartbeat,
   mockUpdateProfile,
-  mockUpsertMachineByMachineId,
   mockWithD1Retry,
-  resetHarness
+  resetHarness,
+  createUserSocket,
 } from "./test-harness"
 
 describe("WebSocketDurableObject", () => {
@@ -893,13 +863,7 @@ describe("WebSocketDurableObject", () => {
 
     it("closes a pre-authenticated connection validation request", async () => {
       const { durable } = createDO()
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({
-        type: "user",
-        userId: "",
-        targetUserId: "user-42",
-        authenticated: false,
-      })
+      const ws = createUserSocket({ userId: "", targetUserId: "user-42", authenticated: false })
 
       await durable.webSocketMessage(
         ws as any,
@@ -972,13 +936,7 @@ describe("WebSocketDurableObject", () => {
       const { durable } = createDO()
       mockGetValidSessionWithIdentity.mockResolvedValue({ userId: "user-42", name: "Ana", discriminator: "0012" })
 
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({
-        type: "user",
-        userId: "",
-        targetUserId: "user-42",
-        authenticated: false,
-      })
+      const ws = createUserSocket({ userId: "", targetUserId: "user-42", authenticated: false })
 
       await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
 
@@ -1063,13 +1021,7 @@ describe("WebSocketDurableObject", () => {
           return fn()
         }
       })
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({
-        type: "user",
-        userId: "",
-        targetUserId: "user-42",
-        authenticated: false,
-      })
+      const ws = createUserSocket({ userId: "", targetUserId: "user-42", authenticated: false })
 
       await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
 
@@ -1092,13 +1044,7 @@ describe("WebSocketDurableObject", () => {
             : JSON.stringify({ sent: 1 }),
         ),
       )
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({
-        type: "user",
-        userId: "",
-        targetUserId: "user-42",
-        authenticated: false,
-      })
+      const ws = createUserSocket({ userId: "", targetUserId: "user-42", authenticated: false })
 
       await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
       await flushAsyncWork()
@@ -1116,13 +1062,7 @@ describe("WebSocketDurableObject", () => {
       const existing = createMockWebSocket()
       existing.serializeAttachment({ communityContract: BUSINESS_SCHEMA_VERSION, type: "user", userId: "user-42", authenticated: true, sessionId: "test-session", sessionValidUntil: Date.now() + 60_000 })
       ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([existing])
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({
-        type: "user",
-        userId: "",
-        targetUserId: "user-42",
-        authenticated: false,
-      })
+      const ws = createUserSocket({ userId: "", targetUserId: "user-42", authenticated: false })
 
       await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
       await flushAsyncWork()

@@ -5,47 +5,14 @@ import {
   CFResponse,
   cleanupHarness,
   createDO,
-  flushAsyncWork,
-  mockCheckAliveFetch,
-  mockCreateDb,
   mockFindCredentialByHash,
-  mockGetBotBinding,
-  mockGetBotBindingWithOwner,
-  mockGetChannelForMember,
-  mockGetChannelType,
-  mockGetCoMemberUserIds,
-  mockGetDM,
-  mockGetFriendUserIds,
   mockGetMachineByIdForUser,
-  mockGetPrivateChannelAudienceUserIds,
-  mockGetProfile,
-  mockGetRuntimeIdsByDaemon,
-  mockGetUserInternal,
-  mockGetValidSession,
-  mockGetValidSessionWithIdentity,
   mockHashCredential,
-  mockInsertBotActivityEventAndPrune,
-  mockInsertBotAuditModelChanged,
-  mockInsertBotAuditNap,
-  mockInsertBotAuditProviderChanged,
-  mockInsertBotAuditSessionReset,
-  mockIsBotOnline,
-  mockIsChannelPrivate,
-  mockListBotsForMachine,
-  mockListChannelMemberUserIds,
-  mockListMembers,
-  mockListThreadParticipantUserIds,
-  mockMarkMachineOffline,
-  mockMarkMachineOnlineIfOffline,
-  mockReconcileBotActivityFromRunningAgents,
-  mockResolveScopeMemberUserIds,
   mockStubFetch,
-  mockToSummary,
-  mockTouchBotRefreshContext,
-  mockTouchMachineHeartbeat,
-  mockUpdateProfile,
-  mockUpsertMachineByMachineId,
-  resetHarness
+  resetHarness,
+  createMachineDO,
+  createMachineSocket,
+  createUserSocket,
 } from "./test-harness"
 
 describe("WebSocketDurableObject", () => {
@@ -125,12 +92,7 @@ describe("WebSocketDurableObject", () => {
         })
 
     it("forceClose closes attachments and clears identity+overlay", async () => {
-          const { durable, ctx, store, getWebSockets } = createDO()
-          store.set("community-machine-identity", {
-            userId: "u_1",
-            machineId: "cm_1",
-            credentialHash: "0".repeat(64),
-          })
+          const { durable, ctx, store, getWebSockets } = createMachineDO()
           store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
           store.set("community-machine-runtime-error", {
             requested: "unknown-runtime",
@@ -148,13 +110,7 @@ describe("WebSocketDurableObject", () => {
             availableRuntimes: [],
           })
 
-          const ws = createMockWebSocket()
-          ws.serializeAttachment({
-            type: "community-machine",
-            machineId: "cm_1",
-            userId: "u_1",
-            authenticated: true,
-          })
+          const ws = createMachineSocket()
           getWebSockets.mockReturnValue([ws])
 
           const req = new Request("http://internal/force-close", { method: "POST" })
@@ -373,13 +329,7 @@ describe("WebSocketDurableObject", () => {
 
       it("stamps and forwards a revisioned runtime config update without restart attribution", async () => {
         const { durable, getWebSockets, storage } = createDO()
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
         getWebSockets.mockReturnValue([ws])
         const config = {
           version: 1,
@@ -430,13 +380,7 @@ describe("WebSocketDurableObject", () => {
 
       it("returns the forward-wake send count when optimistic overlay clearing rejects", async () => {
         const { durable, getWebSockets, storage } = createDO()
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
         getWebSockets.mockReturnValue([ws])
         storage.get.mockRejectedValueOnce(new Error("storage unavailable"))
         const body = JSON.stringify({ type: "agent:wake", agentId: "a_1" })
@@ -452,26 +396,9 @@ describe("WebSocketDurableObject", () => {
 
       it("forwards each agent:wake command in /forward-agent-wake-batch on live daemon sockets and clears error overlay once", async () => {
         const { durable, getWebSockets, storage } = createDO()
-        const daemonWs = createMockWebSocket()
-        daemonWs.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
-        const unauthWs = createMockWebSocket()
-        unauthWs.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: false,
-        })
-        const userWs = createMockWebSocket()
-        userWs.serializeAttachment({
-          type: "user",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const daemonWs = createMachineSocket()
+        const unauthWs = createMachineSocket({ authenticated: false })
+        const userWs = createUserSocket({ userId: "u_1" })
         getWebSockets.mockReturnValue([daemonWs, unauthWs, userWs])
         const commands = [
           { type: "agent:wake", agentId: "bot_1", launchId: "wake_1" },
@@ -503,13 +430,7 @@ describe("WebSocketDurableObject", () => {
         }))
         expect(badRes.status).toBe(400)
 
-        const brokenWs = createMockWebSocket()
-        brokenWs.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const brokenWs = createMachineSocket()
         brokenWs.send.mockImplementationOnce(() => undefined).mockImplementationOnce(() => {
           throw new Error("socket closed")
         })
@@ -531,13 +452,7 @@ describe("WebSocketDurableObject", () => {
 
       it("strictly parses and forwards only the exact diagnostics HostCommand", async () => {
         const { durable, getWebSockets } = createDO()
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
         getWebSockets.mockReturnValue([ws])
         const payload = {
           type: "diagnostics:collect",
