@@ -1,3 +1,4 @@
+import { clearTypingIndicatorForDmPeer } from "@/lib/community/typing"
 import { readForumSidebarWindowResult } from "@/lib/community/forum-sidebar-window"
 import { ZodError } from "zod"
 import type { DM, CommunityProfilePatch } from "@/lib/community/models/people"
@@ -627,6 +628,7 @@ export function applyCommunityDmBlockAccess(registry: CommunityDbRegistry, peerU
       else registry.runtime.ws.actions.beginChannelMembershipChange(null, id)
     }
   }))
+  if (blocked) clearTypingIndicatorForDmPeer(registry.queryClient, peerUserId, ids)
 }
 
 export function publishCommunityFriendBlock(queryClient: QueryClient, userId: string, blocked: boolean, proof: CommunityFreshQueryProof) {

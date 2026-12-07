@@ -108,7 +108,7 @@ export async function listReadableChannelsForUser(
     .from(communityChannel)
     .where(and(
       inArray(communityChannel.id, part),
-      channelReadableSql(userId, CHANNEL_COLUMNS),
+      messageChannelReadableSql(db, userId, CHANNEL_COLUMNS),
     )));
   return (await Promise.all(batches)).flat();
 }
@@ -139,7 +139,7 @@ export async function getReadableMessageChannelId(
   const rows = await db.select({ channelId: communityChannel.id })
     .from(communityMessage)
     .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
-    .where(and(eq(communityMessage.id, messageId), channelReadableSql(userId, CHANNEL_COLUMNS)))
+    .where(and(eq(communityMessage.id, messageId), messageChannelReadableSql(db, userId, CHANNEL_COLUMNS)))
     .limit(1);
   return rows[0]?.channelId ?? null;
 }

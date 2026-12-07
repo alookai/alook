@@ -3136,4 +3136,46 @@ describe("useUserWs", () => {
     randomSpy.mockRestore()
   })
 
+  it("sends throttled connection.ping every 10m in foreground and raw ping in between without waking while backgrounded", async () => {
+    setupTokenFetch()
+    const mod = await mountHook(vi.fn())
+    const ws = MockWebSocket.instances[0]!
+    ws.simulateOpen()
+    ws.simulateMessage({ type: "auth.ok", communityContract: BUSINESS_SCHEMA_VERSION })
+
+    // Simulate 31 minutes of continuous foreground viewing, answering every ping/connection.ping.
+    const totalTicks = Math.floor((31 * 60_000) / 25_000)
+    for (let tick = 0; tick < totalTicks; tick++) {
+      const beforeLen = ws.sent.length
+      await vi.advanceTimersByTimeAsync(25_000)
+      const latest = ws.sent[ws.sent.length - 1]
+      if (ws.sent.length > beforeLen) {
+        if (latest === "ping") {
+          ws.simulateMessage("pong")
+        } else {
+          const parsed = JSON.parse(latest!) as { type?: string; nonce?: string }
+          if (parsed.type === "connection.ping" && parsed.nonce) {
+            ws.simulateMessage({ type: "connection.pong", nonce: parsed.nonce })
+          }
+        }
+      }
+    }
+
+    expect(ws.closed).toBe(false)
+    expect(MockWebSocket.instances).toHaveLength(1)
+    // 10m, 20m, and 30m -> exactly 3 connection.ping room renewals across 31m.
+    expect(connectionPings(ws)).toHaveLength(3)
+    // All remaining 25s ticks stayed raw "ping" for Cloudflare Hibernation auto-response.
+    expect(ws.sent.filter((frame) => frame === "ping")).toHaveLength(totalTicks - 3)
+
+    // Going to background stops heartbeat pings completely (zero DO wakes while hidden).
+    const pingsBeforeHidden = connectionPings(ws).length
+    const rawBeforeHidden = ws.sent.filter((frame) => frame === "ping").length
+    mockDocument.visibilityState = "hidden"
+    mockDocument.dispatch("visibilitychange")
+    await vi.advanceTimersByTimeAsync(mod.WS_ROOM_RENEW_INTERVAL_MS + 60_000)
+    expect(connectionPings(ws)).toHaveLength(pingsBeforeHidden)
+    expect(ws.sent.filter((frame) => frame === "ping")).toHaveLength(rawBeforeHidden)
+  })
+
 })

@@ -16,6 +16,7 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
       CREATE TABLE community_category (id TEXT PRIMARY KEY, private INTEGER);
       CREATE TABLE community_channel (id TEXT PRIMARY KEY, server_id TEXT, category_id TEXT, type TEXT, parent_channel_id TEXT, creator_id TEXT);
       CREATE TABLE community_channel_member (id TEXT PRIMARY KEY, channel_id TEXT, user_id TEXT, relation TEXT);
+      CREATE TABLE community_friendship (id TEXT PRIMARY KEY, requester_id TEXT, addressee_id TEXT, status TEXT);
       CREATE TABLE community_message (id TEXT PRIMARY KEY, channel_id TEXT);
       INSERT INTO user VALUES ('author'),('participant'),('reader'),('admin'),('outsider'),('departed');
       INSERT INTO community_server_member VALUES ('a','server','author','owner'),('p','server','participant','member'),('r','server','reader','member'),('x','server','admin','admin');
@@ -86,6 +87,43 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
       sqlite.prepare("INSERT INTO community_server_member VALUES (?, 'server', ?, 'member')").run(id, id);
     }
     expect(await filterChannelReadableUserIds(db, "thread", [...ids, ...ids])).toEqual(ids);
+  });
+
+  it("enforces 1:1 DM blocks in both directions for listReadableChannelsForUser and getReadableMessageChannelId while keeping group_dm readable", async () => {
+    sqlite.exec(`
+      INSERT INTO community_channel VALUES
+        ('dm-viewer-blocked', NULL, NULL, 'dm', NULL, 'author'),
+        ('dm-peer-blocked', NULL, NULL, 'dm', NULL, 'author'),
+        ('group-dm', NULL, NULL, 'group_dm', NULL, 'author');
+      INSERT INTO community_channel_member VALUES
+        ('dvb-a', 'dm-viewer-blocked', 'author', 'access'),
+        ('dvb-p', 'dm-viewer-blocked', 'participant', 'access'),
+        ('dpb-a', 'dm-peer-blocked', 'author', 'access'),
+        ('dpb-r', 'dm-peer-blocked', 'outsider', 'access'),
+        ('gd-a', 'group-dm', 'author', 'access'),
+        ('gd-p', 'group-dm', 'participant', 'access');
+      INSERT INTO community_friendship VALUES
+        ('blk-1', 'author', 'participant', 'blocked'),
+        ('blk-2', 'outsider', 'author', 'blocked');
+      INSERT INTO community_message VALUES
+        ('msg-dm-open', 'dm'),
+        ('msg-dm-viewer-blocked', 'dm-viewer-blocked'),
+        ('msg-dm-peer-blocked', 'dm-peer-blocked'),
+        ('msg-group-dm', 'group-dm');
+    `);
+
+    const readable = await listReadableChannelsForUser(db, "author", [
+      "dm",
+      "dm-viewer-blocked",
+      "dm-peer-blocked",
+      "group-dm",
+    ]);
+    expect(readable.map((row) => row.id).sort()).toEqual(["dm", "group-dm"]);
+
+    expect(await getReadableMessageChannelId(db, "author", "msg-dm-open")).toBe("dm");
+    expect(await getReadableMessageChannelId(db, "author", "msg-dm-viewer-blocked")).toBeNull();
+    expect(await getReadableMessageChannelId(db, "author", "msg-dm-peer-blocked")).toBeNull();
+    expect(await getReadableMessageChannelId(db, "author", "msg-group-dm")).toBe("group-dm");
   });
 
   it("cuts redundant community_channel reads with preloaded and single-query scope resolution while preserving parity", async () => {
