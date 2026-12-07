@@ -2862,7 +2862,9 @@
       "source": "src/web/src/components/community/channels/dm-route.tsx",
       "application": "Web",
       "candidates": [
-        "DmRoute"
+        "DeferredGroupDmParent",
+        "DmRoute",
+        "GroupDmThreadPane"
       ],
       "kind": "composition",
       "examples": [

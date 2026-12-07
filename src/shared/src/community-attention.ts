@@ -69,7 +69,7 @@ export const AttentionIncludedChannelSchema = CommunityChannelResourceSchema.pic
   id: true, serverId: true, name: true, type: true, parentChannelId: true, parentMessageId: true,
   creatorId: true, archived: true, lastMessageAt: true,
 }).extend({
-  serverId: CommunityChannelResourceSchema.shape.serverId.unwrap(),
+  serverId: CommunityChannelResourceSchema.shape.serverId,
   name: CommunityChannelResourceSchema.shape.name.unwrap(),
   type: CommunityChannelResourceSchema.shape.type.extract(["text", "forum", "thread"]),
   openerSeq: z.number().int().nonnegative().optional(),
@@ -169,6 +169,13 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
       ctx.addIssue({ code: "custom", message: `included group DM references missing preview profile: ${group.id}` })
     }
   }
+  for (const channel of snapshot.included.channels) {
+    if (channel.serverId === null) {
+      if (channel.type !== "thread" || !channel.parentChannelId || !groupDmById.has(channel.parentChannelId)) {
+        ctx.addIssue({ code: "custom", message: `included group DM side thread references missing parent: ${channel.id}` })
+      }
+    }
+  }
   for (const scope of snapshot.scopes) {
     if (scope.serverId) {
       const channel = channelById.get(scope.channelId)
@@ -194,6 +201,26 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
         }
       } else if (channel.parentChannelId !== null) {
         ctx.addIssue({ code: "custom", message: `attention scope parent mismatch: ${scope.scopeId}` })
+      }
+    } else if (scope.parentChannelId) {
+      const channel = channelById.get(scope.channelId)
+      const parentGroup = groupDmById.get(scope.parentChannelId)
+      const opener = channel?.parentMessageId
+        ? messageById.get(channel.parentMessageId)
+        : undefined
+      if (
+        !channel
+        || channel.serverId !== null
+        || channel.type !== "thread"
+        || channel.parentChannelId !== scope.parentChannelId
+        || !parentGroup
+        || parentGroup.memberPreviewIds.some((memberId) => !profileById.has(memberId))
+        || !opener
+        || opener.channelId !== parentGroup.id
+        || channel.openerSeq !== opener.seq
+        || channel.openerUnread === undefined
+      ) {
+        ctx.addIssue({ code: "custom", message: `attention scope references missing parent: ${scope.scopeId}` })
       }
     } else {
       const dm = dmById.get(scope.channelId)
@@ -231,7 +258,17 @@ export const AccountAttentionSnapshotSchema = AccountAttentionProjectionSchema.e
       const dm = item.scopeId ? dmById.get(item.scopeId) : undefined
       const groupDm = item.scopeId ? groupDmById.get(item.scopeId) : undefined
       const ownerValid = Boolean(
-        (channel && serverById.has(channel.serverId))
+        (channel && channel.serverId !== null && serverById.has(channel.serverId))
+        || (
+          channel
+          && channel.serverId === null
+          && channel.type === "thread"
+          && channel.parentChannelId !== null
+          && (() => {
+            const parentGroup = groupDmById.get(channel.parentChannelId)
+            return Boolean(parentGroup && parentGroup.memberPreviewIds.every((memberId) => profileById.has(memberId)))
+          })()
+        )
         || (dm && profileById.has(dm.userId))
         || (groupDm && groupDm.memberPreviewIds.every((memberId) => profileById.has(memberId))),
       )

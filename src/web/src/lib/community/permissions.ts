@@ -265,6 +265,15 @@ async function requireMessageSurfaceAccessWithDmGate(
     return ok({ surface: "group_dm", channel })
   }
 
+  // Group DM side threads inherit the opaque 404 existence mask of their
+  // parent group_dm so non-members cannot distinguish a valid thread id from
+  // a nonexistent channel id.
+  if (!channel.serverId && channel.type === "thread" && channel.parentChannelId) {
+    const member = await requireChannelMember(db, channelId, userId)
+    if (!member.ok) return err(404, "not found")
+    return ok({ surface: "channel", channel: member.value })
+  }
+
   // channel / thread / forum: the id is known (probe above), so
   // requireChannelMember's collapse-to-403 now only fires for a real
   // non-member — the unknown case already 404'd. Preserves the 403/404 split.

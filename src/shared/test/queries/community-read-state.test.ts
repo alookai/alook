@@ -419,25 +419,32 @@ describe("markAllServerChannelsRead", () => {
     groupSpy.mockRestore();
   });
 
-  it("includes group_dm channels in markAllDmsRead", async () => {
+  it("includes group_dm channels and participating group_dm side threads in markAllDmsRead", async () => {
     const db = makeMassMarkDbMock(19, true);
     const dmModule = await import("../../src/db/queries/community/dm");
     const groupDmModule = await import("../../src/db/queries/community/group-dm");
+    const threadModule = await import("../../src/db/queries/community/thread");
     const messageModule = await import("../../src/db/queries/community/message");
     const dmSpy = vi.spyOn(dmModule, "listDMs").mockResolvedValue([]);
     const groupSpy = vi.spyOn(groupDmModule, "listGroupDmChannelIdsForUser").mockResolvedValue(["grp12345"]);
+    const threadSpy = vi
+      .spyOn(threadModule, "listParticipatingThreadIdsByParentIds")
+      .mockResolvedValue(["grp_thread_1"]);
     const latestSpy = vi.spyOn(messageModule, "getLatestMessagesByChannelIds").mockResolvedValue([
       { channelId: "grp12345", id: "msg_1", createdAt: "2026-10-01T00:00:00Z", seq: 4 },
+      { channelId: "grp_thread_1", id: "msg_2", createdAt: "2026-10-01T00:05:00Z", seq: 2 },
     ]);
 
     await expect(readStateQueries.markAllDmsRead(db, "u_1")).resolves.toEqual({
-      count: 1,
+      count: 2,
       changed: true,
       revision: 19,
     });
-    expect(latestSpy).toHaveBeenCalledWith(db, ["grp12345"]);
+    expect(threadSpy).toHaveBeenCalledWith(db, "u_1", ["grp12345"]);
+    expect(latestSpy).toHaveBeenCalledWith(db, ["grp12345", "grp_thread_1"]);
     dmSpy.mockRestore();
     groupSpy.mockRestore();
+    threadSpy.mockRestore();
     latestSpy.mockRestore();
   });
 

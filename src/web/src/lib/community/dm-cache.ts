@@ -10,7 +10,7 @@ export function dmSummaryFromInbox(unread: UnreadDm): DM {
   return {
     id: unread.channelId,
     userId: unread.otherUserId,
-    ...(unread.kind ? { kind: unread.kind } : {}),
+    ...(unread.kind && unread.kind !== "group_dm_thread" ? { kind: unread.kind } : {}),
     name: unread.otherUserName,
     discriminator: unread.otherUserDiscriminator,
     avatar: unread.otherUserAvatar,

@@ -310,4 +310,49 @@ describe("useChannelMembers", () => {
       expect(isAbortError(await retiredOutcome)).toBe(true)
     })
   })
+
+  it("loads group_dm side-thread notify and parent access rosters with null serverId without AbortError, keeping useAddableMembers disabled", async () => {
+    const { useAddableMembers, useChannelMembers } = await import("./use-channel-members")
+    const { publishCommunityChannelMetadata, captureCommunityLiveSnapshotToken } = await import("@/lib/community-db/sync")
+    const owner = await createCommunityQueryOwner()
+    const token = captureCommunityLiveSnapshotToken(owner.client)
+    await publishCommunityChannelMetadata(owner.client, {
+      metadata: { categoryId: null, topic: "", position: 0, messageCount: 1, createdAt: "2026-12-07T00:00:00Z", id: "grp_1", serverId: null, name: "Crew", type: "group_dm", parentChannelId: null, parentMessageId: null, creatorId: "viewer", archived: false, lastMessageAt: null },
+      proof: { token },
+    })
+    await publishCommunityChannelMetadata(owner.client, {
+      metadata: { categoryId: null, topic: "", position: 0, messageCount: 1, createdAt: "2026-12-07T00:01:00Z", id: "th_grp_1", serverId: null, name: "Side thread", type: "thread", parentChannelId: "grp_1", parentMessageId: "op_1", creatorId: "viewer", archived: false, lastMessageAt: null },
+      proof: { token },
+    })
+    const profiles = [profile("viewer", "Viewer"), profile("bob", "Bob")]
+    apiFetchMock.mockImplementation((url: string) => {
+      if (url.endsWith("/th_grp_1/members?relation=notify")) {
+        return Promise.resolve(roster("th_grp_1", "notify", [
+          relationRow("th_grp_1", "viewer", "notify", "spoke", null, null, true),
+        ], profiles.slice(0, 1)))
+      }
+      if (url.endsWith("/grp_1/members?relation=access")) {
+        return Promise.resolve(roster("grp_1", "access", [
+          relationRow("grp_1", "viewer", "access", "explicit", null, null, true),
+          relationRow("grp_1", "bob", "access", "added", null, null, false),
+        ], profiles))
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    })
+
+    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client: owner.client }, children)
+    const rendered = renderHook(() => ({
+      notify: useChannelMembers("th_grp_1", true, undefined, "notify"),
+      parentAccess: useChannelMembers("grp_1", true, null, "access"),
+      addable: useAddableMembers(null, "th_grp_1", true),
+    }), { wrapper })
+
+    await waitFor(() => {
+      expect(rendered.result.current.notify.data?.members.map((m) => m.name)).toEqual(["Viewer"])
+      expect(rendered.result.current.parentAccess.data?.members.map((m) => m.name).sort()).toEqual(["Bob", "Viewer"])
+    })
+    expect(rendered.result.current.notify.isError).toBe(false)
+    expect(rendered.result.current.addable.isError).toBe(false)
+    expect(rendered.result.current.addable.members).toEqual([])
+  })
 })

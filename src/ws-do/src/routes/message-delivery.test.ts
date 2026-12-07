@@ -3,6 +3,7 @@ import {
   BUSINESS_SCHEMA_VERSION,
   COMMUNITY_DELIVERY_OPERATION_ID_HEADER,
   MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
+  WS_EVENTS,
   deriveCommunityDeliveryOperationId,
   type MessageDeliveryBatch,
 } from "@alook/shared"
@@ -416,6 +417,49 @@ describe("message delivery route", () => {
     expect(oversizedResponse.status).toBe(400)
     await expect(oversizedResponse.json()).resolves.toMatchObject({ reason: "too-many-targets" })
     expect(doMock.stubFetch).not.toHaveBeenCalled()
+  })
+
+  it("emits CHANNEL_MEMBERSHIP_CHANGE with serverId null for group_dm side threads enrolling participants", async () => {
+    const delivered = new Map<string, InternalBundleBody>()
+    doMock.stubFetch.mockImplementation(async (request: Request) => {
+      const userId = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
+      delivered.set(userId, await request.clone().json() as InternalBundleBody)
+      return successfulReceipt(request)
+    })
+
+    const { serverId: _omitted, ...groupThreadEvent } = batch.messageEvent
+    const response = await handler.fetch(await deliveryRequest({
+      ...batch,
+      messageEvent: {
+        ...groupThreadEvent,
+        channelId: "gdm-thread-1",
+        parentChannelId: "gdm-1",
+        message: {
+          ...groupThreadEvent.message,
+          channelId: "gdm-thread-1",
+        },
+      },
+      contentUserIds: ["author", "peer-1"],
+      unreadPlainUserIds: ["peer-1"],
+      unreadMentionUserIds: [],
+      mentionUserIds: [],
+      joinedParticipantUserIds: ["peer-1"],
+      rosterRefreshUserId: "peer-1",
+      parentProjection: undefined,
+      parentProjectionUserIds: undefined,
+    }), env as never)
+
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
+    const peerEvents = delivered.get("peer-1")?.events ?? []
+    expect(peerEvents).toContainEqual(expect.objectContaining({
+      type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+      channelId: "gdm-thread-1",
+      serverId: null,
+      userId: "peer-1",
+      relation: "notify",
+      present: true,
+    }))
   })
 
   it.each([

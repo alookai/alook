@@ -120,7 +120,7 @@ export function syncChannelFollowingBotsToSidebarCaches(
   const channel = getCommunityDbRegistry(queryClient)?.collections.channels.get(channelId)
   const targetKeys: Array<readonly unknown[]> = []
   if (channel) {
-    if (channel.type === "dm" || channel.type === "group_dm") {
+    if (channel.type === "dm" || channel.type === "group_dm" || channel.serverId === null) {
       targetKeys.push(communityKeys.dmFollowingBots())
     } else if (channel.serverId) {
       targetKeys.push(communityKeys.serverFollowingBots(channel.serverId))
@@ -369,7 +369,7 @@ export function removeFollowingBotFromCache(
           const channel = registry?.collections.channels.get(channelId)
           if (!channel) return false
           return scope.serverId === null
-            ? channel.type === "dm" || channel.type === "group_dm"
+            ? channel.serverId === null
             : channel.serverId === scope.serverId
         },
       }).map(([key]) => key)

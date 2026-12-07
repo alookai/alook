@@ -426,6 +426,37 @@ describe("requireMessageSurfaceAccess — id-in-path trunk dispatch (surface axi
     expect(res.ok).toBe(true)
     if (res.ok) expect(res.value.surface).toBe("channel")
   })
+
+  it("group_dm side thread, non-member → opaque 404 (matches unknown channel id)", async () => {
+    getChannel.mockResolvedValue({
+      id: "gdm_t1",
+      serverId: null,
+      type: "thread",
+      parentChannelId: "gdm_1",
+    })
+    getChannelForMember.mockResolvedValue(null)
+
+    const res = await requireMessageSurfaceAccess(db, "gdm_t1", "u1")
+    expect(res).toEqual({ ok: false, status: 404, error: "not found" })
+  })
+
+  it("group_dm side thread, parent member → ok, surface=channel", async () => {
+    const channel = {
+      id: "gdm_t1",
+      serverId: null,
+      type: "thread",
+      parentChannelId: "gdm_1",
+    }
+    getChannel.mockResolvedValue(channel)
+    getChannelForMember.mockResolvedValue(channel)
+
+    const res = await requireMessageSurfaceAccess(db, "gdm_t1", "u1")
+    expect(res.ok).toBe(true)
+    if (res.ok) {
+      expect(res.value.surface).toBe("channel")
+      expect(res.value.channel).toBe(channel)
+    }
+  })
 })
 
 describe("requireMessageSurfaceCommunicationAccess", () => {

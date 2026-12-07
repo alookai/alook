@@ -221,6 +221,29 @@ export async function listParticipatingThreadIds(
   return rows.map((r) => r.channelId);
 }
 
+export async function listParticipatingThreadIdsByParentIds(
+  db: Database,
+  userId: string,
+  parentChannelIds: readonly string[],
+): Promise<string[]> {
+  const uniqueParentIds = [...new Set(parentChannelIds)];
+  if (uniqueParentIds.length === 0) return [];
+  const rows = await db
+    .select({ channelId: communityChannel.id })
+    .from(communityChannelMember)
+    .crossJoin(communityChannel)
+    .where(
+      and(
+        eq(communityChannelMember.userId, userId),
+        eq(communityChannelMember.relation, "notify"),
+        eq(communityChannel.id, communityChannelMember.channelId),
+        inArray(communityChannel.parentChannelId, jsonTextSet(db, uniqueParentIds)),
+        eq(communityChannel.type, "thread"),
+      ),
+    );
+  return rows.map((r) => r.channelId);
+}
+
 export type ForumCreatedAtCursor = { createdAt: string; id: string };
 
 export type ForumSidebarRetainedDisposition =

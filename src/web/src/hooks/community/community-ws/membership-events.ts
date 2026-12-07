@@ -38,6 +38,7 @@ import {
   retireCommunityChannelReading,
   setCanonicalCommunityChannelMember,
 } from "@/lib/community-db/sync"
+import { collectChannelScopeIds } from "@/lib/community-db/sync-retire"
 
 function retireChannelAccess(event: { serverId: string | null; channelId: string }, context: MembershipEventContext) {
   const registry = getCommunityDbRegistry(context.queryClient)
@@ -79,6 +80,19 @@ export function handleChannelMembershipChange(event: CommunityChannelMembershipC
         serverId: event.serverId,
         channelId: event.channelId,
       })
+      if (!isViewer && event.serverId === null) {
+        const childIds = collectChannelScopeIds(queryClient, null, event.channelId)
+        childIds.delete(event.channelId)
+        for (const childId of childIds) {
+          setCanonicalCommunityChannelMember(queryClient, childId, event.userId, "notify", false, { event: true })
+          removeFollowingBotFromCache(queryClient, event.userId, {
+            serverId: null,
+            channelId: childId,
+          })
+          projection.fence("channel-roster", { queryKey: communityKeys.channelMembers(childId, "notify") })
+          projection.invalidate("thread-participants", { queryKey: communityKeys.threadParticipants(childId) })
+        }
+      }
     }
   }
   if (event.relation === "notify") projection.invalidate("thread-participants", { queryKey: communityKeys.threadParticipants(event.channelId) })

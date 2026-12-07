@@ -15,11 +15,7 @@ import type {
   ReplyTarget,
 } from "./message-channel-controller-types"
 
-type ChannelMessageScope = {
-  kind: "channel"
-  id: string
-  serverId: string
-}
+type ControllerMessageScope = import("@/lib/community/message-stream").MessageScope
 
 type MutationOptions = {
   onSuccess?: () => void
@@ -60,23 +56,25 @@ export function createMessageActions({
   actionContext: { get: () => MessageActionContext }
   getMessage: (id: string) => Msg | undefined
   captureView: () => (() => void) & { signal: AbortSignal }
-  serverId: string
+  serverId: string | null
   channelId: string
   viewerUserId: string
   setReplyTo: (reply: ReplyTarget) => void
   onInsertQuote?: (quote: ComposerQuoteInput) => void
   resolveQuoteSourceRef?: (seq?: number) => string | null
   toggleReactionApi: (input: {
-    serverId: string
-    channelId: string
+    serverId?: string
+    channelId?: string
+    dmId?: string
     messageId: string
     emoji: string
     userId: string
     assertActive?: (() => void) & { signal: AbortSignal }
   }) => void
   addReactionApi: (input: {
-    serverId: string
-    channelId: string
+    serverId?: string
+    channelId?: string
+    dmId?: string
     messageId: string
     emoji: string
     userId: string
@@ -92,20 +90,26 @@ export function createMessageActions({
   ) => void
   toggleMark: (channelId: string, messageId: string, assertActive?: (() => void) & { signal: AbortSignal }) => void
   createThreadAsync: (input: {
-    serverId: string
+    serverId: string | null
     channelId: string
     messageId: string
     name: string
     assertActive?: (() => void) & { signal: AbortSignal }
   }) => Promise<{ id: string }>
-  messageScope: ChannelMessageScope
+  messageScope: ControllerMessageScope
   runAcceptedIntent: (nonce: string) => Promise<void>
 }): MessageActions {
   return {
-    onToggleReaction: (id, emoji) =>
-      toggleReactionApi({ serverId, channelId, messageId: id, emoji, userId: viewerUserId, assertActive: captureView() }),
-    onReact: (id, emoji) =>
-      addReactionApi({ serverId, channelId, messageId: id, emoji, userId: viewerUserId, assertActive: captureView() }),
+    onToggleReaction: (id, emoji) => (
+      serverId
+        ? toggleReactionApi({ serverId, channelId, messageId: id, emoji, userId: viewerUserId, assertActive: captureView() })
+        : toggleReactionApi({ dmId: channelId, messageId: id, emoji, userId: viewerUserId, assertActive: captureView() })
+    ),
+    onReact: (id, emoji) => (
+      serverId
+        ? addReactionApi({ serverId, channelId, messageId: id, emoji, userId: viewerUserId, assertActive: captureView() })
+        : addReactionApi({ dmId: channelId, messageId: id, emoji, userId: viewerUserId, assertActive: captureView() })
+    ),
     onReply: (id) => {
       captureView()()
       const message = getMessage(id)

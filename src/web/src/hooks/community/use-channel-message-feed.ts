@@ -17,7 +17,7 @@ export function useChannelMessageFeed({
   threadsEnabled = false,
 }: {
   channelId: string | null
-  serverId: string
+  serverId: string | null
   viewerUserId: string
   anchorMessageId?: string | null
   anchorSeq?: number | null

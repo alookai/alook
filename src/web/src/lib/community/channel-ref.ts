@@ -80,6 +80,23 @@ export function parseDisplayRefParts(ref: string | null | undefined): {
       }
     }
     if (parsed.server === GROUP_SERVER) {
+      if (parsed.threadRootSeq !== undefined) {
+        if (parsed.seq !== undefined) {
+          return {
+            serverPrefix: "Group chat",
+            label: `#${parsed.threadRootSeq}`,
+            seqSuffix: parsed.seq,
+            showIcon: true,
+            icon: "group",
+          }
+        }
+        return {
+          label: "Group chat",
+          seqSuffix: parsed.threadRootSeq,
+          showIcon: true,
+          icon: "group",
+        }
+      }
       return {
         label: "Group chat",
         seqSuffix: parsed.seq,

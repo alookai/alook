@@ -72,13 +72,17 @@ export function assessConversationScope(client: QueryClient, target: Conversatio
   if (channel.pending) return { reason: "metadata_incomplete" as const }
   if (channel.archived) return { reason: "archived" as const }
   const isDirectType = channel.type === "dm" || channel.type === "group_dm"
-  if (channel.serverId !== target.serverId || (target.serverId === null ? !isDirectType : isDirectType)) return { reason: "scope_mismatch" as const }
+  const isGroupDmThread = channel.type === "thread" && channel.serverId === null && Boolean(channel.parentChannelId)
+  if (channel.serverId !== target.serverId || (target.serverId === null ? (!isDirectType && !isGroupDmThread) : isDirectType)) return { reason: "scope_mismatch" as const }
   const parent = channel.parentChannelId
     ? registry.collections.channels.get(channel.parentChannelId) : undefined
   if (channel.type !== "thread" && channel.parentChannelId) return { reason: "scope_mismatch" as const }
   if (channel.type === "thread") {
     if (!parent || parent.pending) return { reason: "parent_missing" as const }
-    if (parent.archived || parent.serverId !== target.serverId || parent.type !== "text" && parent.type !== "forum" || !channel.parentMessageId) return { reason: "parent_mismatch" as const }
+    const allowedParent = target.serverId === null
+      ? parent.type === "group_dm"
+      : (parent.type === "text" || parent.type === "forum")
+    if (parent.archived || parent.serverId !== target.serverId || !allowedParent || !channel.parentMessageId) return { reason: "parent_mismatch" as const }
   }
   const access = (id: string) => !!registry.collections.channelMemberships.get(channelMembershipKey(id, registry.accountId!, "access"))
   if (!access(channel.id) || parent && !access(parent.id)) return { reason: "access_missing" as const }
@@ -113,9 +117,13 @@ function publishConversationEntryResult(
   const entry = CommunityConversationEntryReadSchema.parse(value)
   const channel = entry.channel
   const isDirectType = channel.type === "dm" || channel.type === "group_dm"
+  const isGroupDmThread = channel.type === "thread"
+    && channel.serverId === null
+    && Boolean(channel.parentChannelId)
+    && entry.parent?.type === "group_dm"
   const hasExplicitAnchor = Boolean(target.anchorMessageId || target.anchorSeq != null)
   if (entry.viewerId !== proof.token.viewerId || proof.token.channelId !== target.channelId || entry.channelId !== target.channelId || channel.serverId !== target.serverId
-    || (target.serverId === null ? !isDirectType : isDirectType)
+    || (target.serverId === null ? (!isDirectType && !isGroupDmThread) : isDirectType)
     || target.anchorMessageId && (entry.selection.reason !== "explicit_anchor" || entry.selection.anchorMessageId !== target.anchorMessageId)
     || target.anchorSeq != null && (entry.selection.reason !== "explicit_anchor" || entry.selection.anchorMessageId === null)
     || !hasExplicitAnchor && target.preferTail !== false && (entry.selection.reason !== "tail" || entry.selection.anchorMessageId !== null)

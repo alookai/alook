@@ -904,16 +904,21 @@ function UnreadsTab({
       if (!card) return null
       const channel = directory.channels.get(todo.channelId)
       const server = todo.serverId ? directory.servers.get(todo.serverId) : undefined
-      const peer = peersByChannel.get(todo.channelId)
-      const isGroupDm = !todo.serverId && (peer?.kind === "group_dm" || channel?.type === "group_dm")
-      const channelName = peer?.name ?? channel?.name ?? todo.channel
+      const peer = peersByChannel.get(todo.parentChannelId ?? todo.channelId)
+      const isGroupDmThread = !todo.serverId && Boolean(todo.parentChannelId || channel?.type === "thread")
+      const isGroupDm = !todo.serverId && (isGroupDmThread || peer?.kind === "group_dm" || channel?.type === "group_dm")
+      const channelName = isGroupDmThread
+        ? (channel?.name ?? todo.channel)
+        : (peer?.name ?? channel?.name ?? todo.channel)
       const serverName = server?.name ?? todo.server
       const location = todo.serverId ? channelLocation(directory, todo.channelId, todo.parentChannelId) : undefined
       const context = todo.serverId
         ? (location ? `${serverName} › ${location}` : serverName)
-        : isGroupDm
-          ? "Group chat"
-          : "Direct Messages"
+        : isGroupDmThread
+          ? (peer?.name ?? (todo.server || "Group chat"))
+          : isGroupDm
+            ? "Group chat"
+            : "Direct Messages"
       const authorProfile = todo.m.authorId ? profilesByUserId.get(todo.m.authorId) : undefined
       const authorName = authorProfile?.name ?? todo.m.authorName ?? ""
       const timestamp = todo.m.createdAt ? formatMessageTime(todo.m.createdAt) : ""
@@ -1081,17 +1086,21 @@ function UnreadsTab({
       )
     })() : entry.kind === "dm" ? (() => {
       const dm = entry.dm
-      const isGroupDm = dm.kind === "group_dm"
-      const peer = isGroupDm ? peersByChannel.get(dm.channelId) : undefined
+      const isGroupDmThread = dm.kind === "group_dm_thread" || Boolean(dm.parentChannelId)
+      const isGroupDm = dm.kind === "group_dm" || isGroupDmThread
+      const peer = isGroupDm ? peersByChannel.get(dm.parentChannelId ?? dm.channelId) : undefined
       const profile = isGroupDm ? null : readCommunityProfile(profilesByUserId.get(dm.otherUserId), dm.otherUserId)
-      const displayName = isGroupDm ? (peer?.name || dm.otherUserName) : profile!.name
+      const parentName = isGroupDm ? (peer?.name || dm.otherUserName) : profile!.name
+      const displayName = isGroupDmThread
+        ? `${parentName} · ${dm.threadName || "Thread"}`
+        : parentName
       const groupMembers = isGroupDm ? (dm.memberPreviews ?? peer?.memberPreviews ?? []) : undefined
       return (
         <UnreadDeckCard
           channelId={dm.channelId}
           viewerUserId={viewerUserId}
           name={displayName}
-          channelType={isGroupDm ? "group_dm" : "dm"}
+          channelType={isGroupDmThread ? "thread" : isGroupDm ? "group_dm" : "dm"}
           mentionContext={isGroupDm ? "channel" : "dm"}
           throughSeq={dm.lastUnreadSeq}
           unreadCount={dm.unreadCount}
@@ -1388,8 +1397,11 @@ function MarkedDeckCard({
   })
   const channel = directory.channels.get(mk.channelId)
   const server = mk.serverId ? directory.servers.get(mk.serverId) : undefined
-  const isGroupDm = !mk.serverId && (peer?.kind === "group_dm" || channel?.type === "group_dm")
-  const name = peer?.name ?? channel?.name ?? mk.channel
+  const isGroupDmThread = !mk.serverId && Boolean(mk.parentChannelId || channel?.type === "thread")
+  const isGroupDm = !mk.serverId && (isGroupDmThread || peer?.kind === "group_dm" || channel?.type === "group_dm")
+  const name = isGroupDmThread
+    ? `${peer?.name ?? (mk.server || "Group chat")} · ${channel?.name ?? mk.channel}`
+    : (peer?.name ?? channel?.name ?? mk.channel)
   const open = onOpenMarked ? () => onOpenMarked(mk) : undefined
   const isOtherAuthorInDm = !mk.serverId && Boolean(peer?.userId && mk.m.authorId && mk.m.authorId !== peer.userId)
   const continuation = !mk.serverId && !isGroupDm && !isOtherAuthorInDm
@@ -1572,7 +1584,7 @@ function MarkedTab({
       mk={mk}
       meta={meta}
       directory={directory}
-      peer={peersByChannel.get(mk.channelId)}
+      peer={peersByChannel.get(mk.parentChannelId ?? mk.channelId)}
       onOpenMarked={onOpenMarked}
       onOpenReplyTarget={onOpenReplyTarget}
       onUnmark={onUnmark}

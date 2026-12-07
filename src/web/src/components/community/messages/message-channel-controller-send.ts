@@ -7,7 +7,7 @@ import type { UploadFileArgs, UploadFileResult } from "@/lib/community/attachmen
 import type { CommunityRuntime } from "@/stores/community/runtime"
 import { communityWsEndTyping } from "@/hooks/community/use-community-ws"
 
-type ChannelMessageScope = Extract<import("@/lib/community/message-stream").MessageScope, { kind: "channel" }>
+type ControllerMessageScope = import("@/lib/community/message-stream").MessageScope
 
 type UploadFile = (input: Omit<UploadFileArgs, "target"> & { target: { channelId: string } }) => Promise<UploadFileResult>
 
@@ -29,13 +29,13 @@ export async function runAcceptedMessageIntent({
   runtime: CommunityRuntime
   assertActive?: (() => void) & { signal: AbortSignal }
   assertCommand: () => void
-  messageScope: ChannelMessageScope
+  messageScope: ControllerMessageScope
   nonce: string
   uploadFileAsync: UploadFile
   sendMessageAsync: SendMessage
   channelId: string
   forumParentChannelId?: string
-  serverId: string
+  serverId: string | null
   viewer: Viewer
 }) {
   const generation = runtime.lifecycle.get().generation
@@ -91,7 +91,7 @@ export function acceptChannelMessage({
   markdown: string
   attachments?: SendAttachment[]
   mentionType?: MentionType
-  messageScope: ChannelMessageScope
+  messageScope: ControllerMessageScope
   viewer: Viewer
   replyTo: ReplyTarget | null
   nonce?: string

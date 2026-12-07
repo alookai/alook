@@ -472,7 +472,11 @@ export async function listThreadOpenersByChildIds(
         rawUnread: sql<number>`(
           (${communityReadState.id} IS NOT NULL AND ${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0))
           OR
-          (${communityReadState.id} IS NULL AND ${communityMessage.createdAt} > ${communityServerMember.joinedAt})
+          (${communityReadState.id} IS NULL AND (
+            (${parentChannel.serverId} IS NOT NULL AND ${communityServerMember.id} IS NOT NULL AND ${communityMessage.createdAt} > ${communityServerMember.joinedAt})
+            OR
+            (${parentChannel.serverId} IS NULL AND ${communityMessage.seq} > 0)
+          ))
         )`,
         hasAttention: hasAttentionSql(userId, communityMessage.id),
       })
@@ -488,7 +492,7 @@ export async function listThreadOpenersByChildIds(
           eq(communityMessage.channelId, parentChannel.id)
         )
       )
-      .innerJoin(
+      .leftJoin(
         communityServerMember,
         and(
           eq(communityServerMember.serverId, parentChannel.serverId),
@@ -508,7 +512,11 @@ export async function listThreadOpenersByChildIds(
           eq(childChannel.type, "thread"),
           eq(childChannel.archived, 0),
           eq(parentChannel.archived, 0),
-          isNull(parentChannel.parentChannelId)
+          isNull(parentChannel.parentChannelId),
+          or(
+            and(isNotNull(parentChannel.serverId), isNotNull(communityServerMember.id)),
+            and(isNull(parentChannel.serverId), sql`${parentChannel.type} = 'group_dm'`),
+          ),
         )
       ),
     opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
@@ -748,6 +756,14 @@ export interface EligibleUnreadGroupDmRow {
   unreadCount: number;
 }
 
+export interface EligibleUnreadGroupDmThreadRow {
+  channelId: string;
+  parentChannelId: string;
+  lastMessageAt: string;
+  lastUnreadSeq: number;
+  unreadCount: number;
+}
+
 export async function listEligibleUnreadGroupDms(
   db: Database,
   userId: string,
@@ -795,9 +811,89 @@ export async function listEligibleUnreadGroupDms(
   );
 }
 
+export async function listEligibleUnreadGroupDmThreads(
+  db: Database,
+  userId: string,
+  opts?: { settings?: NotificationSettingLookup; groupDmChannelIds?: string[] },
+): Promise<EligibleUnreadGroupDmThreadRow[]> {
+  const [groupIds, settings] = await Promise.all([
+    opts?.groupDmChannelIds
+      ? Promise.resolve(opts.groupDmChannelIds)
+      : listGroupDmChannelIdsForUser(db, userId),
+    opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
+  ]);
+  if (groupIds.length === 0) return [];
+
+  const candidates = await listParticipatingUnreadCandidateThreads(db, userId, groupIds, {
+    unarchivedOnly: true,
+  });
+  if (candidates.length === 0) return [];
+
+  const allIds: string[] = [];
+  const mentionsIds: string[] = [];
+  const parentByThreadId = new Map<string, string>();
+  for (const ch of candidates) {
+    if (ch.serverId !== null || ch.type !== "thread" || !ch.parentChannelId) continue;
+    const level = resolveEffectiveNotificationLevel(settings, {
+      id: ch.id,
+      serverId: null,
+      parentChannelId: ch.parentChannelId,
+    });
+    if (level === "nothing") continue;
+    parentByThreadId.set(ch.id, ch.parentChannelId);
+    if (level === "all") allIds.push(ch.id);
+    else if (level === "mentions") mentionsIds.push(ch.id);
+  }
+  if (allIds.length === 0 && mentionsIds.length === 0) return [];
+
+  const runBatch = (ids: string[], mentionsOnly: boolean) =>
+    db
+      .select({
+        channelId: communityChannel.id,
+        lastMessageAt: sql<string>`MAX(${communityMessage.createdAt})`,
+        lastUnreadSeq: sql<number>`MAX(${communityMessage.seq})`.mapWith(Number),
+        unreadCount: count(),
+      })
+      .from(communityChannel)
+      .leftJoin(
+        communityReadState,
+        and(
+          eq(communityReadState.channelId, communityChannel.id),
+          eq(communityReadState.userId, userId),
+        ),
+      )
+      .leftJoin(
+        communityMessageSeq,
+        eq(communityMessageSeq.channelId, communityChannel.id),
+      )
+      .crossJoin(communityMessage)
+      .where(
+        and(
+          eq(communityChannel.archived, 0),
+          or(
+            isNull(communityMessageSeq.nextSeq),
+            gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
+          ),
+          ...homeUnreadMessageConditions(db, userId, ids, mentionsOnly),
+        ),
+      )
+      .groupBy(communityChannel.id);
+
+  const [allRows, mentionRows] = await Promise.all([
+    allIds.length > 0 ? runBatch(allIds, false) : Promise.resolve([]),
+    mentionsIds.length > 0 ? runBatch(mentionsIds, true) : Promise.resolve([]),
+  ]);
+
+  return [...allRows, ...mentionRows].flatMap((row) => {
+    const parentChannelId = parentByThreadId.get(row.channelId);
+    return parentChannelId ? [{ ...row, parentChannelId }] : [];
+  });
+}
+
 export interface PendingQuestionRow {
   id: string;
   channelId: string;
+  parentChannelId?: string | null;
   seq: number;
   content: string;
   embeds: string | null;
@@ -848,6 +944,7 @@ export async function listPendingQuestionMessages(
   const selection = {
     id: communityMessage.id,
     channelId: communityMessage.channelId,
+    parentChannelId: communityChannel.parentChannelId,
     seq: communityMessage.seq,
     content: communityMessage.content,
     embeds: communityMessage.embeds,

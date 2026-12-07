@@ -630,6 +630,9 @@
     "key": "src/shared/src/db/queries/community/thread.ts:listParticipatingThreadIds:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/thread.ts:listParticipatingThreadIdsByParentIds:inArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/user-profile.ts:getProfilesByUserIds:inArray:1"
   },
   {

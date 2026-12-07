@@ -65,7 +65,10 @@ import {
 import { beginOptimisticInboxReplyClear } from "@/hooks/community/inbox-read-reservation"
 
 function sendMessageScope(input: SendMessageArgs | SendDmMessageArgs): MessageScope {
-  return "dmId" in input ? { kind: "dm", id: input.dmId } : { kind: "channel", id: input.channelId, serverId: input.serverId }
+  if ("dmId" in input) return { kind: "dm", id: input.dmId }
+  return input.serverId === null
+    ? { kind: "dm", id: input.channelId }
+    : { kind: "channel", id: input.channelId, serverId: input.serverId }
 }
 
 export function getConfirmedSentMessage(
@@ -199,27 +202,28 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
       if (authorId) {
         captureOnboardingFirstMessage(
           authorId,
-          "dmId" in args ? args.dmId : args.serverId,
+          "dmId" in args ? args.dmId : (args.serverId ?? args.channelId),
           () => origin.assert(args.original),
         )
       }
+      const forumServerId = "serverId" in args ? args.serverId : null
       if (
-        "serverId" in args && args.forumParentChannelId &&
-        isForumSidebarParent(queryClient, args.serverId, args.forumParentChannelId)
+        forumServerId && "forumParentChannelId" in args && args.forumParentChannelId &&
+        isForumSidebarParent(queryClient, forumServerId, args.forumParentChannelId)
       ) {
         const canonical = hasForumSidebarThread(
-          getForumSidebarBase(queryClient, args.serverId),
+          getForumSidebarBase(queryClient, forumServerId),
           args.channelId,
         )
         await completeCommunityPublication(queryClient, () => patchForumSidebarActivityExact(
           queryClient,
-          args.serverId,
+          forumServerId,
           args.channelId,
           args.forumParentChannelId!,
           data.message.createdAt,
         ))
         if (!canonical) {
-          void invalidateForumSidebarBaseExact(queryClient, args.serverId)
+          void invalidateForumSidebarBaseExact(queryClient, forumServerId)
         }
       }
       const scope = sendMessageScope(args)
@@ -477,7 +481,7 @@ export function useReplyInboxChannel(dismissConversation?: RequestNativeConversa
           const channel = registry.collections.channels.get(channelId)
           const remaining = registry.collections.attentionScopes.get(channelId)
           if (channel && Math.max(remaining?.lastUnreadSeq ?? 0, remaining?.lastAttentionSeq ?? 0) <= data.seq) {
-            if (channel.type === "dm" || channel.type === "group_dm") dismissConversation(registry.accountId, { kind: "dm", channelId })
+            if (channel.type === "dm" || channel.type === "group_dm" || !channel.serverId) dismissConversation(registry.accountId, { kind: "dm", channelId })
             else if (channel.serverId) dismissConversation(registry.accountId, { kind: "server", serverId: channel.serverId, channelId })
           }
         }
@@ -611,7 +615,7 @@ export { usePinMessage, useUnpinMessage, useMarkMessage, useUnmarkMessage, useTo
 
 export type CreateThreadArgs = {
   assertActive?: OriginalView
-  serverId: string
+  serverId: string | null
   channelId: string // parent channel — used to invalidate the threads list
   messageId: string
   name: string

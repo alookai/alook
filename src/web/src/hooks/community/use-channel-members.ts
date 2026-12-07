@@ -171,7 +171,7 @@ function buildChannelMembersPath(channelId: string, dimension: "access" | "notif
 async function fetchChannelMembersPage(
   client: QueryClient,
   channelId: string,
-  serverId: string | undefined,
+  serverId: string | null | undefined,
   relation: "access" | "notify",
   queryKey: QueryKey,
   signal: AbortSignal | undefined,
@@ -189,7 +189,11 @@ async function fetchChannelMembersPage(
   const auxiliaryReadEpoch = await registry.captureAuxiliaryReadEpoch()
   assert()
   const channel = registry.collections.channels.get(channelId)
-  const scopeId = serverId ?? channel?.serverId ?? (channel?.type === "dm" || channel?.type === "group_dm" ? null : undefined)
+  const scopeId = serverId !== undefined
+    ? serverId
+    : channel
+      ? channel.serverId
+      : undefined
   if (scopeId === undefined) throw new DOMException("Missing channel roster scope", "AbortError")
   const response = await apiFetch<CommunityMembersRead>(
     buildChannelMembersPath(channelId, relation, { cursor: opts?.cursor, q: opts?.q }),
@@ -220,7 +224,7 @@ async function fetchChannelMembersPage(
   }
 }
 
-function channelMembersOptions(client: QueryClient, channelId: string, serverId?: string, relation?: "access" | "notify", search = "") {
+function channelMembersOptions(client: QueryClient, channelId: string, serverId?: string | null, relation?: "access" | "notify", search = "") {
   const dimension = relation ?? "access"
   const baseKey = communityKeys.channelMembers(channelId, dimension)
   const queryKey: QueryKey = search ? [...baseKey, "search", search] as const : baseKey
@@ -338,7 +342,7 @@ type ChannelMembersResult = Omit<UseQueryResult<ChannelRosterWindow>, "data"> & 
   searchMembers: (q: string) => void
 }
 
-export function useChannelMembers(channelId: string, enabled = true, serverId?: string, relation?: "access" | "notify"): ChannelMembersResult {
+export function useChannelMembers(channelId: string, enabled = true, serverId?: string | null, relation?: "access" | "notify"): ChannelMembersResult {
   const client = useQueryClient()
   const active = enabled && !!channelId
   const dimension = relation ?? "access"
@@ -546,11 +550,12 @@ type AddableMembersResult = Omit<UseQueryResult<AddableMembersWindow>, "data"> &
   searchMembers: (q: string) => void
 }
 
-export function useAddableMembers(serverId: string, channelId: string, enabled = true): AddableMembersResult {
+export function useAddableMembers(serverId: string | null | undefined, channelId: string, enabled = true): AddableMembersResult {
   const client = useQueryClient()
-  const active = enabled && !!serverId && !!channelId
-  const source = useCommunityViewSource(`addable-members:${serverId}:${channelId}`, active)
-  const intent = useMemo(() => createStore({ serverId, channelId, query: "", debounced: "" }), [serverId, channelId])
+  const resolvedServerId = serverId ?? ""
+  const active = enabled && !!resolvedServerId && !!channelId
+  const source = useCommunityViewSource(`addable-members:${resolvedServerId}:${channelId}`, active)
+  const intent = useMemo(() => createStore({ serverId: resolvedServerId, channelId, query: "", debounced: "" }), [resolvedServerId, channelId])
   const searchIntent = useSelector(intent, (state) => state)
   useEffect(() => {
     if (!active || searchIntent.query === searchIntent.debounced) return
@@ -566,7 +571,7 @@ export function useAddableMembers(serverId: string, channelId: string, enabled =
   const baseKey = communityKeys.channelAddableMembers(channelId)
   const query = useQuery({
     queryKey: baseKey,
-    queryFn: addableMembersQueryFn(serverId, channelId, baseKey),
+    queryFn: addableMembersQueryFn(resolvedServerId, channelId, baseKey),
     enabled: active,
     subscribed: active,
   })
@@ -578,7 +583,7 @@ export function useAddableMembers(serverId: string, channelId: string, enabled =
   )
   const searchQueryResult = useQuery({
     queryKey: searchKey,
-    queryFn: addableMembersQueryFn(serverId, channelId, searchKey, searchIntent.debounced),
+    queryFn: addableMembersQueryFn(resolvedServerId, channelId, searchKey, searchIntent.debounced),
     enabled: searchReady,
     subscribed: searchReady,
     retry: false,
@@ -591,7 +596,7 @@ export function useAddableMembers(serverId: string, channelId: string, enabled =
     filters: { mutationKey: ["community", "member-command"], status: "pending" },
     select: (mutation) => {
       const variables = mutation.state.variables as { kind?: string; input?: { serverId?: string; memberId?: string } } | undefined
-      return variables?.kind === "kick" && variables.input?.serverId === serverId ? variables.input.memberId : undefined
+      return variables?.kind === "kick" && resolvedServerId && variables.input?.serverId === resolvedServerId ? variables.input.memberId : undefined
     },
   })
   const pendingKickSet = useMemo(
@@ -605,7 +610,7 @@ export function useAddableMembers(serverId: string, channelId: string, enabled =
   )
   const idUserIds = useMemo(() => ids.map((member) => member.userId), [ids])
   const profileProjection = useCanonicalProfilesProjection(idUserIds)
-  const membershipProjection = useServerMemberProjection(serverId, idUserIds)
+  const membershipProjection = useServerMemberProjection(resolvedServerId, idUserIds)
   const rosterProjection = useChannelRosterProjection(channelId, activeWindow?.relation ?? "access")
   const profiles = profileProjection.data
   const memberships = useMemo(() => membershipProjection.data ?? [], [membershipProjection.data])
@@ -652,7 +657,7 @@ export function useAddableMembers(serverId: string, channelId: string, enabled =
     const keySnapshot = activeQueryKey
     void fetchAddableMembersPage(
       client,
-      serverId,
+      resolvedServerId,
       channelId,
       keySnapshot,
       assert.signal,
@@ -664,7 +669,7 @@ export function useAddableMembers(serverId: string, channelId: string, enabled =
       loadingMoreRef.current = false
       setLoadingMoreState((current) => current.key === activeKeyId ? { key: activeKeyId, active: false } : current)
     })
-  }, [active, activeKeyId, activeQueryKey, activeSearchTerm, channelId, client, hasMore, nextCursor, serverId, source])
+  }, [active, activeKeyId, activeQueryKey, activeSearchTerm, channelId, client, hasMore, nextCursor, resolvedServerId, source])
 
   const searchMembers = useCallback((nextQuery: string) => {
     const assert = source.tryCapture()

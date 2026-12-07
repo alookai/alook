@@ -109,7 +109,8 @@ export function parseMessageDeliveryBatch(value: unknown): MessageDeliveryBatchP
   }
   if ((data.joinedParticipantUserIds === undefined) !== (data.rosterRefreshUserId === undefined)
     || (data.joinedParticipantUserIds && (hasDuplicates(data.joinedParticipantUserIds)
-      || !isSubset(data.joinedParticipantUserIds, content) || !message.data.serverId))) return { ok: false, reason: "invalid-payload" };
+      || !isSubset(data.joinedParticipantUserIds, content)
+      || (!message.data.serverId && !message.data.parentChannelId)))) return { ok: false, reason: "invalid-payload" };
   const allTargets = new Set(lists.flat());
   if (allTargets.size > MESSAGE_DELIVERY_MAX_USERS) {
     return { ok: false, reason: "too-many-targets" };

@@ -13,6 +13,7 @@ import { useBreakpoint } from "@/hooks/use-mobile"
 import {
   advanceCommunityCommittedFrame,
   channelHref,
+  dmHref,
   isPublishedNonStructuralCommit,
   normalizeCommunityHref,
   resolveCommunityCheckpointPlan,
@@ -96,7 +97,10 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
   const route = resolveCommunityRoute(committedFrame.pathname)
   const committedModule = resolveCommunityModulePlan(committedFrame.pathname)
   const committedChannelId = committedModule.main.kind === "server-conversation"
-    ? committedModule.main.leafId : null
+    ? committedModule.main.leafId
+    : committedModule.main.kind === "dm"
+      ? committedModule.main.dmId
+      : null
   const committedChannel = useRouteChannelProjection(committedChannelId)
   const target = navigation.pendingHref
     ? normalizeCommunityHref(navigation.pendingHref)
@@ -107,7 +111,9 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
     : null
   const targetChannelId = targetModulePlan?.main.kind === "server-conversation"
     ? targetModulePlan.main.leafId
-    : null
+    : targetModulePlan?.main.kind === "dm"
+      ? targetModulePlan.main.dmId
+      : null
   const targetServer = useServerTreeProjection(targetServerId)
   const targetRouteChannel = useRouteChannelProjection(targetChannelId)
   const displayedModule = targetModulePlan ?? committedModule
@@ -119,7 +125,13 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
     && displayedChannel.serverId === displayedModule.sidebar.serverId
     && displayedChannel.parentChannelId
     ? channelHref(displayedModule.sidebar.serverId, displayedChannel.parentChannelId)
-    : displayedRoute.parentPath
+    : displayedModule.sidebar.kind === "me"
+      && displayedModule.main.kind === "dm"
+      && displayedChannel?.id === displayedChannelId
+      && displayedChannel.serverId === null
+      && displayedChannel.parentChannelId
+      ? dmHref(displayedChannel.parentChannelId)
+      : displayedRoute.parentPath
   const targetReady = targetServerId
     ? queryClient.getQueryData(communityKeys.server(targetServerId)) !== undefined
       || targetServer !== undefined

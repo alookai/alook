@@ -39,7 +39,7 @@ import { isAbortError } from "@/lib/errors"
 import { withConversationReadDeadline, conversationReadRetryPolicy, isConversationAnchorMissingError } from "@/lib/community/conversation-read"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
-import { channelHref } from "@/lib/community/community-route"
+import { channelHref, dmHref } from "@/lib/community/community-route"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 import {
@@ -65,17 +65,25 @@ type ScopeType = "channel" | "dm"
 export function openMessageContextThread({
   type,
   serverId,
+  isGroupDm = false,
   threadId,
   push,
   close,
 }: {
   type: ScopeType
   serverId?: string
+  isGroupDm?: boolean
   threadId: string
   push: (href: string) => void
   close: () => void
 }): boolean {
-  if (type === "dm" || !serverId) return false
+  if (type === "dm") {
+    if (!isGroupDm) return false
+    push(dmHref(threadId))
+    close()
+    return true
+  }
+  if (!serverId) return false
   push(channelHref(serverId, threadId))
   close()
   return true
@@ -184,6 +192,7 @@ function MessageContextSheetContent({
   canManagePins = false,
   onOpenPinned,
   type = "channel",
+  isGroupDm = false,
 }: {
   open: boolean
   onOpenChange: (v: boolean) => void
@@ -205,6 +214,7 @@ function MessageContextSheetContent({
   canManagePins?: boolean
   onOpenPinned?: () => void
   type?: ScopeType
+  isGroupDm?: boolean
 }) {
   const currentUser = useCurrentUser()
   const uiHandlers = useUiHandlers()
@@ -371,25 +381,34 @@ function MessageContextSheetContent({
     }
   }, [type, channelId, pinnedIds, pinMessageMut, unpinMessageMut, onOpenChange, onOpenPinned])
 
+  const allowThreads = type === "channel" || (type === "dm" && isGroupDm)
   const onCreateThreadId = useCallback(async (id: string) => {
-    if (type === "dm") return
-    if (!serverId) return
+    if (!allowThreads) return
+    if (type === "channel" && !serverId) return
     const m = findMessage(id)
     const name = deriveThreadName(m, "channel")
     try {
-      await createThreadMut.mutateAsync({ serverId, channelId, messageId: id, name })
+      const created = await createThreadMut.mutateAsync({
+        serverId: type === "channel" ? serverId! : null,
+        channelId,
+        messageId: id,
+        name,
+      })
+      if (type === "dm" && isGroupDm) {
+        uiHandlers.cancelPendingNavigation?.()
+        router.push(dmHref(created.id))
+        onOpenChange(false)
+      }
     } catch (e) {
       if (!isAbortError(e)) toastApiError(e, "Failed to create thread")
     }
-  }, [type, serverId, channelId, findMessage, createThreadMut])
+  }, [allowThreads, type, serverId, isGroupDm, channelId, findMessage, createThreadMut, uiHandlers, router, onOpenChange])
 
   const onOpenThreadId = useCallback((threadId: string) => {
-    // Sheet's Reply-style handoff: navigate the main window to the thread and
-    // close the sheet in the same gesture. Falls back to a no-op in the DM
-    // case (threads live inside channels, not DMs).
     openMessageContextThread({
       type,
       serverId,
+      isGroupDm,
       threadId,
       push: (href) => {
         uiHandlers.cancelPendingNavigation?.()
@@ -397,7 +416,7 @@ function MessageContextSheetContent({
       },
       close: () => onOpenChange(false),
     })
-  }, [type, router, serverId, onOpenChange, uiHandlers])
+  }, [type, router, serverId, isGroupDm, onOpenChange, uiHandlers])
 
   const onPreviewImage = useCallback((image: ImagePreview) => {
     uiHandlers.previewImage?.(withImageGallery(image, renderRows))
@@ -489,7 +508,7 @@ function MessageContextSheetContent({
           anchorId={anchorId}
           pinnedIds={pinnedIds}
           onOpenProfile={onOpenProfile}
-          onOpenThread={type === "channel" ? onOpenThreadId : undefined}
+          onOpenThread={allowThreads ? onOpenThreadId : undefined}
           resolveUserName={resolveUserName}
           onToggleReaction={toggleReaction}
           onReact={addReaction}
@@ -497,7 +516,7 @@ function MessageContextSheetContent({
           onCopy={onCopyId}
           onPin={type === "channel" && canManagePins ? onPinId : undefined}
           onMark={onMarkId}
-          onCreateThread={type === "channel" ? onCreateThreadId : undefined}
+          onCreateThread={allowThreads ? onCreateThreadId : undefined}
           onPreviewImage={onPreviewImage}
           onPreviewAttachment={onPreviewAttachment}
         />

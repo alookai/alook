@@ -7,6 +7,15 @@ import { resolveCommunityModulePlan } from "./community-route"
 import { parsePositiveSeqParam } from "./messages"
 import { systemNotificationHref } from "./system-notification-route"
 
+function isGroupDmSideThreadRow(
+  registry: NonNullable<ReturnType<typeof getCommunityDbRegistry>>,
+  channel: { type: string; serverId: string | null; parentChannelId?: string | null },
+) {
+  if (channel.type !== "thread" || channel.serverId !== null || !channel.parentChannelId) return false
+  const parent = registry.collections.channels.get(channel.parentChannelId)
+  return !parent || parent.type === "group_dm"
+}
+
 function cachedNavigationTarget(queryClient: QueryClient, href: string) {
   const registry = getCommunityDbRegistry(queryClient)
   if (!registry?.accountId || !registry.runtime.lifecycle.get().active) return
@@ -15,10 +24,13 @@ function cachedNavigationTarget(queryClient: QueryClient, href: string) {
   const channelId = main.kind === "dm" ? main.dmId : main.leafId
   const serverId = main.kind === "dm" ? null : main.serverId
   const channel = registry.collections.channels.get(channelId)
+  const isDmRouteChannel = channel
+    ? channel.type === "dm" || channel.type === "group_dm" || isGroupDmSideThreadRow(registry, channel)
+    : false
   if (!channel || channel.pending || channel.archived || (channel.serverId ?? null) !== serverId
-    || (main.kind === "dm") !== (channel.type === "dm" || channel.type === "group_dm")
+    || (main.kind === "dm") !== isDmRouteChannel
     || !registry.collections.channelMemberships.has(channelMembershipKey(channelId, registry.accountId, "access"))
-    || registry.runtime.ws.actions.isChannelAccessRevoked(channelId, serverId)) return
+    || registry.runtime.ws.actions.isChannelAccessRevoked(channelId, serverId, channel.parentChannelId ?? undefined)) return
   return { channelId, serverId }
 }
 
@@ -32,10 +44,10 @@ export function cachedConversationNavigationHref(
   if (registry?.accountId !== viewerUserId || registry.sessionViewer() !== viewerUserId) return
   const channel = registry.collections.channels.get(channelId)
   if (!channel) return
-  const isDirectType = channel.type === "dm" || channel.type === "group_dm"
-  const href = isDirectType && channel.serverId === null
+  const isDirectRoute = channel.type === "dm" || channel.type === "group_dm" || isGroupDmSideThreadRow(registry, channel)
+  const href = isDirectRoute && channel.serverId === null
     ? systemNotificationHref({ kind: "dm", channelId, seq })
-    : !isDirectType && channel.serverId
+    : !isDirectRoute && channel.serverId
       ? systemNotificationHref({ kind: "server", channelId, serverId: channel.serverId, seq })
       : undefined
   return href && cachedNavigationTarget(queryClient, href) ? href : undefined

@@ -5,9 +5,10 @@ import { EmptyState } from "../empty-state"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQueryClient } from "@tanstack/react-query"
-import { useSearchParams } from "next/navigation"
+import { usePathname, useSearchParams } from "next/navigation"
 import { parsePositiveSeqParam } from "@/lib/community/messages"
-import { messagePreviewText, type MentionType } from "@alook/shared"
+import { deriveThreadName, messagePreviewText, type MentionType } from "@alook/shared"
+import { dmHref } from "@/lib/community/community-route"
 import {
   buildTextSelectionQuote,
   formatQuoteSourceRef,
@@ -62,10 +63,12 @@ import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-direct
 import { toChannelRefCandidate } from "@/lib/community/channel-ref-extension"
 import {
   useAddReactionApi,
+  useCreateThread,
   useToggleReactionApi,
   useToggleMark,
   useUnblockUser,
 } from "@/hooks/community/mutations"
+import { useSecondaryDmChannelClaim } from "@/hooks/community/use-group-dm-thread-route"
 import { useDmMessageSender } from "@/hooks/community/use-dm-message-sender"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import {
@@ -88,10 +91,20 @@ import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 import { useDmSeqContext } from "./use-dm-seq-context"
 
-function useDmAnchorSeq(dmId: string, routeCommitted: boolean): number | null {
+function useDmAnchorSeq(dmId: string, routeCommitted: boolean, embedded: boolean): number | null {
+  const pathname = usePathname()
   const searchParams = useSearchParams()
-  const routeAnchorSeq = parsePositiveSeqParam(searchParams?.get("seq") ?? null) ?? null
+  const routeMatchesDm = !embedded && pathname === dmHref(dmId)
+  const routeAnchorSeq = routeMatchesDm
+    ? (parsePositiveSeqParam(searchParams?.get("seq") ?? null) ?? null)
+    : null
   const [captured, setCaptured] = useState({ dmId, anchorSeq: routeAnchorSeq })
+  if (!routeMatchesDm) {
+    if (captured.dmId !== dmId || captured.anchorSeq !== null) {
+      setCaptured({ dmId, anchorSeq: null })
+    }
+    return null
+  }
   if (captured.dmId !== dmId) {
     setCaptured({ dmId, anchorSeq: routeAnchorSeq })
     return routeAnchorSeq
@@ -125,7 +138,13 @@ function resolveDmLoadingOwnership({
   }
 }
 
-export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: string; routeCommitted?: boolean; onExitGroupDm?: () => void }) {
+export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenThread, onExitGroupDm }: {
+  dmId: string
+  routeCommitted?: boolean
+  embedded?: boolean
+  onOpenThread?: (threadId: string) => void
+  onExitGroupDm?: () => void
+}) {
   const queryClient = useQueryClient()
   const communityRuntime = useCommunityRuntime()
   const sendView = useCommunityViewSource(`dm-send:${dmId}`)
@@ -183,7 +202,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
       : dmsQuery.isError || dmsQuery.isSuccess ? "unavailable" : "pending"
   const dmBlocked = !isGroupDm && !!peerId && blocked.some((b) => (b.userId ?? b.id) === peerId)
   const historyAllowed = !dmBlocked && metadata.canRead
-  const anchorSeq = useDmAnchorSeq(dmId, routeCommitted)
+  const anchorSeq = useDmAnchorSeq(dmId, routeCommitted, embedded)
 
   const dmFeed = useDmMessages(dmId, {
     enabled: !dmBlocked && !metadata.revoked && !metadata.denied,
@@ -326,31 +345,36 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
     hasMoreNewer: hasMoreNewerMessages, ready: historyAllowed && !!readSnapshot && !readSnapshotFetching && !messagesPending && !messagesError,
   })
 
-  const typingScope = `dm:${dmId}`
+  const typingScope = embedded ? `ch:${dmId}` : `dm:${dmId}`
   const { accept: acceptDmMessage, retry: retryDmMessage } = useDmMessageSender()
   const toggleReaction = useToggleReactionApi()
   const addReaction = useAddReactionApi()
   const toggleMark = useToggleMark()
+  const { mutateAsync: createThreadAsync } = useCreateThread()
 
   const goBack = useCallback(() => { uiHandlers.goBackMobile?.() }, [uiHandlers])
+
+  useSecondaryDmChannelClaim(embedded ? dmId : null, embedded && historyAllowed)
 
   // Jump to a message by seq within THIS DM — invoked by a same-DM message-ref
   // pill via the `jumpToSeq` UI-handler. The DM view has no in-place scroll
   // target prop (unlike the channel page), so always open the context sheet,
   // which resolves seq→id and shows the message with surrounding context.
   useEffect(() => {
+    if (embedded || !conversationActive) return
     communityRuntime.ui.actions.registerUiHandlers({ jumpToSeq })
     return () => communityRuntime.ui.actions.registerUiHandlers({ jumpToSeq: undefined })
-  }, [communityRuntime, jumpToSeq])
+  }, [communityRuntime, conversationActive, embedded, jumpToSeq])
 
   useEffect(() => {
+    if (embedded || !conversationActive) return
     communityRuntime.ui.actions.setCurrentChannelId(dmId)
     communityWsSubscribe(communityRuntime, { dmConversationId: dmId })
     return () => {
       communityRuntime.ui.actions.setCurrentChannelId(null)
       communityWsUnsubscribe(communityRuntime)
     }
-  }, [communityRuntime, dmId])
+  }, [communityRuntime, conversationActive, dmId, embedded])
 
   const [replyIntent, setReplyTo] = useAtom(useCreateAtom<ReplyTarget | null>(null))
   const replyIds = useMemo(() => replyIntent ? [replyIntent.id] : [], [replyIntent])
@@ -568,15 +592,50 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
     dmsLoading,
     messagesLoading,
   })
+  const handleOpenGroupDmThread = useCallback((threadId: string) => {
+    if (!isGroupDm) return
+    if (onOpenThread) {
+      onOpenThread(threadId)
+      return
+    }
+    uiHandlers.cancelPendingNavigation?.()
+    uiHandlers.navigatePath?.(dmHref(threadId))
+  }, [isGroupDm, onOpenThread, uiHandlers])
+
+  const handleCreateGroupDmThread = useCallback((id: string) => {
+    if (!isGroupDm) return
+    void (async () => {
+      const original = sendView.capture()
+      original()
+      const message = messagesRef.current.find((item) => item.id === id)
+      const name = deriveThreadName(message, displayName)
+      try {
+        const created = await createThreadAsync({
+          serverId: null,
+          channelId: dmId,
+          messageId: id,
+          name,
+          assertActive: original,
+        })
+        original()
+        handleOpenGroupDmThread(created.id)
+      } catch (error) {
+        toastApiError(error, "Failed to create thread", original)
+      }
+    })()
+  }, [createThreadAsync, displayName, dmId, handleOpenGroupDmThread, isGroupDm, messagesRef, sendView])
+
   const routeReady = historyAllowed && !navigationBlocked
   useEffect(() => {
-    if (!routeCommitted || !routeReady) return
+    if (embedded || !conversationActive || !routeCommitted || !routeReady) return
     commitCommunityChannelRoute(currentUser.id, null, dmId)
-  }, [currentUser.id, dmId, routeCommitted, routeReady])
-  useNativeSystemNotificationConversationDismissal(currentUser.id, {
-    kind: "dm",
-    channelId: dmId,
-  }, routeCommitted && routeReady)
+  }, [conversationActive, currentUser.id, dmId, embedded, routeCommitted, routeReady])
+  useNativeSystemNotificationConversationDismissal(
+    currentUser.id,
+    { kind: "dm", channelId: dmId },
+    conversationActive && routeCommitted && routeReady,
+    ...(embedded ? [{ embedded: true }] : []),
+  )
   const followingBots = useConversationFollowingBots(dmId, {
     enabled: historyAllowed && !dmBlocked && !readDenied,
     showCount: isGroupDm,
@@ -613,6 +672,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
     <ConversationSurface
       channelId={dmId}
       subtype="dm"
+      embedded={embedded}
       header={isGroupDm ? (
         <GroupDmHeader
           group={group}
@@ -648,7 +708,8 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
         loading: !historyAllowed || loadingOwnership.messageBodyLoading,
         retryingInitialLoad: retryingInitialLoad || messagesFetching,
         newDividerBefore,
-        onOpenThread: ignoreDmThread,
+        onOpenThread: isGroupDm ? handleOpenGroupDmThread : ignoreDmThread,
+        onCreateThread: isGroupDm && sendAllowed ? handleCreateGroupDmThread : undefined,
         onToggleReaction: dmBlocked ? undefined : messageActions.onToggleReaction,
         onReact: dmBlocked ? undefined : messageActions.onReact,
         onReply: dmBlocked ? undefined : messageActions.onReply,
@@ -735,6 +796,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
           viewerUserId={currentUser.id}
           historyAllowed={historyAllowed}
           group={group}
+          onOpenThread={handleOpenGroupDmThread}
           onOpenProfile={openProfile}
         />
       ) : undefined}
@@ -757,6 +819,7 @@ export function DmView({ dmId, routeCommitted = true, onExitGroupDm }: { dmId: s
             targetSeq={contextSheetSeq}
             targetMessageId={contextSheetId ?? undefined}
             type="dm"
+            isGroupDm={isGroupDm}
             onOpenProfile={openProfile}
             resolveUserName={resolveUserName}
             onReply={dmBlocked ? undefined : (target) => {

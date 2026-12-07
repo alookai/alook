@@ -56,6 +56,8 @@ function resolveMainSurfaceOrderIndex(
   }
   if (main.kind === "dm") {
     if (!communityDb) return undefined
+    const leaf = communityDb.collections.channels.get(main.dmId)
+    const targetDmId = leaf?.parentChannelId ?? main.dmId
     const dms = sortDmsByActivity(
       Array.from(communityDb.collections.channels.values())
         .filter((channel) => channel.type === "dm" || channel.type === "group_dm")
@@ -64,7 +66,7 @@ function resolveMainSurfaceOrderIndex(
           activityAt: channel.lastMessageAt ?? channel.createdAt ?? undefined,
         })),
     )
-    const dmIndex = dms.findIndex((dm) => dm.id === main.dmId)
+    const dmIndex = dms.findIndex((dm) => dm.id === targetDmId)
     return dmIndex >= 0 ? 5 + dmIndex : undefined
   }
   if (main.kind === "server-conversation") {
@@ -261,7 +263,7 @@ export function ShellFrameView({
 
   const main = useMemo(() => {
     const content = mainKind === "dm-route" ? (
-      <DmRoute key={`${profile.currentUser.id}/${mainDmId}`} dmId={mainDmId}
+      <DmRoute key={profile.currentUser.id} dmId={mainDmId} targetHref={mainHref}
         routeCommitted={routeCommitted} />
     ) : mainKind === "server-route" || (mainKind === "module-route" && mainModule) ? (
       <CommunityModuleRoute key={`${profile.currentUser.id}/${mainKind === "server-route"
@@ -270,7 +272,7 @@ export function ShellFrameView({
     ) : mainKind === "keep" ? children : (
       <CommunityPendingFrame href={checkpoint.targetHref} reserveBackSlot={surface === "detail"} />
     )
-    const isMeDetail = surface === "detail" && checkpoint.targetHref.startsWith("/c/me/")
+    const isMeDetail = mainKind !== "dm-route" && surface === "detail" && checkpoint.targetHref.startsWith("/c/me/")
     return isMeDetail
       ? <MobilePage key="me-detail" parentPath="/c/me">{content}</MobilePage>
       : content

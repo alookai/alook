@@ -25,7 +25,7 @@ describe("DM page loading ownership", () => {
     expect(surfaceSource).toContain("data-channel-id={channelId}")
     expect(source).not.toContain("composerOverlap")
     expect(source).not.toContain("onOverlapChange")
-    expect(source).toContain("const typingScope = `dm:${dmId}`")
+    expect(source).toContain("const typingScope = embedded ? `ch:${dmId}` : `dm:${dmId}`")
     const dmHeaderProps = source.split("<DmHeader\n")[1]?.split("/>")[0]
     expect(dmHeaderProps).not.toContain("typingUsers")
     expect(dmHeaderProps).not.toContain("typingScope")

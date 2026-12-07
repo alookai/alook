@@ -39,7 +39,7 @@ export type CommunityWsStoreState = {
   channelAccessScopes: Map<string, ChannelAccessScope>
   revokedServerIds: Set<string>
   beginChannelMembershipChange: (serverId: string | null, channelId: string, options?: { preserveRevocation: boolean }) => number
-  observeChannelScope: (serverId: string, channelId: string, parentChannelId?: string | null) => void
+  observeChannelScope: (serverId: string | null, channelId: string, parentChannelId?: string | null) => void
   rememberChannelAccess: (serverId: string | null, channelId: string, parentChannelId?: string | null) => void
   revokeChannelAccess: (serverId: string | null, channelId: string, denialCode?: CommunityApiError["code"]) => string[]
   revokeServerAccess: (serverId: string) => void

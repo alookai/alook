@@ -305,6 +305,96 @@ describe("community WebSocket reconnect coverage contract", () => {
     }
   })
 
+  it("reconciles focused group_dm threads and side-thread participants on reconnect", async () => {
+    const { client, registry, cleanup } = await createPopulatedReconnectClient()
+    try {
+      await registry.collections.channels.utils.writeInsert([
+        {
+          id: "gdm_focus",
+          serverId: null,
+          categoryId: null,
+          name: "Launch Crew",
+          type: "group_dm",
+          topic: "",
+          position: 0,
+          parentChannelId: null,
+          parentMessageId: null,
+          creatorId: "viewer",
+          messageCount: 1,
+          archived: false,
+          muted: false,
+          lastMessageAt: "2026-12-07T00:00:00.000Z",
+          createdAt: "2026-12-07T00:00:00.000Z",
+          tags: [],
+          pending: false,
+        },
+        {
+          id: "gdm_thread_focus",
+          serverId: null,
+          categoryId: null,
+          name: "Release notes",
+          type: "thread",
+          topic: "",
+          position: 0,
+          parentChannelId: "gdm_focus",
+          parentMessageId: "m_gdm_root",
+          creatorId: "viewer",
+          messageCount: 1,
+          archived: false,
+          muted: false,
+          lastMessageAt: "2026-12-07T00:01:00.000Z",
+          createdAt: "2026-12-07T00:01:00.000Z",
+          tags: [],
+          pending: false,
+        },
+      ])
+      registry.runtime.ui.actions.subscribe({
+        channelId: "gdm_thread_focus",
+        secondaryChannelId: "gdm_focus",
+        dmConversationId: null,
+      })
+      client.setQueryData(communityKeys.threads("gdm_focus"), {
+        threads: [{ id: "gdm_thread_focus" }],
+        serverId: null,
+        parentType: "group_dm",
+        parentChannelId: "gdm_focus",
+      })
+      client.setQueryData(communityKeys.threadParticipants("gdm_thread_focus"), { participants: [] })
+
+      await reconcileCommunityWsReconnect(client, 0, {
+        jitterMs: 0,
+        viewerUserId: "viewer",
+        excludePolicies: communityWsReconnectPolicies.filter((policy) => policy !== "focused-threads"),
+      })
+
+      expect(client.getQueryState(communityKeys.threads("gdm_focus"))?.isInvalidated).toBe(true)
+      expect(client.getQueryState(communityKeys.threadParticipants("gdm_thread_focus"))?.isInvalidated).toBe(true)
+
+      // Also works when focused directly on the parent group_dm via dmConversationId.
+      registry.runtime.ui.actions.subscribe({
+        channelId: null,
+        secondaryChannelId: null,
+        dmConversationId: "gdm_focus",
+      })
+      client.setQueryData(communityKeys.threads("gdm_focus"), {
+        threads: [{ id: "gdm_thread_focus" }],
+        serverId: null,
+        parentType: "group_dm",
+        parentChannelId: "gdm_focus",
+      })
+
+      await reconcileCommunityWsReconnect(client, 0, {
+        jitterMs: 0,
+        viewerUserId: "viewer",
+        excludePolicies: communityWsReconnectPolicies.filter((policy) => policy !== "focused-threads"),
+      })
+
+      expect(client.getQueryState(communityKeys.threads("gdm_focus"))?.isInvalidated).toBe(true)
+    } finally {
+      await cleanup()
+    }
+  })
+
   it("ensures every registered reconnect policy performs observable reconciliation work (no noop policies)", async () => {
     for (const policy of communityWsReconnectPolicies) {
       const { client, registry, cleanup } = await createPopulatedReconnectClient()

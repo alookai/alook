@@ -194,7 +194,7 @@ export function purgeCommunityServer(registry: CommunityDbRegistry, serverId: st
 }
 
 type ThreadPageLike = {
-  serverId?: string
+  serverId?: string | null
   threads?: Array<{ id?: string }>
 }
 

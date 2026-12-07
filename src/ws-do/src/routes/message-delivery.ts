@@ -153,12 +153,12 @@ export async function handleMessageDelivery(
       authorName: batch.messageEvent.message.authorName,
     })
   }
-  if (batch.joinedParticipantUserIds && batch.rosterRefreshUserId && batch.messageEvent.serverId) {
+  if (batch.joinedParticipantUserIds && batch.rosterRefreshUserId && (batch.messageEvent.serverId || batch.messageEvent.parentChannelId)) {
     const joined = new Set(batch.joinedParticipantUserIds)
     for (const userId of batch.contentUserIds) {
       addEvent(bundles, userId, {
         type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE, channelId: batch.messageEvent.channelId,
-        serverId: batch.messageEvent.serverId, userId: joined.has(userId) ? userId : batch.rosterRefreshUserId,
+        serverId: batch.messageEvent.serverId ?? null, userId: joined.has(userId) ? userId : batch.rosterRefreshUserId,
         relation: "notify", present: true,
       })
     }

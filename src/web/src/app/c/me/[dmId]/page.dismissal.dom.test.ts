@@ -137,6 +137,7 @@ vi.mock("@/hooks/community/mutations", () => ({
   useToggleMark: () => vi.fn(),
   useSetChannelNotif: () => ({ mutate: vi.fn() }),
   useSendDmMessage: () => ({ mutateAsync: vi.fn() }),
+  useCreateThread: () => ({ mutateAsync: vi.fn() }),
   useUnblockUser: () => ({ mutate: vi.fn(), isPending: false }),
 }))
 vi.mock("@/hooks/community/use-dm-message-sender", () => ({
