@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { messagePreviewText, type MentionType } from "@alook/shared"
-import type { Msg, ReplyTarget, SendAttachment } from "@/lib/community/models/message"
+import type { FileAttachment, Msg, ReplyTarget, SendAttachment } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
 import {
   buildTextSelectionQuote,
@@ -12,6 +12,7 @@ import {
   resolveMessageSelectionQuote,
   SELECTION_QUOTE_ATTR,
   serializeSelectionRange,
+  type BlockQuotePayload,
   type QuotableMessageSnapshot,
   type QuoteChipJumpTarget,
 } from "@/lib/community/message-selection-quote"
@@ -19,6 +20,19 @@ import { ChannelPill, MentionPill, ServerPill } from "./inline-marks"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "./conversation-footer-shell"
 import { MessageList } from "./message-list"
 import { Composer, type ComposerHandle } from "./composer"
+
+vi.mock("@/lib/theme/embed-theme", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/theme/embed-theme")>()
+  return {
+    ...actual,
+    readComputedEmbedTheme: (_host: Element, dark: boolean) => ({
+      themeId: "default" as const,
+      scheme: dark ? ("dark" as const) : ("light" as const),
+      dark,
+      variables: {},
+    }),
+  }
+})
 
 const MESSAGES: Msg[] = [
   {
@@ -129,6 +143,26 @@ function QuoteConversationHarness({
     if (quote) composerRef.current?.insertQuote(quote)
   }
 
+  const handleQuoteBlock = (id: string, block: BlockQuotePayload) => {
+    const message = messages.find((item) => item.id === id)
+    if (!message || message.failed) return
+    const sourceRef = formatQuoteSourceRef({
+      kind: "channel",
+      serverHandle: "Alook#5620",
+      channelName: "general",
+      seq: message.seq,
+    })
+    composerRef.current?.insertQuote({
+      messageId: message.id,
+      kind: block.kind,
+      preview: block.preview,
+      quotedText: block.quotedText,
+      ...(sourceRef ? { sourceRef } : {}),
+      ...(typeof message.seq === "number" && message.seq >= 1 ? { sourceSeq: message.seq } : {}),
+      sourceChannelId: "ch-quote",
+    })
+  }
+
   return (
     <div className="flex h-150 flex-col">
       <ConversationFooterSlotProvider reserveAccessorySlot>
@@ -141,6 +175,7 @@ function QuoteConversationHarness({
             active
             onOpenThread={() => {}}
             onQuote={handleQuote}
+            onQuoteBlock={handleQuoteBlock}
             onReply={(id) => {
               const message = messages.find((item) => item.id === id)
               if (!message) return
@@ -218,6 +253,7 @@ beforeEach(() => {
 
 afterEach(() => {
   window.getSelection()?.removeAllRanges()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -715,6 +751,488 @@ describe("Message selection quote — line-start quoteChip on desktop and mobile
     act(() => {
       selectTextRange(nodes[0]!, 0, nodes[0]!, nodes[0]!.length)
       document.dispatchEvent(new Event("selectionchange"))
+    })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+  })
+})
+
+function mockRect(rect: { top: number; left: number; right: number; bottom: number; width: number; height: number }): DOMRect {
+  return { ...rect, x: rect.left, y: rect.top, toJSON: () => rect } as DOMRect
+}
+
+function sendFrameMessage(
+  frame: HTMLIFrameElement,
+  data: unknown,
+  overrides: MessageEventInit = {},
+) {
+  fireEvent(
+    window,
+    new MessageEvent("message", {
+      data,
+      source: frame.contentWindow,
+      origin: "null",
+      ...overrides,
+    }),
+  )
+}
+
+const HTML_ATTACHMENT_1: FileAttachment & { id: string } = {
+  id: "html-a1",
+  name: "report.html",
+  contentType: "text/html",
+  kind: "file",
+  url: "/api/community/channels/ch-quote/attachments/html-a1",
+  size: "240 B",
+}
+
+const HTML_ATTACHMENT_2: FileAttachment & { id: string } = {
+  id: "html-a2",
+  name: "summary.html",
+  contentType: "text/html",
+  kind: "file",
+  url: "/api/community/channels/ch-quote/attachments/html-a2",
+  size: "310 B",
+}
+
+const HTML_MESSAGES: Msg[] = [
+  {
+    id: "m-html-1",
+    type: "chat",
+    seq: 11,
+    authorId: "u-alli",
+    authorName: "Alli",
+    authorAvatar: "A",
+    content: "Report preview:\n\n[alook-html-preview](html-a1)",
+    attachments: [HTML_ATTACHMENT_1],
+    createdAt: "2026-12-07T10:00:00.000Z",
+  },
+  {
+    id: "m-html-2",
+    type: "chat",
+    seq: 12,
+    authorId: "u-gus",
+    authorName: "Gus",
+    authorAvatar: "G",
+    content: "Second card and host text.\n\n[alook-html-preview](html-a2)",
+    attachments: [HTML_ATTACHMENT_2],
+    createdAt: "2026-12-07T10:01:00.000Z",
+  },
+  {
+    id: "m-html-failed",
+    type: "chat",
+    authorId: "u-gus",
+    authorName: "Gus",
+    authorAvatar: "G",
+    content: "[alook-html-preview](html-fail)",
+    attachments: [{ ...HTML_ATTACHMENT_1, id: "html-fail", name: "failed.html" }],
+    createdAt: "2026-12-07T10:02:00.000Z",
+    failed: true,
+    clientNonce: "nonce-html-failed",
+  },
+]
+
+describe("Inline HTML preview iframe partial text selection-quote", () => {
+  it("verifies source/origin/ready state, translates iframe rect, hides clipped selections, quotes with #seq jump, clears iframe selection, and preserves whole-block Quote", async () => {
+    const onSendCapture = vi.fn()
+    const onJumpToQuote = vi.fn()
+    const view = render(
+      <QuoteConversationHarness
+        hoverCapable
+        messages={HTML_MESSAGES}
+        onSendCapture={onSendCapture}
+        onJumpToQuote={onJumpToQuote}
+      />,
+    )
+
+    const scroller = view.getByTestId(tid.messageScroller)
+    const frame1 = view.getByTestId(tid.htmlPreviewFrame("html-a1")) as HTMLIFrameElement
+    const post1 = vi.spyOn(frame1.contentWindow!, "postMessage")
+
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(
+      mockRect({ top: 40, left: 0, right: 800, bottom: 600, width: 800, height: 560 }),
+    )
+    vi.spyOn(frame1, "getBoundingClientRect").mockReturnValue(
+      mockRect({ top: 150, left: 100, right: 500, bottom: 400, width: 400, height: 250 }),
+    )
+
+    const validSelection = {
+      type: "alook-html-selection",
+      text: "quarterly revenue grew 18%",
+      rect: { top: 40, left: 30, right: 210, bottom: 60, width: 180, height: 20 },
+    }
+
+    // Before alook-html-ready -> ignored
+    act(() => { sendFrameMessage(frame1, validSelection) })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+
+    // Mark ready, then reject wrong source and wrong origin
+    act(() => { sendFrameMessage(frame1, { type: "alook-html-ready" }) })
+    act(() => { sendFrameMessage(frame1, validSelection, { source: window }) })
+    act(() => { sendFrameMessage(frame1, validSelection, { origin: "https://evil.example" }) })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+
+    // Clipped outside iframe viewport -> hidden
+    act(() => {
+      sendFrameMessage(frame1, {
+        type: "alook-html-selection",
+        text: "scrolled away",
+        rect: { top: -40, left: 10, right: 110, bottom: -10, width: 100, height: 30 },
+      })
+    })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+
+    // Valid selection -> translated to viewport coords (top=190, left=130..310 -> pill left=180, top=190-32-8=150)
+    act(() => { sendFrameMessage(frame1, validSelection) })
+    const pill = screen.getByTestId(tid.messageSelectionQuotePill)
+    expect(pill).toBeInTheDocument()
+    expect(pill).toHaveAttribute("data-placement", "above")
+    expect(pill.style.left).toBe("180px")
+    expect(pill.style.top).toBe("150px")
+
+    // Clicking Quote inserts text quoteChip with #seq jump, dismisses pill, and sends alook-html-clear-selection
+    act(() => { fireEvent.click(screen.getByRole("button", { name: "Quote" })) })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+    expect(post1).toHaveBeenCalledWith({ type: "alook-html-clear-selection" }, "*")
+
+    const chip = view.container.querySelector<HTMLElement>('[data-slot="composer-quote-chip"]')!
+    expect(chip).not.toBeNull()
+    expect(chip).toHaveAttribute("data-quote-kind", "text")
+    expect(chip).toHaveAttribute("data-source-ref", "/Alook#5620/general#11")
+    expect(chip).toHaveAttribute("data-source-seq", "11")
+    expect(chip.querySelector('[data-slot="composer-quote-chip-preview"]')).toHaveTextContent(
+      "quarterly revenue grew 18%",
+    )
+
+    act(() => {
+      fireEvent.click(chip.querySelector<HTMLButtonElement>('[data-slot="composer-quote-chip-body"]')!)
+    })
+    expect(onJumpToQuote).toHaveBeenCalledExactlyOnceWith({
+      messageId: "m-html-1",
+      sourceRef: "/Alook#5620/general#11",
+      sourceSeq: 11,
+      sourceChannelId: "ch-quote",
+    })
+
+    // Whole-block Quote button remains intact alongside partial text selection-quote
+    const quoteBlockButtons = view.getAllByRole("button", { name: "Quote block" })
+    expect(quoteBlockButtons.length).toBeGreaterThanOrEqual(1)
+    act(() => { fireEvent.click(quoteBlockButtons[0]!) })
+    const chips = view.container.querySelectorAll<HTMLElement>('[data-slot="composer-quote-chip"]')
+    expect(chips).toHaveLength(2)
+    expect(chips[1]).toHaveAttribute("data-quote-kind", "html")
+
+    // Send verifies canonical blockquote output
+    const sendButton = await waitFor(() => {
+      const btn = view.getByTestId(tid.composerSend)
+      expect(btn).not.toBeDisabled()
+      return btn
+    })
+    await act(async () => { fireEvent.click(sendButton) })
+    await waitFor(() => expect(onSendCapture).toHaveBeenCalledOnce())
+    expect(onSendCapture.mock.calls[0]![0].markdown).toContain("> /Alook#5620/general#11\n> quarterly revenue grew 18%")
+    expect(onSendCapture.mock.calls[0]![0].replyToId).toBe("m-html-1")
+  })
+
+  it("keeps one active pill across host DOM selections and multiple HTML preview iframes without collapsed host selectionchange wiping an iframe pill", () => {
+    const onSendCapture = vi.fn()
+    const view = render(
+      <QuoteConversationHarness
+        hoverCapable
+        messages={HTML_MESSAGES}
+        onSendCapture={onSendCapture}
+      />,
+    )
+    const scroller = view.getByTestId(tid.messageScroller)
+    const frame1 = view.getByTestId(tid.htmlPreviewFrame("html-a1")) as HTMLIFrameElement
+    const frame2 = view.getByTestId(tid.htmlPreviewFrame("html-a2")) as HTMLIFrameElement
+    const post1 = vi.spyOn(frame1.contentWindow!, "postMessage")
+    const post2 = vi.spyOn(frame2.contentWindow!, "postMessage")
+
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(
+      mockRect({ top: 0, left: 0, right: 800, bottom: 700, width: 800, height: 700 }),
+    )
+    vi.spyOn(frame1, "getBoundingClientRect").mockReturnValue(
+      mockRect({ top: 100, left: 50, right: 450, bottom: 260, width: 400, height: 160 }),
+    )
+    vi.spyOn(frame2, "getBoundingClientRect").mockReturnValue(
+      mockRect({ top: 320, left: 50, right: 450, bottom: 480, width: 400, height: 160 }),
+    )
+
+    act(() => {
+      sendFrameMessage(frame1, { type: "alook-html-ready" })
+      sendFrameMessage(frame2, { type: "alook-html-ready" })
+    })
+
+    // 1. Select inside iframe 1
+    act(() => {
+      sendFrameMessage(frame1, {
+        type: "alook-html-selection",
+        text: "first iframe snippet",
+        rect: { top: 20, left: 20, right: 160, bottom: 40, width: 140, height: 20 },
+      })
+    })
+    expect(screen.getAllByTestId(tid.messageSelectionQuotePill)).toHaveLength(1)
+
+    // Collapsed host DOM selectionchange must not clear active iframe pill
+    act(() => {
+      window.getSelection()?.removeAllRanges()
+      document.dispatchEvent(new Event("selectionchange"))
+    })
+    expect(screen.getAllByTestId(tid.messageSelectionQuotePill)).toHaveLength(1)
+
+    // 2. Selecting in iframe 2 clears iframe 1 and keeps a single pill
+    act(() => {
+      sendFrameMessage(frame2, {
+        type: "alook-html-selection",
+        text: "second iframe snippet",
+        rect: { top: 30, left: 20, right: 180, bottom: 50, width: 160, height: 20 },
+      })
+    })
+    expect(screen.getAllByTestId(tid.messageSelectionQuotePill)).toHaveLength(1)
+    expect(post1).toHaveBeenCalledWith({ type: "alook-html-clear-selection" }, "*")
+
+    // 3. Selecting host DOM text clears iframe 2 and switches the single pill to host DOM
+    const m2Body = view.getByTestId(tid.message("m-html-2")).querySelector("[data-community-message-body]")!
+    const textNode = allTextNodes(m2Body).find((node) => node.textContent?.includes("Second card and host text."))!
+    act(() => {
+      selectTextRange(textNode, 0, textNode, 11)
+      document.dispatchEvent(new Event("selectionchange"))
+    })
+    expect(screen.getAllByTestId(tid.messageSelectionQuotePill)).toHaveLength(1)
+    expect(post2).toHaveBeenCalledWith({ type: "alook-html-clear-selection" }, "*")
+
+    act(() => { fireEvent.click(screen.getByRole("button", { name: "Quote" })) })
+    expect(view.container.querySelector('[data-slot="composer-quote-chip-preview"]')).toHaveTextContent("Second card")
+  })
+
+  it("mobile: places pill below with flip near bottom, survives iframe blur-before-tap race to insert exact words once, then dismisses pill and clears iframe selection", () => {
+    vi.useFakeTimers()
+    const onSendCapture = vi.fn()
+    const originalInnerWidth = window.innerWidth
+    const originalInnerHeight = window.innerHeight
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 })
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 844 })
+    try {
+      const view = render(
+        <QuoteConversationHarness
+          hoverCapable={false}
+          messages={HTML_MESSAGES}
+          onSendCapture={onSendCapture}
+        />,
+      )
+      const scroller = view.getByTestId(tid.messageScroller)
+      const frame1 = view.getByTestId(tid.htmlPreviewFrame("html-a1")) as HTMLIFrameElement
+      const post1 = vi.spyOn(frame1.contentWindow!, "postMessage")
+
+      vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(
+        mockRect({ top: 64, left: 0, right: 390, bottom: 740, width: 390, height: 676 }),
+      )
+      vi.spyOn(frame1, "getBoundingClientRect").mockReturnValue(
+        mockRect({ top: 140, left: 16, right: 374, bottom: 720, width: 358, height: 580 }),
+      )
+
+      act(() => { sendFrameMessage(frame1, { type: "alook-html-ready" }) })
+
+      // Near top/middle -> mobile prefers below (16px gap)
+      act(() => {
+        sendFrameMessage(frame1, {
+          type: "alook-html-selection",
+          text: "exact mobile words",
+          rect: { top: 60, left: 20, right: 180, bottom: 84, width: 160, height: 24 },
+        })
+      })
+      const pill = screen.getByTestId(tid.messageSelectionQuotePill)
+      expect(pill).toHaveAttribute("data-placement", "below")
+      expect(pill.style.top).toBe("240px")
+
+      // Near bottom -> mobile flips above
+      act(() => {
+        sendFrameMessage(frame1, {
+          type: "alook-html-selection",
+          text: "exact mobile words",
+          rect: { top: 550, left: 20, right: 180, bottom: 574, width: 160, height: 24 },
+        })
+      })
+      expect(screen.getByTestId(tid.messageSelectionQuotePill)).toHaveAttribute("data-placement", "above")
+
+      // Mobile blur-before-tap race: iframe fires blur (and even collapsed selectionchange) BEFORE tap completes on Quote pill
+      act(() => {
+        sendFrameMessage(frame1, {
+          type: "alook-html-selection",
+          text: "",
+          rect: null,
+          reason: "blur",
+        })
+        sendFrameMessage(frame1, {
+          type: "alook-html-selection",
+          text: "",
+          rect: null,
+        })
+      })
+      // Pill stays mounted during the blur grace window so the tap completes
+      const quoteBtn = screen.getByRole("button", { name: "Quote" })
+      act(() => {
+        fireEvent.pointerDown(quoteBtn)
+        fireEvent.pointerUp(quoteBtn)
+        fireEvent.click(quoteBtn)
+        // Duplicate click must not insert a second chip
+        fireEvent.click(quoteBtn)
+      })
+
+      expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+      expect(post1).toHaveBeenCalledWith({ type: "alook-html-clear-selection" }, "*")
+      const chips = view.container.querySelectorAll<HTMLElement>('[data-slot="composer-quote-chip"]')
+      expect(chips).toHaveLength(1)
+      expect(chips[0]!.querySelector('[data-slot="composer-quote-chip-preview"]')).toHaveTextContent(
+        "exact mobile words",
+      )
+
+      // Negative path 1: blur without tapping Quote dismisses after grace period
+      act(() => {
+        sendFrameMessage(frame1, {
+          type: "alook-html-selection",
+          text: "abandoned blur",
+          rect: { top: 60, left: 20, right: 180, bottom: 84, width: 160, height: 24 },
+        })
+      })
+      expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
+      act(() => {
+        sendFrameMessage(frame1, { type: "alook-html-selection", text: "", rect: null, reason: "blur" })
+      })
+      expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+
+      // Negative path 2: tapping elsewhere in host dismisses immediately
+      act(() => {
+        sendFrameMessage(frame1, {
+          type: "alook-html-selection",
+          text: "dismiss on outside tap",
+          rect: { top: 60, left: 20, right: 180, bottom: 84, width: 160, height: 24 },
+        })
+      })
+      expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
+      act(() => { fireEvent.pointerDown(scroller) })
+      expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalInnerWidth })
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: originalInnerHeight })
+    }
+  })
+
+  it("hides iframe selection quote for failed messages, read-only surfaces, and selectMode", () => {
+    // 1. Failed message inside normal quotable list -> ignored
+    const view = render(
+      <QuoteConversationHarness
+        hoverCapable
+        messages={HTML_MESSAGES}
+        onSendCapture={vi.fn()}
+      />,
+    )
+    const scroller = view.getByTestId(tid.messageScroller)
+    const failedFrame = view.getByTestId(tid.htmlPreviewFrame("html-fail")) as HTMLIFrameElement
+    const readyFrame = view.getByTestId(tid.htmlPreviewFrame("html-a1")) as HTMLIFrameElement
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue(
+      mockRect({ top: 0, left: 0, right: 800, bottom: 700, width: 800, height: 700 }),
+    )
+    vi.spyOn(failedFrame, "getBoundingClientRect").mockReturnValue(
+      mockRect({ top: 100, left: 50, right: 450, bottom: 260, width: 400, height: 160 }),
+    )
+    vi.spyOn(readyFrame, "getBoundingClientRect").mockReturnValue(
+      mockRect({ top: 100, left: 50, right: 450, bottom: 260, width: 400, height: 160 }),
+    )
+
+    act(() => {
+      sendFrameMessage(failedFrame, { type: "alook-html-ready" })
+      sendFrameMessage(failedFrame, {
+        type: "alook-html-selection",
+        text: "failed iframe text",
+        rect: { top: 20, left: 20, right: 140, bottom: 40, width: 120, height: 20 },
+      })
+    })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+
+    // 2. Active iframe pill hides when entering selectMode and ignores selections while selectMode is active
+    act(() => {
+      sendFrameMessage(readyFrame, { type: "alook-html-ready" })
+      sendFrameMessage(readyFrame, {
+        type: "alook-html-selection",
+        text: "select mode hide",
+        rect: { top: 20, left: 20, right: 140, bottom: 40, width: 120, height: 20 },
+      })
+    })
+    expect(screen.getByTestId(tid.messageSelectionQuotePill)).toBeInTheDocument()
+    const m1Row = view.getByTestId(tid.message("m-html-1")).querySelector<HTMLElement>("[data-message-context-menu]")!
+    act(() => { fireEvent.pointerEnter(m1Row, { pointerType: "mouse" }) })
+    const shareButton = view.getByTestId(tid.messageShare("m-html-1"))
+    act(() => { fireEvent.click(shareButton) })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+    act(() => {
+      sendFrameMessage(readyFrame, {
+        type: "alook-html-selection",
+        text: "blocked during selectMode",
+        rect: { top: 20, left: 20, right: 140, bottom: 40, width: 120, height: 20 },
+      })
+    })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+    view.unmount()
+
+    // 3. Read-only message attribute (data-msg-read-only="true") suppresses iframe selection quote
+    const roMsgView = render(
+      <QuoteConversationHarness
+        hoverCapable
+        messages={HTML_MESSAGES}
+        onSendCapture={vi.fn()}
+      />,
+    )
+    const roMsgRow = roMsgView.getByTestId(tid.message("m-html-1")).querySelector<HTMLElement>("[data-message-context-menu]")!
+    roMsgRow.setAttribute("data-msg-read-only", "true")
+    const roMsgFrame = roMsgView.getByTestId(tid.htmlPreviewFrame("html-a1")) as HTMLIFrameElement
+    vi.spyOn(roMsgFrame, "getBoundingClientRect").mockReturnValue(
+      mockRect({ top: 100, left: 50, right: 450, bottom: 260, width: 400, height: 160 }),
+    )
+    act(() => {
+      sendFrameMessage(roMsgFrame, { type: "alook-html-ready" })
+      sendFrameMessage(roMsgFrame, {
+        type: "alook-html-selection",
+        text: "read only row text",
+        rect: { top: 20, left: 20, right: 140, bottom: 40, width: 120, height: 20 },
+      })
+    })
+    expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
+    roMsgView.unmount()
+
+    // 3. Read-only surface (no onQuote) -> never displays pill
+    const roView = render(
+      <div className="flex h-150 flex-col">
+        <ConversationFooterSlotProvider reserveAccessorySlot>
+          <div className="flex min-h-0 flex-1 flex-col">
+            <MessageList
+              channelId="ch-readonly"
+              channel="general"
+              messages={HTML_MESSAGES}
+              hoverCapable
+              active
+              onOpenThread={() => {}}
+            />
+          </div>
+          <ConversationFooterShell>
+            <div />
+          </ConversationFooterShell>
+        </ConversationFooterSlotProvider>
+      </div>,
+    )
+    const roFrame = roView.getByTestId(tid.htmlPreviewFrame("html-a1")) as HTMLIFrameElement
+    vi.spyOn(roFrame, "getBoundingClientRect").mockReturnValue(
+      mockRect({ top: 100, left: 50, right: 450, bottom: 260, width: 400, height: 160 }),
+    )
+    act(() => {
+      sendFrameMessage(roFrame, { type: "alook-html-ready" })
+      sendFrameMessage(roFrame, {
+        type: "alook-html-selection",
+        text: "read only text",
+        rect: { top: 20, left: 20, right: 140, bottom: 40, width: 120, height: 20 },
+      })
     })
     expect(screen.queryByTestId(tid.messageSelectionQuotePill)).toBeNull()
   })

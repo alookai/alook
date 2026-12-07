@@ -1,15 +1,26 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { useCallback, useEffect, useRef, type RefObject } from "react"
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type RefObject } from "react"
 import { useLatestRef } from "@/hooks/community/use-latest-ref"
 import { MESSAGE_ID_SELECTOR } from "@/lib/community/conversation-dom-contract"
 import {
+  resolveIframeSelectionQuote,
   resolveMessageSelectionQuote,
   SELECTION_QUOTE_ATTR,
+  type IframeSelectionReport,
+  type MessageSelectionQuoteHost,
   type QuotableMessageSnapshot,
   type ResolvedMessageSelectionQuote,
 } from "@/lib/community/message-selection-quote"
 
 const SELECTION_QUOTE_SELECTOR = `[${SELECTION_QUOTE_ATTR}]`
+const IFRAME_BLUR_DISMISS_DELAY_MS = 250
+const IFRAME_PILL_POINTER_UP_DISMISS_DELAY_MS = 150
+
+export const MessageSelectionQuoteHostContext = createContext<MessageSelectionQuoteHost | null>(null)
+
+export function useMessageSelectionQuoteHost(): MessageSelectionQuoteHost | null {
+  return useContext(MessageSelectionQuoteHostContext)
+}
 
 function resolveMessageIdFromNode(node: Node | null, container: HTMLElement): string | null {
   const el = node instanceof Element ? node : node?.parentElement ?? null
@@ -17,6 +28,11 @@ function resolveMessageIdFromNode(node: Node | null, container: HTMLElement): st
   const messageEl = el.closest<HTMLElement>(MESSAGE_ID_SELECTOR)
   if (!messageEl || !container.contains(messageEl)) return null
   return messageEl.dataset.msgId ?? null
+}
+
+type ActiveIframeSelectionSource = {
+  frame: HTMLIFrameElement
+  clearSelection: () => void
 }
 
 export type UseMessageSelectionQuoteOptions = {
@@ -39,6 +55,10 @@ export function useMessageSelectionQuote({
   const activeSelectionIdAtom = useCreateAtom<string | null>(null)
   const [activeSelectionMessageId] = useAtom(activeSelectionIdAtom)
   const pointerDownInsideRef = useRef(false)
+  const activeIframeSourceRef = useRef<ActiveIframeSelectionSource | null>(null)
+  const blurDismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pillPointerActiveRef = useRef(false)
+  const pendingIframeDismissRef = useRef(false)
   const resolveMessageRef = useLatestRef(resolveMessage)
   const onQuoteRef = useLatestRef(onQuote)
   const hoverCapableRef = useLatestRef(hoverCapable)
@@ -50,15 +70,52 @@ export function useMessageSelectionQuote({
     }
   }, [activeSelectionIdAtom])
 
+  const clearBlurDismissTimer = useCallback(() => {
+    if (blurDismissTimerRef.current !== null) {
+      clearTimeout(blurDismissTimerRef.current)
+      blurDismissTimerRef.current = null
+    }
+  }, [])
+
+  const clearActiveIframeQuote = useCallback(() => {
+    clearBlurDismissTimer()
+    pillPointerActiveRef.current = false
+    pendingIframeDismissRef.current = false
+    if (activeIframeSourceRef.current !== null) {
+      activeIframeSourceRef.current = null
+      if (quoteAtom.get() !== null) {
+        quoteAtom.set(null)
+      }
+    }
+  }, [clearBlurDismissTimer, quoteAtom])
+
+  const scheduleIframeDismiss = useCallback((frame: HTMLIFrameElement | null, delayMs: number) => {
+    clearBlurDismissTimer()
+    if (!frame) return
+    blurDismissTimerRef.current = setTimeout(() => {
+      blurDismissTimerRef.current = null
+      if (activeIframeSourceRef.current?.frame === frame && !pillPointerActiveRef.current) {
+        pendingIframeDismissRef.current = false
+        activeIframeSourceRef.current = null
+        if (quoteAtom.get() !== null) {
+          quoteAtom.set(null)
+        }
+      }
+    }, delayMs)
+  }, [clearBlurDismissTimer, quoteAtom])
+
   const syncSelection = useCallback(() => {
     if (!enabledRef.current) {
+      clearActiveIframeQuote()
       quoteAtom.set(null)
       return
     }
     const container = containerRef.current
     const selection = typeof window !== "undefined" ? window.getSelection() : null
-    if (!container || !selection) {
-      quoteAtom.set(null)
+    if (!container || !selection || selection.isCollapsed) {
+      if (activeIframeSourceRef.current === null) {
+        quoteAtom.set(null)
+      }
       return
     }
     const resolved = resolveMessageSelectionQuote({
@@ -66,8 +123,100 @@ export function useMessageSelectionQuote({
       container,
       resolveMessage: (messageId) => resolveMessageRef.current(messageId),
     })
+    if (resolved) {
+      const previousIframe = activeIframeSourceRef.current
+      clearBlurDismissTimer()
+      pillPointerActiveRef.current = false
+      pendingIframeDismissRef.current = false
+      activeIframeSourceRef.current = null
+      previousIframe?.clearSelection()
+      quoteAtom.set(resolved)
+      return
+    }
+    if (activeIframeSourceRef.current === null) {
+      quoteAtom.set(null)
+    }
+  }, [clearActiveIframeQuote, clearBlurDismissTimer, containerRef, enabledRef, quoteAtom, resolveMessageRef])
+
+  const reportIframeSelection = useCallback(({
+    frame,
+    selection,
+    clearSelection,
+  }: IframeSelectionReport) => {
+    if (!enabledRef.current) {
+      if (activeIframeSourceRef.current?.frame === frame) {
+        clearActiveIframeQuote()
+      }
+      return
+    }
+
+    if (selection.kind === "clear") {
+      if (activeIframeSourceRef.current?.frame !== frame) return
+      if (pillPointerActiveRef.current || pendingIframeDismissRef.current) {
+        pendingIframeDismissRef.current = true
+        return
+      }
+      if (selection.reason === "blur") {
+        pendingIframeDismissRef.current = true
+        scheduleIframeDismiss(frame, IFRAME_BLUR_DISMISS_DELAY_MS)
+        return
+      }
+      clearActiveIframeQuote()
+      return
+    }
+
+    const resolved = resolveIframeSelectionQuote({
+      frameElement: frame,
+      container: containerRef.current,
+      selection,
+      resolveMessage: (messageId) => resolveMessageRef.current(messageId),
+      viewportWidth: typeof window !== "undefined" ? window.innerWidth : undefined,
+      viewportHeight: typeof window !== "undefined" ? window.innerHeight : undefined,
+    })
+    if (!resolved) {
+      if (activeIframeSourceRef.current?.frame === frame) {
+        clearActiveIframeQuote()
+      }
+      return
+    }
+
+    const previousIframe = activeIframeSourceRef.current
+    clearBlurDismissTimer()
+    pillPointerActiveRef.current = false
+    pendingIframeDismissRef.current = false
+    if (previousIframe && previousIframe.frame !== frame) {
+      previousIframe.clearSelection()
+    }
+    activeIframeSourceRef.current = { frame, clearSelection }
+    try {
+      const domSelection = typeof window !== "undefined" ? window.getSelection() : null
+      if (domSelection && !domSelection.isCollapsed) {
+        domSelection.removeAllRanges()
+      }
+    } catch {
+      // Ignore selection clear errors in detached frames.
+    }
     quoteAtom.set(resolved)
-  }, [containerRef, enabledRef, quoteAtom, resolveMessageRef])
+  }, [
+    clearActiveIframeQuote,
+    clearBlurDismissTimer,
+    containerRef,
+    enabledRef,
+    quoteAtom,
+    resolveMessageRef,
+    scheduleIframeDismiss,
+  ])
+
+  const clearIframeSelection = useCallback((frame: HTMLIFrameElement) => {
+    if (activeIframeSourceRef.current?.frame === frame) {
+      clearActiveIframeQuote()
+    }
+  }, [clearActiveIframeQuote])
+
+  const iframeSelectionHost = useMemo<MessageSelectionQuoteHost>(() => ({
+    reportIframeSelection,
+    clearIframeSelection,
+  }), [clearIframeSelection, reportIframeSelection])
 
   useEffect(() => {
     const container = containerRef.current
@@ -120,6 +269,10 @@ export function useMessageSelectionQuote({
 
   useEffect(() => {
     if (!enabled) {
+      clearBlurDismissTimer()
+      pillPointerActiveRef.current = false
+      pendingIframeDismissRef.current = false
+      activeIframeSourceRef.current = null
       pointerDownInsideRef.current = false
       quoteAtom.set(null)
       return
@@ -128,17 +281,73 @@ export function useMessageSelectionQuote({
     const container = containerRef.current
     if (!container) return
 
+    const beginPillInteraction = () => {
+      if (activeIframeSourceRef.current === null) return
+      pillPointerActiveRef.current = true
+      clearBlurDismissTimer()
+    }
+
+    const handleDocumentPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element | null
+      if (target?.closest(SELECTION_QUOTE_SELECTOR)) {
+        beginPillInteraction()
+        return
+      }
+      if (activeIframeSourceRef.current !== null) {
+        clearActiveIframeQuote()
+      }
+    }
+
+    const handleDocumentTouchStart = (event: TouchEvent) => {
+      const target = event.target as Element | null
+      if (target?.closest(SELECTION_QUOTE_SELECTOR)) {
+        beginPillInteraction()
+      }
+    }
+
+    const handlePillPointerUp = () => {
+      if (!pillPointerActiveRef.current) return
+      pillPointerActiveRef.current = false
+      if (pendingIframeDismissRef.current && activeIframeSourceRef.current !== null) {
+        scheduleIframeDismiss(
+          activeIframeSourceRef.current.frame,
+          IFRAME_PILL_POINTER_UP_DISMISS_DELAY_MS,
+        )
+      }
+    }
+
+    const handlePillPointerCancel = () => {
+      if (!pillPointerActiveRef.current) return
+      pillPointerActiveRef.current = false
+      if (pendingIframeDismissRef.current) {
+        pendingIframeDismissRef.current = false
+        clearActiveIframeQuote()
+      }
+    }
+
     const handlePointerDown = (event: PointerEvent) => {
       if (!hoverCapableRef.current) return
       const target = event.target as Element | null
       if (target?.closest(SELECTION_QUOTE_SELECTOR)) return
       pointerDownInsideRef.current = true
       if (quoteAtom.get() !== null) {
+        clearBlurDismissTimer()
+        pillPointerActiveRef.current = false
+        pendingIframeDismissRef.current = false
+        activeIframeSourceRef.current = null
         quoteAtom.set(null)
       }
     }
 
     const handlePointerUp = () => {
+      handlePillPointerUp()
+      if (!pointerDownInsideRef.current) return
+      pointerDownInsideRef.current = false
+      syncSelection()
+    }
+
+    const handlePointerCancel = () => {
+      handlePillPointerCancel()
       if (!pointerDownInsideRef.current) return
       pointerDownInsideRef.current = false
       syncSelection()
@@ -147,7 +356,9 @@ export function useMessageSelectionQuote({
     const handleSelectionChange = () => {
       const selection = window.getSelection()
       if (!selection || selection.isCollapsed) {
-        if (quoteAtom.get() !== null) quoteAtom.set(null)
+        if (activeIframeSourceRef.current === null && quoteAtom.get() !== null) {
+          quoteAtom.set(null)
+        }
         return
       }
       if (hoverCapableRef.current && pointerDownInsideRef.current) {
@@ -156,15 +367,27 @@ export function useMessageSelectionQuote({
       syncSelection()
     }
 
-    const handleScroll = () => {
+    const dismissQuote = () => {
+      clearBlurDismissTimer()
+      pillPointerActiveRef.current = false
+      pendingIframeDismissRef.current = false
+      activeIframeSourceRef.current = null
       if (quoteAtom.get() !== null) {
         quoteAtom.set(null)
       }
     }
 
+    const handleScroll = () => {
+      dismissQuote()
+    }
+
     const handleResize = () => {
-      if (quoteAtom.get() !== null) {
-        quoteAtom.set(null)
+      dismissQuote()
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.hidden && activeIframeSourceRef.current !== null) {
+        clearActiveIframeQuote()
       }
     }
 
@@ -173,45 +396,78 @@ export function useMessageSelectionQuote({
       if (quoteAtom.get() === null) return
       event.preventDefault()
       event.stopPropagation()
-      quoteAtom.set(null)
+      dismissQuote()
     }
 
+    document.addEventListener("pointerdown", handleDocumentPointerDown, true)
+    document.addEventListener("touchstart", handleDocumentTouchStart, { capture: true, passive: true })
     document.addEventListener("selectionchange", handleSelectionChange)
     document.addEventListener("keydown", handleKeyDown)
+    document.addEventListener("visibilitychange", handleVisibilityChange)
     container.addEventListener("pointerdown", handlePointerDown)
     container.addEventListener("scroll", handleScroll, { passive: true })
     window.addEventListener("pointerup", handlePointerUp)
-    window.addEventListener("pointercancel", handlePointerUp)
+    window.addEventListener("pointercancel", handlePointerCancel)
+    window.addEventListener("touchend", handlePillPointerUp)
+    window.addEventListener("touchcancel", handlePillPointerCancel)
     window.addEventListener("resize", handleResize)
 
     return () => {
+      clearBlurDismissTimer()
+      pillPointerActiveRef.current = false
+      pendingIframeDismissRef.current = false
+      activeIframeSourceRef.current = null
       pointerDownInsideRef.current = false
       quoteAtom.set(null)
+      document.removeEventListener("pointerdown", handleDocumentPointerDown, true)
+      document.removeEventListener("touchstart", handleDocumentTouchStart, true)
       document.removeEventListener("selectionchange", handleSelectionChange)
       document.removeEventListener("keydown", handleKeyDown)
+      document.removeEventListener("visibilitychange", handleVisibilityChange)
       container.removeEventListener("pointerdown", handlePointerDown)
       container.removeEventListener("scroll", handleScroll)
       window.removeEventListener("pointerup", handlePointerUp)
-      window.removeEventListener("pointercancel", handlePointerUp)
+      window.removeEventListener("pointercancel", handlePointerCancel)
+      window.removeEventListener("touchend", handlePillPointerUp)
+      window.removeEventListener("touchcancel", handlePillPointerCancel)
       window.removeEventListener("resize", handleResize)
     }
-  }, [containerRef, enabled, hoverCapableRef, quoteAtom, syncSelection])
+  }, [
+    clearActiveIframeQuote,
+    clearBlurDismissTimer,
+    containerRef,
+    enabled,
+    hoverCapableRef,
+    quoteAtom,
+    scheduleIframeDismiss,
+    syncSelection,
+  ])
 
   const quoteSelection = useCallback(() => {
     const current = quoteAtom.get()
+    const iframeSource = activeIframeSourceRef.current
+    clearBlurDismissTimer()
+    pillPointerActiveRef.current = false
+    pendingIframeDismissRef.current = false
+    activeIframeSourceRef.current = null
     if (!current || !enabledRef.current) return
     setSelectionQuote(null)
-    try {
-      window.getSelection()?.removeAllRanges()
-    } catch {
-      // Ignore selection clear errors in detached frames.
+    if (iframeSource) {
+      iframeSource.clearSelection()
+    } else {
+      try {
+        window.getSelection()?.removeAllRanges()
+      } catch {
+        // Ignore selection clear errors in detached frames.
+      }
     }
     onQuoteRef.current?.(current.messageId, current.quotedText)
-  }, [enabledRef, onQuoteRef, quoteAtom, setSelectionQuote])
+  }, [clearBlurDismissTimer, enabledRef, onQuoteRef, quoteAtom, setSelectionQuote])
 
   return {
     selectionQuote: enabled ? selectionQuote : null,
     activeSelectionMessageId,
     quoteSelection,
+    iframeSelectionHost,
   }
 }

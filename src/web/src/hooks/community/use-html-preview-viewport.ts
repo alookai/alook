@@ -8,6 +8,10 @@ import {
   type RefObject,
 } from "react"
 import { HTML_PREVIEW_THEME_VARIABLES } from "@/lib/community/html-preview-policy"
+import {
+  parseHtmlPreviewSelectionPayload,
+  type IframeSelectionReport,
+} from "@/lib/community/message-selection-quote"
 import { readComputedEmbedTheme } from "@/lib/theme/embed-theme"
 import { THEME_PACK_CHANGE_EVENT, type ThemePackId } from "@/lib/theme/registry"
 
@@ -490,6 +494,8 @@ export function useHtmlPreviewBridge({
   fontSheet,
   recordHeight,
   reportScrollMetrics,
+  onSelectionChange,
+  onSelectionClear,
 }: {
   mounted: boolean
   frameRef: RefObject<HTMLIFrameElement | null>
@@ -497,6 +503,8 @@ export function useHtmlPreviewBridge({
   fontSheet: string | undefined
   recordHeight: (height: number) => void
   reportScrollMetrics: (metrics: HtmlPreviewScrollMetrics) => void
+  onSelectionChange?: (report: IframeSelectionReport) => void
+  onSelectionClear?: (frame: HTMLIFrameElement) => void
 }) {
   const [prevMounted, setPrevMounted] = useState(mounted)
   const [bridgeState, setBridgeState] = useState<{
@@ -525,10 +533,19 @@ export function useHtmlPreviewBridge({
     fontSheet,
     recordHeight,
     reportScrollMetrics,
+    onSelectionChange,
+    onSelectionClear,
   })
   useLayoutEffect(() => {
-    latestRef.current = { resolvedTheme, fontSheet, recordHeight, reportScrollMetrics }
-  }, [resolvedTheme, fontSheet, recordHeight, reportScrollMetrics])
+    latestRef.current = {
+      resolvedTheme,
+      fontSheet,
+      recordHeight,
+      reportScrollMetrics,
+      onSelectionChange,
+      onSelectionClear,
+    }
+  }, [resolvedTheme, fontSheet, recordHeight, reportScrollMetrics, onSelectionChange, onSelectionClear])
 
   const postTheme = useCallback(() => {
     const contentWindow = frameRef.current?.contentWindow
@@ -565,6 +582,7 @@ export function useHtmlPreviewBridge({
     frameListeningRef.current = false
     sentFontSheetRef.current = undefined
     let timedOut = false
+    let lastFrame: HTMLIFrameElement | null = frameRef.current
     let revealFallbackTimer: ReturnType<typeof setTimeout> | null = null
     const clearRevealFallback = () => {
       if (revealFallbackTimer !== null) {
@@ -572,10 +590,15 @@ export function useHtmlPreviewBridge({
         revealFallbackTimer = null
       }
     }
+    const clearHostedSelection = () => {
+      const target = frameRef.current ?? lastFrame
+      if (target) latestRef.current.onSelectionClear?.(target)
+    }
     const timeout = setTimeout(() => {
       if (!readyRef.current) {
         timedOut = true
         clearRevealFallback()
+        clearHostedSelection()
         setBridgeState((prev) => (prev.attempt === attempt ? { ...prev, status: "error" } : prev))
       }
     }, 15_000)
@@ -649,6 +672,22 @@ export function useHtmlPreviewBridge({
           clientHeight: data.clientHeight,
         })
       }
+      if (data.type === "alook-html-selection" && readyRef.current) {
+        const parsed = parseHtmlPreviewSelectionPayload(data)
+        const frame = frameRef.current
+        if (parsed && frame) {
+          lastFrame = frame
+          latestRef.current.onSelectionChange?.({
+            frame,
+            selection: parsed,
+            clearSelection: () => {
+              if (frameRef.current === frame) {
+                frame.contentWindow?.postMessage({ type: "alook-html-clear-selection" }, "*")
+              }
+            },
+          })
+        }
+      }
     })
     postTheme()
     const themeFrame = requestAnimationFrame(postTheme)
@@ -659,6 +698,7 @@ export function useHtmlPreviewBridge({
       sentFontSheetRef.current = undefined
       clearTimeout(timeout)
       clearRevealFallback()
+      clearHostedSelection()
       cancelAnimationFrame(themeFrame)
       unsubscribeMessage()
     }

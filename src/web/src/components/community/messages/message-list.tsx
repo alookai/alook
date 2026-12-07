@@ -7,7 +7,10 @@ import { isConversationAccessError } from "@/lib/community/conversation-read"
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useMessageListController, type MessageListController } from "./message-list-controller"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
-import { useMessageSelectionQuote } from "@/hooks/community/use-message-selection-quote"
+import {
+  MessageSelectionQuoteHostContext,
+  useMessageSelectionQuote,
+} from "@/hooks/community/use-message-selection-quote"
 import {
   firstMessageKeyOf,
 } from "@/hooks/community/use-conversation-scroll-geometry"
@@ -259,17 +262,19 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   ) ?? null
   return renderMessageListView(resolvedProps, controller, () => (
     <MessageUpdateMotionContext.Provider value={motionActive}>
-      <MessageOverlayHostProvider scrollRef={controller.scrollRef}>
-        <VirtualizedMessageRows
-          controller={controller}
-          resolvedProps={resolvedProps}
-          bridgeProxy={virtualizerBridgeProxy}
-          activeSelectionMessageId={selectionQuoteState.activeSelectionMessageId}
-          selectionQuoteMessageId={selectionQuoteState.selectionQuote?.messageId ?? null}
-          transientPinKey={prependPinKey}
-          onRowMounted={notifyArrivalRowMounted}
-        />
-      </MessageOverlayHostProvider>
+      <MessageSelectionQuoteHostContext.Provider value={selectionQuoteState.iframeSelectionHost}>
+        <MessageOverlayHostProvider scrollRef={controller.scrollRef}>
+          <VirtualizedMessageRows
+            controller={controller}
+            resolvedProps={resolvedProps}
+            bridgeProxy={virtualizerBridgeProxy}
+            activeSelectionMessageId={selectionQuoteState.activeSelectionMessageId}
+            selectionQuoteMessageId={selectionQuoteState.selectionQuote?.messageId ?? null}
+            transientPinKey={prependPinKey}
+            onRowMounted={notifyArrivalRowMounted}
+          />
+        </MessageOverlayHostProvider>
+      </MessageSelectionQuoteHostContext.Provider>
     </MessageUpdateMotionContext.Provider>
   ), footerSlot?.target ?? null, footerSlot?.accessoryTarget ?? null, capsuleHeight, selectionQuoteState)
 }
