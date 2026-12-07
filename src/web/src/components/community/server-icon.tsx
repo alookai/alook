@@ -1,5 +1,6 @@
 import { SeededBackdrop } from "@/components/avatar"
 import { RemoteIdentityImage } from "@/components/remote-image/remote-image"
+import { isCjkBrandInitial } from "@/lib/brand-cjk-font"
 import { cn } from "@/lib/utils"
 
 // The one server icon/avatar. A custom uploaded `icon` shows as a cropped
@@ -36,6 +37,11 @@ export function ServerIcon({
   title?: string
   "data-rail-drag-preview"?: boolean | ""
 }) {
+  const cjkInitial = isCjkBrandInitial(initial)
+  const initialClass = cjkInitial
+    ? "leading-none"
+    : cn("[-webkit-text-stroke:0.5px_currentColor]", size >= 16 && "-translate-x-0.5")
+
   return (
     <div
       className={cn(
@@ -68,16 +74,13 @@ export function ServerIcon({
             <span
               data-initial={initial}
               className={cn(
-                "relative [-webkit-text-stroke:0.5px_currentColor] after:content-[attr(data-initial)]",
-                size >= 16 && "-translate-x-0.5",
+                "relative after:content-[attr(data-initial)]",
+                initialClass,
               )}
             />
           ) : (
             <span
-              className={cn(
-                "relative [-webkit-text-stroke:0.5px_currentColor]",
-                size >= 16 && "-translate-x-0.5",
-              )}
+              className={cn("relative", initialClass)}
             >
               {initial}
             </span>

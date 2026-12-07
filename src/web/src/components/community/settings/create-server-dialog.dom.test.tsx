@@ -37,4 +37,19 @@ describe("CreateServerDialog presentation", () => {
       outside.remove()
     }
   })
+
+  it("omits Caveat stroke and horizontal shift on CJK preview initials while keeping Latin unchanged", () => {
+    const view = render(<CreateServerDialog onClose={vi.fn()} previewName={"\u798f Alook"} />)
+    const previewButton = view.container.querySelector('button[aria-label="Upload server icon"]')!
+    const cjkSpan = Array.from(previewButton.querySelectorAll("span")).find((el) => el.textContent === "\u798f")!
+    expect(cjkSpan.className).toContain("leading-none")
+    expect(cjkSpan.className).not.toContain("[-webkit-text-stroke:0.5px_currentColor]")
+    expect(cjkSpan.className).not.toContain("-translate-x-0.5")
+
+    view.rerender(<CreateServerDialog onClose={vi.fn()} previewName="Alook" />)
+    const latinSpan = Array.from(previewButton.querySelectorAll("span")).find((el) => el.textContent === "A")!
+    expect(latinSpan.className).toContain("leading-none")
+    expect(latinSpan.className).toContain("[-webkit-text-stroke:0.5px_currentColor]")
+    expect(latinSpan.className).toContain("-translate-x-0.5")
+  })
 })

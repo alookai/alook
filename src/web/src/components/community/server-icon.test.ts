@@ -52,4 +52,54 @@ describe("ServerIcon seeded fallback", () => {
     expect(html).toContain('src="/icon.png" alt=""')
     expect(html).not.toContain("<svg")
   })
+
+  it("omits Caveat stroke and horizontal shift and adds leading-none for CJK initials while keeping Latin identical", () => {
+    for (const size of [24, 40]) {
+      const cjkHtml = renderToStaticMarkup(createElement(ServerIcon, {
+        id: "server-id",
+        name: "\u798f Alook",
+        initial: "\u798f",
+        size,
+      }))
+      expect(cjkHtml).toContain("leading-none")
+      expect(cjkHtml).not.toContain("[-webkit-text-stroke:0.5px_currentColor]")
+      expect(cjkHtml).not.toContain("-translate-x-0.5")
+
+      const latinHtml = renderToStaticMarkup(createElement(ServerIcon, {
+        id: "server-id",
+        name: "Alook",
+        initial: "A",
+        size,
+      }))
+      expect(latinHtml).toContain("[-webkit-text-stroke:0.5px_currentColor]")
+      expect(latinHtml).toContain("-translate-x-0.5")
+      expect(latinHtml).not.toContain("leading-none")
+    }
+
+    const cjkFolderTile = renderToStaticMarkup(createElement(ServerIcon, {
+      id: "server-id",
+      name: "\u798f Alook",
+      initial: "\u798f",
+      size: 10,
+      fontSize: 7,
+      decorativeInitial: true,
+    }))
+    expect(cjkFolderTile).toContain('data-initial="\u798f"')
+    expect(cjkFolderTile).toContain("leading-none")
+    expect(cjkFolderTile).not.toContain("[-webkit-text-stroke:0.5px_currentColor]")
+    expect(cjkFolderTile).not.toContain("-translate-x-0.5")
+
+    const latinFolderTile = renderToStaticMarkup(createElement(ServerIcon, {
+      id: "server-id",
+      name: "Alook",
+      initial: "A",
+      size: 10,
+      fontSize: 7,
+      decorativeInitial: true,
+    }))
+    expect(latinFolderTile).toContain('data-initial="A"')
+    expect(latinFolderTile).toContain("[-webkit-text-stroke:0.5px_currentColor]")
+    expect(latinFolderTile).not.toContain("-translate-x-0.5")
+    expect(latinFolderTile).not.toContain("leading-none")
+  })
 })

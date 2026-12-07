@@ -1907,6 +1907,7 @@ describe("capturePreparedShareImage", () => {
       const original = declaration.getPropertyValue.bind(declaration)
       vi.spyOn(declaration, "getPropertyValue").mockImplementation((name) => {
         if (name === "src") return sliceDescriptors[index]!.src
+        if (name === "font-weight") return "400 700"
         if (name === "unicode-range") return sliceDescriptors[index]!.unicodeRange
         return original(name)
       })
@@ -1950,6 +1951,7 @@ describe("capturePreparedShareImage", () => {
       expect(fetchAsset).toHaveBeenCalledTimes(1)
       expect(String(fetchAsset.mock.calls[0]?.[0])).toContain("/fonts/ma-shan-zheng/5.3.2/files/ma-shan-zheng-116-400-normal.woff2")
       expect(cjkSession.fontEmbedCSS).toContain("Ma Shan Zheng")
+      expect(cjkSession.fontEmbedCSS).toContain("font-weight:400 700")
       expect(cjkSession.fontEmbedCSS).toContain("data:font/woff2;base64,AQIDBA==")
       expect(cjkSession.fontEmbedCSS).not.toContain("ma-shan-zheng-119")
     } finally {

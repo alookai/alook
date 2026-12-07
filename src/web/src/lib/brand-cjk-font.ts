@@ -2,6 +2,13 @@ export const BRAND_CJK_FONT_FAMILY = "Ma Shan Zheng"
 export const BRAND_CJK_FONT_STYLESHEET_HREF = "/fonts/ma-shan-zheng/5.3.2/400.css"
 export const BRAND_CJK_FONT_LINK_ID = "alook-brand-cjk-font"
 
+const CJK_BRAND_INITIAL_PATTERN =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}\u3000-\u303F\uFF00-\uFFEF]/u
+
+export function isCjkBrandInitial(text: string): boolean {
+  return CJK_BRAND_INITIAL_PATTERN.test(text)
+}
+
 export const brandCjkFontBootstrapScript =
   `(()=>{if(document.getElementById(${JSON.stringify(BRAND_CJK_FONT_LINK_ID)}))return;`
   + `var l=document.createElement("link");`
