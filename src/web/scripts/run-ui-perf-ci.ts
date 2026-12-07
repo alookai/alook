@@ -34,6 +34,7 @@ async function main() {
       [
         path.resolve(repoRoot, "scripts/ui-perf-check/run.mjs"),
         "--runtime",
+        "--require-complete",
         "--web-url",
         WEB_URL,
         "--out-dir",

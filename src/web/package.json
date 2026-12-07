@@ -16,6 +16,7 @@
     "verify:blog-dry-run": "tsx scripts/verify-blog-dry-run.ts",
     "verify:zone-output": "tsx scripts/verify-zone-output.ts",
     "verify:landing-budget": "tsx scripts/verify-landing-budget.ts",
+    "verify:community-budget": "tsx scripts/verify-community-budget.ts",
     "preflight:bug-reports": "tsx scripts/preflight-bug-reports.ts",
     "start": "next start",
     "lint": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js --max-warnings=0 src/ scripts/ readme-capture/ app-store-capture/",

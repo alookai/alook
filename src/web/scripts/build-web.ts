@@ -18,6 +18,8 @@ else {
       await stageServiceWorker(webRoot)
       const { verifyLandingBudget } = await import("./verify-landing-budget")
       verifyLandingBudget(webRoot)
+      const { verifyCommunityBudget } = await import("./verify-community-budget")
+      verifyCommunityBudget(webRoot)
     })
     .catch(error => { console.error(error); process.exitCode = 1 })
 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runMobileViewportNavigation, runQuickSwitcherProbe } from './runtime-probe.mjs'
+import { HOME_MODULE_ROUTE_PATHS, runHomeModuleRoutesProbe, runMobileViewportNavigation, runQuickSwitcherProbe } from './runtime-probe.mjs'
 
 function createFakePage(events, { backCount = 1 } = {}) {
   const makeLocator = selector => ({
@@ -194,4 +194,46 @@ test('runQuickSwitcherProbe warms up, traces open/fuzzy/arrow/close, and runs a 
   assert.ok(traced.includes('press:ArrowDown'))
   assert.ok(traced.includes('press:ArrowUp'))
   assert.ok(traced.includes('press:Escape'))
+})
+
+test('runHomeModuleRoutesProbe warms all five /c/me/* module routes before tracing', async () => {
+  const events = []
+  const page = {
+    locator(selector) {
+      return {
+        first() { return this },
+        async count() { return 1 },
+        async click() { events.push(`click:${selector}`) },
+      }
+    },
+    async waitForFunction(_fn, expected) {
+      events.push(`path:${expected}`)
+    },
+  }
+  const coveredSurfaces = new Set()
+  const scenarioTraces = []
+
+  await runHomeModuleRoutesProbe({
+    page,
+    cdp: {},
+    coveredSurfaces,
+    scenarioTraces,
+    settleFramesFn: async (_page, frames) => { events.push(`settle:${frames}`) },
+    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+      events.push(`trace:start:${scenario}`)
+      await fn()
+      events.push(`trace:end:${scenario}`)
+      return { result: undefined, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
+    },
+  })
+
+  assert.equal(coveredSurfaces.has('home_module_routes'), true)
+  assert.equal(scenarioTraces.length, 1)
+  assert.equal(scenarioTraces[0].scenario, 'home_module_routes')
+  const startIdx = events.indexOf('trace:start:home_module_routes')
+  assert.ok(startIdx > 0)
+  const traced = events.slice(startIdx + 1, events.indexOf('trace:end:home_module_routes'))
+  for (const href of HOME_MODULE_ROUTE_PATHS) {
+    assert.ok(traced.includes(`path:${href}`))
+  }
 })

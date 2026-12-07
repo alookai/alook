@@ -7,6 +7,7 @@ import {
   analyzeResizeGeometry,
   analyzeSidebarDragGeometry,
   analyzeLiveCssom,
+  analyzeCommunityBootBundle,
   isTimingOnlyFailure,
   selectMedianTimingAnalysis,
 } from './trace-analyzer.mjs'
@@ -34,6 +35,7 @@ export const ALL_DECLARED_SURFACES = [
   'sidebar_drag_resize',
   'forum_channel',
   'member_sidebar',
+  'home_module_routes',
   'mobile_viewport',
 ]
 
@@ -577,6 +579,79 @@ export async function runMobileViewportNavigation({
   }
 }
 
+export async function collectCommunityBootJsChunks(page) {
+  return page.evaluate(() => {
+    const entries = performance.getEntriesByType('resource')
+    const seen = new Map()
+    for (const entry of entries) {
+      if (!entry || typeof entry.name !== 'string') continue
+      let pathname = ''
+      try {
+        pathname = new URL(entry.name, location.href).pathname
+      } catch {
+        continue
+      }
+      if (!pathname.startsWith('/_next/static/chunks/') || !pathname.endsWith('.js')) continue
+      const name = pathname.slice(pathname.lastIndexOf('/') + 1)
+      if (!seen.has(name)) {
+        seen.set(name, {
+          name,
+          decodedBytes: Number(entry.decodedBodySize ?? 0),
+          transferBytes: Number(entry.transferSize ?? 0),
+        })
+      }
+    }
+    return [...seen.values()]
+  })
+}
+
+export const HOME_MODULE_ROUTE_PATHS = [
+  '/c/me/friends',
+  '/c/me/machines',
+  '/c/me/bots',
+  '/c/me/schedule',
+  '/c/me/privacy',
+]
+
+export async function runHomeModuleRoutesProbe({
+  page,
+  cdp,
+  coveredSurfaces,
+  scenarioTraces,
+  settleFramesFn = settleFrames,
+  withCdpTraceFn = withCdpTrace,
+}) {
+  const presentLinks = []
+  for (const href of HOME_MODULE_ROUTE_PATHS) {
+    const loc = page.locator(`a[href="${href}"]:visible`).first()
+    if (await loc.count()) presentLinks.push({ href, loc })
+  }
+  if (presentLinks.length < HOME_MODULE_ROUTE_PATHS.length) return
+
+  const navigateRoute = async ({ href, loc }) => {
+    await loc.click()
+    await page.waitForFunction(
+      expected => window.location.pathname === expected,
+      href,
+      { timeout: 15000 },
+    )
+    await settleFramesFn(page, 2)
+  }
+
+  // Warm each Home module route once (loads lazy route chunks for /c/me/schedule and /c/me/privacy)
+  for (const item of presentLinks) {
+    await navigateRoute(item)
+  }
+
+  coveredSurfaces.add('home_module_routes')
+  const { analysis } = await withCdpTraceFn(cdp, page, 'home_module_routes', async () => {
+    for (const item of presentLinks) {
+      await navigateRoute(item)
+    }
+  })
+  scenarioTraces.push(analysis)
+}
+
 export async function runRuntimeProbe({ root, webUrl }) {
   const baseUrl = assertLocalUrl(webUrl)
   const requireFromWeb = createRequire(resolve(root, 'src/web/package.json'))
@@ -598,6 +673,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
   const scalingProbes = []
   const leakProbes = []
   let cssomAnalysis = null
+  let communityBootBundle = null
   let resizeGeometry = null
   let sidebarDragGeometry = null
   const runtimeErrors = []
@@ -623,6 +699,8 @@ export async function runRuntimeProbe({ root, webUrl }) {
     await page.goto(smallUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
     await waitForPainted(page, dataset.serverA.smallCh, 5)
     await settleFrames(page, 4)
+    const bootChunks = await collectCommunityBootJsChunks(page)
+    communityBootBundle = analyzeCommunityBootBundle({ route: '/c', chunks: bootChunks })
     const smallSnap = await page.evaluate(() => ({
       domNodes: document.getElementsByTagName('*').length,
       mountedRows: document.querySelectorAll('[data-testid="community-message-scroller"] [data-msg-id]').length,
@@ -1203,6 +1281,14 @@ export async function runRuntimeProbe({ root, webUrl }) {
       scenarioTraces.push(analysis)
     }
 
+    // 16b. Traced home_module_routes (/c/me/friends, /c/me/machines, /c/me/bots, /c/me/schedule, /c/me/privacy)
+    await runHomeModuleRoutesProbe({
+      page,
+      cdp,
+      coveredSurfaces,
+      scenarioTraces,
+    })
+
     // 17. Traced mobile_viewport_navigation (390x844 mobile viewport)
     await runMobileViewportNavigation({
       page,
@@ -1222,6 +1308,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
     webUrl: baseUrl,
     runtimeErrors,
     cssomAnalysis,
+    communityBootBundle,
     scalingProbes,
     leakProbes,
     resizeGeometry,
