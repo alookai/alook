@@ -45,8 +45,8 @@ const packages = [
 
 describe("deprecated API lint errors", () => {
   for (const scope of packages) {
-    it(`rejects deprecated local and dependency APIs and accepts replacements in ${scope.name}`, () => {
-      verifyDeprecatedReferences(fileURLToPath(new URL(scope.path, import.meta.url)), scope.locations, "existing" in scope ? scope.existing : [])
+    it.concurrent(`rejects deprecated local and dependency APIs and accepts replacements in ${scope.name}`, async () => {
+      await verifyDeprecatedReferences(fileURLToPath(new URL(scope.path, import.meta.url)), scope.locations, "existing" in scope ? scope.existing : [])
     }, 180_000)
   }
 })

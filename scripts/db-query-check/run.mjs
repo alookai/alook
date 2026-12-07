@@ -148,7 +148,8 @@ try {
       ...(hasSilentFlag ? [] : ['--silent=passed-only']),
       ...(hasReporterFlag ? [] : ['--reporter=minimal']),
     ] : []
-    const child = spawnSync(process.execPath, [resolve(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', 'scripts/db-query-check/vitest.config.mjs', ...ciVitestFlags, ...filters], { cwd: root, env: { ...process.env, ALOOK_DB_QUERY_CAPTURE_DIR: capture, ALOOK_DB_QUERY_ROOT: root, ALOOK_DB_QUERY_INVENTORY: join(capture, 'inventory.data') }, stdio: 'inherit' })
+    const filterWeb = filters.length === 0 && process.env.ALOOK_DB_QUERY_DISABLE_FILTER !== '1' ? '1' : '0'
+    const child = spawnSync(process.execPath, [resolve(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', 'scripts/db-query-check/vitest.config.mjs', ...ciVitestFlags, ...filters], { cwd: root, env: { ...process.env, ALOOK_DB_QUERY_CAPTURE_DIR: capture, ALOOK_DB_QUERY_ROOT: root, ALOOK_DB_QUERY_INVENTORY: join(capture, 'inventory.data'), ALOOK_DB_QUERY_FILTER_WEB: filterWeb }, stdio: 'inherit' })
     db = migratedDatabase(root)
     const report = buildReport(db, inventory, capture, child.status ?? 1)
     report.source = { head, ...fingerprint }

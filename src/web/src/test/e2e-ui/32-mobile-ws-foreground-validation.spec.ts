@@ -46,6 +46,10 @@ test("mobile foreground proof is exact, bounded, and recovers through one curren
         return matching.length
       },
     })
+    Object.defineProperty(window, "__alookQaIntervalDelays", {
+      configurable: true,
+      value: () => [...intervals.values()].map((entry) => entry.delay),
+    })
   })
   let dropValidationPong = false
   let holdReplacementAuth = false
@@ -158,7 +162,16 @@ test("mobile foreground proof is exact, bounded, and recovers through one curren
   const initialTokenRequests = tokenRequests
   const hiddenFrameStart = proxy.connectionFrames.length
   await setVisibility("hidden")
-  await alice.page.waitForTimeout(26_000)
+  await expect.poll(async () => {
+    const delays = await alice.page.evaluate(() => {
+      const read = (window as Window & { __alookQaIntervalDelays?: () => number[] }).__alookQaIntervalDelays
+      if (!read) throw new Error("QA interval delay reader missing")
+      return read()
+    })
+    return delays.filter((delay) => delay === 25_000 || delay === 5_000).length
+  }).toBe(0)
+  await runSentinelIntervals(26_000)
+  await alice.page.waitForTimeout(500)
   expect(proxy.connectionCount()).toBe(initialConnectionCount)
   expect(tokenRequests).toBe(initialTokenRequests)
   expect(proxy.connectionFrames.slice(hiddenFrameStart).filter((frame) =>
@@ -192,7 +205,8 @@ test("mobile foreground proof is exact, bounded, and recovers through one curren
   const freezeConnectionBaseline = proxy.connectionCount()
   const freezeTokenBaseline = tokenRequests
   await alice.page.evaluate(() => document.dispatchEvent(new Event("freeze")))
-  await alice.page.waitForTimeout(WS_FOREGROUND_SENTINEL_INTERVAL_MS + 500)
+  await runSentinelIntervals(WS_FOREGROUND_SENTINEL_INTERVAL_MS + 500)
+  await alice.page.waitForTimeout(250)
   await alice.page.evaluate(() => document.dispatchEvent(new Event("resume")))
   await alice.page.waitForTimeout(250)
   expect(proxy.connectionCount()).toBe(freezeConnectionBaseline)

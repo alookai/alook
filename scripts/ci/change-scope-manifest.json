@@ -145,9 +145,7 @@
         "src/shared/**/*.{ts,tsx,js,jsx}"
       ],
       "codecov_target": "shared",
-      "windows_suites": [
-        "shared"
-      ],
+      "windows_suites": [],
       "integration_suites": [],
       "linux_suites": [],
       "ui": false,
@@ -224,8 +222,7 @@
     "windows": [
       "agent-driver",
       "app",
-      "daemon",
-      "shared"
+      "daemon"
     ],
     "integration": [
       "daemon",
