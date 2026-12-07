@@ -203,8 +203,9 @@ async function renderController(
   let restoring = true
   const cancelPendingNavigation = vi.fn(() => { order.push("cancel") })
   let current!: Result
+  let view!: ReturnType<typeof rtlRender>
   await act(async () => {
-    rtlRender(createElement(
+    view = rtlRender(createElement(
       QueryProvider,
       { userId: "viewer" },
       createElement(Capture, {
@@ -228,6 +229,7 @@ async function renderController(
     order,
     pushed,
     queryClient,
+    unmount: () => view.unmount(),
   }
 }
 
@@ -852,5 +854,88 @@ describe("useShellInboxController", () => {
       messageId: "orig-ch",
     }))).rejects.toThrow("reply jump failed")
     expect(mocks.onOpenChange).toHaveBeenCalledWith(true)
+  })
+
+  it("drops stale uncached reply-target resolutions when superseded, aborted, or unmounted", async () => {
+    const hook = await renderController()
+    let resolveFirst!: (value: Response) => void
+    let rejectSecond!: (reason?: unknown) => void
+    let abortedSignals = 0
+    const fetchSpy = vi.spyOn(globalThis, "fetch")
+      .mockImplementationOnce((_input, init) => new Promise<Response>((resolve) => {
+        init?.signal?.addEventListener("abort", () => { abortedSignals += 1 })
+        resolveFirst = resolve
+      }))
+      .mockImplementationOnce((_input, init) => new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          abortedSignals += 1
+          reject(new DOMException("Aborted", "AbortError"))
+        })
+        rejectSecond = reject
+      }))
+    try {
+      // 1) Start an uncached reply jump, then supersede it with openMarked before the fetch settles.
+      await act(async () => {
+        hook.current.popoverProps.onOpenReplyTarget?.({
+          channelId: "c1",
+          serverId: "s1",
+          messageId: "in-flight-1",
+        })
+      })
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1))
+      await act(async () => {
+        hook.current.popoverProps.onOpenMarked?.({
+          id: "mk1",
+          serverId: "s1",
+          channelId: "c1",
+          m: { id: "message-7", seq: 7 },
+        } as never)
+      })
+      expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=7"])
+
+      // Late resolution of the superseded fetch must not hijack navigation.
+      await act(async () => {
+        resolveFirst(new Response(
+          JSON.stringify(singleMessageReadFixture(messageResourceFixture({
+            id: "in-flight-1",
+            channelId: "c1",
+            seq: 3,
+            authorId: "author",
+            authorName: "Author",
+            authorAvatarVersion: 0,
+          }))),
+          {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+            },
+          },
+        ))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=7"])
+
+      // 2) Start another uncached reply jump, then unmount while it is in-flight -> aborted & no fallback push.
+      await act(async () => {
+        hook.current.popoverProps.onOpenReplyTarget?.({
+          channelId: "c1",
+          serverId: "s1",
+          messageId: "in-flight-2",
+        })
+      })
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2))
+      hook.unmount()
+      await act(async () => {
+        rejectSecond(new Error("late failure after unmount"))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(abortedSignals).toBe(2)
+      expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=7"])
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 })
