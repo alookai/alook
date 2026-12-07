@@ -6,7 +6,9 @@ import { ImagePlus } from "@/components/icons/lucide";
 import { toast } from "sonner"
 import { SeededBackdrop } from "@/components/avatar"
 import { Button } from "@/components/ui/button"
+import { isCjkBrandInitial } from "@/lib/brand-cjk-font"
 import { avatarInitial } from "@/lib/community/avatar"
+import { cn } from "@/lib/utils"
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/image-crop"
 import { previewSlug } from "@/lib/community/slug-preview"
 import { tid } from "@/lib/community/testids"
@@ -159,7 +161,12 @@ export function CreateServerDialog({ onClose, onCreateServer, previewName }: {
                 <>
                   <SeededBackdrop seed={previewSeed} />
                   {initial ? (
-                    <span className="relative -translate-x-0.5 font-brand text-[2rem] font-bold leading-none [-webkit-text-stroke:0.5px_currentColor]">
+                    <span
+                      className={cn(
+                        "relative font-brand text-[2rem] font-bold leading-none",
+                        !isCjkBrandInitial(initial) && "-translate-x-0.5 [-webkit-text-stroke:0.5px_currentColor]",
+                      )}
+                    >
                       {initial}
                     </span>
                   ) : (

@@ -6,6 +6,7 @@ import {
   BRAND_CJK_FONT_LINK_ID,
   BRAND_CJK_FONT_STYLESHEET_HREF,
   brandCjkFontBootstrapScript,
+  isCjkBrandInitial,
   matchesUnicodeRange,
 } from "./brand-cjk-font"
 
@@ -37,6 +38,8 @@ describe("self-hosted Ma Shan Zheng brand CJK fallback", () => {
     const referencedFiles = new Set<string>()
     for (const block of blocks) {
       expect(block).toContain(`font-family: '${BRAND_CJK_FONT_FAMILY}'`)
+      expect(block).toContain("font-weight: 400 700;")
+      expect(block).not.toContain("font-weight: 400;")
       expect(block).toContain("font-display: swap")
       expect(block).toContain("unicode-range:")
       const match = /src:\s*url\(\.\/files\/([^)]+\.woff2)\)\s*format\('woff2'\);/.exec(block)
@@ -55,6 +58,15 @@ describe("self-hosted Ma Shan Zheng brand CJK fallback", () => {
     expect(matchesUnicodeRange("U+4e00-4eff, U+0000-00ff", fu)).toBe(false)
     expect(matchesUnicodeRange("", fu)).toBe(true)
     expect(matchesUnicodeRange("U+798f", new Set())).toBe(false)
+  })
+
+  it("classifies CJK initials separately from Latin/ASCII initials", () => {
+    for (const cjk of ["\u798f", "\u4e2d", "\u3042", "\u30a2", "\ud55c"]) {
+      expect(isCjkBrandInitial(cjk), cjk).toBe(true)
+    }
+    for (const nonCjk of ["A", "a", "Z", "0", "?", "\u00c9", ""]) {
+      expect(isCjkBrandInitial(nonCjk), nonCjk).toBe(false)
+    }
   })
 
   it("loads the stylesheet non-blockingly via media=print -> all and is idempotent", () => {
