@@ -9,7 +9,7 @@
   "summary": {
     "server-output": 11,
     "composition": 401,
-    "environment": 15,
+    "environment": 16,
     "direct": 178,
     "nonvisual": 34
   },
@@ -5847,6 +5847,16 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/offline-machine-rail-alert.tsx",
+      "application": "Web",
+      "candidates": [
+        "OfflineMachineRailAlert"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Offline machine rail alert depends on authenticated live machine and bot queries plus a 3-minute offline grace timer, and intentionally returns null in isolated preview mode; its popover, badge, navigation, and live reconnect branches are verified by DOM tests, real-browser Playwright E2E, and the offline_machine_alert CDP probe."
     },
     {
       "source": "src/web/src/components/community/shell/owner-server-delete-route-guard.tsx",
