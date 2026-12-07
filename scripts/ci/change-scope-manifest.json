@@ -309,7 +309,8 @@
           "02-server-channel-message.spec.ts",
           "08-mobile.spec.ts",
           "37-server-rail-dnd.spec.ts",
-          "40-account-unread-and-rail.spec.ts"
+          "40-account-unread-and-rail.spec.ts",
+          "68-navigation-spotlight-overlays.spec.ts"
         ]
       },
       {
@@ -375,7 +376,8 @@
           "02-server-channel-message.spec.ts",
           "06-channel-member-admin.spec.ts",
           "07-invite.spec.ts",
-          "30-bot-lifecycle-audit-modal.spec.ts"
+          "30-bot-lifecycle-audit-modal.spec.ts",
+          "68-navigation-spotlight-overlays.spec.ts"
         ]
       },
       {
@@ -400,7 +402,8 @@
           "07-invite.spec.ts",
           "12-friends.spec.ts",
           "30-bot-lifecycle-audit-modal.spec.ts",
-          "56-inbox-friend-requests.spec.ts"
+          "56-inbox-friend-requests.spec.ts",
+          "68-navigation-spotlight-overlays.spec.ts"
         ]
       },
       {
@@ -436,7 +439,9 @@
           "39-mobile-message-interactions.spec.ts",
           "45-desktop-thread-split-view.spec.ts",
           "55-composer-viewport-anchors.spec.ts",
-          "55-history-reading-continuity.spec.ts"
+          "55-history-reading-continuity.spec.ts",
+          "67-chat-composer-dark-interactions.spec.ts",
+          "68-navigation-spotlight-overlays.spec.ts"
         ]
       }
     ],
