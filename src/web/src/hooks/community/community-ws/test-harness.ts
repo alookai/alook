@@ -31,6 +31,9 @@ const communityApiFetch = vi.hoisted(() => vi.fn(async (...args: unknown[]) => {
   if (url === "/api/community/users/me/read-state") {
     return { revision: 0, readStates: [] }
   }
+  if (url === "/api/community/users/me/notifications") {
+    return []
+  }
   if (url === "/api/community/users/me/attention") return { resources: { viewerId: (args[1] as { authenticationAccount?: string } | undefined)?.authenticationAccount ?? "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
   throw new Error(`unexpected API fetch: ${url}`)
 }))
@@ -120,6 +123,9 @@ function resetHarnessState() {
     const url = args[0]
     if (url === "/api/community/users/me/read-state") {
       return { revision: 0, readStates: [] }
+    }
+    if (url === "/api/community/users/me/notifications") {
+      return []
     }
     if (url === "/api/community/users/me/attention") return { resources: { viewerId: (args[1] as { authenticationAccount?: string } | undefined)?.authenticationAccount ?? "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] }, scopes: [], items: [], limit: 50, truncated: false, included: { servers: [], channels: [], dms: [], profiles: [], messages: [] } }
     throw new Error(`unexpected API fetch: ${url}`)

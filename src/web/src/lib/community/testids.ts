@@ -407,6 +407,7 @@ export const tid = {
     return "community-thread-split-close" as const
   },
   railUnreadBadge: (serverId: string) => `community-rail-unread-badge-${serverId}`,
+  railFolderUnreadBadge: (folderId: string) => `community-rail-folder-unread-badge-${folderId}`,
 
   forumThreadCard: (id: string) => `community-forum-post-${id}`,
   forumSidebarThread: (id: string) => `community-forum-sidebar-thread-${id}`,

@@ -445,6 +445,7 @@ function ServerRailContent({
         const children = folderServers(folderId)
         const open = renderState.expanded.includes(folderId) && !dragging(entry)
         const active = children.some((server) => server.id === activeId)
+        const folderMentions = children.reduce((total, server) => total + Math.max(0, server.mentions), 0)
         const operation = preview?.target.kind === "folder" && preview.target.id === folderId && preview.operation !== "append" ? preview.operation : null
         return (
           <div key={`folder:${folderId}`} data-slot="community-rail-folder-surface" data-folder-id={folderId}
@@ -456,7 +457,8 @@ function ServerRailContent({
             {operation && operation !== "combine" && <span data-slot="community-server-rail-insert" className={`pointer-events-none absolute inset-x-2 z-10 h-0.5 rounded-full bg-primary ${operation === "reorder-before" ? "-top-1 -translate-y-1/2" : "-bottom-1 translate-y-1/2"}`} />}
             <RailFolder folderId={folderId} name={folderNames.get(folderId) ?? "Group"} open={open}
               active={!open && active}
-              unread={!open && children.some((server) => server.unread)}
+              unread={!open && children.some((server) => server.unread || server.mentions > 0)}
+              mentions={open ? 0 : folderMentions}
               onToggle={() => setExpanded((current) => {
                 const expanding = !current.includes(folderId)
                 if (railMutation.isCommandPending()) expansionOverrides.set((previous) => new Map(previous).set(folderId, expanding))

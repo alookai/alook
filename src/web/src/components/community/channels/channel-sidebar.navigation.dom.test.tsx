@@ -173,3 +173,85 @@ it("keeps window blur listeners O(1) at rest and virtualizes large channel trees
     addWindowListener.mockRestore()
   }
 })
+
+describe("ForumSidebarThreadRow effective mute precedence", () => {
+  const sampleThreads = [
+    {
+      id: "th_unmuted",
+      parentChannelId: "two",
+      parentMessageId: "m_1",
+      title: "Explicitly unmuted",
+      activityAt: "2026-01-02T00:00:00.000Z",
+      expiresAt: "2099-01-02T00:00:00.000Z",
+      unread: true,
+    },
+    {
+      id: "th_muted",
+      parentChannelId: "two",
+      parentMessageId: "m_2",
+      title: "Explicitly muted",
+      activityAt: "2026-01-02T00:01:00.000Z",
+      expiresAt: "2099-01-02T00:00:00.000Z",
+      unread: true,
+    },
+    {
+      id: "th_inherit",
+      parentChannelId: "two",
+      parentMessageId: "m_3",
+      title: "Inherits parent/server",
+      activityAt: "2026-01-02T00:02:00.000Z",
+      expiresAt: "2099-01-02T00:00:00.000Z",
+      unread: true,
+    },
+  ]
+
+  function ThreadMuteSidebar({
+    mutedChannels,
+    serverMuted,
+  }: {
+    mutedChannels?: Record<string, boolean>
+    serverMuted?: boolean
+  }) {
+    const tree = useChannelTree([{ id: "group", name: "Group", channels: [
+      { id: "one", name: "One", active: false, unread: false, type: "text" },
+      { id: "two", name: "Ideas", active: false, unread: true, type: "forum" },
+    ] }])
+    return <ChannelSidebar
+      tree={tree}
+      serverId="server"
+      serverName="Server"
+      activeChannel="one"
+      setActiveChannel={() => {}}
+      noHeader
+      mutedChannels={mutedChannels}
+      serverMuted={serverMuted}
+      forumThreadsByParent={{ two: sampleThreads }}
+    />
+  }
+
+  it("applies thread > parent > server mute precedence on sidebar thread rows", () => {
+    // Muted parent with explicit unmute on th_unmuted: th_unmuted shows dot & emphasis; th_inherit inherits parent mute.
+    const view = render(<ThreadMuteSidebar mutedChannels={{ two: true, th_unmuted: false }} serverMuted={false} />)
+    const unmutedRow = view.getByTestId(tid.forumSidebarThread("th_unmuted"))
+    const inheritRow = view.getByTestId(tid.forumSidebarThread("th_inherit"))
+    expect(unmutedRow).toHaveClass("text-foreground")
+    expect(unmutedRow.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
+    expect(inheritRow).toHaveClass("text-muted-foreground")
+    expect(inheritRow.querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-0")
+
+    // Unmuted parent with explicit mute on th_muted: th_muted renders muted; th_inherit shows unread dot.
+    view.rerender(<ThreadMuteSidebar mutedChannels={{ two: false, th_muted: true }} serverMuted={false} />)
+    expect(view.getByTestId(tid.forumSidebarThread("th_muted")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-0")
+    expect(view.getByTestId(tid.forumSidebarThread("th_muted"))).toHaveClass("text-muted-foreground")
+    expect(view.getByTestId(tid.forumSidebarThread("th_inherit")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
+
+    // Server-level mute applies when neither thread nor parent overrides; explicit thread unmute still wins.
+    view.rerender(<ThreadMuteSidebar mutedChannels={{ th_unmuted: false }} serverMuted />)
+    expect(view.getByTestId(tid.forumSidebarThread("th_inherit")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-0")
+    expect(view.getByTestId(tid.forumSidebarThread("th_unmuted")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
+
+    // Explicit parent unmute overrides server-level mute for inheriting threads.
+    view.rerender(<ThreadMuteSidebar mutedChannels={{ two: false }} serverMuted />)
+    expect(view.getByTestId(tid.forumSidebarThread("th_inherit")).querySelector('[data-slot="community-channel-unread-indicator"]')).toHaveClass("h-1")
+  })
+})

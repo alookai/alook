@@ -64,6 +64,32 @@ export function resolveEffectiveNotificationLevel(
   );
 }
 
+export function notificationLevelAllowsMentions(
+  level: NotificationLevelValue,
+): boolean {
+  return level === "all" || level === "mentions";
+}
+
+export function hasSuppressedNotificationSetting(
+  lookup: NotificationSettingLookup,
+): boolean {
+  for (const level of lookup.byChannelId.values()) {
+    if (!notificationLevelAllowsMentions(level)) return true;
+  }
+  for (const level of lookup.byServerId.values()) {
+    if (!notificationLevelAllowsMentions(level)) return true;
+  }
+  return false;
+}
+
+export function mentionNotificationEligibleSql(
+  userId: SqlValue,
+  channel: NotificationChannelSql,
+) {
+  const level = currentEffectiveLevelSql(userId, channel);
+  return sql<boolean>`${level} in ('all', 'mentions')`;
+}
+
 export function currentEffectiveLevelSql(
   userId: SqlValue,
   channel: NotificationChannelSql,

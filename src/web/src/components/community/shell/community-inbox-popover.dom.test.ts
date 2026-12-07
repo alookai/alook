@@ -1004,6 +1004,75 @@ describe("InboxPopover Questions in unified Unreads stream", () => {
     expect(onOpenTodo).toHaveBeenCalledExactlyOnceWith(todo)
   })
 
+  it("shows zero mention badges for a Nothing-muted channel while keeping its assigned question card answerable after reload/reconnect", async () => {
+    const card = buildDecisionCardEmbed(
+      DecisionCardInputSchema.parse({
+        summary: "Approve hotfix rollout",
+        questions: [{
+          id: "q1",
+          question: "Ship now?",
+          multiSelect: false,
+          allowOther: false,
+          options: [
+            { id: "yes", label: "Yes" },
+            { id: "no", label: "No" },
+          ],
+        }],
+      }),
+      [{ userId: "u_viewer", handle: "viewer#0001" }],
+    )
+    const todo: InboxTodo = {
+      id: "question:m_muted_q",
+      messageId: "m_muted_q",
+      channelId: "ch_nothing",
+      serverId: "srv_1",
+      server: "Ops",
+      channel: "quiet-channel",
+      parentChannelId: null,
+      createdAt: "2026-11-26T00:02:00.000Z",
+      m: {
+        id: "m_muted_q",
+        type: "question",
+        seq: 2,
+        authorId: "bot_helper",
+        authorName: "Helper",
+        createdAt: "2026-11-26T00:02:00.000Z",
+        content: "Approve hotfix rollout",
+        decisionCard: card,
+      },
+    }
+    const onSubmitTodo = vi.fn(async () => ({ replyToId: "m_muted_q" }))
+
+    const renderer = render(React.createElement(InboxPopover, {
+      unreads: [],
+      unreadDms: [],
+      mentions: [],
+      todos: [todo],
+      marked: [],
+      activeTab: "unreads",
+      viewerUserId: "u_viewer",
+      hasProjectedUnreads: true,
+      hasProjectedMentions: false,
+      onSubmitTodo,
+    }))
+
+    expect(renderer.queryByTestId(tid.inboxUnreadChannel("ch_nothing"))).toBeNull()
+    expect(renderer.queryByTestId(tid.inboxMention("men_regular"))).toBeNull()
+    expect(renderer.getByTestId(tid.inboxTodoCard("m_muted_q"))).toBeInTheDocument()
+
+    fireEvent.click(renderer.getByText("Yes"))
+    fireEvent.click(renderer.getByRole("button", { name: "Send answer" }))
+
+    await waitFor(() => {
+      expect(onSubmitTodo).toHaveBeenCalledTimes(1)
+    })
+    expect(onSubmitTodo).toHaveBeenCalledWith(
+      todo,
+      "Approve hotfix rollout: Yes",
+      expect.any(String),
+    )
+  })
+
   it("renders Caught up with a Check icon (distinct from the Dock Inbox icon) when there are neither pending questions nor unreads", () => {
     const renderer = render(React.createElement(InboxPopover, {
       unreads: [],

@@ -1,4 +1,4 @@
-import { currentCommunityEventFixture, messageResourceFixture, forumSidebarEnvelopeFixture, serverDirectoryFixture } from "@/test/community-resource-fixtures"
+import { currentCommunityEventFixture, dmListRowFixture, messageResourceFixture, forumSidebarEnvelopeFixture, serverDirectoryFixture } from "@/test/community-resource-fixtures"
 import { seedCanonicalFocusedChannel } from "./test-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { ingestMessages, ingestServerDetail } from "@/lib/community-db/sync"
@@ -76,6 +76,9 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     apiFetch.mockImplementation(async (url: unknown) => {
       if (url === "/api/community/users/me/read-state") {
         return { revision: 0, readStates: [] }
+      }
+      if (url === "/api/community/users/me/notifications") {
+        return []
       }
       if (url === "/api/community/users/self/profile") {
         return {
@@ -509,12 +512,17 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       const expectedRefetchType = serverId === "srv_a" ? "active" : "none"
       for (const queryKey of [
         communityKeys.server(serverId),
-        communityKeys.members(serverId),
         communityKeys.presence(serverId),
         communityKeys.invites(serverId),
+        communityKeys.invitableFriends(serverId),
       ]) {
         expect(calls).toContainEqual({ queryKey, exact: true, refetchType: expectedRefetchType })
       }
+      expect(calls).toContainEqual({
+        queryKey: communityKeys.members(serverId),
+        exact: false,
+        refetchType: expectedRefetchType,
+      })
       expect(calls).toContainEqual({
         queryKey: communityKeys.forumSidebarThreads(serverId),
         exact: true,
@@ -585,6 +593,9 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     getCommunityApiFetchMock().mockImplementation(async (url: unknown) => {
       if (url === "/api/community/users/me/read-state") {
         return { revision: 0, readStates: [] }
+      }
+      if (url === "/api/community/users/me/notifications") {
+        return []
       }
       if (String(url).startsWith("/api/community/servers/srv_notify/channels?")) {
         return await new Promise((_resolve, reject) => { rejectSidebar = reject })
@@ -803,6 +814,9 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       if (url === "/api/community/users/me/read-state") {
         return { revision: 0, readStates: [] }
       }
+      if (url === "/api/community/users/me/notifications") {
+        return []
+      }
       if (String(url).includes("/channels?")) {
         const serverId = new URL(String(url), "https://alook.test").pathname.split("/")[4]!
         return { ...forumSidebarEnvelopeFixture(serverId, [], "u_me"), serverNow: "2026-08-01T00:00:00.000Z" }
@@ -885,6 +899,7 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     getCommunityApiFetchMock().mockImplementation(async (url: unknown) => {
       const s = String(url)
       if (s === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      if (s === "/api/community/users/me/notifications") return []
       if (s.includes("/channels?")) {
         forumChannelCalls.push(s)
         const serverId = new URL(s, "https://alook.test").pathname.split("/")[4]!
@@ -972,5 +987,124 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     expect(capturedQueryClient.getQueryState(activeSrvKey)?.isInvalidated).toBe(true)
     expect(capturedQueryClient.getQueryState(inactiveSrvKey)?.isInvalidated).toBe(true)
     expect(capturedQueryClient.getQueryState(dmKey)?.isInvalidated).toBe(true)
+  })
+
+  it("reconciles notification settings, non-active serverFollowingBots, searched server members, standalone thread parent access roster, forum tags, invitable friends, and status overlays on reconnect", async () => {
+    const { reconcileCommunityWsReconnect } = await import("./reconnect")
+    const { publishCommunityLiveSnapshot, captureCommunityLiveSnapshotToken } = await import("@/lib/community-db/sync")
+    const apiFetch = getCommunityApiFetchMock()
+    apiFetch.mockImplementation(async (url: unknown) => {
+      const s = String(url)
+      if (s === "/api/community/users/me/read-state") return { revision: 0, readStates: [] }
+      if (s === "/api/community/users/me/attention") {
+        return {
+          resources: { viewerId: "u_me", servers: [], serverMemberships: [], channels: [], memberships: [], profiles: [], messages: [] },
+          scopes: [],
+          items: [],
+          limit: 50,
+          truncated: false,
+          included: { servers: [], channels: [], dms: [], profiles: [], messages: [] },
+        }
+      }
+      if (s === "/api/community/users/me/notifications") {
+        return [{ id: "ns_1", serverId: null, channelId: "ch_muted", level: "nothing" }]
+      }
+      if (s === "/api/community/users/dm_peer/profile") {
+        return {
+          id: "dm_peer",
+          name: "NonFriendPeer",
+          discriminator: "0009",
+          image: "/api/community/users/dm_peer/avatar?v=1",
+          avatarVersion: 1,
+          aboutMe: "",
+          bannerColor: null,
+          mutualServers: 0,
+          statusEmoji: "🚀",
+          statusText: "Shipping",
+          kind: "human",
+        }
+      }
+      if (s.includes("/channels?")) {
+        const serverId = new URL(s, "https://alook.test").pathname.split("/")[4]!
+        return { ...forumSidebarEnvelopeFixture(serverId, [], "u_me"), serverNow: "2026-11-26T00:00:00.000Z" }
+      }
+      throw new Error(`unexpected API fetch: ${s}`)
+    })
+
+    getCapturedRuntime().ui.actions.setCurrentServerId("srv_a")
+    getCapturedRuntime().ui.actions.setCurrentChannelId("thread_mobile")
+    getCapturedRuntime().ui.actions.subscribe({ channelId: "thread_mobile", dmConversationId: "dm_non_friend" })
+    getCapturedRuntime().ws.actions.observeChannelScope("srv_a", "thread_mobile", "ch_parent")
+    await seedCanonicalFocusedChannel({
+      name: "Standalone Thread",
+      parentChannelId: "ch_parent",
+      parentMessageId: "m_parent_opener",
+    })
+    await publishCommunityLiveSnapshot(capturedQueryClient, {
+      snapshot: {
+        kind: "dms",
+        data: {
+          conversations: [
+            dmListRowFixture({ id: "dm_non_friend", userId: "dm_peer", name: "NonFriendPeer" }, "u_me"),
+          ],
+        },
+      },
+      proof: { kind: "structural", token: captureCommunityLiveSnapshotToken(capturedQueryClient), signal: undefined },
+    })
+
+    capturedQueryClient.setQueryData(communityKeys.server("srv_a"), { id: "srv_a" })
+    capturedQueryClient.setQueryData(communityKeys.server("srv_b"), { id: "srv_b" })
+    const searchedMembersA = [...communityKeys.members("srv_a"), "search", "ali"] as const
+    const searchedMembersB = [...communityKeys.members("srv_b"), "search", "bob"] as const
+    capturedQueryClient.setQueryData(searchedMembersA, { members: [] })
+    capturedQueryClient.setQueryData(searchedMembersB, { members: [] })
+    capturedQueryClient.setQueryData(communityKeys.invitableFriends("srv_a"), { friendIds: [] })
+    capturedQueryClient.setQueryData(communityKeys.invitableFriends("srv_b"), { friendIds: [] })
+    capturedQueryClient.setQueryData(communityKeys.serverFollowingBots("srv_a"), { channels: {} })
+    capturedQueryClient.setQueryData(communityKeys.serverFollowingBots("srv_b"), { channels: {} })
+    capturedQueryClient.setQueryData(communityKeys.forumTags("ch_parent"), { tags: ["bug"] })
+    capturedQueryClient.setQueryData(communityKeys.forumTags("ch_other_forum"), { tags: ["old"] })
+    capturedQueryClient.setQueryData(communityKeys.channelMembers("ch_parent", "access"), { members: [] })
+    capturedQueryClient.setQueryData(communityKeys.channelPresence("dm_non_friend"), { online: [] })
+    capturedQueryClient.setQueryData(communityKeys.channelPresence("group_other"), { online: [] })
+    capturedQueryClient.setQueryData(communityKeys.selfProfile(), { id: "u_me" })
+    capturedQueryClient.setQueryData(communityKeys.profile("closed_member"), { id: "closed_member" })
+
+    const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+    const summary = await reconcileCommunityWsReconnect(capturedQueryClient, 0, { jitterMs: 0 })
+
+    expect(apiFetch).toHaveBeenCalledWith("/api/community/users/me/notifications", expect.anything())
+    expect(capturedQueryClient.getQueryData(communityKeys.notificationSettings())).toEqual({
+      ids: ["channel:ch_muted"],
+    })
+    expect(capturedQueryClient.getQueryState(communityKeys.serverFollowingBots("srv_a"))?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(communityKeys.serverFollowingBots("srv_b"))?.isInvalidated).toBe(true)
+    expect(apiFetch).toHaveBeenCalledWith("/api/community/users/dm_peer/profile", expect.anything())
+    expect(capturedQueryClient.getQueryState(communityKeys.selfProfile())?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(communityKeys.profile("closed_member"))?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(searchedMembersA)?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(searchedMembersB)?.isInvalidated).toBe(true)
+    expect(spy).toHaveBeenCalledWith({
+      queryKey: communityKeys.channelMembers("ch_parent", "access"),
+      refetchType: "active",
+    })
+    expect(capturedQueryClient.getQueryState(communityKeys.channelMembers("ch_parent", "access"))?.isInvalidated).toBe(true)
+    expect(spy).toHaveBeenCalledWith({
+      queryKey: communityKeys.channelPresence("dm_non_friend"),
+      exact: true,
+      refetchType: "active",
+    })
+    expect(spy).toHaveBeenCalledWith({
+      queryKey: communityKeys.channelPresence("group_other"),
+      exact: true,
+      refetchType: "none",
+    })
+    expect(capturedQueryClient.getQueryState(communityKeys.channelPresence("dm_non_friend"))?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(communityKeys.channelPresence("group_other"))?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(communityKeys.forumTags("ch_parent"))?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(communityKeys.forumTags("ch_other_forum"))?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(communityKeys.invitableFriends("srv_a"))?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(communityKeys.invitableFriends("srv_b"))?.isInvalidated).toBe(true)
+    expect(summary.failureCount).toBe(0)
   })
 })
