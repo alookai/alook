@@ -94,10 +94,25 @@ test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gest
     await installInputCapability(page, false)
 
     // Visit room-02 -> room-07 -> room-04 in order to build an explicit MRU footprint.
-    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channels[1]!.id}`)
-    await ignoreNextDevToolsPointerCapture(page)
-    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channels[6]!.id}`)
-    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channels[3]!.id}`)
+    // Wait for each channel to commit its route (`commitCommunityChannelRoute`) so
+    // fast WS auth does not navigate away before `community:recentRoutes:` is written.
+    for (const [index, channel] of [channels[1]!, channels[6]!, channels[3]!].entries()) {
+      const targetPath = `/c/channels/${serverId}/${channel.id}`
+      await gotoAfterUserWsAuth(page, targetPath)
+      if (index === 0) await ignoreNextDevToolsPointerCapture(page)
+      await expect(page.getByTestId(tid.messageScroller)).toBeVisible({ timeout: 15_000 })
+      await expect.poll(async () => page.evaluate((expectedPath) => {
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const key = window.localStorage.key(i)
+          if (!key?.startsWith("community:recentRoutes:")) continue
+          try {
+            const parsed = JSON.parse(window.localStorage.getItem(key) ?? "[]") as unknown
+            if (Array.isArray(parsed) && parsed[0] === expectedPath) return true
+          } catch {}
+        }
+        return false
+      }, targetPath), { timeout: 10_000 }).toBe(true)
+    }
 
     // Return to server channel list on mobile so the ServerRail Spotlight trigger is visible.
     await gotoAfterUserWsAuth(page, `/c/channels/${serverId}`)
