@@ -16,6 +16,8 @@ const PORTALED_CHILD_OVERLAY_SELECTOR = [
   "[data-slot='select-content']",
   "[data-slot='dialog-content']",
   "[data-slot='alert-dialog-content']",
+  "[data-slot='sheet-content']",
+  "[data-message-touch-menu]",
   "[data-sonner-toast]",
 ].join(",")
 

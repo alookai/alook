@@ -1566,4 +1566,95 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       await captureLog.dispose()
     }
   })
+
+  test("navigates on Inbox replyTo quote click, focuses Inbox composer on Reply and padding click, and animates live message arrivals", async ({ caseActors }) => {
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser } = actors
+    const { seedChannel, seedJoinServer, seedMessage, seedServer } = actors.seed
+
+    const stamp = Date.now()
+    const serverId = await seedServer("alice", `Inbox reply motion ${stamp}`)
+    const homeId = await seedChannel("alice", serverId, `home-${stamp}`)
+    const unreadId = await seedChannel("alice", serverId, `reply-motion-${stamp}`)
+    await seedJoinServer("alice", "bob", serverId)
+
+    const originalText = `Quoted original message ${stamp}`
+    const originalId = await seedMessage("alice", unreadId, originalText)
+    const replyText = `Follow-up quoting original ${stamp}`
+    await seedMessage("alice", unreadId, replyText, { replyToId: originalId })
+
+    const bob = await asUser("bob", { viewport: { width: 1280, height: 800 } })
+    await gotoAfterUserWsAuth(bob.page, `/c/channels/${serverId}/${homeId}`)
+
+    await bob.page.evaluate(() => {
+      const log: Array<{ transform: string | null; duration: number | null; msgId: string | null; inInbox: boolean }> = []
+      ;(window as unknown as { __alookArrivalLog: typeof log }).__alookArrivalLog = log
+      const originalAnimate = Element.prototype.animate
+      Element.prototype.animate = function patchedAnimate(this: Element, keyframes, options) {
+        const firstFrame = Array.isArray(keyframes) ? (keyframes[0] as Record<string, unknown> | undefined) : undefined
+        const transform = typeof firstFrame?.transform === "string" ? firstFrame.transform : null
+        const duration = typeof options === "number" ? options : (typeof options?.duration === "number" ? options.duration : null)
+        if (transform?.includes("translate3d(0, 10px, 0)")) {
+          log.push({
+            transform,
+            duration,
+            msgId: this.closest("[data-msg-id]")?.getAttribute("data-msg-id") ?? null,
+            inInbox: this.closest("[data-slot='inbox-card-messages']") !== null,
+          })
+        }
+        return originalAnimate.call(this, keyframes, options)
+      }
+    })
+
+    // 1) Open Inbox, verify live arrival motion inside the open Inbox card, Reply quick-action focus, and composer padding focus
+    await bob.page.getByTestId(tid.inboxTrigger).click()
+    const card = bob.page.getByTestId(tid.inboxUnreadCard(unreadId))
+    await expect(card).toBeVisible()
+    await expect(card).toContainText(replyText)
+
+    const inboxLiveText = `Live inbox arrival ${stamp}`
+    await seedMessage("alice", unreadId, inboxLiveText)
+    await expect(card).toContainText(inboxLiveText)
+    await expect.poll(async () => bob.page.evaluate(() => (
+      (window as unknown as { __alookArrivalLog: Array<{ inInbox: boolean; duration: number | null }> }).__alookArrivalLog
+        .some((entry) => entry.inInbox && entry.duration === 220)
+    ))).toBe(true)
+
+    // Clicking outer padding of the Inbox composer focuses the TipTap editor
+    const replyComposer = card.getByTestId(tid.inboxReplyInput(unreadId))
+    const replyEditable = replyComposer.locator("[contenteditable='true']")
+    const composerBox = await replyComposer.boundingBox()
+    expect(composerBox).not.toBeNull()
+    await bob.page.mouse.click(composerBox!.x + composerBox!.width / 2, composerBox!.y + 3)
+    await expect(replyEditable).toBeFocused()
+    await replyEditable.evaluate((el) => (el as HTMLElement).blur())
+    await expect(replyEditable).not.toBeFocused()
+
+    // Hover message and click Reply quick-action -> attaches "Replying to" preview and focuses composer
+    const firstPreview = card.locator("[data-message-renderer]").first()
+    await firstPreview.hover()
+    await card.getByRole("button", { name: "Reply", exact: true }).first().click()
+    await expect(card.locator("[data-slot='composer-reply-preview']")).toBeVisible()
+    await expect(replyEditable).toBeFocused()
+
+    // 2) Clicking the replyTo quote banner closes Inbox and navigates directly to the original quoted message
+    const quoteButton = card.getByRole("button", { name: new RegExp(`Show original message:.*${originalText}`) })
+    await expect(quoteButton).toBeVisible()
+    await quoteButton.click()
+    await expect(bob.page.getByTestId(tid.inboxUnreadCard(unreadId))).toHaveCount(0)
+    await expect(bob.page).toHaveURL(new RegExp(`/c/channels/${serverId}/${unreadId}(\\?seq=\\d+)?$`))
+    await expect(bob.page.getByTestId(tid.message(originalId))).toBeVisible()
+
+    // 3) Live WS message arriving in the active channel triggers the 220ms translate3d arrival animation
+    await bob.page.evaluate(() => {
+      ;(window as unknown as { __alookArrivalLog: unknown[] }).__alookArrivalLog.length = 0
+    })
+    const liveChannelText = `Live channel arrival ${stamp}`
+    const liveChannelId = await seedMessage("alice", unreadId, liveChannelText)
+    await expect(bob.page.getByTestId(tid.message(liveChannelId))).toBeVisible()
+    await expect.poll(async () => bob.page.evaluate((expectedId) => (
+      (window as unknown as { __alookArrivalLog: Array<{ msgId: string | null; inInbox: boolean; duration: number | null }> }).__alookArrivalLog
+        .some((entry) => !entry.inInbox && entry.msgId === expectedId && entry.duration === 220)
+    ), liveChannelId)).toBe(true)
+  })
 })

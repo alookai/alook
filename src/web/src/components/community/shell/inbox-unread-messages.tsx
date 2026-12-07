@@ -1,7 +1,8 @@
 "use client"
 
-import { useCallback, useMemo } from "react"
+import { useCallback, useMemo, useRef } from "react"
 import { messagePreviewText } from "@alook/shared"
+import { useInboxArrivalMotion } from "@/hooks/community/use-inbox-arrival-motion"
 import { useInboxChannelMessages } from "@/hooks/community/use-inbox-channel-messages"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChannelsByIds } from "@/lib/community-db/projections"
 import { projectForumThread } from "@/lib/community/forum-feed-window"
@@ -29,6 +30,7 @@ export function InboxUnreadMessages({
   onReact,
   onCopyMessage,
   onReplyMessage,
+  onOpenReplyTarget,
   onPreviewImage,
   onPreviewAttachment,
   onOpenPage,
@@ -70,6 +72,16 @@ export function InboxUnreadMessages({
   }), [channels, messages, openForumPosts])
   const previewMessages = useCanonicalMessagesById(previewIds)
   const lastMessageId = messages.at(-1)?.id
+  const flattened = useMemo(
+    () => messages.length > 0
+      ? flattenMessageItems(messages, undefined, false, false, false)
+        .filter((item): item is Extract<ReturnType<typeof flattenMessageItems>[number], { kind: "message" }> => item.kind === "message")
+      : [],
+    [messages],
+  )
+  const messageKeys = useMemo(() => flattened.map(item => item.key), [flattened])
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null)
+  useInboxArrivalMotion(channelId, messageKeys, messagesContainerRef)
   const isForumSkeleton = channels.get(channelId)?.type === "forum" && !continuation
   if (!query.accessAllowed) return <p className="py-1.5 text-sm text-muted-foreground">This conversation is unavailable</p>
   return <div className="flex flex-col gap-1" data-testid={tid.inboxUnreadMessages(channelId)}>
@@ -140,12 +152,9 @@ export function InboxUnreadMessages({
         Jump to channel for earlier unread messages
       </div>
     )}
-    {messages.length > 0 && (() => {
-      const flattened = flattenMessageItems(messages, undefined, false, false, false)
-        .filter((item): item is Extract<ReturnType<typeof flattenMessageItems>[number], { kind: "message" }> => item.kind === "message")
-      return (
+    {flattened.length > 0 && (
         <MessageOverlayHostProvider>
-          <div data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col gap-1", styles.messagesReveal)}>
+          <div ref={messagesContainerRef} data-slot="inbox-card-messages" className={cn("flex min-w-0 flex-col gap-1", styles.messagesReveal)}>
             {flattened.map((item, index) => {
               const mention = mentionById.get(item.m.id)
               const openForumPost = openForumPosts?.get(item.m.id)
@@ -153,7 +162,7 @@ export function InboxUnreadMessages({
               if (openForumPost && postChannel?.parentChannelId === channelId && postChannel.parentMessageId === item.m.id) {
                 const first = postChannel.firstMessageId ? previewMessages?.get(postChannel.firstMessageId) : undefined
                 const post = projectForumThread(postChannel, item.m, first, item.m.thread?.participants)
-                return <div key={item.key} className={cn("-mx-1", item.m.id === lastMessageId && "pb-1")}
+                return <div key={item.key} data-inbox-message-key={item.key} className={cn("-mx-1", item.m.id === lastMessageId && "pb-1")}
                   data-testid={mention ? tid.inboxMention(mention.id) : undefined}
                   onClick={event => event.stopPropagation()}>
                   <ForumPostListItem first={index === 0} onActivate={openForumPost}>
@@ -175,10 +184,13 @@ export function InboxUnreadMessages({
               const resolvedAuthorName = (item.m.authorId ? profiles.get(item.m.authorId)?.name : undefined)
                 ?? item.m.authorName
                 ?? "Unknown user"
-              return <InboxMessagePreview key={item.key} message={item.m} continuation={continuation}
+              return <InboxMessagePreview key={item.key} rowKey={item.key} message={item.m} continuation={continuation}
                 first={index === 0}
                 testId={mention ? tid.inboxMention(mention.id) : undefined}
                 onOpenThread={openForumPost}
+                onJumpReply={onOpenReplyTarget && item.m.replyTo && !item.m.replyTo.deleted
+                  ? () => onOpenReplyTarget(item.m.replyTo!.id)
+                  : undefined}
                 viewerUserId={viewerUserId}
                 onSubmitDecisionCard={onSubmitDecisionCard
                   ? (messageId, content, nonce) => onSubmitDecisionCard(channelId, messageId, content, nonce)
@@ -201,8 +213,7 @@ export function InboxUnreadMessages({
             })}
           </div>
         </MessageOverlayHostProvider>
-      )
-    })()}
+    )}
     {query.empty && messages.length === 0 && <p className="py-1.5 text-sm text-muted-foreground">No unread messages</p>}
   </div>
 }

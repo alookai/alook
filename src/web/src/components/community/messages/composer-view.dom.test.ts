@@ -1094,4 +1094,19 @@ describe("ComposerView", () => {
       else Reflect.deleteProperty(window.navigator, "userAgent")
     }
   })
+
+  it("focuses the editor when clicking the outer padding of the composer container", () => {
+    const focus = vi.fn()
+    const editor = { isFocused: false, commands: { focus } } as unknown as Editor
+    const view = render(createElement(ComposerView, baseProps({
+      editor,
+      editorContent: createElement("div", { contentEditable: true, role: "textbox", "aria-label": "Draft", suppressContentEditableWarning: true }, "Body"),
+    })))
+    const container = view.getByTestId(tid.composerInput)
+    fireEvent.click(container)
+    expect(focus).toHaveBeenCalledOnce()
+    // Clicking directly inside contenteditable does not duplicate programmatic focus.
+    fireEvent.click(view.getByRole("textbox", { name: "Draft" }))
+    expect(focus).toHaveBeenCalledOnce()
+  })
 })

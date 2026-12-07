@@ -2389,4 +2389,114 @@ describe("InboxPopover inline reply in Unreads", () => {
 
     view.unmount()
   })
+
+  it("jumps to quoted original messages from Inbox Unreads and Marked cards and keeps deleted quotes non-interactive", () => {
+    const onOpenReplyTarget = vi.fn()
+    const onOpenMarked = vi.fn()
+    const unreadServer: UnreadServer = {
+      serverId: "s1",
+      serverName: "Studio",
+      channels: [{
+        channelId: "c1",
+        channelName: "general",
+        type: "text",
+        lastMessageAt: "2026-10-24T00:05:00Z",
+        lastUnreadSeq: 5,
+        unreadCount: 1,
+        mentionCount: 1,
+        children: [],
+      }],
+    }
+    const mention: Mention = {
+      id: "mn-reply",
+      server: "Studio",
+      serverId: "s1",
+      channel: "general",
+      channelId: "c1",
+      m: {
+        id: "m-reply",
+        seq: 5,
+        type: "chat",
+        authorId: "u-alice",
+        authorName: "Alice",
+        content: "Replying in unread",
+        replyTo: { id: "m-orig", authorName: "Bob", text: "Original unread target" },
+      },
+    }
+    const markedLive: Marked = {
+      id: "mk-live",
+      server: "Studio",
+      serverId: "s1",
+      channel: "general",
+      channelId: "c1",
+      m: {
+        id: "m-mk-live",
+        seq: 6,
+        type: "chat",
+        authorId: "u-alice",
+        authorName: "Alice",
+        content: "Marked with live quote",
+        replyTo: { id: "m-orig-mk", authorName: "Carol", text: "Original marked target" },
+      },
+    }
+    const markedDeleted: Marked = {
+      id: "mk-deleted",
+      server: "Studio",
+      serverId: "s1",
+      channel: "general",
+      channelId: "c1",
+      m: {
+        id: "m-mk-del",
+        seq: 7,
+        type: "chat",
+        authorId: "u-alice",
+        authorName: "Alice",
+        content: "Marked with deleted quote",
+        replyTo: { id: "m-gone", authorName: "Carol", text: "", deleted: true },
+      },
+    }
+    const view = renderInboxMessages(React.createElement(InboxPopover, {
+      unreads: [unreadServer],
+      unreadDms: [],
+      mentions: [mention],
+      marked: [markedLive],
+      activeTab: "unreads",
+      hasProjectedUnreads: true,
+      hasProjectedMentions: true,
+      onOpenReplyTarget,
+      onOpenMarked,
+    }))
+
+    fireEvent.click(view.getByRole("button", { name: "Show original message: @Bob Original unread target" }))
+    expect(onOpenReplyTarget).toHaveBeenCalledWith({
+      channelId: "c1",
+      serverId: "s1",
+      messageId: "m-orig",
+    })
+
+    fireEvent.click(view.getByRole("button", { name: "Show original message: @Carol Original marked target" }))
+    expect(onOpenReplyTarget).toHaveBeenCalledWith({
+      channelId: "c1",
+      serverId: "s1",
+      messageId: "m-orig-mk",
+    })
+    expect(onOpenMarked).not.toHaveBeenCalled()
+
+    view.rerender(React.createElement(InboxPopover, {
+      unreads: [],
+      unreadDms: [],
+      mentions: [],
+      marked: [markedDeleted],
+      activeTab: "marked",
+      hasProjectedUnreads: false,
+      hasProjectedMentions: false,
+      onOpenReplyTarget,
+      onOpenMarked,
+    }))
+    const deletedText = view.getByText("Original message was deleted")
+    expect(deletedText.closest("button")).toBeNull()
+    fireEvent.click(deletedText)
+    expect(onOpenMarked).toHaveBeenCalledWith(markedDeleted)
+    view.unmount()
+  })
 })

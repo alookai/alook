@@ -387,6 +387,11 @@ export function ComposerView({
               : showSend ? "pl-12 pr-16 sm:pr-14" : "px-12"
           }`}
           data-testid={inputTestId ?? tid.composerInput}
+          onClick={(event) => {
+            if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return
+            if (event.target.closest("button,a,input,textarea,select,[role='button'],[role='link'],[contenteditable='true']")) return
+            editor?.commands.focus()
+          }}
         >
           {editorContent ?? (
             <div className="relative">

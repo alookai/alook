@@ -57,6 +57,18 @@ describe("use-inbox-outside-dismiss", () => {
     toast.setAttribute("data-sonner-toast", "")
     expect(isInboxOutsideDismissExempt(toast)).toBe(true)
 
+    const touchMenu = track(document.createElement("div"))
+    touchMenu.setAttribute("data-message-touch-menu", "")
+    const touchMenuItem = document.createElement("button")
+    touchMenu.appendChild(touchMenuItem)
+    expect(isInboxOutsideDismissExempt(touchMenuItem)).toBe(true)
+
+    const sheet = track(document.createElement("div"))
+    sheet.setAttribute("data-slot", "sheet-content")
+    const sheetButton = document.createElement("button")
+    sheet.appendChild(sheetButton)
+    expect(isInboxOutsideDismissExempt(sheetButton)).toBe(true)
+
     const channelLink = track(document.createElement("a"))
     channelLink.href = "#channel"
     expect(isInboxOutsideDismissExempt(channelLink)).toBe(false)

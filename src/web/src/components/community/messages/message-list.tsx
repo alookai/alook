@@ -93,6 +93,7 @@ function VirtualizedMessageRows({
   activeSelectionMessageId,
   selectionQuoteMessageId,
   transientPinKey,
+  onRowMounted,
 }: {
   controller: MessageListController
   resolvedProps: ResolvedMessageListProps
@@ -100,6 +101,7 @@ function VirtualizedMessageRows({
   activeSelectionMessageId: string | null
   selectionQuoteMessageId: string | null
   transientPinKey: string | null
+  onRowMounted?: (key: string, row: HTMLElement | null) => void
 }) {
   const overlayHost = useMessageOverlayHost()
   const overlayPinnedMessageId = useMessageOverlayPinnedMessageId(overlayHost)
@@ -118,7 +120,7 @@ function VirtualizedMessageRows({
   const heightCacheScopeKey = resolvedProps.embedded
     ? `${controller.scopeKey}:embedded`
     : controller.scopeKey
-  const { virtualizer, measureRowElement } = useMessageListVirtualizer({
+  const { virtualizer, measureRowElement: measureVirtualizerRowElement } = useMessageListVirtualizer({
     getScrollElement,
     items: controller.items,
     scopeKey: heightCacheScopeKey,
@@ -134,6 +136,13 @@ function VirtualizedMessageRows({
       && resolvedProps.positionDataState !== "pending",
   })
 
+  const measureRowElement = useCallback((node: HTMLElement | null) => {
+    measureVirtualizerRowElement(node)
+    if (!node || !onRowMounted) return
+    const row = node.querySelector<HTMLElement>("[data-message-row-key]")
+    const key = row?.dataset.messageRowKey
+    if (key && row) onRowMounted(key, row)
+  }, [measureVirtualizerRowElement, onRowMounted])
   const bindContainer = useCallback((node: HTMLDivElement | null) => {
     virtualizer.containerRef(node)
   }, [virtualizer])
@@ -233,7 +242,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
   })
   const reducedMotion = useReducedMotion()
   const motionActive = resolvedProps.active === true && controller.initialPosition.contentInteractive && !reducedMotion
-  useMessageArrivalMotion(controller.items, controller.scrollRef, {
+  const notifyArrivalRowMounted = useMessageArrivalMotion(controller.items, controller.scrollRef, {
     active: motionActive,
     channel: props.channel,
     entry: props.positionEntry,
@@ -258,6 +267,7 @@ function MessageListOwner({ variant, initialScrollReady, ...props }: MessageList
           activeSelectionMessageId={selectionQuoteState.activeSelectionMessageId}
           selectionQuoteMessageId={selectionQuoteState.selectionQuote?.messageId ?? null}
           transientPinKey={prependPinKey}
+          onRowMounted={notifyArrivalRowMounted}
         />
       </MessageOverlayHostProvider>
     </MessageUpdateMotionContext.Provider>

@@ -1,16 +1,25 @@
 "use client"
-import { completeCommunityPublication } from "@/lib/community-db/sync"
+import type { CommunityMessageRead } from "@alook/shared"
+import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
+import {
+  assertCommunityLiveSnapshotTokenCurrent,
+  captureCommunityLiveSnapshotToken,
+  completeCommunityPublication,
+} from "@/lib/community-db/sync"
+import { isAbortError } from "@/lib/errors"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { createElement, useCallback, useMemo, useRef, type ComponentProps } from "react"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelHref } from "@/lib/community/community-route"
-import type { InboxChannelReplyOptions, InboxTodo, Marked, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
+import type { InboxChannelReplyOptions, InboxReplyJumpTarget, InboxTodo, Marked, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import { dmSummaryFromInbox } from "@/lib/community/dm-cache"
 import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
 import { useMarkInboxChannelRead } from "@/hooks/community/use-inbox-channel-messages"
 import type { RequestNativeConversationDismissal } from "@/hooks/community/use-native-system-notifications"
 import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"
+import { useInboxReplyJumpGuard } from "@/hooks/community/use-inbox-reply-jump-guard"
 import {
   inboxChannelRowTarget,
   inboxDmRowTarget,
@@ -107,6 +116,7 @@ export function useShellInboxController({
     navigationPending,
     pendingHref,
   })
+  const replyJumpGuard = useInboxReplyJumpGuard(viewerId)
   const changeActiveTab = useCallback((tab: InboxTab) => {
     setActiveTab(tab)
     if (tab === "marked") setMarkedTabOpened(true)
@@ -138,6 +148,7 @@ export function useShellInboxController({
     prepare?: () => string | void,
     afterPush?: () => void,
   ) => {
+    replyJumpGuard.invalidate()
     const epoch = inbox.beginProjection(target, destinationHref)
     cancelPendingNavigation()
     clearThreadOpenerReadHandoff(queryClient)
@@ -160,13 +171,14 @@ export function useShellInboxController({
       }
       throw error
     }
-  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, viewerId])
+  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
 
   const openServerChannel = useCallback((
     server: UnreadServer,
     channel: UnreadChannel,
     directUnreadVisible: boolean,
   ) => {
+    replyJumpGuard.invalidate()
     const href = channelHref(server.serverId, channel.channelId)
     const target = directUnreadVisible
       ? inboxChannelRowTarget(server, channel)
@@ -199,7 +211,7 @@ export function useShellInboxController({
       scopeKind: "channel",
       expectedSurfaceKind: channel.type === "forum" ? "forum" : "channel",
     })
-  }, [cancelPendingNavigation, inbox, pushInboxHref, pushProjected, queryClient, viewerId])
+  }, [cancelPendingNavigation, inbox, pushInboxHref, pushProjected, queryClient, replyJumpGuard, viewerId])
 
   const openThread = useCallback((
     server: UnreadServer,
@@ -229,6 +241,7 @@ export function useShellInboxController({
   }, [pushProjected, queryClient])
 
   const openMarked = useCallback((marked: Marked) => {
+    replyJumpGuard.invalidate()
     const previousOpen = inbox.closeWithoutProjection()
     cancelPendingNavigation()
     clearThreadOpenerReadHandoff(queryClient)
@@ -254,7 +267,79 @@ export function useShellInboxController({
       inbox.onOpenChange(previousOpen)
       throw error
     }
-  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, viewerId])
+  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+
+  const openReplyTarget = useCallback((target: InboxReplyJumpTarget) => {
+    replyJumpGuard.invalidate()
+    const previousOpen = inbox.closeWithoutProjection()
+    cancelPendingNavigation()
+    clearThreadOpenerReadHandoff(queryClient)
+    const navigateToSeq = (seq?: number) => {
+      const seqQuery = seq != null ? `?seq=${seq}` : ""
+      const href = target.serverId
+        ? `${channelHref(target.serverId, target.channelId)}${seqQuery}`
+        : `/c/me/${target.channelId}${seqQuery}`
+      pushInboxHref(href, () => {
+        void startConversationNavigationWarmup(queryClient, {
+          href,
+          viewerId,
+          channelId: target.channelId,
+          ...(target.serverId ? { serverId: target.serverId } : {}),
+          scopeKind: target.serverId ? "channel" : "dm",
+          ...(seq != null ? { anchorSeq: seq } : {}),
+          ...(!target.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+        })
+      })
+    }
+    const cachedSeq = getCommunityDbRegistry(queryClient)?.collections.messages.get(target.messageId)?.seq
+    if (cachedSeq != null) {
+      try {
+        navigateToSeq(cachedSeq)
+      } catch (error) {
+        cancelPendingNavigation()
+        inbox.onOpenChange(previousOpen)
+        throw error
+      }
+      return
+    }
+    const attempt = replyJumpGuard.begin()
+    const account = captureCommunityLiveSnapshotToken(queryClient)
+    const assertAttemptCurrent = () => {
+      if (!attempt.isCurrent()) {
+        throw new DOMException("Superseded reply jump", "AbortError")
+      }
+      assertCommunityLiveSnapshotTokenCurrent(queryClient, account, attempt.signal)
+    }
+    const isAttemptAlive = () => {
+      try {
+        assertAttemptCurrent()
+        return true
+      } catch {
+        return false
+      }
+    }
+    void apiFetchCommunity<CommunityMessageRead>(
+      `/api/community/messages/${encodeURIComponent(target.messageId)}`,
+      { signal: attempt.signal, assertActive: assertAttemptCurrent },
+      account,
+    )
+      .then((read) => {
+        if (!isAttemptAlive()) return
+        const seq = typeof read.message?.seq === "number" && Number.isSafeInteger(read.message.seq) && read.message.seq > 0
+          ? read.message.seq
+          : undefined
+        navigateToSeq(seq)
+      })
+      .catch((error) => {
+        if (!isAttemptAlive() || isAbortError(error)) return
+        try {
+          navigateToSeq()
+        } catch {
+          cancelPendingNavigation()
+          inbox.onOpenChange(previousOpen)
+        }
+      })
+  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
 
   const openDm = useCallback((dm: UnreadDm) => {
     const dmId = dm.channelId
@@ -274,6 +359,7 @@ export function useShellInboxController({
   }, [pushProjected, queryClient])
 
   const openTodo = useCallback((todo: InboxTodo) => {
+    replyJumpGuard.invalidate()
     const previousOpen = inbox.closeWithoutProjection()
     cancelPendingNavigation()
     clearThreadOpenerReadHandoff(queryClient)
@@ -299,7 +385,7 @@ export function useShellInboxController({
       inbox.onOpenChange(previousOpen)
       throw error
     }
-  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, viewerId])
+  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
 
   const submitTodo = useCallback((todo: InboxTodo, content: string, nonce: string) => (
     submitInboxDecisionCard.mutateAsync({
@@ -376,6 +462,7 @@ export function useShellInboxController({
   }, [dismissInboxTodo])
 
   const openFriendRequests = useCallback(() => {
+    replyJumpGuard.invalidate()
     const previousOpen = inbox.closeWithoutProjection()
     cancelPendingNavigation()
     try {
@@ -385,7 +472,7 @@ export function useShellInboxController({
       inbox.onOpenChange(previousOpen)
       throw error
     }
-  }, [cancelPendingNavigation, inbox, pushInboxHref])
+  }, [cancelPendingNavigation, inbox, pushInboxHref, replyJumpGuard])
 
   const refetchMarked = inboxMarked.refetch
   const onRetryMarked = useCallback(() => { void refetchMarked() }, [refetchMarked])
@@ -446,6 +533,7 @@ export function useShellInboxController({
     onReplyTodo: replyTodo,
     onDismissTodo: dismissTodo,
     onOpenMarked: openMarked,
+    onOpenReplyTarget: openReplyTarget,
     onOpenFriendRequests: openFriendRequests,
     onAcceptFriendRequest,
     onRejectFriendRequest,
@@ -502,6 +590,7 @@ export function useShellInboxController({
     openDm,
     openFriendRequests,
     openMarked,
+    openReplyTarget,
     openServerChannel,
     openThread,
     openTodo,

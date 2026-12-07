@@ -5,7 +5,7 @@ import { fireEvent, render } from "@/test/react-dom-harness"
 import { MessageReplyPreview } from "./message-reply-preview"
 
 describe("shared message reply preview", () => {
-  it("keeps the quote button and allocated row through loading, resolution and deletion", () => {
+  it("keeps the quote button through loading and resolution and renders non-interactively once deleted or without onJump", () => {
     const jump = vi.fn()
     const reply = { id: "target", authorName: "Peer", text: "stale text must not appear", loading: true }
     const view = render(<MessageReplyPreview reply={reply} authorName="Peer" onJump={jump} />)
@@ -29,13 +29,18 @@ describe("shared message reply preview", () => {
     expect(jump).toHaveBeenCalledTimes(2)
 
     view.rerender(<MessageReplyPreview reply={{ ...reply, deleted: true }} authorName="Peer" onJump={jump} />)
-    expect(view.getByRole("button", { name: "Show original message: Original message was deleted" })).toBe(button)
-    expect(getComputedStyle(button).height).toBe(reserved)
+    expect(view.queryByRole("button")).toBeNull()
+    const deletedRow = view.getByText("Original message was deleted").parentElement as HTMLElement
+    expect(getComputedStyle(deletedRow).height).toBe(reserved)
     expect(view.getByText("Original message was deleted")).toBeVisible()
     expect(view.queryByRole("status")).toBeNull()
-    expect(button).not.toHaveAttribute("aria-busy")
-    fireEvent.click(button)
-    expect(jump).toHaveBeenCalledTimes(3)
+    expect(deletedRow).not.toHaveAttribute("aria-busy")
+    fireEvent.click(deletedRow)
+    expect(jump).toHaveBeenCalledTimes(2)
+
+    view.rerender(<MessageReplyPreview reply={{ ...reply, loading: false, text: "Unwired quote" }} authorName="Peer" />)
+    expect(view.queryByRole("button")).toBeNull()
+    expect(view.getByText("Unwired quote")).toBeVisible()
   })
 
   it.each(["Loading message…", "Loading message..."])("renders legitimate same-label reply text %s without a skeleton", text => {
@@ -51,10 +56,11 @@ describe("shared message reply preview", () => {
   })
 
   it("reserves the 20px skeleton row when presentCanonicalMessage emits a replyToId-only placeholder", () => {
+    const jump = vi.fn()
     const target = messageResourceFixture({ id: "target", channelId: "c1", authorId: "u2", authorName: "Peer", content: "Original body" })
     const related = messageResourceFixture({ id: "m2", channelId: "c1", replyToId: target.id })
     const loadingMsg = presentCanonicalMessage(related)
-    const view = render(<MessageReplyPreview reply={loadingMsg.replyTo} authorName={loadingMsg.replyTo?.authorName ?? ""} />)
+    const view = render(<MessageReplyPreview reply={loadingMsg.replyTo} authorName={loadingMsg.replyTo?.authorName ?? ""} onJump={jump} />)
     const button = view.getByRole("button", { name: "Show original message" })
     expect(getComputedStyle(button).height).toBe("20px")
     expect(button).toHaveAttribute("aria-busy", "true")
@@ -62,7 +68,7 @@ describe("shared message reply preview", () => {
     expect(view.container.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(2)
 
     const resolvedMsg = presentCanonicalMessage(related, target)
-    view.rerender(<MessageReplyPreview reply={resolvedMsg.replyTo} authorName={resolvedMsg.replyTo?.authorName ?? ""} />)
+    view.rerender(<MessageReplyPreview reply={resolvedMsg.replyTo} authorName={resolvedMsg.replyTo?.authorName ?? ""} onJump={jump} />)
     expect(view.getByRole("button", { name: "Show original message: @Peer Original body" })).toBe(button)
     expect(getComputedStyle(button).height).toBe("20px")
     expect(view.queryByRole("status")).toBeNull()
@@ -71,13 +77,14 @@ describe("shared message reply preview", () => {
   })
 
   it("removes the avatar gutter when hideAvatar is true and matches 32px compact avatars", () => {
+    const jump = vi.fn()
     const reply = { id: "target", authorName: "Peer", text: "Quoted DM message" }
-    const view = render(<MessageReplyPreview reply={reply} authorName="Peer" hideAvatar avatarSize={32} />)
+    const view = render(<MessageReplyPreview reply={reply} authorName="Peer" onJump={jump} hideAvatar avatarSize={32} />)
     expect((view.container.firstElementChild as HTMLElement).className).toContain("grid-cols-[minmax(0,1fr)]")
     expect((view.container.firstElementChild as HTMLElement).className).not.toContain("40px")
     expect(view.getByRole("button", { name: "Show original message: @Peer Quoted DM message" }).className).toContain("col-start-1")
 
-    view.rerender(<MessageReplyPreview reply={reply} authorName="Peer" avatarSize={32} />)
+    view.rerender(<MessageReplyPreview reply={reply} authorName="Peer" onJump={jump} avatarSize={32} />)
     expect((view.container.firstElementChild as HTMLElement).className).toContain("grid-cols-[32px_minmax(0,1fr)]")
     expect(view.getByRole("button", { name: "Show original message: @Peer Quoted DM message" }).className).toContain("col-start-2")
   })
