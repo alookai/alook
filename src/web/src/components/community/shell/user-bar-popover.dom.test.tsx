@@ -250,10 +250,13 @@ describe("UserBarPopover", () => {
     document.body.appendChild(dialogContent)
     const renderer = render(
       <UserBarPopover open anchor={{ current: null }} inbox onDismiss={onDismiss} onEscape={onEscape}>
-        <div>Inbox</div>
+        <div data-testid="community-user-bar-extension">
+          <button type="button" data-testid="inbox-inner-focus">Inbox</button>
+        </div>
       </UserBarPopover>,
     )
     try {
+      const innerFocus = renderer.getByTestId("inbox-inner-focus")
       const onOpenChange = popoverPropsSpy.mock.calls.at(-1)?.[0].onOpenChange as (
         open: boolean,
         details: { reason: string; event: Event; cancel: () => void },
@@ -265,15 +268,22 @@ describe("UserBarPopover", () => {
       expect(onDismiss).not.toHaveBeenCalled()
 
       const escapeCancel = vi.fn()
-      onOpenChange(false, { reason: "escape-key", event: { target: document.body } as unknown as Event, cancel: escapeCancel })
+      onOpenChange(false, { reason: "escape-key", event: { target: innerFocus } as unknown as Event, cancel: escapeCancel })
       expect(escapeCancel).toHaveBeenCalledOnce()
       expect(onEscape).not.toHaveBeenCalled()
 
+      // Closing/removed child overlay must allow Escape from inside Inbox to dismiss Inbox cleanly
+      dialogContent.setAttribute("data-closed", "")
+      const escapeWhileClosing = vi.fn()
+      onOpenChange(false, { reason: "escape-key", event: { target: innerFocus } as unknown as Event, cancel: escapeWhileClosing })
+      expect(escapeWhileClosing).not.toHaveBeenCalled()
+      expect(onEscape).toHaveBeenCalledTimes(1)
+
       dialogContent.remove()
       const escapeAfterClose = vi.fn()
-      onOpenChange(false, { reason: "escape-key", event: { target: document.body } as unknown as Event, cancel: escapeAfterClose })
+      onOpenChange(false, { reason: "escape-key", event: { target: innerFocus } as unknown as Event, cancel: escapeAfterClose })
       expect(escapeAfterClose).not.toHaveBeenCalled()
-      expect(onEscape).toHaveBeenCalledOnce()
+      expect(onEscape).toHaveBeenCalledTimes(2)
     } finally {
       renderer.unmount()
       dialogOverlay.remove()

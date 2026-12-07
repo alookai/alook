@@ -84,8 +84,13 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
           details.cancel()
           return
         }
-        if (inbox && details.reason === "escape-key" && typeof document !== "undefined" && hasOpenInboxChildOverlay(document)) {
-          details.cancel()
+        if (details.reason === "escape-key") {
+          if (inbox && typeof document !== "undefined" && hasOpenInboxChildOverlay(document)) {
+            details.cancel()
+            return
+          }
+          setLocalDismissNonce((count) => count + 1)
+          onEscape()
           return
         }
         const target = details.event instanceof FocusEvent
@@ -102,8 +107,7 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
           return
         }
         setLocalDismissNonce((count) => count + 1)
-        if (details.reason === "escape-key") onEscape()
-        else onDismiss()
+        onDismiss()
       }}
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen) setRetained(null)

@@ -1837,6 +1837,12 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     await expect(lightbox).toHaveCount(0)
     await expect(inboxSurface).toBeVisible()
 
+    // With no child overlay open, Escape from inside desktop Inbox must dismiss Inbox cleanly
+    await bob.page.keyboard.press("Escape")
+    await expect(inboxSurface).toHaveCount(0)
+    await inboxTrigger.click()
+    await expect(inboxSurface).toBeVisible()
+
     // 3) Desktop Todo jump + Marked jump close Inbox and land on their target messages
     await bob.page.getByTestId(tid.inboxDeckDots).locator("button").first().click()
     await expect(todoCard).toBeVisible()

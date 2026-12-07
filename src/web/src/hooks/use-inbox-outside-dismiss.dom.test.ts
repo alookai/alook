@@ -182,12 +182,29 @@ describe("use-inbox-outside-dismiss", () => {
     }
   })
 
-  it("detects open Inbox child overlays while ignoring the UserBar popover itself", () => {
+  it("detects open Inbox child overlays while ignoring the UserBar popover, Inbox descendants, and closed/hidden overlays", () => {
     expect(hasOpenInboxChildOverlay(document)).toBe(false)
 
     const userBarPopover = track(document.createElement("div"))
     userBarPopover.setAttribute("data-slot", "popover-content")
     userBarPopover.setAttribute("data-alook-userbar-popover", "")
+    expect(hasOpenInboxChildOverlay(document)).toBe(false)
+
+    const inboxShell = track(document.createElement("div"))
+    inboxShell.setAttribute("data-testid", tid.userBarExtension)
+    const nested = document.createElement("div")
+    nested.setAttribute("data-slot", "popover-content")
+    inboxShell.appendChild(nested)
+    expect(hasOpenInboxChildOverlay(document)).toBe(false)
+
+    const closingLightbox = track(document.createElement("div"))
+    closingLightbox.setAttribute("data-slot", "dialog-content")
+    closingLightbox.setAttribute("data-closed", "")
+    expect(hasOpenInboxChildOverlay(document)).toBe(false)
+
+    const hiddenSheet = track(document.createElement("div"))
+    hiddenSheet.setAttribute("data-slot", "sheet-content")
+    hiddenSheet.setAttribute("hidden", "")
     expect(hasOpenInboxChildOverlay(document)).toBe(false)
 
     const lightbox = track(document.createElement("div"))

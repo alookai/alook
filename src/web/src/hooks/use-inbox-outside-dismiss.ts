@@ -32,7 +32,13 @@ const PORTALED_CHILD_OVERLAY_SELECTOR = [
 ].join(",")
 
 export function hasOpenInboxChildOverlay(doc: Document): boolean {
-  return doc.querySelector(PORTALED_CHILD_OVERLAY_CONTENT_SELECTOR) !== null
+  for (const element of doc.querySelectorAll(PORTALED_CHILD_OVERLAY_CONTENT_SELECTOR)) {
+    if (element.hasAttribute("hidden") || element.hasAttribute("data-closed")) continue
+    if (element.closest(`[data-testid='${tid.userBarExtension}']`)) continue
+    if (element.closest("[data-alook-userbar-popover]")) continue
+    return true
+  }
+  return false
 }
 
 export function isInboxOutsideDismissExempt(target: EventTarget | null): boolean {
