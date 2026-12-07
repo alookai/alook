@@ -183,6 +183,53 @@ describe("machine session epoch SQL transaction", () => {
     `).get()).toEqual({ status: "online", hostname: "current-host" });
   });
 
+  it("uses a single SQL statement for steady-state online renew without touching updated_at", async () => {
+    const capturedQueries: string[] = [];
+    const loggedDb = drizzle(sqlite, {
+      logger: {
+        logQuery(query) {
+          capturedQueries.push(query);
+        },
+      },
+    });
+    const result = await transitionMachineSessionEpoch(loggedDb as never, {
+      type: "renew",
+      epoch: { userId: "u_1", machineId: "cm_machine", credentialHash: OLD_HASH },
+    });
+    expect(result.type).toBe("transitioned");
+    if (result.type !== "transitioned") throw new Error("renew not accepted");
+    expect(result.priorStatus).toBe("online");
+    expect(result.priorLastSeenAt).toBeNull();
+    expect(capturedQueries).toHaveLength(1);
+    expect(capturedQueries[0]).toMatch(/^update "community_machine" set "last_seen_at" = \? where /i);
+
+    const stored = sqlite.prepare(`
+      SELECT status, last_seen_at AS lastSeenAt, updated_at AS updatedAt
+      FROM community_machine WHERE id = 'cm_machine'
+    `).get() as { status: string; lastSeenAt: string; updatedAt: string };
+    expect(stored.status).toBe("online");
+    expect(stored.lastSeenAt).not.toBe("2026-08-18T00:00:00.000Z");
+    expect(stored.updatedAt).toBe("2026-08-18T00:00:00.000Z");
+  });
+
+  it("falls back to the full path on offline renew, flipping online and updating updated_at", async () => {
+    sqlite.prepare("UPDATE community_machine SET status = 'offline' WHERE id = 'cm_machine'").run();
+    const result = await transitionMachineSessionEpoch(db as never, {
+      type: "renew",
+      epoch: { userId: "u_1", machineId: "cm_machine", credentialHash: OLD_HASH },
+    });
+    expect(result.type).toBe("transitioned");
+    if (result.type !== "transitioned") throw new Error("offline renew not accepted");
+    expect(result.priorStatus).toBe("offline");
+    expect(result.priorLastSeenAt).toBe("2026-08-18T00:00:00.000Z");
+    const stored = sqlite.prepare(`
+      SELECT status, last_seen_at AS lastSeenAt, updated_at AS updatedAt
+      FROM community_machine WHERE id = 'cm_machine'
+    `).get() as { status: string; lastSeenAt: string; updatedAt: string };
+    expect(stored.status).toBe("online");
+    expect(stored.updatedAt).not.toBe("2026-08-18T00:00:00.000Z");
+  });
+
   it("rolls back DB state but keeps the token consumed when a dispatched batch rejects", async () => {
     sqlite.exec(`
       CREATE TRIGGER reject_new_machine_credential

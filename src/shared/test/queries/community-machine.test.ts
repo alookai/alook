@@ -354,20 +354,55 @@ describe("session close", () => {
 });
 
 describe("session renew", () => {
-  it("flips offline → online when guarded row + credential are active", async () => {
+  it("uses the single-SQL online fast path without touching status or updatedAt", async () => {
+    const renewed = {
+      id: "cm_1",
+      userId: "u_1",
+      status: "online",
+      lastSeenAt: "now",
+      updatedAt: "2026-08-18T00:00:00.000Z",
+      availableRuntimes: [],
+      daemonVersion: "0.1.0",
+    };
+    const chain = makeUpdateChain([renewed], "online");
+    const result = await sessionEpoch.transitionMachineSessionEpoch(chain, {
+      type: "renew",
+      epoch: {
+        userId: "u_1",
+        machineId: "cm_1",
+        credentialHash: "abc",
+      },
+    });
+    expect(result).toEqual({
+      type: "transitioned",
+      machine: renewed,
+      priorLastSeenAt: null,
+      priorAvailableRuntimes: [],
+      priorDaemonVersion: "0.1.0",
+      priorStatus: "online",
+    });
+    expect(chain.set).toHaveBeenCalledTimes(1);
+    const setArg = chain.set.mock.calls[0]![0];
+    expect(Object.keys(setArg)).toEqual(["lastSeenAt"]);
+    expect(chain.limit).not.toHaveBeenCalled();
+  });
+  it("falls back to flip offline → online when fast path matches zero rows", async () => {
     const flipped = { id: "cm_1", userId: "u_1", status: "online", lastSeenAt: "now" };
-    const chain = makeUpdateChain([flipped], "offline");
+    const chain = makeUpdateChain([], "offline");
+    chain.returning = vi.fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([flipped]);
     const out = await renewEpoch(chain, {
       userId: "u_1",
       machineId: "cm_1",
       credentialHash: "abc",
     });
     expect(out).toEqual(flipped);
-    expect(chain.set).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "online" })
+    expect(chain.set).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: "online", updatedAt: expect.any(String) })
     );
   });
-  it("returns null when the row is already online or credential revoked", async () => {
+  it("returns null when fast path and fallback both match zero rows (credential revoked)", async () => {
     const chain = makeUpdateChain([], "offline");
     const out = await renewEpoch(chain, {
       userId: "u_1",

@@ -1,6 +1,7 @@
 import type { CommunityContract, Logger } from "@alook/shared"
 import type { BotTypingAuthCache } from "./bot-typing-auth-cache"
 import type { ChannelAccessCache } from "./channel-access-cache"
+import type { QuotaPersistenceCache } from "./quota-persistence-cache"
 import type { ScopeRoomState } from "./scope-room"
 
 export const COMMUNITY_DELIVERY_PROGRESS_LIMIT = 64
@@ -86,5 +87,6 @@ export interface WsDurableContext {
   readonly subrequestBatchSize: number
   readonly channelAccessCache: ChannelAccessCache
   readonly botTypingAuthCache?: BotTypingAuthCache
+  readonly quotaPersistenceCache?: QuotaPersistenceCache
   readonly scopeRoom: ScopeRoomState
 }
