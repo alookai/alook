@@ -16,6 +16,7 @@ export function useInboxCardScrollMemory({
   const onSaveRef = useRef(onSaveOffset)
   const restoredRef = useRef(false)
   const userScrolledRef = useRef(false)
+  const programmaticScrollTopRef = useRef<number | null>(null)
 
   useLayoutEffect(() => {
     getSavedRef.current = getSavedOffset
@@ -26,6 +27,7 @@ export function useInboxCardScrollMemory({
     if (!active) {
       restoredRef.current = false
       userScrolledRef.current = false
+      programmaticScrollTopRef.current = null
       return
     }
     if (restoredRef.current) return
@@ -44,7 +46,12 @@ export function useInboxCardScrollMemory({
       }
       const maxScroll = viewport.scrollHeight - viewport.clientHeight
       if (maxScroll <= 0) return false
-      viewport.scrollTop = Math.min(saved, maxScroll)
+      const target = Math.min(saved, maxScroll)
+      if (Math.abs(viewport.scrollTop - target) > 0.5) {
+        programmaticScrollTopRef.current = target
+        viewport.scrollTop = target
+        programmaticScrollTopRef.current = viewport.scrollTop
+      }
       if (maxScroll >= saved - 2) {
         restoredRef.current = true
         return true
@@ -71,6 +78,12 @@ export function useInboxCardScrollMemory({
     const viewport = event.currentTarget
     if (viewport.clientHeight <= 0 || viewport.scrollHeight <= viewport.clientHeight) return
     const scrollTop = viewport.scrollTop
+    const programmatic = programmaticScrollTopRef.current
+    if (programmatic !== null && Math.abs(scrollTop - programmatic) <= 2) {
+      programmaticScrollTopRef.current = null
+      return
+    }
+    programmaticScrollTopRef.current = null
     if (!active && scrollTop === 0) return
     if (!restoredRef.current && scrollTop > 0) {
       userScrolledRef.current = true
