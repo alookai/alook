@@ -1889,4 +1889,91 @@ test.describe("mobile composer send", () => {
       })
     })
   })
+
+  test("mobile touch short-tap toggles reaction chips across pointerup → lostpointercapture → click", async ({ caseActors }) => {
+    const actors = await caseActors(["alice", "bob"])
+    const { seedChannel, seedJoinServer, seedMessage, seedReaction, seedServer } = actors.seed
+    const stamp = Date.now()
+    const serverId = await seedServer("alice", `Mobile reaction tap ${stamp}`)
+    await seedJoinServer("alice", "bob", serverId)
+    const channelId = await seedChannel("alice", serverId, `mobile-reaction-tap-${stamp}`)
+    const messageId = await seedMessage("bob", channelId, `Tap this reaction chip ${stamp}`)
+    await seedReaction("bob", messageId, "👍")
+
+    const { context, page } = await actors.asUser("alice", {
+      hasTouch: true,
+      isMobile: true,
+      viewport: { width: 390, height: 844 },
+    })
+    await installInputCapability(page, false)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const chip = page.getByTestId(tid.reactionChip(messageId, "👍"))
+    await expect(chip).toBeVisible()
+    await expect(chip).toHaveAttribute("aria-pressed", "false")
+    await expect(chip).toHaveAttribute("aria-label", /1 reaction/)
+
+    // Record the real browser pointer/capture/click order on the reaction chip.
+    const eventsHandle = await chip.evaluateHandle((button) => {
+      const events: string[] = []
+      for (const name of ["pointerdown", "gotpointercapture", "pointerup", "lostpointercapture", "click"]) {
+        button.addEventListener(name, () => events.push(name))
+      }
+      return events
+    })
+
+    const reactionPath = `/api/community/messages/${messageId}/reactions/${encodeURIComponent("👍")}`
+    const input = await context.newCDPSession(page)
+
+    const tapChip = async () => {
+      const box = await chip.boundingBox()
+      expect(box).not.toBeNull()
+      const x = box!.x + box!.width / 2
+      const y = box!.y + box!.height / 2
+      await input.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x, y, id: 1 }],
+      })
+      await input.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      })
+    }
+
+    try {
+      // 1) Short touch tap adds the viewer's reaction (even with implicit lostpointercapture between pointerup and click)
+      const addResponse = page.waitForResponse((response) => (
+        response.request().method() === "PUT"
+        && new URL(response.url()).pathname === reactionPath
+      ))
+      await tapChip()
+      expect((await addResponse).ok()).toBe(true)
+      await expect(chip).toHaveAttribute("aria-pressed", "true")
+      await expect(chip).toHaveAttribute("aria-label", /2 reactions/)
+      await expect(page.getByTestId(tid.reactionDialog(messageId))).toHaveCount(0)
+
+      const firstTapEvents = await eventsHandle.evaluate((events) => [...events])
+      const upIdx = firstTapEvents.indexOf("pointerup")
+      const lostIdx = firstTapEvents.indexOf("lostpointercapture")
+      const clickIdx = firstTapEvents.indexOf("click")
+      expect(upIdx, `expected pointerup in ${JSON.stringify(firstTapEvents)}`).toBeGreaterThanOrEqual(0)
+      expect(lostIdx, `expected implicit touch lostpointercapture after pointerup in ${JSON.stringify(firstTapEvents)}`).toBeGreaterThan(upIdx)
+      expect(clickIdx, `expected click after lostpointercapture in ${JSON.stringify(firstTapEvents)}`).toBeGreaterThan(lostIdx)
+
+      // 2) Second short touch tap removes the viewer's reaction cleanly
+      const removeResponse = page.waitForResponse((response) => (
+        response.request().method() === "DELETE"
+        && new URL(response.url()).pathname === reactionPath
+      ))
+      await tapChip()
+      expect((await removeResponse).ok()).toBe(true)
+      await expect(chip).toHaveAttribute("aria-pressed", "false")
+      await expect(chip).toHaveAttribute("aria-label", /1 reaction/)
+      await expect(page.getByTestId(tid.reactionDialog(messageId))).toHaveCount(0)
+    } finally {
+      await input.detach()
+      await eventsHandle.dispose()
+    }
+  })
 })

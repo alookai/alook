@@ -754,10 +754,26 @@ test.describe("mobile Inbox interactive user-bar base", () => {
     for (const width of [320, 390]) {
       await bob.page.setViewportSize({ width, height: 844 })
       await gotoAfterUserWsAuth(bob.page, `/c/channels/${serverId}`)
-      await expect(bob.page.locator('meta[name="viewport"]')).toHaveAttribute(
-        "content",
-        /viewport-fit=cover/,
-      )
+      const viewportMeta = await bob.page.locator('meta[name="viewport"]').getAttribute("content")
+      expect(viewportMeta).toMatch(/\bwidth=device-width\b/)
+      expect(viewportMeta).toMatch(/\binitial-scale=1\b/)
+      expect(viewportMeta).toMatch(/\bmaximum-scale=1\b/)
+      expect(viewportMeta).toMatch(/\buser-scalable=no\b/)
+      expect(viewportMeta).toMatch(/\bviewport-fit=cover\b/)
+      const zoomLock = await bob.page.evaluate(() => {
+        const gestureEvent = new Event("gesturestart", { cancelable: true })
+        document.dispatchEvent(gestureEvent)
+        return {
+          rootFontSize: getComputedStyle(document.documentElement).fontSize,
+          gesturePrevented: gestureEvent.defaultPrevented,
+          visualScale: window.visualViewport?.scale ?? 1,
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+        }
+      })
+      expect(zoomLock.rootFontSize).toBe("16px")
+      expect(zoomLock.gesturePrevented).toBe(true)
+      expect(zoomLock.visualScale).toBe(1)
+      expect(zoomLock.overflowX).toBeLessThanOrEqual(0)
       await bob.page.evaluate(() => {
         const style = document.documentElement.style
         style.setProperty("--app-safe-area-top", "20px")
@@ -782,6 +798,13 @@ test.describe("mobile Inbox interactive user-bar base", () => {
         .getByTestId(tid.channelComposerShell)
         .locator("[data-slot='community-composer-base']")
       await expect(composer).toBeVisible()
+      await composerEditable(bob.page).click()
+      const focusedViewport = await bob.page.evaluate(() => ({
+        visualScale: window.visualViewport?.scale ?? 1,
+        overflowX: document.documentElement.scrollWidth - window.innerWidth,
+      }))
+      expect(focusedViewport.visualScale).toBe(1)
+      expect(focusedViewport.overflowX).toBeLessThanOrEqual(0)
       const composerBox = await composer.boundingBox()
       expect(composerBox).not.toBeNull()
 
@@ -1386,6 +1409,161 @@ test.describe("mobile Inbox interactive user-bar base", () => {
       await expect(bob.page.getByTestId(tid.inboxUnreadCard(unreadId))).toHaveCount(0)
     } finally {
       await keyboard.dispose()
+    }
+  })
+
+  test("swipes multi-card Inbox deck with touch (surviving bubbling lostpointercapture) and preserves card vertical scroll across live updates", async ({ caseActors }) => {
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser } = actors
+    const { seedChannel, seedJoinServer, seedMessage, seedServer } = actors.seed
+
+    const stamp = Date.now()
+    const serverId = await seedServer("alice", `Inbox swipe scroll ${stamp}`)
+    const ch1 = await seedChannel("alice", serverId, `deck-one-${stamp}`)
+    const ch2 = await seedChannel("alice", serverId, `deck-two-${stamp}`)
+    const ch3 = await seedChannel("alice", serverId, `deck-three-${stamp}`)
+    await seedJoinServer("alice", "bob", serverId)
+
+    // Seed ch1 first, then ch2, then ch3 so newest card (ch3) starts active with plenty of
+    // unread messages to scroll vertically, and two older unread cards sit behind it.
+    await seedMessage("alice", ch1, `Deck card 1 unread ${stamp}`)
+    await seedMessage("alice", ch2, `Deck card 2 unread ${stamp}`)
+    for (let i = 1; i <= 16; i += 1) {
+      await seedMessage(
+        "alice",
+        ch3,
+        `Deck card 3 scrollable unread message #${i} (${stamp}) — enough text to guarantee vertical overflow inside the mobile Inbox card`,
+      )
+    }
+
+    const bob = await asUser("bob", {
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    })
+    await installInputCapability(bob.page, false)
+    await gotoAfterUserWsAuth(bob.page, `/c/channels/${serverId}`)
+    await ignoreNextDevToolsPointerCapture(bob.page)
+
+    await bob.page.getByTestId(tid.inboxTrigger).tap()
+    const extension = bob.page.getByTestId(tid.userBarExtension)
+    await expect(extension).toBeVisible()
+    await waitForElementMotion(extension)
+
+    const deck = bob.page.getByTestId(tid.inboxUnreadDeck)
+    await expect(deck).toBeVisible()
+    const dots = bob.page.getByTestId(tid.inboxDeckDots).locator("button")
+    await expect(dots).toHaveCount(3)
+
+    const activeDotIndex = () => bob.page.getByTestId(tid.inboxDeckDots).evaluate((pill) => {
+      const buttons = Array.from(pill.querySelectorAll("button"))
+      return buttons.findIndex((button) => button.getAttribute("aria-current") === "true")
+    })
+    const cardIds = [tid.inboxUnreadCard(ch1), tid.inboxUnreadCard(ch2), tid.inboxUnreadCard(ch3)]
+    const activeCardTestId = () => deck.locator('[data-deck-slot="0"]').evaluate((slot, ids) => (
+      ids.find((id) => slot.querySelector(`[data-testid="${id}"]`) !== null) ?? null
+    ), cardIds)
+
+    await expect.poll(activeDotIndex).toBe(0)
+    const firstCardId = await activeCardTestId()
+    expect(firstCardId).toBe(tid.inboxUnreadCard(ch3))
+
+    // 1) Card vertical scroll must overflow and stay pinned across live Inbox re-renders
+    const activeCardScroller = deck.locator('[data-deck-slot="0"] [data-slot="inbox-card-preview"] [data-slot="scroll-area-viewport"]')
+    await expect(activeCardScroller).toBeVisible()
+    await expect.poll(() => activeCardScroller.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(80)
+
+    const scrolledTop = await activeCardScroller.evaluate((el) => {
+      const maxScroll = el.scrollHeight - el.clientHeight
+      const target = Math.min(maxScroll, Math.max(120, Math.round(maxScroll * 0.6)))
+      el.scrollTop = target
+      el.dispatchEvent(new Event("scroll", { bubbles: false }))
+      return el.scrollTop
+    })
+    expect(scrolledTop).toBeGreaterThanOrEqual(100)
+
+    // Trigger a live WS unread update on the active card itself so UnreadDeckCard re-renders
+    // with new content while the user is scrolled partway through the card.
+    const liveBody = `Live update while reading scrolled card ${stamp}`
+    await seedMessage("alice", ch3, liveBody)
+    await expect(activeCardScroller).toContainText(liveBody)
+    const afterRerenderTop = await activeCardScroller.evaluate((el) => el.scrollTop)
+    expect(Math.abs(afterRerenderTop - scrolledTop)).toBeLessThanOrEqual(2)
+
+    // 2) Real CDP touch horizontal swipe across multiple cards, surviving bubbling lostpointercapture
+    const viewport = deck.locator("[data-deck-phase]")
+    const captureLog = await viewport.evaluateHandle((el) => {
+      const log = { bubbledLostFromChild: 0 }
+      el.addEventListener("lostpointercapture", (event) => {
+        if (event.target !== el) log.bubbledLostFromChild += 1
+      })
+      return log
+    })
+    const input = await bob.context.newCDPSession(bob.page)
+
+    const swipeActiveCard = async (direction: "next" | "prev", injectBubbledLostCapture = false) => {
+      const preview = deck.locator('[data-deck-slot="0"] [data-slot="inbox-card-preview"]')
+      const box = await preview.boundingBox()
+      expect(box).not.toBeNull()
+      const startX = direction === "next" ? box!.x + box!.width * 0.8 : box!.x + box!.width * 0.2
+      const endX = direction === "next" ? box!.x + box!.width * 0.15 : box!.x + box!.width * 0.85
+      const y = box!.y + box!.height * 0.5
+      const steps = 6
+
+      await input.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: startX, y, id: 1 }],
+      })
+      for (let step = 1; step <= steps; step += 1) {
+        const x = startX + ((endX - startX) * step) / steps
+        await input.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x, y, id: 1 }],
+        })
+        if (injectBubbledLostCapture && step === 3) {
+          await expect(viewport).toHaveAttribute("data-deck-phase", "dragging")
+          // Also explicitly verify iOS WebKit child lostpointercapture bubbling cannot cancel the drag
+          await preview.evaluate((child) => {
+            const lost = new Event("lostpointercapture", { bubbles: true })
+            Object.defineProperty(lost, "pointerId", { value: 1 })
+            child.dispatchEvent(lost)
+          })
+          await expect(viewport).toHaveAttribute("data-deck-phase", "dragging")
+        }
+      }
+      await input.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      })
+    }
+
+    try {
+      // Swipe left: card 0 -> card 1
+      await swipeActiveCard("next", true)
+      await expect.poll(activeDotIndex).toBe(1)
+      const secondCardId = await activeCardTestId()
+      expect(secondCardId).not.toBe(firstCardId)
+      expect(await captureLog.evaluate((log) => log.bubbledLostFromChild)).toBeGreaterThanOrEqual(1)
+
+      // Wait for settle to finish cleanly before next swipe
+      await expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+
+      // Swipe left again (pure touch, no synthetic events): card 1 -> card 2
+      await swipeActiveCard("next", false)
+      await expect.poll(activeDotIndex).toBe(2)
+      const thirdCardId = await activeCardTestId()
+      expect(thirdCardId).not.toBe(secondCardId)
+      expect(thirdCardId).not.toBe(firstCardId)
+      await expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+
+      // Swipe right (pure touch): card 2 -> card 1
+      await swipeActiveCard("prev", false)
+      await expect.poll(activeDotIndex).toBe(1)
+      await expect.poll(activeCardTestId).toBe(secondCardId)
+      await expect(viewport).toHaveAttribute("data-deck-phase", "idle")
+    } finally {
+      await input.detach()
+      await captureLog.dispose()
     }
   })
 })
