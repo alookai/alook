@@ -68,7 +68,7 @@ it("tracks inherited private channel access and scoped writes on the migrated sc
       { userId: "viewer", role: "admin", source: "explicit" },
     ]);
     await expect(resolveScopeMembers(db, "unknown")).resolves.toEqual([]);
-    await expect(channelQueries.deleteChannelMember(db, "private", "viewer")).resolves.toMatchObject({ relation: "access" });
+    await expect(channelQueries.deleteChannelMemberAndChildParticipants(db, "private", "viewer")).resolves.toMatchObject({ status: "removed", removed: { relation: "access" } });
     await expect(channelQueries.isChannelMember(db, "private", "viewer", "notify")).resolves.toBe(true);
     await expect(visible()).resolves.toEqual(["public"]);
 

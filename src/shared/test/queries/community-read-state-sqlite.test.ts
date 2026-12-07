@@ -5,7 +5,6 @@ import { user } from "../../src/db/schema"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { Database } from "../../src/db"
 import {
-  advanceReadStateRevisionBuilder,
   advanceReadStateRevisionWhenAnyBuilder,
   markReadToMessageBuilder,
   getChannelReadStateSnapshot,
@@ -65,16 +64,6 @@ describe("community read-state SQLite monotonicity", () => {
       at: "2026-08-24T00:00:00.000Z",
       seq: 6,
     })
-  })
-
-  it("upserts one durable account revision and increments it atomically", () => {
-    const first = (advanceReadStateRevisionBuilder(db, "u1") as any).all()
-    const second = (advanceReadStateRevisionBuilder(db, "u1") as any).all()
-    expect(first).toEqual([{ revision: 1 }])
-    expect(second).toEqual([{ revision: 2 }])
-    expect(sqlite.prepare(`
-      SELECT user_id AS userId, revision FROM community_read_state_revision
-    `).all()).toEqual([{ userId: "u1", revision: 2 }])
   })
 
   it("reads one viewer and channel with its account revision in one snapshot batch", async () => {

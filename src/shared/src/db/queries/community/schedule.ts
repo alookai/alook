@@ -699,25 +699,6 @@ export async function getScheduleRunById(
   return rows[0] ? mapRunRow(rows[0]) : null
 }
 
-export async function listPendingRunsForOwner(
-  db: Database,
-  ownerUserId: string,
-  limit = 50,
-): Promise<StoredScheduleRun[]> {
-  const rows = await db
-    .select()
-    .from(communityScheduleRun)
-    .where(
-      and(
-        eq(communityScheduleRun.ownerUserId, ownerUserId),
-        eq(communityScheduleRun.status, "pending"),
-      ),
-    )
-    .orderBy(asc(communityScheduleRun.scheduledAtMs))
-    .limit(limit)
-  return rows.map(mapRunRow)
-}
-
 export async function listPendingRunsForBot(
   db: Database,
   ownerUserId: string,

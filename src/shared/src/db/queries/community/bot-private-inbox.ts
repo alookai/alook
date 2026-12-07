@@ -195,18 +195,6 @@ export async function enqueuePrivateInboxEvent(
   return { inserted: true, event }
 }
 
-export async function getPrivateInboxEventById(
-  db: Database,
-  id: string,
-): Promise<StoredBotPrivateInboxEvent | null> {
-  const rows = await db
-    .select()
-    .from(communityBotPrivateInbox)
-    .where(eq(communityBotPrivateInbox.id, id))
-    .limit(1)
-  return rows[0] ? mapInboxRow(rows[0]) : null
-}
-
 export async function updatePrivateInboxEventStatus(
   db: Database,
   id: string,

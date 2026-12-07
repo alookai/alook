@@ -308,9 +308,3 @@ export async function getAttemptStatus(
     .limit(1);
   return rows[0] ?? null;
 }
-
-export const nativeOauthDurations = {
-  attemptTtlMs: ATTEMPT_TTL_MS,
-  handoffTtlMs: HANDOFF_TTL_MS,
-  retentionMs: RETENTION_MS,
-} as const;

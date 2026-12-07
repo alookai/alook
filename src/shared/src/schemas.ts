@@ -199,21 +199,6 @@ export const HostReadyMessageSchema = z.object({
 export type HostReadyMessage = z.infer<typeof HostReadyMessageSchema>;
 
 /**
- * Retained for the /activate HTTP body only — the daemon includes an
- * optional runtime report in the initial activation request.
- */
-export const CommunityDaemonReadySchema = z.object({
-  runtimeReport: CommunityMachineRuntimeListSchema.optional(),
-  runningAgents: CommunityRunningAgentListSchema.default([]),
-  hostname: z.string().optional(),
-  os: z.string().optional(),
-  arch: z.string().optional(),
-  osRelease: z.string().optional(),
-  daemonVersion: z.string().optional(),
-});
-export type CommunityDaemonReady = z.infer<typeof CommunityDaemonReadySchema>;
-
-/**
  * `session.error` frame — daemon → server. Currently used by the
  * agent router when a runtime isn't available on the host.
  */
@@ -280,22 +265,6 @@ export const AgentSessionMessageSchema = z.object({
 });
 export type AgentSessionMessage = z.infer<typeof AgentSessionMessageSchema>;
 
-/**
- * `agent_wake_ack` frame — daemon → server. Acknowledges a wake/reset/nap
- * command. `status: "error"` on the non-runtime failure branch of
- * `runRestartCommand` (enroll fail, spawn threw) — used by the reset/nap
- * re-home to evict the pending attribution map entry on a cold-start failure
- * (the twin branch, `runtime_not_available`, arrives as `session.error`).
- */
-export const AgentWakeAckMessageSchema = z.object({
-  type: z.literal("agent_wake_ack"),
-  agentId: z.string().min(1),
-  launchId: z.string().min(1),
-  status: z.enum(["ok", "error"]),
-  error: z.object({ code: z.string().optional(), message: z.string().optional() }).optional(),
-});
-export type AgentWakeAckMessage = z.infer<typeof AgentWakeAckMessageSchema>;
-
 export const MachineHeartbeatAckMessageSchema = z.strictObject({
   type: z.literal("machine_heartbeat_ack"),
   nonce: z.string().min(1).max(128),
@@ -307,12 +276,6 @@ export const DiagnosticCommandAckMessageSchema = z.strictObject({
   reportId: DiagnosticReportIdSchema,
 });
 export type DiagnosticCommandAckMessage = z.infer<typeof DiagnosticCommandAckMessageSchema>;
-
-export const CommunityPairTokenResponseSchema = z.object({
-  tokenId: z.string(),
-  expiresAt: z.string(),
-});
-export type CommunityPairTokenResponse = z.infer<typeof CommunityPairTokenResponseSchema>;
 
 // ---------------------------------------------------------------------------
 // Community daemon (Bearer machineKey) — activate + enroll-agent contracts
@@ -444,13 +407,6 @@ export const CommunityBotPatchRequestSchema = z
   );
 export type CommunityBotPatchRequest = z.infer<typeof CommunityBotPatchRequestSchema>;
 
-export const CommunityBotAddToServerRequestSchema = z.object({
-  botId: z.string().min(1),
-});
-export type CommunityBotAddToServerRequest = z.infer<
-  typeof CommunityBotAddToServerRequestSchema
->;
-
 export const CommunityServerOnboardRequestSchema = z.strictObject({
   bots: z.array(z.strictObject({
     id: z.string().min(1).max(128),
@@ -551,26 +507,6 @@ export const CommunityAgentSendRequestSchema = z
   });
 export type CommunityAgentSendRequest = z.infer<typeof CommunityAgentSendRequestSchema>;
 
-// Response body for POST /api/community/channels/{id}/attachments. Bots see
-// filename+contentType+size and nothing else — no url, no r2 key, no path.
-export const CommunityAgentAttachmentUploadResponseSchema = z.object({
-  id: z.string(),
-  filename: z.string(),
-  contentType: z.string(),
-  size: z.number(),
-  hasThumbnail: z.boolean().optional(),
-});
-export type CommunityAgentAttachmentUploadResponse = z.infer<
-  typeof CommunityAgentAttachmentUploadResponseSchema
->;
-
-export const CommunityAgentAttachmentDownloadRequestSchema = z.object({
-  id: z.string().min(1),
-});
-export type CommunityAgentAttachmentDownloadRequest = z.infer<
-  typeof CommunityAgentAttachmentDownloadRequestSchema
->;
-
 export const CommunityAgentUpdateProfileRequestSchema = z
   .object({
     bio: z.string().max(MAX_PROFILE_ABOUT_LENGTH).optional(),
@@ -604,57 +540,6 @@ export const CommunityAgentAckRequestSchema = z.object({
 });
 export type CommunityAgentAckRequest = z.infer<typeof CommunityAgentAckRequestSchema>;
 
-export const CommunityAgentReadRequestSchema = z
-  .object({
-    channel: z.string().min(1),
-    before: CommunityAgentSeqSchema.optional(),
-    after: CommunityAgentSeqSchema.optional(),
-    around: CommunityAgentSeqSchema.optional(),
-    limit: z.number().int().min(1).max(200).optional(),
-  })
-  .refine(
-    (v) => [v.before, v.after, v.around].filter((x) => x !== undefined).length <= 1,
-    { error: "at most one of before/after/around may be supplied" }
-  );
-export type CommunityAgentReadRequest = z.infer<typeof CommunityAgentReadRequestSchema>;
-
-export const CommunityAgentResolveRequestSchema = z.object({
-  channel: z.string().min(1),
-  seq: CommunityAgentSeqSchema,
-});
-export type CommunityAgentResolveRequest = z.infer<typeof CommunityAgentResolveRequestSchema>;
-
-export const CommunityAgentListChannelsRequestSchema = z.object({
-  server: z.string().min(1).optional(),
-});
-export type CommunityAgentListChannelsRequest = z.infer<
-  typeof CommunityAgentListChannelsRequestSchema
->;
-
-export const CommunityAgentListMembersRequestSchema = z.object({
-  server: z.string().min(1),
-  limit: z.number().int().positive().optional(),
-  cursor: z.string().min(1).optional(),
-});
-export type CommunityAgentListMembersRequest = z.infer<
-  typeof CommunityAgentListMembersRequestSchema
->;
-
-export const CommunityAgentChannelMemberRequestSchema = z.object({
-  channel: z.string().min(1),
-  agentId: z.string().optional(),
-});
-export type CommunityAgentChannelMemberRequest = z.infer<
-  typeof CommunityAgentChannelMemberRequestSchema
->;
-
-export const CommunityAgentJoinServerRequestSchema = z.object({
-  invite: z.string().min(1),
-});
-export type CommunityAgentJoinServerRequest = z.infer<
-  typeof CommunityAgentJoinServerRequestSchema
->;
-
 export const CommunityAgentNapRequestSchema = z.object({
   handoff: z.string().refine((value) => value.trim().length > 0, {
     error: "handoff must not be blank",
@@ -662,15 +547,6 @@ export const CommunityAgentNapRequestSchema = z.object({
 });
 export type CommunityAgentNapRequest = z.infer<
   typeof CommunityAgentNapRequestSchema
->;
-
-export const CommunityAgentMessagePropertyRequestSchema = z.object({
-  channel: z.string().min(1),
-  seq: CommunityAgentPositiveSeqSchema,
-  property: z.unknown(),
-});
-export type CommunityAgentMessagePropertyRequest = z.infer<
-  typeof CommunityAgentMessagePropertyRequestSchema
 >;
 
 // POST /api/community/friends/request — body `{ username: "name#0042" }`.
@@ -682,12 +558,6 @@ export const CommunityAgentFriendRequestSchema = z.object({
 });
 export type CommunityAgentFriendRequest = z.infer<
   typeof CommunityAgentFriendRequestSchema
->;
-
-// Empty body retained for the shared list-friends request contract.
-export const CommunityAgentListFriendsSchema = z.object({});
-export type CommunityAgentListFriends = z.infer<
-  typeof CommunityAgentListFriendsSchema
 >;
 
 //

@@ -54,8 +54,6 @@ export const ALLOWED_ICON_SOURCE_MIME_TYPES = [
 
 export const MIN_SEARCH_LENGTH = 2
 export const MAX_SEARCH_LENGTH = 200
-export const DEFAULT_SEARCH_LIMIT = 50
-export const MAX_SEARCH_LIMIT = 100
 
 export const MIN_INVITE_MAX_USES = 1
 export const MAX_INVITE_MAX_USES = 1000
@@ -107,10 +105,6 @@ export const BANNER_COLOR_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
 // indicator on other clients gets refreshed with room to spare.
 export const TYPING_INDICATOR_TIMEOUT_MS = 8_000
 export const TYPING_INDICATOR_THROTTLE_MS = 3_000
-
-// Message deduplication cache
-export const MESSAGE_DEDUP_CACHE_MAX = 500
-export const MESSAGE_DEDUP_CACHE_TRIM = 400
 
 // Notification setting level values (DB enum). Anchors
 // `community_notification_setting.level` (schema `.default("all")`) — the three
@@ -187,8 +181,6 @@ export const MENTION_KIND = {
 export type MentionKind = typeof MENTION_KIND[keyof typeof MENTION_KIND]
 
 // Cache headers
-export const CACHE_IMMUTABLE = "public, max-age=31536000, immutable"
-export const CACHE_SHORT = "public, max-age=3600"
 // For user/bot avatars whose URL stays fixed across re-uploads. The browser
 // may paint cached bytes immediately, then revalidate the R2 ETag in the
 // background and replace its cache only when the object changed.

@@ -223,20 +223,6 @@ describe("getUsersByIds", () => {
   });
 });
 
-describe("getUserByEmail", () => {
-  it("resolves the exact internal email including tombstones and returns null for an absent address", async () => {
-    await withDatabase(async store => {
-      await expect(userQueries.getUserByEmail(store.db, "alice@fixture.test")).resolves.toEqual(publicUser());
-      store.sqlite.prepare("UPDATE user SET deletedAt=? WHERE id=?").run(NOW, "target");
-      await expect(userQueries.getUserByEmail(store.db, "alice@fixture.test")).resolves.toEqual(publicUser());
-      expectNoDriverIdentities(store, ["other", "gone"]);
-      store.queries.length = 0;
-      await expect(userQueries.getUserByEmail(store.db, "absent@fixture.test")).resolves.toBeNull();
-      expect(store.queries.flatMap(query => query.rows)).toEqual([]);
-    });
-  });
-});
-
 describe("getUserByProviderAccount", () => {
   it("resolves only the exact provider and subject pair despite neighboring identities", async () => {
     await withDatabase(async store => {

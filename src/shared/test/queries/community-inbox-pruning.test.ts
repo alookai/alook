@@ -31,11 +31,11 @@ import {
   getInboxSnapshotForAgent,
   getLatestUnreadMessageForAgent,
   listAccessVisibleAnchorScopeForUser,
-  listAccessVisibleChannelIdsForUser,
   listUnreadMessagesForAgent,
   toAgentMessages,
   type PrefetchedScopeChannel,
 } from "../../src/db/queries/community/agent-inbox";
+import { listDmChannelIdsForUser } from "../../src/db/queries/community/dm";
 import { createMessage } from "../../src/db/queries/community/message";
 import { bumpReadCursor, markAllServerChannelsRead } from "../../src/db/queries/community/read-state";
 import {
@@ -310,7 +310,11 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
       expect(unreadGroupDms).toEqual([]);
 
       // 4. Bot inbox (pull, snapshot, latest unread) + marks parity
-      const legacyBotVisible = await listAccessVisibleChannelIdsForUser(db, "u_bot");
+      const [legacyBotServerChannels, legacyBotDms] = await Promise.all([
+        listVisibleChannelIdsForUser(db, "u_bot"),
+        listDmChannelIdsForUser(db, "u_bot", { includeGroupDms: true }),
+      ]);
+      const legacyBotVisible = [...new Set([...legacyBotServerChannels, ...legacyBotDms])];
       const botAnchorScope = await listAccessVisibleAnchorScopeForUser(db, "u_bot");
 
       const legacyPull = await listUnreadMessagesForAgent(db, "u_bot", { max: 50, visibleChannelIds: legacyBotVisible });

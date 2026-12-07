@@ -222,18 +222,6 @@ export async function getUsersByIdsInternal(
   return rows.flat() as InternalUser[];
 }
 
-/** Self/internal — Better-Auth adapter path. */
-export async function getUserByEmail(
-  db: Database,
-  email: string
-): Promise<PublicUser | null> {
-  const rows = await db
-    .select(publicUserColumns)
-    .from(user)
-    .where(eq(user.email, email));
-  return (rows[0] as PublicUser | undefined) ?? null;
-}
-
 /**
  * Auth-internal lookup for a stable OAuth identity. Better Auth 1.7 keys
  * social accounts by `(providerId, accountId)`; callers must supply the

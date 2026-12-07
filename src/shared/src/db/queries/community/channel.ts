@@ -760,25 +760,6 @@ export async function createChannelMember(
   return rows[0] ?? null;
 }
 
-export async function deleteChannelMember(
-  db: Database,
-  channelId: string,
-  userId: string,
-  relation: string = "access"
-) {
-  const rows = await db
-    .delete(communityChannelMember)
-    .where(
-      and(
-        eq(communityChannelMember.channelId, channelId),
-        eq(communityChannelMember.userId, userId),
-        eq(communityChannelMember.relation, relation)
-      )
-    )
-    .returning();
-  return rows[0] ?? null;
-}
-
 type CreatorHandoffScope =
   | { kind: "channel"; channelId: string }
   | { kind: "channel-tree"; channelId: string }
@@ -1052,30 +1033,6 @@ export async function deleteThreadParticipantWithCreatorHandoff(
   return (results[1] as Array<typeof communityChannelMember.$inferSelect>)[0]
     ?? (results[0] as Array<{ id: string; creatorId: string | null }>)[0]
     ?? null;
-}
-
-/**
- * ACCESS members explicitly added to a channel, joined to `user` for display.
- * Scoped to one channel id — cross-channel ids never resolve. Notify rows
- * (child-thread participants) are excluded.
- */
-export async function listChannelMembers(db: Database, channelId: string) {
-  return db
-    .select({
-      id: communityChannelMember.id,
-      channelId: communityChannelMember.channelId,
-      userId: communityChannelMember.userId,
-      addedBy: communityChannelMember.addedBy,
-      addedAt: communityChannelMember.addedAt,
-    })
-    .from(communityChannelMember)
-    .where(
-      and(
-        eq(communityChannelMember.channelId, channelId),
-        eq(communityChannelMember.relation, "access")
-      )
-    )
-    .orderBy(asc(communityChannelMember.addedAt));
 }
 
 export async function listChannelMemberUserIds(
@@ -1527,25 +1484,8 @@ export async function listVisibleTopLevelChannelsForUser(
 }
 
 /**
- * The set of channel ids (top-level AND child-thread channels) a
- * viewer may see — backs read-path scoping for search / inbox / mark-all-read /
- * mentions. Unified model (see `resolveVisibleChannelIdSet`): child threads
- * inherit their parent's visibility; a private forum/channel is visible
- * via the viewer's own member row (or creator).
- */
-export async function listVisibleChannelIds(
-  db: Database,
-  serverId: string,
-  userId: string
-): Promise<string[]> {
-  const set = await resolveVisibleChannelIdSet(db, userId, { serverIds: [serverId] });
-  return [...set];
-}
-
-/**
- * Cross-server sibling of `listVisibleChannelIds` — every channel id (top-level
- * AND child-thread) a viewer may see across ALL of their servers, in
- * a handful of queries instead of an N+1 loop-per-server. Backs the inbox
+ * Every channel id (top-level AND child-thread) a viewer may see across ALL of
+ * their servers, in a handful of queries instead of an N+1 loop-per-server. Backs the inbox
  * consumers (unread + mentions + mark-all), which span every server the viewer
  * belongs to.
  *

@@ -93,8 +93,6 @@ export const BOT_WEBHOOK_PAYLOAD_MAX_LENGTH = 6_144
 export const BOT_WEBHOOK_SUMMARY_MAX_LENGTH = 240
 export const BOT_WEBHOOK_DELIVERY_RETENTION = 50
 export const BOT_WEBHOOK_DELIVERY_LIST_DEFAULT = 20
-export const BOT_WEBHOOK_RESYNC_MAX_PER_BOT = 20
-export const BOT_WEBHOOK_RESYNC_WINDOW_MS = 24 * 60 * 60 * 1000
 
 export const BotWebhookProviderSchema = z.enum(BOT_WEBHOOK_PROVIDERS)
 export type BotWebhookProvider = z.infer<typeof BotWebhookProviderSchema>
@@ -543,10 +541,6 @@ export function parseBotImConfig(raw: string | null | undefined): BotImConfig {
     // Fall back to safe defaults on malformed JSON.
   }
   return { ...DEFAULT_BOT_IM_CONFIG, allowedSenders: [] }
-}
-
-export function isBotImProvider(provider: BotWebhookProvider): provider is BotImProvider {
-  return (BOT_IM_PROVIDERS as readonly string[]).includes(provider)
 }
 
 export function getProviderCategory(provider: BotWebhookProvider): BotTriggerCategory {
@@ -1358,33 +1352,6 @@ export function formatGitLabWebhookEvent(eventHeader: string | null, payload: un
   return {
     eventType: eventType || "gitlab",
     summary: singleLine(`GitLab ${subject}`, BOT_WEBHOOK_SUMMARY_MAX_LENGTH),
-    payloadText: truncateText(lines.join("\n"), BOT_WEBHOOK_PAYLOAD_MAX_LENGTH),
-  }
-}
-
-export function formatSlackWebhookEvent(payload: unknown): FormattedWebhookEvent {
-  const root = isRecord(payload) ? payload : {}
-  const outerType = asString(root.type) ?? "event"
-  const eventObj = isRecord(root.event) ? root.event : null
-  const eventName = asString(eventObj?.type) ?? outerType
-  const channel = asString(eventObj?.channel)
-  const user = asString(eventObj?.user)
-  const text = asString(eventObj?.text)
-  const teamId = asString(root.team_id)
-
-  const lines: string[] = [`Event: Slack ${eventName}`]
-  if (teamId) lines.push(`Team: ${teamId}`)
-  if (channel) lines.push(`Channel: ${channel}`)
-  if (user) lines.push(`User: ${user}`)
-  if (text) lines.push(`Text:\n${truncateText(text, 2000)}`)
-  if (lines.length <= 2) lines.push(`Payload:\n${safeJson(payload)}`)
-
-  return {
-    eventType: singleLine(eventName, 64) || "slack",
-    summary: singleLine(
-      `Slack ${eventName}${channel ? ` in ${channel}` : ""}${text ? `: ${singleLine(text, 120)}` : ""}`,
-      BOT_WEBHOOK_SUMMARY_MAX_LENGTH,
-    ),
     payloadText: truncateText(lines.join("\n"), BOT_WEBHOOK_PAYLOAD_MAX_LENGTH),
   }
 }

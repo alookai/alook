@@ -981,14 +981,6 @@ describe("read-state invariant property — every write path", () => {
       message: DM_MSG,
     });
 
-    // Path C: markReadToMessage (async sibling)
-    const dbC = makePropertyDb();
-    await readState.markReadToMessage(dbC, {
-      userId: "u_1",
-      channelId: "c_2",
-      message: CHANNEL_MSG,
-    });
-
     // Path D: createMessage — channel branch (author read-watermark upsert)
     const dbD = makePropertyDb();
     await msg.createMessage(dbD, {

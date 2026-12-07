@@ -56,7 +56,7 @@ describe("human account read-state writer contract", () => {
     expect(message).toContain("communityReadStateRevision")
     expect(message).toContain("authorWatermark")
     expect(message).toMatch(/return\s*\{\s*\.\.\.msg,[^}]*readStateRevision:\s*revision/s)
-    expect(message).toContain("impactedMentions")
+    expect(message).not.toContain("hardDeleteMessage")
     expect(message).not.toContain("humanSnapshot")
 
     const notification = source("src/shared/src/db/queries/community/notification-setting.ts")

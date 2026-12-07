@@ -354,42 +354,6 @@ export function unreadChannelMentionThroughSeqCondition(
   return guard ? and(guard, unreadExists)! : unreadExists;
 }
 
-export function unreadMessageMentionCondition(
-  db: Database,
-  userId: string,
-  messageId: string
-): SQL<unknown> {
-  return exists(
-    db
-      .select({ one: sql<number>`1` })
-      .from(communityMention)
-      .where(
-        and(
-          eq(communityMention.userId, userId),
-          eq(communityMention.messageId, messageId),
-          eq(communityMention.read, 0)
-        )
-      )
-  );
-}
-
-export function markMessageMentionsReadBuilder(
-  db: Database,
-  userId: string,
-  messageId: string
-) {
-  return db
-    .update(communityMention)
-    .set({ read: 1 })
-    .where(
-      and(
-        eq(communityMention.userId, userId),
-        eq(communityMention.messageId, messageId),
-        eq(communityMention.read, 0)
-      )
-    );
-}
-
 /**
  * True when the given user is `@`-mentioned on the given message (`kind =
  * "mention"`). Used by wake_trigger audit rows to record `reason: "mention"`

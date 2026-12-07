@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { CommunityWsEventSchema, isCommunityEvent, WS_EVENTS } from "../src/community-ws-events";
+import { CommunityWsEventSchema, isCommunityEventType, WS_EVENTS } from "../src/community-ws-events";
 import type {
   CommunityChannelDelete,
   CommunityMachineCreated,
@@ -50,20 +50,20 @@ describe("CommunityChannelDelete post-unit address contract", () => {
   });
 });
 
-describe("isCommunityEvent", () => {
+describe("isCommunityEventType", () => {
   it("accepts every exact event declared by WS_EVENTS", () => {
     expect(Object.values(WS_EVENTS)).toHaveLength(50);
     for (const type of Object.values(WS_EVENTS)) {
-      expect(isCommunityEvent({ type })).toBe(true);
+      expect(isCommunityEventType(type)).toBe(true);
     }
   });
 
   it("rejects unknown, approximate, and non-community event names", () => {
-    expect(isCommunityEvent({ type: "community:unknown" })).toBe(false);
-    expect(isCommunityEvent({ type: "community:message.edited" })).toBe(false);
-    expect(isCommunityEvent({ type: "community:message.create.extra" })).toBe(false);
-    expect(isCommunityEvent({ type: "foo:bar" })).toBe(false);
-    expect(isCommunityEvent({ type: "runtime.status" })).toBe(false);
+    expect(isCommunityEventType("community:unknown")).toBe(false);
+    expect(isCommunityEventType("community:message.edited")).toBe(false);
+    expect(isCommunityEventType("community:message.create.extra")).toBe(false);
+    expect(isCommunityEventType("foo:bar")).toBe(false);
+    expect(isCommunityEventType("runtime.status")).toBe(false);
   });
 });
 

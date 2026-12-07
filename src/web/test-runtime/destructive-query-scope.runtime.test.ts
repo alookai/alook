@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers"
 import { expect, it } from "vitest"
 import { createDb, queries } from "@alook/shared"
 
-it.each(["message", "forum", "channel", "server"] as const)("keeps %s deletion work independent of unrelated human accounts", async kind => {
+it.each(["forum", "channel", "server"] as const)("keeps %s deletion work independent of unrelated human accounts", async kind => {
   const raw = (env as unknown as { DB: D1Database }).DB
   const db = createDb(raw)
   const prefix = `scope_${crypto.randomUUID().replaceAll("-", "")}`
@@ -46,8 +46,7 @@ it.each(["message", "forum", "channel", "server"] as const)("keeps %s deletion w
   }) as typeof db.batch
   try {
     await seedScope()
-    if (kind === "message") await queries.communityMessage.hardDeleteMessage(db, message)
-    else if (kind === "forum") await queries.communityForumPostDelete.deleteForumPost(db, { openerId: message, openerSeq: 1, forumChannelId: channel, childChannelId: child })
+    if (kind === "forum") await queries.communityForumPostDelete.deleteForumPost(db, { openerId: message, openerSeq: 1, forumChannelId: channel, childChannelId: child })
     else if (kind === "channel") await queries.communityDeleteMedia.deleteChannelWithMedia(db, { channelId: channel, serverId: server })
     else await queries.communityDeleteMedia.deleteServerWithMedia(db, { serverId: server, ownerId: owner })
     expect(captured).toBeDefined()

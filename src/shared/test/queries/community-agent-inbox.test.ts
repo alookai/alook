@@ -53,22 +53,6 @@ describe("getLatestSeqForScope", () => {
   });
 });
 
-describe("listAccessVisibleChannelIdsForUser", () => {
-  it("unions server and readable-DM visibility concurrently once", async () => {
-    const db = createSequentialDb([
-      [{ serverId: "srv_1" }],
-      [{ channelId: "dm_1" }],
-      [],
-      [{ id: "ch_1", type: "text", categoryId: null, categoryPrivate: null, creatorId: "u_owner", parentChannelId: null }],
-      [],
-    ])
-    await expect(agentInbox.listAccessVisibleChannelIdsForUser(db, "bot_1"))
-      .resolves.toEqual(["ch_1", "dm_1"])
-    // 5 executed DB queries + 1 embedded jsonTextSet subquery builder.
-    expect(db.select).toHaveBeenCalledTimes(6)
-  })
-});
-
 it("hydrates migrated thread and DM scopes for messages and notices", async () => {
   const { db, sqlite } = createMigratedDb();
   try {

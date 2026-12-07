@@ -1,5 +1,4 @@
-import { advanceReadStateRevisionsForUsersBuilder, humanUserExistsCondition } from "./read-state-revision";
-import { aliasedTable, eq, ne, and, asc, desc, exists, gt, gte, isNotNull, isNull, lt, lte, or, notExists, notInArray, sql, inArray, count, type GetColumnData } from "drizzle-orm";
+import { aliasedTable, eq, ne, and, asc, desc, gt, gte, isNotNull, isNull, lt, lte, or, notExists, sql, inArray, count, type GetColumnData } from "drizzle-orm";
 import {
   communityMessage,
   communityChannel,
@@ -17,7 +16,6 @@ import {
 import { user } from "../../schema";
 import { nanoid } from "nanoid";
 import type { Database } from "../../index";
-import { jsonTextSet } from "../_json-set";
 import type { CommunityMessagePosition } from "../../../community-resources";
 import { DECISION_CARD_MESSAGE_TYPE } from "../../../community-decision-card";
 import { attachmentReadableSql } from "./attachment";
@@ -497,196 +495,6 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
   return { ...msg, readStateRevision: revision, joinedParticipantUserIds: joinedParticipants(results), createdThread };
 }
 
-/**
- * Cascading rollback of a message row. Reserved for compensating a message
- * that was written moments before but a follow-up dependency failed to
- * persist (approval-request, attachment reserve, etc.). Do NOT use for
- * user-facing message deletion — that path should soft-delete / tombstone.
- *
- * Reverts everything `insertMessageRow` wrote:
- *   1. DELETE the message row itself.
- *   2. Channel/DM lastMessageAt (recomputed via `MAX(createdAt)` subquery so
- *      concurrent inserts keep their timestamps) + `messageCount -= 1` on
- *      channel (DM has no counter).
- *   3. Every `communityReadState` row still pointing at the message: if a
- *      prior message in scope exists, revert the pointer to it (guarded by
- *      `lastReadMessageId = messageId` so a concurrent advance keeps its newer
- *      state); if this was the first-ever message in scope, DELETE each row so
- *      the schema's
- *      "materialized ⇒ lastReadMessageId IS NOT NULL" invariant holds — the
- *      next send re-inserts through `.onConflictDoUpdate`, and the DELETE
- *      completes inside the same batch so no partial-UNIQUE-index collision.
- *
- * Idempotent — if the message is already gone (double-rollback race), the
- * initial SELECT returns nothing and the whole cascade is skipped.
- */
-export async function hardDeleteMessage(db: Database, messageId: string) {
-  return hardDeleteMessageAttempt(db, messageId, 0);
-}
-
-async function hardDeleteMessageAttempt(
-  db: Database,
-  messageId: string,
-  attempt: number
-) {
-  const msgRows = await db
-    .select({
-      id: communityMessage.id,
-      channelId: communityMessage.channelId,
-      authorId: communityMessage.authorId,
-      seq: communityMessage.seq,
-      createdAt: communityMessage.createdAt,
-    })
-    .from(communityMessage)
-    .where(eq(communityMessage.id, messageId))
-    .limit(1);
-  const msg = msgRows[0];
-  if (!msg) return null;
-
-  // Prior-in-scope message for the read-state revert. Pre-fetched because
-  // Drizzle's D1 batch driver serializes each statement independently and
-  // cannot pipe one statement's result into another. Safe: the read-state
-  // UPDATE in the batch is guarded by `lastReadMessageId = messageId`, so a
-  // concurrent same-author advance past our seq keeps its own newer state
-  // regardless of what this prior lookup returns.
-  const scopeMatch = eq(communityMessage.channelId, msg.channelId);
-  const priorRows = await db
-    .select({
-      id: communityMessage.id,
-      seq: communityMessage.seq,
-      createdAt: communityMessage.createdAt,
-    })
-    .from(communityMessage)
-    .where(and(scopeMatch, lt(communityMessage.seq, msg.seq)))
-    .orderBy(desc(communityMessage.seq))
-    .limit(1);
-  const prior = priorRows[0];
-
-  const impactedHumanQueries = [
-    db
-      .selectDistinct({ userId: communityReadState.userId })
-      .from(communityReadState)
-      .where(and(
-        humanUserExistsCondition(db, communityReadState.userId),
-        eq(communityReadState.channelId, msg.channelId),
-        eq(communityReadState.lastReadMessageId, messageId),
-      )),
-    db
-      .selectDistinct({ userId: communityMention.userId })
-      .from(communityMention)
-      .where(and(
-        humanUserExistsCondition(db, communityMention.userId),
-        eq(communityMention.messageId, messageId),
-      )),
-  ] as const;
-  const [impactedPointers, impactedMentions] = await Promise.all(impactedHumanQueries);
-  const currentImpactedUserIds = impactedHumanQueries[0].union(impactedHumanQueries[1]).as("current_impacted_humans");
-  const impactedUserIds = [...new Set([
-    ...impactedPointers,
-    ...impactedMentions,
-  ].map((row) => row.userId))];
-  const rootStillExists = exists(
-    db
-      .select({ one: sql<number>`1` })
-      .from(communityMessage)
-      .where(eq(communityMessage.id, messageId))
-  );
-  const userHasEffect = (userIdSql: ReturnType<typeof sql>) => sql<boolean>`(
-    EXISTS (
-      SELECT 1 FROM ${communityReadState} AS current_state
-      WHERE current_state.user_id = ${userIdSql}
-        AND current_state.channel_id = ${msg.channelId}
-        AND current_state.last_read_message_id = ${messageId}
-    )
-    OR EXISTS (
-      SELECT 1 FROM ${communityMention} AS current_mention
-      WHERE current_mention.user_id = ${userIdSql}
-        AND current_mention.message_id = ${messageId}
-    )
-  )`;
-  const impactedHumansStable = notExists(db.select({ one: sql<number>`1` })
-    .from(currentImpactedUserIds)
-    .where(notInArray(currentImpactedUserIds.userId, jsonTextSet(db, impactedUserIds))));
-  const enumeratedUserHasEffect = userHasEffect(sql`CAST(value AS TEXT)`);
-
-  const deleteMsg = db
-    .delete(communityMessage)
-    .where(and(eq(communityMessage.id, messageId), impactedHumansStable))
-    .returning({ id: communityMessage.id });
-
-  // `lastMessageAt` is an INLINE `MAX(createdAt)` subquery — never pre-fetched.
-  // A concurrent writer inserting a newer message between our SELECT above and
-  // this UPDATE would otherwise get its timestamp clobbered. Same rule for
-  // `messageCount - 1`: a JS-side `oldCount - 1` would clobber any concurrent
-  // insert that landed between the pre-batch SELECT and this UPDATE.
-  const scopeUpdate = db
-    .update(communityChannel)
-    .set({
-      messageCount: sql`${communityChannel.messageCount} - 1`,
-      lastMessageAt: sql<
-        string | null
-      >`(SELECT MAX(${communityMessage.createdAt}) FROM ${communityMessage} WHERE ${communityMessage.channelId} = ${msg.channelId} AND ${communityMessage.id} != ${messageId})`,
-    })
-    .where(and(
-      eq(communityChannel.id, msg.channelId),
-      rootStillExists,
-      impactedHumansStable,
-    ));
-
-  const readStateWhere = and(
-    eq(communityReadState.channelId, msg.channelId),
-    eq(communityReadState.lastReadMessageId, messageId),
-    rootStillExists,
-    impactedHumansStable,
-  );
-
-  const readStateStmt = prior
-    ? db
-        .update(communityReadState)
-        .set({
-          lastReadMessageId: prior.id,
-          lastReadSeq: prior.seq,
-          lastReadAt: prior.createdAt,
-        })
-        .where(readStateWhere)
-    : db.delete(communityReadState).where(readStateWhere);
-
-  const revisionStatements = impactedUserIds.length > 0
-    ? [advanceReadStateRevisionsForUsersBuilder(
-        db,
-        impactedUserIds,
-        and(rootStillExists, impactedHumansStable, enumeratedUserHasEffect)!,
-      )]
-    : [];
-  const revisionIndex = revisionStatements.length > 0 ? 0 : -1;
-  const deleteIndex = revisionStatements.length + 2;
-  const results = await db.batch([
-    ...revisionStatements,
-    scopeUpdate,
-    readStateStmt,
-    deleteMsg,
-  ] as any) as unknown[];
-  const deleted = (results[deleteIndex] as Array<{ id: string }>).length > 0;
-  if (!deleted) {
-    /* istanbul ignore next -- real workerd stable-guard retry/exhaustion oracle */
-    const roots = await db
-      .select({ id: communityMessage.id })
-      .from(communityMessage)
-      .where(eq(communityMessage.id, messageId))
-      .limit(1);
-    /* istanbul ignore if -- real workerd stable-guard retry/exhaustion oracle */
-    if (roots.length > 0) {
-      if (attempt >= 4) throw new Error("message read-state audience did not stabilize");
-      return hardDeleteMessageAttempt(db, messageId, attempt + 1);
-    }
-    return null;
-  }
-  const readStateRevisions = revisionIndex >= 0
-    ? results[revisionIndex] as Array<{ userId: string; revision: number }>
-    : [];
-  return { readStateRevisions };
-}
-
 const messageProjection = {
   id: communityMessage.id,
   authorId: communityMessage.authorId,
@@ -918,23 +726,6 @@ export async function listMessagesSince(
     .limit(limit + 1);
 
   return rows.map(parseEmbeds);
-}
-
-export async function listRecentMessagesForDuplicateCheck(db: Database, channelId: string) {
-  return db.select({
-    authorId: communityMessage.authorId,
-    name: user.name,
-    discriminator: user.discriminator,
-    content: communityMessage.content,
-    type: communityMessage.type,
-    embeds: communityMessage.embeds,
-    createdAt: communityMessage.createdAt,
-  })
-    .from(communityMessage)
-    .innerJoin(user, eq(user.id, communityMessage.authorId))
-    .where(eq(communityMessage.channelId, channelId))
-    .orderBy(desc(communityMessage.createdAt), desc(communityMessage.id))
-    .limit(3);
 }
 
 /**
