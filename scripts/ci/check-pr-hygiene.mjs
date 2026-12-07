@@ -22,6 +22,8 @@ export const REQUIRED_PR_SECTIONS = [
   "## Impact Areas",
 ]
 
+export const BODY_TEMPLATE_EXEMPT_AUTHORS = new Set(["dependabot[bot]"])
+
 export const ALLOWLISTED_CJK_PATH_RULES = [
   {
     name: "cjk-i18n-locale-paths",
@@ -58,6 +60,10 @@ export function isAllowlistedCjkPath(filePath) {
 
 export function hasCjkFixtureMarker(line) {
   return typeof line === "string" && CJK_FIXTURE_MARKER_PATTERN.test(line)
+}
+
+export function isBodyTemplateExemptAuthor(author) {
+  return typeof author === "string" && BODY_TEMPLATE_EXEMPT_AUTHORS.has(author)
 }
 
 export function validatePrTitle(title) {
@@ -144,42 +150,45 @@ function hasSubstantiveContent(lines) {
   return meaningfulLines.some((line) => !/^(?:\.{2,}|…+|tbd|todo|n\/a)$/i.test(line))
 }
 
-export function validatePrBody(body) {
+export function validatePrBody(body, options = {}) {
   const violations = []
   const normalized = normalizeNewlines(body)
-  const sections = extractSections(normalized)
 
-  for (const heading of REQUIRED_PR_SECTIONS) {
-    if (!sections.has(heading)) {
+  if (!isBodyTemplateExemptAuthor(options?.author)) {
+    const sections = extractSections(normalized)
+
+    for (const heading of REQUIRED_PR_SECTIONS) {
+      if (!sections.has(heading)) {
+        violations.push({
+          rule: "pr-body-section-missing",
+          field: "body",
+          snippet: heading,
+          message: `PR description is missing required template section "${heading}" from .github/PULL_REQUEST_TEMPLATE.md.`,
+        })
+      }
+    }
+
+    const whatChangedLines = sections.get("## What changed")
+    if (whatChangedLines && !hasSubstantiveContent(whatChangedLines)) {
       violations.push({
-        rule: "pr-body-section-missing",
+        rule: "pr-body-what-changed-placeholder",
         field: "body",
-        snippet: heading,
-        message: `PR description is missing required template section "${heading}" from .github/PULL_REQUEST_TEMPLATE.md.`,
+        snippet: "## What changed",
+        message: 'PR description section "## What changed" must describe the change instead of leaving placeholder text.',
       })
     }
-  }
 
-  const whatChangedLines = sections.get("## What changed")
-  if (whatChangedLines && !hasSubstantiveContent(whatChangedLines)) {
-    violations.push({
-      rule: "pr-body-what-changed-placeholder",
-      field: "body",
-      snippet: "## What changed",
-      message: 'PR description section "## What changed" must describe the change instead of leaving placeholder text.',
-    })
-  }
-
-  const impactAreaLines = sections.get("## Impact Areas")
-  if (impactAreaLines) {
-    const hasCheckedImpactArea = impactAreaLines.some((line) => /^\s*-\s*\[[xX]\]\s+\S/.test(line))
-    if (!hasCheckedImpactArea) {
-      violations.push({
-        rule: "pr-body-impact-areas-unchecked",
-        field: "body",
-        snippet: "## Impact Areas",
-        message: 'PR description must check at least one checkbox (`- [x]`) under "## Impact Areas".',
-      })
+    const impactAreaLines = sections.get("## Impact Areas")
+    if (impactAreaLines) {
+      const hasCheckedImpactArea = impactAreaLines.some((line) => /^\s*-\s*\[[xX]\]\s+\S/.test(line))
+      if (!hasCheckedImpactArea) {
+        violations.push({
+          rule: "pr-body-impact-areas-unchecked",
+          field: "body",
+          snippet: "## Impact Areas",
+          message: 'PR description must check at least one checkbox (`- [x]`) under "## Impact Areas".',
+        })
+      }
     }
   }
 
@@ -311,10 +320,10 @@ export function validateDiff(diffText, options = {}) {
   return violations
 }
 
-export function validatePrHygiene({ title, body, diff = "", readFileLine }) {
+export function validatePrHygiene({ title, body, author, diff = "", readFileLine }) {
   return [
     ...validatePrTitle(title),
-    ...validatePrBody(body),
+    ...validatePrBody(body, { author }),
     ...validateDiff(diff, { readFileLine }),
   ]
 }
@@ -382,6 +391,7 @@ function parseCliArgs(argv) {
     title: undefined,
     body: undefined,
     bodyFile: undefined,
+    author: undefined,
     base: undefined,
     head: undefined,
     diffFile: undefined,
@@ -402,6 +412,7 @@ function parseCliArgs(argv) {
     else if (arg === "--title") options.title = next()
     else if (arg === "--body") options.body = next()
     else if (arg === "--body-file") options.bodyFile = next()
+    else if (arg === "--author") options.author = next()
     else if (arg === "--base") options.base = next()
     else if (arg === "--head") options.head = next()
     else if (arg === "--diff-file") options.diffFile = next()
@@ -430,6 +441,7 @@ export function runCli(argv = process.argv.slice(2), env = process.env) {
     options.bodyFile !== undefined
       ? readFileSync(options.bodyFile, "utf8")
       : options.body ?? eventPr?.body ?? ""
+  const author = options.author ?? eventPr?.user?.login ?? ""
 
   let diff = ""
   if (!options.skipDiff) {
@@ -447,6 +459,7 @@ export function runCli(argv = process.argv.slice(2), env = process.env) {
   const violations = validatePrHygiene({
     title,
     body,
+    author,
     diff,
     readFileLine: createDiskLineReader(options.cwd),
   })

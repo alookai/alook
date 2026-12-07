@@ -8,6 +8,7 @@ import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 import {
   formatHygieneReport,
   isAllowlistedCjkPath,
+  isBodyTemplateExemptAuthor,
   isSkippedDiffFile,
   validateDiff,
   validatePrBody,
@@ -135,6 +136,77 @@ describe("validatePrBody", () => {
       const refBody = `${VALID_BODY}\n\nRef: ${badRef}`
       expect(validatePrBody(refBody).map((v) => v.rule), badRef).toEqual(["pr-body-internal-ref"])
     }
+  })
+
+  it("exempts dependabot[bot] from PR template body section checks while keeping English and internal-ref checks", () => {
+    expect(isBodyTemplateExemptAuthor("dependabot[bot]")).toBe(true)
+    for (const nonExempt of [
+      "dependabot",
+      "Dependabot[bot]",
+      "dependabot[bot]-other",
+      "contributor",
+      "",
+      undefined,
+      null,
+    ]) {
+      expect(isBodyTemplateExemptAuthor(nonExempt), String(nonExempt)).toBe(false)
+    }
+
+    const dependabotBody = [
+      "Bumps the dependencies group with 1 update: [actions/setup-node](https://github.com/actions/setup-node).",
+      "",
+      "Updates `actions/setup-node` from 7.1.0 to 7.2.0.",
+    ].join("\n")
+    expect(validatePrBody(dependabotBody, { author: "dependabot[bot]" })).toEqual([])
+
+    const placeholderAndUncheckedBody = [
+      "## What changed",
+      "...",
+      "",
+      "## Impact Areas",
+      "- [ ] CI/CD",
+    ].join("\n")
+    expect(validatePrBody(placeholderAndUncheckedBody, { author: "dependabot[bot]" })).toEqual([])
+
+    expect(
+      validatePrBody(`${dependabotBody}\n\n${HAN_SAMPLE}`, { author: "dependabot[bot]" }).map((v) => v.rule),
+    ).toEqual(["pr-body-english"])
+
+    expect(
+      validatePrBody(`${dependabotBody}\n\nRef: /Demo#1234/general/#99`, { author: "dependabot[bot]" }).map(
+        (v) => v.rule,
+      ),
+    ).toEqual(["pr-body-internal-ref"])
+  })
+
+  it("still enforces PR template body section checks for non-dependabot authors", () => {
+    const dependabotStyleBody = "Bumps actions/setup-node from 7.1.0 to 7.2.0.\n"
+    for (const author of [undefined, "", "contributor", "dependabot", "dependabot[bot]-spoof"]) {
+      expect(validatePrBody(dependabotStyleBody, { author }).map((v) => v.rule), String(author)).toEqual([
+        "pr-body-section-missing",
+        "pr-body-section-missing",
+        "pr-body-section-missing",
+        "pr-body-section-missing",
+      ])
+    }
+
+    const placeholderAndUncheckedBody = [
+      "# Why we need this PR?",
+      "Keep tooling updated.",
+      "",
+      "## What changed",
+      "...",
+      "",
+      "## Checklist",
+      "- [x] Done",
+      "",
+      "## Impact Areas",
+      "- [ ] CI/CD",
+    ].join("\n")
+    expect(validatePrBody(placeholderAndUncheckedBody, { author: "contributor" }).map((v) => v.rule)).toEqual([
+      "pr-body-what-changed-placeholder",
+      "pr-body-impact-areas-unchecked",
+    ])
   })
 })
 
@@ -372,5 +444,118 @@ describe("CLI and report formatting", () => {
     )
     expect(flagged.status).toBe(1)
     expect(flagged.stderr).toContain("unmarked.ts:1")
+  })
+
+  it("exempts dependabot[bot] from body template checks via event JSON and --author while still enforcing title, body redaction/English, and diff checks", () => {
+    const dir = makeTempDir()
+    const eventPath = join(dir, "dependabot-event.json")
+    const diffPath = join(dir, "clean.diff")
+    const dependabotBody = "Bumps actions/setup-node from 7.1.0 to 7.2.0.\n"
+
+    writeFileSync(
+      eventPath,
+      JSON.stringify({
+        pull_request: {
+          title: "chore(deps): bump actions/setup-node from 7.1.0 to 7.2.0",
+          body: dependabotBody,
+          user: { login: "dependabot[bot]" },
+        },
+      }),
+      "utf8",
+    )
+    writeFileSync(
+      diffPath,
+      [
+        "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml",
+        "--- a/.github/workflows/ci.yml",
+        "+++ b/.github/workflows/ci.yml",
+        "@@ -1,1 +1,1 @@",
+        "-      - uses: actions/setup-node@v7.1.0",
+        "+      - uses: actions/setup-node@v7.2.0",
+      ].join("\n"),
+      "utf8",
+    )
+
+    const dependabotPass = spawnSync(
+      process.execPath,
+      [scriptPath, "--event-path", eventPath, "--diff-file", diffPath],
+      { encoding: "utf8" },
+    )
+    expect(dependabotPass.status).toBe(0)
+    expect(dependabotPass.stdout).toContain("PR hygiene check passed")
+
+    const overrideToHuman = spawnSync(
+      process.execPath,
+      [scriptPath, "--event-path", eventPath, "--diff-file", diffPath, "--author", "contributor"],
+      { encoding: "utf8" },
+    )
+    expect(overrideToHuman.status).toBe(1)
+    expect(overrideToHuman.stderr).toContain("[pr-body-section-missing]")
+
+    const cliAuthorPass = spawnSync(
+      process.execPath,
+      [
+        scriptPath,
+        "--title",
+        "chore(deps): bump vitest from 4.0.0 to 4.1.0",
+        "--body",
+        dependabotBody,
+        "--author",
+        "dependabot[bot]",
+        "--skip-diff",
+      ],
+      { encoding: "utf8" },
+    )
+    expect(cliAuthorPass.status).toBe(0)
+
+    const dependabotBadTitle = spawnSync(
+      process.execPath,
+      [
+        scriptPath,
+        "--title",
+        "Bump vitest from 4.0.0 to 4.1.0",
+        "--body",
+        dependabotBody,
+        "--author",
+        "dependabot[bot]",
+        "--skip-diff",
+      ],
+      { encoding: "utf8" },
+    )
+    expect(dependabotBadTitle.status).toBe(1)
+    expect(dependabotBadTitle.stderr).toContain("[pr-title-format]")
+
+    const dependabotBadDiff = validatePrHygiene({
+      title: "chore(deps): bump vitest from 4.0.0 to 4.1.0",
+      body: dependabotBody,
+      author: "dependabot[bot]",
+      diff: [
+        "diff --git a/src/web/src/oops.ts b/src/web/src/oops.ts",
+        "--- a/src/web/src/oops.ts",
+        "+++ b/src/web/src/oops.ts",
+        "@@ -0,0 +1,1 @@",
+        `+// ${HAN_SAMPLE}`,
+      ].join("\n"),
+    })
+    expect(dependabotBadDiff.map((v) => v.rule)).toEqual(["diff-english"])
+
+    writeFileSync(
+      eventPath,
+      JSON.stringify({
+        pull_request: {
+          title: "chore(deps): bump actions/setup-node from 7.1.0 to 7.2.0",
+          body: dependabotBody,
+          user: { login: "contributor" },
+        },
+      }),
+      "utf8",
+    )
+    const humanEventFail = spawnSync(
+      process.execPath,
+      [scriptPath, "--event-path", eventPath, "--diff-file", diffPath],
+      { encoding: "utf8" },
+    )
+    expect(humanEventFail.status).toBe(1)
+    expect(humanEventFail.stderr).toContain("[pr-body-section-missing]")
   })
 })
