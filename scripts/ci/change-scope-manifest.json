@@ -301,8 +301,10 @@
         "name": "server-rail",
         "prefixes": [
           "src/web/src/components/community/shell/server-rail",
+          "src/web/src/components/community/shell/offline-machine-rail-alert",
           "src/web/src/components/community/shell/rail-",
           "src/web/src/components/community/shell/sortable-server",
+          "src/web/src/hooks/community/use-offline-machines-with-active-bots",
           "src/web/src/hooks/use-server-rail-active-tab"
         ],
         "specs": [
@@ -310,7 +312,8 @@
           "08-mobile.spec.ts",
           "37-server-rail-dnd.spec.ts",
           "40-account-unread-and-rail.spec.ts",
-          "68-navigation-spotlight-overlays.spec.ts"
+          "68-navigation-spotlight-overlays.spec.ts",
+          "69-offline-machine-rail-alert-and-mention-offline.spec.ts"
         ]
       },
       {
@@ -441,7 +444,8 @@
           "55-composer-viewport-anchors.spec.ts",
           "55-history-reading-continuity.spec.ts",
           "67-chat-composer-dark-interactions.spec.ts",
-          "68-navigation-spotlight-overlays.spec.ts"
+          "68-navigation-spotlight-overlays.spec.ts",
+          "69-offline-machine-rail-alert-and-mention-offline.spec.ts"
         ]
       }
     ],

@@ -81,6 +81,7 @@ function ServerRailFrame({
   home,
   items,
   add,
+  footer,
   bottomInset,
   navRef,
   scrollRef,
@@ -92,6 +93,7 @@ function ServerRailFrame({
   home: ReactNode
   items: ReactNode
   add?: ReactNode
+  footer?: ReactNode
   bottomInset?: number
   navRef?: Ref<HTMLElement>
   scrollRef?: Ref<HTMLDivElement>
@@ -100,13 +102,16 @@ function ServerRailFrame({
   ariaHidden?: boolean
   children?: ReactNode
 }) {
+  const bottomInsetStyle = {
+    "--community-rail-bottom-inset": `${bottomInset ?? 0}px`,
+  } as CSSProperties
   return (
     <nav
       ref={navRef}
       data-alook="server-rail"
       aria-label={ariaLabel}
       aria-hidden={ariaHidden || undefined}
-      className="relative flex min-h-0 w-14 shrink-0 flex-col items-center overflow-visible pt-3"
+      className="group/rail relative flex min-h-0 w-14 shrink-0 flex-col items-center overflow-visible pt-3"
     >
       {activeTab && <ServerRailActiveTab geometry={activeTab} />}
       <div className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2">
@@ -129,15 +134,23 @@ function ServerRailFrame({
         {add && (
           <div
             data-slot="community-server-rail-add"
-            className="flex w-full shrink-0 flex-col items-center gap-2 pt-2 pb-[calc(var(--community-rail-bottom-inset)+0.5rem)]"
-            style={{
-              "--community-rail-bottom-inset": `${bottomInset ?? 0}px`,
-            } as CSSProperties}
+            className="flex w-full shrink-0 flex-col items-center gap-2 pt-2 pb-[calc(var(--community-rail-bottom-inset)+0.5rem)] group-has-[[data-slot=community-server-rail-footer]:not(:empty)]/rail:pb-2"
+            style={bottomInsetStyle}
           >
             {add}
           </div>
         )}
       </ScrollAreaRoot>
+
+      {footer && (
+        <div
+          data-slot="community-server-rail-footer"
+          className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2 pt-2 empty:hidden"
+          style={{ paddingBottom: `calc(${bottomInset ?? 0}px + 0.5rem)` }}
+        >
+          {footer}
+        </div>
+      )}
       {children}
     </nav>
   )
@@ -154,6 +167,7 @@ function ServerRailContent({
   serversLoading,
   view,
   bottomInset,
+  footer,
   onHome,
   onServer,
   onServerNavigate,
@@ -172,6 +186,7 @@ function ServerRailContent({
   serversLoading?: boolean
   view: View
   bottomInset?: number
+  footer?: ReactNode
   onHome: () => void
   onServer?: () => void
   onServerNavigate?: (id: string) => void
@@ -469,6 +484,7 @@ function ServerRailContent({
       ariaLabel="Server navigation"
       home={home}
       items={items}
+      footer={serverListPending ? undefined : footer}
       bottomInset={bottomInset}
       navRef={navRef}
       scrollRef={scrollRef}

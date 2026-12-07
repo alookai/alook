@@ -12,6 +12,7 @@ import { CommunityPendingFrame } from "./community-pending-frame"
 import { CommunityModuleRoute } from "./community-module-route"
 import { resolveCommunityModulePlan } from "@/lib/community/community-route"
 import { ServerRail } from "./server-rail"
+import { OfflineMachineRailAlert } from "./offline-machine-rail-alert"
 import { UserBar } from "./user-bar"
 import { InboxPopover } from "./community-inbox-popover"
 import { ShellFrameOverlays } from "./shell-frame-overlays"
@@ -283,7 +284,13 @@ export function ShellFrameView({
       surface={surface}
       motionKey={checkpoint.targetHref}
       mobileMotionRef={mobileMotionRef}
-      rail={<ServerRail {...rail.railProps} bottomInset={60} />}
+      rail={(
+        <ServerRail
+          {...rail.railProps}
+          bottomInset={60}
+          footer={<OfflineMachineRailAlert onOpenMachines={rail.onOpenMachines} />}
+        />
+      )}
       preserveHiddenMobileModules
       sidebar={<>
         <div

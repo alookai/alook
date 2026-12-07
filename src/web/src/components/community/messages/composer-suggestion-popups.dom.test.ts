@@ -15,7 +15,13 @@ vi.mock("@/lib/community/popup-scroll", () => ({
   nextListScrollTop: (...args: unknown[]) => mocks.nextScrollTop(...args),
 }))
 vi.mock("../avatar", () => ({
-  Avatar: ({ className }: Record<string, unknown>) => createElement("span", { className, "data-avatar": "" }),
+  Avatar: ({ className, dim, presence }: Record<string, unknown>) =>
+    createElement("span", {
+      className,
+      "data-avatar": "",
+      "data-dim": String(Boolean(dim)),
+      "data-presence": presence ? String(presence) : undefined,
+    }),
 }))
 vi.mock("../channels/channel-icon", () => ({
   ChannelIcon: (props: Record<string, unknown>) =>
@@ -567,6 +573,72 @@ describe("Composer suggestion popups", () => {
     expect(mocks.nextScrollTop).not.toHaveBeenCalled()
     expect(listScrollTop).toBe(180)
     expect(view.container.querySelectorAll('[role="option"]')).toHaveLength(12)
+    view.unmount()
+  })
+
+  it("shows Offline indicator and dims avatar only for offline members (humans and bots), hiding it for online members", () => {
+    const view = render(createElement(CommunityMentionList, {
+      state: {
+        items: [
+          { kind: "everyone", id: "everyone", label: "everyone" },
+          {
+            kind: "member",
+            id: "human-online",
+            userId: "u-human-on",
+            label: "Alice#0001",
+            name: "Alice",
+            discriminator: "0001",
+            avatar: "A",
+            status: "online",
+          },
+          {
+            kind: "member",
+            id: "human-offline",
+            userId: "u-human-off",
+            label: "Bob#0002",
+            name: "Bob",
+            discriminator: "0002",
+            avatar: "B",
+            status: "offline",
+          },
+          {
+            kind: "member",
+            id: "bot-online",
+            userId: "u-bot-on",
+            label: "Jarvis#9866",
+            name: "Jarvis",
+            discriminator: "9866",
+            avatar: "J",
+            status: "online",
+          },
+          {
+            kind: "member",
+            id: "bot-offline",
+            userId: "u-bot-off",
+            label: "abra#4242",
+            name: "abra",
+            discriminator: "4242",
+            avatar: "a",
+            status: "offline",
+          },
+        ],
+        query: "",
+        selectedIndex: 0,
+        command: vi.fn(),
+        getRect: () => rect(240),
+      },
+      presentation: { status: "ready" },
+    }))
+
+    expect(view.queryByTestId("community-mention-option-offline-human-online")).toBeNull()
+    expect(view.queryByTestId("community-mention-option-offline-bot-online")).toBeNull()
+    expect(view.getByTestId("community-mention-option-offline-human-offline")).toHaveTextContent("Offline")
+    expect(view.getByTestId("community-mention-option-offline-bot-offline")).toHaveTextContent("Offline")
+
+    const onlineAvatar = view.getByTestId("community-mention-option-human-online").querySelector("[data-avatar]")
+    const offlineAvatar = view.getByTestId("community-mention-option-bot-offline").querySelector("[data-avatar]")
+    expect(onlineAvatar).toHaveAttribute("data-dim", "false")
+    expect(offlineAvatar).toHaveAttribute("data-dim", "true")
     view.unmount()
   })
 })

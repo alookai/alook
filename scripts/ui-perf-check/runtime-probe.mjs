@@ -29,6 +29,7 @@ export const ALL_DECLARED_SURFACES = [
   'inbox_popover',
   'settings_modal',
   'quick_switcher',
+  'offline_machine_alert',
   'server_switch',
   'dm_switch',
   'window_resize',
@@ -130,7 +131,7 @@ class HttpClient {
   }
 }
 
-async function seedDataset(baseUrl) {
+async function seedDataset(baseUrl, root) {
   const owner = new HttpClient(baseUrl)
   const peer1 = new HttpClient(baseUrl)
   const peer2 = new HttpClient(baseUrl)
@@ -265,7 +266,89 @@ async function seedDataset(baseUrl) {
     await seedMessages(threadId, 15, [owner, peer1, peer2])
   }
 
+  // Ensure at least one offline machine with an active bot exists so the
+  // ServerRail offline-machine alert popover surface is probed end-to-end.
+  const machineListRes = await owner.req('GET', '/api/community/machines?view=list').catch(() => ({ machines: [] }))
+  const existingMachines = machineListRes?.machines ?? []
+  let offlineMachineId = existingMachines.find(m => m.status === 'offline' && m.hostname === 'perf-offline-host')?.id ?? null
+  let offlineMachineCredential = null
+  if (!offlineMachineId) {
+    const pair = await owner.req('POST', '/api/community/machines/pair')
+    if (pair?.tokenId) {
+      const activateRes = await fetch(`${owner.baseUrl}/api/community/daemon/activate`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${pair.tokenId}`,
+          'content-type': 'application/json',
+          origin: owner.baseUrl,
+          'x-alook-community-contract': '11',
+        },
+        body: JSON.stringify({
+          hostname: 'perf-offline-host',
+          platform: 'darwin',
+          arch: 'arm64',
+          runtimeReport: [{ id: 'codex-cli', status: 'healthy' }],
+        }),
+      })
+      if (activateRes.ok) {
+        const activated = await activateRes.json()
+        offlineMachineId = activated?.machineId ?? null
+        offlineMachineCredential = activated?.credential ?? null
+      }
+    }
+  }
+  if (offlineMachineId && offlineMachineCredential && root) {
+    const botsRes = await owner.req('GET', '/api/community/bots').catch(() => ({ bots: [] }))
+    const existingBots = botsRes?.bots ?? []
+    const hasActiveBotOnMachine = existingBots.some(b => b.machineId === offlineMachineId && b.isActive !== false)
+    if (!hasActiveBotOnMachine) {
+      const requireFromDaemon = createRequire(resolve(root, 'src/daemon/package.json'))
+      const { WebSocket } = requireFromDaemon('ws')
+      const wsUrl = `${owner.baseUrl.replace(/^http/, 'ws')}/api/ws/community-machine`
+      const socket = new WebSocket(wsUrl, {
+        headers: { authorization: `Bearer ${offlineMachineCredential}` },
+      })
+      await new Promise((resolveOpen, rejectOpen) => {
+        socket.once('open', resolveOpen)
+        socket.once('error', rejectOpen)
+      })
+      try {
+        socket.send(JSON.stringify({
+          type: 'ready',
+          hostname: 'perf-offline-host',
+          platform: 'darwin',
+          arch: 'arm64',
+          osRelease: '24.0',
+          daemonVersion: '0.1.84',
+          runtimeReport: [{ id: 'codex-cli', status: 'healthy' }],
+          runningAgents: [],
+          capabilities: ['control-heartbeat-v1'],
+        }))
+        for (let i = 0; i < 20; i++) {
+          const current = await owner.req('GET', '/api/community/machines?view=list').catch(() => ({ machines: [] }))
+          if ((current?.machines ?? []).some(m => m.id === offlineMachineId && m.status === 'online')) break
+          await new Promise(r => setTimeout(r, 100))
+        }
+        await owner.req('POST', '/api/community/bots', {
+          name: 'PerfOfflineBot',
+          machineId: offlineMachineId,
+          runtime: 'codex-cli',
+        }).catch(() => {})
+      } finally {
+        const closed = new Promise(resolveClose => socket.once('close', resolveClose))
+        socket.close()
+        await closed
+        for (let i = 0; i < 20; i++) {
+          const current = await owner.req('GET', '/api/community/machines?view=list').catch(() => ({ machines: [] }))
+          if ((current?.machines ?? []).some(m => m.id === offlineMachineId && m.status === 'offline')) break
+          await new Promise(r => setTimeout(r, 100))
+        }
+      }
+    }
+  }
+
   return {
+    offlineMachineId,
     smallCount: Math.min(smallMsgs.length, 25),
     largeCount: Math.min(largeMsgs.length, 50),
     serverA: {
@@ -521,6 +604,67 @@ export async function runQuickSwitcherProbe({
   leakProbes.push(analyzeNavigationLeak({ cycleName: 'quick_switcher_open_close', samples: switcherSamples }))
 }
 
+export async function runOfflineMachineAlertProbe({
+  page,
+  cdp,
+  coveredSurfaces,
+  scenarioTraces,
+  leakProbes,
+  settleFramesFn = settleFrames,
+  withCdpTraceFn = withCdpTrace,
+  sampleCdpMetricsFn = sampleCdpMetrics,
+}) {
+  const triggerBtn = page.locator('[data-testid="community-server-rail-offline-machines"]').first()
+  if ((await triggerBtn.count()) === 0) return
+
+  const popover = page.locator('[data-testid="community-server-rail-offline-machines-popover"]').first()
+  const ensureClosed = async () => {
+    if (await popover.isVisible().catch(() => false)) {
+      await page.keyboard.press('Escape')
+      await popover.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+      await settleFramesFn(page, 2)
+    }
+  }
+
+  // Warm up once before tracing so portal animation settles cleanly
+  await triggerBtn.click()
+  await popover.waitFor({ state: 'visible', timeout: 8000 })
+  await settleFramesFn(page, 2)
+  await page.keyboard.press('Escape')
+  await popover.waitFor({ state: 'hidden', timeout: 5000 })
+  await settleFramesFn(page, 2)
+
+  coveredSurfaces.add('offline_machine_alert')
+  const { analysis } = await withCdpTraceFn(
+    cdp,
+    page,
+    'offline_machine_alert_popover',
+    async () => {
+      await triggerBtn.click()
+      await popover.waitFor({ state: 'visible', timeout: 8000 })
+      await settleFramesFn(page, 2)
+      await page.keyboard.press('Escape')
+      await popover.waitFor({ state: 'hidden', timeout: 5000 })
+      await settleFramesFn(page, 2)
+    },
+    { beforeRetry: ensureClosed },
+  )
+  scenarioTraces.push(analysis)
+
+  // 4-cycle open -> close leak probe
+  const alertSamples = []
+  for (let c = 1; c <= 4; c++) {
+    await triggerBtn.click()
+    await popover.waitFor({ state: 'visible', timeout: 8000 })
+    await page.keyboard.press('Escape')
+    await popover.waitFor({ state: 'hidden', timeout: 5000 })
+    await settleFramesFn(page, 2)
+    const m = await sampleCdpMetricsFn(cdp)
+    alertSamples.push({ cycle: c, ...m })
+  }
+  leakProbes.push(analyzeNavigationLeak({ cycleName: 'offline_machine_alert_open_close', samples: alertSamples }))
+}
+
 export async function runMobileViewportNavigation({
   page,
   cdp,
@@ -658,7 +802,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
   const { chromium } = requireFromWeb('@playwright/test')
 
   console.error(`[ui-perf-check] Seeding runtime dataset on ${baseUrl}...`)
-  const dataset = await seedDataset(baseUrl)
+  const dataset = await seedDataset(baseUrl, root)
 
   const browser = await chromium.launch({ headless: true })
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
@@ -679,6 +823,27 @@ export async function runRuntimeProbe({ root, webUrl }) {
   const runtimeErrors = []
 
   page.on('pageerror', err => runtimeErrors.push(`pageerror: ${err.message}`))
+
+  if (dataset.offlineMachineId) {
+    const targetMachineId = dataset.offlineMachineId
+    await page.route('**/api/community/machines?view=list', async route => {
+      const response = await route.fetch()
+      if (!response.ok()) {
+        await route.fulfill({ response })
+        return
+      }
+      const body = await response.json()
+      const backdated = new Date(Date.now() - 4 * 60 * 1000).toISOString()
+      if (Array.isArray(body?.machines)) {
+        body.machines = body.machines.map(machine => (
+          machine?.id === targetMachineId && machine.status === 'offline'
+            ? { ...machine, lastSeenAt: backdated }
+            : machine
+        ))
+      }
+      await route.fulfill({ response, json: body })
+    })
+  }
 
   try {
     // Sign in via browser API
@@ -957,6 +1122,15 @@ export async function runRuntimeProbe({ root, webUrl }) {
 
     // 11b. Traced quick_switcher_spotlight (open, fuzzy type, arrow nav, close) + 4-cycle leak probe
     await runQuickSwitcherProbe({
+      page,
+      cdp,
+      coveredSurfaces,
+      scenarioTraces,
+      leakProbes,
+    })
+
+    // 11c. Traced offline_machine_alert_popover (open, inspect, close) + 4-cycle leak probe
+    await runOfflineMachineAlertProbe({
       page,
       cdp,
       coveredSurfaces,
