@@ -332,7 +332,8 @@
           "36-navigation-checkpoints-and-delete-races.spec.ts",
           "45-desktop-thread-split-view.spec.ts",
           "53-mobile-inbox-surface.spec.ts",
-          "56-inbox-friend-requests.spec.ts"
+          "56-inbox-friend-requests.spec.ts",
+          "70-ui-filters-html-quote-continuity.spec.ts"
         ]
       },
       {
@@ -352,7 +353,8 @@
           "18-new-divider-and-live-follow.spec.ts",
           "45-desktop-thread-split-view.spec.ts",
           "65-group-dm.spec.ts",
-          "66-channel-following-bots.spec.ts"
+          "66-channel-following-bots.spec.ts",
+          "70-ui-filters-html-quote-continuity.spec.ts"
         ]
       },
       {
@@ -365,7 +367,8 @@
         "specs": [
           "30-bot-lifecycle-audit-modal.spec.ts",
           "64-bot-webhooks.spec.ts",
-          "66-channel-following-bots.spec.ts"
+          "66-channel-following-bots.spec.ts",
+          "70-ui-filters-html-quote-continuity.spec.ts"
         ]
       },
       {
@@ -420,7 +423,8 @@
           "09-forum-thread.spec.ts",
           "14-forum-post-tags-presence.spec.ts",
           "27-canonical-forum-post-delete.spec.ts",
-          "28-thread-realtime-audiences.spec.ts"
+          "28-thread-realtime-audiences.spec.ts",
+          "70-ui-filters-html-quote-continuity.spec.ts"
         ]
       },
       {
@@ -445,7 +449,8 @@
           "55-history-reading-continuity.spec.ts",
           "67-chat-composer-dark-interactions.spec.ts",
           "68-navigation-spotlight-overlays.spec.ts",
-          "69-offline-machine-rail-alert-and-mention-offline.spec.ts"
+          "69-offline-machine-rail-alert-and-mention-offline.spec.ts",
+          "70-ui-filters-html-quote-continuity.spec.ts"
         ]
       }
     ],

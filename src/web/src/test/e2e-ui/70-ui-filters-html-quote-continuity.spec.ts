@@ -1,0 +1,457 @@
+import { CURRENT_COMMUNITY_FIXTURE_HEADERS, communityFixtureFetch, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
+import { expect, test } from "./_fixtures/case-fixture"
+import { composerEditable, gotoAfterUserWsAuth, ignoreNextDevToolsPointerCapture } from "./_fixtures/actions"
+import { connectMachine } from "./_fixtures/community-machine"
+import { enrollBot, prepareCase } from "./_fixtures/bot-profile-audit"
+import { tid } from "./_fixtures/testids"
+import { WEB_URL } from "./_setup/paths"
+
+const DESKTOP_VIEWPORT = { width: 1280, height: 860 }
+const MOBILE_VIEWPORT = { width: 390, height: 844 }
+
+test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, #1810)", () => {
+  test("My Bots status filter and Bot Activity event filter work on real presence and audit logs (#1795)", async ({ caseActors, caseResources }) => {
+    test.setTimeout(150_000)
+    const actors = await caseActors(["alice"])
+    const { headersFor, jsonRequest, pairMachine, createBot } = await prepareCase(actors, caseResources)
+
+    const suffix = Date.now().toString(36)
+    const { credential, machineId } = await pairMachine()
+
+    const onlineMachine = connectMachine(credential, caseResources, {
+      machineId,
+      headers: headersFor("alice"),
+    })
+    await onlineMachine.opened
+
+    const onlineBotName = `OnlineBot ${suffix}`
+    const offlineBotName = `OfflineBot ${suffix}`
+    // Create offline bot first and deactivate it so active bot count stays <= 1 (plan limit)
+    const offlineBotId = await createBot(machineId, offlineBotName)
+    await jsonRequest("alice", `/api/community/bots/${offlineBotId}/active`, {
+      method: "PATCH",
+      body: JSON.stringify({ active: false }),
+    })
+    const onlineBotId = await createBot(machineId, onlineBotName)
+    await enrollBot(credential, onlineBotId)
+
+    // Mark OnlineBot active/online and stream mixed audit event kinds over real machine WS
+    onlineMachine.socket.send(JSON.stringify({ type: "agent_activity", agentId: onlineBotId, state: "idle" }))
+    const auditEvents = [
+      {
+        eventId: `bae_err_${suffix}`,
+        event: {
+          kind: "error",
+          payload: {
+            scope: "runtime",
+            code: "runtime_error",
+            message: `Critical tool timeout ${suffix}`,
+            model: null,
+          },
+        },
+      },
+      {
+        eventId: `bae_tool_${suffix}`,
+        event: {
+          kind: "tool_call",
+          payload: { name: "inspect_layout", target: `layout-${suffix}.tsx` },
+        },
+      },
+      {
+        eventId: `bae_life_${suffix}`,
+        event: {
+          kind: "session_reset",
+          payload: { trigger: "single" },
+        },
+      },
+    ]
+    for (const item of auditEvents) {
+      onlineMachine.socket.send(JSON.stringify({
+        type: "bot_audit_event",
+        eventId: item.eventId,
+        agentId: onlineBotId,
+        sessionId: `session-${suffix}`,
+        launchId: `launch-${suffix}`,
+        event: item.event,
+      }))
+    }
+
+    // Wait until backend persists all 3 real audit events
+    await expect.poll(async () => {
+      const res = await communityFixtureFetch(`${WEB_URL}/api/community/bots/${onlineBotId}/audit-log?limit=10`, {
+        headers: headersFor("alice"),
+      })
+      if (!res.ok) return 0
+      const data = (await res.json()) as { events: unknown[] }
+      return data.events.length
+    }, { timeout: 15_000 }).toBe(3)
+
+    const { page } = await actors.asUser("alice")
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    await gotoAfterUserWsAuth(page, "/c/me/bots")
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const onlineBtn = page.getByRole("button", { name: `Chat with ${onlineBotName}`, exact: true })
+    const offlineBtn = page.getByRole("button", { name: `Chat with ${offlineBotName}`, exact: true })
+    await expect(onlineBtn).toBeVisible({ timeout: 20_000 })
+    await expect(offlineBtn).toBeVisible({ timeout: 20_000 })
+
+    // 1. My Bots status filter group (All / Online / Offline)
+    const statusFilter = page.getByRole("group", { name: "Filter bots by status" })
+    await expect(statusFilter).toBeVisible({ timeout: 10_000 })
+    await expect(statusFilter.getByRole("button", { name: /^Online 1$/ })).toBeVisible({ timeout: 15_000 })
+    await expect(statusFilter.getByRole("button", { name: /^Offline 1$/ })).toBeVisible()
+
+    await statusFilter.getByRole("button", { name: /^Online 1$/ }).click()
+    await expect(statusFilter.getByRole("button", { name: /^Online 1$/ })).toHaveAttribute("aria-pressed", "true")
+    await expect(onlineBtn).toBeVisible()
+    await expect(offlineBtn).toBeHidden()
+
+    await statusFilter.getByRole("button", { name: /^Offline 1$/ }).click()
+    await expect(statusFilter.getByRole("button", { name: /^Offline 1$/ })).toHaveAttribute("aria-pressed", "true")
+    await expect(offlineBtn).toBeVisible()
+    await expect(onlineBtn).toBeHidden()
+
+    await statusFilter.getByRole("button", { name: /^All 2$/ }).click()
+    await expect(onlineBtn).toBeVisible()
+    await expect(offlineBtn).toBeVisible()
+
+    // 2. Open Bot Activity modal and test All / Errors / Tools / Lifecycle filters
+    const onlineCard = onlineBtn.locator('xpath=ancestor::*[@data-shell="cassette"][1]')
+    await onlineCard.getByRole("button", { name: "Bot actions" }).click()
+    await page.getByRole("menuitem", { name: "View activity" }).click()
+
+    const modal = page.getByTestId(tid.botActivityModal)
+    await expect(modal).toBeVisible({ timeout: 15_000 })
+    const activityFilter = modal.getByRole("group", { name: "Filter activity events" })
+    await expect(activityFilter).toBeVisible({ timeout: 15_000 })
+
+    // All shows all 3 events
+    await expect(modal.locator('[data-activity-event-id]')).toHaveCount(3, { timeout: 15_000 })
+
+    // Errors 1 shows only the error event
+    const errorsBtn = activityFilter.getByRole("button", { name: /^Errors 1$/ })
+    await expect(errorsBtn).toBeVisible()
+    await errorsBtn.click()
+    await expect(errorsBtn).toHaveAttribute("aria-pressed", "true")
+    await expect(modal.locator('[data-activity-event-id]')).toHaveCount(1)
+    await expect(modal).toContainText(`Critical tool timeout ${suffix}`)
+
+    // Tools shows only the tool_call event
+    const toolsBtn = activityFilter.getByRole("button", { name: "Tools", exact: true })
+    await toolsBtn.click()
+    await expect(toolsBtn).toHaveAttribute("aria-pressed", "true")
+    await expect(modal.locator('[data-activity-event-id]')).toHaveCount(1)
+    await expect(modal).toContainText("inspect_layout")
+
+    // Lifecycle shows only the wake_trigger event
+    const lifecycleBtn = activityFilter.getByRole("button", { name: "Lifecycle", exact: true })
+    await lifecycleBtn.click()
+    await expect(lifecycleBtn).toHaveAttribute("aria-pressed", "true")
+    await expect(modal.locator('[data-activity-event-id]')).toHaveCount(1)
+
+    // Back to All restores all 3 rows, then Escape closes modal
+    await activityFilter.getByRole("button", { name: "All", exact: true }).click()
+    await expect(modal.locator('[data-activity-event-id]')).toHaveCount(3)
+    await page.keyboard.press("Escape")
+    await expect(modal).toBeHidden({ timeout: 10_000 })
+  })
+
+  test("Forum post creation via Ctrl+Enter, post text search, sort toggle, and tag filters work cleanly (#1786, #1795)", async ({ caseActors }) => {
+    test.setTimeout(120_000)
+    const actors = await caseActors(["alice"])
+    const { seedServer, seedChannel, seedForumThread } = actors.seed
+
+    const serverId = await seedServer("alice", `ForumFilter ${Date.now().toString(36)}`)
+    const forumId = await seedChannel("alice", serverId, "critique", "forum")
+    const betaId = await seedForumThread("alice", forumId, "Beta Telemetry Regression", "Investigating iframe quote latency")
+    const gammaId = await seedForumThread("alice", forumId, "Gamma Typography Notes", "Checking DM Mono 500 metrics")
+
+    const { page } = await actors.asUser("alice")
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${forumId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const betaCard = page.getByTestId(tid.forumThreadCard(betaId))
+    const gammaCard = page.getByTestId(tid.forumThreadCard(gammaId))
+    await expect(betaCard).toBeVisible({ timeout: 20_000 })
+    await expect(gammaCard).toBeVisible({ timeout: 20_000 })
+
+    // Tag Beta post with "urgent" so tag filter bar gets a real tag chip
+    await betaCard.hover()
+    await page.getByTestId(tid.forumThreadTagBtn(betaId)).click()
+    await expect(page.getByTestId(tid.forumTagDialog)).toBeVisible({ timeout: 10_000 })
+    await page.getByPlaceholder("Add a tag…").fill("urgent")
+    await page.getByPlaceholder("Add a tag…").press("Enter")
+    await page.keyboard.press("Escape")
+    await expect(page.getByTestId(tid.forumTagDialog)).toHaveCount(0)
+    await expect(page.getByTestId(tid.forumTagChip("urgent"))).toBeVisible({ timeout: 15_000 })
+
+    // 1. Create a new forum post via Enter (title -> body) + Control+Enter submit (#1786)
+    await page.getByTestId(tid.forumNewPost).click()
+    const titleInput = page.getByPlaceholder("New post")
+    await expect(titleInput).toBeVisible({ timeout: 10_000 })
+    await titleInput.fill("Alpha Shortcut Post")
+    await titleInput.press("Enter")
+
+    const bodyEditor = composerEditable(page)
+    await expect(bodyEditor).toBeFocused({ timeout: 5_000 })
+    await bodyEditor.pressSequentially("Submitted directly with keyboard shortcut")
+    await bodyEditor.press("Control+Enter")
+
+    // Creating a forum post enters the new thread
+    await page.waitForURL((url) => !url.pathname.endsWith(`/${forumId}`), { timeout: 20_000, waitUntil: "commit" })
+    await expect(page.getByText("Submitted directly with keyboard shortcut")).toBeVisible({ timeout: 15_000 })
+
+    // Return to forum list
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${forumId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+    const postList = page.getByTestId(tid.forumPostList)
+    await expect(postList.getByText("Alpha Shortcut Post")).toBeVisible({ timeout: 15_000 })
+    await expect(betaCard).toBeVisible()
+    await expect(gammaCard).toBeVisible()
+
+    // 2. Live search filter + clear button (#1795)
+    const searchInput = page.getByRole("textbox", { name: "Filter forum posts" })
+    await expect(searchInput).toBeVisible()
+    await searchInput.fill("Telemetry")
+    await expect(betaCard).toBeVisible()
+    await expect(gammaCard).toBeHidden()
+    await expect(postList.getByText("Alpha Shortcut Post")).toBeHidden()
+
+    await page.getByRole("button", { name: "Clear post filter" }).click()
+    await expect(searchInput).toHaveValue("")
+    await expect(gammaCard).toBeVisible()
+    await expect(postList.getByText("Alpha Shortcut Post")).toBeVisible()
+
+    // 3. Sort toggle switches Recent <-> Newest (#1795)
+    const sortBtn = page.getByRole("button", { name: "Sort posts: Recent activity" })
+    await expect(sortBtn).toBeVisible()
+    await sortBtn.click()
+    await expect(page.getByRole("button", { name: "Sort posts: Newest first" })).toBeVisible()
+
+    // 4. Tag chip filter narrows to tagged post and All restores all posts
+    await page.getByTestId(tid.forumTagChip("urgent")).click()
+    await expect(betaCard).toBeVisible()
+    await expect(gammaCard).toBeHidden()
+    await page.getByTestId(tid.forumTagAll).click()
+    await expect(gammaCard).toBeVisible()
+  })
+
+  test("inline HTML preview sandboxed iframe supports partial text selection-quote and ignores form inputs (#1810)", async ({ caseActors }) => {
+    test.setTimeout(120_000)
+    const actors = await caseActors(["alice"])
+    const { seedServer, seedChannel } = actors.seed
+
+    const serverId = await seedServer("alice", `HtmlQuote ${Date.now().toString(36)}`)
+    const channelId = await seedChannel("alice", serverId, "html-quote-lab")
+
+    const { page } = await actors.asUser("alice")
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const snippetHtml = [
+      "<!doctype html>",
+      "<html><body style='margin:0;padding:16px;font-family:sans-serif;line-height:1.6'>",
+      "<article>",
+      "<p>Alpha preamble <strong id='frag'>critical telemetry delta</strong> omega suffix.</p>",
+      "<input id='form-box' type='text' value='Ignore form input selection' style='margin-top:12px;width:240px' />",
+      "</article>",
+      "</body></html>",
+    ].join("")
+
+    const uploadRes = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/attachments`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      multipart: {
+        file: {
+          name: "telemetry-card.html",
+          mimeType: "text/html",
+          buffer: Buffer.from(snippetHtml),
+        },
+      },
+    }))
+    expect(uploadRes.status()).toBe(200)
+    const { id: attachmentId } = (await uploadRes.json()) as { id: string }
+
+    const postRes = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/messages`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      data: {
+        content: `[alook-html-preview](${attachmentId})`,
+        attachments: [attachmentId],
+      },
+    }))
+    expect(postRes.status()).toBe(201)
+
+    const previewRoot = page.getByTestId(tid.htmlPreview(attachmentId))
+    await expect(previewRoot).toBeVisible({ timeout: 20_000 })
+    await expect(previewRoot).toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
+
+    const iframeEl = page.getByTestId(tid.htmlPreviewFrame(attachmentId))
+    await expect(iframeEl).toBeVisible()
+    const frame = iframeEl.contentFrame()
+    const frag = frame.locator("#frag")
+    await expect(frag).toBeVisible({ timeout: 10_000 })
+
+    // 1. Selecting text inside a form input inside the iframe must NOT trigger the selection quote pill
+    const formBox = frame.locator("#form-box")
+    await formBox.click()
+    await formBox.evaluate((el) => {
+      const input = el as HTMLInputElement
+      input.focus()
+      input.setSelectionRange(0, input.value.length)
+      document.dispatchEvent(new Event("selectionchange"))
+    })
+    await expect(page.getByTestId(tid.messageSelectionQuotePill)).toHaveCount(0)
+
+    // 2. Real mouse-drag partial text selection across #frag inside the sandboxed iframe
+    const fragBox = await frag.boundingBox()
+    expect(fragBox).not.toBeNull()
+    const startX = fragBox!.x + 2
+    const endX = fragBox!.x + fragBox!.width - 2
+    const midY = fragBox!.y + fragBox!.height / 2
+    await page.mouse.move(startX, midY)
+    await page.mouse.down()
+    await page.mouse.move(endX, midY, { steps: 10 })
+    await page.mouse.up()
+
+    const quotePill = page.getByTestId(tid.messageSelectionQuotePill)
+    await expect(quotePill).toBeVisible({ timeout: 10_000 })
+    await quotePill.getByRole("button", { name: "Quote", exact: true }).click()
+
+    // 3. Composer sends the partial quoted snippet (and NOT full surrounding preamble/suffix)
+    const outgoingPromise = page.waitForRequest((req) => (
+      req.method() === "POST"
+      && new URL(req.url()).pathname === `/api/community/channels/${channelId}/messages`
+    ))
+    const editor = composerEditable(page)
+    await expect(editor).toBeFocused({ timeout: 5_000 })
+    await editor.pressSequentially("follow-up on partial iframe quote")
+    await editor.press("Enter")
+
+    const outgoingReq = await outgoingPromise
+    const payload = outgoingReq.postDataJSON() as { content: string }
+    expect(payload.content).toContain("critical telemetry delta")
+    expect(payload.content).not.toContain("Alpha preamble")
+    expect(payload.content).not.toContain("omega suffix")
+    expect(payload.content).toContain("follow-up on partial iframe quote")
+    await expect(page.getByTestId(tid.messageScroller)).toContainText("follow-up on partial iframe quote", { timeout: 15_000 })
+  })
+
+  test("desktop secondary Home routes lazy-load cleanly and directional channel switches settle without stuck motion (#1794)", async ({ caseActors }) => {
+    test.setTimeout(90_000)
+    const actors = await caseActors(["alice"])
+    const { seedServer, seedChannel, seedMessage } = actors.seed
+
+    const serverId = await seedServer("alice", `RouteFlow ${Date.now().toString(36)}`)
+    const chAlpha = await seedChannel("alice", serverId, "alpha-flow")
+    const chBeta = await seedChannel("alice", serverId, "beta-flow")
+    await seedMessage("alice", chAlpha, "Alpha continuity anchor message")
+    await seedMessage("alice", chBeta, "Beta continuity anchor message")
+
+    const { page } = await actors.asUser("alice")
+    const pageErrors: string[] = []
+    page.on("pageerror", (err) => pageErrors.push(err.message))
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+
+    // 1. Walk all lazy-split Home secondary routes via sidebar links
+    await gotoAfterUserWsAuth(page, "/c/me")
+    await ignoreNextDevToolsPointerCapture(page)
+    await expect(page.getByRole("textbox", { name: "Search friends" })).toBeVisible({ timeout: 15_000 })
+
+    await page.getByRole("link", { name: "Machines", exact: true }).first().click()
+    await expect(page).toHaveURL(/\/c\/me\/machines$/, { timeout: 15_000 })
+    await expect(page.getByRole("heading", { name: /No machines yet|Machines/ }).first()).toBeVisible({ timeout: 15_000 })
+
+    await page.getByRole("link", { name: "My Bots", exact: true }).first().click()
+    await expect(page).toHaveURL(/\/c\/me\/bots$/, { timeout: 15_000 })
+    await expect(page.getByRole("heading", { name: /Connect a machine first|No bots yet|My Bots/ }).first()).toBeVisible({ timeout: 15_000 })
+
+    await page.getByRole("link", { name: "Schedule", exact: true }).first().click()
+    await expect(page).toHaveURL(/\/c\/me\/schedule$/, { timeout: 15_000 })
+    await expect(page.getByRole("tablist", { name: "Schedule view" })).toBeVisible({ timeout: 15_000 })
+
+    await page.getByRole("link", { name: "Privacy", exact: true }).first().click()
+    await expect(page).toHaveURL(/\/c\/me\/privacy$/, { timeout: 15_000 })
+    await expect(page.getByRole("heading", { name: /^Privacy$/ }).first()).toBeVisible({ timeout: 15_000 })
+
+    // 2. Switch channels forward and backward and verify content swaps cleanly and motion settles
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${chAlpha}`)
+    await ignoreNextDevToolsPointerCapture(page)
+    await expect(page.getByTestId(tid.messageScroller)).toContainText("Alpha continuity anchor message", { timeout: 15_000 })
+
+    await page.getByRole("link", { name: "beta-flow" }).first().click()
+    await expect(page).toHaveURL(new RegExp(`/${chBeta}$`), { timeout: 15_000 })
+    await expect(page.getByTestId(tid.messageScroller)).toContainText("Beta continuity anchor message", { timeout: 15_000 })
+
+    await page.getByRole("link", { name: "alpha-flow" }).first().click()
+    await expect(page).toHaveURL(new RegExp(`/${chAlpha}$`), { timeout: 15_000 })
+    await expect(page.getByTestId(tid.messageScroller)).toContainText("Alpha continuity anchor message", { timeout: 15_000 })
+
+    // Main content surface must settle at full opacity with no lingering transform
+    await expect.poll(async () => page.evaluate(() => {
+      const main = document.getElementById("community-main-content")
+      if (!main) return null
+      const style = getComputedStyle(main)
+      return { opacity: Number(style.opacity), transform: style.transform }
+    }), { timeout: 5_000 }).toEqual({ opacity: 1, transform: "none" })
+
+    expect(pageErrors).toEqual([])
+  })
+
+  test("mobile 44px touch targets meet layout contract and WS offline outage shows Connection lost and recovers live delivery (#1786, #1790)", async ({ caseActors }) => {
+    test.setTimeout(120_000)
+    const actors = await caseActors(["alice", "bob"])
+    const { seedServer, seedJoinServer, seedChannel, seedMessage } = actors.seed
+
+    const serverId = await seedServer("alice", `TouchWs ${Date.now().toString(36)}`)
+    await seedJoinServer("alice", "bob", serverId)
+    const channelId = await seedChannel("alice", serverId, "touch-ws")
+    await seedMessage("bob", channelId, "Baseline message before offline outage")
+
+    const { page, context } = await actors.asUser("alice")
+    actors.onCleanup(() => context.setOffline(false))
+
+    // 1. Mobile viewport touch-target height check (#1786: >= 44px on Back & sidebar server header trigger)
+    await page.setViewportSize(MOBILE_VIEWPORT)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const backBtn = page.getByRole("button", { name: "Back" }).first()
+    await expect(backBtn).toBeVisible({ timeout: 15_000 })
+    const backBox = await backBtn.boundingBox()
+    expect(backBox).not.toBeNull()
+    expect(backBox!.height).toBeGreaterThanOrEqual(44)
+    expect(backBox!.width).toBeGreaterThanOrEqual(44)
+
+    await backBtn.click()
+    const serverHeaderBtn = page.getByRole("button", { name: /TouchWs/ }).first()
+    await expect(serverHeaderBtn).toBeVisible({ timeout: 10_000 })
+    const serverHeaderBox = await serverHeaderBtn.boundingBox()
+    expect(serverHeaderBox).not.toBeNull()
+    expect(serverHeaderBox!.height).toBeGreaterThanOrEqual(44)
+
+    // 2. Real WS offline -> Connection lost banner -> reconnect -> live delivery resumes (#1790)
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+    await expect(page.getByTestId(tid.messageScroller)).toContainText("Baseline message before offline outage", { timeout: 15_000 })
+
+    // Drop network cleanly; after COMMUNITY_WS_FAILED_AFTER_MS (30s), Connection lost overlay mounts
+    await context.setOffline(true)
+    const reconnectOverlay = page.getByTestId(tid.wsReconnectOverlay)
+    await expect(reconnectOverlay).toBeVisible({ timeout: 45_000 })
+    await expect(reconnectOverlay).toHaveAttribute("data-ws-status", "failed")
+    await expect(reconnectOverlay).toContainText("Connection lost")
+    // Existing messages remain readable while offline
+    await expect(page.getByTestId(tid.messageScroller)).toContainText("Baseline message before offline outage")
+
+    // Restore network -> browser online event auto-reconnects WS and dismisses the banner (#1790)
+    await context.setOffline(false)
+    await expect(reconnectOverlay).toBeHidden({ timeout: 20_000 })
+
+    const postRecoveryText = `Recovered live message ${Date.now().toString(36)}`
+    await seedMessage("bob", channelId, postRecoveryText)
+    await expect(page.getByTestId(tid.messageScroller)).toContainText(postRecoveryText, { timeout: 20_000 })
+  })
+})
