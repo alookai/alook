@@ -5,7 +5,10 @@ Run `pnpm check:db-queries` after `pnpm install --frozen-lockfile`. This runs th
 ```sh
 pnpm check:db-queries community-bot.test.ts machine-plan-limits.integration.test.ts
 pnpm check:db-queries --require-complete
+pnpm check:db-queries --bench
 ```
+
+`hot-path-budgets.test.ts` runs automatically inside `db-tool-integration` on every `pnpm check:db-queries` invocation, executing real production query functions against migrated SQLite (without `ANALYZE`/`STAT4`) and enforcing hardware-independent budgets (SQL count, zero-write no-op guards, dead-index absence, and `EXPLAIN QUERY PLAN` index selection). Pass `--bench` to run the same production hot paths at 50k-row scale and write `.ci/db-query-check/bench.json`.
 
 Before a complete backend run, build existing prerequisites with `pnpm --filter @alook/agent-driver build`, as CI does. Normal test commands do not enable instrumentation.
 
