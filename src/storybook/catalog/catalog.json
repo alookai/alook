@@ -5893,7 +5893,8 @@
         "QuickSwitcherDialog",
         "QuickSwitcherLeading",
         "QuickSwitcherPalette",
-        "QuickSwitcherPaletteBody"
+        "QuickSwitcherPaletteBody",
+        "QuickSwitcherRowMeta"
       ],
       "kind": "composition",
       "examples": [

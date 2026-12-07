@@ -435,14 +435,14 @@ function InboxEmptyCard({
   description: string
 }) {
   return (
-    <div className="pointer-events-none relative flex min-h-0 flex-col overflow-visible">
+    <div data-fanned="false" className={cn(styles.deckRoot, "pointer-events-none relative flex min-h-0 flex-col overflow-visible")}>
       <div
         className={cn(
           "pointer-events-none relative flex min-h-0 flex-col overflow-visible",
           styles.deckContainer,
         )}
       >
-        <div className={cn(styles.deckViewport, "pointer-events-none w-full shrink-0")}>
+        <div className={cn(styles.deckViewport, "pointer-events-none min-h-0 w-full shrink")}>
           <div
             data-slot="inbox-empty-card"
             className={cn(
@@ -475,7 +475,7 @@ function InboxEmptyCard({
           </div>
         </div>
       </div>
-      <div className="pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5" />
+      <div className={cn("pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5", styles.deckDotsRow)} />
     </div>
   )
 }
@@ -488,14 +488,14 @@ function AttentionLoadError({
   retrying?: boolean
 }) {
   return (
-    <div className="pointer-events-none relative flex min-h-0 flex-col overflow-visible">
+    <div data-fanned="false" className={cn(styles.deckRoot, "pointer-events-none relative flex min-h-0 flex-col overflow-visible")}>
       <div
         className={cn(
           "pointer-events-none relative flex min-h-0 flex-col overflow-visible",
           styles.deckContainer,
         )}
       >
-        <div className={cn(styles.deckViewport, "pointer-events-none w-full shrink-0")}>
+        <div className={cn(styles.deckViewport, "pointer-events-none min-h-0 w-full shrink")}>
           <div
             role="alert"
             className={cn(
@@ -532,7 +532,7 @@ function AttentionLoadError({
           </div>
         </div>
       </div>
-      <div className="pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5" />
+      <div className={cn("pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5", styles.deckDotsRow)} />
     </div>
   )
 }
@@ -1927,10 +1927,11 @@ function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: boolean 
     <div
       role="status"
       aria-label="Loading unread channels"
-      className="pointer-events-none relative flex min-h-0 flex-col overflow-visible"
+      data-fanned="false"
+      className={cn(styles.deckRoot, "pointer-events-none relative flex min-h-0 flex-col overflow-visible")}
     >
       <div className={cn("relative flex min-h-0 flex-col", styles.deckContainer)}>
-        <div className={cn(styles.deckViewport, "w-full shrink-0")}>
+        <div className={cn(styles.deckViewport, "min-h-0 w-full shrink")}>
           <div
             aria-hidden="true"
             className={cn(
@@ -2002,7 +2003,7 @@ function InboxUnreadsSkeleton({ showComposer = true }: { showComposer?: boolean 
           </div>
         </div>
       </div>
-      <div aria-hidden="true" className="flex min-h-10 shrink-0 items-center justify-center pt-2 pb-0.5">
+      <div aria-hidden="true" className={cn("flex min-h-10 shrink-0 items-center justify-center pt-2 pb-0.5", styles.deckDotsRow)}>
         <div className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-2", styles.floatingPill)}>
           <Skeleton className="size-1.5 rounded-full" />
           <Skeleton className="size-1.5 rounded-full opacity-50" />

@@ -28,14 +28,15 @@ const SAMPLE_ITEMS: QuickSwitcherItem[] = [
   { id: "ch:1", kind: "channel", label: "design-chat", subtitle: "Alook", serverId: "s1", serverInitial: "A", href: "/c/channels/s1/ch1" },
   { id: "ch:2", kind: "forum", label: "design-issues", subtitle: "Alook", serverId: "s1", serverInitial: "A", href: "/c/channels/s1/ch2" },
   { id: "th:1", kind: "thread", label: "Spotlight motion spec", subtitle: "Alook", parentChannelName: "design-issues", serverId: "s1", serverInitial: "A", href: "/c/channels/s1/th1" },
-  { id: "dm:1", kind: "dm", label: "Alice", href: "/c/me/dm1", keywords: "Alice#0001" },
-  { id: "server:1", kind: "server", label: "Alook", serverId: "s1", serverInitial: "A", href: "/c/channels/s1" },
+  { id: "dm:1", kind: "dm", label: "Alice", discriminator: "0001", href: "/c/me/dm1", keywords: "Alice#0001" },
+  { id: "gdm:1", kind: "group_dm", label: "Design Crew", memberCount: 4, href: "/c/me/gdm1" },
+  { id: "server:1", kind: "server", label: "Alook", discriminator: "5620", serverId: "s1", serverInitial: "A", href: "/c/channels/s1" },
 ]
 
 describe("QuickSwitcherPalette", () => {
   it("supports multi-token queries, prefix sigils (/, #, @), threads, and keyword matches", () => {
     const ranked = filterQuickSwitcherItems(SAMPLE_ITEMS, "design")
-    expect(ranked.map((item) => item.label)).toEqual(["design-chat", "design-issues", "Spotlight motion spec"])
+    expect(ranked.map((item) => item.label)).toEqual(["Design Crew", "design-chat", "design-issues", "Spotlight motion spec"])
 
     const multiToken = filterQuickSwitcherItems(SAMPLE_ITEMS, "alook chat")
     expect(multiToken.map((item) => item.label)).toEqual(["design-chat"])
@@ -63,20 +64,55 @@ describe("QuickSwitcherPalette", () => {
     expect(keyword.map((item) => item.label)).toEqual(["My Bots"])
   })
 
-  it("enforces per-section quotas on empty query so many DMs never crowd out channels", () => {
-    const manyDms: QuickSwitcherItem[] = Array.from({ length: 45 }, (_, i) => ({
-      id: `dm:${i}`,
-      kind: "dm",
-      label: `Person ${i}`,
-      href: `/c/me/dm${i}`,
-    }))
-    const withChannel: QuickSwitcherItem[] = [
-      ...manyDms,
-      { id: "ch:general", kind: "channel", label: "general", subtitle: "Alook", serverId: "s1", serverInitial: "A", href: "/c/channels/s1/c1" },
+  it("orders empty query by top-10 MRU visit footprint first, fills remaining rows by recency, and rejects scattered fuzzy noise", () => {
+    const items: QuickSwitcherItem[] = [
+      { id: "ch:old", kind: "channel", label: "old-room", subtitle: "Alook", href: "/c/channels/s1/old", recentAt: 100 },
+      { id: "dm:recent", kind: "dm", label: "Alice", discriminator: "6011", href: "/c/me/dm_alice", visitedRank: 0, recentAt: 500 },
+      { id: "ch:design", kind: "channel", label: "ui-review", subtitle: "Alook", href: "/c/channels/s1/ui-review", visitedRank: 2, recentAt: 300 },
+      { id: "ch:board", kind: "channel", label: "release-board", subtitle: "Alook", href: "/c/channels/s1/board", visitedRank: 1, recentAt: 400 },
+      { id: "th:noise", kind: "thread", label: "feat(daemon): unify agent-fallback-client", subtitle: "Alook", parentChannelName: "bug-tracker", href: "/c/channels/s1/th_noise", recentAt: 900 },
     ]
-    const defaults = filterQuickSwitcherItems(withChannel, "")
-    expect(defaults.some((item) => item.id === "ch:general")).toBe(true)
-    expect(defaults.filter((item) => item.kind === "dm")).toHaveLength(5)
+    const defaults = filterQuickSwitcherItems(items, "")
+    expect(defaults.slice(0, 3).map((item) => item.id)).toEqual(["dm:recent", "ch:board", "ch:design"])
+    expect(defaults[3]?.id).toBe("th:noise")
+
+    // Scattered mid-word match ("alic" across "agent-fallback-client") must not pollute "alic" search results
+    const aliceResults = filterQuickSwitcherItems(items, "alic")
+    expect(aliceResults.map((item) => item.id)).toEqual(["dm:recent"])
+  })
+
+  it("renders flat self-contained rows with no grouping titles, touch-safe scroll container, and ignores touch pointermove", () => {
+    render(
+      <QuickSwitcherPalette
+        items={SAMPLE_ITEMS}
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    )
+
+    // No grouping section headers (Channels / Threads / Direct Messages / Servers / Home)
+    expect(screen.queryByRole("group")).toBeNull()
+
+    // Self-contained row metadata & type labels
+    const options = screen.getAllByRole("option")
+    expect(options.length).toBe(SAMPLE_ITEMS.length)
+    expect(screen.getByText("#0001")).toBeInTheDocument()
+    expect(screen.getByText("Direct message")).toBeInTheDocument()
+    expect(screen.getByText("Group · 4 members")).toBeInTheDocument()
+    expect(screen.getByText("Alook › design-issues")).toBeInTheDocument()
+
+    // Scroll container opts out of Drawer horizontal swipe capture so mobile touch scroll works natively
+    const listbox = screen.getByRole("listbox", { name: "Quick Switcher results" })
+    const scrollRoot = listbox.closest('[data-slot="scroll-area"]')
+    const scrollViewport = listbox.closest('[data-slot="scroll-area-viewport"]')
+    expect(scrollRoot).toHaveAttribute("data-base-ui-swipe-ignore", "")
+    expect(scrollViewport?.className).toContain("touch-pan-y")
+
+    // Touch pointermove must not hijack active option selection while scrolling
+    const secondBtn = options[1]!.querySelector("button")!
+    fireEvent.pointerMove(secondBtn, { clientX: 120, clientY: 220, pointerType: "touch" })
+    expect(options[0]).toHaveAttribute("aria-selected", "true")
+    expect(options[1]).toHaveAttribute("aria-selected", "false")
   })
 
   it("filters live, ignores WebKit IME keyCode 229, ignores stationary pointer, and navigates with ArrowDown + Enter", () => {
@@ -97,7 +133,7 @@ describe("QuickSwitcherPalette", () => {
 
     fireEvent.change(input, { target: { value: "design" } })
     const options = screen.getAllByRole("option")
-    expect(options).toHaveLength(3)
+    expect(options).toHaveLength(4)
     expect(options[0]).toHaveAttribute("aria-selected", "true")
 
     // WebKit IME composing Enter (keyCode 229) must not commit selection
@@ -115,7 +151,7 @@ describe("QuickSwitcherPalette", () => {
     expect(options[1]).toHaveAttribute("aria-selected", "true")
 
     fireEvent.keyDown(input, { key: "Enter" })
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith(SAMPLE_ITEMS[3])
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(SAMPLE_ITEMS[2])
     expect(onClose).toHaveBeenCalledOnce()
   })
 
