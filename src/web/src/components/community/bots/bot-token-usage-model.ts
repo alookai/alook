@@ -83,7 +83,7 @@ export type BotBreakdownRankItem = {
   estimatedCost: EstimatedCostSummary
 }
 
-export type AgentUsageRankItem = {
+type AgentUsageRankItem = {
   backendId: string
   label: string
   botCount: number
@@ -118,7 +118,7 @@ export type AgentUsageRankItem = {
   }>
 }
 
-export type ModelUsageRankItem = {
+type ModelUsageRankItem = {
   key: string
   backendId: string
   backendLabel: string
@@ -516,25 +516,13 @@ export function rollupBotUsage(
         addCostSample(dayCost, bp.knownTotal, estimate)
       }
 
-      const key = breakdownModelKey(entry.backendId, entry.model)
-      const prev = breakdownTotals.get(key)
-      if (prev) {
-        if (!bp.unavailable) {
-          prev.total += bp.knownTotal
-          addCostSample(prev.cost, bp.knownTotal, estimate)
-        }
-        if (bp.activeMsKnown) prev.activeMs += bp.activeMs
-      } else {
-        const entryCost = createCostAccumulator()
-        if (!bp.unavailable) addCostSample(entryCost, bp.knownTotal, estimate)
-        breakdownTotals.set(key, {
-          backendId: entry.backendId,
-          model: entry.model,
-          total: bp.unavailable ? 0 : bp.knownTotal,
-          activeMs: bp.activeMsKnown ? bp.activeMs : 0,
-          cost: entryCost,
-        })
-      }
+      addRankedSubTotal(
+        breakdownTotals,
+        breakdownModelKey(entry.backendId, entry.model),
+        () => ({ backendId: entry.backendId, model: entry.model }),
+        bp,
+        estimate,
+      )
     }
     if (!p.unavailable && p.knownTotal > dayAttributed) {
       addUnpricedTokens(dayCost, p.knownTotal - dayAttributed)
@@ -821,6 +809,117 @@ type DayTotals = {
   cost: CostAccumulator
 }
 
+type BreakdownPresentation = ReturnType<typeof breakdownMetricsPresentation>
+type BreakdownCostEstimate = ReturnType<typeof estimateBreakdownCostUsd>
+
+type RankedSubTotal = {
+  total: number
+  activeMs: number
+  cost: CostAccumulator
+}
+
+function createDayTotals(): DayTotals {
+  return {
+    total: 0,
+    input: 0,
+    output: 0,
+    cache: 0,
+    hasTokens: false,
+    activeMs: 0,
+    hasActiveMs: false,
+    cost: createCostAccumulator(),
+  }
+}
+
+function addBreakdownMetrics(
+  target: DayTotals,
+  bp: BreakdownPresentation,
+  estimate: BreakdownCostEstimate,
+) {
+  if (!bp.unavailable) {
+    target.hasTokens = true
+    target.total += bp.knownTotal
+    target.input += bp.input
+    target.output += bp.output
+    target.cache += bp.cache
+    addCostSample(target.cost, bp.knownTotal, estimate)
+  }
+  if (bp.activeMsKnown) {
+    target.hasActiveMs = true
+    target.activeMs += bp.activeMs
+  }
+}
+
+function addDayMetrics(
+  byDay: Map<string, DayTotals>,
+  day: string,
+  bp: BreakdownPresentation,
+  estimate: BreakdownCostEstimate,
+) {
+  let entry = byDay.get(day)
+  if (!entry) {
+    entry = createDayTotals()
+    byDay.set(day, entry)
+  }
+  addBreakdownMetrics(entry, bp, estimate)
+}
+
+function addRankedSubTotal<T extends RankedSubTotal>(
+  map: Map<string, T>,
+  key: string,
+  createBase: () => Omit<T, keyof RankedSubTotal>,
+  bp: BreakdownPresentation,
+  estimate: BreakdownCostEstimate,
+) {
+  let entry = map.get(key)
+  if (!entry) {
+    entry = {
+      ...createBase(),
+      total: 0,
+      activeMs: 0,
+      cost: createCostAccumulator(),
+    } as T
+    map.set(key, entry)
+  }
+  if (!bp.unavailable) {
+    entry.total += bp.knownTotal
+    addCostSample(entry.cost, bp.knownTotal, estimate)
+  }
+  if (bp.activeMsKnown) entry.activeMs += bp.activeMs
+}
+
+function summarizeTimelineBucket(
+  entry: DayTotals & { byDay: Map<string, DayTotals> },
+  windowTimeline: Array<{ day: string; period: "closed" | "in_progress" }>,
+  attributedTotal: number,
+  attributedActiveMs: number,
+) {
+  const days = buildWindowTimelineDays(windowTimeline, entry.byDay)
+  const newest = days.at(-1)
+  const tokenDataDays = countTokenDataDays(days)
+  const activeTimeDataDays = countActiveTimeDataDays(days)
+  return {
+    total: entry.total,
+    input: entry.input,
+    output: entry.output,
+    cache: entry.cache,
+    cacheSharePct: computeCacheSharePct(entry.total, entry.cache),
+    todayTotal: newest && !newest.unavailable ? newest.total : null,
+    dailyAvg: tokenDataDays > 0 ? entry.total / tokenDataDays : 0,
+    tokenDataDays,
+    hasKnownData: entry.hasTokens,
+    sharePct: attributedTotal > 0 ? Math.round((entry.total / attributedTotal) * 100) : 0,
+    activeMs: entry.activeMs,
+    todayActiveMs: newest && !newest.activeUnavailable ? newest.activeMs : null,
+    dailyAvgActiveMs: activeTimeDataDays > 0 ? entry.activeMs / activeTimeDataDays : 0,
+    activeTimeDataDays,
+    hasActiveTimeData: entry.hasActiveMs,
+    activeSharePct: attributedActiveMs > 0 ? Math.round((entry.activeMs / attributedActiveMs) * 100) : 0,
+    estimatedCost: finalizeCostSummary(entry.cost),
+    days,
+  }
+}
+
 function buildWindowTimelineDays(
   dayOrder: Array<{ day: string; period: "closed" | "in_progress" }>,
   byDay: Map<string, DayTotals>,
@@ -866,33 +965,17 @@ export function rollupBreakdownsUsage(
   const supported = bots.filter(botParticipatesInUsage)
   const timelineByDay = new Map<string, "closed" | "in_progress">()
 
-  const agents = new Map<string, {
+  const agents = new Map<string, DayTotals & {
     backendId: string
     botIds: Set<string>
-    modelKeys: Map<string, { model: string | null; total: number; activeMs: number; cost: CostAccumulator }>
-    total: number
-    input: number
-    output: number
-    cache: number
-    hasTokens: boolean
-    activeMs: number
-    hasActiveMs: boolean
-    cost: CostAccumulator
+    modelKeys: Map<string, RankedSubTotal & { model: string | null }>
     byDay: Map<string, DayTotals>
   }>()
-  const models = new Map<string, {
+  const models = new Map<string, DayTotals & {
     key: string
     backendId: string
     model: string | null
-    botTotals: Map<string, { id: string; name: string; image: string | null; total: number; activeMs: number; cost: CostAccumulator }>
-    total: number
-    input: number
-    output: number
-    cache: number
-    hasTokens: boolean
-    activeMs: number
-    hasActiveMs: boolean
-    cost: CostAccumulator
+    botTotals: Map<string, RankedSubTotal & { id: string; name: string; image: string | null }>
     byDay: Map<string, DayTotals>
   }>()
 
@@ -928,151 +1011,42 @@ export function rollupBreakdownsUsage(
         let agent = agents.get(entry.backendId)
         if (!agent) {
           agent = {
+            ...createDayTotals(),
             backendId: entry.backendId,
             botIds: new Set(),
             modelKeys: new Map(),
-            total: 0,
-            input: 0,
-            output: 0,
-            cache: 0,
-            hasTokens: false,
-            activeMs: 0,
-            hasActiveMs: false,
-            cost: createCostAccumulator(),
             byDay: new Map(),
           }
           agents.set(entry.backendId, agent)
         }
         agent.botIds.add(bot.id)
-        if (!bp.unavailable) {
-          agent.hasTokens = true
-          agent.total += bp.knownTotal
-          agent.input += bp.input
-          agent.output += bp.output
-          agent.cache += bp.cache
-          addCostSample(agent.cost, bp.knownTotal, estimate)
-        }
-        if (bp.activeMsKnown) {
-          agent.hasActiveMs = true
-          agent.activeMs += bp.activeMs
-        }
-        const agentDay = agent.byDay.get(day.day) ?? {
-          total: 0,
-          input: 0,
-          output: 0,
-          cache: 0,
-          hasTokens: false,
-          activeMs: 0,
-          hasActiveMs: false,
-          cost: createCostAccumulator(),
-        }
-        if (!bp.unavailable) {
-          agentDay.hasTokens = true
-          agentDay.total += bp.knownTotal
-          agentDay.input += bp.input
-          agentDay.output += bp.output
-          agentDay.cache += bp.cache
-          addCostSample(agentDay.cost, bp.knownTotal, estimate)
-        }
-        if (bp.activeMsKnown) {
-          agentDay.hasActiveMs = true
-          agentDay.activeMs += bp.activeMs
-        }
-        agent.byDay.set(day.day, agentDay)
+        addBreakdownMetrics(agent, bp, estimate)
+        addDayMetrics(agent.byDay, day.day, bp, estimate)
 
         const modelKey = breakdownModelKey(entry.backendId, entry.model)
-        const agentModel = agent.modelKeys.get(modelKey)
-        if (agentModel) {
-          if (!bp.unavailable) {
-            agentModel.total += bp.knownTotal
-            addCostSample(agentModel.cost, bp.knownTotal, estimate)
-          }
-          if (bp.activeMsKnown) agentModel.activeMs += bp.activeMs
-        } else {
-          const cost = createCostAccumulator()
-          if (!bp.unavailable) addCostSample(cost, bp.knownTotal, estimate)
-          agent.modelKeys.set(modelKey, {
-            model: entry.model,
-            total: bp.unavailable ? 0 : bp.knownTotal,
-            activeMs: bp.activeMsKnown ? bp.activeMs : 0,
-            cost,
-          })
-        }
+        addRankedSubTotal(agent.modelKeys, modelKey, () => ({ model: entry.model }), bp, estimate)
 
         let modelEntry = models.get(modelKey)
         if (!modelEntry) {
           modelEntry = {
+            ...createDayTotals(),
             key: modelKey,
             backendId: entry.backendId,
             model: entry.model,
             botTotals: new Map(),
-            total: 0,
-            input: 0,
-            output: 0,
-            cache: 0,
-            hasTokens: false,
-            activeMs: 0,
-            hasActiveMs: false,
-            cost: createCostAccumulator(),
             byDay: new Map(),
           }
           models.set(modelKey, modelEntry)
         }
-        if (!bp.unavailable) {
-          modelEntry.hasTokens = true
-          modelEntry.total += bp.knownTotal
-          modelEntry.input += bp.input
-          modelEntry.output += bp.output
-          modelEntry.cache += bp.cache
-          addCostSample(modelEntry.cost, bp.knownTotal, estimate)
-        }
-        if (bp.activeMsKnown) {
-          modelEntry.hasActiveMs = true
-          modelEntry.activeMs += bp.activeMs
-        }
-        const modelDay = modelEntry.byDay.get(day.day) ?? {
-          total: 0,
-          input: 0,
-          output: 0,
-          cache: 0,
-          hasTokens: false,
-          activeMs: 0,
-          hasActiveMs: false,
-          cost: createCostAccumulator(),
-        }
-        if (!bp.unavailable) {
-          modelDay.hasTokens = true
-          modelDay.total += bp.knownTotal
-          modelDay.input += bp.input
-          modelDay.output += bp.output
-          modelDay.cache += bp.cache
-          addCostSample(modelDay.cost, bp.knownTotal, estimate)
-        }
-        if (bp.activeMsKnown) {
-          modelDay.hasActiveMs = true
-          modelDay.activeMs += bp.activeMs
-        }
-        modelEntry.byDay.set(day.day, modelDay)
-
-        const modelBot = modelEntry.botTotals.get(bot.id)
-        if (modelBot) {
-          if (!bp.unavailable) {
-            modelBot.total += bp.knownTotal
-            addCostSample(modelBot.cost, bp.knownTotal, estimate)
-          }
-          if (bp.activeMsKnown) modelBot.activeMs += bp.activeMs
-        } else {
-          const cost = createCostAccumulator()
-          if (!bp.unavailable) addCostSample(cost, bp.knownTotal, estimate)
-          modelEntry.botTotals.set(bot.id, {
-            id: bot.id,
-            name: bot.name,
-            image: bot.image,
-            total: bp.unavailable ? 0 : bp.knownTotal,
-            activeMs: bp.activeMsKnown ? bp.activeMs : 0,
-            cost,
-          })
-        }
+        addBreakdownMetrics(modelEntry, bp, estimate)
+        addDayMetrics(modelEntry.byDay, day.day, bp, estimate)
+        addRankedSubTotal(
+          modelEntry.botTotals,
+          bot.id,
+          () => ({ id: bot.id, name: bot.name, image: bot.image }),
+          bp,
+          estimate,
+        )
       }
       attributedTotal += dayAttributed
       if (!dayPres.unavailable && dayPres.knownTotal > dayAttributed) {
@@ -1094,96 +1068,50 @@ export function rollupBreakdownsUsage(
 
   const byAgent: AgentUsageRankItem[] = [...agents.values()]
     .sort((a, b) => b.total - a.total || b.activeMs - a.activeMs || runtimeLabel(a.backendId).localeCompare(runtimeLabel(b.backendId)))
-    .map((entry) => {
-      const days = buildWindowTimelineDays(windowTimeline, entry.byDay)
-      const newest = days.at(-1)
-      const tokenDataDays = countTokenDataDays(days)
-      const activeTimeDataDays = countActiveTimeDataDays(days)
-      return {
-        backendId: entry.backendId,
-        label: runtimeLabel(entry.backendId),
-        botCount: entry.botIds.size,
-        modelCount: entry.modelKeys.size,
-        total: entry.total,
-        input: entry.input,
-        output: entry.output,
-        cache: entry.cache,
-        cacheSharePct: computeCacheSharePct(entry.total, entry.cache),
-        todayTotal: newest && !newest.unavailable ? newest.total : null,
-        dailyAvg: tokenDataDays > 0 ? entry.total / tokenDataDays : 0,
-        tokenDataDays,
-        hasKnownData: entry.hasTokens,
-        sharePct: attributedTotal > 0 ? Math.round((entry.total / attributedTotal) * 100) : 0,
-        activeMs: entry.activeMs,
-        todayActiveMs: newest && !newest.activeUnavailable ? newest.activeMs : null,
-        dailyAvgActiveMs: activeTimeDataDays > 0 ? entry.activeMs / activeTimeDataDays : 0,
-        activeTimeDataDays,
-        hasActiveTimeData: entry.hasActiveMs,
-        activeSharePct: attributedActiveMs > 0 ? Math.round((entry.activeMs / attributedActiveMs) * 100) : 0,
-        estimatedCost: finalizeCostSummary(entry.cost),
-        days,
-        byModel: [...entry.modelKeys.entries()]
-          .sort(([, a], [, b]) => b.total - a.total || b.activeMs - a.activeMs || formatBreakdownModelLabel(a.model).localeCompare(formatBreakdownModelLabel(b.model)))
-          .map(([key, modelRow]) => ({
-            key,
-            model: modelRow.model,
-            label: formatBreakdownModelLabel(modelRow.model),
-            total: modelRow.total,
-            sharePct: entry.total > 0 ? Math.round((modelRow.total / entry.total) * 100) : 0,
-            activeMs: modelRow.activeMs,
-            activeSharePct: entry.activeMs > 0 ? Math.round((modelRow.activeMs / entry.activeMs) * 100) : 0,
-            estimatedCost: finalizeCostSummary(modelRow.cost),
-          })),
-      }
-    })
+    .map((entry) => ({
+      backendId: entry.backendId,
+      label: runtimeLabel(entry.backendId),
+      botCount: entry.botIds.size,
+      modelCount: entry.modelKeys.size,
+      ...summarizeTimelineBucket(entry, windowTimeline, attributedTotal, attributedActiveMs),
+      byModel: [...entry.modelKeys.entries()]
+        .sort(([, a], [, b]) => b.total - a.total || b.activeMs - a.activeMs || formatBreakdownModelLabel(a.model).localeCompare(formatBreakdownModelLabel(b.model)))
+        .map(([key, modelRow]) => ({
+          key,
+          model: modelRow.model,
+          label: formatBreakdownModelLabel(modelRow.model),
+          total: modelRow.total,
+          sharePct: entry.total > 0 ? Math.round((modelRow.total / entry.total) * 100) : 0,
+          activeMs: modelRow.activeMs,
+          activeSharePct: entry.activeMs > 0 ? Math.round((modelRow.activeMs / entry.activeMs) * 100) : 0,
+          estimatedCost: finalizeCostSummary(modelRow.cost),
+        })),
+    }))
 
   const byModel: ModelUsageRankItem[] = [...models.values()]
     .sort((a, b) => b.total - a.total || b.activeMs - a.activeMs || formatBreakdownModelLabel(a.model).localeCompare(formatBreakdownModelLabel(b.model)) || a.backendId.localeCompare(b.backendId))
-    .map((entry) => {
-      const days = buildWindowTimelineDays(windowTimeline, entry.byDay)
-      const newest = days.at(-1)
-      const tokenDataDays = countTokenDataDays(days)
-      const activeTimeDataDays = countActiveTimeDataDays(days)
-      return {
-        key: entry.key,
-        backendId: entry.backendId,
-        backendLabel: runtimeLabel(entry.backendId),
-        model: entry.model,
-        label: formatBreakdownModelLabel(entry.model),
-        botCount: entry.botTotals.size,
-        total: entry.total,
-        input: entry.input,
-        output: entry.output,
-        cache: entry.cache,
-        cacheSharePct: computeCacheSharePct(entry.total, entry.cache),
-        todayTotal: newest && !newest.unavailable ? newest.total : null,
-        dailyAvg: tokenDataDays > 0 ? entry.total / tokenDataDays : 0,
-        tokenDataDays,
-        hasKnownData: entry.hasTokens,
-        sharePct: attributedTotal > 0 ? Math.round((entry.total / attributedTotal) * 100) : 0,
-        activeMs: entry.activeMs,
-        todayActiveMs: newest && !newest.activeUnavailable ? newest.activeMs : null,
-        dailyAvgActiveMs: activeTimeDataDays > 0 ? entry.activeMs / activeTimeDataDays : 0,
-        activeTimeDataDays,
-        hasActiveTimeData: entry.hasActiveMs,
-        activeSharePct: attributedActiveMs > 0 ? Math.round((entry.activeMs / attributedActiveMs) * 100) : 0,
-        pricing: resolveModelPricing(entry.model, entry.backendId),
-        estimatedCost: finalizeCostSummary(entry.cost),
-        days,
-        byBot: [...entry.botTotals.values()]
-          .sort((a, b) => b.total - a.total || b.activeMs - a.activeMs || a.name.localeCompare(b.name))
-          .map((botRow) => ({
-            id: botRow.id,
-            name: botRow.name,
-            image: botRow.image,
-            total: botRow.total,
-            sharePct: entry.total > 0 ? Math.round((botRow.total / entry.total) * 100) : 0,
-            activeMs: botRow.activeMs,
-            activeSharePct: entry.activeMs > 0 ? Math.round((botRow.activeMs / entry.activeMs) * 100) : 0,
-            estimatedCost: finalizeCostSummary(botRow.cost),
-          })),
-      }
-    })
+    .map((entry) => ({
+      key: entry.key,
+      backendId: entry.backendId,
+      backendLabel: runtimeLabel(entry.backendId),
+      model: entry.model,
+      label: formatBreakdownModelLabel(entry.model),
+      botCount: entry.botTotals.size,
+      pricing: resolveModelPricing(entry.model, entry.backendId),
+      ...summarizeTimelineBucket(entry, windowTimeline, attributedTotal, attributedActiveMs),
+      byBot: [...entry.botTotals.values()]
+        .sort((a, b) => b.total - a.total || b.activeMs - a.activeMs || a.name.localeCompare(b.name))
+        .map((botRow) => ({
+          id: botRow.id,
+          name: botRow.name,
+          image: botRow.image,
+          total: botRow.total,
+          sharePct: entry.total > 0 ? Math.round((botRow.total / entry.total) * 100) : 0,
+          activeMs: botRow.activeMs,
+          activeSharePct: entry.activeMs > 0 ? Math.round((botRow.activeMs / entry.activeMs) * 100) : 0,
+          estimatedCost: finalizeCostSummary(botRow.cost),
+        })),
+    }))
 
   return {
     byAgent,

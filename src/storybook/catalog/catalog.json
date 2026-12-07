@@ -2366,7 +2366,6 @@
       "application": "Web",
       "candidates": [
         "ActiveTimeFooterBar",
-        "AgentUsageDetailDialog",
         "BotTokenUsagePanel",
         "BotTokenUsageSkeleton",
         "BotUsageDetailDialog",
@@ -2376,11 +2375,15 @@
         "EstimatedCostPill",
         "InteractiveUsageChart",
         "LeaderboardMetricCell",
+        "LeaderboardRowButton",
         "MachineUsageDetailDialog",
-        "ModelUsageDetailDialog",
+        "ProviderBadgeIcon",
         "RankBadge",
         "RetroStepMeter",
-        "TokenMixShareBar"
+        "TokenMixShareBar",
+        "TokenSeriesDetailDialog",
+        "UsageDetailDialogShell",
+        "UsageDetailRankedRows"
       ],
       "kind": "composition",
       "examples": [
