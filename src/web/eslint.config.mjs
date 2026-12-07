@@ -1414,16 +1414,12 @@ const eslintConfig = defineConfig([
     // Rule boundary: static SVG artwork/brand logos and homepage demo-window/terminal
     // mockups intentionally own fixed palettes outside app theme tokens.
     files: [
-      "src/components/home-pet/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
       "src/components/brand/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
       "src/components/provider-logo.tsx",
       "src/components/community/bots/webhook-provider-icon.tsx",
       "src/components/community/shell/animated-alook-logo.tsx",
       "src/components/community/onboarding-tiles/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
       "src/components/home/landing-sky.tsx",
-      "src/components/home/demo-pad/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
-      "src/components/home/demo-window.tsx",
-      "src/components/home/architecture-overview.tsx",
     ],
     rules: {
       "shadcn/no-raw-colors": "off",
