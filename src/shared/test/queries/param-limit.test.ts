@@ -411,20 +411,20 @@ describe("high-cardinality query bind matrix", () => {
     expect(reactionCapture.statements.map(({ params }) => params.length)).toEqual([100, 25]);
   });
 
-  it("uses 100-server chunks and a single covering access lookup before the visibility merge", async () => {
+  it("uses a single json_each server lookup and covering access lookup before the visibility merge", async () => {
     const memberships = Array.from({ length: 125 }, (_, index) => [`server_${index}`]);
-    const capture = makeD1Capture([memberships, [], [], []]);
+    const capture = makeD1Capture([memberships, [], []]);
 
     await channelQueries.listVisibleChannelIdsForUser(capture.db as never, "user_1");
 
-    expect(capture.statements.map(({ params }) => params.length)).toEqual([1, 100, 25, 2]);
+    expect(capture.statements.map(({ params }) => params.length)).toEqual([1, 2, 1]);
     for (const { params } of capture.statements) {
       expect(params.length).toBeLessThanOrEqual(D1_MAX_BIND_PARAMS);
     }
 
-    const topCapture = makeD1Capture([memberships, [], [], []]);
+    const topCapture = makeD1Capture([memberships, [], []]);
     await channelQueries.listVisibleTopLevelChannelsForUser(topCapture.db as never, "user_1");
-    expect(topCapture.statements.map(({ params }) => params.length)).toEqual([1, 100, 25, 2]);
+    expect(topCapture.statements.map(({ params }) => params.length)).toEqual([1, 2, 1]);
     for (const { params } of topCapture.statements) {
       expect(params.length).toBeLessThanOrEqual(D1_MAX_BIND_PARAMS);
     }

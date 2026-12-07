@@ -153,6 +153,7 @@ export const mockInsertBotAuditModelChanged = vi.fn<(db: unknown, data: unknown)
 export const mockInsertBotAuditProviderChanged = vi.fn<(db: unknown, data: unknown) => Promise<{ id: string; createdAt: string } | null>>().mockResolvedValue(null)
 export const mockTouchBotRefreshContext = vi.fn<(db: unknown, botId: string, now: string) => Promise<void>>().mockResolvedValue(undefined)
 export const mockTouchBotRefreshContextForAuditEventStatement = vi.fn().mockReturnValue({ __stmt: "touch-awake" })
+export const mockRecordBotModelObservation = vi.fn<(...a: unknown[]) => Promise<void>>().mockResolvedValue(undefined)
 export const mockUpdateProfile = vi
   .fn<(db: unknown, userId: string, data: { statusEmoji?: string | null; statusText?: string | null }) => Promise<unknown>>()
   .mockResolvedValue({})
@@ -529,6 +530,7 @@ vi.mock("@alook/shared", async () => {
         touchBotRefreshContext: (...a: [unknown, string, string]) => mockTouchBotRefreshContext(...a),
         touchBotRefreshContextForAuditEventStatement: (...a: [unknown, string, string, string]) =>
           mockTouchBotRefreshContextForAuditEventStatement(...a),
+        recordBotModelObservation: (...a: unknown[]) => mockRecordBotModelObservation(...a),
       },
       communityBotAuditLog: {
         insertBotActivityEventAndPrune: (...a: any[]) => mockInsertBotActivityEventAndPrune(...a),

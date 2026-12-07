@@ -1,4 +1,4 @@
-import { and, eq, gt, desc, inArray, isNull, exists, sql } from "drizzle-orm"
+import { and, eq, gt, lt, or, desc, inArray, isNull, exists, sql } from "drizzle-orm"
 import { jsonTextSet } from "../_json-set";
 import {
   communityMachineToken,
@@ -365,6 +365,8 @@ export async function reconcileBotActivityFromRunningAgents(
  * Look up a credential by its sha256 hash (full 64 hex chars). Returns
  * null if unknown or revoked. Bumps `last_used_at` on hit (best-effort).
  */
+const CREDENTIAL_LAST_USED_THROTTLE_MS = 5 * 60 * 1000;
+
 export async function findCredentialByHash(
   db: Database,
   hash: string
@@ -382,6 +384,7 @@ export async function findCredentialByHash(
       machineId: communityMachineCredential.machineId,
       credentialHash: communityMachineCredential.credentialHash,
       doName: communityMachineCredential.doName,
+      lastUsedAt: communityMachineCredential.lastUsedAt,
     })
     .from(communityMachineCredential)
     .innerJoin(user, eq(user.id, communityMachineCredential.userId))
@@ -394,17 +397,30 @@ export async function findCredentialByHash(
     )
     .limit(1);
   if (rows.length === 0) return null;
-  const nowIso = new Date().toISOString();
-  await db
-    .update(communityMachineCredential)
-    .set({ lastUsedAt: nowIso })
-    .where(eq(communityMachineCredential.id, rows[0]!.id));
+  const row = rows[0]!;
+  const nowMs = Date.now();
+  const cutoffIso = new Date(nowMs - CREDENTIAL_LAST_USED_THROTTLE_MS).toISOString();
+  if (!row.lastUsedAt || row.lastUsedAt < cutoffIso) {
+    const nowIso = new Date(nowMs).toISOString();
+    await db
+      .update(communityMachineCredential)
+      .set({ lastUsedAt: nowIso })
+      .where(
+        and(
+          eq(communityMachineCredential.id, row.id),
+          or(
+            isNull(communityMachineCredential.lastUsedAt),
+            lt(communityMachineCredential.lastUsedAt, cutoffIso),
+          ),
+        ),
+      );
+  }
   return {
-    credentialId: rows[0]!.id,
-    userId: rows[0]!.userId,
-    machineId: rows[0]!.machineId,
-    credentialHash: rows[0]!.credentialHash,
-    doName: rows[0]!.doName,
+    credentialId: row.id,
+    userId: row.userId,
+    machineId: row.machineId,
+    credentialHash: row.credentialHash,
+    doName: row.doName,
   };
 }
 

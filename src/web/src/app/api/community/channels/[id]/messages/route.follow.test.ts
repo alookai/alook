@@ -129,6 +129,7 @@ describe("POST /api/community/channels/resolve/messages channel follow transitio
     expect(mockBuildSetBotChannelFollowStatement).toHaveBeenCalledWith(expect.anything(), {
       botId: "bot_1",
       channelId: "ch_1",
+      serverId: "srv_1",
     })
     const createArg = mockCreateCommunityMessage.mock.calls[0]?.[0] as { extraStatementsForMessage?: (id: string) => unknown[] }
     expect(createArg.extraStatementsForMessage?.("msg_6")).toEqual([{ kind: "set_follow_stmt" }])
@@ -267,6 +268,7 @@ describe("POST /api/community/channels/resolve/messages channel follow transitio
     expect(mockBuildSetBotChannelFollowStatement).toHaveBeenCalledWith(expect.anything(), {
       botId: "bot_1",
       channelId: "thread_10",
+      serverId: "srv_1",
     })
     expect(await startRes.json()).toMatchObject({
       state: "sent",

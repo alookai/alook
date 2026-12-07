@@ -17,7 +17,7 @@ import { PARTICIPANT_SOURCE, type ParticipantSource } from "../../../constants/c
 import { visibilityIsDmParticipant, visibilityIsGroupMember, ROLES } from "../../../utils/community-roles"
 import { formatHandle } from "../../../lib/discriminator";
 import { user } from "../../schema";
-import { chunk, D1_MAX_IN_PARAMS, maxInParams, maxRowsPerInsert } from "../_chunk";
+import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert } from "../_chunk";
 import { jsonTextSet } from "../_json-set";
 import { dmPeerReadableSql } from "./dm";
 import type { ChannelCategoryMove } from "../../../community-channel-order";
@@ -1417,28 +1417,26 @@ async function resolveVisibleChannelIdSet(
   if (serverIds.length === 0) return visible;
 
   const uniqueServerIds = [...new Set(serverIds)];
+  const serverIdSet = jsonTextSet(db, uniqueServerIds).as("visible_server_ids");
   const [rows, memberChannelIds] = await Promise.all([
-    Promise.all(
-      chunk(uniqueServerIds, maxInParams(0)).map((ids) =>
-        db
-          .select({
-            id: communityChannel.id,
-            type: communityChannel.type,
-            categoryId: communityChannel.categoryId,
-            categoryPrivate: communityCategory.private,
-            creatorId: communityChannel.creatorId,
-            parentChannelId: communityChannel.parentChannelId,
-          })
-          .from(communityChannel)
-          .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
-          .where(
-            and(
-              inArray(communityChannel.serverId, ids),
-              ...(topLevelOnly ? [isNull(communityChannel.parentChannelId)] : [])
-            )
-          )
-      )
-    ).then((batches) => batches.flat()),
+    db
+      .select({
+        id: communityChannel.id,
+        type: communityChannel.type,
+        categoryId: communityChannel.categoryId,
+        categoryPrivate: communityCategory.private,
+        creatorId: communityChannel.creatorId,
+        parentChannelId: communityChannel.parentChannelId,
+      })
+      .from(serverIdSet)
+      .crossJoin(communityChannel)
+      .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
+      .where(
+        and(
+          eq(communityChannel.serverId, serverIdSet.value),
+          ...(topLevelOnly ? [isNull(communityChannel.parentChannelId)] : [])
+        )
+      ),
     listAccessMemberChannelIds(db, userId),
   ]);
 
@@ -1483,30 +1481,28 @@ export async function listVisibleTopLevelChannelsForUser(
       ).map((m) => m.serverId);
   if (uniqueServerIds.length === 0) return [];
 
+  const serverIdSet = jsonTextSet(db, uniqueServerIds).as("top_level_server_ids");
   const [rows, memberChannelIds] = await Promise.all([
-    Promise.all(
-      chunk(uniqueServerIds, maxInParams(0)).map((ids) =>
-        db
-          .select({
-            id: communityChannel.id,
-            type: communityChannel.type,
-            serverId: communityChannel.serverId,
-            categoryId: communityChannel.categoryId,
-            categoryPrivate: communityCategory.private,
-            creatorId: communityChannel.creatorId,
-            parentChannelId: communityChannel.parentChannelId,
-            archived: communityChannel.archived,
-          })
-          .from(communityChannel)
-          .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
-          .where(
-            and(
-              inArray(communityChannel.serverId, ids),
-              isNull(communityChannel.parentChannelId),
-            ),
-          ),
+    db
+      .select({
+        id: communityChannel.id,
+        type: communityChannel.type,
+        serverId: communityChannel.serverId,
+        categoryId: communityChannel.categoryId,
+        categoryPrivate: communityCategory.private,
+        creatorId: communityChannel.creatorId,
+        parentChannelId: communityChannel.parentChannelId,
+        archived: communityChannel.archived,
+      })
+      .from(serverIdSet)
+      .crossJoin(communityChannel)
+      .leftJoin(communityCategory, eq(communityCategory.id, communityChannel.categoryId))
+      .where(
+        and(
+          eq(communityChannel.serverId, serverIdSet.value),
+          isNull(communityChannel.parentChannelId),
+        ),
       ),
-    ).then((batches) => batches.flat()),
     listAccessMemberChannelIds(db, userId),
   ]);
 

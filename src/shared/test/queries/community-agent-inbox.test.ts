@@ -64,7 +64,8 @@ describe("listAccessVisibleChannelIdsForUser", () => {
     ])
     await expect(agentInbox.listAccessVisibleChannelIdsForUser(db, "bot_1"))
       .resolves.toEqual(["ch_1", "dm_1"])
-    expect(db.select).toHaveBeenCalledTimes(5)
+    // 5 executed DB queries + 1 embedded jsonTextSet subquery builder.
+    expect(db.select).toHaveBeenCalledTimes(6)
   })
 });
 

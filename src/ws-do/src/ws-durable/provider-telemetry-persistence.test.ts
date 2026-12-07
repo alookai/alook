@@ -144,7 +144,10 @@ describe("provider telemetry persistence SQL", () => {
     };
 
     run(prepareUsageUpsert(db, "machine_1", first, "2026-08-28T10:00:00.000Z"));
-    run(prepareUsageUpsert(db, "machine_1", replacement, "2026-08-28T11:00:00.000Z"));
+    const duplicateFirst = run(prepareUsageUpsert(db, "machine_1", first, "2026-08-28T10:05:00.000Z"));
+    expect(duplicateFirst.changes).toBe(0);
+    const changed = run(prepareUsageUpsert(db, "machine_1", replacement, "2026-08-28T11:00:00.000Z"));
+    expect(changed.changes).toBe(1);
 
     expect(sqlite.prepare(`
       SELECT input_tokens, output_tokens, cache_tokens, active_ms, breakdowns
@@ -202,10 +205,16 @@ describe("provider telemetry persistence SQL", () => {
       run(prepareUsageUpsert(db, "machine_1", snapshot, "2026-08-29T16:00:01.000Z"));
     }
 
-    run(prepareMachineTimeZoneUpdate(db, {
+    const firstTz = run(prepareMachineTimeZoneUpdate(db, {
       machineId: "machine_1",
       userId: "owner_1",
     }, "Asia/Shanghai"));
+    expect(firstTz.changes).toBe(1);
+    const duplicateTz = run(prepareMachineTimeZoneUpdate(db, {
+      machineId: "machine_1",
+      userId: "owner_1",
+    }, "Asia/Shanghai"));
+    expect(duplicateTz.changes).toBe(0);
     run(prepareUsagePrune(db, "machine_1", "bot_1", "2026-08-22"));
 
     expect(sqlite.prepare(`

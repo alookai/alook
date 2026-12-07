@@ -242,6 +242,7 @@ export async function handleBotSend(
               queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
                 botId: botUserId,
                 channelId: threadId,
+                serverId,
               }),
             ],
           }
@@ -472,7 +473,11 @@ export async function handleBotSend(
   const followStatements = body.follow
     ? [
         body.follow === "start"
-          ? queries.communityBotFollow.buildSetBotChannelFollowStatement(db, { botId: botUserId, channelId })
+          ? queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
+              botId: botUserId,
+              channelId,
+              serverId: "serverId" in target ? target.serverId : null,
+            })
           : queries.communityBotFollow.buildClearBotChannelFollowStatement(db, { botId: botUserId, channelId }),
       ]
     : []

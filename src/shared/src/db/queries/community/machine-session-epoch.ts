@@ -135,28 +135,85 @@ async function transitionLiveLease(
   if (existing.length === 0) return { type: "stale_epoch" };
 
   const prior = existing[0]!;
-  const values = command.type === "ready"
-    ? {
-        hostname: command.metadata.hostname ?? prior.hostname,
-        displayName: command.metadata.hostname !== undefined ? command.metadata.hostname : prior.displayName,
-        platform: command.metadata.platform ?? prior.platform,
-        arch: command.metadata.arch ?? prior.arch,
-        osRelease: command.metadata.osRelease ?? prior.osRelease,
-        daemonVersion: command.metadata.daemonVersion ?? prior.daemonVersion,
-        timeZone: command.metadata.timeZone ?? prior.timeZone,
-        metadata: command.metadata.metadata !== undefined
-          ? command.metadata.metadata
-          : prior.metadata,
-        availableRuntimes: command.metadata.availableRuntimes !== undefined
-          ? command.metadata.availableRuntimes
-          : prior.availableRuntimes,
+  let fastReadyMissed = false;
+  const values = (() => {
+    if (command.type === "ready") {
+      const nextHostname = command.metadata.hostname ?? prior.hostname;
+      const nextDisplayName = command.metadata.hostname !== undefined ? command.metadata.hostname : prior.displayName;
+      const nextPlatform = command.metadata.platform ?? prior.platform;
+      const nextArch = command.metadata.arch ?? prior.arch;
+      const nextOsRelease = command.metadata.osRelease ?? prior.osRelease;
+      const nextDaemonVersion = command.metadata.daemonVersion ?? prior.daemonVersion;
+      const nextTimeZone = command.metadata.timeZone ?? prior.timeZone;
+      const nextMetadata = command.metadata.metadata !== undefined
+        ? command.metadata.metadata
+        : prior.metadata;
+      const nextAvailableRuntimes = command.metadata.availableRuntimes !== undefined
+        ? command.metadata.availableRuntimes
+        : prior.availableRuntimes;
+      return {
+        hostname: nextHostname,
+        displayName: nextDisplayName,
+        platform: nextPlatform,
+        arch: nextArch,
+        osRelease: nextOsRelease,
+        daemonVersion: nextDaemonVersion,
+        timeZone: nextTimeZone,
+        metadata: nextMetadata,
+        availableRuntimes: nextAvailableRuntimes,
         status: "online" as const,
         lastSeenAt: nowIso,
         updatedAt: nowIso,
-      }
-    : command.type === "renew"
+      };
+    }
+    return command.type === "renew"
       ? { status: "online" as const, lastSeenAt: nowIso, updatedAt: nowIso }
       : { status: "offline" as const, lastSeenAt: nowIso, updatedAt: nowIso };
+  })();
+
+  if (
+    command.type === "ready"
+    && prior.status === "online"
+    && prior.lastSeenAt !== null
+    && "hostname" in values
+    && values.hostname === prior.hostname
+    && values.displayName === prior.displayName
+    && values.platform === prior.platform
+    && values.arch === prior.arch
+    && values.osRelease === prior.osRelease
+    && values.daemonVersion === prior.daemonVersion
+    && values.timeZone === prior.timeZone
+    && values.metadata === prior.metadata
+    && JSON.stringify(values.availableRuntimes) === JSON.stringify(prior.availableRuntimes)
+  ) {
+    const fastReadyRows = await db
+      .update(communityMachine)
+      .set({ lastSeenAt: nowIso })
+      .where(
+        and(
+          eq(communityMachine.id, prior.id),
+          eq(communityMachine.status, "online"),
+          currentEpochGuard,
+        ),
+      )
+      .returning();
+    if (fastReadyRows.length > 0) {
+      return {
+        type: "transitioned",
+        machine: fastReadyRows[0] as MachineRow,
+        priorLastSeenAt: prior.lastSeenAt,
+        priorAvailableRuntimes: prior.availableRuntimes,
+        priorDaemonVersion: prior.daemonVersion,
+        priorStatus: "online",
+      };
+    }
+    // 0 rows means either the epoch was revoked OR status concurrently flipped
+    // offline between SELECT and UPDATE. Fall through to the full ready UPDATE
+    // (with plan-quota check, without status='online') so a concurrent offline
+    // race recovers instead of falsely kicking a live daemon with stale_epoch.
+    fastReadyMissed = true;
+  }
+
   const statusGuard = command.type === "close" || command.type === "expire"
     ? eq(communityMachine.status, "online")
     : undefined;
@@ -177,7 +234,8 @@ async function transitionLiveLease(
       ),
     )
     .returning();
-  const rows = command.type === "ready"
+  const shouldRecordFunnel = command.type === "ready" && prior.lastSeenAt === null;
+  const rows = shouldRecordFunnel
     ? ((await db.batch([
         transition,
         recordRuntimeConnectedStatement(db, {
@@ -196,7 +254,7 @@ async function transitionLiveLease(
     priorLastSeenAt: prior.lastSeenAt,
     priorAvailableRuntimes: prior.availableRuntimes,
     priorDaemonVersion: prior.daemonVersion,
-    priorStatus: (prior.status as "online" | "offline") ?? "offline",
+    priorStatus: fastReadyMissed ? "offline" : ((prior.status as "online" | "offline") ?? "offline"),
   };
 }
 

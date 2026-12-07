@@ -232,11 +232,30 @@ describe("communityBotFollow queries (real migrations)", () => {
       expect((await q.listFollowingBotsForChannel(db, "ch_group")).map((b) => b.id)).toEqual(["bot_1"])
 
       // Server-scoped and DM-scoped batch sidebar queries (single D1 query each).
-      const srvRows = await q.listFollowingBotsForServer(db, "srv_1", "owner_1")
+      const capturedSql: Array<{ query: string; params: unknown[] }> = []
+      const loggedDb = drizzle(sqlite, {
+        logger: {
+          logQuery(query, params) {
+            capturedSql.push({ query, params })
+          },
+        },
+      }) as unknown as Database
+      const srvRows = await q.listFollowingBotsForServer(loggedDb, "srv_1", "owner_1")
       expect(srvRows.map((r) => `${r.channelId}:${r.id}`).sort()).toEqual([
         "ch_pub:bot_1",
         "ch_pub:bot_other_machine",
       ])
+      expect(capturedSql).toHaveLength(1)
+      const plan = sqlite
+        .prepare(`EXPLAIN QUERY PLAN ${capturedSql[0]!.query}`)
+        .all(...(capturedSql[0]!.params as never[])) as Array<{ detail: string }>
+      expect(plan.some((p) => p.detail.includes("idx_bot_channel_follow_server"))).toBe(true)
+
+      const storedServerIds = sqlite
+        .prepare("SELECT channel_id, server_id FROM community_bot_channel_follow ORDER BY channel_id, bot_id")
+        .all() as Array<{ channel_id: string; server_id: string | null }>
+      expect(storedServerIds.find((r) => r.channel_id === "ch_pub")?.server_id).toBe("srv_1")
+      expect(storedServerIds.find((r) => r.channel_id === "ch_dm")?.server_id).toBeNull()
       const dmRowsOwner = await q.listFollowingBotsForUserDms(db, "owner_1")
       expect(dmRowsOwner.map((r) => `${r.channelId}:${r.id}`)).toEqual(["ch_group:bot_1"])
       const dmRowsPeer = await q.listFollowingBotsForUserDms(db, "peer_1")
