@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentDriverHost, AgentMessage, PreparedExecutionResource } from "@alook/agent-driver/host";
+import type {
+  AgentDriverHost,
+  AgentMessage,
+  DeliveryBatchPreparationContext,
+  PreparedExecutionResource,
+} from "@alook/agent-driver/host";
 import type { HostLaunchContext } from "./hostContext.js";
 import { buildGitIdentityEnv, readHostGitIdentity } from "../drivers/gitIdentityEnv.js";
 import { withoutNpmExecPackage } from "../npmEnvironment.js";
@@ -25,7 +30,10 @@ export function createDaemonAgentDriverHost(
   ctx: HostLaunchContext,
   onRawLine?: (line: string) => void,
   onRawStderr?: (text: string) => void,
-  prepareDeliveryBatch?: (messages: readonly AgentMessage[]) => Promise<readonly AgentMessage[]>,
+  prepareDeliveryBatch?: (
+    messages: readonly AgentMessage[],
+    context?: DeliveryBatchPreparationContext,
+  ) => Promise<readonly AgentMessage[]>,
 ): AgentDriverHost {
   return {
     async prepareExecution() {

@@ -246,6 +246,7 @@ function normalizeTerminationSemantics(value: unknown): TraceTerminationSemantic
 }
 export type DeliveryBatchPreparer = (
   messages: readonly AgentMessage[],
+  context?: { readonly delivery: "prompt" | "steer" },
 ) => Promise<readonly AgentMessage[]>;
 export type SessionFactory = (args: {
   agentId: string;
@@ -1525,11 +1526,12 @@ export class AgentProcessManager {
         if (session && this.canSend(effect.agentId)) {
           const owner = this.activeSpawnState.get(effect.agentId);
           const exactOwner = owner?.session === session ? owner : undefined;
+          const hasInitialRoot = exactOwner?.activeSpan != null;
           const needsAsyncPrep = Boolean(
             exactOwner
             && !this.opts.sessionSupportsBatchPreparation
             && (
-              (this.opts.prepareUnreadDelivery && effect.message.includeWakeFooter)
+              (this.opts.prepareUnreadDelivery && effect.message.includeWakeFooter && !hasInitialRoot)
               || this.deliveryPreparationTails.has(effect.agentId)
             ),
           );
@@ -1540,7 +1542,7 @@ export class AgentProcessManager {
             this.beginPendingDelivery(exactOwner, baseId, effect.message, initialDeliveryMode, null);
             this.enqueueDeliveryStep(effect.agentId, async () => {
               let prepared: PreparedUnreadDelivery | null = null;
-              if (effect.message.includeWakeFooter && this.opts.prepareUnreadDelivery) {
+              if (effect.message.includeWakeFooter && this.opts.prepareUnreadDelivery && exactOwner.activeSpan == null) {
                 try {
                   prepared = await this.opts.prepareUnreadDelivery(
                     effect.agentId,
@@ -2382,7 +2384,7 @@ export class AgentProcessManager {
       }
     };
     const prepareDeliveryBatch: DeliveryBatchPreparer | undefined = this.opts.prepareUnreadDelivery
-      ? async (batch) => {
+      ? async (batch, context) => {
           const unreadIndices: number[] = [];
           for (let i = 0; i < batch.length; i += 1) {
             if (state.pendingUnreadMessages.has(batch[i]!.id)) {
@@ -2408,11 +2410,21 @@ export class AgentProcessManager {
               state.inputDeliveries.delete(dupId);
             }
           }
+          const isSteerDelivery = context?.delivery === "steer";
           let prepared: PreparedUnreadDelivery;
-          try {
-            prepared = await this.opts.prepareUnreadDelivery!(agentId, representativeMsg, fallbackTypingChannels);
-          } catch {
+          if (isSteerDelivery) {
+            state.pendingUnreadMessages.set(keptId, {
+              ...representativeMsg,
+              id: keptId,
+              typingChannels: fallbackTypingChannels,
+            });
             prepared = { kind: "deliver", text: representativeMsg.text, includeWakeFooter: true };
+          } else {
+            try {
+              prepared = await this.opts.prepareUnreadDelivery!(agentId, representativeMsg, fallbackTypingChannels);
+            } catch {
+              prepared = { kind: "deliver", text: representativeMsg.text, includeWakeFooter: true };
+            }
           }
           if (
             this.shuttingDown

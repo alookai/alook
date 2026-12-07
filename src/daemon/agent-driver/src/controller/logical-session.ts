@@ -614,11 +614,14 @@ implements AgentSession<Specs, Id> {
     return { status: "queued", reason, commandId: message.id };
   }
 
-  private async prepareBatchForDelivery(messages: readonly AgentMessage[]): Promise<AgentMessage[]> {
+  private async prepareBatchForDelivery(
+    messages: readonly AgentMessage[],
+    delivery: "prompt" | "steer",
+  ): Promise<AgentMessage[]> {
     const hook = this.host.prepareDeliveryBatch;
     if (!hook) return [...messages];
     try {
-      return [...await hook(messages)];
+      return [...await hook(messages, { delivery })];
     } catch {
       return [...messages];
     }
@@ -632,7 +635,7 @@ implements AgentSession<Specs, Id> {
     if (this.host.prepareDeliveryBatch) {
       this.preparingTurn = true;
       try {
-        messages = await this.prepareBatchForDelivery(rawMessages);
+        messages = await this.prepareBatchForDelivery(rawMessages, delivery);
       } finally {
         this.preparingTurn = false;
       }
@@ -1313,7 +1316,7 @@ implements AgentSession<Specs, Id> {
       this.safeBoundaryDelivery = delivery;
       const rawMessages = items.map((item) => item.message);
       const messages = this.host.prepareDeliveryBatch
-        ? await this.prepareBatchForDelivery(rawMessages)
+        ? await this.prepareBatchForDelivery(rawMessages, "steer")
         : rawMessages;
       if (delivery.finalized || this.activeTurn !== activeTurn || this.state === "closed" || this.state === "stopping" || this.finishing) {
         if (this.safeBoundaryDelivery === delivery) this.safeBoundaryDelivery = undefined;
@@ -1720,7 +1723,7 @@ implements AgentSession<Specs, Id> {
         }
         const rawMessages = batch.map((entry) => entry.message);
         const messages = this.host.prepareDeliveryBatch
-          ? await this.prepareBatchForDelivery(rawMessages)
+          ? await this.prepareBatchForDelivery(rawMessages, "steer")
           : rawMessages;
         if (this.activeTurn !== activeTurn) {
           throw driverError(

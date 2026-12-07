@@ -8,6 +8,7 @@ export type {
   AgentDriverHost,
   CreateAgentDriverSdkOptions,
   DefaultAgentDriverHostOptions,
+  DeliveryBatchPreparationContext,
   PrepareExecutionInput,
   PrepareExecutionResult,
   PreparedExecutionResource,

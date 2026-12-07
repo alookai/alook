@@ -760,6 +760,10 @@ export interface PreparedExecutionResource {
   }): Promise<void>;
 }
 
+export interface DeliveryBatchPreparationContext {
+  readonly delivery: "prompt" | "steer";
+}
+
 export interface AgentDriverHost {
   prepareExecution(input: PrepareExecutionInput): Promise<PrepareExecutionResult>;
   /**
@@ -768,7 +772,10 @@ export interface AgentDriverHost {
    * safe-boundary flush, or steer flush). May transform, coalesce, or drop
    * stale placeholder messages while preserving other items in the batch.
    */
-  prepareDeliveryBatch?(messages: readonly AgentMessage[]): Promise<readonly AgentMessage[]>;
+  prepareDeliveryBatch?(
+    messages: readonly AgentMessage[],
+    context?: DeliveryBatchPreparationContext,
+  ): Promise<readonly AgentMessage[]>;
   onRawOutput(event: RawOutputEvent): void;
   now(): number;
   createId(): string;
