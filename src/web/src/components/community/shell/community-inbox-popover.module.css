@@ -111,6 +111,14 @@
   background: rgb(0 0 0 / 0.52);
 }
 
+.deckRoot {
+  min-width: 0;
+}
+
+.deckDotsRow {
+  min-width: 0;
+}
+
 .deckContainer {
   padding: 72px 16px 4px;
 }
@@ -142,11 +150,73 @@
   --fan-b3: 1;
   position: relative;
   height: min(
-    max(0px, calc(var(--app-native-window-height, 100dvh) * 0.75 - 10.75rem)),
-    max(10.5rem, calc(var(--app-overlay-safe-height, 100dvh) - 14.5rem))
+    max(0px, calc(var(--app-native-window-height, 100lvh) * 0.75 - 10.75rem)),
+    max(10.5rem, calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 3.75rem)) - 10.5rem))
   );
   touch-action: pan-y;
   overscroll-behavior: contain;
+}
+
+:global([data-inbox-keyboard-expanded="true"]) .deckContainer {
+  padding: 4px 16px 4px;
+}
+
+:global([data-inbox-keyboard-expanded="true"]) .deckViewport {
+  --fan-y1: -6px;
+  --fan-y2: -10px;
+  --fan-y3: -12px;
+  height: max(10.5rem, calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 0.5rem)) - 5.5rem));
+}
+
+:global([data-inbox-keyboard-expanded="true"]) .deckRoot[data-fanned="false"] .deckViewport {
+  height: max(10.5rem, calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 0.5rem)) - 3.75rem));
+}
+
+:global([data-inbox-keyboard-expanded="true"]) .deckSlot:not([data-deck-slot="0"]) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+:global([data-inbox-keyboard-expanded="true"]) .deckDotsRow {
+  min-height: 1.75rem;
+  padding-top: 0.25rem;
+  padding-bottom: 0;
+}
+
+:global([data-inbox-keyboard-expanded="true"]) .deckRoot[data-fanned="false"] .deckDotsRow {
+  display: none;
+}
+
+@media (max-width: 639px) and (max-height: 560px) {
+  .deckContainer {
+    padding: 4px 16px 4px;
+  }
+
+  .deckViewport {
+    --fan-y1: -6px;
+    --fan-y2: -10px;
+    --fan-y3: -12px;
+    height: max(10.5rem, calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 3.75rem)) - 5.5rem));
+  }
+
+  .deckRoot[data-fanned="false"] .deckViewport {
+    height: max(10.5rem, calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 3.75rem)) - 3.75rem));
+  }
+
+  .deckSlot:not([data-deck-slot="0"]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .deckDotsRow {
+    min-height: 1.75rem;
+    padding-top: 0.25rem;
+    padding-bottom: 0;
+  }
+
+  .deckRoot[data-fanned="false"] .deckDotsRow {
+    display: none;
+  }
 }
 
 @media (min-width: 640px) {
@@ -167,6 +237,44 @@
       25.5rem,
       max(12rem, calc(var(--app-overlay-safe-height, 100dvh) - 16rem))
     );
+  }
+}
+
+@media (min-width: 640px) and (max-height: 500px) {
+  .deckContainer {
+    padding: 8px 32px 4px;
+  }
+
+  .deckViewport {
+    --fan-y1: -6px;
+    --fan-y2: -10px;
+    --fan-y3: -12px;
+    height: min(
+      25.5rem,
+      max(12rem, calc(var(--inbox-max-height, var(--app-overlay-safe-height, 100dvh)) - 5.75rem))
+    );
+  }
+
+  .deckRoot[data-fanned="false"] .deckViewport {
+    height: min(
+      25.5rem,
+      max(12rem, calc(var(--inbox-max-height, var(--app-overlay-safe-height, 100dvh)) - 4rem))
+    );
+  }
+
+  .deckSlot:not([data-deck-slot="0"]) {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .deckDotsRow {
+    min-height: 1.75rem;
+    padding-top: 0.25rem;
+    padding-bottom: 0;
+  }
+
+  .deckRoot[data-fanned="false"] .deckDotsRow {
+    display: none;
   }
 }
 

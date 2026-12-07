@@ -666,8 +666,9 @@ export function InboxUnreadCardDeck<T>({
     <div
       data-testid={tid.inboxUnreadDeck}
       data-slot="inbox-unread-deck"
+      data-fanned={isFanned ? "true" : "false"}
       data-base-ui-swipe-ignore="x"
-      className={cn("pointer-events-none relative flex min-h-0 flex-col overflow-visible", className)}
+      className={cn(styles.deckRoot, "pointer-events-none relative flex min-h-0 flex-col overflow-visible", className)}
       onKeyDown={onKeyDown}
     >
       <div
@@ -680,7 +681,7 @@ export function InboxUnreadCardDeck<T>({
           ref={bindViewport}
           data-deck-phase="idle"
           data-deck-entering={entering ? "true" : undefined}
-          className={cn(styles.deckViewport, "pointer-events-none w-full shrink-0")}
+          className={cn(styles.deckViewport, "pointer-events-none min-h-0 w-full shrink")}
           onAnimationEnd={(event) => {
             if (!entering) return
             const target = event.target as HTMLElement | null
@@ -826,7 +827,7 @@ export function InboxUnreadCardDeck<T>({
           })}
         </div>
       </div>
-      <div className="pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5">
+      <div className={cn("pointer-events-none flex min-h-10 shrink-0 items-center justify-center gap-2 pt-2 pb-0.5", styles.deckDotsRow)}>
         {isFanned && (
             <div
               data-testid={tid.inboxDeckDots}

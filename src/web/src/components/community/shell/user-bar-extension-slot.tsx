@@ -1,9 +1,10 @@
 "use client"
 
-import { useEffect, useId, useRef, type ReactNode } from "react"
+import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from "react"
 import { CircleAlert, Download, LoaderCircle } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import type { MachineSummary } from "@/hooks/community/use-machines"
+import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { COMMUNITY_USER_BAR_HEIGHT_CSS } from "./shell-frame-geometry"
@@ -13,6 +14,11 @@ import {
   type UserBarExtensionKind,
   type UserBarUpdateState,
 } from "./user-bar-extension-state"
+
+function isTextEntryTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return Boolean(target.closest("input, textarea, [contenteditable='true']"))
+}
 
 type Props = {
   id?: string
@@ -55,10 +61,17 @@ export function UserBarExtensionSlot({
 }: Props) {
   const generatedId = useId()
   const ref = useRef<HTMLDivElement>(null)
+  const keyboard = useNativeKeyboard()
+  const [composerFocused, setComposerFocused] = useState(false)
+  const mobileInboxActive = presentation === "slot" && active === "inbox" && interactive
+  const mobileKeyboardExpanded = mobileInboxActive && ((keyboard?.bottomInset ?? 0) > 0 || composerFocused)
   const popupClearance = `var(--app-popup-user-bar-clearance, ${COMMUNITY_USER_BAR_HEIGHT_CSS})`
   const slotClearance = `max(0px, calc(${userBarHeightCss} - var(--alook-keyboard-progress, 0px)))`
   const slotBoundedHeight = `min(28rem, max(0px, calc(var(--app-overlay-safe-height) - ${slotClearance})))`
-  const mobileInboxBoundedHeight = `min(calc(var(--app-native-window-height, 100dvh) * 0.75), max(0px, calc(var(--app-overlay-safe-height) - ${slotClearance} - 0.5rem)))`
+  const mobileInboxSafeHeight = `max(0px, calc(var(--app-overlay-safe-height) - ${slotClearance} - 0.5rem))`
+  const mobileInboxBoundedHeight = mobileKeyboardExpanded
+    ? mobileInboxSafeHeight
+    : `min(calc(var(--app-native-window-height, 100lvh) * 0.75), ${mobileInboxSafeHeight})`
   const popupBoundedHeight = `min(28rem, max(0px, calc(var(--app-overlay-safe-height) - ${popupClearance} - 1rem)))`
   const desktopInboxBoundedHeight = `min(40rem, max(0px, calc(var(--app-overlay-safe-height) - ${popupClearance} - 1rem)))`
   const boundedHeight = presentation === "popup" ? popupBoundedHeight : slotBoundedHeight
@@ -70,6 +83,21 @@ export function UserBarExtensionSlot({
   const unframedMobileProfile = presentation === "slot" && active === "profile"
   const unframedInbox = active === "inbox"
   const unframed = unframedMobileProfile || unframedInbox
+
+  const handleFocusCapture = (event: FocusEvent<HTMLDivElement>) => {
+    if (!mobileInboxActive) return
+    setComposerFocused(isTextEntryTarget(event.target))
+  }
+
+  const handleBlurCapture = (event: FocusEvent<HTMLDivElement>) => {
+    if (!mobileInboxActive) return
+    const next = event.relatedTarget
+    if (!(next instanceof Node) || !event.currentTarget.contains(next)) {
+      setComposerFocused(false)
+      return
+    }
+    setComposerFocused(isTextEntryTarget(next))
+  }
 
   useEffect(() => {
     if (!interactive || dismissSuspended) return
@@ -125,8 +153,11 @@ export function UserBarExtensionSlot({
       data-alook="user-bar-extension"
       data-extension={active}
       data-presentation={presentation}
+      data-inbox-keyboard-expanded={mobileKeyboardExpanded ? "true" : undefined}
       data-swipe-dismiss-surface={active === "inbox" ? "" : undefined}
       tabIndex={-1}
+      onFocusCapture={handleFocusCapture}
+      onBlurCapture={handleBlurCapture}
       className={cn(
         "relative min-h-0 origin-bottom outline-none",
         unframedInbox && "pointer-events-none flex flex-col justify-end overflow-visible border-0 bg-transparent shadow-none",
@@ -138,6 +169,7 @@ export function UserBarExtensionSlot({
       )}
       style={{
         maxHeight: activeHeight,
+        ...(active === "inbox" ? { ["--inbox-max-height" as string]: activeHeight } : {}),
       }}
     >
       {active === "inbox" && inbox}

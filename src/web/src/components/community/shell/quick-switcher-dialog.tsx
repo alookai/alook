@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react"
 import { useRouter } from "next/navigation"
 import {
@@ -34,6 +35,13 @@ import {
 } from "@/lib/community-db/projections"
 import { avatarInitial } from "@/lib/community/avatar"
 import { channelHref, dmHref, serverRootHref } from "@/lib/community/community-route"
+import {
+  canonicalCommunityLeafPathname,
+  getRecentCommunityRoutes,
+  recentCommunityRoutesKey,
+  recordRecentCommunityRoute,
+} from "@/lib/community/last-community-route"
+import { readNavigationMemory, subscribeNavigationMemory } from "@/lib/community/navigation-memory"
 import type { GroupDmMemberPreview } from "@/lib/community/models/people"
 import { cn } from "@/lib/utils"
 import styles from "./quick-switcher-dialog.module.css"
@@ -63,8 +71,14 @@ export type QuickSwitcherItem = {
   serverInitial?: string
   serverIcon?: string | null
   memberPreviews?: readonly GroupDmMemberPreview[]
-  /** Sort hint for recency ordering. */
+  /** Discriminator for DMs and servers (rendered inline next to primary name). */
+  discriminator?: string
+  /** Member count for group DMs. */
+  memberCount?: number
+  /** Sort hint for recency ordering (e.g. lastMessageAt epoch ms). */
   recentAt?: number
+  /** Lower rank = opened more recently in this account's visit footprint (0 = most recent). */
+  visitedRank?: number
 }
 
 const HOME_ITEMS: readonly QuickSwitcherItem[] = [
@@ -75,40 +89,33 @@ const HOME_ITEMS: readonly QuickSwitcherItem[] = [
   { id: "home:privacy", kind: "home", label: "Privacy", href: "/c/me/privacy", keywords: "home filters pii security" },
 ]
 
-type QuickSwitcherSectionKey = "channels" | "threads" | "dms" | "servers" | "home"
-
-const DEFAULT_SECTION_ORDER: readonly QuickSwitcherSectionKey[] = [
-  "channels",
-  "threads",
-  "dms",
-  "servers",
-  "home",
-]
-
-const DEFAULT_SECTION_LIMITS: Record<QuickSwitcherSectionKey, number> = {
-  channels: 6,
-  threads: 4,
-  dms: 5,
-  servers: 4,
-  home: 5,
-}
-
-const SECTION_LABELS: Record<QuickSwitcherSectionKey, string> = {
-  channels: "Channels",
-  threads: "Threads",
-  dms: "Direct Messages",
-  servers: "Servers",
+const KIND_LABELS: Record<QuickSwitcherItemKind, string> = {
+  channel: "Channel",
+  forum: "Forum",
+  thread: "Thread",
+  dm: "DM",
+  group_dm: "Group",
+  server: "Server",
   home: "Home",
 }
 
+const FALLBACK_KIND_PRIORITY: Record<QuickSwitcherItemKind, number> = {
+  channel: 0,
+  forum: 1,
+  dm: 2,
+  group_dm: 2,
+  thread: 3,
+  server: 4,
+  home: 5,
+}
+
+const DEFAULT_FOOTPRINT_LIMIT = 10
+const DEFAULT_EMPTY_LIMIT = 12
 const MAX_SEARCH_RESULTS = 24
 
-function sectionForKind(kind: QuickSwitcherItemKind): QuickSwitcherSectionKey {
-  if (kind === "channel" || kind === "forum") return "channels"
-  if (kind === "thread") return "threads"
-  if (kind === "dm" || kind === "group_dm") return "dms"
-  if (kind === "server") return "servers"
-  return "home"
+function footprintPathnameForItem(item: Pick<QuickSwitcherItem, "id" | "href">): string | null {
+  if (item.id === "home:friends") return "/c/me/friends"
+  return canonicalCommunityLeafPathname(item.href)
 }
 
 type ParsedQuery = {
@@ -171,6 +178,7 @@ function fuzzyMatchField(text: string, token: string): FuzzyMatchResult | null {
   let searchFrom = 0
   let score = 36
   let consecutive = 0
+  let boundaryHits = 0
 
   for (let ti = 0; ti < token.length; ti++) {
     const ch = token[ti]!
@@ -197,10 +205,19 @@ function fuzzyMatchField(text: string, token: string): FuzzyMatchResult | null {
         score -= Math.min(pick - indices[indices.length - 1]! - 1, 6)
       }
     }
-    if (isWordBoundary(text, pick)) score += 10
+    if (isWordBoundary(text, pick)) {
+      boundaryHits += 1
+      score += 10
+    }
     if (pick === 0) score += 8
     indices.push(pick)
     searchFrom = pick + 1
+  }
+
+  // Reject scattered mid-word noise (e.g. "alli" matching random letters across a long thread title)
+  // while keeping genuine word-initial acronyms like "dcrt" -> "design-crit" or "spms" -> "Spotlight motion spec".
+  if (token.length >= 3 && boundaryHits < Math.ceil(token.length / 2)) {
+    return null
   }
 
   return { score: Math.max(12, score), indices }
@@ -275,20 +292,23 @@ export function filterQuickSwitcherItems(
 ): QuickSwitcherItem[] {
   const parsed = parseQuickSwitcherQuery(rawQuery)
   if (!parsed.raw) {
-    const buckets: Record<QuickSwitcherSectionKey, QuickSwitcherItem[]> = {
-      channels: [],
-      threads: [],
-      dms: [],
-      servers: [],
-      home: [],
-    }
+    const visited: QuickSwitcherItem[] = []
+    const unvisited: QuickSwitcherItem[] = []
     for (const item of items) {
-      const key = sectionForKind(item.kind)
-      if (buckets[key].length < DEFAULT_SECTION_LIMITS[key]) {
-        buckets[key].push(item)
-      }
+      if (item.visitedRank !== undefined) visited.push(item)
+      else unvisited.push(item)
     }
-    return DEFAULT_SECTION_ORDER.flatMap((key) => buckets[key])
+    visited.sort((a, b) => a.visitedRank! - b.visitedRank!)
+    const footprint = visited.slice(0, DEFAULT_FOOTPRINT_LIMIT)
+    const remaining = Math.max(0, DEFAULT_EMPTY_LIMIT - footprint.length)
+    if (remaining === 0) return footprint
+    unvisited.sort(
+      (a, b) =>
+        (b.recentAt ?? 0) - (a.recentAt ?? 0)
+        || FALLBACK_KIND_PRIORITY[a.kind] - FALLBACK_KIND_PRIORITY[b.kind]
+        || a.label.localeCompare(b.label),
+    )
+    return [...footprint, ...unvisited.slice(0, remaining)]
   }
 
   const scored: Array<{ item: QuickSwitcherItem; score: number }> = []
@@ -300,6 +320,7 @@ export function filterQuickSwitcherItems(
   scored.sort(
     (a, b) =>
       b.score - a.score
+      || (a.item.visitedRank ?? Number.POSITIVE_INFINITY) - (b.item.visitedRank ?? Number.POSITIVE_INFINITY)
       || (b.item.recentAt ?? 0) - (a.item.recentAt ?? 0)
       || a.item.label.localeCompare(b.item.label),
   )
@@ -309,11 +330,11 @@ export function filterQuickSwitcherItems(
 function QuickSwitcherLeading({ item, active }: { item: QuickSwitcherItem; active: boolean }) {
   if (item.kind === "dm") {
     return (
-      <span className="flex size-6 shrink-0 items-center justify-center">
+      <span className="flex size-8 shrink-0 items-center justify-center">
         <Avatar
           label={item.avatar ?? avatarInitial(item.label)}
           seed={item.avatarSeed ?? item.id}
-          size={24}
+          size={32}
         />
       </span>
     )
@@ -321,22 +342,22 @@ function QuickSwitcherLeading({ item, active }: { item: QuickSwitcherItem; activ
 
   if (item.kind === "group_dm") {
     return (
-      <span className="flex size-6 shrink-0 items-center justify-center">
-        <GroupDmAvatar members={item.memberPreviews ?? []} size={24} />
+      <span className="flex size-8 shrink-0 items-center justify-center">
+        <GroupDmAvatar members={item.memberPreviews ?? []} size={32} />
       </span>
     )
   }
 
   if (item.kind === "server") {
     return (
-      <span className="flex size-6 shrink-0 items-center justify-center">
+      <span className="flex size-8 shrink-0 items-center justify-center">
         <ServerIcon
           id={item.serverId ?? item.id}
           name={item.label}
           initial={item.serverInitial ?? avatarInitial(item.label)}
           icon={item.serverIcon}
-          size={24}
-          className="rounded-md"
+          size={32}
+          className="rounded-lg"
         />
       </span>
     )
@@ -357,10 +378,47 @@ function QuickSwitcherLeading({ item, active }: { item: QuickSwitcherItem; activ
   else if (item.id === "home:privacy") glyph = <Shield className={iconClass} aria-hidden="true" />
 
   return (
-    <span className="flex size-6 shrink-0 items-center justify-center">
+    <span className={cn(styles.leadingGlyph, "shrink-0")}>
       {glyph}
     </span>
   )
+}
+
+function QuickSwitcherRowMeta({ item }: { item: QuickSwitcherItem }) {
+  if (item.kind === "channel" || item.kind === "forum" || item.kind === "thread") {
+    const context = item.parentChannelName && item.subtitle
+      ? `${item.subtitle} › ${item.parentChannelName}`
+      : item.subtitle ?? item.parentChannelName
+    if (!context) return null
+    return (
+      <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+        {item.serverId && item.subtitle && (
+          <ServerIcon
+            id={item.serverId}
+            name={item.subtitle}
+            initial={item.serverInitial ?? avatarInitial(item.subtitle)}
+            icon={item.serverIcon}
+            size={14}
+            className="shrink-0 rounded-sm"
+          />
+        )}
+        <span className="truncate">{context}</span>
+      </span>
+    )
+  }
+  if (item.kind === "dm") {
+    return <span className="truncate text-xs text-muted-foreground">Direct message</span>
+  }
+  if (item.kind === "group_dm") {
+    const label = item.memberCount && item.memberCount > 0
+      ? `Group · ${item.memberCount} members`
+      : "Group chat"
+    return <span className="truncate text-xs text-muted-foreground">{label}</span>
+  }
+  if (item.kind === "server") {
+    return <span className="truncate text-xs text-muted-foreground">Server</span>
+  }
+  return <span className="truncate text-xs text-muted-foreground">Home</span>
 }
 
 function HighlightMatch({ text, query }: { text: string; query: string }) {
@@ -418,54 +476,14 @@ function QuickSwitcherPaletteBody({
   const indicatorRef = useRef<HTMLDivElement>(null)
   const optionNodesRef = useRef(new Map<string, HTMLElement>())
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null)
+  const touchScrollStartYRef = useRef<number | null>(null)
 
-  const filtered = useMemo(() => filterQuickSwitcherItems(items, query), [items, query])
-
-  const { flatResults, sections } = useMemo(() => {
-    const trimmed = query.trim()
-    if (trimmed) {
-      return {
-        flatResults: filtered,
-        sections: filtered.length > 0
-          ? [{ key: "results", label: null as string | null, items: filtered.map((item, index) => ({ item, index })) }]
-          : [],
-      }
-    }
-
-    const buckets: Record<QuickSwitcherSectionKey, QuickSwitcherItem[]> = {
-      channels: [],
-      threads: [],
-      dms: [],
-      servers: [],
-      home: [],
-    }
-    for (const item of filtered) {
-      buckets[sectionForKind(item.kind)].push(item)
-    }
-
-    const ordered: QuickSwitcherItem[] = []
-    const builtSections: Array<{
-      key: string
-      label: string | null
-      items: Array<{ item: QuickSwitcherItem; index: number }>
-    }> = []
-    for (const key of DEFAULT_SECTION_ORDER) {
-      const bucket = buckets[key]
-      if (bucket.length === 0) continue
-      const entries = bucket.map((item) => {
-        const index = ordered.length
-        ordered.push(item)
-        return { item, index }
-      })
-      builtSections.push({ key, label: SECTION_LABELS[key], items: entries })
-    }
-    return { flatResults: ordered, sections: builtSections }
-  }, [filtered, query])
+  const flatResults = useMemo(() => filterQuickSwitcherItems(items, query), [items, query])
 
   const clampedIndex = flatResults.length === 0 ? 0 : Math.min(activeIndex, flatResults.length - 1)
   const activeItem = flatResults[clampedIndex]
 
-  useSlidingListIndicator(listboxRef, indicatorRef, optionNodesRef, activeItem?.id, sections)
+  useSlidingListIndicator(listboxRef, indicatorRef, optionNodesRef, activeItem?.id, flatResults)
 
   const handleSelect = useCallback((item: QuickSwitcherItem) => {
     onSelect(item)
@@ -594,9 +612,32 @@ function QuickSwitcherPaletteBody({
         </div>
       </div>
 
-      <ScrollAreaRoot className="min-h-0 w-full min-w-0 flex-1">
+      <ScrollAreaRoot
+        data-base-ui-swipe-ignore=""
+        className="flex min-h-0 w-full min-w-0 flex-1 flex-col"
+      >
         <ScrollAreaViewport
-          className="max-h-[min(24rem,calc(var(--app-overlay-safe-height,76dvh)-7rem))] w-full overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4"
+          onTouchStart={(event) => {
+            touchScrollStartYRef.current = event.touches[0]?.clientY ?? null
+          }}
+          onTouchMove={(event) => {
+            const startY = touchScrollStartYRef.current
+            const touch = event.touches[0]
+            if (startY === null || !touch) return
+            if (Math.abs(touch.clientY - startY) > 8) {
+              touchScrollStartYRef.current = null
+              if (document.activeElement === inputRef.current) {
+                inputRef.current?.blur()
+              }
+            }
+          }}
+          onTouchEnd={() => {
+            touchScrollStartYRef.current = null
+          }}
+          onTouchCancel={() => {
+            touchScrollStartYRef.current = null
+          }}
+          className="min-h-0 max-h-[min(24rem,calc(var(--app-overlay-safe-height,76dvh)-5.5rem))] w-full flex-1 touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain scroll-fade-y scroll-fade-4 sm:max-h-[min(24rem,calc(var(--app-overlay-safe-height,76dvh)-7rem))]"
         >
           <ScrollAreaContent className="w-full min-w-0">
             {flatResults.length === 0 ? (
@@ -612,87 +653,64 @@ function QuickSwitcherPaletteBody({
                 id="quick-switcher-listbox"
                 role="listbox"
                 aria-label="Quick Switcher results"
-                className="relative flex w-full min-w-0 flex-col gap-3 px-2.5 pt-1 pb-2.5"
+                className="relative flex w-full min-w-0 flex-col gap-0.5 px-2.5 pt-1 pb-2.5"
               >
                 <div
                   ref={indicatorRef}
                   aria-hidden="true"
                   className={styles.activeIndicator}
                 />
-                {sections.map((section, sectionIdx) => (
-                  <div
-                    key={section.key}
-                    role="group"
-                    aria-label={section.label ?? "Results"}
-                    className="flex w-full min-w-0 flex-col gap-0.5"
-                  >
-                    {section.label && (
-                      <div
+                {flatResults.map((item, index) => {
+                  const active = index === clampedIndex
+                  return (
+                    <div
+                      key={item.id}
+                      ref={(node) => {
+                        if (node) optionNodesRef.current.set(item.id, node)
+                        else optionNodesRef.current.delete(item.id)
+                      }}
+                      id={`quick-switcher-opt-${item.id}`}
+                      role="option"
+                      aria-selected={active}
+                      className="w-full min-w-0"
+                    >
+                      <button
+                        type="button"
+                        onPointerMove={(event) => {
+                          if (event.pointerType === "touch") return
+                          handleOptionPointerMove(index, event.clientX, event.clientY)
+                        }}
+                        onClick={() => handleSelect(item)}
                         className={cn(
-                          styles.sectionHeading,
-                          "relative z-1 px-2.5 pb-1",
-                          sectionIdx === 0 ? "pt-0.5" : "pt-2",
+                          styles.rowButton,
+                          "flex min-h-13 w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none sm:min-h-12",
+                          active ? "text-foreground" : "text-foreground/85",
                         )}
                       >
-                        {section.label}
-                      </div>
-                    )}
-                    {section.items.map(({ item, index }) => {
-                      const active = index === clampedIndex
-                      const isChannelContext =
-                        (item.kind === "channel" || item.kind === "forum" || item.kind === "thread")
-                        && Boolean(item.subtitle)
-                      return (
-                        <div
-                          key={item.id}
-                          ref={(node) => {
-                            if (node) optionNodesRef.current.set(item.id, node)
-                            else optionNodesRef.current.delete(item.id)
-                          }}
-                          id={`quick-switcher-opt-${item.id}`}
-                          role="option"
-                          aria-selected={active}
-                          className="w-full min-w-0"
-                        >
-                          <button
-                            type="button"
-                            onPointerMove={(event) => handleOptionPointerMove(index, event.clientX, event.clientY)}
-                            onClick={() => handleSelect(item)}
-                            className={cn(
-                              styles.rowButton,
-                              "flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left outline-none sm:min-h-10",
-                              active ? "text-foreground" : "text-foreground/85",
-                            )}
-                          >
-                            <QuickSwitcherLeading item={item} active={active} />
-                            <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                        <QuickSwitcherLeading item={item} active={active} />
+                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <span className="flex min-w-0 items-baseline gap-1.5">
+                            <span className="min-w-0 truncate text-sm font-medium leading-snug">
                               <HighlightMatch text={item.label} query={query} />
                             </span>
-                            {isChannelContext && item.subtitle && (
-                              <span className="flex max-w-32 shrink-0 items-center gap-1.5 text-xs text-muted-foreground sm:max-w-48">
-                                {item.serverId && (
-                                  <ServerIcon
-                                    id={item.serverId}
-                                    name={item.subtitle}
-                                    initial={item.serverInitial ?? avatarInitial(item.subtitle)}
-                                    icon={item.serverIcon}
-                                    size={16}
-                                    className="shrink-0 rounded-sm"
-                                  />
-                                )}
-                                <span className="truncate">
-                                  {item.parentChannelName
-                                    ? `${item.subtitle} / ${item.parentChannelName}`
-                                    : item.subtitle}
-                                </span>
+                            {item.discriminator && (
+                              <span className="shrink-0 font-mono text-xs text-muted-foreground/80">
+                                #<HighlightMatch text={item.discriminator} query={query} />
                               </span>
                             )}
-                          </button>
-                        </div>
-                      )
-                    })}
-                  </div>
-                ))}
+                          </span>
+                          <QuickSwitcherRowMeta item={item} />
+                        </span>
+                        <span
+                          data-slot="quick-switcher-kind-tag"
+                          className={cn(styles.kindTag, "shrink-0")}
+                        >
+                          {KIND_LABELS[item.kind]}
+                        </span>
+                      </button>
+                    </div>
+                  )
+                })}
               </div>
             )}
           </ScrollAreaContent>
@@ -752,7 +770,7 @@ export function QuickSwitcherPalette({
   onClose: () => void
 }) {
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose() }}>
+    <Dialog open={open} swipeEnabled={false} onOpenChange={(next) => { if (!next) onClose() }}>
       <DialogContent
         data-slot="quick-switcher-dialog"
         data-alook="quick-switcher-dialog"
@@ -780,6 +798,12 @@ function ConnectedQuickSwitcherBody({ onClose }: { onClose: () => void }) {
   const dms = useDmProjection({ includePresence: false })
   const registry = useOptionalCommunityDbRegistry()
   const { directory } = useChannelRefDirectory(true)
+  const accountId = registry?.accountId ?? null
+  const recentSnapshot = useSyncExternalStore(
+    subscribeNavigationMemory,
+    () => (accountId ? readNavigationMemory(recentCommunityRoutesKey(accountId)) : null),
+    () => null,
+  )
 
   const navItems = useMemo<QuickSwitcherItem[]>(() => {
     const out: QuickSwitcherItem[] = []
@@ -856,11 +880,14 @@ function ConnectedQuickSwitcherBody({ onClose }: { onClose: () => void }) {
     for (const dm of dms ?? []) {
       const isGroup = dm.kind === "group_dm"
       const memberKeywords = dm.memberPreviews?.map((m) => m.name).join(" ") ?? ""
+      const recentAt = dm.activityAt ? Date.parse(dm.activityAt) : 0
       out.push({
         id: `dm:${dm.id}`,
         kind: isGroup ? "group_dm" : "dm",
         label: dm.name,
         href: dmHref(dm.id),
+        discriminator: !isGroup && dm.discriminator ? dm.discriminator : undefined,
+        memberCount: isGroup ? dm.memberCount : undefined,
         keywords: [
           dm.discriminator ? `${dm.name}#${dm.discriminator} @${dm.name}#${dm.discriminator}` : `@${dm.name}`,
           memberKeywords,
@@ -868,6 +895,7 @@ function ConnectedQuickSwitcherBody({ onClose }: { onClose: () => void }) {
         avatar: dm.avatar,
         avatarSeed: dm.userId,
         memberPreviews: dm.memberPreviews,
+        recentAt: Number.isFinite(recentAt) ? recentAt : 0,
       })
     }
 
@@ -877,6 +905,7 @@ function ConnectedQuickSwitcherBody({ onClose }: { onClose: () => void }) {
         kind: "server",
         label: server.name,
         href: serverRootHref(server.id),
+        discriminator: server.discriminator || undefined,
         keywords: server.discriminator ? `${server.name}#${server.discriminator}` : undefined,
         serverId: server.id,
         serverInitial: avatarInitial(server.name),
@@ -885,12 +914,30 @@ function ConnectedQuickSwitcherBody({ onClose }: { onClose: () => void }) {
     }
 
     out.push(...HOME_ITEMS)
+
+    const recentRoutes = accountId && recentSnapshot ? getRecentCommunityRoutes(accountId) : []
+    if (recentRoutes.length > 0) {
+      const rankByPath = new Map<string, number>()
+      for (let i = 0; i < recentRoutes.length; i += 1) {
+        rankByPath.set(recentRoutes[i]!, i)
+      }
+      return out.map((item) => {
+        const key = footprintPathnameForItem(item)
+        const rank = key ? rankByPath.get(key) : undefined
+        return rank !== undefined ? { ...item, visitedRank: rank } : item
+      })
+    }
     return out
-  }, [directory, dms, registry, servers])
+  }, [accountId, directory, dms, recentSnapshot, registry, servers])
 
   const handleSelect = useCallback((item: QuickSwitcherItem) => {
+    const accountId = registry?.accountId
+    if (accountId) {
+      const key = footprintPathnameForItem(item)
+      if (key) recordRecentCommunityRoute(accountId, key)
+    }
     router.push(item.href)
-  }, [router])
+  }, [registry, router])
 
   return (
     <QuickSwitcherPaletteBody
@@ -942,6 +989,7 @@ export function QuickSwitcherDialog() {
   return (
     <Dialog
       open={open}
+      swipeEnabled={false}
       onOpenChange={handleOpenChange}
       onOpenChangeComplete={(nextOpen) => {
         if (!nextOpen) setRendered(false)
