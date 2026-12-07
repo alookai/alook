@@ -355,16 +355,17 @@ export const QuickSwitcher: Story = {
   render: () => (
     <QuickSwitcherPalette
       items={[
-        { id: "ch:general", kind: "channel", label: "general", subtitle: "Alook", href: "/c/channels/s1/c1" },
-        { id: "ch:design", kind: "channel", label: "design-crit", subtitle: "Alook", href: "/c/channels/s1/c3" },
-        { id: "ch:issues", kind: "forum", label: "issues", subtitle: "Alook", href: "/c/channels/s1/c2" },
-        { id: "dm:alli", kind: "dm", label: "Alli", subtitle: "Direct Messages", href: "/c/me/dm1" },
-        { id: "dm:evan", kind: "dm", label: "Evan", subtitle: "Direct Messages", href: "/c/me/dm2" },
-        { id: "server:alook", kind: "server", label: "Alook", subtitle: "#5620", href: "/c/channels/s1" },
-        { id: "home:friends", kind: "home", label: "Friends", subtitle: "Home", href: "/c/me" },
-        { id: "home:bots", kind: "home", label: "My Bots", subtitle: "Home", href: "/c/me/bots" },
-        { id: "home:machines", kind: "home", label: "Machines", subtitle: "Home", href: "/c/me/machines" },
-        { id: "home:schedule", kind: "home", label: "Schedule", subtitle: "Home", href: "/c/me/schedule" },
+        { id: "ch:general", kind: "channel", label: "general", subtitle: "Alook", href: "/c/channels/s1/c1", serverId: "srv-alook", serverInitial: "A" },
+        { id: "ch:gus-uiux", kind: "channel", label: "gus-uiux", subtitle: "Alook", href: "/c/channels/s1/c5", serverId: "srv-alook", serverInitial: "A" },
+        { id: "ch:studio-general", kind: "channel", label: "general", subtitle: "Studio", href: "/c/channels/s2/c4", serverId: "srv-studio", serverInitial: "S" },
+        { id: "ch:issues", kind: "forum", label: "issues", subtitle: "Alook", href: "/c/channels/s1/c2", serverId: "srv-alook", serverInitial: "A" },
+        { id: "th:spotlight", kind: "thread", label: "Spotlight search & motion spec", subtitle: "Alook", parentChannelName: "issues", href: "/c/channels/s1/t1", serverId: "srv-alook", serverInitial: "A" },
+        { id: "dm:alli", kind: "dm", label: "Alli", href: "/c/me/dm1", keywords: "Alli#6011 @Alli#6011", avatar: "avatar:beam:demo-alli", avatarSeed: "demo-alli" },
+        { id: "dm:evan", kind: "dm", label: "Evan", href: "/c/me/dm2", keywords: "Evan#6524 @Evan#6524", avatar: "avatar:beam:demo-evan", avatarSeed: "demo-evan" },
+        { id: "server:alook", kind: "server", label: "Alook", href: "/c/channels/s1", keywords: "Alook#5620", serverId: "srv-alook", serverInitial: "A" },
+        { id: "server:studio", kind: "server", label: "Studio", href: "/c/channels/s2", keywords: "Studio#1024", serverId: "srv-studio", serverInitial: "S" },
+        { id: "home:friends", kind: "home", label: "Friends", href: "/c/me" },
+        { id: "home:machines", kind: "home", label: "Machines", href: "/c/me/machines" },
       ]}
       onSelect={fn()}
       onClose={fn()}

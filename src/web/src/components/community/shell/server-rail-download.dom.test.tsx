@@ -129,5 +129,24 @@ describe("ServerRail Download entry", () => {
 
     expect(queryByTestId(tid.serverAdd)).toBeNull()
     expect(queryByTestId(tid.serverRailDownload)).toBeNull()
+    expect(queryByTestId(tid.serverRailQuickSwitcher)).toBeNull()
+  })
+
+  it("renders Quick Switcher trigger at the bottom of ServerRail outside preview mode", () => {
+    const { getByTestId, queryByTestId, rerender } = render(
+      <ServerRail servers={servers} folders={[]} view="server" onHome={vi.fn()} />,
+    )
+    const downloadLink = getByTestId(tid.serverRailDownload)
+    const quickSwitcherButton = getByTestId(tid.serverRailQuickSwitcher)
+    expect(
+      downloadLink.compareDocumentPosition(quickSwitcherButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
+    rerender(
+      <CommunityPreviewNavigation value={true}>
+        <ServerRail servers={servers} folders={[]} view="server" onHome={vi.fn()} />
+      </CommunityPreviewNavigation>,
+    )
+    expect(queryByTestId(tid.serverRailQuickSwitcher)).toBeNull()
   })
 })

@@ -5861,11 +5861,12 @@
       "source": "src/web/src/components/community/shell/quick-switcher-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "ConnectedQuickSwitcher",
+        "ConnectedQuickSwitcherBody",
         "HighlightMatch",
         "QuickSwitcherDialog",
-        "QuickSwitcherIcon",
-        "QuickSwitcherPalette"
+        "QuickSwitcherLeading",
+        "QuickSwitcherPalette",
+        "QuickSwitcherPaletteBody"
       ],
       "kind": "composition",
       "examples": [
@@ -10917,6 +10918,12 @@
       "id": "web-business-navigation--folder",
       "title": "Web/Business/Navigation",
       "name": "Folder",
+      "source": "src/storybook/stories/business/navigation.stories.tsx"
+    },
+    {
+      "id": "web-business-navigation--quick-switcher-rail",
+      "title": "Web/Business/Navigation",
+      "name": "Quick Switcher Rail",
       "source": "src/storybook/stories/business/navigation.stories.tsx"
     },
     {
