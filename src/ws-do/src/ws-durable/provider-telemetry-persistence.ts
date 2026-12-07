@@ -35,13 +35,22 @@ const QUOTA_REPLACE_SQL = `
   FROM community_machine
   WHERE id = ? AND user_id = ?
   ON CONFLICT(machine_id, agent_backend_id) DO UPDATE SET
-    source_epoch = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.source_epoch ELSE excluded.source_epoch END,
-    status = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.status ELSE excluded.status END,
-    plan_name = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.plan_name ELSE excluded.plan_name END,
-    fresh_for_seconds = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.fresh_for_seconds ELSE excluded.fresh_for_seconds END,
-    limits = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.limits ELSE excluded.limits END,
+    source_epoch = excluded.source_epoch,
+    status = excluded.status,
+    plan_name = excluded.plan_name,
+    fresh_for_seconds = excluded.fresh_for_seconds,
+    limits = excluded.limits,
     daily_history = CASE
-      WHEN excluded.status = 'available' THEN (
+      WHEN excluded.status != 'available' THEN community_machine_backend_quota.daily_history
+      WHEN community_machine_backend_quota.daily_history IS NOT NULL
+        AND json_extract(community_machine_backend_quota.daily_history, '$[#-1].day') = ?
+        AND json_extract(community_machine_backend_quota.daily_history, '$[0].day') >= ?
+      THEN json_replace(
+        community_machine_backend_quota.daily_history,
+        '$[#-1]',
+        json(json_extract(excluded.daily_history, '$[0]'))
+      )
+      ELSE (
         SELECT json_group_array(json(entry_json))
         FROM (
           SELECT entry_json, entry_day
@@ -61,12 +70,16 @@ const QUOTA_REPLACE_SQL = `
           ORDER BY entry_day ASC
         )
       )
-      ELSE community_machine_backend_quota.daily_history
     END,
-    error_code = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.error_code ELSE excluded.error_code END,
-    retryable = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.retryable ELSE excluded.retryable END,
-    observed_at = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.observed_at ELSE excluded.observed_at END,
-    updated_at = CASE WHEN community_machine_backend_quota.source_epoch = excluded.source_epoch AND community_machine_backend_quota.status = 'available' AND excluded.status = 'error' THEN community_machine_backend_quota.updated_at ELSE excluded.updated_at END`;
+    error_code = excluded.error_code,
+    retryable = excluded.retryable,
+    observed_at = excluded.observed_at,
+    updated_at = excluded.updated_at
+  WHERE NOT (
+    community_machine_backend_quota.source_epoch = excluded.source_epoch
+    AND community_machine_backend_quota.status = 'available'
+    AND excluded.status = 'error'
+  )`;
 
 export function prepareUsageUpsert(
   db: D1Database,
@@ -152,6 +165,8 @@ export function prepareQuotaReplace(
     nowIso,
     identity.machineId,
     identity.userId,
+    resolvedDay,
+    cutoffDay,
     cutoffDay,
     resolvedDay,
     resolvedDay,

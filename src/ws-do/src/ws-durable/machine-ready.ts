@@ -163,6 +163,10 @@ export async function handleReadyFrame(
         await context.env.DB.batch(
           acceptedQuotas.map((snapshot) => prepareQuotaReplace(context.env.DB, identity, snapshot, nowIso, quotaDay))
         )
+        const nowMs = now.getTime()
+        for (const snapshot of acceptedQuotas) {
+          context.quotaPersistenceCache?.record(identity.machineId, snapshot, quotaDay, nowMs)
+        }
       } catch (err) {
         // Quota is an optional sibling of the existing ready lifecycle. A
         // telemetry-only persistence failure must not strand reconciliation,

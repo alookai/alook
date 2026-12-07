@@ -24,8 +24,8 @@ function d1Adapter(sqlite: DatabaseSync): D1Database {
   } as unknown as D1Database;
 }
 
-function run(statement: D1PreparedStatement): void {
-  (statement as unknown as { run(): unknown }).run();
+function run(statement: D1PreparedStatement): { changes: number } {
+  return (statement as unknown as { run(): { changes: number } }).run();
 }
 
 function usage(
@@ -262,11 +262,19 @@ describe("provider telemetry persistence SQL", () => {
     const newSourceError = quota("B".repeat(22), { status: "error", code: "unauthorized", retryable: false });
 
     run(prepareQuotaReplace(db, { machineId: "machine_1", userId: "owner_1" }, available, "2026-08-28T10:00:00.000Z"));
-    run(prepareQuotaReplace(db, { machineId: "machine_1", userId: "owner_1" }, sameSourceError, "2026-08-28T10:01:00.000Z"));
+    const sameEpochRes = run(prepareQuotaReplace(db, { machineId: "machine_1", userId: "owner_1" }, sameSourceError, "2026-08-28T10:01:00.000Z"));
+    expect(sameEpochRes.changes).toBe(0);
     expect(sqlite.prepare(`
-      SELECT source_epoch, status, plan_name, error_code
+      SELECT source_epoch, status, plan_name, error_code, observed_at, updated_at
       FROM community_machine_backend_quota
-    `).get()).toEqual({ source_epoch: "A".repeat(22), status: "available", plan_name: "Plus", error_code: null });
+    `).get()).toEqual({
+      source_epoch: "A".repeat(22),
+      status: "available",
+      plan_name: "Plus",
+      error_code: null,
+      observed_at: "2026-08-28T10:00:00.000Z",
+      updated_at: "2026-08-28T10:00:00.000Z",
+    });
 
     run(prepareQuotaReplace(db, { machineId: "machine_1", userId: "owner_1" }, newSourceError, "2026-08-28T10:02:00.000Z"));
     expect(sqlite.prepare(`
@@ -323,5 +331,32 @@ describe("provider telemetry persistence SQL", () => {
       observedAt: "2026-12-01T15:00:00.000Z",
     });
     expect(history[history.length - 1]?.limits[0]?.usedPercent).toBe(45);
+
+    // Same-day fast path updates the last entry in place without dropping prior 29 days.
+    run(prepareQuotaReplace(db, { machineId: "machine_1", userId: "owner_1" }, makeAvailable(58), "2026-12-01T18:30:00.000Z", "2026-12-01"));
+    const afterSameDay = JSON.parse(
+      (sqlite.prepare("SELECT daily_history FROM community_machine_backend_quota").get() as { daily_history: string }).daily_history,
+    ) as Array<{ day: string; observedAt: string; limits: Array<{ usedPercent: number }> }>;
+    expect(afterSameDay).toHaveLength(30);
+    expect(afterSameDay.slice(0, 29)).toEqual(history.slice(0, 29));
+    expect(afterSameDay[29]).toMatchObject({
+      day: "2026-12-01",
+      observedAt: "2026-12-01T18:30:00.000Z",
+    });
+    expect(afterSameDay[29]?.limits[0]?.usedPercent).toBe(58);
+
+    // Backward timezone shift falls back to the 30-day rollover path and preserves ascending day order.
+    run(prepareQuotaReplace(db, { machineId: "machine_1", userId: "owner_1" }, makeAvailable(77), "2026-12-01T19:00:00.000Z", "2026-11-30"));
+    const afterBackward = JSON.parse(
+      (sqlite.prepare("SELECT daily_history FROM community_machine_backend_quota").get() as { daily_history: string }).daily_history,
+    ) as Array<{ day: string; observedAt: string; limits: Array<{ usedPercent: number }> }>;
+    expect(afterBackward).toHaveLength(30);
+    expect(afterBackward.map((e) => e.day)).toEqual(afterSameDay.map((e) => e.day));
+    expect(afterBackward[28]).toMatchObject({
+      day: "2026-11-30",
+      observedAt: "2026-12-01T19:00:00.000Z",
+    });
+    expect(afterBackward[28]?.limits[0]?.usedPercent).toBe(77);
+    expect(afterBackward[29]).toEqual(afterSameDay[29]);
   });
 });

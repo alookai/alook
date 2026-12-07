@@ -726,6 +726,209 @@ describe("WebSocketDurableObject", () => {
         expect(statements.some((statement) => statement.sql.includes("community_bot_daily_token_usage"))).toBe(false)
         expect(statements.some((statement) => statement.sql.includes("community_machine_backend_quota"))).toBe(true)
       })
+
+      it("coalesces identical multi-bot quota writes within TTL, bypasses on change or expiry, and never caches failed batches", async () => {
+        vi.useFakeTimers()
+        try {
+          vi.setSystemTime(new Date("2026-12-07T04:00:00.000Z"))
+          const { durable, store } = createDO()
+          store.set("community-machine-identity", {
+            userId: "u_1",
+            machineId: "cm_1",
+            credentialHash: "0".repeat(64),
+          })
+          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex", isActive: true })
+          mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })
+          mockUpsertMachineByMachineId.mockResolvedValue({
+            machine: {
+              id: "cm_1",
+              userId: "u_1",
+              status: "online",
+              timeZone: null,
+              availableRuntimes: [{ id: "codex" }],
+              daemonVersion: "0.1.80",
+              lastSeenAt: "2026-12-07T04:00:00.000Z",
+            },
+            priorLastSeenAt: null,
+            priorAvailableRuntimes: [{ id: "codex" }],
+            priorDaemonVersion: "0.1.80",
+            priorStatus: "online",
+          })
+
+          const ws = createMockWebSocket()
+          ws.serializeAttachment({
+            type: "community-machine",
+            machineId: "cm_1",
+            userId: "u_1",
+            authenticated: true,
+          })
+
+          const makeQuota = (usedPercent: number, freshForSeconds = 90) => ({
+            agentBackendId: "codex",
+            observation: {
+              status: "available",
+              sourceEpoch: "A".repeat(22),
+              planName: "Plus",
+              freshForSeconds,
+              limits: [{
+                bucket: {
+                  limitId: "primary",
+                  product: { kind: "reported", id: "codex", displayName: "Codex" },
+                  model: { kind: "not_applicable" },
+                  window: { kind: "rolling", durationSeconds: 18_000, displayName: "5 hours" },
+                },
+                usedPercent,
+              }],
+            },
+          })
+
+          // Failed DB.batch must NOT populate cache; next identical frame retries.
+          mockD1Batch.mockRejectedValueOnce(new Error("transient D1 failure"))
+          await durable.webSocketMessage(ws as any, JSON.stringify({
+            type: "agent_activity",
+            agentId: "bot_1",
+            state: "running",
+            quota: makeQuota(20, 90),
+          }))
+          expect(mockD1Batch).toHaveBeenCalledTimes(1)
+
+          await durable.webSocketMessage(ws as any, JSON.stringify({
+            type: "agent_activity",
+            agentId: "bot_2",
+            state: "running",
+            quota: makeQuota(20, 90),
+          }))
+          expect(mockD1Batch).toHaveBeenCalledTimes(2)
+
+          // Identical report from another bot within floor(90*1000/3) = 30s skips DB.batch entirely.
+          vi.advanceTimersByTime(10_000)
+          await durable.webSocketMessage(ws as any, JSON.stringify({
+            type: "agent_activity",
+            agentId: "bot_3",
+            state: "running",
+            quota: makeQuota(20, 90),
+          }))
+          expect(mockD1Batch).toHaveBeenCalledTimes(2)
+
+          // Changed payload bypasses cache immediately.
+          vi.advanceTimersByTime(5_000)
+          await durable.webSocketMessage(ws as any, JSON.stringify({
+            type: "agent_activity",
+            agentId: "bot_1",
+            state: "running",
+            quota: makeQuota(25, 90),
+          }))
+          expect(mockD1Batch).toHaveBeenCalledTimes(3)
+
+          // After 30s TTL expires (freshForSeconds=90 -> 30s < 60s), same payload persists again.
+          vi.advanceTimersByTime(30_000)
+          await durable.webSocketMessage(ws as any, JSON.stringify({
+            type: "agent_activity",
+            agentId: "bot_2",
+            state: "running",
+            quota: makeQuota(25, 90),
+          }))
+          expect(mockD1Batch).toHaveBeenCalledTimes(4)
+        } finally {
+          vi.useRealTimers()
+        }
+      })
+
+      it("primes the DO quota cache from ready frames so immediate duplicate activity frames are coalesced", async () => {
+        vi.useFakeTimers()
+        try {
+          vi.setSystemTime(new Date("2026-12-07T04:00:00.000Z"))
+          const { durable, store } = createDO()
+          store.set("community-machine-identity", {
+            userId: "u_1",
+            machineId: "cm_1",
+            credentialHash: "0".repeat(64),
+          })
+          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex", isActive: true })
+          mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })
+          mockUpsertMachineByMachineId.mockResolvedValue({
+            machine: {
+              id: "cm_1",
+              userId: "u_1",
+              status: "online",
+              timeZone: null,
+              availableRuntimes: [{ id: "codex" }],
+              daemonVersion: "0.1.80",
+              lastSeenAt: "2026-12-07T04:00:00.000Z",
+            },
+            priorLastSeenAt: null,
+            priorAvailableRuntimes: [{ id: "codex" }],
+            priorDaemonVersion: "0.1.80",
+            priorStatus: "online",
+          })
+
+          const ws = createMockWebSocket()
+          ws.serializeAttachment({
+            type: "community-machine",
+            machineId: "cm_1",
+            userId: "u_1",
+            authenticated: true,
+          })
+
+          const quotaSnapshot = {
+            agentBackendId: "codex",
+            observation: {
+              status: "available",
+              sourceEpoch: "A".repeat(22),
+              planName: "Plus",
+              freshForSeconds: 300,
+              limits: [{
+                bucket: {
+                  limitId: "primary",
+                  product: { kind: "reported", id: "codex", displayName: "Codex" },
+                  model: { kind: "not_applicable" },
+                  window: { kind: "rolling", durationSeconds: 18_000, displayName: "5 hours" },
+                },
+                usedPercent: 40,
+              }],
+            },
+          }
+
+          await durable.webSocketMessage(ws as any, JSON.stringify({
+            type: "ready",
+            hostname: "host-1",
+            platform: "darwin",
+            arch: "arm64",
+            daemonVersion: "0.1.80",
+            runtimeReport: [{ id: "codex" }],
+            capabilities: ["control-heartbeat-v1"],
+            runningAgents: [],
+            providerQuotas: [quotaSnapshot],
+          }))
+          expect(mockD1Batch).toHaveBeenCalledTimes(1)
+
+          // Immediate activity frame with the same quota is coalesced.
+          vi.advanceTimersByTime(15_000)
+          await durable.webSocketMessage(ws as any, JSON.stringify({
+            type: "agent_activity",
+            agentId: "bot_1",
+            state: "running",
+            quota: quotaSnapshot,
+          }))
+          expect(mockD1Batch).toHaveBeenCalledTimes(1)
+
+          // A second ready frame always persists immediately on reconnect.
+          await durable.webSocketMessage(ws as any, JSON.stringify({
+            type: "ready",
+            hostname: "host-1",
+            platform: "darwin",
+            arch: "arm64",
+            daemonVersion: "0.1.80",
+            runtimeReport: [{ id: "codex" }],
+            capabilities: ["control-heartbeat-v1"],
+            runningAgents: [],
+            providerQuotas: [quotaSnapshot],
+          }))
+          expect(mockD1Batch).toHaveBeenCalledTimes(2)
+        } finally {
+          vi.useRealTimers()
+        }
+      })
     })
 
   describe("community-machine — agent_typing / agent_typing_stop frames", () => {

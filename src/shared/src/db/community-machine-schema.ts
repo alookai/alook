@@ -194,7 +194,6 @@ export const communityMachine = sqliteTable(
       .$defaultFn(() => new Date().toISOString()),
   },
   (t) => [
-    index("idx_community_machine_user_last_seen").on(t.userId, t.lastSeenAt),
     index("idx_community_machine_user_updated").on(t.userId, t.updatedAt),
     index("idx_community_machine_user_status").on(t.userId, t.status),
   ]
