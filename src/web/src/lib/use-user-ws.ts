@@ -31,6 +31,7 @@ export const WS_FOREGROUND_VALIDATION_TIMEOUT_MS = 2_500
 export const WS_LONG_SUSPEND_RECONNECT_MS = 45_000
 export const WS_FOREGROUND_SENTINEL_INTERVAL_MS = 10_000
 export const WS_FOREGROUND_SUSPENSION_GAP_MS = 30_000
+export const WS_ROOM_RENEW_INTERVAL_MS = 10 * 60 * 1000
 
 type PendingConnectionValidation = {
   ws: WebSocket
@@ -162,6 +163,7 @@ export function useUserWs(
   const authenticatedGenerationRef = useRef<number | null>(null)
   const disconnectedAtRef = useRef<number | null>(null)
   const lastMessageAtRef = useRef(0)
+  const lastRoomRenewPingAtRef = useRef(0)
   const pingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const livenessIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const connectionGenerationRef = useRef(0)
@@ -343,7 +345,15 @@ export function useUserWs(
         && !isBackground()
         && !frozenRef.current
         && ownsAuthenticatedConnection(ws, generation)
-      ) ws.send("ping")
+      ) {
+        const now = Date.now()
+        if (now - lastRoomRenewPingAtRef.current >= WS_ROOM_RENEW_INTERVAL_MS) {
+          lastRoomRenewPingAtRef.current = now
+          ws.send(JSON.stringify({ type: "connection.ping", nonce: crypto.randomUUID() }))
+        } else {
+          ws.send("ping")
+        }
+      }
     }, 25_000)
     livenessIntervalRef.current = setInterval(() => {
       if (
@@ -673,6 +683,7 @@ export function useUserWs(
         if (!ownsAuthenticatedConnection(ws, generation) || isOffline()) return
         reconnectDelay.current = WS_RECONNECT_INIT
         reconnectAttemptRef.current = 0
+        lastRoomRenewPingAtRef.current = Date.now()
         startHeartbeat(ws, generation)
         return
       }

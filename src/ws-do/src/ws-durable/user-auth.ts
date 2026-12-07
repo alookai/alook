@@ -21,6 +21,7 @@ import type {
 } from "./internal"
 import {
   broadcastPresence,
+  evictRevokedFocusForControlEvents,
   handleClientFocusSet,
   handleClientTypingStart,
   handleClientTypingStop,
@@ -119,6 +120,7 @@ export async function handleUserFetch(
     for (const ev of bundle.prepared.events) {
       context.channelAccessCache.invalidateForControlEvent(targetUserId, ev)
     }
+    await evictRevokedFocusForControlEvents(context, targetUserId, bundle.prepared.events)
     if (hasUnverifiedTargetSocket(unverifiedSockets, targetUserId)) {
       return jsonResponse({ operationId: bundle.operationId, error: "session_check_failed" }, 503)
     }
@@ -168,6 +170,7 @@ export async function handleUserFetch(
       return invalidCommunityBrowserEventResponse(event)
     }
     context.channelAccessCache.invalidateForControlEvent(targetUserId, event.event)
+    await evictRevokedFocusForControlEvents(context, targetUserId, [event.event])
     if (hasUnverifiedTargetSocket(unverifiedSockets, targetUserId)) {
       return jsonResponse({ error: "session_check_failed" }, 503)
     }

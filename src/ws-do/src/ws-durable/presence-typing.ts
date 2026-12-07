@@ -8,6 +8,7 @@ import {
   validateCommunityWsEvent,
   isCommunityEventCandidate,
   visibilityIsDmParticipant,
+  type CommunityWsEvent,
   type Database,
 } from "@alook/shared"
 import type { ConnectionState, UserConnectionState, WsDurableContext } from "./internal"
@@ -24,7 +25,7 @@ import {
 
 const MAX_FOCUSED_CHANNELS_PER_SOCKET = 4
 const BOT_PRESENCE_D1_CHUNK_SIZE = 1000
-const FOCUS_RENEW_INTERVAL_MS = 10 * 60 * 1000
+const FOCUS_RENEW_INTERVAL_MS = 8 * 60 * 1000
 
 function normalizeBrowserPayload(
   context: WsDurableContext,
@@ -278,7 +279,7 @@ export function handleClientFocusSet(
       ...current,
       focusedServerId: authorizedServerId,
       focusedChannelIds: authorizedChannelIds,
-      focusRenewedAt: Date.now(),
+      focusRenewedAt: current.focusRenewedAt ?? Date.now(),
     } as ConnectionState)
 
     const operations: Promise<unknown>[] = []
@@ -311,6 +312,169 @@ export function handleClientFocusSet(
   })()
 }
 
+export async function evictRevokedFocusForControlEvents(
+  context: WsDurableContext,
+  targetUserId: string,
+  events: readonly CommunityWsEvent[],
+): Promise<void> {
+  const revokedServerIds = new Set<string>()
+  const revokedChannelIds = new Set<string>()
+  let recheckFocusedChannels = false
+
+  for (const event of events) {
+    switch (event.type) {
+      case "community:member.leave":
+        if (event.userId === targetUserId) {
+          revokedServerIds.add(event.serverId)
+          recheckFocusedChannels = true
+        }
+        break
+      case "community:server.delete":
+        revokedServerIds.add(event.serverId)
+        recheckFocusedChannels = true
+        break
+      case "community:channel.delete":
+        revokedChannelIds.add(event.channelId)
+        recheckFocusedChannels = true
+        break
+      case "community:channel.membership.change":
+        if (event.userId === targetUserId && !event.present) {
+          if (event.relation === "access") revokedChannelIds.add(event.channelId)
+          recheckFocusedChannels = true
+        }
+        break
+      case "community:channel.update":
+      case "community:category.update":
+      case "community:category.delete":
+      case "community:friend.block":
+      case "community:friend.remove":
+        recheckFocusedChannels = true
+        break
+      default:
+        break
+    }
+  }
+
+  if (revokedServerIds.size === 0 && revokedChannelIds.size === 0 && !recheckFocusedChannels) {
+    return
+  }
+
+  const userSockets = context.ctx.getWebSockets().filter((ws) => {
+    const attachment = ws.deserializeAttachment() as ConnectionState
+    return attachment?.type === "user" && attachment.authenticated && attachment.userId === targetUserId
+  })
+  if (userSockets.length === 0) return
+
+  const candidateChannelIds = new Set<string>()
+  let hasAffectedServerFocus = false
+  for (const ws of userSockets) {
+    const attachment = ws.deserializeAttachment() as UserConnectionState
+    if (attachment.focusedServerId && revokedServerIds.has(attachment.focusedServerId)) {
+      hasAffectedServerFocus = true
+    }
+    for (const channelId of attachment.focusedChannelIds ?? []) {
+      if (!revokedChannelIds.has(channelId)) {
+        candidateChannelIds.add(channelId)
+      }
+    }
+  }
+
+  if (recheckFocusedChannels && candidateChannelIds.size > 0) {
+    try {
+      const db = createDb(context.env.DB)
+      const now = Date.now()
+      const readableRows = await withD1Retry(
+        () => queries.communityChannel.listReadableChannelsForUser(db, targetUserId, [...candidateChannelIds]),
+        { route: "ws-do:evict-revoked-focus" },
+      )
+      context.channelAccessCache.setReadable(targetUserId, readableRows, now)
+      const readableSet = new Set(readableRows.map((row) => row.id))
+      for (const channelId of candidateChannelIds) {
+        if (!readableSet.has(channelId)) {
+          revokedChannelIds.add(channelId)
+        }
+      }
+    } catch (err) {
+      context.log.warn("evictRevokedFocus: channel recheck failed; failing closed", {
+        targetUserId,
+        err: String(err),
+      })
+      for (const channelId of candidateChannelIds) {
+        revokedChannelIds.add(channelId)
+      }
+    }
+  }
+
+  if (!hasAffectedServerFocus && revokedChannelIds.size === 0) return
+
+  const unregisteredServerIds = new Set<string>()
+  const unregisteredChannelIds = new Set<string>()
+
+  for (const ws of userSockets) {
+    const current = ws.deserializeAttachment() as ConnectionState
+    if (current?.type !== "user" || !current.authenticated || current.userId !== targetUserId) continue
+
+    let changed = false
+    let nextServerId = current.focusedServerId ?? null
+    if (nextServerId && revokedServerIds.has(nextServerId)) {
+      unregisteredServerIds.add(nextServerId)
+      nextServerId = null
+      changed = true
+    }
+
+    const currentChannels = current.focusedChannelIds ?? []
+    let nextChannelIds = currentChannels
+    if (currentChannels.some((id) => revokedChannelIds.has(id))) {
+      nextChannelIds = []
+      for (const id of currentChannels) {
+        if (revokedChannelIds.has(id)) {
+          unregisteredChannelIds.add(id)
+        } else {
+          nextChannelIds.push(id)
+        }
+      }
+      changed = true
+    }
+
+    if (changed) {
+      ws.serializeAttachment({
+        ...current,
+        focusedServerId: nextServerId,
+        focusedChannelIds: nextChannelIds,
+      } as ConnectionState)
+    }
+  }
+
+  const operations: Promise<unknown>[] = []
+  for (const serverId of unregisteredServerIds) {
+    const stillFocused = context.ctx.getWebSockets().some((ws) => {
+      const attachment = ws.deserializeAttachment() as ConnectionState
+      return attachment?.type === "user"
+        && attachment.authenticated
+        && attachment.userId === targetUserId
+        && attachment.focusedServerId === serverId
+    })
+    if (!stillFocused) {
+      operations.push(postRoomFocus(context, serverRoomDoName(serverId), targetUserId, false))
+    }
+  }
+  for (const channelId of unregisteredChannelIds) {
+    const stillFocused = context.ctx.getWebSockets().some((ws) => {
+      const attachment = ws.deserializeAttachment() as ConnectionState
+      return attachment?.type === "user"
+        && attachment.authenticated
+        && attachment.userId === targetUserId
+        && Boolean(attachment.focusedChannelIds?.includes(channelId))
+    })
+    if (!stillFocused) {
+      operations.push(postRoomFocus(context, channelRoomDoName(channelId), targetUserId, false))
+    }
+  }
+  if (operations.length > 0) {
+    await Promise.allSettled(operations)
+  }
+}
+
 export async function renewSocketRoomsIfDue(
   context: WsDurableContext,
   ws: WebSocket,
@@ -327,30 +491,97 @@ export async function renewSocketRoomsIfDue(
   }
   ws.serializeAttachment({ ...current, focusRenewedAt: now } as ConnectionState)
 
-  const focusOperations: Promise<unknown>[] = []
-  if (current.focusedServerId) {
-    focusOperations.push(postRoomFocus(context, serverRoomDoName(current.focusedServerId), current.userId, true, false))
-  }
-  for (const channelId of current.focusedChannelIds ?? []) {
-    focusOperations.push(postRoomFocus(context, channelRoomDoName(channelId), current.userId, true, false))
+  const db = createDb(context.env.DB)
+  const focusedServerId = current.focusedServerId ?? null
+  const focusedChannelIds = current.focusedChannelIds ?? []
+
+  let serverIds: string[] | null = null
+  try {
+    serverIds = await queries.communityMember.listServerIdsForUser(db, current.userId)
+  } catch (err) {
+    context.log.warn("renewSocketRoomsIfDue: server membership check failed", {
+      userId: current.userId,
+      err: String(err),
+    })
   }
 
-  let serverIds: string[] = []
-  try {
-    serverIds = await queries.communityMember.listServerIdsForUser(createDb(context.env.DB), current.userId)
-  } catch { }
+  let readableChannelSet: Set<string> | null = null
+  if (focusedChannelIds.length > 0) {
+    try {
+      const rows = await queries.communityChannel.listReadableChannelsForUser(
+        db,
+        current.userId,
+        focusedChannelIds,
+      )
+      context.channelAccessCache.setReadable(current.userId, rows, now)
+      readableChannelSet = new Set(rows.map((row) => row.id))
+    } catch (err) {
+      context.log.warn("renewSocketRoomsIfDue: channel access check failed", {
+        userId: current.userId,
+        err: String(err),
+      })
+    }
+  }
+
+  const focusOperations: Promise<unknown>[] = []
+  let revokedServerId: string | null = null
+  if (focusedServerId && serverIds !== null) {
+    if (serverIds.includes(focusedServerId)) {
+      focusOperations.push(postRoomFocus(context, serverRoomDoName(focusedServerId), current.userId, true, false))
+    } else {
+      revokedServerId = focusedServerId
+    }
+  }
+
+  const revokedChannelIds = new Set<string>()
+  if (focusedChannelIds.length > 0 && readableChannelSet !== null) {
+    for (const channelId of focusedChannelIds) {
+      if (readableChannelSet.has(channelId)) {
+        focusOperations.push(postRoomFocus(context, channelRoomDoName(channelId), current.userId, true, false))
+      } else {
+        revokedChannelIds.add(channelId)
+      }
+    }
+  }
+
+  if (revokedServerId || revokedChannelIds.size > 0) {
+    const latest = ws.deserializeAttachment() as ConnectionState
+    if (latest?.type === "user" && latest.authenticated && latest.userId === current.userId) {
+      const nextServerId = revokedServerId && latest.focusedServerId === revokedServerId
+        ? null
+        : (latest.focusedServerId ?? null)
+      const nextChannelIds = (latest.focusedChannelIds ?? []).filter((id) => !revokedChannelIds.has(id))
+      ws.serializeAttachment({
+        ...latest,
+        focusedServerId: nextServerId,
+        focusedChannelIds: nextChannelIds,
+      } as ConnectionState)
+    }
+    if (revokedServerId && !otherSocketStillFocusesServer(context, ws, current.userId, revokedServerId)) {
+      focusOperations.push(postRoomFocus(context, serverRoomDoName(revokedServerId), current.userId, false))
+    }
+    for (const channelId of revokedChannelIds) {
+      if (!otherSocketStillFocusesChannel(context, ws, current.userId, channelId)) {
+        focusOperations.push(postRoomFocus(context, channelRoomDoName(channelId), current.userId, false))
+      }
+    }
+  }
 
   await Promise.allSettled([
     ...focusOperations,
-    settleInBatches(serverIds, async (serverId) => {
-      const roomDoId = context.env.WS_DO.idFromName(serverRoomDoName(serverId))
-      const roomStub = context.env.WS_DO.get(roomDoId)
-      await roomStub.fetch(new Request("http://internal/room/presence-renew", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: current.userId }),
-      }))
-    }, context.subrequestBatchSize),
+    ...(serverIds && serverIds.length > 0
+      ? [
+          settleInBatches(serverIds, async (serverId) => {
+            const roomDoId = context.env.WS_DO.idFromName(serverRoomDoName(serverId))
+            const roomStub = context.env.WS_DO.get(roomDoId)
+            await roomStub.fetch(new Request("http://internal/room/presence-renew", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ userId: current.userId }),
+            }))
+          }, context.subrequestBatchSize),
+        ]
+      : []),
   ])
 }
 

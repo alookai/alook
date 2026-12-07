@@ -3,7 +3,7 @@ import { createMockWebSocket } from "../__mocks__/cf"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import { cleanupHarness, createDO, flushAsyncWork, mockD1WithSession, mockGetChannelForMember, mockGetChannelType, mockGetCoMemberUserIds, mockGetDMPeer, mockIsBlocked, mockIsThreadParticipant, mockAreFriends, mockGetFriendUserIds, mockGetUserInternal, mockGetValidSessionWithIdentity, mockIsBotOnline, mockListBotsForMachine, mockListChannelMemberUserIds, mockListGroupDmPeerUserIds, mockListMembers, mockListServerIdsForUser, mockListThreadParticipantUserIds, mockLogWarn, mockResolveScopeMemberUserIds, mockResolveChannelRecipientUserIds, mockStubFetch, mockWithD1Retry, resetHarness } from "./test-harness"
 import { publishMachinePresence } from "./machine-presence"
-import { getPresenceAudience, broadcastPresence, sendPresenceSnapshot } from "./presence-typing"
+import { getPresenceAudience, broadcastPresence, broadcastToAudience, sendPresenceSnapshot } from "./presence-typing"
 import { ChannelAccessCache } from "./channel-access-cache"
 import { createScopeRoomState } from "./scope-room"
 import { BUSINESS_SCHEMA_VERSION, createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
@@ -332,6 +332,54 @@ describe("WebSocketDurableObject", () => {
       await broadcastPresence(context, "user-1", true)
       expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:group-peer-1")
       expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:friend-1")
+    })
+
+    it("delivers Bot STATUS_UPDATE Running/Idle flips to non-friend group_dm peers with no shared server", async () => {
+      const { context, env } = createPresenceDomain()
+      mockListServerIdsForUser.mockResolvedValue([])
+      mockGetFriendUserIds.mockResolvedValue([])
+      mockListGroupDmPeerUserIds.mockResolvedValue(["non-friend-group-peer"])
+      const delivered: Array<{ target: string; body: Record<string, unknown> }> = []
+      ;(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mockImplementation((name: string) => name)
+      ;(env.WS_DO.get as ReturnType<typeof vi.fn>).mockImplementation((id: string) => ({
+        fetch: vi.fn(async (req: Request) => {
+          delivered.push({ target: id, body: await req.clone().json() as Record<string, unknown> })
+          return new (globalThis.Response as any)(JSON.stringify({ sent: 1 }))
+        }),
+      }))
+
+      await broadcastToAudience(context, "bot-1", {
+        type: "community:status.update",
+        userId: "bot-1",
+        statusEmoji: "⚡",
+        statusText: "Working on it",
+      })
+      await broadcastToAudience(context, "bot-1", {
+        type: "community:status.update",
+        userId: "bot-1",
+        statusEmoji: null,
+        statusText: "",
+      })
+
+      expect(delivered).toHaveLength(2)
+      expect(delivered[0]).toEqual({
+        target: "user:non-friend-group-peer",
+        body: expect.objectContaining({
+          type: "community:status.update",
+          userId: "bot-1",
+          statusEmoji: "⚡",
+          statusText: "Working on it",
+        }),
+      })
+      expect(delivered[1]).toEqual({
+        target: "user:non-friend-group-peer",
+        body: expect.objectContaining({
+          type: "community:status.update",
+          userId: "bot-1",
+          statusEmoji: null,
+          statusText: "",
+        }),
+      })
     })
 
     it("authentication snapshot sends only fulfilled non-stale online friend entries in one frame", async () => {

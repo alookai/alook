@@ -69,6 +69,28 @@ export function clearTypingIndicator(queryClient: QueryClient, scopeKey: string,
   })
 }
 
+export function clearTypingIndicatorForDmPeer(
+  queryClient: QueryClient,
+  peerUserId: string,
+  dmChannelIds: Iterable<string> = [],
+) {
+  const ui = getCommunityRuntime(queryClient).ui
+  const explicitScopes = new Set<string>()
+  for (const id of dmChannelIds) {
+    explicitScopes.add(`dm:${id}`)
+    explicitScopes.add(`ch:${id}`)
+  }
+  const currentScopes = ui.get().typingByScope
+  for (const [scopeKey, users] of currentScopes) {
+    if (scopeKey.startsWith("dm:") && users.has(peerUserId)) {
+      explicitScopes.add(scopeKey)
+    }
+  }
+  for (const scopeKey of explicitScopes) {
+    clearTypingIndicator(queryClient, scopeKey, peerUserId)
+  }
+}
+
 export function clearAllTypingIndicators(queryClient: QueryClient) {
   const ui = getCommunityRuntime(queryClient).ui
   const state = ui.get()

@@ -114,16 +114,18 @@ async function getProfileAudience(
   userId: string,
   ownerUserId?: string | null,
 ): Promise<string[]> {
-  const [coMembers, friends, dmPeers] = await Promise.all([
+  const [coMembers, friends, dmPeers, groupDmPeers] = await Promise.all([
     queries.communityMember.getCoMemberUserIds(db, userId),
     queries.communityFriendship.getFriendUserIds(db, userId),
     queries.communityDm.listDmPeerUserIds(db, userId),
+    queries.communityDm.listGroupDmPeerUserIds(db, userId),
   ])
   return [...new Set([
     userId,
     ...coMembers,
     ...friends,
     ...dmPeers,
+    ...groupDmPeers,
     ...(ownerUserId ? [ownerUserId] : []),
   ])]
 }

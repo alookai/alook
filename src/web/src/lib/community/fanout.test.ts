@@ -44,6 +44,7 @@ vi.mock("@alook/shared", async () => {
       communityDm: {
         getDM: (...a: unknown[]) => mockGetDM(...a),
         listDmPeerUserIds: (...a: unknown[]) => mockListDmPeerUserIds(...a),
+        listGroupDmPeerUserIds: (...a: unknown[]) => mockListGroupDmPeerUserIds(...a),
       },
       communityFriendship: {
         getFriendUserIds: (...a: unknown[]) => mockGetFriendUserIds(...a),
@@ -72,6 +73,7 @@ const mockIsChannelPrivate = vi.fn(() => false)
 const mockGetPrivateChannelAudienceUserIds = vi.fn(() => [] as string[])
 const mockGetDM = vi.fn()
 const mockListDmPeerUserIds = vi.fn(() => Promise.resolve([] as string[]))
+const mockListGroupDmPeerUserIds = vi.fn(() => Promise.resolve([] as string[]))
 const mockListChannelMemberUserIds = vi.fn()
 const mockGetCoMemberUserIds = vi.fn()
 const mockGetFriendUserIds = vi.fn()
@@ -613,5 +615,48 @@ describe("broadcastToUserSafe", () => {
       machineId: "m1",
     } as never)
     expect(mockWarn).not.toHaveBeenCalled()
+  })
+})
+
+describe("direct-peer group_dm profile, identity, and status fanout", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockGetCloudflareContext.mockImplementation(() => ({ env: { DB: {} } }))
+    mockBroadcastToUser.mockResolvedValue(undefined)
+    mockBroadcastToUsers.mockResolvedValue(undefined)
+    mockGetCoMemberUserIds.mockResolvedValue([])
+    mockGetFriendUserIds.mockResolvedValue([])
+    mockListDmPeerUserIds.mockResolvedValue([])
+    mockListGroupDmPeerUserIds.mockResolvedValue(["non-friend-group-peer"])
+  })
+
+  it("delivers profile.update, identity.update, and status.update to non-friend group_dm peers", async () => {
+    await fanOutProfileUpdate({
+      id: "u_author",
+      name: "Author",
+      discriminator: "0001",
+      aboutMe: "Updated bio",
+      bannerColor: null,
+      identity: { kind: "human" },
+    })
+    await fanOutIdentityUpdate("u_author", "/avatars/new.png", 2)
+    await fanOutStatusUpdate("u_author", "⚡", "Working")
+
+    expect(mockListGroupDmPeerUserIds).toHaveBeenCalledTimes(3)
+    expect(mockBroadcastToUsers).toHaveBeenNthCalledWith(
+      1,
+      ["u_author", "non-friend-group-peer"],
+      expect.objectContaining({ type: WS_EVENTS.PROFILE_UPDATE, userId: "u_author", name: "Author" }),
+    )
+    expect(mockBroadcastToUsers).toHaveBeenNthCalledWith(
+      2,
+      ["u_author", "non-friend-group-peer"],
+      expect.objectContaining({ type: WS_EVENTS.IDENTITY_UPDATE, userId: "u_author", avatarVersion: 2 }),
+    )
+    expect(mockBroadcastToUsers).toHaveBeenNthCalledWith(
+      3,
+      ["u_author", "non-friend-group-peer"],
+      expect.objectContaining({ type: WS_EVENTS.STATUS_UPDATE, userId: "u_author", statusEmoji: "⚡", statusText: "Working" }),
+    )
   })
 })
