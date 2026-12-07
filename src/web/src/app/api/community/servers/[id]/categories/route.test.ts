@@ -1,49 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { NextRequest } from "next/server"
+import { createJsonRequest } from "@/test/api-route-harness"
 
-const mockGetMember = vi.fn()
-const mockCreateCategory = vi.fn()
-const mockFanOut = vi.fn()
-const mockFindMany = vi.fn()
-
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
+const { mockGetMember, mockCreateCategory, mockFanOut, mockFindMany } = vi.hoisted(() => ({
+  mockGetMember: vi.fn(),
+  mockCreateCategory: vi.fn(),
+  mockFanOut: vi.fn(),
+  mockFindMany: vi.fn(),
 }))
 
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({ query: { communityCategory: { findMany: (...a: unknown[]) => mockFindMany(...a) } } })), getPrimaryDb: vi.fn(() => ({ query: { communityCategory: { findMany: (...a: unknown[]) => mockFindMany(...a) } } })) }))
-
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a) },
-      communityCategory: {
-        createCategory: (...a: unknown[]) => mockCreateCategory(...a),
-      },
-    },
-  }
+vi.mock("@/lib/db", async () => {
+  const db = vi.fn(() => ({ query: { communityCategory: { findMany: mockFindMany } } }))
+  return (await import("@/test/api-route-harness")).mockRouteDb({ getDb: db, getPrimaryDb: db })
 })
-
-vi.mock("@/lib/community/fanout", () => ({
-  fanOutToServerMembers: (...a: unknown[]) => mockFanOut(...a),
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
+vi.mock("@/lib/community/fanout", () => ({ fanOutToServerMembers: mockFanOut }))
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMember: { getMember: mockGetMember },
+  communityCategory: { createCategory: mockCreateCategory },
 }))
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } })
-  } },
-}))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) =>
-      NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { GET, POST } from "./route"
 
@@ -52,18 +26,12 @@ const ctx = { params: { id: "s1" } } as any
 it("GET returns the canonical category rows for a server member", async () => {
   mockGetMember.mockResolvedValue({ id: "mem_1", userId: "u1", role: "member" })
   mockFindMany.mockResolvedValue([{ id: "cat1", serverId: "s1", name: "General", position: 0, private: 0, creatorId: "u1" }])
-  const res = await GET(new NextRequest("http://localhost/api/community/servers/s1/categories"), ctx)
+  const res = await GET(createJsonRequest("/api/community/servers/s1/categories"), ctx)
   expect(res.status).toBe(200)
   expect(await res.json()).toEqual({ categories: [{ id: "cat1", serverId: "s1", name: "General", position: 0, private: false, creatorId: "u1" }] })
 })
 
-function postReq(body: unknown) {
-  return new NextRequest("http://localhost/api/community/servers/s1/categories", {
-    method: "POST",
-    body: JSON.stringify(body),
-    headers: { "Content-Type": "application/json" },
-  })
-}
+const postReq = (body: unknown) => createJsonRequest("/api/community/servers/s1/categories", "POST", body)
 
 describe("POST /api/community/servers/[id]/categories", () => {
   beforeEach(() => {

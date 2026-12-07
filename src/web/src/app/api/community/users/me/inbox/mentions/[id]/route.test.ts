@@ -1,47 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
-const mockDismissMentionWithRevision = vi.fn()
-const mockBroadcastToUserSafe = vi.fn()
-
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
+const { mockDismissMentionWithRevision, mockBroadcastToUserSafe } = vi.hoisted(() => ({
+  mockDismissMentionWithRevision: vi.fn(),
+  mockBroadcastToUserSafe: vi.fn(),
 }))
 
-vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => ({})) }))
-
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMention: {
-        ...actual.queries.communityMention,
-        dismissMentionWithRevision: (...args: unknown[]) => mockDismissMentionWithRevision(...args),
-      },
-    },
-  }
-})
-
-vi.mock("@/lib/community/fanout", () => ({
-  broadcastToUserSafe: (...args: unknown[]) => mockBroadcastToUserSafe(...args),
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
+vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: mockBroadcastToUserSafe }))
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMention: { dismissMentionWithRevision: mockDismissMentionWithRevision },
 }))
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } })
-  } },
-}))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { DELETE } from "./route"
 

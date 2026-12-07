@@ -1,69 +1,28 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { NextRequest } from "next/server"
+import { createJsonRequest } from "@/test/api-route-harness"
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
+const { mockGetMember, mockGetCategory, mockUpdateCategory, mockDeleteCategory, mockHasChannels, mockFanOut } = vi.hoisted(() => ({
+  mockGetMember: vi.fn(),
+  mockGetCategory: vi.fn(),
+  mockUpdateCategory: vi.fn(),
+  mockDeleteCategory: vi.fn(),
+  mockHasChannels: vi.fn(),
+  mockFanOut: vi.fn(),
 }))
 
-const mockGetMember = vi.fn()
-const mockGetCategory = vi.fn()
-const mockUpdateCategory = vi.fn()
-const mockDeleteCategory = vi.fn()
-const mockHasChannels = vi.fn()
-const mockFanOut = vi.fn()
-
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
-
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a) },
-      communityCategory: {
-        getCategory: (...a: unknown[]) => mockGetCategory(...a),
-        updateCategory: (...a: unknown[]) => mockUpdateCategory(...a),
-        deleteCategory: (...a: unknown[]) => mockDeleteCategory(...a),
-        hasChannels: (...a: unknown[]) => mockHasChannels(...a),
-      },
-    },
-  }
-})
-
-vi.mock("@/lib/community/fanout", () => ({
-  fanOutToServerMembers: (...a: unknown[]) => mockFanOut(...a),
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
+vi.mock("@/lib/community/fanout", () => ({ fanOutToServerMembers: mockFanOut }))
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMember: { getMember: mockGetMember },
+  communityCategory: { getCategory: mockGetCategory, updateCategory: mockUpdateCategory, deleteCategory: mockDeleteCategory, hasChannels: mockHasChannels },
 }))
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } })
-  } },
-}))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { PATCH, DELETE } from "./route"
 
 const ctx = { params: { id: "s1", catId: "cat1" } } as any
-
-function patchReq(body: unknown) {
-  return new NextRequest("http://localhost/api/community/servers/s1/categories/cat1", {
-    method: "PATCH",
-    body: JSON.stringify(body),
-    headers: { "Content-Type": "application/json" },
-  })
-}
-
-function delReq() {
-  return new NextRequest("http://localhost/api/community/servers/s1/categories/cat1", { method: "DELETE" })
-}
+const patchReq = (body: unknown) => createJsonRequest("/api/community/servers/s1/categories/cat1", "PATCH", body)
+const delReq = () => createJsonRequest("/api/community/servers/s1/categories/cat1", "DELETE")
 
 describe("PATCH /api/community/servers/[id]/categories/[catId] — unique name", () => {
   beforeEach(() => {

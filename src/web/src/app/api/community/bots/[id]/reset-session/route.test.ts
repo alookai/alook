@@ -1,69 +1,34 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { NextRequest } from "next/server"
+import { createJsonRequest } from "@/test/api-route-harness"
 
-const mockGetBotOwnedBy = vi.fn()
-const mockGetBotWakeContext = vi.fn()
-const mockInsertBotAuditSessionReset = vi.fn()
-const mockTouchBotRefreshContext = vi.fn()
-const mockBroadcastToUser = vi.fn()
-const mockPushAgentResetToMachine = vi.fn()
-
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
+const {
+  mockGetBotOwnedBy,
+  mockGetBotWakeContext,
+  mockInsertBotAuditSessionReset,
+  mockTouchBotRefreshContext,
+  mockBroadcastToUser,
+  mockPushAgentResetToMachine,
+} = vi.hoisted(() => ({
+  mockGetBotOwnedBy: vi.fn(),
+  mockGetBotWakeContext: vi.fn(),
+  mockInsertBotAuditSessionReset: vi.fn(),
+  mockTouchBotRefreshContext: vi.fn(),
+  mockBroadcastToUser: vi.fn(),
+  mockPushAgentResetToMachine: vi.fn(),
 }))
 
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
-
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityBot: {
-        getBotOwnedBy: (...a: unknown[]) => mockGetBotOwnedBy(...a),
-        getBotWakeContext: (...a: unknown[]) => mockGetBotWakeContext(...a),
-        touchBotRefreshContext: (...a: unknown[]) => mockTouchBotRefreshContext(...a),
-      },
-      communityBotAuditLog: {
-        insertBotAuditSessionReset: (...a: unknown[]) => mockInsertBotAuditSessionReset(...a),
-      },
-    },
-  }
-})
-
-vi.mock("@/lib/broadcast", () => ({
-  broadcastToUser: (...a: unknown[]) => mockBroadcastToUser(...a),
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: () => ctx?.actor ?? "owner_1" }))
+vi.mock("@/lib/broadcast", () => ({ broadcastToUser: mockBroadcastToUser }))
+vi.mock("@/lib/community/bot-push", () => ({ pushAgentResetToMachine: mockPushAgentResetToMachine }))
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityBot: { getBotOwnedBy: mockGetBotOwnedBy, getBotWakeContext: mockGetBotWakeContext, touchBotRefreshContext: mockTouchBotRefreshContext },
+  communityBotAuditLog: { insertBotAuditSessionReset: mockInsertBotAuditSessionReset },
 }))
-
-vi.mock("@/lib/community/bot-push", () => ({
-  pushAgentResetToMachine: (...a: unknown[]) => mockPushAgentResetToMachine(...a),
-}))
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: { DB: {} }, userId: ctx?.actor ?? "owner_1", email: "u@t.com" } })
-  } },
-}))
-
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server")
-  const actual = await vi.importActual<typeof import("@/lib/middleware/helpers")>("@/lib/middleware/helpers")
-  return {
-    ...actual,
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { POST } from "./route"
 
-function req() {
-  return new NextRequest("http://localhost/api/community/bots/b1/reset-session", {
-    method: "POST",
-  })
-}
-
+const req = () => createJsonRequest("/api/community/bots/b1/reset-session", "POST")
 const ctx = { params: { id: "b1" } } as any
 
 const READY_CTX = {

@@ -1,55 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { NextRequest } from "next/server"
+import { createJsonRequest } from "@/test/api-route-harness"
 
-const getMember = vi.fn()
-const getCategoriesByIds = vi.fn()
-const reorderCategories = vi.fn()
-const fanOut = vi.fn()
+const { getMember, getCategoriesByIds, reorderCategories, fanOut } = vi.hoisted(() => ({
+  getMember: vi.fn(),
+  getCategoriesByIds: vi.fn(),
+  reorderCategories: vi.fn(),
+  fanOut: vi.fn(),
+}))
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ env: {} }))
+vi.mock("@/lib/community/fanout", () => ({ fanOutToServerMembers: fanOut }))
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMember: { getMember },
+  communityCategory: { getCategoriesByIds, reorderCategories },
 }))
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityMember: { getMember: (...args: unknown[]) => getMember(...args) },
-      communityCategory: {
-        getCategoriesByIds: (...args: unknown[]) => getCategoriesByIds(...args),
-        reorderCategories: (...args: unknown[]) => reorderCategories(...args),
-      },
-    },
-  }
-})
-vi.mock("@/lib/community/fanout", () => ({
-  fanOutToServerMembers: (...args: unknown[]) => fanOut(...args),
-}))
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: {}, userId: "u1", email: "u@t.com" } })
-  } },
-}))
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { PATCH } from "./route"
 
 const ctx = { params: { id: "s1" } } as never
-function request(categoryIds: string[]) {
-  return new NextRequest("http://localhost/api/community/servers/s1/categories/reorder", {
-    method: "PATCH",
-    body: JSON.stringify({ categoryIds }),
-    headers: { "Content-Type": "application/json" },
-  })
-}
+const request = (categoryIds: string[]) => createJsonRequest("/api/community/servers/s1/categories/reorder", "PATCH", { categoryIds })
 
 describe("PATCH /api/community/servers/[id]/categories/reorder", () => {
   beforeEach(() => {

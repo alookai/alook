@@ -1,73 +1,41 @@
 import { currentCommunityEventFixture } from "@/test/community-resource-fixtures"
+import { createJsonRequest } from "@/test/api-route-harness"
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { NextRequest } from "next/server"
 import { decodeCommunityBrowserEvent } from "@alook/shared"
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
+const {
+  mockResolveChannelAccessContext,
+  mockGetChannelForMember,
+  mockListThreadParticipants,
+  mockAddThreadParticipant,
+  mockResolveChannelContentRecipientUserIds,
+  mockResolveScopeMemberUserIds,
+  mockBroadcastToUserSafe,
+  mockFanOutToUsers,
+} = vi.hoisted(() => ({
+  mockResolveChannelAccessContext: vi.fn(),
+  mockGetChannelForMember: vi.fn(),
+  mockListThreadParticipants: vi.fn(),
+  mockAddThreadParticipant: vi.fn(),
+  mockResolveChannelContentRecipientUserIds: vi.fn(),
+  mockResolveScopeMemberUserIds: vi.fn(),
+  mockBroadcastToUserSafe: vi.fn(),
+  mockFanOutToUsers: vi.fn(),
 }))
 
-const mockResolveChannelAccessContext = vi.fn()
-const mockGetChannelForMember = vi.fn()
-const mockListThreadParticipants = vi.fn()
-const mockAddThreadParticipant = vi.fn()
-const mockResolveChannelContentRecipientUserIds = vi.fn()
-const mockResolveScopeMemberUserIds = vi.fn()
-const mockBroadcastToUserSafe = vi.fn()
-const mockFanOutToUsers = vi.fn()
-
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
-
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityChannel: {
-        resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a),
-        getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a),
-      },
-      communityMembersResolver: {
-        resolveChannelContentRecipientUserIds: (...a: unknown[]) => mockResolveChannelContentRecipientUserIds(...a),
-        resolveScopeMemberUserIds: (...a: unknown[]) => mockResolveScopeMemberUserIds(...a),
-      },
-      communityThread: {
-        listThreadParticipants: (...a: unknown[]) => mockListThreadParticipants(...a),
-        addThreadParticipant: (...a: unknown[]) => mockAddThreadParticipant(...a),
-      },
-    },
-  }
-})
-
-vi.mock("@/lib/community/fanout", () => ({
-  broadcastToUserSafe: (...a: unknown[]) => mockBroadcastToUserSafe(...a),
-  fanOutToUsers: (...a: unknown[]) => mockFanOutToUsers(...a),
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
+vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: mockBroadcastToUserSafe, fanOutToUsers: mockFanOutToUsers }))
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityChannel: { resolveChannelAccessContext: mockResolveChannelAccessContext, getChannelForMember: mockGetChannelForMember },
+  communityMembersResolver: { resolveChannelContentRecipientUserIds: mockResolveChannelContentRecipientUserIds, resolveScopeMemberUserIds: mockResolveScopeMemberUserIds },
+  communityThread: { listThreadParticipants: mockListThreadParticipants, addThreadParticipant: mockAddThreadParticipant },
 }))
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } })
-  } },
-}))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { POST } from "./route"
 
 const ctx = { params: { id: "t1" } } as any
-function postReq(body: unknown) {
-  return new NextRequest("http://localhost/api/community/channels/t1/participants", {
-    method: "POST",
-    body: JSON.stringify(body),
-  })
-}
+const postReq = (body: unknown) => createJsonRequest("/api/community/channels/t1/participants", "POST", body)
 
 // A thread the caller (u1) created, under parent channel c1.
 function threadCtx(over: Record<string, unknown> = {}) {

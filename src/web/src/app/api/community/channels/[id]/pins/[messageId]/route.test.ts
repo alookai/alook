@@ -1,58 +1,26 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NextRequest } from "next/server";
+import { createJsonRequest } from "@/test/api-route-harness";
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
+const { mockGetChannel, mockGetChannelForMember, mockGetMember, mockUnpinMessage, mockFanOut } = vi.hoisted(() => ({
+  mockGetChannel: vi.fn(),
+  mockGetChannelForMember: vi.fn(),
+  mockGetMember: vi.fn(),
+  mockUnpinMessage: vi.fn(),
+  mockFanOut: vi.fn(),
 }));
 
-const mockGetChannel = vi.fn();
-const mockGetChannelForMember = vi.fn();
-const mockGetMember = vi.fn();
-const mockUnpinMessage = vi.fn();
-const mockFanOut = vi.fn();
-
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }));
-
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual("@alook/shared");
-  return {
-    ...actual,
-    queries: {
-      communityChannel: {
-        getChannel: (...a: unknown[]) => mockGetChannel(...a),
-        getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a),
-      },
-      communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a) },
-      communityPin: { unpinMessage: (...a: unknown[]) => mockUnpinMessage(...a) },
-    },
-  };
-});
-
-vi.mock("@/lib/community/fanout", () => ({
-  fanOutToChannel: (...a: unknown[]) => mockFanOut(...a),
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb());
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ env: {} }));
+vi.mock("@/lib/community/fanout", () => ({ fanOutToChannel: mockFanOut }));
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityChannel: { getChannel: mockGetChannel, getChannelForMember: mockGetChannelForMember },
+  communityMember: { getMember: mockGetMember },
+  communityPin: { unpinMessage: mockUnpinMessage },
 }));
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: {}, userId: "u1", email: "u@t.com" } });
-  } },
-}));
-
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server");
-  const actual = await vi.importActual("@/lib/middleware/helpers");
-  return {
-    ...actual,
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  };
-});
 
 import { DELETE } from "./route";
 
-function delReq() {
-  return new NextRequest("http://localhost/api/community/channels/c1/pins/m1", { method: "DELETE" });
-}
+const delReq = () => createJsonRequest("/api/community/channels/c1/pins/m1", "DELETE");
 const ctx = { params: { id: "c1", messageId: "m1" } } as any;
 
 describe("DELETE /api/community/channels/[id]/pins/[messageId]", () => {
