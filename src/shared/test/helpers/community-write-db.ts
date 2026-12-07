@@ -26,6 +26,7 @@ export function communityWriteDb() {
       id TEXT PRIMARY KEY, channel_id TEXT NOT NULL REFERENCES community_channel(id),
       user_id TEXT NOT NULL REFERENCES user(id), relation TEXT NOT NULL DEFAULT 'access',
       source TEXT NOT NULL DEFAULT 'added', added_by TEXT, added_at TEXT NOT NULL,
+      has_unread INTEGER NOT NULL DEFAULT 1,
       UNIQUE(channel_id, user_id, relation)
     );
     CREATE TABLE community_message (

@@ -43,10 +43,19 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
   }
   const max = Math.min(parsed.data.max ?? MAX_PULL, MAX_PULL)
 
-  const anchorScope = await withD1Retry(
-    () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, botUserId),
-    { route: "community/users/me/inbox/pull:visibility" },
-  )
+  const [anchorScope, notificationSettings] = await Promise.all([
+    withD1Retry(
+      () => queries.communityAgentInbox.listAccessVisibleAnchorScopeForUser(db, botUserId),
+      { route: "community/users/me/inbox/pull:visibility" },
+    ),
+    withD1Retry(
+      () => queries.communityNotificationEligibility.loadUserNotificationSettingLookup(db, botUserId),
+      { route: "community/users/me/inbox/pull:notification-settings" },
+    ),
+  ])
+  const resolvedChannels: NonNullable<
+    Parameters<typeof queries.communityAgentInbox.listUnreadMessagesForAgent>[2]["resolvedChannels"]
+  > = new Map()
   const markedCountPromise = withD1Retry(
     () => queries.communityMessageMark.countMarksForUser(
       db,
@@ -66,7 +75,7 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
       () => queries.communityAgentInbox.listUnreadMessagesForAgent(
         db,
         botUserId,
-        { max: max + 1, anchorScope },
+        { max: max + 1, anchorScope, settings: notificationSettings, resolvedChannels },
       ),
       { route: "community/users/me/inbox/pull:list-unread" },
     ),
@@ -78,27 +87,30 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
     return NextResponse.json({ messages: [], hasMore: false, markedCount })
   }
 
-  // Batch-fetch attachments in one query. Pending rows (message_id = NULL) never
-  // match this inArray, so agent-uploaded pending rows are naturally excluded.
+  // Batch-fetch attachments in parallel with message scope/author/reply hydration
+  // so attachment lookup adds zero serial D1 RTTs on the hot path.
   const messageIds = page.map((r) => r.id)
-  const attachmentRows = await withD1Retry(
+  const attachmentsByMessageIdPromise = withD1Retry(
     () => queries.communityAttachment.listByMessageIds(db, messageIds),
     { route: "community/users/me/inbox/pull:attachments" },
-  )
-  const attachmentsByMessageId = new Map<string, Array<{ id: string; filename: string; contentType: string | null; size: number | null }>>()
-  for (const a of attachmentRows) {
-    if (!a.messageId) continue
-    const list = attachmentsByMessageId.get(a.messageId) ?? []
-    list.push({ id: a.id, filename: a.filename, contentType: a.contentType, size: a.size })
-    attachmentsByMessageId.set(a.messageId, list)
-  }
+  ).then((attachmentRows) => {
+    const map = new Map<string, Array<{ id: string; filename: string; contentType: string | null; size: number | null }>>()
+    for (const a of attachmentRows) {
+      if (!a.messageId) continue
+      const list = map.get(a.messageId) ?? []
+      list.push({ id: a.id, filename: a.filename, contentType: a.contentType, size: a.size })
+      map.set(a.messageId, list)
+    }
+    return map
+  })
 
   const messages = await withD1Retry(
     () => queries.communityAgentInbox.toAgentMessages(
       db,
       page,
       botUserId,
-      attachmentsByMessageId,
+      attachmentsByMessageIdPromise,
+      { prefetchedChannels: resolvedChannels },
     ),
     { route: "community/users/me/inbox/pull:hydrate" },
   )

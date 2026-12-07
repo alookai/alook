@@ -1313,4 +1313,66 @@ describe("dispatchCommittedMessage", () => {
     expect(mockResolveEligibility).toHaveBeenCalledWith(expect.anything(), ["bot_local", "bot_muted"], "msg_1")
   })
 
+  it("buildLocalMachineWakeCommands reuses in-flight dispatchCommittedMessage reads on the same db", async () => {
+    const requestDb = {} as never
+    mockGetMessage.mockResolvedValue(message)
+    mockGetChannel.mockResolvedValue({ id: "c1", type: "text", serverId: "srv_1", name: "general", parentChannelId: null })
+    mockListAttention.mockResolvedValue([{ userId: "bot_local" }])
+    mockResolveRecipients.mockResolvedValue(["author_1", "bot_local", "bot_remote"])
+    mockFindWakeCandidates.mockResolvedValue([
+      {
+        botUserId: "bot_local",
+        name: "LocalBot",
+        discriminator: "0001",
+        ownerUserId: "author_1",
+        machineId: "cm_same",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+      },
+      {
+        botUserId: "bot_remote",
+        name: "RemoteBot",
+        discriminator: "0003",
+        ownerUserId: "author_1",
+        machineId: "cm_other",
+        runtime: "codex",
+        modelName: null,
+        reasoningEffort: null,
+        runtimeConfigRevision: 1,
+      },
+    ])
+    mockResolveEligibility.mockResolvedValue(new Map([
+      ["bot_local", { isReadable: true, isUnread: true, currentLevel: "all", hasAttention: true, isBot: true }],
+      ["bot_remote", { isReadable: true, isUnread: true, currentLevel: "all", hasAttention: false, isBot: true }],
+    ]))
+    mockResolveUnreadNoticeChannel.mockResolvedValue("/srv#0001/general")
+
+    const dispatchWork = dispatchCommittedMessage(requestDb, "msg_1")
+    const wakes = await buildLocalMachineWakeCommands(requestDb, "msg_1", "cm_same")
+    await dispatchWork
+
+    expect(wakes).toHaveLength(1)
+    expect(wakes[0]).toMatchObject({
+      type: "agent:wake",
+      agentId: "bot_local",
+      unreadNotice: {
+        kind: "unread_notice",
+        channel: "/srv#0001/general",
+        latestSeq: 7,
+        channelId: "c1",
+      },
+    })
+    // Every query in the shared core/audience/ref pipeline runs exactly once across
+    // dispatchCommittedMessage + buildLocalMachineWakeCommands.
+    expect(mockGetMessage).toHaveBeenCalledTimes(1)
+    expect(mockGetChannel).toHaveBeenCalledTimes(1)
+    expect(mockListAttention).toHaveBeenCalledTimes(1)
+    expect(mockResolveRecipients).toHaveBeenCalledTimes(1)
+    expect(mockFindWakeCandidates).toHaveBeenCalledTimes(1)
+    expect(mockResolveEligibility).toHaveBeenCalledTimes(1)
+    expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledTimes(1)
+  })
+
 })

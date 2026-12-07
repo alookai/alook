@@ -80,7 +80,7 @@ export async function createGroupDM(
       addedBy: data.creatorId,
       addedAt: now,
     }));
-    const insertMemberBatches = chunk(memberRows, maxRowsPerInsert(7)).map((batch) =>
+    const insertMemberBatches = chunk(memberRows, maxRowsPerInsert(8)).map((batch) =>
       db.insert(communityChannelMember).values(batch),
     );
 
@@ -130,6 +130,7 @@ export async function addGroupDmMembers(
             source: sql<string>`${PARTICIPANT_SOURCE.ADDED}`.as("source"),
             addedBy: sql<string>`${data.inviterId}`.as("added_by"),
             addedAt: sql<string>`${now}`.as("added_at"),
+            hasUnread: sql<number>`1`.as("has_unread"),
           })
           .from(sql`(SELECT 1)`)
           .where(sql`

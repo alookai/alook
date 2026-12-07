@@ -442,7 +442,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
       target: [communityQuestionTodo.userId, communityQuestionTodo.messageId],
     })
   );
-  const participantStatements = chunk(data.participants ?? [], maxRowsPerInsert(6)).map((participants) =>
+  const participantStatements = chunk(data.participants ?? [], maxRowsPerInsert(7)).map((participants) =>
     db.insert(communityChannelMember).values(participants.map((participant) => ({
       channelId: data.channelId,
       relation: "notify",

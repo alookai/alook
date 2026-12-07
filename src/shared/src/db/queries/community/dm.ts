@@ -115,6 +115,7 @@ export async function createOrGetDM(
         source: sql<string>`${PARTICIPANT_SOURCE.ADDED}`.as("source"),
         addedBy: sql`NULL`.as("added_by"),
         addedAt: sql<string>`${now}`.as("added_at"),
+        hasUnread: sql<number>`1`.as("has_unread"),
       }).from(communityChannel).where(eq(communityChannel.id, id))
     )
   );
@@ -133,6 +134,7 @@ export async function createOrGetDM(
 // in this one batched query rather than running isBlocked once per DM.
 export type ReadableHomeAnchorChannel = {
   id: string;
+  name?: string | null;
   type: string | null;
   serverId: null;
   parentChannelId: null;
@@ -179,6 +181,7 @@ async function listReadableHomeAnchorRows(
   return db
     .select({
       channelId: communityChannelMember.channelId,
+      name: communityChannel.name,
       type: communityChannel.type,
     })
     .from(communityChannelMember)
@@ -204,6 +207,7 @@ export async function listReadableDmAndGroupAnchorChannelsForUser(
   const rows = await listReadableHomeAnchorRows(db, userId, true);
   return rows.map((row) => ({
     id: row.channelId,
+    ...(row.name !== undefined ? { name: row.name } : {}),
     type: row.type,
     serverId: null,
     parentChannelId: null,

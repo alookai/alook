@@ -79,9 +79,11 @@ export interface ThreadOpenerRow {
 
 export type ParticipatingCandidateThread = {
   id: string;
+  name?: string | null;
   type: string | null;
   serverId: string | null;
   parentChannelId: string | null;
+  parentMessageId?: string | null;
   archived: number | null;
 };
 
@@ -128,9 +130,11 @@ export async function listParticipatingUnreadCandidateThreads(
   return db
     .select({
       id: communityChannel.id,
+      name: communityChannel.name,
       type: communityChannel.type,
       serverId: communityChannel.serverId,
       parentChannelId: communityChannel.parentChannelId,
+      parentMessageId: communityChannel.parentMessageId,
       archived: communityChannel.archived,
     })
     .from(communityChannelMember)
@@ -149,7 +153,10 @@ export async function listParticipatingUnreadCandidateThreads(
     .where(
       and(
         eq(communityChannelMember.userId, userId),
-        eq(communityChannelMember.relation, "notify"),
+        // Explicit SQL literals so Cloudflare D1 (no STAT4) matches partial
+        // covering index `idx_channel_member_user_notify_unread`.
+        sql`${communityChannelMember.relation} = 'notify'`,
+        sql`${communityChannelMember.hasUnread} = 1`,
         or(
           isNull(communityReadState.lastReadSeq),
           isNull(communityMessageSeq.nextSeq),

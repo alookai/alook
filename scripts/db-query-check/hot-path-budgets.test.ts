@@ -19,7 +19,7 @@ describe("db-query-check hot-path budgets", () => {
       console.log("\n" + formatHotPathBudgetTable(report) + "\n")
     }
     assertHotPathBudgets(report)
-    expect(report.budgets).toHaveLength(10)
+    expect(report.budgets).toHaveLength(12)
     expect(report.failures).toEqual([])
   }, 60_000)
 

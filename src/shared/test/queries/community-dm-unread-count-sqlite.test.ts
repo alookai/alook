@@ -22,7 +22,7 @@ describe("DM unread counts against real SQLite", () => {
       ALTER TABLE community_friendship ADD COLUMN updated_at TEXT;
       ALTER TABLE community_friendship ADD COLUMN resolved_at TEXT;
       UPDATE community_channel SET type = 'dm' WHERE id = 'channel';
-      INSERT INTO community_channel_member VALUES
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_by, added_at) VALUES
         ('viewer', 'channel', 'author', 'access', 'added', NULL, 'now'),
         ('peer', 'channel', 'peer', 'access', 'added', NULL, 'now');
     `)
@@ -51,7 +51,7 @@ describe("DM unread counts against real SQLite", () => {
     fixture.sqlite.exec(`
       INSERT INTO user (id) VALUES ('allowed-peer');
       INSERT INTO community_channel (id, type, created_at) VALUES ('allowed', 'dm', 'now');
-      INSERT INTO community_channel_member VALUES
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_by, added_at) VALUES
         ('allowed-viewer', 'allowed', 'author', 'access', 'added', NULL, 'now'),
         ('allowed-peer', 'allowed', 'allowed-peer', 'access', 'added', NULL, 'now');
     `)

@@ -196,7 +196,7 @@ export async function createChannel(
   const participants = data.initialParticipants ?? [];
   if (participants.length === 0) return (await insert)[0]!;
   if (data.type !== "thread") throw new Error("initial participants require a thread");
-  const seeds = chunk(participants, maxRowsPerInsert(6)).map((batch) => db
+  const seeds = chunk(participants, maxRowsPerInsert(7)).map((batch) => db
     .insert(communityChannelMember)
     .values(batch.map((row) => ({ channelId: id, userId: row.userId, relation: "notify", source: row.source })))
     .onConflictDoNothing({ target: [communityChannelMember.channelId, communityChannelMember.userId, communityChannelMember.relation] }));
@@ -1385,9 +1385,11 @@ export async function listChannelRefDirectoryForUser(db: Database, userId: strin
 // private units (forum-derived / post-narrow). Not done pre-emptively.
 export type VisibleTopLevelChannel = {
   id: string;
+  name?: string | null;
   type: string | null;
   serverId: string | null;
   parentChannelId: string | null;
+  parentMessageId?: string | null;
   archived: number | null;
 };
 
@@ -1486,6 +1488,7 @@ export async function listVisibleTopLevelChannelsForUser(
     db
       .select({
         id: communityChannel.id,
+        name: communityChannel.name,
         type: communityChannel.type,
         serverId: communityChannel.serverId,
         categoryId: communityChannel.categoryId,
@@ -1512,6 +1515,7 @@ export async function listVisibleTopLevelChannelsForUser(
     if (!isPrivate || r.creatorId === userId || memberChannelIds.has(r.id)) {
       out.push({
         id: r.id,
+        ...(r.name !== undefined ? { name: r.name } : {}),
         type: r.type,
         serverId: r.serverId,
         parentChannelId: r.parentChannelId,
