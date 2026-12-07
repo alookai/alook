@@ -5064,6 +5064,247 @@ describe("Track 2B JIT pre-delivery inbox pull & background ack", () => {
       await daemon.stop();
     }
   });
+
+  it("skips JIT inbox pull and background ack on mid-turn steer so pre-steer send hits server alignment, then JIT-pulls on next prompt turn", async () => {
+    const sockets: FakeSocket[] = [];
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-jit-steer-skip-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_steer"), { recursive: true });
+
+    const channel = "/demo#1234/general";
+    const channelId = "ch_gen_steer";
+    let serverReadSeq = 0;
+    let pullCalls = 0;
+    const allMessages: Array<{ seq: number; text: string }> = [{ seq: 10, text: "initial question" }];
+    const ackPayloads: Array<{ via: "bg" | "cli"; seq: number }> = [];
+    const deliveredPrompts: string[] = [];
+
+    const upstream = http.createServer((req, res) => {
+      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
+        const latestSeq = allMessages.at(-1)!.seq;
+        if (latestSeq > serverReadSeq) {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            state: "blocked",
+            reason: "unaligned",
+            unreadCount: latestSeq - serverReadSeq,
+            latestSeq,
+          }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ state: "sent", message: { seq: `#${latestSeq + 1}`, channel } }));
+        return;
+      }
+      if (req.url === "/api/community/users/me/inbox/ack" && req.method === "POST") {
+        let raw = "";
+        req.on("data", (chunk) => { raw += String(chunk); });
+        req.on("end", () => {
+          const parsed = JSON.parse(raw) as { cursors: Array<{ channel: string; seq: number }> };
+          for (const c of parsed.cursors) {
+            ackPayloads.push({ via: "cli", seq: c.seq });
+            if (c.channel === channel) serverReadSeq = Math.max(serverReadSeq, c.seq);
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            ok: true,
+            applied: parsed.cursors.map((c) => ({ channel: c.channel, seq: c.seq })),
+            failed: [],
+          }));
+        });
+        return;
+      }
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not found" }));
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+    const upstreamPort = (upstream.address() as { port: number }).port;
+    const serverUrl = `http://127.0.0.1:${upstreamPort}`;
+    const realFetch = globalThis.fetch;
+
+    let capturedVoucher = "";
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) {
+        return realFetch(input, init);
+      }
+      if (url.includes("/daemon/bots")) {
+        return Response.json({
+          bots: [{ id: "bot_steer", name: "SteerBot", discriminator: "1234", runtime: "codex" }],
+        });
+      }
+      if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_steer" });
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        pullCalls += 1;
+        const unread = allMessages.filter((m) => m.seq > serverReadSeq);
+        return Response.json({
+          messages: unread.map((m) => ({
+            seq: `#${m.seq}`,
+            channel,
+            sender: "@peer#0001",
+            content: { text: m.text },
+            time: "2026-12-07T08:00:00Z",
+          })),
+          hasMore: false,
+          markedCount: 0,
+          ackCursors: unread.length > 0 ? [{ channel, channelId, seq: unread.at(-1)!.seq }] : [],
+        });
+      }
+      if (url.includes("/api/community/users/me/inbox/ack")) {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+          cursors: Array<{ channel: string; channelId?: string; seq: number }>;
+        };
+        for (const c of parsed.cursors) {
+          ackPayloads.push({ via: "bg", seq: c.seq });
+          if (c.channel === channel) serverReadSeq = Math.max(serverReadSeq, c.seq);
+        }
+        return Response.json({
+          ok: true,
+          applied: parsed.cursors.map((c) => ({ channel: c.channel, seq: c.seq })),
+          failed: [],
+        });
+      }
+      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
+      return Response.json({ attempted: 0 });
+    }));
+
+    let activeTurnId: string | null = null;
+    let turnSeq = 0;
+    let emitEvent!: (evt: Record<string, unknown>) => void;
+
+    const daemon = await createDaemon({
+      machineKey: "cmk_steer_skip",
+      serverUrl,
+      serverWsUrl: "ws://x",
+      webSocketFactory: factory(sockets) as never,
+      runtimeReport: [{ id: "codex" }],
+      driverFor: () => fullFakeDriver("codex"),
+      sessionSupportsBatchPreparation: true,
+      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
+        if (ctx.credentialProxy) {
+          capturedVoucher = ctx.credentialProxy.broker.mint(
+            ctx.agentId,
+            "launch_steer_1",
+            ctx.credentialProxy.capabilities,
+            ctx.credentialProxy.runnerKey,
+          ).voucher;
+        }
+        const base = daemonFakeSession();
+        let established = false;
+        emitEvent = (evt) => { void base.fire("agent_event", evt); };
+        const deliver = async (raw: Array<{ id: string; kind: "user"; text: string }>, delivery: "prompt" | "steer") => {
+          const resolved = prepareDeliveryBatch
+            ? [...await prepareDeliveryBatch(raw as never, { delivery })]
+            : raw;
+          if (resolved.length === 0) return { status: "skipped" as const, commandId: raw.at(-1)!.id };
+          deliveredPrompts.push(resolved.map((m) => m.text).join("\n\n"));
+          if (!established) {
+            established = true;
+            await base.fire("runtime_event", { kind: "session_init", sessionId: "steer-sess" });
+          }
+          const turnId = delivery === "steer" && activeTurnId ? activeTurnId : `turn_${++turnSeq}`;
+          activeTurnId = turnId;
+          for (const m of resolved) {
+            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId, delivery });
+          }
+          if (delivery === "prompt") {
+            await base.fire("agent_event", { type: "turn_started", turnId, commandIds: resolved.map((m) => m.id) });
+          }
+          return { status: "accepted" as const, delivery, commandId: resolved.at(-1)!.id, turnId };
+        };
+        base.start = (msg) => deliver([msg as { id: string; kind: "user"; text: string }], "prompt");
+        base.send = (msg) => deliver(
+          [msg as { id: string; kind: "user"; text: string }],
+          activeTurnId ? "steer" : "prompt",
+        );
+        return base;
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    const sendWake = (seq: number, launchId: string) => {
+      sockets[0]!.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_steer",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId,
+        unreadNotice: { kind: "unread_notice", channel, latestSeq: seq },
+      }));
+    };
+
+    try {
+      sockets[0]!.emit("open");
+      sendWake(10, "launch_steer_10");
+
+      // Turn 1 starts via delivery="prompt": JIT pull + background ack run immediately.
+      await vi.waitFor(() => {
+        expect(deliveredPrompts).toHaveLength(1);
+        expect(serverReadSeq).toBe(10);
+      }, { timeout: 3000 });
+      expect(pullCalls).toBe(1);
+      expect(deliveredPrompts[0]).toContain("initial question");
+      expect(deliveredPrompts[0]).not.toContain("Use `alook inbox pull`");
+      expect(ackPayloads).toEqual([{ via: "bg", seq: 10 }]);
+
+      // Peer posts #11 while Turn 1 is active: mid-turn steer skips JIT pull AND ack, delivering bodiless wake notice.
+      allMessages.push({ seq: 11, text: "peer already replied" });
+      sendWake(11, "launch_steer_11");
+      await vi.waitFor(() => expect(deliveredPrompts).toHaveLength(2), { timeout: 3000 });
+      expect(pullCalls).toBe(1);
+      expect(serverReadSeq).toBe(10);
+      expect(ackPayloads).toEqual([{ via: "bg", seq: 10 }]);
+      expect(deliveredPrompts[1]).toContain("Use `alook inbox pull` to read your messages.");
+      expect(deliveredPrompts[1]).not.toContain("peer already replied");
+
+      // In-flight pre-steer CLI send sees serverReadSeq=10 < latestSeq=11 and is blocked as unaligned!
+      const blockedRes = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel, content: { text: "duplicate reply" } }),
+      });
+      expect(blockedRes.status).toBe(200);
+      expect(await blockedRes.json()).toEqual({
+        state: "blocked",
+        reason: "unaligned",
+        unreadCount: 1,
+        latestSeq: 11,
+      });
+
+      // When the model actually reads the wake notice and runs CLI inbox ack, waterline advances to 11.
+      const cliAckRes = await realFetch(`${daemon.proxyUrl}/api/community/users/me/inbox/ack`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ cursors: [{ channel, seq: 11 }] }),
+      });
+      expect(cliAckRes.status).toBe(200);
+      expect(serverReadSeq).toBe(11);
+
+      // Turn 1 ends cleanly -> idle. Next wake #12 starts Turn 2 (delivery="prompt") -> JIT pull + bg ack resume!
+      const turn1Id = activeTurnId!;
+      activeTurnId = null;
+      emitEvent({ type: "turn_completed", turnId: turn1Id, commandIds: [], result: { outcome: "completed" } });
+
+      allMessages.push({ seq: 12, text: "fresh idle turn" });
+      sendWake(12, "launch_steer_12");
+      await vi.waitFor(() => {
+        expect(deliveredPrompts).toHaveLength(3);
+        expect(serverReadSeq).toBe(12);
+      }, { timeout: 3000 });
+      expect(pullCalls).toBe(2);
+      expect(deliveredPrompts[2]).toContain("fresh idle turn");
+      expect(deliveredPrompts[2]).not.toContain("Use `alook inbox pull`");
+      expect(ackPayloads).toEqual([
+        { via: "bg", seq: 10 },
+        { via: "cli", seq: 11 },
+        { via: "bg", seq: 12 },
+      ]);
+    } finally {
+      await daemon.stop();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
 });
 
 describe("createDaemon — scoped bot typing lifecycle", () => {

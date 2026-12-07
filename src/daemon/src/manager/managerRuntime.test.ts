@@ -6931,6 +6931,19 @@ describe("JIT pre-delivery unread preparation", () => {
       );
       expect(beginTurn).toHaveBeenCalledTimes(1);
       expect(abortTurn).not.toHaveBeenCalled();
+
+      // Mid-turn steer while a turn is active skips prepareUnreadDelivery and sends the bodiless wake notice.
+      const sentWhileBusy: string[] = [];
+      const origSend = capturedSession.send.bind(capturedSession);
+      capturedSession.send = async (msg) => {
+        sentWhileBusy.push(msg.text);
+        return origSend(msg);
+      };
+      mgr.deliver("a1", { id: "wake-busy-steer", text: "You have unread messages.", includeWakeFooter: true });
+      await vi.waitFor(() => expect(sentWhileBusy).toHaveLength(1));
+      expect(prepareUnreadDelivery).toHaveBeenCalledTimes(1);
+      expect(onAccepted).toHaveBeenCalledTimes(1);
+      expect(sentWhileBusy[0]).toContain("Use `alook inbox pull` to read your messages.");
     } finally {
       await mgr.stopAll();
     }
@@ -7081,7 +7094,6 @@ describe("JIT pre-delivery unread preparation", () => {
     const session = b1Session([], "codex", "root-turn");
     const onBotAuditEvent = vi.fn();
     const onTypingChannelsActivated = vi.fn();
-    const onAcceptedFirst = vi.fn();
     const onAcceptedRetry = vi.fn();
     let prepareCount = 0;
     const mgr = new AgentProcessManager({
@@ -7104,7 +7116,7 @@ describe("JIT pre-delivery unread preparation", () => {
           text: `unread batch ${prepareCount}`,
           includeWakeFooter: false,
           typingChannels: [{ channelId: "ch-1" }],
-          onAccepted: prepareCount === 1 ? onAcceptedFirst : onAcceptedRetry,
+          onAccepted: onAcceptedRetry,
         };
       }),
     });
@@ -7127,6 +7139,8 @@ describe("JIT pre-delivery unread preparation", () => {
       typingChannels: [{ channelId: "ch-1" }],
     });
     await vi.waitFor(() => expect(sentInputs).toHaveLength(1));
+    expect(prepareCount).toBe(0);
+    expect(sentInputs[0]!.text).toContain("You have 1 new unread message.");
 
     const internal = mgr as unknown as {
       activeSpawnState: Map<string, {
@@ -7160,7 +7174,7 @@ describe("JIT pre-delivery unread preparation", () => {
     expect(mgr.snapshot().agents.a1.inbox[0]?.id).toBe("steer-1");
     expect(session.stop).not.toHaveBeenCalled();
     expect(onBotAuditEvent).not.toHaveBeenCalled();
-    expect(onAcceptedFirst).not.toHaveBeenCalled();
+    expect(onAcceptedRetry).not.toHaveBeenCalled();
     expect(onTypingChannelsActivated).not.toHaveBeenCalled();
 
     internal.onAgentEvent("a1", {
@@ -7174,10 +7188,11 @@ describe("JIT pre-delivery unread preparation", () => {
     } as never, "codex", owner);
 
     await vi.waitFor(() => expect(sentInputs).toHaveLength(2));
+    expect(prepareCount).toBe(1);
     expect(sentInputs[1]!.id).toBe("steer-1");
     expect(sentInputs[1]!.attemptId).toBeTruthy();
     expect(sentInputs[1]!.attemptId).not.toBe(sentInputs[0]!.attemptId);
-    expect(sentInputs[1]!.text).toContain("unread batch 2");
+    expect(sentInputs[1]!.text).toContain("unread batch 1");
 
     internal.onAgentEvent("a1", {
       type: "command_accepted",
@@ -7189,7 +7204,6 @@ describe("JIT pre-delivery unread preparation", () => {
       at: Date.now(),
     } as never, "codex", owner);
 
-    expect(onAcceptedFirst).not.toHaveBeenCalled();
     expect(onAcceptedRetry).toHaveBeenCalledTimes(1);
     expect(onTypingChannelsActivated).toHaveBeenCalledWith({
       agentId: "a1",

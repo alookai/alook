@@ -2974,4 +2974,42 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
       await collect;
     }
   });
+
+  it("passes delivery context ('prompt' vs 'steer') to prepareDeliveryBatch across startTurn, steer, safe_boundary_queue, and runtime_busy fallback", async () => {
+    const lane = new ControlledRuntimeLane();
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "steer", receipt: "codex:test:1" };
+    const seenContexts: Array<{ ids: string[]; delivery: string | undefined }> = [];
+    const prepareDeliveryBatch = vi.fn(async (batch: readonly AgentMessage[], context?: { readonly delivery: "prompt" | "steer" }) => {
+      seenContexts.push({ ids: batch.map((m) => m.id), delivery: context?.delivery });
+      return batch;
+    });
+
+    const { session } = makeSession("codex", {
+      lane,
+      capabilities: { ...capabilitiesFor("codex"), midTurnDelivery: "steer" },
+      prepareDeliveryBatch,
+    });
+    try {
+      await session.start({ id: "turn_1", kind: "user", text: "initial" });
+      await session.send({ id: "steer_1", kind: "user", text: "mid-turn steer" });
+
+      // If a steer hits runtime_busy and is queued for the next turn, next turn calls prepareDeliveryBatch with delivery="prompt".
+      lane.sendAdmission = { ok: false, reason: "runtime_busy", error: "busy" };
+      expect(await session.send({ id: "steer_deferred", kind: "user", text: "deferred to next turn" })).toMatchObject({ status: "queued" });
+
+      lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:2" };
+      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "success" });
+      await vi.waitFor(() => expect(seenContexts).toHaveLength(4));
+
+      expect(seenContexts).toEqual([
+        { ids: ["turn_1"], delivery: "prompt" },
+        { ids: ["steer_1"], delivery: "steer" },
+        { ids: ["steer_deferred"], delivery: "steer" },
+        { ids: ["steer_deferred"], delivery: "prompt" },
+      ]);
+    } finally {
+      await session.stop({ reason: "shutdown", forceAfterMs: 0 });
+    }
+  });
 });
