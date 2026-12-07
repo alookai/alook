@@ -160,4 +160,47 @@ describe("MessageList shared overlay host", () => {
     vi.useRealTimers()
     view.unmount()
   })
+
+  it("promotes a row hovered during scroll once scroll settles, unless pointer already left", () => {
+    vi.useFakeTimers()
+    const view = renderCommunity(
+      <MessageList
+        channel="general"
+        messages={makeMessages(10)}
+        onOpenThread={() => {}}
+        onCopy={() => {}}
+      />,
+    )
+
+    const scroller = view.getByTestId(tid.messageScroller)
+    const row1 = view.getByTestId(tid.message("m1")).querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
+    const row2 = view.getByTestId(tid.message("m2")).querySelector<HTMLElement>("[data-page-swipe-reply-row]")!
+
+    // Enter row1 while scrolling -> suppressed during scroll, promoted automatically on settle
+    act(() => {
+      scroller.dispatchEvent(new Event("scroll"))
+    })
+    fireEvent.pointerEnter(row1, { pointerType: "mouse" })
+    expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(0)
+
+    act(() => {
+      vi.advanceTimersByTime(125)
+    })
+    expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(1)
+
+    // Enter and leave row2 while scrolling -> nothing promoted on settle
+    fireEvent.pointerLeave(row1, { pointerType: "mouse" })
+    act(() => {
+      scroller.dispatchEvent(new Event("scroll"))
+    })
+    fireEvent.pointerEnter(row2, { pointerType: "mouse" })
+    fireEvent.pointerLeave(row2, { pointerType: "mouse" })
+    act(() => {
+      vi.advanceTimersByTime(125)
+    })
+    expect(view.queryAllByRole("button", { name: "More actions" })).toHaveLength(0)
+
+    vi.useRealTimers()
+    view.unmount()
+  })
 })

@@ -1,11 +1,26 @@
 import { describe, expect, it, vi } from "vitest"
-import { fireEvent, render, screen } from "@/test/react-dom-harness"
+import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 import { openQuickSwitcher, useQuickSwitcherShortcut } from "@/hooks/use-quick-switcher-shortcut"
 import {
   filterQuickSwitcherItems,
+  QuickSwitcherDialog,
   QuickSwitcherPalette,
   type QuickSwitcherItem,
 } from "./quick-switcher-dialog"
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+}))
+
+vi.mock("@/hooks/community/use-channel-ref-directory", () => ({
+  useChannelRefDirectory: () => ({ directory: [] }),
+}))
+
+vi.mock("@/lib/community-db/projections", () => ({
+  useCanonicalServersById: () => new Map(),
+  useDmProjection: () => [],
+  useOptionalCommunityDbRegistry: () => null,
+}))
 
 const SAMPLE_ITEMS: QuickSwitcherItem[] = [
   { id: "home:friends", kind: "home", label: "Friends", href: "/c/me", keywords: "home contacts" },
@@ -159,5 +174,35 @@ describe("QuickSwitcherPalette", () => {
 
     fireEvent.focus(input)
     expect(well).toHaveAttribute("data-focused", "true")
+  })
+
+  it("restores focus to the opener button when QuickSwitcherDialog closes via keyboard Escape", async () => {
+    render(
+      <div>
+        <button type="button" onClick={openQuickSwitcher}>
+          Open Spotlight
+        </button>
+        <QuickSwitcherDialog />
+      </div>,
+    )
+
+    const trigger = screen.getByRole("button", { name: "Open Spotlight" })
+    trigger.focus()
+    expect(document.activeElement).toBe(trigger)
+
+    fireEvent.click(trigger)
+    const input = await screen.findByRole("combobox", { name: "Jump to server, channel, or conversation" })
+    expect(input).toBeVisible()
+
+    act(() => {
+      fireEvent.keyDown(input, { key: "Escape" })
+    })
+
+    await waitFor(() => {
+      expect(screen.queryByRole("combobox", { name: "Jump to server, channel, or conversation" })).toBeNull()
+    })
+    await waitFor(() => {
+      expect(document.activeElement).toBe(trigger)
+    })
   })
 })

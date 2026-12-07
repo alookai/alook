@@ -1,6 +1,6 @@
 "use client"
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode, type RefObject } from "react"
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
 import { createStore, useSelector, type Store } from "@tanstack/react-store"
 import { useMessageMarked } from "@/hooks/community/use-inbox"
 import { useScrollHoverSuppression } from "@/hooks/community/use-scroll-hover-suppression"
@@ -176,8 +176,14 @@ export function MessageOverlayHostProvider({
     scrolling: false,
     pinnedMessageId: null,
   }))
+  const pendingHoveredIdRef = useRef<string | null>(null)
 
   const setHovered = useCallback((messageId: string) => {
+    if (store.state.scrolling) {
+      pendingHoveredIdRef.current = messageId
+      return
+    }
+    pendingHoveredIdRef.current = null
     store.setState((current) => (
       current.scrolling || current.hoveredId === messageId
         ? current
@@ -186,6 +192,9 @@ export function MessageOverlayHostProvider({
   }, [store])
 
   const clearHovered = useCallback((messageId: string) => {
+    if (pendingHoveredIdRef.current === messageId) {
+      pendingHoveredIdRef.current = null
+    }
     store.setState((current) => (current.hoveredId === messageId ? { ...current, hoveredId: null } : current))
   }, [store])
 
@@ -209,7 +218,14 @@ export function MessageOverlayHostProvider({
         if (current.scrolling && current.hoveredId === nextHoveredId) return current
         return { ...current, scrolling: true, hoveredId: nextHoveredId }
       }
-      return current.scrolling ? { ...current, scrolling: false } : current
+      if (!current.scrolling) return current
+      const pending = pendingHoveredIdRef.current
+      pendingHoveredIdRef.current = null
+      return {
+        ...current,
+        scrolling: false,
+        hoveredId: pending ?? current.hoveredId,
+      }
     })
   }, [store])
 

@@ -905,21 +905,36 @@ export function QuickSwitcherDialog() {
   const preview = useCommunityPreviewNavigation()
   const [open, setOpen] = useState(false)
   const [rendered, setRendered] = useState(false)
-  const handleOpenChange = useCallback((nextOpen: boolean) => {
-    if (nextOpen) setRendered(true)
-    setOpen(nextOpen)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
+  const captureFocusOrigin = useCallback(() => {
+    if (typeof document === "undefined") return
+    const active = document.activeElement
+    returnFocusRef.current = active instanceof HTMLElement && active !== document.body && active !== document.documentElement
+      ? active
+      : null
   }, [])
+  const handleOpenChange = useCallback((nextOpen: boolean) => {
+    if (nextOpen) {
+      captureFocusOrigin()
+      setRendered(true)
+    }
+    setOpen(nextOpen)
+  }, [captureFocusOrigin])
   const toggleOpen = useCallback(() => {
     setOpen((prev) => {
       const next = !prev
-      if (next) setRendered(true)
+      if (next) {
+        captureFocusOrigin()
+        setRendered(true)
+      }
       return next
     })
-  }, [])
+  }, [captureFocusOrigin])
   const openPalette = useCallback(() => {
+    captureFocusOrigin()
     setRendered(true)
     setOpen(true)
-  }, [])
+  }, [captureFocusOrigin])
   useQuickSwitcherShortcut(!preview, toggleOpen, openPalette)
 
   if (preview) return null
@@ -937,6 +952,11 @@ export function QuickSwitcherDialog() {
         data-alook="quick-switcher-dialog"
         showCloseButton={false}
         disableContentAnimation
+        finalFocus={(closeType) => (
+          closeType === "keyboard" && returnFocusRef.current?.isConnected
+            ? returnFocusRef.current
+            : false
+        )}
         overlayClassName={cn("backdrop-blur-none", styles.backdrop)}
         className={cn(
           styles.surface,
