@@ -436,6 +436,7 @@ export const MentionRow = memo(function MentionRow({
   showMembersHeader: boolean
   onSelect: (item: MentionItem) => void
 }) {
+  const isOfflineMember = item.kind === "member" && item.status === "offline"
   return (
     <>
       {showMembersHeader && (
@@ -464,6 +465,7 @@ export const MentionRow = memo(function MentionRow({
               label={item.avatar}
               seed={item.userId}
               size={24}
+              dim={isOfflineMember}
               presence={item.status}
               ringColor="var(--popover)"
             />
@@ -477,7 +479,12 @@ export const MentionRow = memo(function MentionRow({
           </span>
         )}
         {item.kind === "member" ? (
-          <span className="flex min-w-0 flex-1 items-baseline font-medium">
+          <span
+            className={[
+              "flex min-w-0 flex-1 items-baseline font-medium",
+              isOfflineMember ? "text-muted-foreground" : "",
+            ].join(" ")}
+          >
             <span data-suggestion-label className="min-w-0 truncate">
               {item.name}
             </span>
@@ -494,6 +501,15 @@ export const MentionRow = memo(function MentionRow({
             className="min-w-0 flex-1 truncate font-medium"
           >
             @{item.label}
+          </span>
+        )}
+        {isOfflineMember && (
+          <span
+            data-testid={tid.mentionOptionOffline(item.id)}
+            data-suggestion-offline=""
+            className="ml-auto shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-medium leading-none text-muted-foreground"
+          >
+            Offline
           </span>
         )}
         {item.kind !== "member" && (

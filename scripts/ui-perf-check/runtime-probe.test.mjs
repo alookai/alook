@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { HOME_MODULE_ROUTE_PATHS, runHomeModuleRoutesProbe, runMobileViewportNavigation, runQuickSwitcherProbe } from './runtime-probe.mjs'
+import { HOME_MODULE_ROUTE_PATHS, runHomeModuleRoutesProbe, runMobileViewportNavigation, runOfflineMachineAlertProbe, runQuickSwitcherProbe } from './runtime-probe.mjs'
 
 function createFakePage(events, { backCount = 1 } = {}) {
   const makeLocator = selector => ({
@@ -193,6 +193,60 @@ test('runQuickSwitcherProbe warms up, traces open/fuzzy/arrow/close, and runs a 
   assert.ok(traced.includes('type:prfl'))
   assert.ok(traced.includes('press:ArrowDown'))
   assert.ok(traced.includes('press:ArrowUp'))
+  assert.ok(traced.includes('press:Escape'))
+})
+
+test('runOfflineMachineAlertProbe warms up, traces open/close, and runs a 4-cycle leak probe', async () => {
+  const events = []
+  const makeLoc = selector => ({
+    first() { return this },
+    async count() { return 1 },
+    async isVisible() { return false },
+    async click() { events.push(`click:${selector}`) },
+    async waitFor({ state }) { events.push(`waitFor:${selector}:${state}`) },
+  })
+  const page = {
+    locator: makeLoc,
+    keyboard: {
+      async press(key) { events.push(`press:${key}`) },
+    },
+  }
+  const coveredSurfaces = new Set()
+  const scenarioTraces = []
+  const leakProbes = []
+  let sampleIdx = 0
+
+  await runOfflineMachineAlertProbe({
+    page,
+    cdp: {},
+    coveredSurfaces,
+    scenarioTraces,
+    leakProbes,
+    settleFramesFn: async (_page, n) => { events.push(`settle:${n}`) },
+    withCdpTraceFn: async (_cdp, _page, scenario, fn) => {
+      events.push(`trace:start:${scenario}`)
+      await fn()
+      events.push(`trace:end:${scenario}`)
+      return { result: undefined, analysis: { scenario, metrics: { clsScore: 0 }, hazards: [] } }
+    },
+    sampleCdpMetricsFn: async () => {
+      sampleIdx += 1
+      return { domNodes: 400, jsEventListeners: 80, jsHeapUsedMb: 20 }
+    },
+  })
+
+  assert.equal(coveredSurfaces.has('offline_machine_alert'), true)
+  assert.equal(scenarioTraces.length, 1)
+  assert.equal(scenarioTraces[0].scenario, 'offline_machine_alert_popover')
+  assert.equal(sampleIdx, 4)
+  assert.equal(leakProbes.length, 1)
+  assert.equal(leakProbes[0].cycleName, 'offline_machine_alert_open_close')
+  assert.equal(leakProbes[0].hazards.length, 0)
+  const traceStart = events.indexOf('trace:start:offline_machine_alert_popover')
+  const traceEnd = events.indexOf('trace:end:offline_machine_alert_popover')
+  assert.ok(traceStart > 0)
+  const traced = events.slice(traceStart + 1, traceEnd)
+  assert.ok(traced.includes('click:[data-testid="community-server-rail-offline-machines"]'))
   assert.ok(traced.includes('press:Escape'))
 })
 

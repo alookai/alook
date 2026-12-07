@@ -13,6 +13,9 @@
     "overlay:src/web/src/components/community/shell/community-panel.tsx": [
       "member_sidebar"
     ],
+    "overlay:src/web/src/components/community/shell/offline-machine-rail-alert.tsx": [
+      "offline_machine_alert"
+    ],
     "overlay:src/web/src/components/community/shell/quick-switcher-dialog.tsx": [
       "quick_switcher"
     ],

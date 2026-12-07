@@ -114,6 +114,9 @@ export function useShellRailController({
   const onHome = useCallback(() => {
     navigation.push(homeDestination())
   }, [homeDestination, navigation])
+  const onOpenMachines = useCallback(() => {
+    navigation.push("/c/me/machines")
+  }, [navigation])
   const onCreateServer = useCallback(async (name: string, icon?: File) => {
     const generation = viewOwner.get().generation
     if (!viewCurrent(generation)) return
@@ -214,6 +217,7 @@ export function useShellRailController({
       onOpenSettings: hasLiveServers ? onOpenSettings : undefined,
       onOpenInvitePopover: hasLiveServers ? onOpenInvitePopover : undefined,
     },
+    onOpenMachines,
     navigate,
   }
 }
