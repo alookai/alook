@@ -2,26 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { AgentRouter, UnknownRuntimeError, UnknownBotError } from "./agentRouter";
 import type { AgentProcessManager } from "./managerRuntime";
 import type { HostControlChannel, HostCommand, SessionErrorFrame } from "../server/contract";
-import type { Logger } from "../logger";
-
-/** Stub logger — records calls per level for assertions. */
-function stubLogger(): Logger & { calls: Record<"debug" | "info" | "warn" | "error", Array<[string, unknown[]]>> } {
-  const calls: Record<"debug" | "info" | "warn" | "error", Array<[string, unknown[]]>> = {
-    debug: [],
-    info: [],
-    warn: [],
-    error: [],
-  };
-  const logger = {
-    calls,
-    debug: (m: string, ...d: unknown[]) => calls.debug.push([m, d]),
-    info: (m: string, ...d: unknown[]) => calls.info.push([m, d]),
-    warn: (m: string, ...d: unknown[]) => calls.warn.push([m, d]),
-    error: (m: string, ...d: unknown[]) => calls.error.push([m, d]),
-    child: () => logger,
-  };
-  return logger;
-}
+import { stubLogger } from "../test-utils/daemonTestHarness.js";
 
 /**
  * Fake manager recording deliver/register; enough for router behavior tests.

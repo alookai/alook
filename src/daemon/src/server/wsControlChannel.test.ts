@@ -1,39 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 import { WS_CONTROL_COMMAND_CONSUMED, WsControlChannel } from "./wsControlChannel";
-import type { WebSocketLike, HostReady, AgentSessionReport, HostCommand } from "./contract";
-import type { Logger } from "../logger";
+import type { HostReady, AgentSessionReport, HostCommand } from "./contract";
 import { HostRuntimeModelsFrameSchema } from "@alook/shared";
-
-/**
- * A controllable fake socket: records sent frames, lets the test drive open/close
- * to simulate a reconnect. The factory hands out a fresh socket each connect (as
- * `ws` does), so we can assert the channel re-announces state on the NEW socket.
- */
-class FakeSocket implements WebSocketLike {
-  sent: string[] = [];
-  terminated = false;
-  private handlers: Record<string, ((...a: any[]) => void)[]> = {};
-  on(event: string, cb: (...a: any[]) => void): void {
-    (this.handlers[event] ??= []).push(cb);
-  }
-  send(data: string): void {
-    this.sent.push(data);
-  }
-  close(): void {
-    this.emit("close");
-  }
-  terminate(): void {
-    this.terminated = true;
-    this.emit("close");
-  }
-  ping(): void {}
-  emit(event: string, ...args: unknown[]): void {
-    (this.handlers[event] ?? []).forEach((h) => h(...args));
-  }
-  frames(): any[] {
-    return this.sent.map((s) => JSON.parse(s));
-  }
-}
+import { FakeSocket, stubLogger } from "../test-utils/daemonTestHarness.js";
 
 function makeChannel(overrides: Partial<ConstructorParameters<typeof WsControlChannel>[0]> = {}) {
   const sockets: FakeSocket[] = [];
@@ -48,25 +17,6 @@ function makeChannel(overrides: Partial<ConstructorParameters<typeof WsControlCh
     ...overrides,
   });
   return { ch, sockets };
-}
-
-/** Stub logger — records calls per level for assertions. */
-function stubLogger(): Logger & { calls: Record<"debug" | "info" | "warn" | "error", Array<[string, unknown[]]>> } {
-  const calls: Record<"debug" | "info" | "warn" | "error", Array<[string, unknown[]]>> = {
-    debug: [],
-    info: [],
-    warn: [],
-    error: [],
-  };
-  const logger = {
-    calls,
-    debug: (m: string, ...d: unknown[]) => calls.debug.push([m, d]),
-    info: (m: string, ...d: unknown[]) => calls.info.push([m, d]),
-    warn: (m: string, ...d: unknown[]) => calls.warn.push([m, d]),
-    error: (m: string, ...d: unknown[]) => calls.error.push([m, d]),
-    child: () => logger,
-  };
-  return logger;
 }
 
 describe("WsControlChannel — resync on (re)connect", () => {

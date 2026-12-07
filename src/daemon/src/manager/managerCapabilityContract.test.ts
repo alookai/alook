@@ -2,34 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BUILTIN_BACKEND_IDS, type AgentSessionResult } from "@alook/agent-driver";
+import { BUILTIN_BACKEND_IDS } from "@alook/agent-driver";
 import { AgentProcessManager, type DaemonAgentSession } from "./managerRuntime.js";
+import { fakeSession as createFakeSession } from "../test-utils/daemonTestHarness.js";
 
 function fakeSession(): DaemonAgentSession {
-  return {
-    backend: "codex",
-    capabilities: {} as never,
-    sessionInstanceId: "capability-test",
-    events: {
-      maxBufferedBytes: 4_194_304,
-      async *[Symbol.asyncIterator]() { await new Promise(() => {}); },
-    },
-    closed: new Promise<AgentSessionResult>(() => {}),
-    async start(message) {
-      return { status: "accepted", delivery: "prompt", commandId: message.id, turnId: "capability-turn" };
-    },
-    async send(message) {
-      return { status: "accepted", delivery: "steer", commandId: message.id, turnId: "capability-turn" };
-    },
-    async interrupt() { return { status: "not_running" }; },
-    async stop() { return { status: "accepted", requestId: "capability-stop" }; },
-    snapshot() {
-      return { sessionInstanceId: "capability-test", state: "working", queuedCommands: [], lastEventSequence: 0 };
-    },
-    async invokeExtension() {
-      return { ok: false, error: { category: "internal", code: "unsupported", message: "unsupported", retryable: false } };
-    },
-  };
+  return createFakeSession({ sessionInstanceId: "capability-test", immediateStart: true });
 }
 
 describe("daemon/package capability boundary", () => {
