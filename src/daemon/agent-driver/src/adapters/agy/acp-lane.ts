@@ -1,28 +1,33 @@
-import { acpModelObservation } from "../../internal/model-observation.js";
-import { Utf8LineFramer, Utf8TextDecoder } from "../../internal/utf8-lines.js";
-import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
 import { realpath } from "node:fs/promises";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { InputReference, RuntimeSettingsUpdate, RuntimeSettingsUpdateResult } from "../../contract.js";
 import type {
-  AdapterEvent,
   AdapterLaunchContext,
   LaneAdmission,
-  LaneInterruptInput,
   LaneSendInput,
   LaneStartInput,
   LaneStopInput,
-  RuntimeLane,
-  RuntimeLaneEventMap,
   SpawnedProcess,
-  SpawnedProcessHandle,
 } from "../../internal/adapter.js";
+import {
+  ACP_HANDSHAKE_TIMEOUT_MS,
+  ACP_PROMPT_STOP_REASONS,
+  AcpIncompatibleError,
+  AcpLaneBase,
+  AcpResetRequiredError,
+  AcpRpcError,
+  type AcpBasePromptRequest,
+  type AcpLaneBaseOptions,
+  type AcpProcessFactory,
+  type JsonRecord,
+} from "../../internal/acp-lane-base.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
-import { killProcessTree, SESSION_STOP_GRACE_MS } from "../../internal/killTree.js";
+import { SESSION_STOP_GRACE_MS } from "../../internal/killTree.js";
+import { acpModelObservation } from "../../internal/model-observation.js";
 import { SettledUsageProjector } from "../../internal/token-usage.js";
-import type { InputReference, RuntimeSettingsUpdate, RuntimeSettingsUpdateResult } from "../../contract.js";
-
+import { asRecord } from "../../internal/utils.js";
 import {
   agyStateHome,
   isAgyVersionAtLeast,
@@ -34,105 +39,26 @@ import {
   type NativeChildConversationProgress,
 } from "./execution.js";
 
-const ACP_PROTOCOL_VERSION = 1;
-const HANDSHAKE_TIMEOUT_MS = 15_000;
 const POST_TURN_ACTIVITY_SETTLE_MS = 5_000;
 const SESSION_PROGRESS_HEARTBEAT_MIN_INTERVAL_MS = 1_000;
 
-const PROMPT_STOP_REASONS = new Set([
-  "end_turn",
-  "max_tokens",
-  "max_turn_requests",
-  "refusal",
-  "cancelled",
-]);
-
-type JsonRpcId = number | string;
-type JsonRecord = Record<string, unknown>;
-
-interface PendingCall {
-  readonly kind: "call";
-  readonly method: string;
-  readonly resolve: (result: unknown) => void;
-  readonly reject: (error: Error) => void;
-  readonly timer?: ReturnType<typeof setTimeout>;
-}
-
-interface PendingPrompt {
-  readonly kind: "prompt";
-  readonly method: "session/prompt";
-  readonly prompt: PromptRequest;
-}
-
-type PendingRequest = PendingCall | PendingPrompt;
-
-interface RpcRequest {
-  readonly id: number;
-  readonly promise: Promise<unknown>;
-}
-
-interface PromptRequest {
-  readonly requestId: number;
-  readonly receipt: string;
+interface AgyPromptRequest extends AcpBasePromptRequest {
   readonly inputs: readonly InputReference[];
   readonly text: string;
   readonly steered: boolean;
 }
 
-interface AgyAcpProcessFactory {
-  spawn(ctx: AdapterLaunchContext): Promise<SpawnedProcess & { stateHome?: string }>;
-}
-
+type AgySpawnedProcess = SpawnedProcess & { stateHome?: string };
+type AgyAcpProcessFactory = AcpProcessFactory<AgySpawnedProcess>;
 type AgyActivityReader = Pick<NativeSessionActivityReader, "activity"> & Partial<Pick<NativeSessionActivityReader, "childProgress">>;
 
-interface AgyAcpLaneOptions {
-  readonly onRawStdoutLine?: (line: string) => void;
-  readonly handshakeTimeoutMs?: number;
+interface AgyAcpLaneOptions extends AcpLaneBaseOptions {
   readonly executionReader?: Pick<NativeExecutionReader, "checkpoint" | "terminal">;
   readonly activityReader?: AgyActivityReader;
   readonly activityPollMs?: number;
   readonly postTurnActivitySettleMs?: number;
   readonly sessionProgressMinIntervalMs?: number;
   readonly now?: () => number;
-}
-
-class AgyAcpResetRequiredError extends Error {}
-class AgyAcpIncompatibleError extends Error {}
-
-class AgyAcpRpcError extends Error {
-  constructor(
-    readonly method: string,
-    readonly code: number | undefined,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-function record(value: unknown): JsonRecord | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as JsonRecord
-    : null;
-}
-
-function safeLabel(value: unknown): string {
-  return typeof value === "string" && /^[a-z0-9_-]{1,64}$/i.test(value) ? value : "unknown";
-}
-
-function rpcErrorMessage(error: unknown): string {
-  const payload = record(error);
-  const message = typeof payload?.message === "string" && payload.message.trim()
-    ? payload.message
-    : "Agy ACP request failed";
-  const data = record(payload?.data);
-  const detail = typeof data?.message === "string" && data.message.trim() ? data.message : undefined;
-  return detail ? `${message}: ${detail}` : message;
-}
-
-function isMissingSessionError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return /\bsession\b.*\b(not found|missing|unknown|invalid)\b/i.test(message)
-    || /\b(not found|missing|unknown|invalid)\b.*\bsession\b/i.test(message);
 }
 
 function timestampAdvanced(previous: string, next: string): boolean {
@@ -160,7 +86,7 @@ function toChildProgressMap(
 }
 
 function isDaemonToolInput(rawInput: unknown): boolean {
-  const input = record(rawInput);
+  const input = asRecord(rawInput);
   return input?.IsDaemon === true || input?.isDaemon === true;
 }
 
@@ -168,9 +94,7 @@ function isTerminalToolStatus(status: unknown): boolean {
   return status === "completed" || status === "failed" || status === "cancelled" || status === "canceled";
 }
 
-export class AgyAcpLane implements RuntimeLane {
-  private readonly events = new EventEmitter();
-  private readonly pending = new Map<number, PendingRequest>();
+export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess, AgyAcpLaneOptions> {
   private readonly toolCalls = new Map<string, { name: string; owner?: string; daemon: boolean }>();
   private readonly completedTools = new Set<string>();
   private unownedContent = false;
@@ -188,13 +112,6 @@ export class AgyAcpLane implements RuntimeLane {
   private contentOwner?: string;
   private executionIsolated = true;
   private nativeClose = false;
-  private process: SpawnedProcessHandle | null = null;
-  private requestSequence = 0;
-  private started = false;
-  private ready = false;
-  private sessionId: string | null = null;
-  private currentPromptRequestId: number | null = null;
-  private terminalOwner: string | null = null;
   private readonly promptOutcomes = new Map<number, { stopReason: string; error?: Error; usage?: JsonRecord }>();
   private readonly observedPrompts = new Set<number>();
   private readonly usage = new SettledUsageProjector();
@@ -210,89 +127,58 @@ export class AgyAcpLane implements RuntimeLane {
   private readonly configOptions = new Map<string, JsonRecord>();
   private readonly observedOptions = new Map<string, unknown>();
   private configWaiter?: { id: string; value: string; resolve(): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> };
-  private requestedStopReason?: string;
-  private spawnPromise?: Promise<SpawnedProcess & { stateHome?: string }>;
-  private stopPromise?: Promise<void>;
-  private suppressExit = false;
-  private processTerminal = false;
-  private processActivated = false;
-  private processStartError: Error | null = null;
 
   constructor(
-    private readonly factory: AgyAcpProcessFactory,
-    private readonly ctx: AdapterLaunchContext,
-    private readonly options: AgyAcpLaneOptions = {},
-  ) {}
-
-  get currentSessionId(): string | null {
-    return this.sessionId;
+    factory: AgyAcpProcessFactory,
+    ctx: AdapterLaunchContext,
+    options: AgyAcpLaneOptions = {},
+  ) {
+    super(
+      {
+        label: "Agy ACP",
+        source: "agy.acp",
+        errorPrefix: "agy",
+        includeRpcErrorDataDetail: true,
+        permissionMode: "active_session",
+      },
+      factory,
+      ctx,
+      options,
+    );
   }
 
-  on<K extends keyof RuntimeLaneEventMap>(
-    event: K,
-    listener: (value: RuntimeLaneEventMap[K]) => void,
-  ): void {
-    this.events.on(event, listener);
-  }
-
-  async start(input: LaneStartInput): Promise<LaneAdmission> {
-    if (this.started) {
-      return { ok: false, reason: "runtime_error", error: "Agy ACP session already started" };
-    }
-    this.started = true;
+  protected override onStartBegin(input: LaneStartInput): void {
     this.resumedSession = Boolean(input.sessionId ?? this.ctx.config.sessionId);
-    const launchCtx: AdapterLaunchContext = {
-      ...this.ctx,
-      prompt: input.text,
-      config: { ...this.ctx.config, sessionId: input.sessionId ?? this.ctx.config.sessionId },
-    };
-    try {
-      this.spawnPromise = this.factory.spawn(launchCtx).then((spawned) => {
-        this.stateHome = spawned.stateHome ?? agyStateHome(process.env, launchCtx.workingDirectory);
-        this.process = spawned.process;
-        this.attachProcess(spawned.process);
-        return spawned;
-      });
-      await this.spawnPromise;
-      if (this.requestedStopReason) {
-        await this.stop({ reason: this.requestedStopReason, forceAfterMs: 0 });
-        throw new Error("Agy ACP start was cancelled");
-      }
-      await this.handshake(launchCtx);
-      if (this.requestedStopReason) {
-        await this.stop({ reason: this.requestedStopReason, forceAfterMs: 0 });
-        throw new Error("Agy ACP start was cancelled");
-      }
-      if (this.processStartError) throw this.processStartError;
-      if (this.processTerminal || this.isClosed()) {
-        throw new Error("Agy ACP process exited during startup");
-      }
-      const sessionId = this.sessionId;
-      if (!sessionId) throw new Error("Agy ACP handshake completed without a session id");
-      this.executionReader = this.options.executionReader ?? new NativeExecutionReader(this.stateHome, sessionId, undefined, isAgyVersionAtLeast(this.nativeVersion, [1, 5, 16], 2));
-      this.processActivated = true;
-      this.ready = true;
-      this.events.emit("runtime_event", { kind: "session_init", sessionId, acquisition: { status: input.sessionId ? "resumed" : "created", evidence: "native_api" } } satisfies AdapterEvent);
-      this.activityReader = this.options.activityReader ?? new NativeSessionActivityReader(this.stateHome, sessionId, this.nativeVersion);
-      await this.refreshActivity();
-      this.scheduleActivity();
-      const admission = await this.admitRoot(input.text, input.inputs);
-      if (!admission.ok) throw new AgyAcpIncompatibleError(admission.error ?? "Native execution state unavailable");
-      return admission;
-    } catch (error) {
-      this.suppressExit = true;
-      await this.stop({ reason: "failed_start", forceAfterMs: 0 }).catch(() => {});
-      if (error instanceof AgyAcpResetRequiredError) {
-        return { ok: false, reason: "reset_required", error: error.message };
-      }
-      if (error instanceof AgyAcpIncompatibleError) {
-        return { ok: false, reason: "incompatible_configuration", error: error.message };
-      }
-      if (error instanceof Error && /authentication (required|failed)|not authenticated|sign[ -]?in required/i.test(error.message)) {
-        return { ok: false, reason: "authentication", error: "Antigravity CLI authentication is unavailable. Run the configured Antigravity CLI in a terminal, complete sign-in, then retry." };
-      }
-      throw error;
+  }
+
+  protected override onSpawned(spawned: AgySpawnedProcess, ctx: AdapterLaunchContext): void {
+    this.stateHome = spawned.stateHome ?? agyStateHome(process.env, ctx.workingDirectory);
+  }
+
+  protected override beforeReady(sessionId: string): void {
+    this.executionReader = this.options.executionReader
+      ?? new NativeExecutionReader(this.stateHome, sessionId, undefined, isAgyVersionAtLeast(this.nativeVersion, [1, 5, 16], 2));
+  }
+
+  protected override async admitInitialPrompt(input: LaneStartInput, sessionId: string): Promise<LaneAdmission> {
+    this.activityReader = this.options.activityReader
+      ?? new NativeSessionActivityReader(this.stateHome, sessionId, this.nativeVersion);
+    await this.refreshActivity();
+    this.scheduleActivity();
+    const admission = await this.admitRoot(input.text, input.inputs);
+    if (!admission.ok) throw new AcpIncompatibleError(admission.error ?? "Native execution state unavailable");
+    return admission;
+  }
+
+  protected override mapStartError(error: unknown): LaneAdmission | null {
+    if (error instanceof Error && /authentication (required|failed)|not authenticated|sign[ -]?in required/i.test(error.message)) {
+      return {
+        ok: false,
+        reason: "authentication",
+        error: "Antigravity CLI authentication is unavailable. Run the configured Antigravity CLI in a terminal, complete sign-in, then retry.",
+      };
     }
+    return null;
   }
 
   async send(input: LaneSendInput): Promise<LaneAdmission> {
@@ -310,32 +196,33 @@ export class AgyAcpLane implements RuntimeLane {
     return await this.admitRoot(input.text, input.inputs);
   }
 
-  async interrupt(_input: LaneInterruptInput): Promise<boolean> {
-    if (!this.ready || !this.sessionId || this.currentPromptRequestId === null || this.isClosed()) return false;
-    this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
-    return true;
-  }
-
-  stop(input: LaneStopInput = {}): Promise<void> {
-    this.requestedStopReason ??= input.reason ?? "requested_stop";
-    this.ready = false;
+  protected override onStopReset(): void {
     this.clearActivityTimer();
     this.childProgressBaseline = null;
     this.postTurnSettleUntil = null;
     this.lastSessionProgressAt = null;
-    this.currentPromptRequestId = null;
-    this.terminalOwner = null;
     this.toolCalls.clear();
     this.rejectAllPending(new Error("Agy ACP lane stopped"));
     this.promptOutcomes.clear();
     this.observedPrompts.clear();
     this.usage.reset();
     this.rejectConfigWaiter(new Error("Antigravity CLI lane stopped"));
-    this.stopPromise ??= this.stopPhysicalOnce(input);
-    return this.stopPromise;
   }
 
-  private async stopPhysicalOnce(input: LaneStopInput): Promise<void> {
+  protected override onProcessTerminalCleanup(error: Error): void {
+    this.clearActivityTimer();
+    this.postTurnSettleUntil = null;
+    this.lastSessionProgressAt = null;
+    this.rejectConfigWaiter(error);
+    this.toolCalls.clear();
+  }
+
+  protected override onBackgroundPermissionAllowed(): void {
+    this.markUnownedContent();
+    this.observeOutsideWork();
+  }
+
+  protected override async stopPhysicalOnce(input: LaneStopInput): Promise<void> {
     const deadline = Date.now() + (input.forceAfterMs ?? SESSION_STOP_GRACE_MS);
     await this.spawnPromise?.catch(() => undefined);
     const proc = this.process;
@@ -347,101 +234,51 @@ export class AgyAcpLane implements RuntimeLane {
         closeAcknowledged = true;
       } catch {}
     }
-    if (proc.pid) {
-      await killProcessTree(proc.pid, { graceMs: closeAcknowledged ? 0 : Math.max(0, deadline - Date.now()) });
-    } else if (!this.isClosed()) {
-      proc.kill(input.signal ?? "SIGTERM");
-    }
+    await this.killSpawnedProcess(proc, closeAcknowledged ? 0 : Math.max(0, deadline - Date.now()), input.signal);
     await this.executionRead?.catch(() => undefined);
     await this.activityRead;
   }
 
-  private async handshake(ctx: AdapterLaunchContext): Promise<void> {
-    const initialize = record(await this.call("initialize", {
-      protocolVersion: ACP_PROTOCOL_VERSION,
-      clientCapabilities: {
-        fs: { readTextFile: false, writeTextFile: false },
-        terminal: false,
-      },
-      clientInfo: resolveAlookClientInfo(),
-    }));
-    if (initialize?.protocolVersion !== ACP_PROTOCOL_VERSION) {
-      throw new AgyAcpIncompatibleError("Installed Agy ACP does not support protocol version 1");
+  protected override async handshake(ctx: AdapterLaunchContext): Promise<void> {
+    const initialize = await this.initializeAcp(resolveAlookClientInfo());
+    const capabilities = asRecord(initialize.agentCapabilities);
+    this.nativeClose = asRecord(asRecord(capabilities?.sessionCapabilities)?.close) !== null;
+    if (asRecord(initialize.agentInfo)?.name !== "Antigravity ACP Server") {
+      throw new AcpIncompatibleError("Expected the native Antigravity CLI ACP server");
     }
-    const capabilities = record(initialize.agentCapabilities);
-    this.nativeClose = record(record(capabilities?.sessionCapabilities)?.close) !== null;
-    if (capabilities?.loadSession !== true) {
-      throw new AgyAcpIncompatibleError("Installed Agy ACP does not support persistent session loading");
-    }
-    if (record(initialize.agentInfo)?.name !== "Antigravity ACP Server") {
-      throw new AgyAcpIncompatibleError("Expected the native Antigravity CLI ACP server");
-    }
-    const version = record(initialize.agentInfo)?.version;
+    const version = asRecord(initialize.agentInfo)?.version;
     if (typeof version !== "string" || !isAgyVersionAtLeast(version, MIN_AGY_VERSION)) {
-      throw new AgyAcpIncompatibleError(
+      throw new AcpIncompatibleError(
         `Antigravity CLI >= 1.5.1 is required (found ${typeof version === "string" && version.trim() ? version.trim() : "unknown"}). Please upgrade agy.`,
       );
     }
     this.nativeVersion = version;
     this.usageProfile = resolveAgyUsageProfile(version);
-    if (!record(record(initialize.agentCapabilities)?.sessionCapabilities)?.resume) {
-      throw new AgyAcpIncompatibleError("Antigravity CLI ACP does not support native session resume");
+    if (!asRecord(asRecord(initialize.agentCapabilities)?.sessionCapabilities)?.resume) {
+      throw new AcpIncompatibleError("Antigravity CLI ACP does not support native session resume");
     }
 
-    let session: JsonRecord | null;
-    if (ctx.config.sessionId) {
-      await this.confirmResumeCwd(ctx.config.sessionId, ctx.workingDirectory, initialize);
-      try {
-        session = record(await this.call("session/resume", {
-          sessionId: ctx.config.sessionId,
-          cwd: ctx.workingDirectory,
-          mcpServers: [],
-        }));
-      } catch (error) {
-        if (isMissingSessionError(error)) {
-          throw new AgyAcpResetRequiredError(
-            "Agy session cannot be loaded through ACP; reset this agent to start a new ACP session",
-          );
-        }
-        throw error;
-      }
-    } else {
-      session = record(await this.call("session/new", { cwd: ctx.workingDirectory, mcpServers: [] }));
-    }
-    if (!session) throw new Error("Agy ACP did not return a valid session response");
-    const returnedSessionId = session.sessionId;
-    if (returnedSessionId !== undefined
-      && (typeof returnedSessionId !== "string" || !returnedSessionId.trim())) {
-      throw new Error("Agy ACP did not return a valid session id");
-    }
-    if (ctx.config.sessionId) {
-      if (returnedSessionId !== undefined && returnedSessionId !== ctx.config.sessionId) {
-        throw new AgyAcpResetRequiredError(
-          "Agy ACP loaded a different session; reset this agent before continuing",
-        );
-      }
-      this.sessionId = ctx.config.sessionId;
-    } else {
-      if (typeof returnedSessionId !== "string") {
-        throw new Error("Agy ACP did not return a valid session id");
-      }
-      this.sessionId = returnedSessionId;
-    }
+    const session = await this.openOrResumeSession(ctx, {
+      resumeMethod: "session/resume",
+      beforeResume: (sessionId) => this.confirmResumeCwd(sessionId, ctx.workingDirectory, initialize),
+      missingSessionMessage:
+        "Agy session cannot be loaded through ACP; reset this agent to start a new ACP session",
+    });
     const nativeModel = acpModelObservation(session);
-    if (nativeModel) this.events.emit("runtime_event", nativeModel);
+    if (nativeModel) this.emitRuntimeEvent(nativeModel);
     await this.configureModel(session, ctx);
   }
 
   private async confirmResumeCwd(sessionId: string, cwd: string, initialized: JsonRecord): Promise<void> {
-    const capabilities = record(record(initialized.agentCapabilities)?.sessionCapabilities);
-    if (!record(capabilities?.list)) throw new AgyAcpResetRequiredError("Antigravity CLI cannot confirm the saved session directory");
+    const capabilities = asRecord(asRecord(initialized.agentCapabilities)?.sessionCapabilities);
+    if (!asRecord(capabilities?.list)) throw new AcpResetRequiredError("Antigravity CLI cannot confirm the saved session directory");
     let cursor: string | undefined;
     const seen = new Set<string>();
     for (let page = 0; page < 32; page++) {
-      const response = record(await this.call("session/list", { ...(cursor ? { cursor } : {}) }));
+      const response = asRecord(await this.call("session/list", { ...(cursor ? { cursor } : {}) }));
       const sessions = response?.sessions;
       if (!Array.isArray(sessions)) break;
-      const saved = sessions.map(record).find((value) => value?.sessionId === sessionId);
+      const saved = sessions.map(asRecord).find((value) => value?.sessionId === sessionId);
       if (saved) {
         if (typeof saved.cwd !== "string" || !saved.cwd.trim()) break;
         let actual: string = saved.cwd;
@@ -452,7 +289,7 @@ export class AgyAcpLane implements RuntimeLane {
         if (resolve(actual) !== resolve(cwd)) {
           let sameDirectory = false;
           try { const paths = await Promise.all([realpath(actual), realpath(cwd)]); sameDirectory = paths[0] === paths[1]; } catch {}
-          if (!sameDirectory) throw new AgyAcpResetRequiredError("Antigravity CLI saved session directory differs; reset explicitly before starting elsewhere");
+          if (!sameDirectory) throw new AcpResetRequiredError("Antigravity CLI saved session directory differs; reset explicitly before starting elsewhere");
         }
         return;
       }
@@ -460,14 +297,14 @@ export class AgyAcpLane implements RuntimeLane {
       cursor = response.nextCursor;
       seen.add(cursor);
     }
-    throw new AgyAcpResetRequiredError("Antigravity CLI could not verify the saved session directory; reset explicitly");
+    throw new AcpResetRequiredError("Antigravity CLI could not verify the saved session directory; reset explicitly");
   }
 
   private rememberConfig(value: unknown, observed = false): void {
-    const options = record(value)?.configOptions;
+    const options = asRecord(value)?.configOptions;
     if (!Array.isArray(options)) return;
     for (const item of options) {
-      const option = record(item);
+      const option = asRecord(item);
       if (typeof option?.id !== "string") continue;
       this.configOptions.set(option.id, option);
       if (observed) this.observedOptions.set(option.id, option.currentValue);
@@ -485,7 +322,7 @@ export class AgyAcpLane implements RuntimeLane {
     const walk = (items: unknown) => {
       if (!Array.isArray(items)) return;
       for (const item of items) {
-        const option = record(item);
+        const option = asRecord(item);
         if (typeof option?.value === "string") values.push(option.value);
         walk(option?.options);
       }
@@ -495,13 +332,13 @@ export class AgyAcpLane implements RuntimeLane {
   }
 
   private async setOption(id: string, value: string): Promise<void> {
-    if (!this.selectValues(id).includes(value)) throw new AgyAcpIncompatibleError(`Antigravity CLI did not offer configured ${id}: ${value}`);
+    if (!this.selectValues(id).includes(value)) throw new AcpIncompatibleError(`Antigravity CLI did not offer configured ${id}: ${value}`);
     this.observedOptions.delete(id);
     const observed = new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.configWaiter = undefined;
-        reject(new AgyAcpIncompatibleError(`Antigravity CLI did not confirm ${id}: ${value}`));
-      }, this.options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS);
+        reject(new AcpIncompatibleError(`Antigravity CLI did not confirm ${id}: ${value}`));
+      }, this.options.handshakeTimeoutMs ?? ACP_HANDSHAKE_TIMEOUT_MS);
       timer.unref?.();
       this.configWaiter = { id, value, resolve, reject, timer };
     });
@@ -509,7 +346,7 @@ export class AgyAcpLane implements RuntimeLane {
     try {
       const response = await this.call("session/set_config_option", { sessionId: this.sessionId, configId: id, value });
       this.rememberConfig(response);
-      if (this.configOptions.get(id)?.currentValue !== value) throw new AgyAcpIncompatibleError(`Antigravity CLI returned a different ${id}`);
+      if (this.configOptions.get(id)?.currentValue !== value) throw new AcpIncompatibleError(`Antigravity CLI returned a different ${id}`);
       await observed;
     } catch (error) {
       const waiter = this.configWaiter;
@@ -524,21 +361,24 @@ export class AgyAcpLane implements RuntimeLane {
     let model = requested.model;
     let effort = requested.reasoningEffort;
     if (model && !this.selectValues("model").includes(model)) {
-      const legacy = record(session.models);
+      const legacy = asRecord(session.models);
       const available = Array.isArray(legacy?.availableModels) ? legacy.availableModels : [];
-      if (!available.some((item) => record(item)?.modelId === model)) throw new AgyAcpIncompatibleError("Configured Antigravity CLI model is unavailable");
+      if (!available.some((item) => asRecord(item)?.modelId === model)) throw new AcpIncompatibleError("Configured Antigravity CLI model is unavailable");
       const family = this.selectValues("model").filter((value) => model!.startsWith(value + "-")).sort((a, b) => b.length - a.length)[0];
-      if (!family) throw new AgyAcpIncompatibleError("Configured Antigravity CLI model has no native family");
+      if (!family) throw new AcpIncompatibleError("Configured Antigravity CLI model has no native family");
       effort ??= model.slice(family.length + 1);
       model = family;
     }
     if (model) await this.setOption("model", model);
     if (effort) await this.setOption("thought_level", effort);
-    this.events.emit("runtime_event", { kind: "configuration_observed", observation: {
-      evidence: "observed", effective: "current",
-      ...(typeof this.configOptions.get("model")?.currentValue === "string" ? { model: this.configOptions.get("model")!.currentValue as string } : {}),
-      ...(effort ? { reasoningEffort: effort } : {}),
-    } } satisfies AdapterEvent);
+    this.emitRuntimeEvent({
+      kind: "configuration_observed",
+      observation: {
+        evidence: "observed", effective: "current",
+        ...(typeof this.configOptions.get("model")?.currentValue === "string" ? { model: this.configOptions.get("model")!.currentValue as string } : {}),
+        ...(effort ? { reasoningEffort: effort } : {}),
+      },
+    });
   }
 
   async updateSettings(input: RuntimeSettingsUpdate): Promise<RuntimeSettingsUpdateResult> {
@@ -574,7 +414,7 @@ export class AgyAcpLane implements RuntimeLane {
   private admitPrompt(text: string, delivery: "prompt" | "steer" = "prompt", inputs: readonly InputReference[] = []): LaneAdmission {
     if (!this.sessionId) return { ok: false, reason: "not_ready", error: "Agy ACP session is not ready" };
     const requestId = ++this.requestSequence;
-    const prompt: PromptRequest = {
+    const prompt: AgyPromptRequest = {
       requestId,
       receipt: `agy:acp:${requestId}`,
       inputs, text, steered: delivery === "steer",
@@ -618,22 +458,22 @@ export class AgyAcpLane implements RuntimeLane {
     return { ok: true, acceptedAs: delivery, receipt: prompt.receipt };
   }
 
-  private completePrompt(prompt: PromptRequest, value: unknown): void {
+  protected override completePrompt(prompt: AgyPromptRequest, value: unknown): void {
     if (!this.terminalOwner) return;
-    const result = record(value);
-    if (typeof result?.stopReason !== "string" || !PROMPT_STOP_REASONS.has(result.stopReason)) {
+    const result = asRecord(value);
+    if (typeof result?.stopReason !== "string" || !ACP_PROMPT_STOP_REASONS.has(result.stopReason)) {
       this.failPrompt(prompt, new Error("Antigravity CLI prompt response has no supported stopReason"), "agy.invalid_response");
       return;
     }
-    this.promptOutcomes.set(prompt.requestId, { stopReason: result.stopReason, ...(record(result.usage) ? { usage: record(result.usage)! } : {}) });
+    this.promptOutcomes.set(prompt.requestId, { stopReason: result.stopReason, ...(asRecord(result.usage) ? { usage: asRecord(result.usage)! } : {}) });
     this.finishLoop();
   }
 
-  private failPrompt(prompt: PromptRequest, error: unknown, code = "agy.prompt_failed"): void {
+  protected override failPrompt(prompt: AgyPromptRequest, error: unknown, code = "agy.prompt_failed"): void {
     if (!this.terminalOwner) return;
     const normalized = error instanceof Error ? error : new Error(String(error));
-    if (prompt.steered && error instanceof AgyAcpRpcError && error.code === -32602) {
-      this.events.emit("runtime_event", { kind: "input_returned", inputs: prompt.inputs, evidence: "explicitly_rejected", reason: code } satisfies AdapterEvent);
+    if (prompt.steered && error instanceof AcpRpcError && error.code === -32602) {
+      this.emitRuntimeEvent({ kind: "input_returned", inputs: prompt.inputs, evidence: "explicitly_rejected", reason: code });
     } else {
       this.promptOutcomes.set(prompt.requestId, { stopReason: "failed", error: normalized });
     }
@@ -693,11 +533,14 @@ export class AgyAcpLane implements RuntimeLane {
       ...this.usageProfile,
     }) : null;
     if (projected?.kind === "telemetry" && projected.name === "token_usage") {
-      this.events.emit("runtime_event", { ...projected, identity: {
-        source: `${this.usageSource}:${this.sessionId}`, index: Number(terminalOwner.split(":").at(-1)), occurredAt: this.loopStartedAt,
-      } } satisfies AdapterEvent);
+      this.emitRuntimeEvent({
+        ...projected,
+        identity: {
+          source: `${this.usageSource}:${this.sessionId}`, index: Number(terminalOwner.split(":").at(-1)), occurredAt: this.loopStartedAt,
+        },
+      });
     }
-    this.events.emit("runtime_event", { kind: "telemetry", name: "token_usage_status", source: "agy.acp", status: projected ? "available" : "unavailable" } satisfies AdapterEvent);
+    this.emitRuntimeEvent({ kind: "telemetry", name: "token_usage_status", source: "agy.acp", status: projected ? "available" : "unavailable" });
     this.usage.reset();
     this.currentPromptRequestId = null;
     this.terminalOwner = null;
@@ -706,311 +549,69 @@ export class AgyAcpLane implements RuntimeLane {
     this.promptOutcomes.clear();
     this.observedPrompts.clear();
     if (!latest) {
-      this.events.emit("runtime_event", { kind: "error", code: "agy.missing_outcome", message: "Antigravity CLI loop ended without a native outcome" } satisfies AdapterEvent);
+      this.emitRuntimeEvent({ kind: "error", code: "agy.missing_outcome", message: "Antigravity CLI loop ended without a native outcome" });
     } else if (latest.error) {
-      this.events.emit("runtime_event", { kind: "error", code: "agy.prompt_failed", message: latest.error.message } satisfies AdapterEvent);
+      this.emitRuntimeEvent({ kind: "error", code: "agy.prompt_failed", message: latest.error.message });
     }
-    this.events.emit("runtime_event", {
+    this.emitRuntimeEvent({
       kind: "turn_end", sessionId: this.sessionId ?? undefined, turnOwner: terminalOwner,
       outcome: latest?.stopReason === "cancelled" ? "interrupted" : latest?.stopReason === "end_turn" ? nativeOutcome === "unknown" ? "unknown" : "success" : "failed",
       stopReason: latest?.stopReason,
       ...(latest?.stopReason === "cancelled" ? { pendingContent: "discard" as const } : {}),
-    } satisfies AdapterEvent);
-  }
-
-  private call(method: string, params: JsonRecord): Promise<unknown> {
-    return this.request(method, params, this.options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS).promise;
-  }
-
-  private request(method: string, params: JsonRecord, timeoutMs?: number): RpcRequest {
-    const id = ++this.requestSequence;
-    let resolve!: (result: unknown) => void;
-    let reject!: (error: Error) => void;
-    const promise = new Promise<unknown>((accept, decline) => {
-      resolve = accept;
-      reject = decline;
-    });
-    const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
-      const pending = this.pending.get(id);
-      if (!pending || pending.kind !== "call") return;
-      this.pending.delete(id);
-      pending.reject(new Error(`Agy ACP ${method} timed out`));
-    }, timeoutMs);
-    timer?.unref?.();
-    this.pending.set(id, { kind: "call", method, resolve, reject, ...(timer ? { timer } : {}) });
-    try {
-      this.write({ jsonrpc: "2.0", id, method, params });
-    } catch (error) {
-      const pending = this.pending.get(id);
-      this.pending.delete(id);
-      if (pending?.kind === "call" && pending.timer) clearTimeout(pending.timer);
-      throw error instanceof Error ? error : new Error(String(error));
-    }
-    return { id, promise };
-  }
-
-  private write(message: JsonRecord): void {
-    const stdin = this.process?.stdin;
-    if (!stdin || stdin.destroyed || stdin.writableEnded || stdin.writable === false) {
-      throw new Error("Agy ACP stdin is not writable");
-    }
-    stdin.write(`${JSON.stringify(message)}\n`);
-  }
-
-  private attachProcess(proc: SpawnedProcessHandle): void {
-    const stdout = new Utf8LineFramer();
-    const stderr = new Utf8TextDecoder();
-    proc.stdout?.on("data", (chunk) => {
-      const lines = stdout.write(chunk);
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        try {
-          this.options.onRawStdoutLine?.(line);
-        } catch {
-        }
-        let message: unknown;
-        try {
-          message = JSON.parse(line);
-        } catch {
-          this.protocolFailure("Agy ACP emitted malformed JSON");
-          continue;
-        }
-        try {
-          this.handleMessage(message);
-        } catch {
-          this.protocolFailure("Agy ACP could not answer a client-side protocol request");
-        }
-      }
-    });
-    proc.stderr?.on("data", (chunk) => {
-      const text = stderr.write(chunk).trim();
-      if (text) this.events.emit("stderr", text);
-    });
-    proc.stderr?.on("end", () => {
-      const text = stderr.end().trim();
-      if (text) this.events.emit("stderr", text);
-    });
-    proc.on("error", (error) => {
-      if (this.process !== proc || this.processTerminal) return;
-      const normalized = error instanceof Error ? error : new Error(String(error));
-      this.rejectAllPending(normalized);
-      if (!this.processActivated || this.requestedStopReason) {
-        if (!this.processActivated) this.processStartError ??= normalized;
-        this.events.emit("error", normalized);
-        return;
-      }
-      this.processTerminal = true;
-      this.ready = false;
-      this.clearActivityTimer();
-      this.postTurnSettleUntil = null;
-      this.lastSessionProgressAt = null;
-      this.rejectConfigWaiter(normalized);
-      this.currentPromptRequestId = null;
-      this.terminalOwner = null;
-      this.toolCalls.clear();
-      this.stopPromise ??= this.stopPhysicalOnce({ reason: "runtime_error", forceAfterMs: 0 });
-      void this.stopPromise.catch(() => {});
-      this.events.emit("error", normalized);
-      if (this.suppressExit) return;
-      this.events.emit("exit", {
-        code: null,
-        signal: null,
-        reason: "runtime_exit",
-      });
-    });
-    proc.on("exit", (code, signal) => {
-      if (this.processTerminal || this.process !== proc) return;
-      this.processTerminal = true;
-      this.ready = false;
-      this.clearActivityTimer();
-      this.postTurnSettleUntil = null;
-      this.lastSessionProgressAt = null;
-      const exitError = new Error("Agy ACP process exited");
-      this.rejectConfigWaiter(exitError);
-      this.currentPromptRequestId = null;
-      this.terminalOwner = null;
-      this.toolCalls.clear();
-      this.rejectAllPending(exitError);
-      if (this.suppressExit || !this.processActivated) return;
-      this.events.emit("exit", {
-        code,
-        signal,
-        reason: this.requestedStopReason ? "requested" : "runtime_exit",
-      });
     });
   }
 
-  private handleMessage(value: unknown): void {
-    const message = record(value);
-    if (!message || message.jsonrpc !== "2.0") {
-      this.protocolFailure("Agy ACP emitted an invalid JSON-RPC message");
-      return;
-    }
-    if ((typeof message.id === "number" || typeof message.id === "string") && typeof message.method !== "string") {
-      this.handleResponse(message.id, message);
-      return;
-    }
-    if (typeof message.method === "string") {
-      if (message.id !== undefined) {
-        this.handleRequest(message.id as JsonRpcId, message.method, message.params);
-      } else {
-        this.handleNotification(message.method, message.params);
-      }
-      return;
-    }
-    this.protocolFailure("Agy ACP emitted an unrecognized JSON-RPC message");
-  }
-
-  private handleResponse(id: JsonRpcId, message: JsonRecord): void {
-    const pending = typeof id === "number" ? this.pending.get(id) : undefined;
-    if (typeof id !== "number" || !pending) {
-      this.diagnostic("warning", "Agy ACP emitted a duplicate or unknown response id");
-      return;
-    }
-    if (pending.kind === "prompt") {
-      this.pending.delete(id);
-      if (message.error !== undefined) {
-        const payload = record(message.error);
-        const rpcCode = typeof payload?.code === "number" && Number.isSafeInteger(payload.code)
-          ? payload.code
-          : undefined;
-        this.failPrompt(
-          pending.prompt,
-          new AgyAcpRpcError(pending.method, rpcCode, rpcErrorMessage(message.error)),
-          rpcCode === undefined ? "agy.rpc_error" : `agy.rpc.${rpcCode}`,
-        );
-      } else if (!("result" in message)) {
-        this.failPrompt(
-          pending.prompt,
-          new Error("Agy ACP response omitted result"),
-          "agy.invalid_response",
-        );
-      } else {
-        this.completePrompt(pending.prompt, message.result);
-      }
-      return;
-    }
-    if (message.error !== undefined) {
-      const payload = record(message.error);
-      this.settleRequest(id, false, new AgyAcpRpcError(
-        pending.method,
-        typeof payload?.code === "number" ? payload.code : undefined,
-        rpcErrorMessage(message.error),
-      ));
-      return;
-    }
-    if (!("result" in message)) {
-      this.settleRequest(id, false, new Error("Agy ACP response omitted result"));
-      return;
-    }
-    this.settleRequest(id, true, message.result);
-  }
-
-  private settleRequest(id: number, ok: boolean, value: unknown): void {
-    const pending = this.pending.get(id);
-    if (!pending || pending.kind !== "call") return;
-    this.pending.delete(id);
-    if (pending.timer) clearTimeout(pending.timer);
-    if (ok) pending.resolve(value);
-    else pending.reject(value instanceof Error ? value : new Error(String(value)));
-  }
-
-  private handleRequest(id: JsonRpcId, method: string, params: unknown): void {
-    if (method !== "session/request_permission") {
-      this.write({
-        jsonrpc: "2.0",
-        id,
-        error: { code: -32601, message: "Unsupported Agy ACP client request" },
-      });
-      this.diagnostic("warning", `Unsupported Agy ACP client request: ${safeLabel(method)}`);
-      return;
-    }
-    const payload = record(params);
-    const sameSession = payload?.sessionId === this.sessionId;
-    const options = Array.isArray(payload?.options) ? payload.options.map(record).filter(Boolean) as JsonRecord[] : [];
-    const allowOnce = options.find((option) => (
-      option.kind === "allow_once"
-      && typeof option.optionId === "string"
-      && option.optionId.trim().length > 0
-    ));
-    if (!this.ready || this.requestedStopReason || this.processTerminal || !sameSession || !allowOnce) {
-      this.write({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } });
-      this.diagnostic("error", "Agy ACP permission request was not allowed for the active session");
-      return;
-    }
-    if (this.currentPromptRequestId === null) {
-      this.markUnownedContent();
-      this.observeOutsideWork();
-    }
-    this.write({
-      jsonrpc: "2.0",
-      id,
-      result: { outcome: { outcome: "selected", optionId: allowOnce.optionId } },
-    });
-  }
-
-  private handleNotification(method: string, params: unknown): void {
+  protected override handleNotification(method: string, params: unknown): void {
     if (method === "session/update") {
       this.handleSessionUpdate(params);
       return;
     }
-    this.diagnostic("warning", `Unsupported Agy ACP notification: ${safeLabel(method)}`);
+    this.diagnostic("warning", `Unsupported Agy ACP notification: ${this.safeLabel(method)}`);
   }
 
   private handleSessionUpdate(params: unknown): void {
-    const payload = record(params);
+    const payload = asRecord(params);
     if (!payload || payload.sessionId !== this.sessionId) {
       this.diagnostic("warning", "Agy ACP emitted an update for a different session");
       return;
     }
     const observedModel = acpModelObservation(payload.update);
-    if (observedModel) this.events.emit("runtime_event", observedModel);
-    const configuration = record(payload.update);
+    if (observedModel) this.emitRuntimeEvent(observedModel);
+    const configuration = asRecord(payload.update);
     if (configuration?.sessionUpdate === "config_option_update") {
       this.rememberConfig(configuration, true);
       return;
     }
     if (!this.ready || this.requestedStopReason || this.processTerminal) return;
-    const update = record(payload.update) ?? {};
+    const update = asRecord(payload.update) ?? {};
     const updateType = update?.sessionUpdate;
     switch (updateType) {
-      case "agent_message_chunk": {
-        const content = record(update.content);
-        if (content?.type === "text" && typeof content.text === "string") {
-          const sessionScoped = this.isSessionScopedEvent(this.contentOwner);
-          if (sessionScoped) {
-            this.markUnownedContent();
-            this.observeOutsideWork();
-            if (content.text.length > 0) this.emitSessionProgress("session_message");
-          }
-          this.events.emit("runtime_event", { kind: "assistant_message_delta", text: content.text,
-            ...(sessionScoped ? { attribution: { scope: "session" as const } } : {}),
-          } satisfies AdapterEvent);
-        }
-        return;
-      }
+      case "agent_message_chunk":
       case "agent_thought_chunk": {
-        const content = record(update.content);
+        const content = asRecord(update.content);
         if (content?.type === "text" && typeof content.text === "string") {
+          const isMessage = updateType === "agent_message_chunk";
           const sessionScoped = this.isSessionScopedEvent(this.contentOwner);
           if (sessionScoped) {
             this.markUnownedContent();
             this.observeOutsideWork();
-            if (content.text.length > 0) this.emitSessionProgress("session_reasoning");
+            if (content.text.length > 0) this.emitSessionProgress(isMessage ? "session_message" : "session_reasoning");
           }
-          this.events.emit("runtime_event", { kind: "assistant_reasoning_delta", text: content.text,
+          this.emitRuntimeEvent({
+            kind: isMessage ? "assistant_message_delta" : "assistant_reasoning_delta",
+            text: content.text,
             ...(sessionScoped ? { attribution: { scope: "session" as const } } : {}),
-          } satisfies AdapterEvent);
+          });
         }
         return;
       }
       case "user_message_chunk": {
-        const content = record(update.content);
+        const content = asRecord(update.content);
         if (content?.type !== "text" || typeof content.text !== "string") return;
         const matching = [...this.pending.values()].find((value) => value.kind === "prompt" && value.prompt.text === content.text && !this.observedPrompts.has(value.prompt.requestId));
         if (matching?.kind === "prompt") {
           this.observedPrompts.add(matching.prompt.requestId);
-          this.events.emit("runtime_event", { kind: "input_observed", inputs: matching.prompt.inputs, evidence: "user_message" } satisfies AdapterEvent);
+          this.emitRuntimeEvent({ kind: "input_observed", inputs: matching.prompt.inputs, evidence: "user_message" });
         }
         return;
       }
@@ -1035,10 +636,10 @@ export class AgyAcpLane implements RuntimeLane {
           this.toolCalls.set(update.toolCallId, tool);
           const sessionScoped = this.isSessionScopedEvent(tool.owner);
           if (sessionScoped) this.emitSessionProgress("session_tool_call");
-          this.events.emit("runtime_event", {
+          this.emitRuntimeEvent({
             kind: "tool_call", callId: update.toolCallId, name: tool.name, input: update.rawInput,
             ...(sessionScoped ? { attribution: { scope: "session" as const } } : {}),
-          } satisfies AdapterEvent);
+          });
         } else {
           if (daemon) tool.daemon = true;
           if (!isTerminalToolStatus(update.status) && this.isSessionScopedEvent(tool.owner)) {
@@ -1067,16 +668,16 @@ export class AgyAcpLane implements RuntimeLane {
       case "plan": {
         const sessionScoped = this.isSessionScopedEvent(this.contentOwner);
         if (sessionScoped) this.emitSessionProgress("session_plan");
-        this.events.emit("runtime_event", {
+        this.emitRuntimeEvent({
           kind: "internal_progress",
           source: "agy.acp",
           itemType: "plan",
           ...(sessionScoped ? { attribution: { scope: "session" as const } } : {}),
-        } satisfies AdapterEvent);
+        });
         return;
       }
       default:
-        this.diagnostic("warning", `Unsupported Agy ACP session update: ${safeLabel(updateType)}`);
+        this.diagnostic("warning", `Unsupported Agy ACP session update: ${this.safeLabel(updateType)}`);
     }
   }
 
@@ -1090,20 +691,11 @@ export class AgyAcpLane implements RuntimeLane {
       this.emitSessionProgress("session_tool_output");
     }
     this.observeOutsideWork();
-    this.events.emit("runtime_event", {
+    this.emitRuntimeEvent({
       kind: "tool_output", callId: update.toolCallId as string, name: tool.name,
       outcome: update.status === "completed" ? "success" : "failed", output: update.rawOutput ?? update.content,
       ...(sessionScoped ? { attribution: { scope: "session" as const } } : {}),
-    } satisfies AdapterEvent);
-  }
-
-  private diagnostic(severity: "error" | "warning", message: string): void {
-    this.events.emit("runtime_event", {
-      kind: "runtime_diagnostic",
-      severity,
-      source: "agy.acp",
-      message,
-    } satisfies AdapterEvent);
+    });
   }
 
   private now(): number {
@@ -1129,11 +721,11 @@ export class AgyAcpLane implements RuntimeLane {
     const minIntervalMs = this.options.sessionProgressMinIntervalMs ?? SESSION_PROGRESS_HEARTBEAT_MIN_INTERVAL_MS;
     if (this.lastSessionProgressAt !== null && now - this.lastSessionProgressAt < minIntervalMs) return;
     this.lastSessionProgressAt = now;
-    this.events.emit("runtime_event", {
+    this.emitRuntimeEvent({
       kind: "internal_progress",
       source: "agy.acp",
       itemType,
-    } satisfies AdapterEvent);
+    });
   }
 
   private hasPendingTools(): boolean {
@@ -1152,7 +744,7 @@ export class AgyAcpLane implements RuntimeLane {
     const status = this.hasPendingActiveTools() ? "running" : this.nativeActivity;
     if (status === this.publishedActivity) return;
     this.publishedActivity = status;
-    this.events.emit("runtime_event", { kind: "session_activity", observation: { status, source: "agy.native" } } satisfies AdapterEvent);
+    this.emitRuntimeEvent({ kind: "session_activity", observation: { status, source: "agy.native" } });
   }
 
   private observeOutsideWork(): void {
@@ -1175,11 +767,11 @@ export class AgyAcpLane implements RuntimeLane {
     if (this.childProgressBaseline === null) {
       this.childProgressBaseline = toChildProgressMap(children);
       if (!this.resumedSession && children.length > 0) {
-        this.events.emit("runtime_event", {
+        this.emitRuntimeEvent({
           kind: "internal_progress",
           source: "agy.native",
           itemType: "subagent_progress",
-        } satisfies AdapterEvent);
+        });
       }
       return;
     }
@@ -1204,11 +796,11 @@ export class AgyAcpLane implements RuntimeLane {
       this.childProgressBaseline.delete(this.childProgressBaseline.keys().next().value!);
     }
     if (advanced) {
-      this.events.emit("runtime_event", {
+      this.emitRuntimeEvent({
         kind: "internal_progress",
         source: "agy.native",
         itemType: "subagent_progress",
-      } satisfies AdapterEvent);
+      });
     }
   }
 
@@ -1262,26 +854,5 @@ export class AgyAcpLane implements RuntimeLane {
       void this.refreshActivity().then(() => this.scheduleActivity());
     }, this.options.activityPollMs ?? 1_000);
     this.activityTimer.unref?.();
-  }
-
-  private protocolFailure(message: string): void {
-    const error = new Error(message);
-    this.rejectAllPending(error);
-    this.events.emit("error", error);
-    void this.stop({ reason: "protocol_error", forceAfterMs: 0 }).catch(() => {});
-  }
-
-  private rejectAllPending(error: Error): void {
-    for (const [id, pending] of [...this.pending]) {
-      this.pending.delete(id);
-      if (pending.kind === "call") {
-        if (pending.timer) clearTimeout(pending.timer);
-        pending.reject(error);
-      }
-    }
-  }
-
-  private isClosed(): boolean {
-    return this.process ? this.process.exitCode !== null || this.process.signalCode !== null : false;
   }
 }

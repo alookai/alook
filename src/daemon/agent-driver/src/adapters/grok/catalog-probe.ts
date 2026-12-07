@@ -1,6 +1,6 @@
 import type { RuntimeReasoningCatalog } from "../../contract.js";
 import type { SpawnedProcessHandle } from "../../internal/adapter.js";
-import { DiscoveryProcessError, runBoundedDiscoveryProcess, type DiscoveryProcessControl, type DiscoveryProcessDependencies } from "../../internal/discovery-process.js";
+import { createLineStdoutHandler, DiscoveryProcessError, runBoundedDiscoveryProcess, type DiscoveryProcessControl, type DiscoveryProcessDependencies } from "../../internal/discovery-process.js";
 import { spawnAgentProcess } from "../../internal/killTree.js";
 import { normalizeRuntimeModelId, RUNTIME_MODEL_CATALOG_MAX } from "../../internal/modelCatalog.js";
 import { resolveSpawnSpec } from "../../internal/probe.js";
@@ -126,7 +126,6 @@ export async function probeGrokAcpCatalog(
   }
 
   let control: DiscoveryProcessControl<GrokAcpProbeResult>;
-  let buffer = "";
   let expectedId = 1;
   let authenticated = false;
   let catalog: RuntimeReasoningCatalog | undefined;
@@ -200,15 +199,7 @@ export async function probeGrokAcpCatalog(
       process: processHandle, label: "Grok", timeoutMs: options.timeoutMs ?? CATALOG_PROBE_TIMEOUT_MS,
       outputMaxBytes: options.outputMaxBytes ?? CATALOG_PROBE_OUTPUT_MAX_BYTES,
       cleanup: options.cleanup, exitEvent: "exit",
-      onStdout: (text) => {
-        buffer += text;
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
-          if (control.settled) break;
-          if (line.trim()) onLine(line);
-        }
-      },
+      onStdout: createLineStdoutHandler(onLine),
       onExit: () => finish({ status: "unhealthy", lastError: "grok_acp_process_failed" }),
       onStart: (transport) => {
         control = transport;

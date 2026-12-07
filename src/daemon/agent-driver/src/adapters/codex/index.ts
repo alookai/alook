@@ -1,4 +1,4 @@
-import { runBoundedDiscoveryProcess, type DiscoveryProcessControl } from "../../internal/discovery-process.js";
+import { createLineStdoutHandler, runBoundedDiscoveryProcess, type DiscoveryProcessControl } from "../../internal/discovery-process.js";
 import type {
   BackendAdapter, EncodeMessageOptions, AdapterLaunchContext, AdapterEvent, LaneInterruptInput, RuntimeLane,
   RuntimeLaneOpenOptions, SpawnedProcess, SpawnedProcessHandle,
@@ -141,7 +141,6 @@ export class CodexDriver<Id extends CodexBackendId = "codex"> implements Backend
       return undefined;
     }
     let control: DiscoveryProcessControl<RuntimeReasoningCatalog | undefined>;
-    let buffer = "";
     let nextId = 0;
     let initializeId = 0;
     let listId = 0;
@@ -224,15 +223,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex"> implements Backend
       return await runBoundedDiscoveryProcess<RuntimeReasoningCatalog | undefined>({
         process: proc, label: "Codex", timeoutMs: MODEL_LIST_TIMEOUT_MS,
         outputMaxBytes: MODEL_LIST_OUTPUT_MAX_BYTES, stderr: "ignore", exitEvent: "exit",
-        onStdout: (text) => {
-          buffer += text;
-          const lines = buffer.split("\n");
-          buffer = lines.pop() ?? "";
-          for (const line of lines) {
-            if (control.settled) break;
-            if (line.trim()) onLine(line);
-          }
-        },
+        onStdout: createLineStdoutHandler(onLine),
         onExit: () => finish(),
         onStart: (transport) => {
           control = transport;

@@ -64,6 +64,27 @@ function onStream(stream: unknown, event: "error" | "end", listener: () => void)
   (stream as { on?: (event: string, listener: () => void) => unknown } | undefined)?.on?.(event, listener);
 }
 
+export function createLineStdoutHandler<Result>(
+  onLine: (line: string, control: DiscoveryProcessControl<Result>) => void,
+  options?: { readonly flushFinal?: boolean },
+): (text: string, final: boolean, control: DiscoveryProcessControl<Result>) => void {
+  let buffer = "";
+  return (text, final, control) => {
+    buffer += text;
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const line of lines) {
+      if (control.settled) return;
+      if (line.trim()) onLine(line, control);
+    }
+    if (options?.flushFinal && final && !control.settled && buffer.trim()) {
+      const line = buffer;
+      buffer = "";
+      onLine(line, control);
+    }
+  };
+}
+
 export function runBoundedDiscoveryProcess<Result>(options: DiscoveryProcessOptions<Result>): Promise<Result> {
   return new Promise((resolve, reject) => {
     const decoder = new StringDecoder("utf8");
