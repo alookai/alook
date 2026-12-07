@@ -14,16 +14,6 @@
       "count": 1
     }
   },
-  "src/components/agent-chat/event-cards/email-card.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 10
-    }
-  },
-  "src/components/agent-chat/presence-line.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 4
-    }
-  },
   "src/components/agents/agent-detail-view.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2
@@ -45,11 +35,6 @@
     }
   },
   "src/components/avatar/animated-avatar.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 2
-    }
-  },
-  "src/components/chat-primitives/message-cluster.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2
     }
@@ -299,41 +284,6 @@
       "count": 2
     }
   },
-  "src/components/home/architecture-overview.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 10
-    }
-  },
-  "src/components/home/byoa-section.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 4
-    }
-  },
-  "src/components/home/demo-pad/demo-dashboard.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
-  "src/components/home/demo-pad/demo-mobile.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 15
-    }
-  },
-  "src/components/home/demo-pad/demo-terminal.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 3
-    }
-  },
-  "src/components/home/demo-window.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
-  "src/components/home/feature-showcase.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 5
-    }
-  },
   "src/components/home/hero-section.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 5
@@ -342,21 +292,6 @@
   "src/components/home/landing-shell-motion.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 10
-    }
-  },
-  "src/components/home/marketing-footer.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 4
-    }
-  },
-  "src/components/home/quickstart-section.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
-  "src/components/home/use-cases-section.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 3
     }
   },
   "src/components/privacy/privacy-policy-content.tsx": {
