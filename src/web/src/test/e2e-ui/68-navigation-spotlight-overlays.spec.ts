@@ -1,0 +1,284 @@
+import { expect, test } from "./_fixtures/case-fixture"
+import {
+  gotoAfterUserWsAuth,
+  ignoreNextDevToolsPointerCapture,
+  installInputCapability,
+} from "./_fixtures/actions"
+import { tid } from "./_fixtures/testids"
+import { CURRENT_COMMUNITY_FIXTURE_HEADERS } from "./_fixtures/business-contract"
+
+const DESKTOP_VIEWPORT = { width: 1440, height: 900 }
+const MOBILE_VIEWPORT = { width: 390, height: 844 }
+
+// Valid minimal 1x1 red/blue PNG buffers for real image attachment uploads
+const PNG_RED_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+const PNG_BLUE_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
+test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gestures, and text scale", () => {
+  test("Spotlight opens via ServerRail and Cmd+K, supports fuzzy matching, dims focus ring on arrows, restores focus on Esc, and navigates (#1783)", async ({ caseActors }) => {
+    test.setTimeout(90_000)
+    const actors = await caseActors(["alice", "bob"])
+    const { seedServer, seedJoinServer, seedChannel } = actors.seed
+
+    const serverId = await seedServer("alice", `SpotlightLab ${Date.now().toString(36)}`)
+    await seedJoinServer("alice", "bob", serverId)
+    const startChannelId = await seedChannel("alice", serverId, "start-room")
+    const targetChannelId = await seedChannel("alice", serverId, "design-crit")
+
+    const { page } = await actors.asUser("alice")
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${startChannelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    // 1. Open Spotlight via ServerRail trigger button
+    const railTrigger = page.getByTestId(tid.serverRailQuickSwitcher)
+    await expect(railTrigger).toBeVisible({ timeout: 15_000 })
+    await railTrigger.click()
+
+    const dialog = page.locator('[data-slot="quick-switcher-dialog"]')
+    await expect(dialog).toBeVisible({ timeout: 10_000 })
+    const combobox = dialog.getByRole("combobox", { name: "Jump to server, channel, or conversation" })
+    const searchWell = dialog.locator('[data-slot="quick-switcher-search-well"]')
+    await expect(combobox).toBeFocused()
+    await expect(searchWell).toHaveAttribute("data-focused", "true")
+
+    // 2. Ordered subsequence fuzzy search ("dcrt" -> "design-crit") and focus-ring transition on ArrowDown/typing
+    await combobox.fill("dcrt")
+    const targetOption = dialog.getByRole("option", { name: /design-crit/i }).first()
+    await expect(targetOption).toBeVisible({ timeout: 10_000 })
+
+    await page.keyboard.press("ArrowDown")
+    await expect(searchWell).not.toHaveAttribute("data-focused")
+    await combobox.pressSequentially(" ")
+    await expect(searchWell).toHaveAttribute("data-focused", "true")
+
+    // 3. Keyboard Escape closes Spotlight and restores focus to the trigger (#1783)
+    await page.keyboard.press("Escape")
+    await expect(dialog).toBeHidden({ timeout: 10_000 })
+    await expect(railTrigger).toBeFocused({ timeout: 5_000 })
+
+    // 4. Open via Cmd/Ctrl+K shortcut, fuzzy filter, and jump via Enter
+    await page.keyboard.press("ControlOrMeta+k")
+    await expect(dialog).toBeVisible({ timeout: 10_000 })
+    await expect(combobox).toBeFocused()
+    await combobox.fill("dcrt")
+    await expect(dialog.getByRole("option", { name: /design-crit/i }).first()).toBeVisible({ timeout: 10_000 })
+    await page.keyboard.press("Enter")
+    await page.waitForURL(new RegExp(`/c/channels/${serverId}/${targetChannelId}(\\?|$)`), {
+      timeout: 20_000,
+      waitUntil: "commit",
+    })
+    await expect(dialog).toBeHidden()
+  })
+
+  test("category collapse state persists across reload (#1792)", async ({ caseActors }) => {
+    test.setTimeout(90_000)
+    const actors = await caseActors(["alice"])
+    const { seedServer, seedCategory, seedChannel } = actors.seed
+
+    const serverId = await seedServer("alice", `CollapseLab ${Date.now().toString(36)}`)
+    const categoryName = "Design Ops"
+    const categoryId = await seedCategory("alice", serverId, categoryName)
+    const nestedChannelId = await seedChannel("alice", serverId, "hidden-notes", "text", categoryId)
+    const visibleChannelId = await seedChannel("alice", serverId, "always-open")
+
+    const { page } = await actors.asUser("alice")
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${visibleChannelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const nestedRow = page.getByTestId(tid.channelRow(nestedChannelId))
+    await expect(nestedRow).toBeVisible({ timeout: 15_000 })
+
+    const catToggle = page.getByRole("button", { name: categoryName, exact: true })
+    await expect(catToggle).toHaveAttribute("aria-expanded", "true")
+    await catToggle.click()
+    await expect(catToggle).toHaveAttribute("aria-expanded", "false")
+    await expect(nestedRow).toBeHidden()
+
+    // Reload and verify collapsed state persisted in account-scoped localStorage
+    await page.reload({ waitUntil: "commit" })
+    const reloadedToggle = page.getByRole("button", { name: categoryName, exact: true })
+    await expect(reloadedToggle).toBeVisible({ timeout: 20_000 })
+    await expect(reloadedToggle).toHaveAttribute("aria-expanded", "false")
+    await expect(page.getByTestId(tid.channelRow(nestedChannelId))).toBeHidden()
+
+    // Expand again and confirm channel reappears
+    await reloadedToggle.click()
+    await expect(reloadedToggle).toHaveAttribute("aria-expanded", "true")
+    await expect(page.getByTestId(tid.channelRow(nestedChannelId))).toBeVisible()
+  })
+
+  test("Sheet, DropdownMenu, and ConfirmDialog primitives open, cancel, and confirm cleanly (#1776)", async ({ caseActors }) => {
+    test.setTimeout(90_000)
+    const actors = await caseActors(["alice", "bob"])
+    const { seedServer, seedJoinServer, seedChannel, seedFriendship } = actors.seed
+
+    const serverId = await seedServer("alice", `PrimitivesLab ${Date.now().toString(36)}`)
+    await seedJoinServer("alice", "bob", serverId)
+    const channelId = await seedChannel("alice", serverId, "overlay-room")
+    await seedFriendship("alice", "bob", actors.userId("bob"))
+
+    const { page } = await actors.asUser("alice")
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    // 1. Member list Sheet opens and dismisses via Escape
+    const memberToggle = page.locator('header button[aria-label="Member list"]:visible').first()
+    await expect(memberToggle).toBeVisible({ timeout: 15_000 })
+    await memberToggle.click()
+    const memberRow = page.getByTestId(tid.memberRow(actors.userId("bob"))).first()
+    await expect(memberRow).toBeVisible({ timeout: 10_000 })
+    await page.keyboard.press("Escape")
+    await expect(memberRow).toBeHidden({ timeout: 10_000 })
+
+    // 2. Friends DropdownMenu + ConfirmDialog cancel & confirm flow
+    await gotoAfterUserWsAuth(page, "/c/me")
+    await ignoreNextDevToolsPointerCapture(page)
+    const bobLabel = actors.userName("bob")
+    const friendMenuBtn = page.getByRole("button", { name: new RegExp(`More actions for ${bobLabel}`, "i") }).first()
+    await expect(friendMenuBtn).toBeVisible({ timeout: 15_000 })
+    await friendMenuBtn.click()
+    const removeMenuItem = page.getByRole("menuitem", { name: /Remove friend/i })
+    await expect(removeMenuItem).toBeVisible({ timeout: 10_000 })
+    await removeMenuItem.click()
+
+    const confirmBtn = page.getByTestId(tid.friendRemoveConfirm)
+    await expect(confirmBtn).toBeVisible({ timeout: 10_000 })
+    // Cancel leaves friend intact
+    await page.getByRole("button", { name: "Cancel", exact: true }).click()
+    await expect(confirmBtn).toBeHidden({ timeout: 10_000 })
+    await expect(friendMenuBtn).toBeVisible()
+
+    // Re-open and confirm removes friend
+    await friendMenuBtn.click()
+    await page.getByRole("menuitem", { name: /Remove friend/i }).click()
+    await expect(confirmBtn).toBeVisible({ timeout: 10_000 })
+    await confirmBtn.click()
+    await expect(confirmBtn).toBeHidden({ timeout: 10_000 })
+    await expect(friendMenuBtn).toHaveCount(0, { timeout: 15_000 })
+  })
+
+  test("ImageLightbox zoom controls, gallery navigation, touch swipe, and Escape close work cleanly (#1790)", async ({ caseActors }) => {
+    test.setTimeout(90_000)
+    const actors = await caseActors(["alice"])
+    const { seedServer, seedChannel } = actors.seed
+
+    const serverId = await seedServer("alice", `LightboxLab ${Date.now().toString(36)}`)
+    const channelId = await seedChannel("alice", serverId, "gallery-room")
+
+    const { page } = await actors.asUser("alice", {
+      viewport: MOBILE_VIEWPORT,
+      hasTouch: true,
+      isMobile: true,
+    })
+    await installInputCapability(page, false)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    // Upload two real PNG images and post them in a single message
+    const uploadImage = async (name: string, b64: string) => {
+      const res = await page.request.post(`/api/community/channels/${channelId}/attachments`, {
+        headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+        multipart: {
+          file: {
+            name,
+            mimeType: "image/png",
+            buffer: Buffer.from(b64, "base64"),
+          },
+        },
+      })
+      expect(res.ok()).toBe(true)
+      const data = (await res.json()) as { id: string }
+      return data.id
+    }
+
+    const img1Id = await uploadImage("frame-one.png", PNG_RED_BASE64)
+    const img2Id = await uploadImage("frame-two.png", PNG_BLUE_BASE64)
+    const postRes = await page.request.post(`/api/community/channels/${channelId}/messages`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      data: { content: "Two image gallery for Lightbox QA", attachments: [img1Id, img2Id] },
+    })
+    expect(postRes.ok()).toBe(true)
+
+    const scroller = page.getByTestId(tid.messageScroller)
+    const firstThumbBtn = scroller.getByRole("button", { name: "Open frame-one.png" }).first()
+    await expect(firstThumbBtn).toBeVisible({ timeout: 15_000 })
+    await firstThumbBtn.click()
+
+    const lightbox = page.getByTestId(tid.imageLightbox)
+    const originalImg = page.getByTestId(tid.imageLightboxOriginal)
+    await expect(lightbox).toBeVisible({ timeout: 10_000 })
+    await expect(originalImg).toHaveAttribute("data-remote-image-state", "ready", { timeout: 15_000 })
+    await expect(page.getByRole("status", { name: "Image 1 of 2" })).toBeVisible()
+
+    // Zoom in and reset via toolbar controls
+    await page.getByRole("button", { name: "Zoom in" }).click()
+    await expect.poll(async () => Number(await lightbox.getAttribute("data-zoom-scale"))).toBeGreaterThan(1)
+    await page.getByRole("button", { name: "Fit image" }).click()
+    await expect(lightbox).toHaveAttribute("data-zoom-scale", "1")
+
+    // Touch swipe left -> navigates to Image 2 of 2 (#1790)
+    const box = await lightbox.boundingBox()
+    expect(box).not.toBeNull()
+    const cy = Math.round(box!.y + box!.height / 2)
+    await lightbox.evaluate((el, y) => {
+      const rect = el.getBoundingClientRect()
+      const startX = rect.left + rect.width * 0.78
+      const endX = rect.left + rect.width * 0.22
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerId: 1, pointerType: "touch", button: 0, clientX: startX, clientY: y }))
+      el.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, cancelable: true, pointerId: 1, pointerType: "touch", button: 0, clientX: (startX + endX) / 2, clientY: y }))
+      el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerId: 1, pointerType: "touch", button: 0, clientX: endX, clientY: y }))
+    }, cy)
+    await expect(page.getByRole("status", { name: "Image 2 of 2" })).toBeVisible({ timeout: 10_000 })
+
+    // Navigate back via Previous image button, then close with Escape
+    await page.getByRole("button", { name: "Previous image" }).click()
+    await expect(page.getByRole("status", { name: "Image 1 of 2" })).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(lightbox).toBeHidden({ timeout: 10_000 })
+  })
+
+  test("text size scale updates root attribute and persists across reload (#1791)", async ({ caseActors }) => {
+    test.setTimeout(90_000)
+    const actors = await caseActors(["alice"])
+    const { seedServer, seedChannel } = actors.seed
+
+    const serverId = await seedServer("alice", `TextScaleLab ${Date.now().toString(36)}`)
+    const channelId = await seedChannel("alice", serverId, "scale-room")
+
+    const { page } = await actors.asUser("alice")
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    await page.getByTestId(tid.userSettingsOpen).click()
+    const settingsShell = page.getByTestId(tid.settingsShell)
+    await expect(settingsShell).toBeVisible({ timeout: 10_000 })
+    await page.getByTestId(tid.settingsTab("appearance")).click()
+
+    const textSizeGroup = settingsShell.getByRole("group", { name: "Text size" })
+    await expect(textSizeGroup).toBeVisible({ timeout: 10_000 })
+    const largeBtn = textSizeGroup.getByRole("button", { name: "Large", exact: true })
+    await largeBtn.click()
+    await expect(largeBtn).toHaveAttribute("aria-pressed", "true")
+    await expect(page.locator("html")).toHaveAttribute("data-alook-text-scale", "large")
+
+    // Reload and verify bootstrap script preserves the selected scale before paint
+    await page.reload({ waitUntil: "commit" })
+    await expect(page.locator("html")).toHaveAttribute("data-alook-text-scale", "large", { timeout: 20_000 })
+
+    // Reset back to Default
+    await page.getByTestId(tid.userSettingsOpen).click()
+    await expect(page.getByTestId(tid.settingsShell)).toBeVisible({ timeout: 10_000 })
+    await page.getByTestId(tid.settingsTab("appearance")).click()
+    const defaultBtn = page.getByTestId(tid.settingsShell).getByRole("group", { name: "Text size" }).getByRole("button", { name: "Default", exact: true })
+    await defaultBtn.click()
+    await expect(defaultBtn).toHaveAttribute("aria-pressed", "true")
+    await expect(page.locator("html")).not.toHaveAttribute("data-alook-text-scale")
+    await page.getByTestId(tid.settingsClose).click()
+  })
+})
