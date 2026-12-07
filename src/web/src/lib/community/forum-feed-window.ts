@@ -1,13 +1,14 @@
 import { FORUM_ARCHIVE_TAG, communityReadSchemas, messagePreviewText, type CommunityChannelResource, type CommunityThreadsRead, type CommunityMessageResource, type CommunityMemberRelation } from "@alook/shared"
 import { replaceEqualDeep, type InfiniteData } from "@tanstack/react-query"
 import { avatarInitial } from "@/lib/community/avatar"
+import { resolveSidebarThreadTitle } from "@/lib/community/forum-sidebar"
 import type { ForumThread, Msg, Thread } from "@/lib/community/models/message"
 import type { ChannelRow } from "@/lib/community-db/schema"
 
 export function projectThread(thread: ChannelRow, opener: Msg | undefined, parentType: string, first?: Msg): Thread {
   return {
     id: thread.id,
-    name: parentType === "forum" ? (opener?.content?.trim() ? opener.content : thread.name || "Post") : thread.name ?? "",
+    name: resolveSidebarThreadTitle(parentType, thread.name, opener?.content, parentType === "forum" ? "Post" : ""),
     messageCount: thread.messageCount ?? 0,
     lastMessageAt: thread.lastMessageAt ?? "",
     parent: { authorId: opener?.authorId, authorName: opener?.authorName ?? "", text: parentType === "forum" ? first ? messagePreviewText(first) : "" : opener ? messagePreviewText(opener) : "" },
