@@ -1,73 +1,20 @@
-import Sqlite from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
-import { prepareNativeBatchStatement } from "../helpers/native-batch-prepare";
+import type Sqlite from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Database } from "../../src/db";
 import { createInvite, useInvite } from "../../src/db/queries/community/invite";
+import { createMigratedDb } from "../helpers/migrated-db";
+import { seedUsers } from "../helpers/community-fixtures";
 
 describe("community invite quota consumption", () => {
   let sqlite: Sqlite.Database;
-  let db: ReturnType<typeof drizzle>;
+  let db: Database;
 
-  beforeEach(() => {
-    sqlite = new Sqlite(":memory:");
-    sqlite.exec(`
-      CREATE TABLE user (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        image TEXT,
-        avatarVersion INTEGER NOT NULL DEFAULT 0,
-        avatarObjectKey TEXT,
-        discriminator TEXT NOT NULL DEFAULT '0000',
-        isBot INTEGER NOT NULL DEFAULT 0,
-        ownerUserId TEXT,
-        deletedAt TEXT
-      );
-      CREATE TABLE community_server_invite (
-        id TEXT PRIMARY KEY,
-        server_id TEXT NOT NULL,
-        created_by TEXT,
-        token TEXT NOT NULL UNIQUE,
-        max_uses INTEGER,
-        uses INTEGER DEFAULT 0,
-        expires_at TEXT,
-        created_at TEXT NOT NULL
-      );
-      CREATE TABLE community_server_member (
-        id TEXT PRIMARY KEY,
-        server_id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        role TEXT DEFAULT 'member',
-        rail_order INTEGER DEFAULT 0,
-        joined_at TEXT NOT NULL,
-        UNIQUE(server_id, user_id)
-      );
-      CREATE TABLE community_funnel_analytics_event (
-        id TEXT PRIMARY KEY NOT NULL,
-        owner_user_id TEXT NOT NULL,
-        event_name TEXT NOT NULL,
-        conversation_type TEXT,
-        source_id TEXT NOT NULL,
-        dedupe_key TEXT NOT NULL UNIQUE,
-        created_at TEXT NOT NULL,
-        claimed_at TEXT
-      );
-    `);
-    db = drizzle(sqlite);
-    // better-sqlite3's Drizzle adapter has transactions but no D1-style batch.
-    // Execute the generated statements in one native SQLite transaction so the
-    // query's all-or-nothing quota contract is exercised against real SQL.
-    (db as any).batch = (statements: Array<{ toSQL: () => { sql: string; params: unknown[] } }>) =>
-      sqlite.transaction(() =>
-        statements.map((statement) => {
-          const query = statement.toSQL();
-          const prepared = prepareNativeBatchStatement(sqlite, query);
-          return prepared.reader
-            ? prepared.all(...query.params)
-            : prepared.run(...query.params);
-        }),
-      )();
-    sqlite.prepare("INSERT INTO user (id, name, discriminator) VALUES (?, ?, ?)").run("u1", "One", "0001");
-    sqlite.prepare("INSERT INTO user (id, name, discriminator) VALUES (?, ?, ?)").run("u2", "Two", "0002");
+  beforeEach(async () => {
+    ({ sqlite, db } = createMigratedDb({ foreignKeys: false }));
+    await seedUsers(db, [
+      { id: "u1", name: "One", discriminator: "0001" },
+      { id: "u2", name: "Two", discriminator: "0002" },
+    ]);
   });
 
   afterEach(() => sqlite.close());
@@ -93,8 +40,8 @@ describe("community invite quota consumption", () => {
 
   it("preserves duplicate capacity and rolls back earlier writes after a late analytics failure", async () => {
     seedInvite(null);
-    sqlite.prepare("INSERT INTO user (id, name, discriminator) VALUES (?, ?, ?)")
-      .run("owner", "Owner", "0009");
+    sqlite.prepare("INSERT INTO user (id, name, email, discriminator) VALUES (?, ?, ?, ?)")
+      .run("owner", "Owner", "owner@test.local", "0009");
     const first = await useInvite(db as never, "token1", "u1");
     expect(first).not.toBeNull();
     const beforeMembers = sqlite.prepare("SELECT * FROM community_server_member ORDER BY id").all();

@@ -12,7 +12,7 @@ import {
 import { user } from "../../schema";
 import type { Database } from "../../index";
 import { nanoid } from "nanoid";
-import { chunk, D1_MAX_IN_PARAMS } from "../_chunk";
+import { D1_MAX_IN_PARAMS, queryInChunks } from "../_chunk";
 import { jsonTextSet } from "../_json-set";
 import { MENTION_KIND } from "../../../constants/community";
 import { withUniqueDiscriminator } from "../user";
@@ -173,6 +173,31 @@ export async function updateServerIconIfCurrent(
   return rows[0] ?? null;
 }
 
+function unreadRailMentionWhere(userId: string) {
+  return and(
+    eq(communityMention.userId, userId),
+    eq(communityMention.read, 0),
+    eq(communityMention.kind, MENTION_KIND.MENTION),
+    sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
+    sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
+    channelReadableSql(userId, {
+      id: communityChannel.id,
+      type: communityChannel.type,
+      serverId: communityChannel.serverId,
+      parentChannelId: communityChannel.parentChannelId,
+    }),
+    notificationEligibleSql(
+      userId,
+      {
+        id: communityChannel.id,
+        serverId: communityChannel.serverId,
+        parentChannelId: communityChannel.parentChannelId,
+      },
+      { id: communityMessage.id },
+    ),
+  );
+}
+
 export async function listUserServers(db: Database, userId: string) {
   // Subquery: unread mention count for this viewer, grouped by server.
   // Only kind='mention' counts toward the rail badge — replies live in the
@@ -194,30 +219,7 @@ export async function listUserServers(db: Database, userId: string) {
         eq(communityReadState.channelId, communityChannel.id)
       )
     )
-    .where(
-      and(
-        eq(communityMention.userId, userId),
-        eq(communityMention.read, 0),
-        eq(communityMention.kind, MENTION_KIND.MENTION),
-        sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
-        sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
-        channelReadableSql(userId, {
-          id: communityChannel.id,
-          type: communityChannel.type,
-          serverId: communityChannel.serverId,
-          parentChannelId: communityChannel.parentChannelId,
-        }),
-        notificationEligibleSql(
-          userId,
-          {
-            id: communityChannel.id,
-            serverId: communityChannel.serverId,
-            parentChannelId: communityChannel.parentChannelId,
-          },
-          { id: communityMessage.id }
-        )
-      )
-    )
+    .where(unreadRailMentionWhere(userId))
     .groupBy(communityChannel.serverId)
     .as("mention_counts");
 
@@ -311,28 +313,7 @@ export async function listUnreadMentionSources(db: Database, userId: string) {
         eq(communityReadState.channelId, communityChannel.id),
       ),
     )
-    .where(and(
-      eq(communityMention.userId, userId),
-      eq(communityMention.read, 0),
-      eq(communityMention.kind, MENTION_KIND.MENTION),
-      sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
-      sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
-      channelReadableSql(userId, {
-        id: communityChannel.id,
-        type: communityChannel.type,
-        serverId: communityChannel.serverId,
-        parentChannelId: communityChannel.parentChannelId,
-      }),
-      notificationEligibleSql(
-        userId,
-        {
-          id: communityChannel.id,
-          serverId: communityChannel.serverId,
-          parentChannelId: communityChannel.parentChannelId,
-        },
-        { id: communityMessage.id },
-      ),
-    ))
+    .where(unreadRailMentionWhere(userId))
     .groupBy(communityChannel.serverId, communityChannel.id)
 }
 
@@ -375,14 +356,7 @@ export async function resolveServerByNameForMember(
 }
 
 export async function getServersByIds(db: Database, serverIds: string[]) {
-  if (serverIds.length === 0) return [];
-  // Chunk the `inArray` for D1's 100-param limit (mentions hydration can pass a
-  // page's worth of distinct server ids); no order/limit → concat.
-  return (
-    await Promise.all(
-      chunk(serverIds, D1_MAX_IN_PARAMS).map((ids) =>
-        db.select().from(communityServer).where(inArray(communityServer.id, ids))
-      )
-    )
-  ).flat();
+  return queryInChunks(serverIds, D1_MAX_IN_PARAMS, (ids) =>
+    db.select().from(communityServer).where(inArray(communityServer.id, ids))
+  );
 }

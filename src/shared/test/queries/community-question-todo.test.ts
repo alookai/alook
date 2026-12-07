@@ -1,11 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import Sqlite from "better-sqlite3";
 import { getTableName } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/sqlite-core";
-import { drizzle } from "drizzle-orm/better-sqlite3";
-import type { Database } from "../../src/db";
 import { communityQuestionTodo } from "../../src/db/community-schema";
+import { createMigratedDb } from "../helpers/migrated-db";
 import {
   buildDecisionCardEmbed,
   DecisionCardInputSchema,
@@ -46,168 +44,19 @@ function makeCardEmbeds(assignees: DecisionCardAssignee[], summary = "Pick optio
 }
 
 function createSqliteAttentionDb(applyMigration = true) {
-  const sqlite = new Sqlite(":memory:");
-  sqlite.pragma("foreign_keys = ON");
-  sqlite.exec(`
-    CREATE TABLE user (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT,
-      emailVerified INTEGER,
-      isBot INTEGER NOT NULL DEFAULT 0,
-      image TEXT,
-      avatarVersion INTEGER NOT NULL DEFAULT 0,
-      avatarObjectKey TEXT,
-      createdAt TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
-      updatedAt TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
-      discriminator TEXT NOT NULL DEFAULT '0001',
-      ownerUserId TEXT,
-      deletedAt TEXT,
-      lastRefreshContextAt TEXT
-    );
-    CREATE TABLE community_server (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      discriminator TEXT NOT NULL DEFAULT '0001',
-      description TEXT DEFAULT '',
-      icon TEXT,
-      official INTEGER NOT NULL DEFAULT 0,
-      owner_id TEXT NOT NULL REFERENCES user(id),
-      created_at TEXT NOT NULL
-    );
-    CREATE TABLE community_category (
-      id TEXT PRIMARY KEY,
-      server_id TEXT NOT NULL REFERENCES community_server(id),
-      name TEXT NOT NULL,
-      position INTEGER DEFAULT 0,
-      private INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE community_channel (
-      id TEXT PRIMARY KEY,
-      server_id TEXT REFERENCES community_server(id),
-      category_id TEXT REFERENCES community_category(id),
-      name TEXT,
-      type TEXT NOT NULL DEFAULT 'text',
-      topic TEXT DEFAULT '',
-      position INTEGER DEFAULT 0,
-      parent_channel_id TEXT REFERENCES community_channel(id),
-      creator_id TEXT,
-      message_count INTEGER DEFAULT 0,
-      archived INTEGER DEFAULT 0,
-      parent_message_id TEXT,
-      last_message_at TEXT,
-      created_at TEXT NOT NULL
-    );
-    CREATE TABLE community_server_member (
-      id TEXT PRIMARY KEY,
-      server_id TEXT NOT NULL REFERENCES community_server(id),
-      user_id TEXT NOT NULL REFERENCES user(id),
-      role TEXT DEFAULT 'member',
-      joined_at TEXT NOT NULL,
-      UNIQUE(server_id, user_id)
-    );
-    CREATE TABLE community_channel_member (
-      id TEXT PRIMARY KEY,
-      channel_id TEXT NOT NULL REFERENCES community_channel(id),
-      user_id TEXT NOT NULL REFERENCES user(id),
-      relation TEXT NOT NULL DEFAULT 'access',
-      source TEXT NOT NULL DEFAULT 'added',
-      added_by TEXT,
-      added_at TEXT NOT NULL,
-      has_unread INTEGER NOT NULL DEFAULT 1,
-      UNIQUE(channel_id, user_id, relation)
-    );
-    CREATE TABLE community_message (
-      id TEXT PRIMARY KEY,
-      author_id TEXT NOT NULL REFERENCES user(id),
-      content TEXT NOT NULL DEFAULT '',
-      type TEXT NOT NULL DEFAULT 'default',
-      mention_type TEXT,
-      reply_to_id TEXT,
-      embeds TEXT,
-      created_at TEXT NOT NULL,
-      channel_id TEXT NOT NULL REFERENCES community_channel(id),
-      seq INTEGER NOT NULL,
-      friendship_id TEXT,
-      client_nonce TEXT
-    );
-    CREATE INDEX idx_community_message_channel_reply_author
-      ON community_message (channel_id, reply_to_id, author_id)
-      WHERE reply_to_id IS NOT NULL;
-    CREATE TABLE community_read_state (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES user(id),
-      channel_id TEXT NOT NULL REFERENCES community_channel(id),
-      last_read_at TEXT NOT NULL,
-      last_read_message_id TEXT,
-      last_read_seq INTEGER NOT NULL DEFAULT 0,
-      revision INTEGER NOT NULL DEFAULT 0,
-      UNIQUE(user_id, channel_id)
-    );
-    CREATE TABLE community_message_seq (
-      channel_id TEXT PRIMARY KEY REFERENCES community_channel(id),
-      next_seq INTEGER NOT NULL
-    );
-    CREATE TABLE community_read_state_revision (
-      user_id TEXT PRIMARY KEY REFERENCES user(id),
-      revision INTEGER NOT NULL DEFAULT 0,
-      full_sync_revision INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE community_mention (
-      id TEXT PRIMARY KEY,
-      message_id TEXT NOT NULL REFERENCES community_message(id),
-      user_id TEXT NOT NULL REFERENCES user(id),
-      kind TEXT NOT NULL DEFAULT 'mention',
-      read INTEGER DEFAULT 0,
-      created_at TEXT
-    );
-    CREATE TABLE community_friendship (
-      id TEXT PRIMARY KEY,
-      requester_id TEXT NOT NULL REFERENCES user(id),
-      addressee_id TEXT NOT NULL REFERENCES user(id),
-      status TEXT NOT NULL,
-      needs_owner_approval INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'
-    );
-    CREATE TABLE community_user_profile (
-      user_id TEXT PRIMARY KEY REFERENCES user(id),
-      about_me TEXT,
-      banner_color TEXT,
-      status_emoji TEXT,
-      status_text TEXT DEFAULT ''
-    );
-    CREATE TABLE community_notification_setting (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL REFERENCES user(id),
-      server_id TEXT REFERENCES community_server(id),
-      channel_id TEXT REFERENCES community_channel(id),
-      level TEXT NOT NULL DEFAULT 'all'
-    );
-  `);
-
-  if (applyMigration) {
-    sqlite.exec(MIGRATION_0122);
+  const { sqlite, db } = createMigratedDb();
+  if (!applyMigration) {
+    sqlite.exec("DROP TABLE IF EXISTS community_question_todo;");
   }
-
-  const orm = drizzle(sqlite);
-  const db = orm as unknown as Database;
-  (db as any).batch = async (statements: any[]) =>
-    sqlite.transaction(() =>
-      statements.map((statement) => {
-        const query = statement.toSQL();
-        return sqlite.prepare(query.sql).reader ? statement.all() : statement.run();
-      }),
-    )();
-
   return { sqlite, db };
 }
 
 describe("0122_community_question_todo migration and bounded per-user Todo queries", () => {
   it("keeps Todo foreign keys aligned and fills the creation time for an ORM insert", () => {
-    const { sqlite } = createSqliteAttentionDb();
+    const { sqlite, db } = createSqliteAttentionDb();
     try {
       sqlite.exec(`
-        INSERT INTO user (id, name) VALUES ('viewer', 'Viewer'), ('asker', 'Asker');
+        INSERT INTO user (id, name, email) VALUES ('viewer', 'Viewer', 'viewer@test.local'), ('asker', 'Asker', 'asker@test.local');
         INSERT INTO community_channel (id, type, created_at) VALUES ('dm', 'dm', '2026-01-01T00:00:00.000Z');
         INSERT INTO community_message (id, author_id, type, channel_id, seq, created_at)
           VALUES ('q', 'asker', 'question', 'dm', 1, '2026-01-01T00:00:00.000Z');
@@ -228,9 +77,8 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
         expect.arrayContaining(declared.map((key) => expect.objectContaining(key))),
       );
 
-      const orm = drizzle(sqlite);
       const startedAt = Date.now();
-      const row = orm.insert(communityQuestionTodo)
+      const row = db.insert(communityQuestionTodo)
         .values({ userId: "viewer", messageId: "q", channelId: "dm" })
         .returning()
         .get();
@@ -239,7 +87,7 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
       expect(row.dismissedAt).toBeNull();
 
       sqlite.prepare("DELETE FROM community_message WHERE id = 'q'").run();
-      expect(orm.select().from(communityQuestionTodo).all()).toEqual([]);
+      expect(db.select().from(communityQuestionTodo).all()).toEqual([]);
     } finally {
       sqlite.close();
     }
@@ -248,10 +96,10 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
   it("backfills assigned historical question cards safely and ignores invalid/self/unassigned rows", () => {
     const { sqlite } = createSqliteAttentionDb(false);
     sqlite.exec(`
-      INSERT INTO user (id, name, discriminator, isBot) VALUES
-        ('viewer', 'Gus', '1813', 0),
-        ('other', 'Other', '0002', 0),
-        ('bot', 'Evan', '6524', 1);
+      INSERT INTO user (id, name, email, discriminator, isBot) VALUES
+        ('viewer', 'Gus', 'viewer@test.local', '1813', 0),
+        ('other', 'Other', 'other@test.local', '0002', 0),
+        ('bot', 'Evan', 'bot@test.local', '6524', 1);
       INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
         VALUES ('s1', 'Alook', '5620', 'viewer', '2026-01-01T00:00:00.000Z');
       INSERT INTO community_channel (id, server_id, name, type, created_at)
@@ -297,10 +145,10 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
   it("reads only viewer's own pending Todo from idx_community_question_todo_user_active even behind 150 other-user question cards", async () => {
     const { sqlite, db } = createSqliteAttentionDb(true);
     sqlite.exec(`
-      INSERT INTO user (id, name, discriminator, isBot) VALUES
-        ('viewer', 'Gus', '1813', 0),
-        ('other', 'Other', '0002', 0),
-        ('bot', 'Evan', '6524', 1);
+      INSERT INTO user (id, name, email, discriminator, isBot) VALUES
+        ('viewer', 'Gus', 'viewer@test.local', '1813', 0),
+        ('other', 'Other', 'other@test.local', '0002', 0),
+        ('bot', 'Evan', 'bot@test.local', '6524', 1);
       INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
         VALUES ('s1', 'Alook', '5620', 'viewer', '2026-01-01T00:00:00.000Z');
       INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
@@ -397,9 +245,9 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
   it("bounds Todo items and channel hydration to requested limit and MAX_ATTENTION_TODO_LIMIT", async () => {
     const { sqlite, db } = createSqliteAttentionDb(true);
     sqlite.exec(`
-      INSERT INTO user (id, name, discriminator, isBot) VALUES
-        ('viewer', 'Gus', '1813', 0),
-        ('bot', 'Evan', '6524', 1);
+      INSERT INTO user (id, name, email, discriminator, isBot) VALUES
+        ('viewer', 'Gus', 'viewer@test.local', '1813', 0),
+        ('bot', 'Evan', 'bot@test.local', '6524', 1);
       INSERT INTO community_server (id, name, discriminator, owner_id, created_at)
         VALUES ('s1', 'Alook', '5620', 'viewer', '2026-01-01T00:00:00.000Z');
       INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
@@ -456,11 +304,11 @@ describe("0122_community_question_todo migration and bounded per-user Todo queri
   it("hydrates a read DM with a pending Todo question via listReadableDmSummariesByChannelIds", async () => {
     const { sqlite, db } = createSqliteAttentionDb(true);
     sqlite.exec(`
-      INSERT INTO user (id, name, discriminator, isBot) VALUES
-        ('viewer', 'Gus', '1813', 0),
-        ('peer', 'Cecilia', '7971', 1);
-      INSERT INTO community_friendship (id, requester_id, addressee_id, status, needs_owner_approval)
-        VALUES ('f1', 'viewer', 'peer', 'accepted', 0);
+      INSERT INTO user (id, name, email, discriminator, isBot) VALUES
+        ('viewer', 'Gus', 'viewer@test.local', '1813', 0),
+        ('peer', 'Cecilia', 'peer@test.local', '7971', 1);
+      INSERT INTO community_friendship (id, requester_id, addressee_id, status, needs_owner_approval, created_at, updated_at)
+        VALUES ('f1', 'viewer', 'peer', 'accepted', NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
       INSERT INTO community_channel (id, server_id, name, type, last_message_at, created_at)
         VALUES ('dm_1', NULL, NULL, 'dm', '2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
       INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES

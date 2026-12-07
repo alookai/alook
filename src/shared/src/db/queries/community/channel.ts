@@ -17,13 +17,13 @@ import { PARTICIPANT_SOURCE, type ParticipantSource } from "../../../constants/c
 import { visibilityIsDmParticipant, visibilityIsGroupMember, ROLES } from "../../../utils/community-roles"
 import { formatHandle } from "../../../lib/discriminator";
 import { user } from "../../schema";
-import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert } from "../_chunk";
+import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../_chunk";
 import { jsonTextSet } from "../_json-set";
 import { dmPeerReadableSql } from "./dm";
 import type { ChannelCategoryMove } from "../../../community-channel-order";
 
 // Column selection shared by every read query.
-const CHANNEL_COLUMNS = {
+export const CHANNEL_COLUMNS = {
   id: communityChannel.id,
   serverId: communityChannel.serverId,
   categoryId: communityChannel.categoryId,
@@ -506,22 +506,17 @@ export async function listChildChannelsByParentMessageIds(
   parentMessageIds: string[],
   type: string | null = "thread",
 ) {
-  if (parentMessageIds.length === 0) return [];
-  return (
-    await Promise.all(
-      chunk(parentMessageIds, D1_MAX_IN_PARAMS - 2).map((ids) =>
-        db
-          .select(CHANNEL_COLUMNS)
-          .from(communityChannel)
-          .where(and(
-            eq(communityChannel.parentChannelId, parentChannelId),
-            type === null ? undefined : eq(communityChannel.type, type),
-            inArray(communityChannel.parentMessageId, ids),
-          ))
-          .orderBy(...(type === null ? [desc(communityChannel.lastMessageAt)] : []))
-      )
-    )
-  ).flat();
+  return queryInChunks(parentMessageIds, D1_MAX_IN_PARAMS - 2, (ids) =>
+    db
+      .select(CHANNEL_COLUMNS)
+      .from(communityChannel)
+      .where(and(
+        eq(communityChannel.parentChannelId, parentChannelId),
+        type === null ? undefined : eq(communityChannel.type, type),
+        inArray(communityChannel.parentMessageId, ids),
+      ))
+      .orderBy(...(type === null ? [desc(communityChannel.lastMessageAt)] : []))
+  );
 }
 
 export async function reorderChannels(
@@ -550,28 +545,19 @@ export async function getServerRootChannelsByIds(db: Database, serverId: string,
 }
 
 export async function listChannelMembershipsForUserInChannels(db: Database, userId: string, channelIds: string[]) {
-  return (await Promise.all(chunk([...new Set(channelIds)], D1_MAX_IN_PARAMS).map(ids =>
+  return queryInChunks(channelIds, D1_MAX_IN_PARAMS, (ids) =>
     db.select({ channelId: communityChannelMember.channelId, userId: communityChannelMember.userId, relation: communityChannelMember.relation, source: communityChannelMember.source })
       .from(communityChannelMember).where(and(eq(communityChannelMember.userId, userId), inArray(communityChannelMember.channelId, ids)))
-  ))).flat();
+  );
 }
 
 export async function getChannelsByIds(db: Database, channelIds: string[]) {
-  if (channelIds.length === 0) return [];
-  // Hydration on the mentions/unreads paths passes up to a full page (200) of
-  // distinct channel ids — chunk the `inArray` for D1's 100-param limit; no
-  // order/limit → concat.
-  const rows = (
-    await Promise.all(
-      chunk(channelIds, D1_MAX_IN_PARAMS).map((ids) =>
-        db
-          .select(CHANNEL_COLUMNS)
-          .from(communityChannel)
-          .where(inArray(communityChannel.id, ids))
-      )
-    )
-  ).flat();
-  return rows;
+  return queryInChunks(channelIds, D1_MAX_IN_PARAMS, (ids) =>
+    db
+      .select(CHANNEL_COLUMNS)
+      .from(communityChannel)
+      .where(inArray(communityChannel.id, ids))
+  );
 }
 
 export async function getDirectChildThreadsByIds(
@@ -579,23 +565,17 @@ export async function getDirectChildThreadsByIds(
   parentChannelId: string,
   channelIds: string[]
 ) {
-  if (channelIds.length === 0) return [];
-  const rows = (
-    await Promise.all(
-      chunk(channelIds, D1_MAX_IN_PARAMS - 2).map((ids) =>
-        db
-          .select(CHANNEL_COLUMNS)
-          .from(communityChannel)
-          .where(and(
-            inArray(communityChannel.id, ids),
-            // Unary `+` keeps SQLite on PK `id IN (...)` instead of scanning `idx_channel_parent`.
-            sql`+${communityChannel.parentChannelId} = ${parentChannelId}`,
-            eq(communityChannel.type, "thread")
-          ))
-      )
-    )
-  ).flat();
-  return rows;
+  return queryInChunks(channelIds, D1_MAX_IN_PARAMS - 2, (ids) =>
+    db
+      .select(CHANNEL_COLUMNS)
+      .from(communityChannel)
+      .where(and(
+        inArray(communityChannel.id, ids),
+        // Unary `+` keeps SQLite on PK `id IN (...)` instead of scanning `idx_channel_parent`.
+        sql`+${communityChannel.parentChannelId} = ${parentChannelId}`,
+        eq(communityChannel.type, "thread")
+      ))
+  );
 }
 
 // ---------------------------------------------------------------------------

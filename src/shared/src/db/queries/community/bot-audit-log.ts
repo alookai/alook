@@ -10,6 +10,7 @@
 import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
 import { communityBotActivityEvent } from "../../community-schema";
 import { user } from "../../schema";
+import type { AuditLogWakeTriggerPayload, BotAuditEventKind } from "../../../schemas";
 import type { Database } from "../../index";
 
 const DEFAULT_LIMIT = 50;
@@ -56,7 +57,7 @@ export type BotActivityEventInput = {
   botId: string;
   sessionId?: string | null;
   launchId?: string | null;
-  kind: "cli_invocation" | "tool_call" | "thinking" | "text" | "turn_interrupt" | "wake_trigger" | "session_reset" | "nap" | "model_changed" | "provider_changed" | "error";
+  kind: BotAuditEventKind;
   payload: string;
   createdAt?: string;
 };
@@ -66,40 +67,7 @@ export type BotActivityEventInput = {
  * `AuditLogWakeTriggerPayloadSchema` in schemas.ts). Frozen at wake time —
  * a subsequent rename does NOT rewrite past rows.
  */
-export type WakeTriggerPayload =
-  | {
-      messageId: string;
-      channel: string;
-      seq: number;
-      senderId: string;
-      senderHandle: string;
-      reason: "unread" | "mention";
-    }
-  | {
-      reason: "webhook";
-      triggerId: string;
-      triggerName: string;
-      provider: string;
-      eventType: string;
-      summary: string;
-    }
-  | {
-      reason: "schedule";
-      scheduleId: string;
-      runId: string;
-      title: string;
-      channel?: string;
-      seq?: number;
-    }
-  | {
-      reason: "im";
-      triggerId: string;
-      triggerName: string;
-      platform: "telegram" | "feishu" | "slack" | "wechat";
-      senderLabel: string;
-      chatLabel?: string;
-      summary: string;
-    };
+export type WakeTriggerPayload = AuditLogWakeTriggerPayload;
 
 /**
  * Insert (plus any companion atomic statements) in one D1 batch, then run

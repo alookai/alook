@@ -5,7 +5,7 @@ import type { Database } from "../index";
 import { escapeLikePattern } from "../../utils/sql-like";
 import { computeDiscriminator } from "../../lib/discriminator";
 import { isUniqueConstraintError } from "../../utils/db-errors";
-import { chunk, maxInParams } from "./_chunk";
+import { maxInParams, queryInChunks } from "./_chunk";
 
 const MAX_DISCRIMINATOR_ATTEMPTS = 5;
 
@@ -200,26 +200,18 @@ export async function getUsersByIds(
   db: Database,
   ids: string[]
 ): Promise<PublicUser[]> {
-  if (ids.length === 0) return [];
-  const rows = await Promise.all(
-    chunk([...new Set(ids)], maxInParams(0)).map((part) =>
-      db.select(publicUserColumns).from(user).where(inArray(user.id, part))
-    )
+  return queryInChunks(ids, maxInParams(0), (part) =>
+    db.select(publicUserColumns).from(user).where(inArray(user.id, part))
   );
-  return rows.flat();
 }
 
 export async function getUsersByIdsInternal(
   db: Database,
   ids: string[]
 ): Promise<InternalUser[]> {
-  if (ids.length === 0) return [];
-  const rows = await Promise.all(
-    chunk([...new Set(ids)], maxInParams(0)).map((part) =>
-      db.select(internalUserColumns).from(user).where(inArray(user.id, part))
-    )
-  );
-  return rows.flat() as InternalUser[];
+  return queryInChunks(ids, maxInParams(0), (part) =>
+    db.select(internalUserColumns).from(user).where(inArray(user.id, part))
+  ) as Promise<InternalUser[]>;
 }
 
 /**

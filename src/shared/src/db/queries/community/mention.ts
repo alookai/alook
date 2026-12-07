@@ -58,9 +58,7 @@ export async function listUnreadMentions(
     sql`${communityMention.read} = 0`,
   ];
 
-  if (opts.visibleAnchorChannelIds !== undefined) {
-    const uniqueAnchorIds = [...new Set(opts.visibleAnchorChannelIds)];
-    if (uniqueAnchorIds.length === 0) return [];
+  const runWithChannelJoin = async (extra: ReturnType<typeof inArray>[]) => {
     const q = db
       .select({
         mention: communityMention,
@@ -82,10 +80,7 @@ export async function listUnreadMentions(
       .where(
         and(
           ...baseConditions,
-          inArray(
-            sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
-            jsonTextSet(db, uniqueAnchorIds),
-          ),
+          ...extra,
           ...(suppressMuted ? [mentionNotificationEligibleSql(userId, channelSql)] : []),
         ),
       )
@@ -103,43 +98,21 @@ export async function listUnreadMentions(
         )
       : rows;
     return filtered.map(({ mention, message, author }) => ({ mention, message, author }));
+  };
+
+  if (opts.visibleAnchorChannelIds !== undefined) {
+    const uniqueAnchorIds = [...new Set(opts.visibleAnchorChannelIds)];
+    if (uniqueAnchorIds.length === 0) return [];
+    return runWithChannelJoin([
+      inArray(
+        sql<string>`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`,
+        jsonTextSet(db, uniqueAnchorIds),
+      ),
+    ]);
   }
 
   const runQuery = async (extra: ReturnType<typeof inArray>[] = []) => {
-    if (suppressMuted) {
-      const q = db
-        .select({
-          mention: communityMention,
-          message: communityMessage,
-          author: user,
-          channelServerId: communityChannel.serverId,
-          channelParentChannelId: communityChannel.parentChannelId,
-        })
-        .from(communityMention)
-        .innerJoin(
-          communityMessage,
-          eq(communityMention.messageId, communityMessage.id)
-        )
-        .innerJoin(
-          communityChannel,
-          eq(communityChannel.id, communityMessage.channelId)
-        )
-        .innerJoin(user, eq(communityMessage.authorId, user.id))
-        .where(and(...baseConditions, ...extra, mentionNotificationEligibleSql(userId, channelSql)))
-        .orderBy(desc(communityMention.createdAt));
-      const rows = await (opts.limit !== undefined ? q.limit(opts.limit) : q);
-      return rows
-        .filter((row) =>
-          notificationLevelAllowsMentions(
-            resolveEffectiveNotificationLevel(settings, {
-              id: row.message.channelId,
-              serverId: row.channelServerId,
-              parentChannelId: row.channelParentChannelId,
-            }),
-          ),
-        )
-        .map(({ mention, message, author }) => ({ mention, message, author }));
-    }
+    if (suppressMuted) return runWithChannelJoin(extra);
     const q = db
       .select({
         mention: communityMention,

@@ -10,16 +10,35 @@ type NativeStatement = {
   run(): unknown
 }
 
-export function createMigratedDb(options?: { logQuery(sql: string, params: unknown[]): void }) {
-  const sqlite = new Sqlite(":memory:")
+let cachedMigratedSnapshot: Buffer | null = null
+
+function getMigratedSnapshot(): Buffer {
+  if (cachedMigratedSnapshot) return cachedMigratedSnapshot
+  const seed = new Sqlite(":memory:")
   try {
-    sqlite.pragma("foreign_keys = ON")
+    seed.pragma("foreign_keys = ON")
     const root = new URL("../../../web/migrations/", import.meta.url)
     for (const name of readdirSync(root).filter(name => name.endsWith(".sql")).sort()) {
-      sqlite.exec(readFileSync(new URL(name, root), "utf8"))
+      seed.exec(readFileSync(new URL(name, root), "utf8"))
     }
+    cachedMigratedSnapshot = seed.serialize()
+    return cachedMigratedSnapshot
+  } finally {
+    seed.close()
+  }
+}
+
+export function createMigratedDb(options?: {
+  logQuery?(sql: string, params: unknown[]): void
+  foreignKeys?: boolean
+}) {
+  const sqlite = new Sqlite(getMigratedSnapshot())
+  try {
+    sqlite.pragma(`foreign_keys = ${options?.foreignKeys === false ? "OFF" : "ON"}`)
     const errors: unknown[] = []
-    const orm = drizzleSqlite(sqlite, options ? { logger: options } : undefined)
+    const orm = options?.logQuery
+      ? drizzleSqlite(sqlite, { logger: { logQuery: options.logQuery } })
+      : drizzleSqlite(sqlite)
     const batch = vi.fn(async (statements: NativeStatement[]) => {
       try {
         return sqlite.transaction(() => statements.map(statement => {

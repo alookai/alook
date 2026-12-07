@@ -1,15 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { resolveNotificationEligibilityForUsers } from "../../src/db/queries/community/notification-eligibility";
-
-function createSelectMock(resultSets: unknown[][]) {
-  let call = 0;
-  const chain: any = {};
-  chain.from = vi.fn(() => chain);
-  chain.innerJoin = vi.fn(() => chain);
-  chain.leftJoin = vi.fn(() => chain);
-  chain.where = vi.fn(() => Promise.resolve(resultSets[call++] ?? []));
-  return { select: vi.fn(() => chain), __chain: chain } as any;
-}
+import { createSequentialSelectMock as createSelectMock } from "../helpers/mock-db";
 
 describe("resolveNotificationEligibilityForUsers", () => {
   it("returns no rows without querying for an empty recipient set", async () => {

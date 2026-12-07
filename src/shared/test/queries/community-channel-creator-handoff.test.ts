@@ -1,104 +1,27 @@
-import Sqlite from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
 import { describe, expect, it } from "vitest";
 import {
   deleteChannelMemberAndChildParticipants,
   deleteThreadParticipantWithCreatorHandoff,
 } from "../../src/db/queries/community/channel";
 import { removeMemberAndOwnerBots } from "../../src/db/queries/community/member";
+import { createMigratedDb } from "../helpers/migrated-db";
 
 function createDatabase() {
-  const sqlite = new Sqlite(":memory:");
-  sqlite.exec(`
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE user (
-      id TEXT PRIMARY KEY,
-      isBot INTEGER NOT NULL DEFAULT 0,
-      deletedAt TEXT
-    );
-    CREATE TABLE community_server (id TEXT PRIMARY KEY);
-    CREATE TABLE community_server_member (
-      id TEXT PRIMARY KEY,
-      server_id TEXT NOT NULL REFERENCES community_server(id) ON DELETE CASCADE,
-      user_id TEXT NOT NULL,
-      role TEXT DEFAULT 'member',
-      rail_order INTEGER DEFAULT 0,
-      joined_at TEXT NOT NULL
-    );
-    CREATE TABLE community_server_folder (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      name TEXT NOT NULL,
-      position INTEGER DEFAULT 0
-    );
-    CREATE TABLE community_server_folder_item (
-      folder_id TEXT NOT NULL REFERENCES community_server_folder(id) ON DELETE CASCADE,
-      server_id TEXT NOT NULL REFERENCES community_server(id) ON DELETE CASCADE,
-      position INTEGER DEFAULT 0,
-      PRIMARY KEY(folder_id, server_id)
-    );
-    CREATE TABLE community_category (
-      id TEXT PRIMARY KEY,
-      server_id TEXT NOT NULL REFERENCES community_server(id) ON DELETE CASCADE,
-      name TEXT NOT NULL DEFAULT '',
-      position INTEGER DEFAULT 0,
-      private INTEGER DEFAULT 0,
-      creator_id TEXT
-    );
-    CREATE TABLE community_channel (
-      id TEXT PRIMARY KEY,
-      server_id TEXT REFERENCES community_server(id) ON DELETE CASCADE,
-      category_id TEXT REFERENCES community_category(id) ON DELETE SET NULL,
-      name TEXT,
-      type TEXT NOT NULL DEFAULT 'text',
-      topic TEXT DEFAULT '',
-      position INTEGER DEFAULT 0,
-      parent_channel_id TEXT REFERENCES community_channel(id) ON DELETE CASCADE,
-      creator_id TEXT,
-      message_count INTEGER DEFAULT 0,
-      archived INTEGER DEFAULT 0,
-      parent_message_id TEXT,
-      last_message_at TEXT,
-      created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'
-    );
-    CREATE TABLE community_channel_member (
-      id TEXT PRIMARY KEY,
-      channel_id TEXT NOT NULL REFERENCES community_channel(id) ON DELETE CASCADE,
-      user_id TEXT NOT NULL,
-      relation TEXT NOT NULL DEFAULT 'access',
-      source TEXT NOT NULL DEFAULT 'added',
-      added_by TEXT,
-      added_at TEXT NOT NULL,
-      has_unread INTEGER NOT NULL DEFAULT 1
-    );
-    CREATE TABLE community_message_mark (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      channel_id TEXT NOT NULL REFERENCES community_channel(id) ON DELETE CASCADE,
-      message_id TEXT NOT NULL,
-      note TEXT,
-      updated_at TEXT,
-      created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'
-    );
-  `);
-  const db = drizzle(sqlite) as any;
-  let lastBatchParamCounts: number[] = [];
-  db.batch = async (statements: any[]) => {
-    lastBatchParamCounts = statements.map((statement) => statement.toSQL().params.length);
-      return sqlite.transaction(() => statements.map((statement) => {
-        const query = statement.toSQL();
-        return sqlite.prepare(query.sql).reader ? statement.all() : statement.run();
-      }))();
+  const { sqlite, db, batch } = createMigratedDb({ foreignKeys: false });
+  return {
+    sqlite,
+    db,
+    getLastBatchParamCounts: () =>
+      (batch.mock.calls.at(-1)?.[0] ?? []).map((statement) => statement.toSQL().params.length),
   };
-  return { sqlite, db, getLastBatchParamCounts: () => lastBatchParamCounts };
 }
 
 describe("community channel creator handoff", () => {
   it("hands a private channel tree to deterministic surviving scope members before leave", async () => {
     const { sqlite, db } = createDatabase();
     sqlite.exec(`
-      INSERT INTO user (id) VALUES ('actor'), ('owner'), ('channel-a'), ('channel-b'), ('thread-a'), ('thread-b'), ('not-in-server');
-      INSERT INTO community_server (id) VALUES ('s1');
+      INSERT INTO user (id, name, email) VALUES ('actor', 'actor', 'actor@test.local'), ('owner', 'owner', 'owner@test.local'), ('channel-a', 'channel-a', 'channel-a@test.local'), ('channel-b', 'channel-b', 'channel-b@test.local'), ('thread-a', 'thread-a', 'thread-a@test.local'), ('thread-b', 'thread-b', 'thread-b@test.local'), ('not-in-server', 'not-in-server', 'not-in-server@test.local');
+      INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('s1', 's1', 'owner', '2026-01-01T00:00:00Z');
       INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
       VALUES
         ('sm-actor', 's1', 'actor', 'member', '2026-01-01T00:00:00.000Z'),
@@ -107,12 +30,10 @@ describe("community channel creator handoff", () => {
         ('sm-channel-b', 's1', 'channel-b', 'member', '2026-01-01T00:00:03.000Z'),
         ('sm-thread-a', 's1', 'thread-a', 'member', '2026-01-01T00:00:04.000Z'),
         ('sm-thread-b', 's1', 'thread-b', 'member', '2026-01-01T00:00:05.000Z');
-      INSERT INTO community_category (id, server_id, private) VALUES ('private', 's1', 1);
-      INSERT INTO community_channel
-        (id, server_id, category_id, type, parent_channel_id, creator_id)
-      VALUES
-        ('private-channel', 's1', 'private', 'text', NULL, 'actor'),
-        ('child-thread', 's1', NULL, 'thread', 'private-channel', 'actor');
+      INSERT INTO community_category (id, server_id, name, private) VALUES ('private', 's1', 'private', 1);
+      INSERT INTO community_channel (id, server_id, category_id, type, parent_channel_id, creator_id, created_at) VALUES
+        ('private-channel', 's1', 'private', 'text', NULL, 'actor', '2026-01-01T00:00:00Z'),
+        ('child-thread', 's1', NULL, 'thread', 'private-channel', 'actor', '2026-01-01T00:00:00Z');
       INSERT INTO community_channel_member
         (id, channel_id, user_id, relation, added_at)
       VALUES
@@ -146,18 +67,16 @@ describe("community channel creator handoff", () => {
   it("falls back to the earliest surviving manager when a thread has no scope member", async () => {
     const { sqlite, db } = createDatabase();
     sqlite.exec(`
-      INSERT INTO user (id) VALUES ('actor'), ('manager-z'), ('manager-a');
-      INSERT INTO community_server (id) VALUES ('s1');
+      INSERT INTO user (id, name, email) VALUES ('actor', 'actor', 'actor@test.local'), ('manager-z', 'manager-z', 'manager-z@test.local'), ('manager-a', 'manager-a', 'manager-a@test.local');
+      INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('s1', 's1', 'owner', '2026-01-01T00:00:00Z');
       INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
       VALUES
         ('sm-actor', 's1', 'actor', 'member', '2026-01-01T00:00:00.000Z'),
         ('manager-z', 's1', 'manager-z', 'owner', '2026-01-02T00:00:00.000Z'),
         ('manager-a', 's1', 'manager-a', 'admin', '2026-01-02T00:00:00.000Z');
-      INSERT INTO community_channel
-        (id, server_id, type, parent_channel_id, creator_id)
-      VALUES
-        ('parent', 's1', 'text', NULL, 'manager-z'),
-        ('thread', 's1', 'thread', 'parent', 'actor');
+      INSERT INTO community_channel (id, server_id, type, parent_channel_id, creator_id, created_at) VALUES
+        ('parent', 's1', 'text', NULL, 'manager-z', '2026-01-01T00:00:00Z'),
+        ('thread', 's1', 'thread', 'parent', 'actor', '2026-01-01T00:00:00Z');
     `);
 
     await expect(deleteThreadParticipantWithCreatorHandoff(
@@ -177,16 +96,14 @@ describe("community channel creator handoff", () => {
   it("returns the handoff when a private creator has no explicit access row", async () => {
     const { sqlite, db } = createDatabase();
     sqlite.exec(`
-      INSERT INTO user (id) VALUES ('actor'), ('successor');
-      INSERT INTO community_server (id) VALUES ('s1');
+      INSERT INTO user (id, name, email) VALUES ('actor', 'actor', 'actor@test.local'), ('successor', 'successor', 'successor@test.local');
+      INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('s1', 's1', 'owner', '2026-01-01T00:00:00Z');
       INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
       VALUES
         ('sm-actor', 's1', 'actor', 'member', '2026-01-01T00:00:00.000Z'),
         ('sm-successor', 's1', 'successor', 'member', '2026-01-01T00:00:01.000Z');
-      INSERT INTO community_category (id, server_id, private) VALUES ('private', 's1', 1);
-      INSERT INTO community_channel
-        (id, server_id, category_id, type, parent_channel_id, creator_id)
-      VALUES ('private-channel', 's1', 'private', 'text', NULL, 'actor');
+      INSERT INTO community_category (id, server_id, name, private) VALUES ('private', 's1', 'private', 1);
+      INSERT INTO community_channel (id, server_id, category_id, type, parent_channel_id, creator_id, created_at) VALUES ('private-channel', 's1', 'private', 'text', NULL, 'actor', '2026-01-01T00:00:00Z');
       INSERT INTO community_channel_member
         (id, channel_id, user_id, relation, added_at)
       VALUES ('access-successor', 'private-channel', 'successor', 'access', '2026-01-01T00:00:01.000Z');
@@ -202,16 +119,14 @@ describe("community channel creator handoff", () => {
   it("returns not-found when a private non-creator has no access row", async () => {
     const { sqlite, db } = createDatabase();
     sqlite.exec(`
-      INSERT INTO user (id) VALUES ('actor'), ('creator');
-      INSERT INTO community_server (id) VALUES ('s1');
+      INSERT INTO user (id, name, email) VALUES ('actor', 'actor', 'actor@test.local'), ('creator', 'creator', 'creator@test.local');
+      INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('s1', 's1', 'owner', '2026-01-01T00:00:00Z');
       INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
       VALUES
         ('sm-actor', 's1', 'actor', 'member', '2026-01-01T00:00:00.000Z'),
         ('sm-creator', 's1', 'creator', 'member', '2026-01-01T00:00:01.000Z');
-      INSERT INTO community_category (id, server_id, private) VALUES ('private', 's1', 1);
-      INSERT INTO community_channel
-        (id, server_id, category_id, type, parent_channel_id, creator_id)
-      VALUES ('private-channel', 's1', 'private', 'text', NULL, 'creator');
+      INSERT INTO community_category (id, server_id, name, private) VALUES ('private', 's1', 'private', 1);
+      INSERT INTO community_channel (id, server_id, category_id, type, parent_channel_id, creator_id, created_at) VALUES ('private-channel', 's1', 'private', 'text', NULL, 'creator', '2026-01-01T00:00:00Z');
     `);
 
     await expect(deleteChannelMemberAndChildParticipants(
@@ -224,17 +139,15 @@ describe("community channel creator handoff", () => {
   it("returns null when a thread non-creator has no notify row", async () => {
     const { sqlite, db } = createDatabase();
     sqlite.exec(`
-      INSERT INTO user (id) VALUES ('actor'), ('creator');
-      INSERT INTO community_server (id) VALUES ('s1');
+      INSERT INTO user (id, name, email) VALUES ('actor', 'actor', 'actor@test.local'), ('creator', 'creator', 'creator@test.local');
+      INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('s1', 's1', 'owner', '2026-01-01T00:00:00Z');
       INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
       VALUES
         ('sm-actor', 's1', 'actor', 'member', '2026-01-01T00:00:00.000Z'),
         ('sm-creator', 's1', 'creator', 'member', '2026-01-01T00:00:01.000Z');
-      INSERT INTO community_channel
-        (id, server_id, type, parent_channel_id, creator_id)
-      VALUES
-        ('parent', 's1', 'text', NULL, 'creator'),
-        ('thread', 's1', 'thread', 'parent', 'creator');
+      INSERT INTO community_channel (id, server_id, type, parent_channel_id, creator_id, created_at) VALUES
+        ('parent', 's1', 'text', NULL, 'creator', '2026-01-01T00:00:00Z'),
+        ('thread', 's1', 'thread', 'parent', 'creator', '2026-01-01T00:00:00Z');
     `);
 
     await expect(deleteThreadParticipantWithCreatorHandoff(
@@ -247,10 +160,8 @@ describe("community channel creator handoff", () => {
   it("hands off every exact-server creator before cascade cleanup and preserves DMs and other servers", async () => {
     const { sqlite, db, getLastBatchParamCounts } = createDatabase();
     sqlite.exec(`
-      INSERT INTO user (id, isBot) VALUES
-        ('target', 0), ('bot', 1), ('other-bot', 1), ('public-first', 0),
-        ('scope-private', 0), ('scope-thread', 0), ('manager', 0);
-      INSERT INTO community_server (id) VALUES ('gone'), ('keep');
+      INSERT INTO user (id, name, email, isBot) VALUES ('target', 'target', 'target@test.local', 0), ('bot', 'bot', 'bot@test.local', 1), ('other-bot', 'other-bot', 'other-bot@test.local', 1), ('public-first', 'public-first', 'public-first@test.local', 0), ('scope-private', 'scope-private', 'scope-private@test.local', 0), ('scope-thread', 'scope-thread', 'scope-thread@test.local', 0), ('manager', 'manager', 'manager@test.local', 0);
+      INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('gone', 'gone', 'owner', '2026-01-01T00:00:00Z'), ('keep', 'keep', 'owner', '2026-01-01T00:00:00Z');
       INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
       VALUES
         ('target-gone', 'gone', 'target', 'member', '2026-01-01T00:00:00.000Z'),
@@ -261,18 +172,15 @@ describe("community channel creator handoff", () => {
         ('scope-thread', 'gone', 'scope-thread', 'member', '2026-01-01T00:00:04.000Z'),
         ('manager', 'gone', 'manager', 'owner', '2026-01-01T00:00:05.000Z'),
         ('target-keep', 'keep', 'target', 'member', '2026-01-01T00:00:00.000Z');
-      INSERT INTO community_category (id, server_id, private)
-      VALUES ('private', 'gone', 1);
-      INSERT INTO community_channel
-        (id, server_id, category_id, type, parent_channel_id, creator_id)
-      VALUES
-        ('private-primary', 'gone', 'private', 'text', NULL, 'target'),
-        ('public-primary', 'gone', NULL, 'text', NULL, 'bot'),
-        ('thread-primary', 'gone', NULL, 'thread', 'public-primary', 'target'),
-        ('private-fallback', 'gone', 'private', 'forum', NULL, 'bot'),
-        ('thread-fallback', 'gone', NULL, 'thread', 'private-fallback', 'bot'),
-        ('dm', NULL, NULL, 'dm', NULL, 'target'),
-        ('keep-channel', 'keep', NULL, 'text', NULL, 'target');
+      INSERT INTO community_category (id, server_id, name, private) VALUES ('private', 'gone', 'private', 1);
+      INSERT INTO community_channel (id, server_id, category_id, type, parent_channel_id, creator_id, created_at) VALUES
+        ('private-primary', 'gone', 'private', 'text', NULL, 'target', '2026-01-01T00:00:00Z'),
+        ('public-primary', 'gone', NULL, 'text', NULL, 'bot', '2026-01-01T00:00:00Z'),
+        ('thread-primary', 'gone', NULL, 'thread', 'public-primary', 'target', '2026-01-01T00:00:00Z'),
+        ('private-fallback', 'gone', 'private', 'forum', NULL, 'bot', '2026-01-01T00:00:00Z'),
+        ('thread-fallback', 'gone', NULL, 'thread', 'private-fallback', 'bot', '2026-01-01T00:00:00Z'),
+        ('dm', NULL, NULL, 'dm', NULL, 'target', '2026-01-01T00:00:00Z'),
+        ('keep-channel', 'keep', NULL, 'text', NULL, 'target', '2026-01-01T00:00:00Z');
       INSERT INTO community_channel_member
         (id, channel_id, user_id, relation, added_at)
       VALUES
@@ -328,13 +236,8 @@ describe("community channel creator handoff", () => {
     const { sqlite, db } = createDatabase();
     try {
       sqlite.exec(`
-        INSERT INTO user (id, isBot, deletedAt) VALUES
-          ('actor', 0, NULL),
-          ('early-bot', 1, NULL),
-          ('deleted-human', 0, '2026-01-01T00:00:00.000Z'),
-          ('later-human', 0, NULL),
-          ('owner', 0, NULL);
-        INSERT INTO community_server (id) VALUES ('s1');
+        INSERT INTO user (id, name, email, isBot, deletedAt) VALUES ('actor', 'actor', 'actor@test.local', 0, NULL), ('early-bot', 'early-bot', 'early-bot@test.local', 1, NULL), ('deleted-human', 'deleted-human', 'deleted-human@test.local', 0, '2026-01-01T00:00:00.000Z'), ('later-human', 'later-human', 'later-human@test.local', 0, NULL), ('owner', 'owner', 'owner@test.local', 0, NULL);
+        INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('s1', 's1', 'owner', '2026-01-01T00:00:00Z');
         INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
         VALUES
           ('sm-actor', 's1', 'actor', 'member', '2026-01-01T00:00:00.000Z'),
@@ -342,11 +245,10 @@ describe("community channel creator handoff", () => {
           ('sm-deleted', 's1', 'deleted-human', 'admin', '2026-01-01T00:00:02.000Z'),
           ('sm-human', 's1', 'later-human', 'member', '2026-01-01T00:00:03.000Z'),
           ('sm-owner', 's1', 'owner', 'owner', '2026-01-01T00:00:04.000Z');
-        INSERT INTO community_category (id, server_id, private) VALUES ('private', 's1', 1);
-        INSERT INTO community_channel (id, server_id, category_id, type, parent_channel_id, creator_id)
-        VALUES
-          ('private-channel', 's1', 'private', 'forum', NULL, 'actor'),
-          ('child-thread', 's1', NULL, 'thread', 'private-channel', 'actor');
+        INSERT INTO community_category (id, server_id, name, private) VALUES ('private', 's1', 'private', 1);
+        INSERT INTO community_channel (id, server_id, category_id, type, parent_channel_id, creator_id, created_at) VALUES
+          ('private-channel', 's1', 'private', 'forum', NULL, 'actor', '2026-01-01T00:00:00Z'),
+          ('child-thread', 's1', NULL, 'thread', 'private-channel', 'actor', '2026-01-01T00:00:00Z');
         INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
         VALUES
           ('a-actor', 'private-channel', 'actor', 'access', '2026-01-01T00:00:00.000Z'),
@@ -380,24 +282,18 @@ describe("community channel creator handoff", () => {
     const { sqlite, db } = createDatabase();
     try {
       sqlite.exec(`
-        INSERT INTO user (id, isBot, deletedAt) VALUES
-          ('alice', 0, NULL),
-          ('bob', 0, NULL),
-          ('bot', 1, NULL),
-          ('deleted-human', 0, '2026-01-01T00:00:00.000Z'),
-          ('off-server-human', 0, NULL);
-        INSERT INTO community_server (id) VALUES ('s1');
+        INSERT INTO user (id, name, email, isBot, deletedAt) VALUES ('alice', 'alice', 'alice@test.local', 0, NULL), ('bob', 'bob', 'bob@test.local', 0, NULL), ('bot', 'bot', 'bot@test.local', 1, NULL), ('deleted-human', 'deleted-human', 'deleted-human@test.local', 0, '2026-01-01T00:00:00.000Z'), ('off-server-human', 'off-server-human', 'off-server-human@test.local', 0, NULL);
+        INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('s1', 's1', 'owner', '2026-01-01T00:00:00Z');
         INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
         VALUES
           ('sm-alice', 's1', 'alice', 'owner', '2026-01-01T00:00:00.000Z'),
           ('sm-bob', 's1', 'bob', 'member', '2026-01-01T00:00:01.000Z'),
           ('sm-bot', 's1', 'bot', 'member', '2026-01-01T00:00:02.000Z'),
           ('sm-deleted', 's1', 'deleted-human', 'member', '2026-01-01T00:00:03.000Z');
-        INSERT INTO community_category (id, server_id, private) VALUES ('private', 's1', 1);
-        INSERT INTO community_channel (id, server_id, category_id, type, parent_channel_id, creator_id)
-        VALUES
-          ('private-channel', 's1', 'private', 'text', NULL, 'alice'),
-          ('child-thread', 's1', NULL, 'thread', 'private-channel', 'alice');
+        INSERT INTO community_category (id, server_id, name, private) VALUES ('private', 's1', 'private', 1);
+        INSERT INTO community_channel (id, server_id, category_id, type, parent_channel_id, creator_id, created_at) VALUES
+          ('private-channel', 's1', 'private', 'text', NULL, 'alice', '2026-01-01T00:00:00Z'),
+          ('child-thread', 's1', NULL, 'thread', 'private-channel', 'alice', '2026-01-01T00:00:00Z');
         INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
         VALUES
           ('a-alice', 'private-channel', 'alice', 'access', '2026-01-01T00:00:00.000Z'),
@@ -454,11 +350,11 @@ describe("community channel creator handoff", () => {
     const { sqlite, db } = createDatabase();
     try {
       sqlite.exec(`
-        INSERT INTO user (id) VALUES ('actor'), ('other');
-        INSERT INTO community_server(id) VALUES ('server');
-        INSERT INTO community_channel(id,server_id,type,parent_channel_id) VALUES
-          ('parent','server','text',NULL), ('foreign-parent','server','text',NULL),
-          ('one','server','thread','parent'), ('two','server','thread','parent'), ('foreign','server','thread','foreign-parent');
+        INSERT INTO user (id, name, email) VALUES ('actor', 'actor', 'actor@test.local'), ('other', 'other', 'other@test.local');
+        INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('server', 'server', 'owner', '2026-01-01T00:00:00Z');
+        INSERT INTO community_channel (id, server_id, type, parent_channel_id, created_at) VALUES
+          ('parent','server','text',NULL, '2026-01-01T00:00:00Z'), ('foreign-parent','server','text',NULL, '2026-01-01T00:00:00Z'),
+          ('one','server','thread','parent', '2026-01-01T00:00:00Z'), ('two','server','thread','parent', '2026-01-01T00:00:00Z'), ('foreign','server','thread','foreign-parent', '2026-01-01T00:00:00Z');
         INSERT INTO community_channel_member(id,channel_id,user_id,relation,added_at) VALUES
           ('parent-access','parent','actor','access','now'), ('one-notify','one','actor','notify','now'),
           ('two-notify','two','actor','notify','now'), ('foreign-notify','foreign','actor','notify','now'),

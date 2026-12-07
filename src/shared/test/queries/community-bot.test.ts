@@ -1,4 +1,5 @@
 import { beforeEach, describe, it, expect, vi } from "vitest"
+import { createSelectMock as makeSelectChain } from "../helpers/mock-db"
 import { eq } from "drizzle-orm"
 import { drizzle as drizzleSqlite } from "drizzle-orm/better-sqlite3"
 import Sqlite from "better-sqlite3"
@@ -217,16 +218,6 @@ describe("bot runtime-config read projections", () => {
 })
 
 describe("getBotBinding", () => {
-  function makeSelectChain(rows: unknown[]) {
-    const chain: any = {}
-    chain.select = vi.fn(() => chain)
-    chain.from = vi.fn(() => chain)
-    chain.leftJoin = vi.fn(() => chain)
-    chain.where = vi.fn(() => chain)
-    chain.limit = vi.fn(() => Promise.resolve(rows))
-    return chain
-  }
-
   it("returns the full runtime binding when it exists", async () => {
     const chain = makeSelectChain([{ machineId: "machine_1", runtime: "codex", modelName: null, isActive: true, machineTimeZone: "Asia/Shanghai" }])
     const result = await q.getBotBinding(chain, "bot_1")
@@ -302,15 +293,6 @@ it("resolves bot binding, wake and owner-scoped membership on the migrated schem
 })
 
 describe("getMachineForOwner", () => {
-  function makeSelectChain(rows: unknown[]) {
-    const chain: any = {}
-    chain.select = vi.fn(() => chain)
-    chain.from = vi.fn(() => chain)
-    chain.where = vi.fn(() => chain)
-    chain.limit = vi.fn(() => Promise.resolve(rows))
-    return chain
-  }
-
   it("returns null when the owner-scoped machine lookup has no row", async () => {
     await expect(q.getMachineForOwner(makeSelectChain([]), "machine_1", "owner_1")).resolves.toBeNull()
   })

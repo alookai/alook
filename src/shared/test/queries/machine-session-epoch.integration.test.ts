@@ -1,81 +1,20 @@
-import { readFileSync } from "node:fs";
-import Sqlite from "better-sqlite3";
+import type Sqlite from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
-import { prepareNativeBatchStatement } from "../helpers/native-batch-prepare";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Database } from "../../src/db";
 import { hashCredential } from "../../src/db/queries/community/machine";
 import { transitionMachineSessionEpoch } from "../../src/db/queries/community/machine-session-epoch";
+import { createMigratedDb } from "../helpers/migrated-db";
 
 const OLD_HASH = "a".repeat(64);
 const OLD_DO = "a".repeat(32);
 
 describe("machine session epoch SQL transaction", () => {
   let sqlite: Sqlite.Database;
-  let db: ReturnType<typeof drizzle>;
+  let db: Database;
 
   beforeEach(() => {
-    sqlite = new Sqlite(":memory:");
-    sqlite.exec(`
-      CREATE TABLE community_machine_token (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        machine_id TEXT,
-        status TEXT NOT NULL DEFAULT 'pending',
-        expires_at TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        last_used_at TEXT
-      );
-      CREATE TABLE community_machine (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        display_name TEXT NOT NULL DEFAULT '',
-        hostname TEXT NOT NULL DEFAULT '',
-        platform TEXT NOT NULL DEFAULT '',
-        arch TEXT NOT NULL DEFAULT '',
-        os_release TEXT NOT NULL DEFAULT '',
-        daemon_version TEXT NOT NULL DEFAULT '',
-        time_zone TEXT,
-        metadata TEXT,
-        available_runtimes TEXT NOT NULL DEFAULT '[]',
-        status TEXT NOT NULL DEFAULT 'offline',
-        last_seen_at TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-      CREATE TABLE community_machine_credential (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        machine_id TEXT NOT NULL,
-        credential_hash TEXT NOT NULL UNIQUE,
-        do_name TEXT NOT NULL UNIQUE,
-        created_at TEXT NOT NULL,
-        last_used_at TEXT,
-        revoked_at TEXT
-      );
-      CREATE TABLE community_agent_runner_key (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        machine_id TEXT NOT NULL,
-        agent_id TEXT NOT NULL,
-        runner_key_hash TEXT NOT NULL UNIQUE,
-        do_name TEXT NOT NULL UNIQUE,
-        created_at TEXT NOT NULL,
-        revoked_at TEXT
-      );
-    `);
-    sqlite.exec("CREATE TABLE user(id TEXT PRIMARY KEY, isBot INTEGER NOT NULL DEFAULT 0, ownerUserId TEXT, createdAt TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, deletedAt TEXT); CREATE TABLE community_bot_binding(user_id TEXT PRIMARY KEY, machine_id TEXT);");
-    sqlite.exec(readFileSync(new URL("../../../web/migrations/0098_product_plan_bot_active.sql", import.meta.url), "utf8"));
-    sqlite.exec(readFileSync(new URL("../../../web/migrations/0099_billing_founder.sql", import.meta.url), "utf8"));
-    sqlite.exec(readFileSync(new URL("../../../web/migrations/0101_machine_plan_limits.sql", import.meta.url), "utf8"));
-    sqlite.exec(readFileSync(new URL("../../../web/migrations/0103_community_funnel_analytics_event.sql", import.meta.url), "utf8"));
-    db = drizzle(sqlite);
-    // Match D1's all-or-nothing batch contract using real generated SQL.
-    (db as any).batch = (statements: Array<{ toSQL: () => { sql: string; params: unknown[] } }>) =>
-      sqlite.transaction(() => statements.map((statement) => {
-        const query = statement.toSQL();
-        const prepared = prepareNativeBatchStatement(sqlite, query);
-        return prepared.reader ? prepared.all(...query.params) : prepared.run(...query.params);
-      }))();
+    ({ sqlite, db } = createMigratedDb({ foreignKeys: false }));
     seedCurrentEpoch();
   });
 

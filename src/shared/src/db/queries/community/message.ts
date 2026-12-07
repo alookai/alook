@@ -21,7 +21,7 @@ import { DECISION_CARD_MESSAGE_TYPE } from "../../../community-decision-card";
 import { attachmentReadableSql } from "./attachment";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "../../../constants/community";
 import { createLogger } from "../../../logger";
-import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert } from "../_chunk";
+import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../_chunk";
 
 // The canonical sender admits bursts of up to 30 requests per actor. Keep the
 // ordinary-send retry budget above a full admitted collision wave so a hot
@@ -846,22 +846,19 @@ export async function listMessagesByChannelAndSeqs(
   channelId: string,
   seqs: readonly number[],
 ): Promise<Array<{ id: string; channelId: string; seq: number }>> {
-  const uniqueSeqs = [...new Set(seqs.filter((seq) => Number.isInteger(seq) && seq > 0))];
-  if (uniqueSeqs.length === 0) return [];
-  return (
-    await Promise.all(
-      chunk(uniqueSeqs, D1_MAX_IN_PARAMS - 1).map((batch) =>
-        db
-          .select({
-            id: communityMessage.id,
-            channelId: communityMessage.channelId,
-            seq: communityMessage.seq,
-          })
-          .from(communityMessage)
-          .where(and(eq(communityMessage.channelId, channelId), inArray(communityMessage.seq, batch))),
-      ),
-    )
-  ).flat();
+  return queryInChunks(
+    seqs.filter((seq) => Number.isInteger(seq) && seq > 0),
+    D1_MAX_IN_PARAMS - 1,
+    (batch) =>
+      db
+        .select({
+          id: communityMessage.id,
+          channelId: communityMessage.channelId,
+          seq: communityMessage.seq,
+        })
+        .from(communityMessage)
+        .where(and(eq(communityMessage.channelId, channelId), inArray(communityMessage.seq, batch))),
+  );
 }
 
 export async function getFirstPeerMessageAfterSeq(
@@ -1129,27 +1126,24 @@ export async function listReplierUserIdsByReplyTargets(
   channelId: string,
   replyToIds: readonly string[],
 ): Promise<Map<string, string[]>> {
-  const uniqueIds = [...new Set(replyToIds.filter((id) => id.length > 0))];
   const result = new Map<string, string[]>();
-  if (uniqueIds.length === 0) return result;
-  const rows = (
-    await Promise.all(
-      chunk(uniqueIds, D1_MAX_IN_PARAMS - 1).map((batch) =>
-        db
-          .selectDistinct({
-            replyToId: communityMessage.replyToId,
-            authorId: communityMessage.authorId,
-          })
-          .from(communityMessage)
-          .where(
-            and(
-              eq(communityMessage.channelId, channelId),
-              inArray(communityMessage.replyToId, batch),
-            ),
+  const rows = await queryInChunks(
+    replyToIds.filter((id) => id.length > 0),
+    D1_MAX_IN_PARAMS - 1,
+    (batch) =>
+      db
+        .selectDistinct({
+          replyToId: communityMessage.replyToId,
+          authorId: communityMessage.authorId,
+        })
+        .from(communityMessage)
+        .where(
+          and(
+            eq(communityMessage.channelId, channelId),
+            inArray(communityMessage.replyToId, batch),
           ),
-      ),
-    )
-  ).flat();
+        ),
+  );
   for (const row of rows) {
     if (!row.replyToId) continue;
     const list = result.get(row.replyToId) ?? [];
