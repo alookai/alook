@@ -49,17 +49,8 @@ describe("communityKeys", () => {
     expect(communityKeys.forumSidebarRetained("s1", "post_1")).toEqual([
       ...server, "forum-sidebar-retained", "post_1",
     ])
-    expect(communityKeys.channelMeta("s1", "post_1")).toEqual([
-      "community", "channel", "post_1", "metadata",
-    ])
-    expect(communityKeys.forumOpenerHint("s1", "message_1")).toEqual([
-      ...server, "forum-opener-hint", "message_1",
-    ])
     expect(communityKeys.forumSidebarRetained("s1", "post_1").slice(0, -2))
       .toEqual(server)
-    expect(communityKeys.forumSidebarUnreadFallbacks("s1")).toEqual([
-      ...server, "forum-sidebar-unread-fallbacks",
-    ])
   })
 
   it("recognizes only real server-detail keys and server-id segments", () => {
@@ -113,19 +104,12 @@ describe("communityKeys", () => {
   it("nests inbox feeds under a shared inbox() prefix", () => {
     const inbox = communityKeys.inbox()
     expect(inbox).toEqual(["community", "inbox"])
-    expect(communityKeys.inboxUnreads()).toEqual([...inbox, "unreads"])
-    expect(communityKeys.inboxMentions()).toEqual([...inbox, "mentions"])
+    expect(communityKeys.inboxMarked()).toEqual([...inbox, "marked"])
   })
 
   it("keys top-level social/machine feeds directly under all", () => {
     expect(communityKeys.friends()).toEqual(["community", "friends"])
     expect(communityKeys.dms()).toEqual(["community", "dms"])
-    expect(communityKeys.channelMeta(null, "d1")).toEqual([
-      "community",
-      "channel",
-      "d1",
-      "metadata",
-    ])
     expect(communityKeys.folders()).toEqual(["community", "folders"])
     expect(communityKeys.machines()).toEqual(["community", "machines"])
     expect(communityKeys.notificationSettings()).toEqual([

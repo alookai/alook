@@ -375,10 +375,6 @@ describe("useCommunityWs — channel.delete evicts channel-scoped caches", () =>
     await act(async () => { capturedQueryClient.setQueryData(communityKeys.forumFeed("forum_1", "bug"), forumFeed) })
     await act(async () => { capturedQueryClient.setQueryData(communityKeys.forumTags("forum_1"), { tags: ["bug"] }) })
     await act(async () => { await seedCanonicalForumSidebar("srv_1", ["post_1", "post_keep"]) })
-    await act(async () => { capturedQueryClient.setQueryData(
-      communityKeys.forumOpenerHint("srv_1", "opener-post_1"),
-      { id: "opener-post_1", content: "Post" },
-    ) })
     await act(async () => { seedCanonicalStream({
       kind: "channel",
       id: "forum_1",
@@ -740,11 +736,6 @@ describe("useCommunityWs — child_create patches parent thread badge with count
       parentChannelId: "ch_parent",
       parentMessageId: "m_parent",
     })
-    await act(() => { capturedQueryClient.setQueryData(communityKeys.channelMeta("s1", "ch_thread"), {
-      id: "ch_thread",
-      name: "old",
-      parentChannelId: "ch_parent",
-    }) })
 
     capturedOnMessage!(currentCommunityEventFixture({
       type: "community:channel.child_update",
@@ -754,9 +745,6 @@ describe("useCommunityWs — child_create patches parent thread badge with count
     } satisfies CommunityChildChannelUpdate))
 
     expect(readCurrentCommunityChannelMeta(capturedQueryClient)?.name).toBe("new")
-    expect(capturedQueryClient.getQueryData<{ name: string }>(
-      communityKeys.channelMeta("s1", "ch_thread"),
-    )?.name).toBe("old")
   })
 
   it("child_update rename immediately updates text-channel side thread title in canonical sidebar", async () => {
@@ -857,21 +845,15 @@ describe("useCommunityWs — child_create patches parent thread badge with count
     await mountHook()
     const baseKey = communityKeys.forumSidebarThreads("s1")
     const retainedKey = communityKeys.forumSidebarRetained("s1", "forum_post")
-    const metaKey = communityKeys.channelMeta("s1", "text_thread")
-    const hintKey = communityKeys.forumOpenerHint("s1", "forum_opener")
     await act(() => { capturedQueryClient.setQueryData(communityKeys.server("s1"), {
       id: "s1",
       categories: [{ id: "cat_1", channels: [{ id: "text_parent", type: "text" }] }],
     }) })
     await act(() => { capturedQueryClient.setQueryData(baseKey, forumSidebarFixture()) })
     await act(() => { capturedQueryClient.setQueryData(retainedKey, { id: "forum_post" }) })
-    await act(() => { capturedQueryClient.setQueryData(metaKey, { id: "text_thread", parentChannelId: "text_parent" }) })
-    await act(() => { capturedQueryClient.setQueryData(hintKey, { id: "forum_opener", content: "Forum title" }) })
     const before = [
       capturedQueryClient.getQueryData(baseKey),
       capturedQueryClient.getQueryData(retainedKey),
-      capturedQueryClient.getQueryData(metaKey),
-      capturedQueryClient.getQueryData(hintKey),
     ]
 
     for (const changes of [
@@ -891,8 +873,6 @@ describe("useCommunityWs — child_create patches parent thread badge with count
     expect([
       capturedQueryClient.getQueryData(baseKey),
       capturedQueryClient.getQueryData(retainedKey),
-      capturedQueryClient.getQueryData(metaKey),
-      capturedQueryClient.getQueryData(hintKey),
     ]).toEqual(before)
   })
 

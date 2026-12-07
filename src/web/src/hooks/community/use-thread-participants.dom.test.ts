@@ -57,8 +57,6 @@ async function command<T>(run: () => Promise<T>) {
 describe("useRemoveThreadParticipant", () => {
   it.each(["forum", "text"] as const)("removes the %s child from every sidebar view when the viewer leaves", async (parentType) => {
     await seedSidebar(parentType)
-    const metaKey = communityKeys.channelMeta("server_1", "post_1")
-    client.setQueryData(metaKey, { id: "post_1", parentChannelId: "forum_1" })
 
     seedCommunityAttentionScope(client, { channelId: "post_1", serverId: "server_1", seq: 7 })
     const rendered = renderHook(() => useRemoveThreadParticipant("post_1", "server_1", "viewer_1"), { wrapper: Owner })
@@ -67,7 +65,6 @@ describe("useRemoveThreadParticipant", () => {
     expect(getForumSidebarBase(client, "server_1").threads).toHaveLength(0)
     expect(registry.collections.channelMemberships.get("post_1:viewer_1:access")).toBeDefined()
     expect(registry.collections.channelMemberships.get("post_1:viewer_1:notify")).toBeUndefined()
-    expect(client.getQueryData(metaKey)).toEqual({ id: "post_1", parentChannelId: "forum_1" })
     expect(Boolean(registry.collections.attentionScopes.get("post_1")?.ordinaryUnread)).toBe(false)
   })
 
@@ -114,15 +111,12 @@ describe("useRemoveThreadParticipant", () => {
 
   it("does not touch forum sidebar resources for an ordinary text thread", async () => {
     const baseKey = await seedSidebar(), retainedKey = communityKeys.forumSidebarRetained("server_1", "forum_post")
-    const metaKey = communityKeys.channelMeta("server_1", "text_thread"), hintKey = communityKeys.forumOpenerHint("server_1", "opener_1")
     client.setQueryData(retainedKey, { id: "forum_post" })
-    client.setQueryData(metaKey, { id: "text_thread", parentChannelId: "text_parent" })
-    client.setQueryData(hintKey, { id: "opener_1" })
-    const before = [baseKey, retainedKey, metaKey, hintKey].map((key) => client.getQueryData(key))
+    const before = [baseKey, retainedKey].map((key) => client.getQueryData(key))
     const rendered = renderHook(() => ({ add: useAddThreadParticipant("text_thread", undefined, "viewer_1"), remove: useRemoveThreadParticipant("text_thread", "server_1", "viewer_1", false) }), { wrapper: Owner })
     await command(() => rendered.result.current.add.mutateAsync("viewer_1"))
     await command(() => rendered.result.current.remove.mutateAsync("viewer_1"))
-    for (const [index, key] of [baseKey, retainedKey, metaKey, hintKey].entries()) expect(client.getQueryData(key)).toBe(before[index])
+    for (const [index, key] of [baseKey, retainedKey].entries()) expect(client.getQueryData(key)).toBe(before[index])
     expect(client.getQueryState(baseKey)?.isInvalidated).toBe(false)
     expect(getForumSidebarBase(client, "server_1").threads).toHaveLength(1)
   })

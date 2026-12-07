@@ -272,7 +272,6 @@ describe("useCommunityWs — friend + mention → invalidate", () => {
     capturedOnMessage!(currentCommunityEventFixture(messageCreate("dm_u_a", "late-ws")))
     expect(registry.collections.messages.has("late-ws")).toBe(false)
     await act(async () => { release(metadata); await pending })
-    expect(capturedQueryClient.getQueryData(communityKeys.channelMeta(null, "dm_u_a"))).toBeUndefined()
     expect(registry.collections.messages.has("private")).toBe(false)
   })
 

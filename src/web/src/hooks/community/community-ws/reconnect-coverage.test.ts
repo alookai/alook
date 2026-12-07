@@ -79,7 +79,6 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
     Exclude<
       CommunityKeyFactoryName,
       | "all"
-      | "communityDb"
       | "communityDbCollection"
       | "channelRefPointers"
       | "channelRefTargets"
@@ -91,17 +90,12 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
       | "conversationEntries"
       | "conversationEntry"
       | "dmMessages"
-      | "forumSidebarRetainedRoot"
-      | "channelMetaRoot"
-      | "forumOpenerHintRoot"
       | "messageRoute"
       | "messageContexts"
       | "messageContext"
       | "reactionDetailsAll"
       | "reactionDetails"
       | "inbox"
-      | "inboxUnreads"
-      | "inboxMentions"
       | "messageMarked"
       | "botPii"
       | "billing"
@@ -117,9 +111,6 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
   server: () => communityKeys.server("srv_b"),
   forumSidebarThreads: () => communityKeys.forumSidebarThreads("srv_b"),
   forumSidebarRetained: () => communityKeys.forumSidebarRetained("srv_b", "child_1"),
-  channelMeta: () => communityKeys.channelMeta("srv_b", "child_1"),
-  forumOpenerHint: () => communityKeys.forumOpenerHint("srv_b", "opener_1"),
-  forumSidebarUnreadFallbacks: () => communityKeys.forumSidebarUnreadFallbacks("srv_b"),
   members: () => communityKeys.members("srv_b"),
   presence: () => communityKeys.presence("srv_b"),
   invites: () => communityKeys.invites("srv_b"),
@@ -170,7 +161,6 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
 // on-demand modal/settings reads reconciled through dedicated mechanisms.
 const EXEMPT_COMMUNITY_KEY_FACTORIES: ReadonlySet<CommunityKeyFactoryName> = new Set([
   "all",
-  "communityDb",
   "communityDbCollection",
   "channelRefPointers",
   "channelRefTargets",
@@ -182,17 +172,12 @@ const EXEMPT_COMMUNITY_KEY_FACTORIES: ReadonlySet<CommunityKeyFactoryName> = new
   "conversationEntries",
   "conversationEntry",
   "dmMessages",
-  "forumSidebarRetainedRoot",
-  "channelMetaRoot",
-  "forumOpenerHintRoot",
   "messageRoute",
   "messageContexts",
   "messageContext",
   "reactionDetailsAll",
   "reactionDetails",
   "inbox",
-  "inboxUnreads",
-  "inboxMentions",
   "messageMarked",
   "botPii",
   "billing",

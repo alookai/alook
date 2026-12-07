@@ -1054,21 +1054,6 @@ describe("community DB sync", () => {
         servers: [{ id: "s1", name: "Server", initial: "S", icon: null }],
       }],
     })
-    db.queryClient.setQueryData(communityKeys.channelMeta("s1", "c1"), {
-      id: "c1", serverId: "s1", name: "chat", type: "text",
-      parentChannelId: null, parentMessageId: null, creatorId: null,
-      archived: 0, lastMessageAt: null,
-    })
-    db.queryClient.setQueryData(communityKeys.channelMeta("s1", "c1"), {
-      id: "c1", serverId: "s1", name: "chat renamed", type: "text",
-      parentChannelId: null, parentMessageId: null, creatorId: null,
-      archived: 1, lastMessageAt: null,
-    })
-    db.queryClient.setQueryData(communityKeys.channelMeta("s1", "ignored"), {
-      id: "ignored", serverId: "s1", name: "ignored", type: "dm",
-      parentChannelId: null, parentMessageId: null, creatorId: null,
-      archived: 0, lastMessageAt: null,
-    })
     db.queryClient.setQueryData(communityKeys.channelMessages("c1"), {
       pages: [{ messages: [{
         id: "page-message", type: "chat", authorId: "peer", authorName: "Peer",
@@ -2401,26 +2386,6 @@ describe("community DB sync", () => {
       content: "thread", createdAt: "2026-09-25T00:00:01.000Z",
     }]))
     seedCommunityAttentionScope(db.queryClient, { channelId: "c1", serverId: "s1", seq: 1 })
-    db.queryClient.setQueryData(communityKeys.inboxUnreads(), {
-      friendRequests: [],
-      servers: [{
-        serverId: "s1",
-        serverName: "Server",
-        channels: [{
-          channelId: "c1",
-          channelName: "chat",
-          lastMessageAt: "2026-09-25T00:00:00.000Z",
-          mentionCount: 0,
-          children: [{
-            channelId: "thread1",
-            channelName: "Thread",
-            lastMessageAt: "2026-09-25T00:00:01.000Z",
-            mentionCount: 0,
-          }],
-        }],
-      }],
-      dms: [],
-    })
     setLastChannel("s1", "c1")
     ingestServerDetail(db, serverDirectoryFixture({
       id: "s1",
@@ -2437,9 +2402,6 @@ describe("community DB sync", () => {
     expect(db.collections.channelMemberships.get("c1:viewer:access")).toBeUndefined()
     expect(db.collections.profiles.get("thread-author")).toBeUndefined()
     expect(Boolean(db.collections.attentionScopes.get("c1")?.ordinaryUnread)).toBe(false)
-    expect(db.queryClient.getQueryData<{ servers: unknown[] }>(
-      communityKeys.inboxUnreads(),
-    )?.servers).toEqual([])
     expect(getLastChannel("s1")).toBeNull()
 
     ingestDms(db, {
@@ -2453,11 +2415,6 @@ describe("community DB sync", () => {
       content: "dm", createdAt: "2026-09-25T00:00:02.000Z",
     }]))
     seedCommunityAttentionScope(db.queryClient, { channelId: "dm1", seq: 2 })
-    db.queryClient.setQueryData(communityKeys.inboxUnreads(), {
-      friendRequests: [],
-      servers: [],
-      dms: [{ channelId: "dm1" }],
-    })
     setLastMeLocation("/c/me/dm1")
     ingestDms(db, { conversations: ([]).map(row => dmListRowFixture(row, db.accountId!)) })
     expect(db.collections.channels.get("dm1")).toBeUndefined()
@@ -2466,9 +2423,6 @@ describe("community DB sync", () => {
     expect(db.collections.messages.get("dm-message")).toBeUndefined()
     expect(db.collections.profiles.get("peer")).toBeUndefined()
     expect(Boolean(db.collections.attentionScopes.get("dm1")?.ordinaryUnread)).toBe(false)
-    expect(db.queryClient.getQueryData<{ dms: unknown[] }>(
-      communityKeys.inboxUnreads(),
-    )?.dms).toEqual([])
     expect(getLastMeLeaf()).toBeNull()
 
     ingestServers(db, serverRailResponseFixture({ servers: [] }, db.accountId))
@@ -2754,18 +2708,6 @@ describe("community DB sync", () => {
       ],
       server: {}, channel: {},
     })
-    db.queryClient.setQueryData(communityKeys.inboxUnreads(), {
-      friendRequests: [],
-      servers: [{
-        serverId: "s1",
-        channels: [
-          { channelId: "c1", children: [{ channelId: "thread1" }] },
-          { channelId: "c2", children: [] },
-          { channelId: "stale-server-child", children: [] },
-        ],
-      }],
-      dms: [],
-    })
     db.queryClient.setQueryData(communityKeys.messageContext("channel", "c1", 1), {
       messages: [],
     })
@@ -2789,9 +2731,6 @@ describe("community DB sync", () => {
     } }))
 
     purgeCommunityChannel(db, "thread1")
-    expect(db.queryClient.getQueryData<{ servers: Array<{ channels: Array<{ children: unknown[] }> }> }>(
-      communityKeys.inboxUnreads(),
-    )?.servers[0]?.channels[0]?.children).toEqual([])
     purgeCommunityServer(db, "s1")
 
     expect(db.collections.readStates.get("c1")).toBeUndefined()
@@ -3100,12 +3039,8 @@ describe("community DB sync", () => {
       createdAt: "2026-09-25T00:00:00.000Z",
       reactions: [],
     })
-    db.queryClient.setQueryData(communityKeys.inboxMentions(), {})
     db.queryClient.setQueryData(communityKeys.inboxMarked(), {})
     db.queryClient.setQueryData(communityKeys.pins("c1"), { pins: [message("pin", "pin")] })
-    db.queryClient.setQueryData(communityKeys.inboxMentions(), {
-      mentions: [{ id: "mention", channelId: "c1", m: message("mention-message", "mention") }],
-    })
     db.queryClient.setQueryData(communityKeys.inboxMarked(), {
       marked: [{ id: "mark", channelId: "c1", m: message("marked-message", "marked") }],
     })

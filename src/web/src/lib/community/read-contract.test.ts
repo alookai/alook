@@ -30,7 +30,6 @@ describe("common reading negotiation", () => {
   })
   it("gives DM and channel transports a single target identity", () => {
     expect(communityKeys.dmMessages("channel")).toEqual(communityKeys.channelMessages("channel"))
-    expect(communityKeys.channelMeta(null, "channel")).toEqual(communityKeys.channelMeta("server", "channel"))
     expect(communityKeys.channelMembers("channel", "access")).not.toEqual(communityKeys.channelMembers("channel", "notify"))
   })
   it("rejects old message bytes without creating missing resource facts", () => {

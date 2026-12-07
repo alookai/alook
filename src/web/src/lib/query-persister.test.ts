@@ -82,7 +82,6 @@ describe("shouldPersistQueryKey", () => {
 
   it("allows the forum window resource key while excluding other transient transport", () => {
     expect(shouldPersistQueryKey(communityKeys.forumSidebarThreads("srv_1"))).toBe(true)
-    expect(shouldPersistQueryKey(communityKeys.channelMeta("srv_1", "thread_1"))).toBe(false)
     expect(shouldPersistQueryKey(communityKeys.message("opener_1"))).toBe(false)
     expect(shouldPersistQuery(communityKeys.channelRefDirectory(), undefined)).toBe(false)
     expect(shouldPersistQueryKey(communityKeys.presence("srv_1"))).toBe(false)

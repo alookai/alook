@@ -246,20 +246,11 @@ describe("useCommunityWs — message.create", () => {
     seedParent("s1", "text_parent", "text")
     const baseKey = communityKeys.forumSidebarThreads("s1")
     const retainedKey = communityKeys.forumSidebarRetained("s1", "forum_post")
-    const metaKey = communityKeys.channelMeta("s1", "text_thread")
-    const hintKey = communityKeys.forumOpenerHint("s1", "forum_opener")
     capturedQueryClient.setQueryData(baseKey, forumSidebarFixture())
     capturedQueryClient.setQueryData(retainedKey, { id: "forum_post" })
-    capturedQueryClient.setQueryData(metaKey, {
-      id: "text_thread",
-      parentChannelId: "text_parent",
-    })
-    capturedQueryClient.setQueryData(hintKey, { id: "forum_opener", content: "Forum title" })
     const before = [
       capturedQueryClient.getQueryData(baseKey),
       capturedQueryClient.getQueryData(retainedKey),
-      capturedQueryClient.getQueryData(metaKey),
-      capturedQueryClient.getQueryData(hintKey),
     ]
 
     capturedOnMessage!(currentCommunityEventFixture({
@@ -273,8 +264,6 @@ describe("useCommunityWs — message.create", () => {
     expect([
       capturedQueryClient.getQueryData(baseKey),
       capturedQueryClient.getQueryData(retainedKey),
-      capturedQueryClient.getQueryData(metaKey),
-      capturedQueryClient.getQueryData(hintKey),
     ]).toEqual(before)
   })
 

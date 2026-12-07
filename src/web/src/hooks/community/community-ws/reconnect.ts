@@ -188,7 +188,6 @@ function hasActiveServerQuery(queryClient: QueryClient, serverId: string) {
 
 export const EXACT_SERVER_QUERY_FAMILIES = new Set([
   "forum-sidebar-base",
-  "forum-sidebar-unread-fallbacks",
   "members",
   "presence",
   "invites",
@@ -197,8 +196,6 @@ export const EXACT_SERVER_QUERY_FAMILIES = new Set([
 
 const DERIVED_SERVER_QUERY_FAMILIES = new Set([
   "forum-sidebar-retained",
-  "channel-meta",
-  "forum-opener-hint",
 ])
 
 type ServerQueryKey = readonly ["community", "servers", string, ...unknown[]]
@@ -259,21 +256,18 @@ function isRecognizedServerQueryKey(key: QueryKey): key is ServerQueryKey {
     && key[4].length > 0
 }
 
-function metadataServerId(queryClient: QueryClient, key: QueryKey) {
+function metadataServerId(key: QueryKey) {
   if (key[0] !== "community" || key[1] !== "channel" || typeof key[2] !== "string") return undefined
   if (key[3] === "entry" && key.length === 6 && key[4] && typeof key[4] === "object" && "serverId" in key[4]) {
     const serverId = key[4].serverId
     return typeof serverId === "string" || serverId === null ? serverId : undefined
   }
-  if (key.length !== 4 || key[3] !== "metadata") return undefined
-  return queryClient.getQueryData<{ serverId?: string | null }>(key)?.serverId
-    ?? getCommunityRuntime(queryClient).ws.get().channelAccessScopes.get(key[2])?.serverId
+  return undefined
 }
 
-function isDerivedServerAccessQueryKey(queryClient: QueryClient, key: QueryKey, serverId: string) {
-  if (metadataServerId(queryClient, key) === serverId) return true
+function isDerivedServerAccessQueryKey(key: QueryKey, serverId: string) {
+  if (metadataServerId(key) === serverId) return true
   if (!isServerQueryPrefix(key, serverId)) return false
-  if (key.length === 4) return key[3] === "forum-sidebar-unread-fallbacks"
   return key.length === 5
     && typeof key[3] === "string"
     && DERIVED_SERVER_QUERY_FAMILIES.has(key[3])
@@ -281,11 +275,11 @@ function isDerivedServerAccessQueryKey(queryClient: QueryClient, key: QueryKey, 
     && key[4].length > 0
 }
 
-function cachedServerIds(queryClient: QueryClient, queryKeys: readonly QueryKey[]) {
+function cachedServerIds(queryKeys: readonly QueryKey[]) {
   const serverIds = new Set<string>()
   for (const key of queryKeys) {
     if (isRecognizedServerQueryKey(key)) serverIds.add(key[2])
-    const metadataServer = metadataServerId(queryClient, key)
+    const metadataServer = metadataServerId(key)
     if (metadataServer && isCommunityServerIdSegment(metadataServer)) serverIds.add(metadataServer)
   }
   return [...serverIds]
@@ -302,7 +296,7 @@ function resolveActiveServerId(queryClient: QueryClient): string | null {
   for (const query of queryClient.getQueryCache().getAll()) {
     const key = query.queryKey
     if (key[0] === "community" && key[1] === "channel" && key[2] === focusedChannelId) {
-      const serverId = metadataServerId(queryClient, key)
+      const serverId = metadataServerId(key)
       if (serverId) return serverId
     }
   }
@@ -316,7 +310,7 @@ async function reconcileCachedServer(
 ) {
   const refetchType = eager ? "active" : "none"
   const derivedRevalidation = queryClient.invalidateQueries({
-    predicate: (query) => isDerivedServerAccessQueryKey(queryClient, query.queryKey, serverId),
+    predicate: (query) => isDerivedServerAccessQueryKey(query.queryKey, serverId),
     refetchType,
   })
 
@@ -669,7 +663,7 @@ function policyExecutors(
       await reconcileCommunityServerRail(queryClient)
     },
     "all-cached-servers": async () => {
-      const serverIds = cachedServerIds(queryClient, queryKeys)
+      const serverIds = cachedServerIds(queryKeys)
       const activeServerId = resolveActiveServerId(queryClient)
       const reusableRail = findReusableForegroundRun(queryClient, "server-rail", "server-rail")
       const reusableActiveServer = activeServerId

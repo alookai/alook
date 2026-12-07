@@ -378,28 +378,14 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       communityKeys.forumSidebarRetained("srv_open", "post-b"),
       null,
     )
-    capturedQueryClient.setQueryData(
-      communityKeys.channelMeta("srv_open", "post-a"),
-      { id: "post-a", serverId: "srv_open", verifiedEpoch: 0 },
-    )
-    capturedQueryClient.setQueryData(
-      communityKeys.forumOpenerHint("srv_open", "opener-a"),
-      { id: "opener-a", content: "private title" },
-    )
 
     await capturedOnReconnect!({ reconnectDurationMs: 0 })
 
     expect(capturedQueryClient.getQueryData(
       communityKeys.forumSidebarRetained("srv_open", "post-a"),
     )).toEqual({ id: "post-a" })
-    expect(capturedQueryClient.getQueryData(
-      communityKeys.channelMeta("srv_open", "post-a"),
-    )).toEqual({ id: "post-a", serverId: "srv_open", verifiedEpoch: 0 })
-    expect(capturedQueryClient.getQueryData(
-      communityKeys.forumOpenerHint("srv_open", "opener-a"),
-    )).toEqual({ id: "opener-a", content: "private title" })
     expect(capturedQueryClient.getQueryState(
-      communityKeys.channelMeta("srv_open", "post-a"),
+      communityKeys.forumSidebarRetained("srv_open", "post-a"),
     )?.isInvalidated).toBe(true)
   })
 
@@ -484,22 +470,13 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     capturedQueryClient.setQueryData(["community", "servers", "srv_ghost", "members", "unexpected"], {})
     const invalidDerivedTuples = [
       [...communityKeys.forumSidebarRetained("srv_a", "child"), "unexpected"],
-      [...communityKeys.channelMeta("srv_a", "child"), "unexpected"],
-      [...communityKeys.forumOpenerHint("srv_a", "opener"), "unexpected"],
-      [...communityKeys.forumSidebarUnreadFallbacks("srv_a"), "unexpected"],
     ] as const
     for (const queryKey of invalidDerivedTuples) {
       capturedQueryClient.setQueryData(queryKey, { sentinel: true })
     }
     for (const serverId of ["srv_a", "srv_b"]) {
       capturedQueryClient.setQueryData(communityKeys.forumSidebarRetained(serverId, "child"), {})
-      capturedQueryClient.setQueryData(communityKeys.channelMeta(serverId, `${serverId}-child`), { id: `${serverId}-child`, serverId })
-      capturedQueryClient.setQueryData(communityKeys.forumOpenerHint(serverId, "opener"), {})
-      capturedQueryClient.setQueryData(communityKeys.forumSidebarUnreadFallbacks(serverId), {})
     }
-    const scopeOnlyMetadata = ["community", "channel", "scope-only", "metadata"] as const
-    capturedQueryClient.setQueryData(scopeOnlyMetadata, { id: "scope-only" })
-    getCapturedRuntime().ws.actions.observeChannelScope("srv_a", "scope-only")
     getCapturedRuntime().ui.actions.setCurrentServerId("srv_a")
     const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
 
@@ -530,16 +507,11 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       })
       for (const queryKey of [
         communityKeys.forumSidebarRetained(serverId, "child"),
-        communityKeys.channelMeta(serverId, `${serverId}-child`),
-        communityKeys.forumOpenerHint(serverId, "opener"),
-        communityKeys.forumSidebarUnreadFallbacks(serverId),
       ]) {
-        expect(capturedQueryClient.getQueryData(queryKey)).toEqual(queryKey[3] === "metadata" ? { id: `${serverId}-child`, serverId } : {})
+        expect(capturedQueryClient.getQueryData(queryKey)).toEqual({})
         expect(capturedQueryClient.getQueryState(queryKey)?.isInvalidated).toBe(true)
       }
     }
-    expect(capturedQueryClient.getQueryState(scopeOnlyMetadata)?.isInvalidated).toBe(true)
-    expect(capturedQueryClient.getQueryData(scopeOnlyMetadata)).toEqual({ id: "scope-only" })
     expect(calls.some(({ queryKey }) => queryKey?.includes("__none__"))).toBe(false)
     expect(calls.some(({ queryKey }) => queryKey?.includes("__pending__"))).toBe(false)
     expect(calls.some(({ queryKey }) => queryKey?.includes("channel-ref-directory"))).toBe(true)
@@ -848,9 +820,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       queryClient.setQueryData(communityKeys.forumSidebarThreads(serverId), { seeded: true })
     }
     queryClient.setQueryData(communityKeys.forumSidebarRetained("srv_b", "private-child"), { stale: true })
-    queryClient.setQueryData(communityKeys.channelMeta("srv_b", "private-child"), { id: "private-child", serverId: "srv_b", stale: true })
-    queryClient.setQueryData(communityKeys.forumOpenerHint("srv_b", "private-opener"), { stale: true })
-    queryClient.setQueryData(communityKeys.forumSidebarUnreadFallbacks("srv_b"), { stale: true })
     const unsubscribes = keys("srv_a").map((queryKey) => {
       const observer = new QueryObserver(queryClient, {
         queryKey,
@@ -883,9 +852,6 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
       .toHaveLength(1)
     for (const queryKey of [
       communityKeys.forumSidebarRetained("srv_b", "private-child"),
-      communityKeys.channelMeta("srv_b", "private-child"),
-      communityKeys.forumOpenerHint("srv_b", "private-opener"),
-      communityKeys.forumSidebarUnreadFallbacks("srv_b"),
     ]) {
       expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true)
     }

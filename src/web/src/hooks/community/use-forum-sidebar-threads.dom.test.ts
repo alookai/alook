@@ -613,7 +613,6 @@ describe("forum sidebar canonical projection", () => {
       serverId: "server-1", resources: envelope().resources, channels: envelope().resources.channels.filter(row => row.type === "thread").map(row => ({ ...row, activityAt: envelope().serverNow, unread: false, participating: true })), openers: envelope().resources.messages,
       proof: { token, signal: undefined },
     })).toThrow()
-    expect(queryClient.getQueryData(communityKeys.channelMeta("server-1", "post-1"))).toBeUndefined()
     expect(getCanonicalCommunityChannels(queryClient).some(({ id }) => id === "post-1")).toBe(false)
   })
 
@@ -623,7 +622,6 @@ describe("forum sidebar canonical projection", () => {
     response.resources.channels.find(row => row.id === "post-1")!.archived = true
     await publish(queryClient, response)
     expect(registry.collections.channels.get("post-1")?.archived).toBe(true)
-    expect(queryClient.getQueryData(communityKeys.channelMeta("server-1", "post-1"))).toBeUndefined()
   })
 
   it("classifies retained route candidates and bounds an expired active extra in the canonical view", async () => {
