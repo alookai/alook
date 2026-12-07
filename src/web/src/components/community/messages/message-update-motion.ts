@@ -1,49 +1,14 @@
 "use client"
 
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, type RefObject } from "react"
+import { playMessageArrivalMotion, playMessageMotion } from "@/lib/community/message-arrival-motion"
 import type { FlatItem } from "@/lib/community/message-list-items"
 import type { Reaction } from "@/lib/community/models/message"
 
-const ARRIVAL_DURATION_MS = 220
-const ARRIVAL_EASING = "cubic-bezier(0.22, 1, 0.36, 1)"
 const UPDATE_DURATION_MS = 150
-const MESSAGE_ARRIVAL_KEYFRAMES: Keyframe[] = [
-  { opacity: 0, transform: "translate3d(0, 10px, 0)" },
-  { opacity: 1, transform: "translate3d(0, 0, 0)" },
-]
 const updateFrames: Keyframe[] = [{ opacity: 0.65 }, { opacity: 1 }]
 
 export const MessageUpdateMotionContext = createContext<boolean>(false)
-
-function prefersReducedMotion(element: Element | null | undefined): boolean {
-  return Boolean(element?.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
-}
-
-function playMotion(
-  element: Element | null | undefined,
-  frames: Keyframe[],
-  options: KeyframeAnimationOptions,
-) {
-  if (prefersReducedMotion(element)) return
-  return element?.animate?.(frames, options)
-}
-
-export function playMessageArrivalMotion(
-  element: Element | null | undefined,
-  running?: Set<Animation>,
-) {
-  const animation = playMotion(element, MESSAGE_ARRIVAL_KEYFRAMES, {
-    duration: ARRIVAL_DURATION_MS,
-    easing: ARRIVAL_EASING,
-    fill: "backwards",
-  })
-  if (animation && running) {
-    running.add(animation)
-    const remove = () => { running.delete(animation) }
-    void animation.finished.then(remove, remove)
-  }
-  return animation
-}
 
 type ArrivalSnapshot = {
   root: HTMLDivElement
@@ -147,7 +112,7 @@ export function useMessageReactionMotion(reactions: readonly Reaction[] | undefi
     const animations: Animation[] = []
     for (const chip of group.current.querySelectorAll<HTMLButtonElement>("[data-message-reaction]")) {
       if (!changed.has(chip.dataset.messageReaction ?? "")) continue
-      const animation = playMotion(chip, updateFrames, { duration: UPDATE_DURATION_MS, easing: "ease-out" })
+      const animation = playMessageMotion(chip, updateFrames, { duration: UPDATE_DURATION_MS, easing: "ease-out" })
       if (animation) animations.push(animation)
     }
     return () => {
