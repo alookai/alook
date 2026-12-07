@@ -1,17 +1,18 @@
 export type SwipeDirection = "left" | "right" | "up" | "down"
 
 const INTERACTIVE_START = "button,a,[role='button'],[role='link']"
+const OVERLAY_DISMISS_CHROME_START = "button,a,[role='button'],[role='link'],[role='tab']"
 const PROTECTED_START = [
   "input", "textarea", "select", "label", "summary", "audio", "video", "canvas", "iframe",
   "[contenteditable]:not([contenteditable='false'])",
   "[role='slider']", "[data-slot='slider']", "[data-slot='slider-control']", "[role='textbox']",
-  "[role='spinbutton']", "[role='combobox']", "[role='tab']", "[role='option']", "[role='menuitem']",
+  "[role='spinbutton']", "[role='combobox']", "[role='option']", "[role='menuitem']",
   "[draggable='true']", "[data-swipe-ignore]",
   "[data-slot='resizable-handle']", "[data-dnd-handle]",
 ].join(",")
 
 export function canStartSwipe({
-  target, x, y, root, enabled, pointerType, touches = 1, kind = "overlay",
+  target, x, y, root, enabled, pointerType, touches = 1, kind = "overlay", swipeDirection = "right",
 }: {
   target: EventTarget | null
   x: number
@@ -21,12 +22,24 @@ export function canStartSwipe({
   pointerType: string
   touches?: number
   kind?: "page" | "overlay"
+  swipeDirection?: SwipeDirection
 }) {
   if (!enabled || pointerType !== "touch" || touches !== 1 || !(target instanceof Element)) return false
   if (target.closest(PROTECTED_START)) return false
+  const dismissSurface = kind === "overlay"
+    ? target.closest("[data-swipe-dismiss-surface]")
+    : null
+  const inDismissSurface = Boolean(dismissSurface && root.contains(dismissSurface))
   for (let control: Element | null = target; control; control = control.parentElement) {
-    if (control.matches(INTERACTIVE_START)
-      && (kind !== "page" || !root.contains(control) || !control.hasAttribute("data-page-swipe-navigation-row"))) return false
+    if (control.matches("[role='tab']")) {
+      if (!inDismissSurface) return false
+      continue
+    }
+    if (control.matches(INTERACTIVE_START)) {
+      if (inDismissSurface && root.contains(control) && control.matches(OVERLAY_DISMISS_CHROME_START)) continue
+      if (kind === "page" && root.contains(control) && control.hasAttribute("data-page-swipe-navigation-row")) continue
+      return false
+    }
   }
   const document = root.ownerDocument
   const view = document.defaultView
@@ -39,9 +52,16 @@ export function canStartSwipe({
   if (kind === "page" && x > edges.left + Math.min(96, width / 4)) return false
   const height = document.documentElement.clientHeight || view.innerHeight
   if (y !== undefined && (y < 24 || y > height - 32)) return false
+  const crossAxis = swipeDirection === "down" || swipeDirection === "up" ? "x" : "y"
   for (let element: Element | null = target; element && root.contains(element); element = element.parentElement) {
     const ignore = element.getAttribute("data-base-ui-swipe-ignore")
-    if (ignore !== null && !(kind === "page" && ignore === "y" && element.hasAttribute("data-page-swipe-reply-row"))) return false
+    if (ignore !== null) {
+      const allowedCrossAxis = ignore === crossAxis && (
+        kind === "overlay"
+        || (kind === "page" && element.hasAttribute("data-page-swipe-reply-row"))
+      )
+      if (!allowedCrossAxis) return false
+    }
     if (element instanceof HTMLElement && element.scrollWidth > element.clientWidth + 1) {
       const overflow = view.getComputedStyle(element).overflowX
       if (overflow === "auto" || overflow === "scroll") return false

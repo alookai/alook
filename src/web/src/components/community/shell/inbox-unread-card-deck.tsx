@@ -122,6 +122,7 @@ export function InboxUnreadCardDeck<T>({
   const scrubRef = useRef<{
     pointerId: number
     startX: number
+    startY: number
     active: boolean
     lastIndex: number
   } | null>(null)
@@ -543,6 +544,7 @@ export function InboxUnreadCardDeck<T>({
     scrubRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
+      startY: event.clientY,
       active: false,
       lastIndex: clampedIndex,
     }
@@ -553,7 +555,14 @@ export function InboxUnreadCardDeck<T>({
     const scrub = scrubRef.current
     if (!scrub || scrub.pointerId !== event.pointerId) return
     if (!scrub.active) {
-      if (Math.abs(event.clientX - scrub.startX) < 4) return
+      const dx = Math.abs(event.clientX - scrub.startX)
+      const dy = Math.abs(event.clientY - scrub.startY)
+      if (dy >= 4 && dy > dx) {
+        scrubRef.current = null
+        syncInteractionBlurGuard()
+        return
+      }
+      if (dx < 4) return
       scrub.active = true
       scrubSuppressClickRef.current = true
       event.currentTarget.setPointerCapture?.(event.pointerId)
@@ -570,7 +579,7 @@ export function InboxUnreadCardDeck<T>({
       resetDeckImmediate()
       onActiveIndexChange(nextIndex)
     }
-  }, [items.length, onActiveIndexChange, resetDeckImmediate])
+  }, [items.length, onActiveIndexChange, resetDeckImmediate, syncInteractionBlurGuard])
 
   const finishScrub = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     const scrub = scrubRef.current
@@ -657,7 +666,7 @@ export function InboxUnreadCardDeck<T>({
     <div
       data-testid={tid.inboxUnreadDeck}
       data-slot="inbox-unread-deck"
-      data-base-ui-swipe-ignore=""
+      data-base-ui-swipe-ignore="x"
       className={cn("pointer-events-none relative flex min-h-0 flex-col overflow-visible", className)}
       onKeyDown={onKeyDown}
     >
@@ -836,7 +845,7 @@ export function InboxUnreadCardDeck<T>({
                 }}
                 onClickCapture={onScrubClickCapture}
                 className={cn(
-                  "inline-flex touch-none items-center gap-1.5 rounded-full px-3 py-2 transition duration-150 motion-reduce:transition-none data-[scrubbing=true]:scale-105",
+                  "inline-flex touch-pan-y items-center gap-1.5 rounded-full px-3 py-2 transition duration-150 motion-reduce:transition-none data-[scrubbing=true]:scale-105",
                   styles.floatingPill,
                 )}
               >

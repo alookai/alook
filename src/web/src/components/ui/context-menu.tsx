@@ -230,7 +230,7 @@ function ContextMenuContent({
         <ContextMenuPrimitive.Popup
           data-slot="context-menu-content"
           data-alook-popup-motion=""
-          className={cn("z-50 flex max-h-(--available-height) min-w-36 origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover p-2 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none data-closed:overflow-hidden", className )}
+          className={cn("pointer-events-auto z-50 flex max-h-(--available-height) min-w-36 origin-(--transform-origin) flex-col overflow-hidden rounded-lg bg-popover p-2 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none data-closed:overflow-hidden", className )}
           {...props}
           ref={mergedRef}
           finalFocus={resolvedFinalFocus}

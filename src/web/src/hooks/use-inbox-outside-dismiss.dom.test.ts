@@ -121,14 +121,62 @@ describe("use-inbox-outside-dismiss", () => {
     expect(outsideClick).toHaveBeenCalledOnce()
   })
 
-  it("releases the one-shot click swallower immediately on a new press or after the fallback timeout", () => {
+  it("swallows slow presses (>400ms) and full touchstart->pointerdown->touchend->click sequences, while releasing after release fallback or a new press", () => {
     vi.useFakeTimers()
     const outsideButton = track(document.createElement("button"))
     const outsideClick = vi.fn()
+    const outsideTouchEnd = vi.fn()
     outsideButton.addEventListener("click", outsideClick)
+    outsideButton.addEventListener("touchend", outsideTouchEnd)
 
-    // Case 1: drag cancels click, then user immediately presses again.
+    // Case 1: slow press (> 500ms hold) still swallows pointerup + click when released.
     let cleanup = installInboxOutsideDismissGuard(document, () => cleanup())
+    outsideButton.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }))
+    vi.advanceTimersByTime(650)
+    outsideButton.dispatchEvent(new Event("pointerup", { bubbles: true, cancelable: true }))
+    outsideButton.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }))
+    const slowClick = new MouseEvent("click", { bubbles: true, cancelable: true })
+    outsideButton.dispatchEvent(slowClick)
+    expect(slowClick.defaultPrevented).toBe(true)
+    expect(outsideClick).not.toHaveBeenCalled()
+
+    // Case 2: full mobile touch sequence (touchstart -> paired touch pointerdown -> touchend -> click) is swallowed end-to-end.
+    cleanup = installInboxOutsideDismissGuard(document, () => cleanup())
+    const touchStart = new Event("touchstart", { bubbles: true, cancelable: true })
+    outsideButton.dispatchEvent(touchStart)
+    expect(touchStart.defaultPrevented).toBe(true)
+    const pairedTouchPointerDown = new Event("pointerdown", { bubbles: true, cancelable: true })
+    Object.defineProperty(pairedTouchPointerDown, "pointerType", { value: "touch" })
+    outsideButton.dispatchEvent(pairedTouchPointerDown)
+    expect(pairedTouchPointerDown.defaultPrevented).toBe(true)
+    const touchEnd = new Event("touchend", { bubbles: true, cancelable: true })
+    outsideButton.dispatchEvent(touchEnd)
+    expect(touchEnd.defaultPrevented).toBe(true)
+    expect(outsideTouchEnd).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(320) // iOS synthetic click delay after touchend
+    const delayedTapClick = new MouseEvent("click", { bubbles: true, cancelable: true })
+    outsideButton.dispatchEvent(delayedTapClick)
+    expect(delayedTapClick.defaultPrevented).toBe(true)
+    expect(outsideClick).not.toHaveBeenCalled()
+
+    // Case 2b: Chromium touch order (pointerdown[touch] -> paired touchstart -> pointerup -> touchend -> click) is also swallowed end-to-end.
+    cleanup = installInboxOutsideDismissGuard(document, () => cleanup())
+    const chromiumTouchPointerDown = new Event("pointerdown", { bubbles: true, cancelable: true })
+    Object.defineProperty(chromiumTouchPointerDown, "pointerType", { value: "touch" })
+    outsideButton.dispatchEvent(chromiumTouchPointerDown)
+    expect(chromiumTouchPointerDown.defaultPrevented).toBe(true)
+    const pairedTouchStart = new Event("touchstart", { bubbles: true, cancelable: true })
+    outsideButton.dispatchEvent(pairedTouchStart)
+    expect(pairedTouchStart.defaultPrevented).toBe(true)
+    outsideButton.dispatchEvent(new Event("pointerup", { bubbles: true, cancelable: true }))
+    outsideButton.dispatchEvent(new Event("touchend", { bubbles: true, cancelable: true }))
+    const chromiumTapClick = new MouseEvent("click", { bubbles: true, cancelable: true })
+    outsideButton.dispatchEvent(chromiumTapClick)
+    expect(chromiumTapClick.defaultPrevented).toBe(true)
+    expect(outsideClick).not.toHaveBeenCalled()
+
+    // Case 3: drag cancels click, then user immediately presses again -> second press works immediately.
+    cleanup = installInboxOutsideDismissGuard(document, () => cleanup())
     outsideButton.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }))
     const secondPress = new Event("pointerdown", { bubbles: true, cancelable: true })
     outsideButton.dispatchEvent(secondPress)
@@ -136,10 +184,11 @@ describe("use-inbox-outside-dismiss", () => {
     outsideButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
     expect(outsideClick).toHaveBeenCalledTimes(1)
 
-    // Case 2: fallback timer releases swallower if neither click nor second press arrives.
+    // Case 4: fallback timer releases swallower after pointerup if no click arrives.
     cleanup = installInboxOutsideDismissGuard(document, () => cleanup())
     outsideButton.dispatchEvent(new Event("pointerdown", { bubbles: true, cancelable: true }))
-    vi.advanceTimersByTime(450)
+    outsideButton.dispatchEvent(new Event("pointerup", { bubbles: true, cancelable: true }))
+    vi.advanceTimersByTime(500)
     outsideButton.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))
     expect(outsideClick).toHaveBeenCalledTimes(2)
   })
@@ -210,5 +259,17 @@ describe("use-inbox-outside-dismiss", () => {
     const lightbox = track(document.createElement("div"))
     lightbox.setAttribute("data-slot", "dialog-content")
     expect(hasOpenInboxChildOverlay(document)).toBe(true)
+    lightbox.remove()
+
+    const mentionPopup = track(document.createElement("div"))
+    mentionPopup.setAttribute("data-slot", "composer-suggestion-popup")
+    expect(hasOpenInboxChildOverlay(document)).toBe(true)
+    expect(isInboxOutsideDismissExempt(mentionPopup)).toBe(true)
+    mentionPopup.remove()
+
+    const selectionQuote = track(document.createElement("div"))
+    selectionQuote.setAttribute("data-slot", "message-selection-quote-overlay")
+    expect(hasOpenInboxChildOverlay(document)).toBe(true)
+    expect(isInboxOutsideDismissExempt(selectionQuote)).toBe(true)
   })
 })

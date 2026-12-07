@@ -501,4 +501,39 @@ describe("shared Drawer interaction", () => {
       root.remove()
     }
   })
+
+  it("admits cross-axis swipe-ignore and opt-in dismiss chrome on vertical overlay drawers while keeping inputs and blanket ignores protected", () => {
+    const root = document.createElement("div")
+    const surface = document.createElement("div")
+    surface.setAttribute("data-swipe-dismiss-surface", "")
+    const deck = document.createElement("div")
+    deck.setAttribute("data-base-ui-swipe-ignore", "x")
+    const link = document.createElement("a")
+    link.href = "#channel"
+    const tab = document.createElement("button")
+    tab.setAttribute("role", "tab")
+    const editable = document.createElement("div")
+    editable.setAttribute("contenteditable", "true")
+    const blocked = document.createElement("div")
+    blocked.setAttribute("data-base-ui-swipe-ignore", "")
+    for (const child of [link, tab, editable, blocked]) deck.appendChild(child)
+    surface.appendChild(deck)
+    root.appendChild(surface)
+    document.body.appendChild(root)
+    try {
+      const verticalOverlay = { root, enabled: true, kind: "overlay" as const, swipeDirection: "down" as const, pointerType: "touch", x: 180, y: 200 }
+      expect(canStartSwipe({ ...verticalOverlay, target: link })).toBe(true)
+      expect(canStartSwipe({ ...verticalOverlay, target: tab })).toBe(true)
+      expect(canStartSwipe({ ...verticalOverlay, target: editable })).toBe(false)
+      expect(canStartSwipe({ ...verticalOverlay, target: blocked })).toBe(false)
+      // Horizontal overlay still blocks x-axis ignore
+      expect(canStartSwipe({ ...verticalOverlay, swipeDirection: "right", target: link })).toBe(false)
+      // Without data-swipe-dismiss-surface, buttons/tabs remain rejected
+      surface.removeAttribute("data-swipe-dismiss-surface")
+      expect(canStartSwipe({ ...verticalOverlay, target: link })).toBe(false)
+      expect(canStartSwipe({ ...verticalOverlay, target: tab })).toBe(false)
+    } finally {
+      root.remove()
+    }
+  })
 })

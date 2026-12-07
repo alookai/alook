@@ -125,6 +125,7 @@ export function UserBarExtensionSlot({
       data-alook="user-bar-extension"
       data-extension={active}
       data-presentation={presentation}
+      data-swipe-dismiss-surface={active === "inbox" ? "" : undefined}
       tabIndex={-1}
       className={cn(
         "relative min-h-0 origin-bottom outline-none",

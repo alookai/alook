@@ -8,11 +8,17 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { cn } from "@/lib/utils"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
-import { canStartSwipe, isSystemSwipeStart } from "./swipe-gesture-policy"
+import { canStartSwipe, isSystemSwipeStart, type SwipeDirection } from "./swipe-gesture-policy"
 import styles from "./swipe-container.module.css"
 
 type SwipeKind = "page" | "overlay"
-const SwipeContext = React.createContext({ enabled: false, active: true, kind: "overlay" as SwipeKind, cancelledRef: { current: false } })
+const SwipeContext = React.createContext({
+  enabled: false,
+  active: true,
+  kind: "overlay" as SwipeKind,
+  swipeDirection: "right" as SwipeDirection,
+  cancelledRef: { current: false },
+})
 
 export type SwipeRootProps = Drawer.Root.Props & {
   kind?: SwipeKind
@@ -29,7 +35,7 @@ export function SwipeRoot({
   const [uncontrolledOpen, setUncontrolledOpen] = React.useState(props.defaultOpen ?? false)
   const cancelledRef = React.useRef(false)
   const back = useNativeBackRoot(onOpenChangeComplete)
-  const root = <SwipeContext value={{ enabled: mobile && swipeEnabled && active, active, kind, cancelledRef }}>
+  const root = <SwipeContext value={{ enabled: mobile && swipeEnabled && active, active, kind, swipeDirection, cancelledRef }}>
     <Drawer.Root {...props} swipeDirection={swipeDirection}
       open={active && (props.open ?? uncontrolledOpen)}
       onOpenChange={(next, details) => {
@@ -68,7 +74,7 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
   onPointerDown, onPointerMove, onPointerUp, onPointerCancel,
   onTouchStart, onTouchMove, onTouchEnd, onTouchCancel, onClick, onContextMenu, ...props
 }, ref) {
-  const { enabled, kind, cancelledRef } = React.useContext(SwipeContext)
+  const { enabled, kind, swipeDirection, cancelledRef } = React.useContext(SwipeContext)
   const sequence = React.useRef({ started: false, owned: false, touch: false, retired: false })
   const begin = (admitted: boolean, touch: boolean) => {
     sequence.current = { started: true, owned: admitted, touch, retired: false }
@@ -96,7 +102,7 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
         return
       }
       const admitted = canStartSwipe({ target: event.target, x: event.clientX, y: event.clientY, root: event.currentTarget,
-        enabled, kind, pointerType: event.pointerType })
+        enabled, kind, swipeDirection, pointerType: event.pointerType })
       begin(admitted, event.pointerType === "touch")
       if (admitted) onPointerDown?.(event)
       isolate(event)
@@ -104,7 +110,7 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
     onTouchStart={(event) => {
       const touch = event.touches[0]
       const admitted = !!touch && canStartSwipe({ target: event.target, x: touch.clientX, y: touch.clientY, root: event.currentTarget,
-        enabled, kind, pointerType: "touch", touches: event.touches.length })
+        enabled, kind, swipeDirection, pointerType: "touch", touches: event.touches.length })
       if (!sequence.current.started) begin(admitted, true)
       sequence.current.touch = true
       if (sequence.current.owned) {
@@ -160,14 +166,14 @@ const SwipeViewportElement = React.forwardRef<HTMLDivElement, React.ComponentPro
 })
 
 export function usePageSwipeStart() {
-  const { enabled, kind } = React.useContext(SwipeContext)
+  const { enabled, kind, swipeDirection } = React.useContext(SwipeContext)
   const page = enabled && kind === "page"
   const reservesReply = React.useCallback((event: React.PointerEvent<HTMLElement>) => {
     if (!page || !(event.target instanceof Element)) return false
     const root = event.target.closest<HTMLElement>('[data-swipe-viewport="page"]')
     return !!root && (isSystemSwipeStart(root, event.clientX) || canStartSwipe({ target: event.target, root, x: event.clientX, y: event.clientY,
-      enabled: true, kind: "page", pointerType: event.pointerType }))
-  }, [page])
+      enabled: true, kind: "page", swipeDirection, pointerType: event.pointerType }))
+  }, [page, swipeDirection])
   return { page, reservesReply }
 }
 
