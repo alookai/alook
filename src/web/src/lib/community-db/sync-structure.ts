@@ -16,7 +16,7 @@ import { readCommunityCollectionRow, afterCommunityCollectionWrites } from "./wr
 import type { CommunityThreadResources } from "@/lib/community/forum-feed-window"
 import { retireBotDirectoryScopes } from "@/lib/community/bot-directory-lifecycle"
 import { type CommunityFreshQueryProof, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, ingestResourceProfiles, isProtectedFromQueryWrite, patchRows, pruneCanonicalTypingMembership, publishConfirmedFields, recordEventPatches, recordEventWrites, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof, writeCanonicalProfilePatches } from "./sync-internal"
-import { purgeCommunityChannel, purgeCommunityServer, retireCommunityChannelReading, retireCommunityNotificationScope } from "./sync-retire"
+import { collectChannelScopeIds, purgeCommunityChannel, purgeCommunityServer, retireCommunityChannelReading, retireCommunityNotificationScope } from "./sync-retire"
 import { ingestMessages, publishCommunityEmbeddedMessages, validateCommunityMessagePublication } from "./sync-messages"
 
 export function ingestServers(
@@ -323,23 +323,28 @@ export function publishCommunityMembersSnapshot(queryClient: QueryClient, server
   })
 }
 
-export function publishCommunityChannelMembersSnapshot(queryClient: QueryClient, serverId: string | null, channelId: string, relation: CommunityMemberRelation["relation"], members: readonly CommunityMemberRelation[], proof: CommunityFreshQueryProof, profiles: readonly CommunityResourceProfile[] = []) {
+export function publishCommunityChannelMembersSnapshot(queryClient: QueryClient, serverId: string | null, channelId: string, relation: CommunityMemberRelation["relation"], members: readonly CommunityMemberRelation[], proof: CommunityFreshQueryProof, profiles: readonly CommunityResourceProfile[] = [], options?: { append?: boolean }) {
   return withCommunityQueryProof(queryClient, proof, (registry) => {
     const fullProfiles = profiles.map(profile => CommunityResourceProfileSchema.parse(profile))
     const relations = members.map(member => CommunityMemberRelationSchema.parse(member))
     if (relations.some(member => member.channelId !== channelId || member.relation !== relation)) throw new Error("Member resource scope mismatch")
     if (serverId) void publishCommunityMembersSnapshot(queryClient, serverId, relations.flatMap((member) => member.role === null || member.memberId === null ? [] : [{ ...member, id: member.memberId, role: member.role }]), proof)
     ingestResourceProfiles(registry, fullProfiles, proof)
-    replaceRows(
-      registry,
-      "channelMemberships",
-      relations.map((member) => canonicalChannelMembershipRow(channelId, member.userId, relation, {
-        source: member.source,
-        ...(member.addedBy !== undefined ? { addedBy: member.addedBy } : {}),
-        ...(member.addedAt !== undefined ? { addedAt: member.addedAt } : {}),
-      })),
-      (row) => row.channelId === channelId && row.relation === relation,
-    )
+    const rows = relations.map((member) => canonicalChannelMembershipRow(channelId, member.userId, relation, {
+      source: member.source,
+      ...(member.addedBy !== undefined ? { addedBy: member.addedBy } : {}),
+      ...(member.addedAt !== undefined ? { addedAt: member.addedAt } : {}),
+    }))
+    if (options?.append) {
+      upsertRows(registry, "channelMemberships", rows)
+    } else {
+      replaceRows(
+        registry,
+        "channelMemberships",
+        rows,
+        (row) => row.channelId === channelId && row.relation === relation,
+      )
+    }
     const existingChannel = registry.collections.channels.get(channelId)
     if (existingChannel?.type === "group_dm" && relation === "access") {
       upsertRows(registry, "channels", [canonicalChannelRow({
@@ -365,8 +370,12 @@ export function publishCommunityMemberRemoval(queryClient: QueryClient, memberKe
   if (!collectionRows(registry, "serverMemberships").some((row) => row.id === memberKey && row.memberId === memberId)) return false
   return withCanonicalWriteContext(queryClient, { kind: "event" }, () => {
     const member = collectionRows(registry, "serverMemberships").find(row => row.id === memberKey && row.memberId === memberId)!
+    const channelIds = collectChannelScopeIds(queryClient, member.serverId)
+    const notifyKeys = new Set(collectionRows(registry, "channelMemberships").filter((row) => channelIds.has(row.channelId) && row.userId === member.userId && row.relation === "notify").map((row) => row.id))
     void retireBotDirectoryScopes(registry, [{ kind: "bot-server", botId: member.userId, id: member.serverId }]).catch(error => console.error("Bot directory retirement failed", error))
     deleteRows(registry, "serverMemberships", (row) => row.id === memberKey && row.memberId === memberId, [memberKey], [memberKey])
+    deleteRows(registry, "channelMemberships", (row) => channelIds.has(row.channelId) && row.userId === member.userId && row.relation === "notify", notifyKeys)
+    deleteRows(registry, "channelMemberships", (row) => channelIds.has(row.channelId) && row.userId === member.userId && row.relation === "access")
     return true
   })
 }

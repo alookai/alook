@@ -157,7 +157,7 @@ function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(
         const result = await origin.request<SendMessageResult>(token, `/api/community/channels/${scope.id}/messages`, {
           method: "POST", signal, assertActive: assertCommand ?? assertActive,
           body: JSON.stringify({ content, replyToId: replyTo?.id ?? replyToId,
-            mentionType: "serverId" in args ? args.mentionType : undefined,
+            mentionType: args.mentionType,
             attachments: attachments?.map((attachment) => attachment.id), nonce }),
         })
         await origin.registry!.collections.messages.preload()

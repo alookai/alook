@@ -1144,6 +1144,28 @@ describe("decision card message-handler boundaries", () => {
     expect(mockListMembers).not.toHaveBeenCalled()
     expect(mockGetPrivateChannelAudienceUserIds).not.toHaveBeenCalled()
   })
+
+  it("fans out @everyone mentionType in group_dm to all other group members excluding author", async () => {
+    mockGetPrivateChannelAudienceUserIds.mockResolvedValueOnce(["u_author", "u_alice", "u_bob"])
+    mockGetMessage.mockResolvedValueOnce(messageRow({ id: "msg_grp_1", channelId: "grp_1", authorId: "u_author", content: "@everyone check in", mentionType: "everyone" }))
+
+    const res = await createCommunityMessage({
+      db: {} as never,
+      authorId: "u_author",
+      authorKind: "human",
+      target: { kind: "group_dm", channelId: "grp_1" },
+      body: { content: "@everyone check in", mentionType: "everyone" },
+      source: "web",
+    })
+
+    expect(res.ok).toBe(true)
+    const createCall = mockCreateMessage.mock.calls.at(-1)![1]
+    expect(createCall.mentionType).toBe("everyone")
+    expect(createCall.mentions).toEqual([
+      { userId: "u_alice", kind: "mention" },
+      { userId: "u_bob", kind: "mention" },
+    ])
+  })
 })
 
 describe("trusted message binding", () => {

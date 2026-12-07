@@ -3,8 +3,9 @@ import { completeCommunityPublication } from "@/lib/community-db/sync"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 
-import { useCallback,useMemo } from "react"
-import { useMutation,useQuery,useQueryClient,type QueryClient,type QueryFunctionContext,type UseQueryResult } from "@tanstack/react-query"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { createStore, useSelector } from "@tanstack/react-store"
+import { useMutation, useMutationState, useQuery, useQueryClient, type Query, type QueryClient, type QueryFunctionContext, type QueryKey, type UseQueryResult } from "@tanstack/react-query"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { MAX_MEMBERS_PAGE_SIZE, parseCommunityServerMembersRead, type CommunityMembersRead, type CommunityRole, type CommunityMemberRelation, type CommunityResourceProfile } from "@alook/shared"
@@ -12,17 +13,19 @@ import type { CommunityProfile, CommunityUserCore, Presence } from "@/lib/commun
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { getMemberReadState, useCanonicalProfilesProjection, useServerMemberProjection, useChannelRosterProjection } from "@/lib/community-db/projections"
-import { captureCommunityLiveSnapshotToken,assertCommunityLiveSnapshotTokenCurrent,publishCommunityChannelMembersSnapshot,publishCommunityMembersSnapshot,retireCommunityChannelReading,setCanonicalCommunityChannelMember } from "@/lib/community-db/sync"
+import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityChannelMembersSnapshot, publishCommunityMembersSnapshot, retireCommunityChannelReading, setCanonicalCommunityChannelMember } from "@/lib/community-db/sync"
 import { channelMembershipKey, type ChannelMembershipRow } from "@/lib/community-db/schema"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { beginCommunityProfileSeed, communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/profile-seed"
 import { readCommunityProfile } from "@/lib/community/profile-read"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
+import { SEARCH_DEBOUNCE_MS } from "./use-server-members"
 import type { ChannelRosterWindow, AddableMembersWindow } from "@/lib/community/directory-window-persistence"
 
 export type ChannelMember = CommunityUserCore & Pick<CommunityMemberRelation, "userId" | "isCreator"> & Pick<CommunityResourceProfile, "statusEmoji" | "statusText"> & {
   id: string
+  nickname?: string | null
   sub: string
   role: CommunityRole | null
   status: Presence
@@ -34,44 +37,214 @@ export type ChannelMember = CommunityUserCore & Pick<CommunityMemberRelation, "u
 
 type AddableMember = Pick<ChannelMember, "userId" | "avatar" | "avatarVersion"> & { [Field in "name" | "discriminator"]: ChannelMember[Field] | null }
 
-function channelMembersOptions(client: QueryClient, channelId: string, serverId?: string, relation?: "access" | "notify") {
-  const queryKey = communityKeys.channelMembers(channelId, relation ?? "access")
-  return {
-    queryKey,
-    queryFn: async ({ signal }: { signal: AbortSignal }): Promise<ChannelRosterWindow> => {
-      const token = captureCommunityLiveSnapshotToken(client, channelId), registry = token.registry!
-      const resource = client.getQueryCache().find({ queryKey, exact: true })
-      const assert = () => {
-        assertCommunityLiveSnapshotTokenCurrent(client, token, signal)
-        if (resource && client.getQueryCache().find({ queryKey, exact: true }) !== resource) throw new DOMException("Retired channel roster", "AbortError")
+function isChannelMembersQuery(query: Query) {
+  const key = query.queryKey
+  return key[0] === "community" && key[1] === "channel" && typeof key[2] === "string" && key[3] === "members"
+}
+
+function isChannelAddableMembersQuery(query: Query) {
+  const key = query.queryKey
+  return key[0] === "community" && key[1] === "channel" && typeof key[2] === "string" && key[3] === "addable-members"
+}
+
+function channelWindowBelongsToServer(client: QueryClient, query: Query, serverId: string) {
+  const data = query.state.data as { serverId?: string | null } | undefined
+  if (data) return data.serverId === serverId
+  const channelId = query.queryKey[2]
+  if (typeof channelId !== "string") return false
+  const registry = getCommunityDbRegistry(client)
+  if (registry?.collections.channels.get(channelId)?.serverId === serverId) return true
+  return registry?.runtime.ws.get().channelAccessScopes.get(channelId)?.serverId === serverId
+}
+
+function cancelAndInvalidateChannelQuery(client: QueryClient, query: Query) {
+  const original = captureCommunityLiveSnapshotToken(client)
+  void client.cancelQueries({ queryKey: query.queryKey, exact: true }).then(() => {
+    assertCommunityLiveSnapshotTokenCurrent(client, original, undefined)
+    if (client.getQueryCache().find({ queryKey: query.queryKey, exact: true }) === query) {
+      return client.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+    }
+  }).catch(() => undefined)
+}
+
+export function findServerChannelMemberQueries(client: QueryClient, serverId: string): Query[] {
+  return client.getQueryCache().findAll({ queryKey: [...communityKeys.all, "channel"] }).filter((query) =>
+    (isChannelMembersQuery(query) || isChannelAddableMembersQuery(query))
+    && channelWindowBelongsToServer(client, query, serverId),
+  )
+}
+
+export function patchChannelMemberWindowsOnServerLeave(client: QueryClient, serverId: string, userId: string) {
+  for (const query of findServerChannelMemberQueries(client, serverId)) {
+    if (isChannelMembersQuery(query)) {
+      const current = query.state.data as ChannelRosterWindow | undefined
+      if (!current) {
+        if (query.state.fetchStatus === "fetching") cancelAndInvalidateChannelQuery(client, query)
+        continue
       }
-      assert()
-      await registry.ready
-      await Promise.all([registry.collections.channelMemberships.preload(), registry.collections.serverMemberships.preload()])
-      const auxiliaryReadEpoch = await registry.captureAuxiliaryReadEpoch()
-      assert()
-      const channel = registry.collections.channels.get(channelId)
-      const scopeId = serverId ?? channel?.serverId ?? (channel?.type === "dm" || channel?.type === "group_dm" ? null : undefined)
-      if (scopeId === undefined) throw new DOMException("Missing channel roster scope", "AbortError")
-      const dimension = relation ?? "access"
-      const response = await apiFetch<CommunityMembersRead>("/api/community/channels/" + encodeURIComponent(channelId) + "/members?relation=" + dimension, communityRequestOptions(client, token, signal, assert))
-      assert()
-      const resources = response
-      await publishCommunityChannelMembersSnapshot(client, scopeId, channelId, dimension, resources.members, { token, signal }, resources.profiles)
-      assert()
-      return { serverId: scopeId, relation: dimension, creatorIds: resources.members.filter(member => member.isCreator).map(member => member.userId), members: resources.members.map(({ memberId, userId }) => ({ id: memberId ?? userId, userId })), observed: true, ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}) }
-    },
+      const nextMembers = current.members.filter((member) => member.userId !== userId)
+      const nextCreators = current.creatorIds.filter((id) => id !== userId)
+      const changed = nextMembers.length !== current.members.length || nextCreators.length !== current.creatorIds.length
+      if (changed) {
+        client.setQueryData<ChannelRosterWindow>(query.queryKey, {
+          ...current,
+          members: nextMembers,
+          creatorIds: nextCreators,
+        })
+      }
+      if (changed || current.hasMore || query.queryKey[5] === "search") {
+        void client.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: "active" }, { cancelRefetch: false })
+      }
+    } else if (isChannelAddableMembersQuery(query)) {
+      const current = query.state.data as AddableMembersWindow | undefined
+      if (!current) {
+        if (query.state.fetchStatus === "fetching") cancelAndInvalidateChannelQuery(client, query)
+        continue
+      }
+      const nextMembers = current.members.filter((member) => member.userId !== userId)
+      const changed = nextMembers.length !== current.members.length
+      if (changed) {
+        client.setQueryData<AddableMembersWindow>(query.queryKey, {
+          ...current,
+          members: nextMembers,
+        })
+      }
+      if (changed || current.hasMore || query.queryKey[4] === "search") {
+        void client.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: "active" }, { cancelRefetch: false })
+      }
+    }
   }
 }
 
-async function addableMembersQueryFn(serverId: string, channelId: string, context: QueryFunctionContext): Promise<AddableMembersWindow> {
-  const original = captureCommunityLiveSnapshotToken(context.client, channelId)
-  const registry = original.registry!
-  const queryKey = communityKeys.channelAddableMembers(channelId)
-  const resource = context.client.getQueryCache().find({ queryKey, exact: true })
+export function patchChannelMemberKickWindows(
+  client: QueryClient,
+  resources: readonly Query[],
+  memberId: string,
+  userId?: string,
+) {
+  for (const query of resources) {
+    if (client.getQueryCache().find({ queryKey: query.queryKey, exact: true }) !== query) continue
+    if (isChannelMembersQuery(query)) {
+      const current = query.state.data as ChannelRosterWindow | undefined
+      if (!current) continue
+      const removedUserIds = new Set<string>(userId ? [userId] : [])
+      for (const member of current.members) {
+        if (member.id === memberId) removedUserIds.add(member.userId)
+      }
+      const nextMembers = current.members.filter((member) => member.id !== memberId && !removedUserIds.has(member.userId))
+      const nextCreators = current.creatorIds.filter((id) => !removedUserIds.has(id))
+      if (nextMembers.length !== current.members.length || nextCreators.length !== current.creatorIds.length) {
+        client.setQueryData<ChannelRosterWindow>(query.queryKey, {
+          ...current,
+          members: nextMembers,
+          creatorIds: nextCreators,
+        })
+      }
+    } else if (isChannelAddableMembersQuery(query)) {
+      const current = query.state.data as AddableMembersWindow | undefined
+      if (!current) continue
+      const nextMembers = current.members.filter((member) => member.id !== memberId && (!userId || member.userId !== userId))
+      if (nextMembers.length !== current.members.length) {
+        client.setQueryData<AddableMembersWindow>(query.queryKey, {
+          ...current,
+          members: nextMembers,
+        })
+      }
+    }
+  }
+}
+
+export function invalidateChannelAddableMembersForServer(client: QueryClient, serverId: string) {
+  for (const query of findServerChannelMemberQueries(client, serverId)) {
+    if (!isChannelAddableMembersQuery(query)) continue
+    void client.invalidateQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+  }
+}
+
+function buildChannelMembersPath(channelId: string, dimension: "access" | "notify", opts?: { cursor?: string; q?: string }) {
+  const params = new URLSearchParams({ relation: dimension })
+  if (opts?.cursor) params.set("cursor", opts.cursor)
+  if (opts?.q) params.set("q", opts.q)
+  return "/api/community/channels/" + encodeURIComponent(channelId) + "/members?" + params.toString()
+}
+
+async function fetchChannelMembersPage(
+  client: QueryClient,
+  channelId: string,
+  serverId: string | undefined,
+  relation: "access" | "notify",
+  queryKey: QueryKey,
+  signal: AbortSignal | undefined,
+  opts?: { cursor?: string; q?: string; append?: boolean },
+): Promise<ChannelRosterWindow> {
+  const token = captureCommunityLiveSnapshotToken(client, channelId), registry = token.registry!
+  const resource = client.getQueryCache().find({ queryKey, exact: true })
   const assert = () => {
-    assertCommunityLiveSnapshotTokenCurrent(context.client, original, context.signal)
-    if (resource && context.client.getQueryCache().find({ queryKey, exact: true }) !== resource) throw new DOMException("Retired addable members", "AbortError")
+    assertCommunityLiveSnapshotTokenCurrent(client, token, signal)
+    if (resource && client.getQueryCache().find({ queryKey, exact: true }) !== resource) throw new DOMException("Retired channel roster", "AbortError")
+  }
+  assert()
+  await registry.ready
+  await Promise.all([registry.collections.channelMemberships.preload(), registry.collections.serverMemberships.preload()])
+  const auxiliaryReadEpoch = await registry.captureAuxiliaryReadEpoch()
+  assert()
+  const channel = registry.collections.channels.get(channelId)
+  const scopeId = serverId ?? channel?.serverId ?? (channel?.type === "dm" || channel?.type === "group_dm" ? null : undefined)
+  if (scopeId === undefined) throw new DOMException("Missing channel roster scope", "AbortError")
+  const response = await apiFetch<CommunityMembersRead>(
+    buildChannelMembersPath(channelId, relation, { cursor: opts?.cursor, q: opts?.q }),
+    communityRequestOptions(client, token, signal, assert),
+  )
+  assert()
+  const resources = response
+  await publishCommunityChannelMembersSnapshot(
+    client,
+    scopeId,
+    channelId,
+    relation,
+    resources.members,
+    { token, signal },
+    resources.profiles,
+    opts?.append ? { append: true } : undefined,
+  )
+  assert()
+  const hasMore = Boolean(resources.page?.hasMore && resources.page.nextCursor)
+  return {
+    serverId: scopeId,
+    relation,
+    creatorIds: resources.members.filter(member => member.isCreator).map(member => member.userId),
+    members: resources.members.map(({ memberId, userId }) => ({ id: memberId ?? userId, userId })),
+    ...(hasMore ? { hasMore: true, cursor: resources.page!.nextCursor! } : {}),
+    observed: true,
+    ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}),
+  }
+}
+
+function channelMembersOptions(client: QueryClient, channelId: string, serverId?: string, relation?: "access" | "notify", search = "") {
+  const dimension = relation ?? "access"
+  const baseKey = communityKeys.channelMembers(channelId, dimension)
+  const queryKey: QueryKey = search ? [...baseKey, "search", search] as const : baseKey
+  return {
+    queryKey,
+    queryFn: ({ signal }: { signal: AbortSignal }): Promise<ChannelRosterWindow> =>
+      fetchChannelMembersPage(client, channelId, serverId, dimension, queryKey, signal, search ? { q: search, append: true } : undefined),
+  }
+}
+
+async function fetchAddableMembersPage(
+  client: QueryClient,
+  serverId: string,
+  channelId: string,
+  queryKey: QueryKey,
+  signal: AbortSignal | undefined,
+  opts?: { cursor?: string; q?: string },
+): Promise<AddableMembersWindow> {
+  const original = captureCommunityLiveSnapshotToken(client, channelId)
+  const registry = original.registry!
+  const resource = client.getQueryCache().find({ queryKey, exact: true })
+  const assert = () => {
+    assertCommunityLiveSnapshotTokenCurrent(client, original, signal)
+    if (resource && client.getQueryCache().find({ queryKey, exact: true }) !== resource) throw new DOMException("Retired addable members", "AbortError")
   }
   assert()
   await registry.ready
@@ -80,45 +253,167 @@ async function addableMembersQueryFn(serverId: string, channelId: string, contex
   assert()
   const profileSnapshot = beginCommunityProfileSeed(registry)
   const params = new URLSearchParams({ excludeChannelId: channelId, limit: String(MAX_MEMBERS_PAGE_SIZE) })
-  const path = "/api/community/servers/" + encodeURIComponent(serverId) + "/members?" + params.toString()
+  if (opts?.cursor) params.set("cursor", opts.cursor)
+  if (opts?.q) params.set("q", opts.q)
+  const path = "/api/community/servers/" + encodeURIComponent(serverId) + "/members" + (opts?.q ? "/search" : "") + "?" + params.toString()
   const data = parseCommunityServerMembersRead(
-    await apiFetch<unknown>(path, communityRequestOptions(context.client, original, context.signal, assert)),
+    await apiFetch<unknown>(path, communityRequestOptions(client, original, signal, assert)),
     serverId,
     registry.accountId!,
-    false,
+    Boolean(opts?.q),
   )
   assert()
-  await writeCommunityProfilePatches(data.members.map((member) => communityUserProfilePatch(member.userId, member)), registry, { snapshot: profileSnapshot })
-  await publishCommunityMembersSnapshot(context.client, serverId, data.members, { token: original, signal: context.signal })
+  await writeCommunityProfilePatches(
+    data.members.map((member) => communityUserProfilePatch(member.userId, { ...member, ...(member.isBot ? { kind: "bot" as const } : {}) })),
+    registry,
+    { snapshot: profileSnapshot },
+  )
+  await publishCommunityMembersSnapshot(client, serverId, data.members, { token: original, signal })
   assert()
-  return { serverId, relation: "access", members: data.members.map(({ id, userId }) => ({ id, userId })), observed: true, ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}) }
+  const hasMore = Boolean(data.hasMore && data.cursor)
+  return {
+    serverId,
+    relation: "access",
+    members: data.members.map(({ id, userId }) => ({ id, userId })),
+    ...(hasMore ? { hasMore: true, cursor: data.cursor! } : {}),
+    observed: true,
+    ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}),
+  }
+}
+
+function addableMembersQueryFn(serverId: string, channelId: string, queryKey: QueryKey, search = "") {
+  return (context: QueryFunctionContext): Promise<AddableMembersWindow> =>
+    fetchAddableMembersPage(context.client, serverId, channelId, queryKey, context.signal, search ? { q: search } : undefined)
+}
+
+function mergeRosterWindows(current: ChannelRosterWindow, next: ChannelRosterWindow): ChannelRosterWindow {
+  const seen = new Set(current.members.map((member) => member.userId))
+  const members = [...current.members]
+  for (const member of next.members) {
+    if (seen.has(member.userId)) continue
+    seen.add(member.userId)
+    members.push(member)
+  }
+  const creatorSet = new Set([...current.creatorIds, ...next.creatorIds])
+  const { hasMore: _prevHasMore, cursor: _prevCursor, ...rest } = current
+  return {
+    ...rest,
+    members,
+    creatorIds: [...creatorSet],
+    ...(next.hasMore && next.cursor ? { hasMore: true, cursor: next.cursor } : {}),
+    observed: current.observed ?? next.observed,
+  }
+}
+
+function mergeAddableWindows(current: AddableMembersWindow, next: AddableMembersWindow): AddableMembersWindow {
+  const seen = new Set(current.members.map((member) => member.userId))
+  const members = [...current.members]
+  for (const member of next.members) {
+    if (seen.has(member.userId)) continue
+    seen.add(member.userId)
+    members.push(member)
+  }
+  const { hasMore: _prevHasMore, cursor: _prevCursor, ...rest } = current
+  return {
+    ...rest,
+    members,
+    ...(next.hasMore && next.cursor ? { hasMore: true, cursor: next.cursor } : {}),
+    observed: current.observed ?? next.observed,
+  }
 }
 
 type ChannelMembersResult = Omit<UseQueryResult<ChannelRosterWindow>, "data"> & {
   data: { members: ChannelMember[] } | undefined
-  members: ChannelMember[]; profiles: ReadonlyMap<string, CommunityProfile>; loading: boolean; failed: boolean; observed: boolean; isCurrentRead: () => boolean
+  members: ChannelMember[]
+  profiles: ReadonlyMap<string, CommunityProfile>
+  loading: boolean
+  failed: boolean
+  observed: boolean
+  isCurrentRead: () => boolean
+  hasMore: boolean
+  loadingMore: boolean
+  loadMore: () => void
+  isSearching: boolean
+  searchQuery: string
+  searchMembers: (q: string) => void
 }
 
 export function useChannelMembers(channelId: string, enabled = true, serverId?: string, relation?: "access" | "notify"): ChannelMembersResult {
   const client = useQueryClient()
   const active = enabled && !!channelId
-  const query = useQuery({ ...channelMembersOptions(client, channelId, serverId, relation), enabled: active, subscribed: active })
-  const rosterProjection = useChannelRosterProjection(active ? channelId : "", query.data?.relation ?? relation ?? "access")
+  const dimension = relation ?? "access"
+  const source = useCommunityViewSource(`channel-members-hook:${channelId}:${dimension}`, active)
+  const intent = useMemo(() => createStore({ channelId, dimension, query: "", debounced: "" }), [channelId, dimension])
+  const searchIntent = useSelector(intent, (state) => state)
+  useEffect(() => {
+    if (!active || searchIntent.query === searchIntent.debounced) return
+    const assert = source.tryCapture()
+    if (!assert) return
+    const timer = setTimeout(() => {
+      try { assert() } catch { return }
+      intent.setState((state) => state.query === searchIntent.query ? { ...state, debounced: state.query } : state)
+    }, SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [active, intent, searchIntent.debounced, searchIntent.query, source, source.signal])
+
+  const baseOptions = channelMembersOptions(client, channelId, serverId, dimension)
+  const query = useQuery({ ...baseOptions, enabled: active, subscribed: active })
+  const searching = active && searchIntent.query.length > 0
+  const searchReady = searching && searchIntent.query === searchIntent.debounced
+  const searchOptions = channelMembersOptions(client, channelId, serverId, dimension, searchIntent.debounced || "__none__")
+  const searchQueryResult = useQuery({
+    ...searchOptions,
+    enabled: searchReady,
+    subscribed: searchReady,
+    retry: false,
+  })
+  const activeQuery = searching ? searchQueryResult : query
+  const activeQueryKey = searching ? searchOptions.queryKey : baseOptions.queryKey
+  const activeWindow = searching ? (searchReady ? searchQueryResult.data : undefined) : query.data
+
+  const resolvedServerId = activeWindow?.serverId === null ? null : activeWindow?.serverId ?? query.data?.serverId ?? serverId ?? null
+  const pendingKickMemberIds = useMutationState({
+    filters: { mutationKey: ["community", "member-command"], status: "pending" },
+    select: (mutation) => {
+      const variables = mutation.state.variables as { kind?: string; input?: { serverId?: string; memberId?: string } } | undefined
+      return variables?.kind === "kick" && resolvedServerId && variables.input?.serverId === resolvedServerId ? variables.input.memberId : undefined
+    },
+  })
+  const pendingKickSet = useMemo(
+    () => new Set(pendingKickMemberIds.filter((id): id is string => typeof id === "string")),
+    [pendingKickMemberIds],
+  )
+
+  const rosterProjection = useChannelRosterProjection(active ? channelId : "", activeWindow?.relation ?? dimension)
   const roster = rosterProjection.data
-  const rosterUserIds = useMemo(() => roster?.map((member) => member.userId) ?? [], [roster])
+  const rosterByUserId = useMemo(() => new Map((roster ?? []).map((row) => [row.userId, row])), [roster])
+  const effectiveWindowMembers = useMemo(
+    () => (activeWindow?.members ?? []).filter((identity) => !pendingKickSet.has(identity.id)),
+    [activeWindow?.members, pendingKickSet],
+  )
+  const rosterUserIds = useMemo(
+    () => searching ? effectiveWindowMembers.map((member) => member.userId) : (roster?.map((member) => member.userId) ?? []),
+    [effectiveWindowMembers, roster, searching],
+  )
   const profileProjection = useCanonicalProfilesProjection(rosterUserIds)
   const profiles = profileProjection.data
-  const membershipProjection = useServerMemberProjection(query.data?.serverId === null ? null : query.data?.serverId ?? serverId ?? null, rosterUserIds)
+  const membershipProjection = useServerMemberProjection(resolvedServerId, rosterUserIds)
   const membershipByUserId = useMemo(
     () => new Map((membershipProjection.data ?? []).map((member) => [member.userId, member])),
     [membershipProjection.data],
   )
-  const rosterUserIdSet = useMemo(() => new Set(rosterUserIds), [rosterUserIds])
+  const rosterUserIdSet = useMemo(() => new Set((roster ?? []).map((member) => member.userId)), [roster])
   const members = useMemo<ChannelMember[]>(() => {
-    const creatorSet = new Set(query.data?.creatorIds ?? [])
-    return (roster ?? []).flatMap((participant) => {
+    const creatorSet = new Set(activeWindow?.creatorIds ?? [])
+    const sourceRows = searching
+      ? effectiveWindowMembers.flatMap((identity) => {
+          const row = rosterByUserId.get(identity.userId)
+          return row ? [row] : []
+        })
+      : (roster ?? [])
+    return sourceRows.flatMap((participant) => {
       const member = membershipByUserId.get(participant.userId)
-      if (query.data?.serverId !== null && !member?.memberId) return []
+      if (resolvedServerId !== null && !member?.memberId) return []
       if (!profileProjection.resourceProfiles.has(participant.userId)) return []
       const rawProfile = profiles.get(participant.userId)
       const profile = readCommunityProfile(rawProfile, participant.userId)
@@ -126,6 +421,7 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
         id: member?.memberId ?? participant.userId,
         userId: participant.userId,
         name: member?.nickname ?? profile.name,
+        ...(member?.nickname ? { nickname: member.nickname } : {}),
         discriminator: profile.discriminator,
         avatar: profile.avatar,
         avatarVersion: profile.avatarVersion,
@@ -141,43 +437,176 @@ export function useChannelMembers(channelId: string, enabled = true, serverId?: 
         ...(participant.addedAt !== undefined ? { addedAt: participant.addedAt } : {}),
       }]
     })
-  }, [profiles, profileProjection.resourceProfiles, membershipByUserId, roster, query.data?.serverId, query.data?.creatorIds])
+  }, [activeWindow?.creatorIds, effectiveWindowMembers, membershipByUserId, profileProjection.resourceProfiles, profiles, resolvedServerId, roster, rosterByUserId, searching])
+
   const projections = useMemo(
-    () => query.data?.serverId === null ? [rosterProjection, profileProjection] : [rosterProjection, membershipProjection, profileProjection],
-    [membershipProjection, profileProjection, query.data?.serverId, rosterProjection],
+    () => resolvedServerId === null ? [rosterProjection, profileProjection] : [rosterProjection, membershipProjection, profileProjection],
+    [membershipProjection, profileProjection, resolvedServerId, rosterProjection],
   )
   const complete = useMemo(() => (
-    !!query.data && projections.every(projection => projection.isReady && projection.isEnabled && !projection.isError)
-    && query.data.members.every(identity => rosterUserIdSet.has(identity.userId))
-    && (roster ?? []).every(row => profileProjection.resourceProfiles.has(row.userId)
-      && (query.data?.serverId === null || Boolean(membershipByUserId.get(row.userId)?.memberId)))
-  ), [membershipByUserId, profileProjection.resourceProfiles, projections, query.data, roster, rosterUserIdSet])
+    !!activeWindow && projections.every(projection => projection.isReady && projection.isEnabled && !projection.isError)
+    && effectiveWindowMembers.every(identity => rosterUserIdSet.has(identity.userId)
+      && profileProjection.resourceProfiles.has(identity.userId)
+      && (resolvedServerId === null || Boolean(membershipByUserId.get(identity.userId)?.memberId)))
+    && (searching || (roster ?? []).every(row => profileProjection.resourceProfiles.has(row.userId)
+      && (resolvedServerId === null || Boolean(membershipByUserId.get(row.userId)?.memberId))))
+  ), [activeWindow, effectiveWindowMembers, membershipByUserId, profileProjection.resourceProfiles, projections, resolvedServerId, roster, rosterUserIdSet, searching])
   const nonViewerUserIds = useMemo(
     () => rosterUserIds.filter((userId) => userId !== rosterProjection.registry?.accountId),
     [rosterProjection.registry?.accountId, rosterUserIds],
   )
-  const readState = getMemberReadState(active, { pending: !complete && (!query.data || query.isRefetching), failed: !complete
-    && (query.isError && !query.isFetching || !!query.data && projections.every(projection => projection.isReady)) }, projections, nonViewerUserIds, profileProjection.resourceProfiles)
+  const readState = getMemberReadState(
+    active,
+    {
+      pending: !complete && (!activeWindow || activeQuery.isRefetching),
+      failed: !complete && (!searching || searchReady)
+        && (activeQuery.isError && !activeQuery.isFetching || !!activeWindow && projections.every(projection => projection.isReady)),
+    },
+    projections,
+    nonViewerUserIds,
+    profileProjection.resourceProfiles,
+  )
   const data = useMemo(() => active && complete ? { members } : undefined, [active, complete, members])
+
+  const [loadingMoreState, setLoadingMoreState] = useState<{ key: string; active: boolean }>({ key: "", active: false })
+  const loadingMoreRef = useRef(false)
+  const activeKeyId = `${channelId}:${dimension}:${searching ? searchIntent.debounced : ""}`
+  const loadingMore = loadingMoreState.key === activeKeyId && loadingMoreState.active
+  const hasMore = Boolean(active && (!searching || searchReady) && activeWindow?.hasMore && activeWindow.cursor)
+  const nextCursor = activeWindow?.cursor
+  const activeSearchTerm = searching ? searchIntent.debounced : undefined
+
+  const loadMore = useCallback(() => {
+    if (!active || !hasMore || !nextCursor || loadingMoreRef.current) return
+    const assert = source.tryCapture()
+    if (!assert) return
+    loadingMoreRef.current = true
+    setLoadingMoreState({ key: activeKeyId, active: true })
+    const keySnapshot = activeQueryKey
+    void fetchChannelMembersPage(
+      client,
+      channelId,
+      serverId,
+      dimension,
+      keySnapshot,
+      assert.signal,
+      { cursor: nextCursor, ...(activeSearchTerm ? { q: activeSearchTerm } : {}), append: true },
+    ).then((nextPage) => {
+      try { assert() } catch { return }
+      client.setQueryData<ChannelRosterWindow>(keySnapshot, (current) => current ? mergeRosterWindows(current, nextPage) : nextPage)
+    }).catch(() => undefined).finally(() => {
+      loadingMoreRef.current = false
+      setLoadingMoreState((current) => current.key === activeKeyId ? { key: activeKeyId, active: false } : current)
+    })
+  }, [active, activeKeyId, activeQueryKey, activeSearchTerm, channelId, client, dimension, hasMore, nextCursor, serverId, source])
+
+  const searchMembers = useCallback((nextQuery: string) => {
+    const assert = source.tryCapture()
+    if (!assert) return
+    intent.setState((state) => {
+      const trimmed = nextQuery.trim()
+      return state.query === trimmed ? state : { ...state, query: trimmed, debounced: trimmed ? state.debounced : "" }
+    })
+  }, [intent, source])
+
   const isCurrentRead = useCallback(() => {
-    const state = client.getQueryState<ChannelRosterWindow>(communityKeys.channelMembers(channelId, relation ?? "access"))
+    const state = client.getQueryState<ChannelRosterWindow>(activeQueryKey)
     return active && complete && getCommunityDbRegistry(client) === profileProjection.registry && state?.status === "success"
-      && !state.isInvalidated && state.data === query.data && state.data?.observed === true
-  }, [active, channelId, client, complete, profileProjection.registry, query.data, relation])
-  return { ...query, data, members: active ? members : [], profiles, ...readState, observed: isCurrentRead(), isCurrentRead }
+      && !state.isInvalidated && state.data === activeWindow && state.data?.observed === true
+  }, [active, activeQueryKey, activeWindow, client, complete, profileProjection.registry])
+
+  return {
+    ...activeQuery,
+    data,
+    members: active ? members : [],
+    profiles,
+    ...readState,
+    observed: isCurrentRead(),
+    isCurrentRead,
+    hasMore,
+    loadingMore,
+    loadMore,
+    isSearching: searching,
+    searchQuery: searching ? searchIntent.query : "",
+    searchMembers,
+  }
 }
 
-type AddableMembersResult = Omit<UseQueryResult<AddableMembersWindow>, "data"> & { data: { members: AddableMember[] } | undefined; members: AddableMember[]; observed: boolean; isCurrentRead: () => boolean }
+type AddableMembersResult = Omit<UseQueryResult<AddableMembersWindow>, "data"> & {
+  data: { members: AddableMember[] } | undefined
+  members: AddableMember[]
+  observed: boolean
+  failed: boolean
+  isCurrentRead: () => boolean
+  hasMore: boolean
+  loadingMore: boolean
+  loadMore: () => void
+  isSearching: boolean
+  searchQuery: string
+  searchMembers: (q: string) => void
+}
 
 export function useAddableMembers(serverId: string, channelId: string, enabled = true): AddableMembersResult {
   const client = useQueryClient()
   const active = enabled && !!serverId && !!channelId
-  const query = useQuery({ queryKey: communityKeys.channelAddableMembers(channelId), queryFn: (context) => addableMembersQueryFn(serverId, channelId, context), enabled: active, subscribed: active })
-  const ids = useMemo(() => query.data?.members ?? [], [query.data?.members])
+  const source = useCommunityViewSource(`addable-members:${serverId}:${channelId}`, active)
+  const intent = useMemo(() => createStore({ serverId, channelId, query: "", debounced: "" }), [serverId, channelId])
+  const searchIntent = useSelector(intent, (state) => state)
+  useEffect(() => {
+    if (!active || searchIntent.query === searchIntent.debounced) return
+    const assert = source.tryCapture()
+    if (!assert) return
+    const timer = setTimeout(() => {
+      try { assert() } catch { return }
+      intent.setState((state) => state.query === searchIntent.query ? { ...state, debounced: state.query } : state)
+    }, SEARCH_DEBOUNCE_MS)
+    return () => clearTimeout(timer)
+  }, [active, intent, searchIntent.debounced, searchIntent.query, source, source.signal])
+
+  const baseKey = communityKeys.channelAddableMembers(channelId)
+  const query = useQuery({
+    queryKey: baseKey,
+    queryFn: addableMembersQueryFn(serverId, channelId, baseKey),
+    enabled: active,
+    subscribed: active,
+  })
+  const searching = active && searchIntent.query.length > 0
+  const searchReady = searching && searchIntent.query === searchIntent.debounced
+  const searchKey = useMemo(
+    () => [...baseKey, "search", searchIntent.debounced || "__none__"] as const,
+    [baseKey, searchIntent.debounced],
+  )
+  const searchQueryResult = useQuery({
+    queryKey: searchKey,
+    queryFn: addableMembersQueryFn(serverId, channelId, searchKey, searchIntent.debounced),
+    enabled: searchReady,
+    subscribed: searchReady,
+    retry: false,
+  })
+  const activeQuery = searching ? searchQueryResult : query
+  const activeQueryKey = searching ? searchKey : baseKey
+  const activeWindow = searching ? (searchReady ? searchQueryResult.data : undefined) : query.data
+
+  const pendingKickMemberIds = useMutationState({
+    filters: { mutationKey: ["community", "member-command"], status: "pending" },
+    select: (mutation) => {
+      const variables = mutation.state.variables as { kind?: string; input?: { serverId?: string; memberId?: string } } | undefined
+      return variables?.kind === "kick" && variables.input?.serverId === serverId ? variables.input.memberId : undefined
+    },
+  })
+  const pendingKickSet = useMemo(
+    () => new Set(pendingKickMemberIds.filter((id): id is string => typeof id === "string")),
+    [pendingKickMemberIds],
+  )
+
+  const ids = useMemo(
+    () => (activeWindow?.members ?? []).filter((identity) => !pendingKickSet.has(identity.id)),
+    [activeWindow?.members, pendingKickSet],
+  )
   const idUserIds = useMemo(() => ids.map((member) => member.userId), [ids])
   const profileProjection = useCanonicalProfilesProjection(idUserIds)
   const membershipProjection = useServerMemberProjection(serverId, idUserIds)
-  const rosterProjection = useChannelRosterProjection(channelId, query.data?.relation ?? "access")
+  const rosterProjection = useChannelRosterProjection(channelId, activeWindow?.relation ?? "access")
   const profiles = profileProjection.data
   const memberships = useMemo(() => membershipProjection.data ?? [], [membershipProjection.data])
   const membershipByUserId = useMemo(
@@ -194,17 +623,78 @@ export function useAddableMembers(serverId: string, channelId: string, enabled =
       return [{ userId: identity.userId, name: member.nickname ?? profile.name, discriminator: profile.discriminator, avatar: profile.avatar, avatarVersion: profile.avatarVersion }]
     })
   }, [ids, profiles, profileProjection.resourceProfiles, membershipByUserId, roster])
+  const projections = useMemo(
+    () => [profileProjection, membershipProjection, rosterProjection],
+    [membershipProjection, profileProjection, rosterProjection],
+  )
   const complete = useMemo(() => (
-    !!query.data && [profileProjection, membershipProjection, rosterProjection].every(projection => projection.isReady && projection.isEnabled && !projection.isError)
+    !!activeWindow && projections.every(projection => projection.isReady && projection.isEnabled && !projection.isError)
     && ids.every(identity => membershipByUserId.get(identity.userId)?.memberId === identity.id && profileProjection.resourceProfiles.has(identity.userId))
-  ), [ids, membershipByUserId, membershipProjection, profileProjection, query.data, rosterProjection])
+  ), [activeWindow, ids, membershipByUserId, profileProjection.resourceProfiles, projections])
+  const failed = active && !complete && (!searching || searchReady)
+    && (activeQuery.isError && !activeQuery.isFetching || !!activeWindow && projections.every(projection => projection.isReady))
   const data = useMemo(() => active && complete ? { members } : undefined, [active, complete, members])
+
+  const [loadingMoreState, setLoadingMoreState] = useState<{ key: string; active: boolean }>({ key: "", active: false })
+  const loadingMoreRef = useRef(false)
+  const activeKeyId = `${serverId}:${channelId}:${searching ? searchIntent.debounced : ""}`
+  const loadingMore = loadingMoreState.key === activeKeyId && loadingMoreState.active
+  const hasMore = Boolean(active && (!searching || searchReady) && activeWindow?.hasMore && activeWindow.cursor)
+  const nextCursor = activeWindow?.cursor
+  const activeSearchTerm = searching ? searchIntent.debounced : undefined
+
+  const loadMore = useCallback(() => {
+    if (!active || !hasMore || !nextCursor || loadingMoreRef.current) return
+    const assert = source.tryCapture()
+    if (!assert) return
+    loadingMoreRef.current = true
+    setLoadingMoreState({ key: activeKeyId, active: true })
+    const keySnapshot = activeQueryKey
+    void fetchAddableMembersPage(
+      client,
+      serverId,
+      channelId,
+      keySnapshot,
+      assert.signal,
+      { cursor: nextCursor, ...(activeSearchTerm ? { q: activeSearchTerm } : {}) },
+    ).then((nextPage) => {
+      try { assert() } catch { return }
+      client.setQueryData<AddableMembersWindow>(keySnapshot, (current) => current ? mergeAddableWindows(current, nextPage) : nextPage)
+    }).catch(() => undefined).finally(() => {
+      loadingMoreRef.current = false
+      setLoadingMoreState((current) => current.key === activeKeyId ? { key: activeKeyId, active: false } : current)
+    })
+  }, [active, activeKeyId, activeQueryKey, activeSearchTerm, channelId, client, hasMore, nextCursor, serverId, source])
+
+  const searchMembers = useCallback((nextQuery: string) => {
+    const assert = source.tryCapture()
+    if (!assert) return
+    intent.setState((state) => {
+      const trimmed = nextQuery.trim()
+      return state.query === trimmed ? state : { ...state, query: trimmed, debounced: trimmed ? state.debounced : "" }
+    })
+  }, [intent, source])
+
   const isCurrentRead = useCallback(() => {
-    const state = client.getQueryState<AddableMembersWindow>(communityKeys.channelAddableMembers(channelId))
+    const state = client.getQueryState<AddableMembersWindow>(activeQueryKey)
     return active && complete && getCommunityDbRegistry(client) === profileProjection.registry && state?.status === "success"
-      && !state.isInvalidated && state.data === query.data && state.data?.observed === true
-  }, [active, channelId, client, complete, profileProjection.registry, query.data])
-  return { ...query, data, members: active && complete ? members : [], observed: isCurrentRead(), isCurrentRead }
+      && !state.isInvalidated && state.data === activeWindow && state.data?.observed === true
+  }, [active, activeQueryKey, activeWindow, client, complete, profileProjection.registry])
+
+  return {
+    ...activeQuery,
+    data,
+    members: active && complete ? members : [],
+    observed: isCurrentRead(),
+    failed,
+    isCurrentRead,
+    hasMore,
+    loadingMore,
+    loadMore,
+    isSearching: searching,
+    searchQuery: searching ? searchIntent.query : "",
+    searchMembers,
+  }
 }
 
 export type ChannelMemberCommandInput = { userId: string; assertActive?: (() => void) & { signal: AbortSignal } }

@@ -2,12 +2,12 @@
 
 import { createContext, createElement, useMemo, type ReactNode } from "react"
 import { displayName, UNAVAILABLE_MEMBER } from "@/lib/community/display-name"
-import { useServerMembers } from "./use-server-members"
+import { useServerMemberBase, type UseServerMembersBase } from "./use-server-members"
 
 type SharedServerMemberState = {
   serverId: string
   currentUserId: string
-  membersHook: ReturnType<typeof useServerMembers>
+  membersHook: UseServerMembersBase
   resolveUserName: (userId: string) => string
 }
 
@@ -48,7 +48,7 @@ export function ServerMemberProvider({
   enabled: boolean
   children: ReactNode
 }) {
-  const membersHook = useServerMembers(enabled ? serverId : null)
+  const membersHook = useServerMemberBase(enabled ? serverId : null)
   const resolveUserName = useMemoizedMemberNameResolver(membersHook.members)
   const value = useMemo<SharedServerMemberState | null>(
     () => (enabled ? { serverId, currentUserId, membersHook, resolveUserName } : null),

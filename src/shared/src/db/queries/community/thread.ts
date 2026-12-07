@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, exists, gt, inArray, isNotNull, lt, lte, notExists, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { communityChannel, communityChannelMember, communityForumPostCount, communityMessageTag } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../../index";
@@ -6,6 +6,7 @@ import { chunk, D1_MAX_IN_PARAMS } from "../_chunk";
 import { jsonTextSet } from "../_json-set";
 import { FORUM_ARCHIVE_TAG, type ParticipantSource } from "../../../constants/community";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
+import { escapeLikePattern } from "../../../utils/sql-like";
 
 // The NOTIFICATION set for a child thread — relation='notify' rows
 // on `community_channel_member` (formerly the standalone
@@ -64,7 +65,7 @@ export async function listThreadParticipantUserIds(
 export async function listThreadParticipants(
   db: Database,
   threadChannelId: string,
-  opts?: { limit?: number; cursor?: string }
+  opts?: { limit?: number; cursor?: string; q?: string }
 ) {
   const conditions = [
     eq(communityChannelMember.channelId, threadChannelId),
@@ -72,6 +73,17 @@ export async function listThreadParticipants(
   ];
   if (opts?.cursor) {
     conditions.push(gt(communityChannelMember.userId, opts.cursor));
+  }
+  const queryText = opts?.q?.trim();
+  if (queryText) {
+    const pattern = `${escapeLikePattern(queryText)}%`;
+    conditions.push(
+      isNull(user.deletedAt),
+      or(
+        sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
+        sql`${user.email} LIKE ${pattern} ESCAPE '\\'`,
+      )!,
+    );
   }
   const baseQuery = db
     .select({

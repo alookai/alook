@@ -98,7 +98,7 @@ describe("GET /api/community/users/me/dms — name projection", () => {
     expect(body.conversations[0]?.profile).toMatchObject({ name: "Alice" })
     expect(JSON.stringify(body.conversations[0]?.profile)).not.toContain("alice@example.com")
     for (const key of ["name", "discriminator", "avatar", "avatarVersion"]) expect(body.conversations[0]).not.toHaveProperty(key)
-    expect(body.conversations[0]?.profile).toEqual({ id: "u2", name: "Alice", discriminator: "0001", avatar: null, avatarVersion: 0 })
+    expect(body.conversations[0]?.profile).toEqual({ id: "u2", name: "Alice", discriminator: "0001", avatar: null, avatarVersion: 0, statusEmoji: null, statusText: null })
     expect(body.conversations[0]?.channel).toMatchObject({ id: "d1", type: "dm", serverId: null })
     expect(body.conversations[0]?.memberships).toEqual(["u1", "u2"].map(userId => ({ channelId: "d1", userId, relation: "access", source: "added", isCreator: false, role: null, memberId: null })))
     expect(body.conversations[0]).toMatchObject({
@@ -185,6 +185,7 @@ describe("GET /api/community/users/me/dms — name projection", () => {
         selfSource: "added", peerSource: "added",
         otherUserId: "u2", otherUserName: "Alice", otherUserEmail: "alice@example.com",
         otherUserImage: null, otherUserAvatarVersion: 0, otherUserDiscriminator: "0001",
+        otherUserStatusEmoji: "🚀", otherUserStatusText: "Shipping",
         lastMessageAt: "2026-06-30T01:00:00.000Z", createdAt: "2026-06-30T00:00:00.000Z",
       },
     ])
@@ -202,9 +203,9 @@ describe("GET /api/community/users/me/dms — name projection", () => {
         }),
         memberCount: 3,
         memberPreviews: [
-          { userId: "u1", name: "Me", discriminator: "0000", image: null, avatarVersion: 0, isBot: false, ownerUserId: null },
-          { userId: "u2", name: "Alice", discriminator: "0001", image: null, avatarVersion: 0, isBot: false, ownerUserId: null },
-          { userId: "bot1", name: "Helper", discriminator: "9001", image: null, avatarVersion: 0, isBot: true, ownerUserId: "u1" },
+          { userId: "u1", name: "Me", discriminator: "0000", image: null, avatarVersion: 0, isBot: false, ownerUserId: null, statusEmoji: null, statusText: null },
+          { userId: "u2", name: "Alice", discriminator: "0001", image: null, avatarVersion: 0, isBot: false, ownerUserId: null, statusEmoji: "☕", statusText: "Coffee" },
+          { userId: "bot1", name: "Helper", discriminator: "9001", image: null, avatarVersion: 0, isBot: true, ownerUserId: "u1", statusEmoji: "⚡", statusText: "Working" },
         ],
         lastMessageAt: "2026-06-30T05:00:00.000Z",
         createdAt: "2026-06-30T00:00:00.000Z",
@@ -224,6 +225,14 @@ describe("GET /api/community/users/me/dms — name projection", () => {
       memberCount: 3,
       unread: true,
       lastUnreadSeq: 7,
+      memberPreviews: expect.arrayContaining([
+        expect.objectContaining({ id: "u2", statusEmoji: "☕", statusText: "Coffee" }),
+        expect.objectContaining({ id: "bot1", kind: "bot", statusEmoji: "⚡", statusText: "Working" }),
+      ]),
+    })
+    expect(body.conversations[1]).toMatchObject({
+      id: "d_older",
+      profile: expect.objectContaining({ id: "u2", statusEmoji: "🚀", statusText: "Shipping" }),
     })
   })
 })

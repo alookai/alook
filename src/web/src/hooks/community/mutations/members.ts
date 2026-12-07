@@ -7,9 +7,14 @@ import { useCallback } from "react"
 import type { CommunityRole } from "@alook/shared"
 import { useCommunityMutationOrigin } from "../community-origin"
 import { communityKeys } from "@/lib/query-keys"
-import { beginCommunityCommandRevision, publishCommunityMemberRole, publishCommunityMemberRemoval } from "@/lib/community-db/sync"
+import { beginCommunityCommandRevision, collectChannelScopeIds, publishCommunityMemberRole, publishCommunityMemberRemoval } from "@/lib/community-db/sync"
 import { serverMembershipSchema } from "@/lib/community-db/schema"
 import { patchMemberKickWindows } from "../use-server-members"
+import {
+  findServerChannelMemberQueries,
+  invalidateChannelAddableMembersForServer,
+  patchChannelMemberKickWindows,
+} from "../use-channel-members"
 
 type MemberView = (() => void) & { signal: AbortSignal }
 export type SetMemberRoleArgs = { serverId: string; memberId: string; role: CommunityRole; assertActive?: MemberView }
@@ -18,16 +23,19 @@ type AddOwnedBotToServerArgs = { serverId: string; userId: string; assertActive?
 
 function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") {
   const origin = useCommunityMutationOrigin(), queryClient = useQueryClient()
-  type Intent = { kind: typeof kind; input: SetMemberRoleArgs | KickMemberArgs; original: ReturnType<typeof origin.begin>["token"]; resources: Query[] }
+  type Intent = { kind: typeof kind; input: SetMemberRoleArgs | KickMemberArgs; original: ReturnType<typeof origin.begin>["token"]; resources: Query[]; channelResources: Query[] }
   const native = useMutation({
     mutationKey: ["community", "member-command"], scope: { id: "community-member-command" }, gcTime: 0,
-    mutationFn: async ({ kind, input, original, resources }: Intent) => {
+    mutationFn: async ({ kind, input, original, resources, channelResources }: Intent) => {
       origin.assert(original)
       input.assertActive?.()
       const registry = origin.registry!
       await registry.ready
       origin.assert(original)
-      await registry.collections.serverMemberships.preload()
+      await Promise.all([
+        registry.collections.serverMemberships.preload(),
+        kind === "kick" ? registry.collections.channelMemberships.preload() : Promise.resolve(),
+      ])
       origin.assert(original)
       const root = communityKeys.members(input.serverId)
       await queryClient.cancelQueries({ queryKey: root, predicate: (query) => resources.includes(query) })
@@ -37,6 +45,7 @@ function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") 
       const committed = () => queryClient.getQueryData<ReturnType<typeof serverMembershipSchema.parse>[]>(communityKeys.communityDbCollection(registry.scopeId, "serverMemberships")) ?? [...registry.collections.serverMemberships.values()]
       const row = committed().find((row) => row.serverId === input.serverId && row.memberId === input.memberId)
       const memberKey = row?.id
+      const targetUserId = row?.userId
       const persist = async () => {
         await origin.request(original, "/api/community/servers/" + input.serverId + "/members/" + input.memberId, { method: kind === "role" ? "PATCH" : "DELETE", signal: input.assertActive?.signal, assertActive: input.assertActive, ...(kind === "role" ? { body: JSON.stringify({ role: (input as SetMemberRoleArgs).role }) } : {}) })
         origin.assert(original)
@@ -47,12 +56,13 @@ function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") 
           if (!memberKey || current?.memberId === input.memberId) {
             if (memberKey) await completeCommunityPublication(queryClient, () => publishCommunityMemberRemoval(queryClient, memberKey, input.memberId, { token: proof, signal: input.assertActive?.signal }))
             patchMemberKickWindows(queryClient, resources, input.memberId)
+            patchChannelMemberKickWindows(queryClient, channelResources, input.memberId, targetUserId)
           }
         }
       }
       const invalidateOriginal = () => {
         try { origin.assert(original) } catch { return }
-        for (const resource of resources) {
+        for (const resource of [...resources, ...channelResources]) {
           if (queryClient.getQueryCache().find({ queryKey: resource.queryKey, exact: true }) === resource) void queryClient.invalidateQueries({ queryKey: resource.queryKey, exact: true }, { cancelRefetch: false })
         }
       }
@@ -61,7 +71,17 @@ function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") 
         const transaction = registry.dbClient.createTransaction({ mutationFn: persist })
         transaction.mutate(() => {
           if (kind === "role") registry.collections.serverMemberships.update(memberKey, (row) => { row.role = (input as SetMemberRoleArgs).role })
-          else registry.collections.serverMemberships.delete(memberKey)
+          else {
+            registry.collections.serverMemberships.delete(memberKey)
+            if (targetUserId) {
+              const serverChannelIds = collectChannelScopeIds(queryClient, input.serverId)
+              for (const channelRow of registry.collections.channelMemberships.values()) {
+                if (channelRow.userId === targetUserId && serverChannelIds.has(channelRow.channelId)) {
+                  registry.collections.channelMemberships.delete(channelRow.id)
+                }
+              }
+            }
+          }
         })
         try { await transaction.when("settled") } catch (error) { origin.assert(original); throw error }
       } else await persist()
@@ -69,7 +89,16 @@ function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") 
       } finally { invalidateOriginal() }
     },
   })
-  const capture = useCallback((input: TInput): Intent => { input.assertActive?.(); return { kind, input, original: origin.begin().token, resources: queryClient.getQueryCache().findAll({ queryKey: communityKeys.members(input.serverId) }) } }, [kind, origin, queryClient])
+  const capture = useCallback((input: TInput): Intent => {
+    input.assertActive?.()
+    return {
+      kind,
+      input,
+      original: origin.begin().token,
+      resources: queryClient.getQueryCache().findAll({ queryKey: communityKeys.members(input.serverId) }),
+      channelResources: kind === "kick" ? findServerChannelMemberQueries(queryClient, input.serverId) : [],
+    }
+  }, [kind, origin, queryClient])
   const assertCurrent = useCallback((intent: Intent) => { origin.assert(intent.original); intent.input.assertActive?.() }, [origin])
   return useNativeMutationFacade(native, capture, assertCurrent, { projectInput: (intent) => intent.input as TInput })
 }
@@ -95,6 +124,7 @@ export function useAddOwnedBotToServer() {
       origin.assert(original)
       void queryClient.invalidateQueries({ queryKey: communityKeys.invitableFriends(input.serverId) }, { cancelRefetch: false })
       void queryClient.invalidateQueries({ queryKey: communityKeys.botMemberships(input.userId) }, { cancelRefetch: false })
+      invalidateChannelAddableMembersForServer(queryClient, input.serverId)
     },
   })
   const capture = useCallback((input: AddOwnedBotToServerArgs): Intent => {

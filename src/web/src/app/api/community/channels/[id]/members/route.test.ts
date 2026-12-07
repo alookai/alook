@@ -25,6 +25,8 @@ const mockListThreadParticipantUserIds = vi.fn()
 const mockResolveTargetForMember = vi.fn()
 const mockGetServer = vi.fn()
 const mockFetchOnlineUserIds = vi.fn()
+const mockListGroupDmMembersWithMeta = vi.fn()
+const mockGetProfilesByUserIds = vi.fn()
 
 vi.mock("@/lib/community/resolve-ref", () => ({
   resolveTargetForMember: (...a: unknown[]) => mockResolveTargetForMember(...a),
@@ -63,6 +65,12 @@ vi.mock("@alook/shared", async () => {
       },
       communityMembersResolver: {
         resolveScopeMembers: (...a: unknown[]) => mockResolveScopeMembers(...a),
+      },
+      communityGroupDm: {
+        listGroupDmMembersWithMeta: (...a: unknown[]) => mockListGroupDmMembersWithMeta(...a),
+      },
+      communityUserProfile: {
+        getProfilesByUserIds: (...a: unknown[]) => mockGetProfilesByUserIds(...a),
       },
       communityThread: {
         addThreadParticipants: (...a: unknown[]) => mockAddThreadParticipants(...a),
@@ -435,5 +443,57 @@ describe("POST /channels/[id]/members", () => {
     const res = await POST(botPost, ctxResolve)
     expect(res.status).toBe(403)
     expect(mockCreateChannelMember).not.toHaveBeenCalled()
+  })
+
+  it("bot: group_dm and group_dm thread refs return member custom status instead of empty status", async () => {
+    mockFetchOnlineUserIds.mockResolvedValueOnce(new Set(["u_alice"]))
+    mockResolveTargetForMember.mockResolvedValueOnce({ kind: "group_dm", channelId: "grp_1" })
+    mockResolveChannelAccessContext.mockResolvedValueOnce({
+      channel: channelResourceFixture({ id: "grp_1", type: "group_dm", serverId: null, creatorId: "u_owner" }),
+      anchor: channelResourceFixture({ id: "grp_1", type: "group_dm", serverId: null, creatorId: "u_owner" }),
+      role: null,
+      isPrivate: true,
+      isChannelMember: true,
+      isCreator: false,
+    })
+    mockListGroupDmMembersWithMeta.mockResolvedValueOnce([
+      { userId: "u_owner", name: "Owner", discriminator: "0001", statusEmoji: "🎯", statusText: "Focus" },
+      { userId: "u_alice", name: "Alice", discriminator: "0002", statusEmoji: "🚀", statusText: "Shipping" },
+    ])
+
+    const groupRes = await GET(botGetReq("/.group/grp_1"), ctxResolve)
+    expect(groupRes.status).toBe(200)
+    expect(await groupRes.json()).toEqual({
+      visibility: "private",
+      hasMore: false,
+      members: [
+        { handle: "Owner#0001", role: "owner", online: false, status: { emoji: "🎯", text: "Focus" } },
+        { handle: "Alice#0002", role: "member", online: true, status: { emoji: "🚀", text: "Shipping" } },
+      ],
+    })
+
+    mockFetchOnlineUserIds.mockResolvedValueOnce(new Set(["u_alice"]))
+    mockResolveTargetForMember.mockResolvedValueOnce({ kind: "thread", channelId: "grp_th_1" })
+    mockResolveChannelAccessContext.mockResolvedValueOnce({
+      channel: channelResourceFixture({ id: "grp_th_1", type: "thread", serverId: null, parentChannelId: "grp_1" }),
+      anchor: channelResourceFixture({ id: "grp_1", type: "group_dm", serverId: null, creatorId: "u_owner" }),
+      role: null,
+      isPrivate: true,
+      isChannelMember: true,
+      isCreator: false,
+    })
+    mockListThreadParticipantUserIds.mockResolvedValueOnce(["u_alice"])
+    mockGetUsersByIds.mockResolvedValueOnce([{ id: "u_alice", name: "Alice", discriminator: "0002" }])
+    mockGetProfilesByUserIds.mockResolvedValueOnce([{ userId: "u_alice", statusEmoji: "☕", statusText: "Break" }])
+
+    const threadRes = await GET(botGetReq("/.group/grp_1/#1"), ctxResolve)
+    expect(threadRes.status).toBe(200)
+    expect(await threadRes.json()).toEqual({
+      visibility: "private",
+      hasMore: false,
+      members: [
+        { handle: "Alice#0002", role: "member", online: true, status: { emoji: "☕", text: "Break" } },
+      ],
+    })
   })
 })

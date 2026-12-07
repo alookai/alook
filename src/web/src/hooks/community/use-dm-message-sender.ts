@@ -24,7 +24,7 @@ export type DmSendReceipt =
   | { accepted: false }
   | { accepted: true; nonce: string; committed: Promise<DmSendCommit> }
 
-export type AcceptDmMessageArgs = Pick<SendMessageArgs, "assertActive" | "content" | "replyTo" | "author" | "nonce"> & {
+export type AcceptDmMessageArgs = Pick<SendMessageArgs, "assertActive" | "content" | "replyTo" | "mentionType" | "author" | "nonce"> & {
   dmId: string
   attachments?: SendAttachment[]
 }
@@ -58,6 +58,7 @@ export function useDmMessageSender() {
           dmId,
           content: payload.message.content ?? "",
           replyToId: payload.message.replyTo?.id,
+          mentionType: payload.mentionType,
           attachments: uploadedAttachments,
           nonce,
           assertActive,
