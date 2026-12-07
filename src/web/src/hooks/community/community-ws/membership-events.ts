@@ -1,4 +1,5 @@
 import { refreshForumPostCounts } from "../use-forum-post-counts"
+import { removeFollowingBotFromCache } from "../use-channel-following-bots"
 
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -69,6 +70,12 @@ export function handleChannelMembershipChange(event: CommunityChannelMembershipC
   projection.fence("channel-roster", { queryKey: communityKeys.channelMembers(event.channelId, event.relation) })
   if (event.relation === "access") {
     projection.invalidate("channel-addable-members", { queryKey: communityKeys.channelAddableMembers(event.channelId) })
+    if (!event.present) {
+      removeFollowingBotFromCache(queryClient, event.userId, {
+        serverId: event.serverId,
+        channelId: event.channelId,
+      })
+    }
   }
   if (event.relation === "notify") projection.invalidate("thread-participants", { queryKey: communityKeys.threadParticipants(event.channelId) })
   if (!isViewer) return
@@ -133,6 +140,7 @@ export function handleMemberLeave(
 
     invalidateServersList(projection)
   } else {
+    removeFollowingBotFromCache(queryClient, event.userId, { serverId: event.serverId })
     refreshServerReactionDetails(queryClient, event.serverId)
   }
   finishMemberEvent(event, context)

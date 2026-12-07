@@ -1,4 +1,5 @@
 import { communityKeys } from "@/lib/query-keys"
+import { isSidebarFollowingBotsKey } from "@/hooks/community/use-channel-following-bots"
 import type { CommunityWsProjectionTransaction } from "./projection-transaction"
 import { channelRefTargetAffected, type ChannelRefTarget } from "@/lib/community/channel-ref"
 
@@ -70,10 +71,24 @@ export function invalidatePins(
 export function invalidateChannelFollowingBots(
   projection: CommunityWsProjectionTransaction,
   channelId: string,
+  serverId?: string | null,
 ) {
   projection.invalidate("following-bots", {
     queryKey: communityKeys.channelFollowingBots(channelId),
   })
+  if (serverId) {
+    projection.invalidate(`following-bots:server:${serverId}`, {
+      queryKey: communityKeys.serverFollowingBots(serverId),
+    })
+  } else if (serverId === null) {
+    projection.invalidate("following-bots:dms", {
+      queryKey: communityKeys.dmFollowingBots(),
+    })
+  } else {
+    projection.invalidate("following-bots:sidebar", {
+      predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+    })
+  }
 }
 
 export function invalidateFriends(

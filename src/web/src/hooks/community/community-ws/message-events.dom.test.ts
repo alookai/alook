@@ -1291,6 +1291,39 @@ describe("useCommunityWs — bot_follow.update", () => {
       }),
     ).toBe(true)
   })
+
+  it("invalidates sidebar following-bots caches when bot snapshot is omitted and channel cache is absent", async () => {
+    await mountHook()
+    const srvKey = communityKeys.serverFollowingBots("srv_bg")
+    const dmKey = communityKeys.dmFollowingBots()
+    capturedQueryClient.setQueryData(srvKey, { channels: {} })
+    capturedQueryClient.setQueryData(dmKey, { channels: {} })
+    const spy = vi.spyOn(capturedQueryClient, "invalidateQueries")
+
+    // Server channel without open channel cache and without bot snapshot -> must invalidate serverFollowingBots.
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:bot_follow.update",
+      channelId: "ch_unopened",
+      serverId: "srv_bg",
+      botId: "bot_new",
+      state: "following",
+      updatedAt: "2026-12-07T12:00:00.000Z",
+    }))
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: srvKey }))
+
+    spy.mockClear()
+
+    // DM channel without open channel cache and without bot snapshot -> must invalidate dmFollowingBots.
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:bot_follow.update",
+      channelId: "dm_unopened",
+      serverId: null,
+      botId: "bot_dm",
+      state: "following",
+      updatedAt: "2026-12-07T12:01:00.000Z",
+    }))
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: dmKey }))
+  })
 })
 
 describe("useCommunityWs — DM message.create", () => {

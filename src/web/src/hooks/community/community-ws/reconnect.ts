@@ -1,4 +1,5 @@
 import { refreshForumPostCounts } from "../use-forum-post-counts"
+import { isSidebarFollowingBotsKey } from "../use-channel-following-bots"
 import { reconcileCommunityServerRail } from "./server-rail-reconciliation"
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -476,15 +477,15 @@ function policyExecutors(
       const tasks = channelIds.map((channelId) =>
         queryClient.invalidateQueries({ queryKey: communityKeys.channelFollowingBots(channelId), refetchType: "active" }),
       )
-      const activeServerId = getCommunityRuntime(queryClient).ui.get().currentServerId
-      if (activeServerId && queryClient.getQueryState(communityKeys.serverFollowingBots(activeServerId))) {
+      const hasCachedSidebarFollowing = queryClient.getQueryCache().findAll({
+        predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+      }).length > 0
+      if (hasCachedSidebarFollowing) {
         tasks.push(
-          queryClient.invalidateQueries({ queryKey: communityKeys.serverFollowingBots(activeServerId), refetchType: "active" }),
-        )
-      }
-      if (queryClient.getQueryState(communityKeys.dmFollowingBots())) {
-        tasks.push(
-          queryClient.invalidateQueries({ queryKey: communityKeys.dmFollowingBots(), refetchType: "active" }),
+          queryClient.invalidateQueries({
+            predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+            refetchType: "active",
+          }),
         )
       }
       if (tasks.length === 0) return

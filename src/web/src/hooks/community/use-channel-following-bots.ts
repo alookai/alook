@@ -1,10 +1,11 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { useQuery, type QueryClient, type UseQueryResult } from "@tanstack/react-query"
+import { useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query"
 import { isBotActivityStatus, type CommunityBotFollowUpdate } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import { isBotActivityActive } from "@/lib/community/bot-activity-status"
 import { useConversationPresentation } from "@/contexts/view-activity"
@@ -44,11 +45,107 @@ function newerIso(a: string | null | undefined, b: string): string {
   return parseIsoMs(a) >= parseIsoMs(b) ? a : b
 }
 
-function isSidebarFollowingBotsKey(queryKey: readonly unknown[]): boolean {
+export function isSidebarFollowingBotsKey(queryKey: readonly unknown[]): boolean {
   if (queryKey[0] !== "community") return false
   if (queryKey[1] === "server" && queryKey[3] === "following-bots") return true
   if (queryKey[1] === "dms" && queryKey[2] === "following-bots") return true
   return false
+}
+
+function isChannelFollowingBotsKey(queryKey: readonly unknown[]): boolean {
+  return queryKey[0] === "community" && queryKey[1] === "channel" && queryKey[3] === "following-bots"
+}
+
+function mapBotListsAcrossCaches(
+  queryClient: QueryClient,
+  transform: (bots: readonly ChannelFollowingBot[]) => ChannelFollowingBot[] | null,
+): void {
+  for (const [key, data] of queryClient.getQueriesData<ChannelFollowingBotsResponse>({
+    predicate: (query) => Array.isArray(query.queryKey) && isChannelFollowingBotsKey(query.queryKey),
+  })) {
+    if (!data?.bots?.length) continue
+    const next = transform(data.bots)
+    if (next) queryClient.setQueryData<ChannelFollowingBotsResponse>(key, { bots: next })
+  }
+
+  for (const [key, data] of queryClient.getQueriesData<SidebarFollowingBotsResponse>({
+    predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+  })) {
+    if (!data?.channels) continue
+    let changed = false
+    const nextChannels: Record<string, ChannelFollowingBot[]> = {}
+    for (const [channelId, list] of Object.entries(data.channels)) {
+      const next = transform(list)
+      if (!next) {
+        nextChannels[channelId] = list
+      } else {
+        changed = true
+        if (next.length > 0) nextChannels[channelId] = next
+      }
+    }
+    if (changed) {
+      queryClient.setQueryData<SidebarFollowingBotsResponse>(key, { channels: nextChannels })
+    }
+  }
+}
+
+function followingBotListsEqual(
+  a: readonly ChannelFollowingBot[],
+  b: readonly ChannelFollowingBot[],
+): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i]!
+    const right = b[i]!
+    if (
+      left.id !== right.id
+      || left.name !== right.name
+      || left.discriminator !== right.discriminator
+      || left.avatar !== right.avatar
+      || left.running !== right.running
+      || left.lastActivityAt !== right.lastActivityAt
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
+export function syncChannelFollowingBotsToSidebarCaches(
+  queryClient: QueryClient,
+  channelId: string,
+  bots: readonly ChannelFollowingBot[],
+): void {
+  const sorted = sortFollowingBots(bots)
+  const channel = getCommunityDbRegistry(queryClient)?.collections.channels.get(channelId)
+  const targetKeys: Array<readonly unknown[]> = []
+  if (channel) {
+    if (channel.type === "dm" || channel.type === "group_dm") {
+      targetKeys.push(communityKeys.dmFollowingBots())
+    } else if (channel.serverId) {
+      targetKeys.push(communityKeys.serverFollowingBots(channel.serverId))
+    }
+  }
+  if (targetKeys.length === 0) {
+    for (const [key, data] of queryClient.getQueriesData<SidebarFollowingBotsResponse>({
+      predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+    })) {
+      if (data?.channels && channelId in data.channels) {
+        targetKeys.push(key)
+      }
+    }
+  }
+
+  for (const key of targetKeys) {
+    const map = queryClient.getQueryData<SidebarFollowingBotsResponse>(key)
+    if (!map) continue
+    const prevList = map.channels[channelId] ?? EMPTY_BOTS
+    if (followingBotListsEqual(prevList, sorted)) continue
+    const nextChannels = { ...map.channels }
+    if (sorted.length === 0) delete nextChannels[channelId]
+    else nextChannels[channelId] = sorted
+    queryClient.setQueryData<SidebarFollowingBotsResponse>(key, { channels: nextChannels })
+  }
 }
 
 function patchSidebarBotList(
@@ -92,7 +189,7 @@ function patchSidebarBotList(
 function applyBotFollowUpdateToSidebarCaches(
   queryClient: QueryClient,
   event: CommunityBotFollowUpdate,
-): void {
+): boolean {
   const targetKeys: Array<readonly unknown[]> = []
   if (event.serverId) {
     targetKeys.push(communityKeys.serverFollowingBots(event.serverId))
@@ -106,10 +203,19 @@ function applyBotFollowUpdateToSidebarCaches(
     }
   }
 
+  let patchedAll = true
   for (const key of targetKeys) {
     const map = queryClient.getQueryData<SidebarFollowingBotsResponse>(key)
     if (!map) continue
     const prevList = map.channels[event.channelId] ?? EMPTY_BOTS
+    if (
+      event.state === "following"
+      && !event.bot
+      && !prevList.some((bot) => bot.id === event.botId)
+    ) {
+      patchedAll = false
+      continue
+    }
     const nextList = patchSidebarBotList(prevList, event)
     if (!nextList) continue
     const nextChannels = { ...map.channels }
@@ -117,24 +223,25 @@ function applyBotFollowUpdateToSidebarCaches(
     else nextChannels[event.channelId] = nextList
     queryClient.setQueryData<SidebarFollowingBotsResponse>(key, { channels: nextChannels })
   }
+  return patchedAll
 }
 
 export function applyBotFollowUpdateToCache(
   queryClient: QueryClient,
   event: CommunityBotFollowUpdate,
 ): boolean {
-  applyBotFollowUpdateToSidebarCaches(queryClient, event)
+  const sidebarOk = applyBotFollowUpdateToSidebarCaches(queryClient, event)
 
   const key = communityKeys.channelFollowingBots(event.channelId)
   const existing = queryClient.getQueryData<ChannelFollowingBotsResponse>(key)
-  if (!existing) return true
+  if (!existing) return sidebarOk
 
   if (event.state === "unfollowed") {
     const nextBots = existing.bots.filter((bot) => bot.id !== event.botId)
     if (nextBots.length !== existing.bots.length) {
       queryClient.setQueryData<ChannelFollowingBotsResponse>(key, { bots: nextBots })
     }
-    return true
+    return sidebarOk
   }
 
   const idx = existing.bots.findIndex((bot) => bot.id === event.botId)
@@ -155,7 +262,7 @@ export function applyBotFollowUpdateToCache(
     queryClient.setQueryData<ChannelFollowingBotsResponse>(key, {
       bots: sortFollowingBots(nextBots),
     })
-    return true
+    return sidebarOk
   }
 
   if (!event.bot) return false
@@ -172,7 +279,20 @@ export function applyBotFollowUpdateToCache(
     },
   ])
   queryClient.setQueryData<ChannelFollowingBotsResponse>(key, { bots: nextBots })
-  return true
+  return sidebarOk
+}
+
+export function clearFollowingBotRunningInCache(
+  queryClient: QueryClient,
+  userId: string,
+): void {
+  mapBotListsAcrossCaches(queryClient, (list) => {
+    const idx = list.findIndex((bot) => bot.id === userId && bot.running)
+    if (idx === -1) return null
+    const next = list.slice()
+    next[idx] = { ...next[idx]!, running: false }
+    return sortFollowingBots(next)
+  })
 }
 
 export function patchFollowingBotStatusInCache(
@@ -184,61 +304,82 @@ export function patchFollowingBotStatusInCache(
 ): void {
   const nextRunning = isBotActivityActive(statusEmoji, statusText)
   const isActivityPreset = isBotActivityStatus(statusEmoji, statusText)
-  const entries = queryClient.getQueriesData<ChannelFollowingBotsResponse>({
-    predicate: (query) =>
-      Array.isArray(query.queryKey)
-      && query.queryKey[0] === "community"
-      && query.queryKey[1] === "channel"
-      && query.queryKey[3] === "following-bots",
-  })
-  for (const [key, data] of entries) {
-    if (!data?.bots?.length) continue
-    const idx = data.bots.findIndex((bot) => bot.id === userId)
-    if (idx === -1) continue
-    const current = data.bots[idx]!
-    const runningChanged = current.running !== nextRunning
-    if (!runningChanged && !isActivityPreset) continue
-    const nextBots = data.bots.slice()
-    nextBots[idx] = {
+  mapBotListsAcrossCaches(queryClient, (list) => {
+    const idx = list.findIndex((bot) => bot.id === userId)
+    if (idx === -1) return null
+    const current = list[idx]!
+    if (current.running === nextRunning && !isActivityPreset) return null
+    const next = list.slice()
+    next[idx] = {
       ...current,
       running: nextRunning,
       lastActivityAt: newerIso(current.lastActivityAt, nowIso),
     }
-    queryClient.setQueryData<ChannelFollowingBotsResponse>(key, {
-      bots: sortFollowingBots(nextBots),
-    })
-  }
-
-  const sidebarEntries = queryClient.getQueriesData<SidebarFollowingBotsResponse>({
-    predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+    return sortFollowingBots(next)
   })
-  for (const [key, data] of sidebarEntries) {
+}
+
+export function removeFollowingBotFromCache(
+  queryClient: QueryClient,
+  botId: string,
+  scope?: { serverId?: string | null; channelId?: string },
+): void {
+  const sidebarKeys: Array<readonly unknown[]> = scope?.serverId
+    ? [communityKeys.serverFollowingBots(scope.serverId)]
+    : scope?.serverId === null
+      ? [communityKeys.dmFollowingBots()]
+      : queryClient.getQueriesData<SidebarFollowingBotsResponse>({
+          predicate: (query) => Array.isArray(query.queryKey) && isSidebarFollowingBotsKey(query.queryKey),
+        }).map(([key]) => key)
+
+  const sidebarMatchedChannelIds = new Set<string>()
+  for (const key of sidebarKeys) {
+    const data = queryClient.getQueryData<SidebarFollowingBotsResponse>(key)
     if (!data?.channels) continue
     let changed = false
     const nextChannels: Record<string, ChannelFollowingBot[]> = {}
     for (const [channelId, list] of Object.entries(data.channels)) {
-      const idx = list.findIndex((bot) => bot.id === userId)
-      if (idx === -1) {
+      if (scope?.channelId && channelId !== scope.channelId) {
         nextChannels[channelId] = list
         continue
       }
-      const current = list[idx]!
-      const runningChanged = current.running !== nextRunning
-      if (!runningChanged && !isActivityPreset) {
+      const nextList = list.filter((bot) => bot.id !== botId)
+      if (nextList.length !== list.length) {
+        changed = true
+        sidebarMatchedChannelIds.add(channelId)
+        if (nextList.length > 0) nextChannels[channelId] = nextList
+      } else {
         nextChannels[channelId] = list
-        continue
       }
-      changed = true
-      const nextList = list.slice()
-      nextList[idx] = {
-        ...current,
-        running: nextRunning,
-        lastActivityAt: newerIso(current.lastActivityAt, nowIso),
-      }
-      nextChannels[channelId] = sortFollowingBots(nextList)
     }
     if (changed) {
       queryClient.setQueryData<SidebarFollowingBotsResponse>(key, { channels: nextChannels })
+    }
+  }
+
+  const registry = getCommunityDbRegistry(queryClient)
+  const channelKeys: Array<readonly unknown[]> = scope?.channelId
+    ? [communityKeys.channelFollowingBots(scope.channelId)]
+    : queryClient.getQueriesData<ChannelFollowingBotsResponse>({
+        predicate: (query) => {
+          if (!Array.isArray(query.queryKey) || !isChannelFollowingBotsKey(query.queryKey)) return false
+          if (scope?.serverId === undefined) return true
+          const channelId = String(query.queryKey[2])
+          if (sidebarMatchedChannelIds.has(channelId)) return true
+          const channel = registry?.collections.channels.get(channelId)
+          if (!channel) return false
+          return scope.serverId === null
+            ? channel.type === "dm" || channel.type === "group_dm"
+            : channel.serverId === scope.serverId
+        },
+      }).map(([key]) => key)
+
+  for (const key of channelKeys) {
+    const data = queryClient.getQueryData<ChannelFollowingBotsResponse>(key)
+    if (!data?.bots?.length) continue
+    const nextBots = data.bots.filter((bot) => bot.id !== botId)
+    if (nextBots.length !== data.bots.length) {
+      queryClient.setQueryData<ChannelFollowingBotsResponse>(key, { bots: nextBots })
     }
   }
 }
@@ -308,6 +449,7 @@ export function useChannelFollowingBots(
   bots: ChannelFollowingBot[]
   runningCount: number
 } {
+  const queryClient = useQueryClient()
   const presented = useConversationPresentation()
   const onlineAccount = useCommunityOnlineAccount()
   const enabled = Boolean(channelId) && (options?.enabled ?? true) && presented && onlineAccount
@@ -315,11 +457,17 @@ export function useChannelFollowingBots(
     queryKey: channelId
       ? communityKeys.channelFollowingBots(channelId)
       : communityKeys.channelFollowingBots("__none__"),
-    queryFn: ({ signal }) =>
-      apiFetch<ChannelFollowingBotsResponse>(
-        `/api/community/channels/${encodeURIComponent(channelId!)}/following-bots`,
+    queryFn: async ({ signal }) => {
+      const targetChannelId = channelId!
+      const data = await apiFetch<ChannelFollowingBotsResponse>(
+        `/api/community/channels/${encodeURIComponent(targetChannelId)}/following-bots`,
         { signal },
-      ),
+      )
+      if (Array.isArray(data?.bots)) {
+        syncChannelFollowingBotsToSidebarCaches(queryClient, targetChannelId, data.bots)
+      }
+      return data
+    },
     enabled,
     staleTime: FOLLOWING_BOTS_STALE_MS,
   })

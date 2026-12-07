@@ -111,6 +111,49 @@ describe("useCommunityWs — presence", () => {
     expect(getCapturedRuntime().ws.get().presenceByUserId.get("snap-3")).toBe("online")
   })
 
+  it("clears running flag across channel, server sidebar, and DM sidebar following-bots caches when a bot goes offline", async () => {
+    await mountHook()
+    const botA = {
+      id: "bot_offline_a",
+      name: "Alpha",
+      discriminator: "0001",
+      avatar: null,
+      running: true,
+      lastActivityAt: "2026-12-07T10:00:00.000Z",
+    }
+    const botB = {
+      id: "bot_online_b",
+      name: "Beta",
+      discriminator: "0002",
+      avatar: null,
+      running: true,
+      lastActivityAt: "2026-12-07T10:01:00.000Z",
+    }
+    const chKey = communityKeys.channelFollowingBots("ch_pres")
+    const srvKey = communityKeys.serverFollowingBots("srv_pres")
+    const dmKey = communityKeys.dmFollowingBots()
+    capturedQueryClient.setQueryData(chKey, { bots: [botA, botB] })
+    capturedQueryClient.setQueryData(srvKey, { channels: { ch_pres: [botA, botB] } })
+    capturedQueryClient.setQueryData(dmKey, { channels: { dm_pres: [botA] } })
+
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:presence.update",
+      userId: "bot_offline_a",
+      online: false,
+    } satisfies CommunityPresenceUpdate))
+
+    const chBots = capturedQueryClient.getQueryData<{ bots: Array<{ id: string; running: boolean }> }>(chKey)?.bots
+    expect(chBots?.find((b) => b.id === "bot_offline_a")?.running).toBe(false)
+    expect(chBots?.find((b) => b.id === "bot_online_b")?.running).toBe(true)
+
+    const srvBots = capturedQueryClient.getQueryData<{ channels: Record<string, Array<{ id: string; running: boolean }>> }>(srvKey)?.channels.ch_pres
+    expect(srvBots?.find((b) => b.id === "bot_offline_a")?.running).toBe(false)
+    expect(srvBots?.find((b) => b.id === "bot_online_b")?.running).toBe(true)
+
+    const dmBots = capturedQueryClient.getQueryData<{ channels: Record<string, Array<{ id: string; running: boolean }>> }>(dmKey)?.channels.dm_pres
+    expect(dmBots?.find((b) => b.id === "bot_offline_a")?.running).toBe(false)
+  })
+
 })
 describe("useCommunityWs — status.update", () => {
   it("does not create a durable status track in Zustand", async () => {
