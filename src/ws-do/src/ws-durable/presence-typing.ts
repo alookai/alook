@@ -790,14 +790,6 @@ export async function broadcastToAudience(
   await fanOutToRecipientsWithRelay(context, peerIds, outboundPayload)
 }
 
-export async function getPresenceAudience(
-  context: WsDurableContext,
-  userId: string,
-): Promise<string[]> {
-  const db = createDb(context.env.DB)
-  return listDirectPresencePeerIds(db, userId)
-}
-
 export async function sendPresenceSnapshot(
   context: WsDurableContext,
   ws: WebSocket,

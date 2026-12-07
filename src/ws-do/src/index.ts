@@ -26,7 +26,7 @@ import {
 } from "./routes/community-machine-switch"
 import { handleHealth } from "./routes/health"
 import { handleOwnerSchedule } from "./routes/owner-schedule"
-import { handleBatchPresence, handleSinglePresence } from "./routes/presence"
+import { handleBatchPresence } from "./routes/presence"
 import { handleRateLimit } from "./routes/rate-limit"
 import { log, type RouterContext } from "./router-context"
 import { handleUpgrade } from "./routes/upgrade"
@@ -68,8 +68,6 @@ export default {
     response = await handleAuditBroadcast(context)
     if (response) return response
     response = await handleBatchPresence(context)
-    if (response) return response
-    response = await handleSinglePresence(context)
     if (response) return response
     response = await handleMachinePii(context)
     if (response) return response

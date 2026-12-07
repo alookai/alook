@@ -1,6 +1,14 @@
-import { forwardMachineCommand } from "./machine-command-forwarding"
-import { queries } from "@alook/shared"
+import {
+  dispatchMachineCommandRoute,
+  forwardMachineCommand,
+  parseAgentLaunchPayload,
+  parseStrictObject,
+} from "./machine-command-forwarding"
 import { decodePathSegment, type RouterContext } from "../router-context"
+
+const RESET_KEYS = new Set(["agentId", "config", "launchId"])
+const BATCH_RESET_KEYS = new Set(["resets"])
+const NAP_KEYS = new Set(["agentId", "config", "launchId", "handoff"])
 
 export async function handleMachineLifecycleCommand({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
   const route = url.pathname.match(/^\/community-machine\/by-id\/([^/]+)\/forward-(update|stop|refresh)$/)
@@ -12,240 +20,75 @@ export async function handleMachineLifecycleCommand({ request, env, url, traceId
   const refreshing = route[2] === "refresh"
   const gated = stopping || refreshing
   const command = refreshing ? "machine:refresh" : stopping ? "machine:stop" : "machine:update"
+  const destination = refreshing ? "/refresh" : stopping ? "/stop" : "/push"
   const reqLog = log.child({ traceId, machineId })
   reqLog.debug("forwarding machine lifecycle command", { command })
 
-  let doNames: string[]
-  try {
-    const shared = await import("@alook/shared")
-    const db = shared.createDb(env.DB)
-    doNames = await queries.communityMachine.getActiveDoNamesForMachine(db, machineId)
-  } catch (err) {
-    reqLog.error("failed to resolve machine doNames", { command, err })
+  const outcome = await forwardMachineCommand(env, machineId, destination, JSON.stringify({ type: command }), { gated })
+  if (outcome.kind === "resolution-failed") {
+    reqLog.error("failed to resolve machine doNames", { command, err: outcome.cause })
     return Response.json({ error: "failed to resolve machine" }, { status: 503 })
   }
-  if (doNames.length === 0) return Response.json(gated ? { sent: 0, unsupported: 0 } : { sent: 0 })
-
-  const frame = JSON.stringify({ type: command })
-  let delivered = 0
-  let unsupported = 0
-  let transientFailure = false
-  for (const doName of doNames) {
-    const doId = env.WS_DO.idFromName("community-machine:" + doName)
-    const stub = env.WS_DO.get(doId)
-    try {
-      const response = await stub.fetch(new Request(refreshing ? "http://internal/refresh" : stopping ? "http://internal/stop" : "http://internal/push", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: frame,
-      }))
-      if (!response.ok) {
-        transientFailure = true
-        continue
-      }
-      const data: unknown = await response.json()
-      if (
-        typeof data !== "object" || data === null || !("sent" in data)
-        || typeof data.sent !== "number" || !Number.isSafeInteger(data.sent) || data.sent < 0
-      ) {
-        transientFailure = true
-        continue
-      }
-      if (gated) {
-        if (!("unsupported" in data) || typeof data.unsupported !== "number" || !Number.isSafeInteger(data.unsupported) || data.unsupported < 0) {
-          transientFailure = true
-          continue
-        }
-        unsupported += data.unsupported
-      }
-      delivered += data.sent
-    } catch {
-      transientFailure = true
-    }
-  }
-  if (delivered === 0 && transientFailure) {
+  if (outcome.kind === "forward-failed") {
     return Response.json({ error: `failed to forward machine ${route[2]}` }, { status: 503 })
   }
-  return Response.json(gated ? { sent: delivered, unsupported } : { sent: delivered })
+  return Response.json(gated ? { sent: outcome.sent, unsupported: outcome.unsupported } : { sent: outcome.sent })
 }
 
-export async function handleMachineReset({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
-  // POST /community-machine/by-id/<machineId>/forward-agent-reset — owner-
-  // triggered `agent:reset` push. Same shape as `/forward-agent-wake`: build
-  // the HostCommand from a narrow payload (`{ agentId, config, launchId }`),
-  // resolve the machine's active `do_names`, forward the frame to each DO's
-  // `/push` route, and aggregate `{ sent }`. Rejects any extra field —
-  // callers must use `pushAgentResetToMachine`.
-  const forwardAgentReset = url.pathname.match(/^\/community-machine\/by-id\/([^/]+)\/forward-agent-reset$/)
-  if (!forwardAgentReset || request.method !== "POST") return null
-
-  const machineId = decodePathSegment(forwardAgentReset[1])
-  if (!machineId) return Response.json({ error: "invalid machineId" }, { status: 400 })
-  const reqLog = log.child({ traceId, machineId })
-  reqLog.debug("forwarding agent:reset to machine")
-
-  let payload: unknown
-  try {
-    payload = await request.json()
-  } catch {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-  if (!payload || typeof payload !== "object") {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-  const raw = payload as Record<string, unknown>
-  const allowedKeys = new Set(["agentId", "config", "launchId"])
-  for (const key of Object.keys(raw)) {
-    if (!allowedKeys.has(key)) {
-      return Response.json({ error: "invalid payload" }, { status: 400 })
-    }
-  }
-  const { agentId, config, launchId } = raw
-  if (typeof agentId !== "string" || agentId.length === 0) {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-  if (typeof launchId !== "string" || launchId.length === 0) {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-  if (!config || typeof config !== "object") {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-
-  const outcome = await forwardMachineCommand(env, machineId, "/push", JSON.stringify({ type: "agent:reset", agentId, config, launchId }))
-  if (outcome.kind === "resolution-failed") {
-    reqLog.error("failed to resolve machine doNames for agent reset", { err: outcome.cause })
-    return Response.json({ error: "failed to resolve machine" }, { status: 503 })
-  }
-  if (outcome.kind === "forward-failed") {
-    return Response.json({ error: "failed to forward agent reset" }, { status: 503 })
-  }
-  return Response.json({ sent: outcome.sent })
+export async function handleMachineReset(context: RouterContext): Promise<Response | null> {
+  return dispatchMachineCommandRoute(context, {
+    pattern: /^\/community-machine\/by-id\/([^/]+)\/forward-agent-reset$/,
+    destination: "/push",
+    debugMessage: "forwarding agent:reset to machine",
+    resolveErrorLog: "failed to resolve machine doNames for agent reset",
+    forwardError: "failed to forward agent reset",
+    parseFrame: (payload) => {
+      const parsed = parseAgentLaunchPayload(payload, RESET_KEYS)
+      if (!parsed) return null
+      return { type: "agent:reset", agentId: parsed.agentId, config: parsed.config, launchId: parsed.launchId }
+    },
+  })
 }
 
-export async function handleMachineBatchReset({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
-  // POST /community-machine/by-id/<machineId>/forward-batch-reset —
-  // owner-triggered `machine:reset_all` push (batch reset all agents on the
-  // machine in ONE frame, not N fanned-out agent:reset). Twin of
-  // /forward-agent-reset: same doName resolution + `/push` fan-out + `{sent}`
-  // aggregation, but the body is a `resets` array (each item the narrow
-  // {agentId, config, launchId}) and the frame type is `machine:reset_all`.
-  // Callers must use `pushBatchResetToMachine`.
-  const forwardBatchReset = url.pathname.match(/^\/community-machine\/by-id\/([^/]+)\/forward-batch-reset$/)
-  if (!forwardBatchReset || request.method !== "POST") return null
-
-  const machineId = decodePathSegment(forwardBatchReset[1])
-  if (!machineId) return Response.json({ error: "invalid machineId" }, { status: 400 })
-  const reqLog = log.child({ traceId, machineId })
-  reqLog.debug("forwarding machine:reset_all to machine")
-
-  let payload: unknown
-  try {
-    payload = await request.json()
-  } catch {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-  if (!payload || typeof payload !== "object") {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-  const raw = payload as Record<string, unknown>
-  // Only `resets` allowed at the top level.
-  for (const key of Object.keys(raw)) {
-    if (key !== "resets") {
-      return Response.json({ error: "invalid payload" }, { status: 400 })
-    }
-  }
-  if (!Array.isArray(raw.resets)) {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-  // Validate each reset entry against the same narrow allowlist as
-  // forward-agent-reset — no extra fields, all three required.
-  const resets: Array<{ agentId: string; config: unknown; launchId: string }> = []
-  for (const item of raw.resets) {
-    if (!item || typeof item !== "object") {
-      return Response.json({ error: "invalid payload" }, { status: 400 })
-    }
-    const r = item as Record<string, unknown>
-    const allowedKeys = new Set(["agentId", "config", "launchId"])
-    for (const key of Object.keys(r)) {
-      if (!allowedKeys.has(key)) {
-        return Response.json({ error: "invalid payload" }, { status: 400 })
+export async function handleMachineBatchReset(context: RouterContext): Promise<Response | null> {
+  return dispatchMachineCommandRoute(context, {
+    pattern: /^\/community-machine\/by-id\/([^/]+)\/forward-batch-reset$/,
+    destination: "/push",
+    debugMessage: "forwarding machine:reset_all to machine",
+    resolveErrorLog: "failed to resolve machine doNames for batch reset",
+    forwardError: "failed to forward batch reset",
+    parseFrame: (payload) => {
+      const raw = parseStrictObject(payload, BATCH_RESET_KEYS)
+      if (!raw || !Array.isArray(raw.resets)) return null
+      const resets: Array<{ agentId: string; config: unknown; launchId: string }> = []
+      for (const item of raw.resets) {
+        const parsed = parseAgentLaunchPayload(item, RESET_KEYS)
+        if (!parsed) return null
+        resets.push({ agentId: parsed.agentId, config: parsed.config, launchId: parsed.launchId })
       }
-    }
-    if (typeof r.agentId !== "string" || r.agentId.length === 0) {
-      return Response.json({ error: "invalid payload" }, { status: 400 })
-    }
-    if (typeof r.launchId !== "string" || r.launchId.length === 0) {
-      return Response.json({ error: "invalid payload" }, { status: 400 })
-    }
-    if (!r.config || typeof r.config !== "object") {
-      return Response.json({ error: "invalid payload" }, { status: 400 })
-    }
-    resets.push({ agentId: r.agentId, config: r.config, launchId: r.launchId })
-  }
-
-  const outcome = await forwardMachineCommand(env, machineId, "/push", JSON.stringify({ type: "machine:reset_all", resets }))
-  if (outcome.kind === "resolution-failed") {
-    reqLog.error("failed to resolve machine doNames for batch reset", { err: outcome.cause })
-    return Response.json({ error: "failed to resolve machine" }, { status: 503 })
-  }
-  if (outcome.kind === "forward-failed") {
-    return Response.json({ error: "failed to forward batch reset" }, { status: 503 })
-  }
-  return Response.json({ sent: outcome.sent })
+      return { type: "machine:reset_all", resets }
+    },
+  })
 }
 
-export async function handleMachineNap({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
-  const forwardAgentNap = url.pathname.match(/^\/community-machine\/by-id\/([^/]+)\/forward-agent-nap$/)
-  if (!forwardAgentNap || request.method !== "POST") return null
-
-  const machineId = decodePathSegment(forwardAgentNap[1])
-  if (!machineId) return Response.json({ error: "invalid machineId" }, { status: 400 })
-  const reqLog = log.child({ traceId, machineId })
-  reqLog.debug("forwarding agent:nap to machine")
-
-  let payload: unknown
-  try {
-    payload = await request.json()
-  } catch {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-  if (!payload || typeof payload !== "object") {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-  const raw = payload as Record<string, unknown>
-  const allowedKeys = new Set(["agentId", "config", "launchId", "handoff"])
-  for (const key of Object.keys(raw)) {
-    if (!allowedKeys.has(key)) {
-      return Response.json({ error: "invalid payload" }, { status: 400 })
-    }
-  }
-  const { agentId, config, launchId, handoff } = raw
-  if (typeof agentId !== "string" || agentId.length === 0) {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-  if (typeof launchId !== "string" || launchId.length === 0) {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-  if (!config || typeof config !== "object") {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-  if (handoff !== undefined && (typeof handoff !== "string" || handoff.trim().length === 0)) {
-    return Response.json({ error: "invalid payload" }, { status: 400 })
-  }
-
-  const outcome = await forwardMachineCommand(env, machineId, "/push", JSON.stringify({ type: "agent:nap", agentId, config, launchId, handoff }))
-  if (outcome.kind === "resolution-failed") {
-    reqLog.error("failed to resolve machine doNames for agent nap", { err: outcome.cause })
-    return Response.json({ error: "failed to resolve machine" }, { status: 503 })
-  }
-  if (outcome.kind === "forward-failed") {
-    return Response.json({ error: "failed to forward agent nap" }, { status: 503 })
-  }
-  return Response.json({ sent: outcome.sent })
+export async function handleMachineNap(context: RouterContext): Promise<Response | null> {
+  return dispatchMachineCommandRoute(context, {
+    pattern: /^\/community-machine\/by-id\/([^/]+)\/forward-agent-nap$/,
+    destination: "/push",
+    debugMessage: "forwarding agent:nap to machine",
+    resolveErrorLog: "failed to resolve machine doNames for agent nap",
+    forwardError: "failed to forward agent nap",
+    parseFrame: (payload) => {
+      const parsed = parseAgentLaunchPayload(payload, NAP_KEYS)
+      if (!parsed) return null
+      const { handoff } = parsed.raw
+      if (handoff !== undefined && (typeof handoff !== "string" || handoff.trim().length === 0)) return null
+      return { type: "agent:nap", agentId: parsed.agentId, config: parsed.config, launchId: parsed.launchId, handoff }
+    },
+  })
 }
 
 export async function handleMachineForceClose({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
-
   const forceClose = url.pathname.match(/^\/community-machine\/([^/]+)\/force-close$/)
   if (!forceClose || request.method !== "POST") return null
 
