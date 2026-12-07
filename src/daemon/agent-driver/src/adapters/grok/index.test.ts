@@ -1,21 +1,16 @@
 import { RUNTIME_MODEL_CATALOG_MAX } from "../../internal/modelCatalog.js";
-import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SpawnedProcessHandle } from "../../internal/adapter.js";
+import {
+  createFakeAcpProcess,
+  respondJsonRpc as respond,
+  type FakeAcpProcess as FakeProcess,
+} from "../../testing/acp-harness.js";
 import { fakeLaunchContext } from "../../testing/adapter-fixture.js";
 import { parseGrokModelCatalog, probeGrokAcpCatalog } from "./catalog-probe.js";
 import { GrokDriver } from "./index.js";
-
-type FakeProcess = SpawnedProcessHandle & {
-  stdout: PassThrough;
-  stderr: PassThrough;
-  stdin: PassThrough;
-  emit(event: string, ...args: unknown[]): boolean;
-};
 
 const temporaryDirectories: string[] = [];
 
@@ -25,29 +20,7 @@ afterEach(() => {
 });
 
 function fakeProcess(onMessage: (process: FakeProcess, message: Record<string, unknown>) => void): FakeProcess {
-  const process = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
-    stdin: new PassThrough(),
-    pid: 4242,
-    exitCode: null,
-    signalCode: null,
-    kill: vi.fn(() => true),
-  }) as unknown as FakeProcess;
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk.toString();
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      if (line.trim()) onMessage(process, JSON.parse(line) as Record<string, unknown>);
-    }
-  });
-  return process;
-}
-
-function respond(process: FakeProcess, request: Record<string, unknown>, result: unknown): void {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result })}\n`);
+  return createFakeAcpProcess({ onMessage, pid: 4242, kill: vi.fn(() => true) });
 }
 
 const modelState = {

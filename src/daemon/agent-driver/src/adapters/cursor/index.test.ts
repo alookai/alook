@@ -1,24 +1,21 @@
-import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AdapterEvent, AdapterLaunchContext, RuntimeLane, SpawnedProcessHandle } from "../../internal/adapter.js";
+import type { AdapterLaunchContext, RuntimeLane } from "../../internal/adapter.js";
 import { createAgentDriverSdk } from "../../sdk.js";
+import {
+  collectLaneEvents as eventsFrom,
+  createFakeAcpProcess,
+  failJsonRpc,
+  respondJsonRpc as respond,
+  type FakeAcpProcess as FakeProcess,
+  type RpcMessage,
+} from "../../testing/acp-harness.js";
 import { fakeLaunchContext } from "../../testing/adapter-fixture.js";
 import { createFakeAgentDriverHost } from "../../testing/fake-host.js";
 import { CursorAcpLane } from "./acp-lane.js";
 import { CursorDriver } from "./index.js";
-
-type RpcMessage = Record<string, unknown>;
-type FakeProcess = SpawnedProcessHandle & {
-  stdout: PassThrough;
-  stderr: PassThrough;
-  stdin: PassThrough;
-  emit(event: string, ...args: unknown[]): boolean;
-  finish(code?: number | null, signal?: NodeJS.Signals | null): void;
-};
 
 let lastSpawn: { command: string; args: string[]; opts: unknown } | null = null;
 let spawned: FakeProcess[] = [];
@@ -27,34 +24,17 @@ let killEmitsExit = false;
 const killProcessTree = vi.hoisted(() => vi.fn());
 
 function fakeProcess(): FakeProcess {
-  const process = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
-    stdin: new PassThrough(),
-    pid: undefined,
-    exitCode: null as number | null,
-    signalCode: null as NodeJS.Signals | null,
+  let proc!: FakeProcess;
+  proc = createFakeAcpProcess({
+    onMessage: (p, message) => onClientMessage(p, message),
     kill: vi.fn((signal: NodeJS.Signals = "SIGTERM") => {
       if (killEmitsExit) {
-        process.signalCode = signal;
-        process.emit("exit", null, signal);
+        proc.finish(null, signal);
       }
       return true;
     }),
-    finish(code: number | null = 0, signal: NodeJS.Signals | null = null) {
-      process.exitCode = code;
-      process.signalCode = signal;
-      process.emit("exit", code, signal);
-    },
   });
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk.toString();
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) if (line.trim()) onClientMessage(process as FakeProcess, JSON.parse(line));
-  });
-  return process as unknown as FakeProcess;
+  return proc;
 }
 
 vi.mock("../../internal/killTree.js", async () => {
@@ -84,16 +64,8 @@ function baseCtx(overrides: Partial<AdapterLaunchContext> = {}): AdapterLaunchCo
   });
 }
 
-function respond(process: FakeProcess, request: RpcMessage, result: unknown): void {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result })}\n`);
-}
-
 function fail(process: FakeProcess, request: RpcMessage, message: string, data?: unknown): void {
-  process.stdout.write(`${JSON.stringify({
-    jsonrpc: "2.0",
-    id: request.id,
-    error: { code: -32000, message, ...(data === undefined ? {} : { data }) },
-  })}\n`);
+  failJsonRpc(process, request, message, { data });
 }
 
 interface FakeServer {
@@ -151,13 +123,6 @@ function installServer(options: {
     }
   };
   return { messages, prompts };
-}
-
-function eventsFrom(lane: RuntimeLane): AdapterEvent[] {
-  const events: AdapterEvent[] = [];
-  lane.on("runtime_event", (event) => events.push(event));
-  lane.on("error", () => {});
-  return events;
 }
 
 function completePrompt(process: FakeProcess, prompt: RpcMessage, stopReason = "end_turn"): void {

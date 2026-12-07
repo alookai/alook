@@ -1,11 +1,16 @@
 import { NativeExecutionReader, NativeSessionActivityReader } from "./execution.js";
-import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdapterEvent, SpawnedProcessHandle } from "../../internal/adapter.js";
+import {
+  createFakeAcpProcess,
+  failJsonRpc,
+  respondJsonRpc,
+  sendJsonRpc,
+  type FakeAcpProcess,
+} from "../../testing/acp-harness.js";
 import { fakeLaunchContext } from "../../testing/adapter-fixture.js";
 import { createFakeAgentDriverHost } from "../../testing/fake-host.js";
 import { createAgentDriverSdk } from "../../sdk.js";
@@ -25,12 +30,7 @@ afterEach(() => { vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSy
 function fixture(options: { resume?: string; listedCwd?: string; confirm?: boolean; auth?: boolean; version?: string; pollMs?: number; hangClose?: boolean } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "agy-acp-"));
   roots.push(directory);
-  const child = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(), stderr: new PassThrough(), stdin: new PassThrough(),
-    exitCode: null as number | null, signalCode: null as string | null,
-    kill: vi.fn(() => { child.exitCode = 0; child.emit("exit", 0, null); return true; }),
-  });
-  const process = child as unknown as SpawnedProcessHandle;
+  let child!: FakeAcpProcess;
   const requests: Message[] = [];
   const prompts: Message[] = [];
   const model = { id: "model", type: "select", currentValue: "gemini-default", options: [
@@ -42,18 +42,15 @@ function fixture(options: { resume?: string; listedCwd?: string; confirm?: boole
   const session = { sessionId: options.resume ?? "native", configOptions: [model, effort], models: {
     currentModelId: "gemini-default-low", availableModels: [{ modelId: "gemini-flash-high" }, { modelId: "gemini-flash-low" }],
   } };
-  const respond = (request: Message, result: unknown) => child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }) + "\n");
-  const fail = (request: Message, code: number, message: string) => child.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, error: { code, message } }) + "\n");
-  const update = (value: object, sessionId = session.sessionId) => child.stdout.write(JSON.stringify({
-    jsonrpc: "2.0", method: "session/update", params: { sessionId, update: value },
-  }) + "\n");
-  let buffer = "";
-  child.stdin.on("data", (chunk) => {
-    buffer += chunk.toString();
-    let end: number;
-    while ((end = buffer.indexOf("\n")) !== -1) {
-      const message = JSON.parse(buffer.slice(0, end)) as Message;
-      buffer = buffer.slice(end + 1);
+  const respond = (request: Message, result: unknown) => respondJsonRpc(child, request, result);
+  const fail = (request: Message, code: number, message: string) => failJsonRpc(child, request, message, { code });
+  const update = (value: object, sessionId = session.sessionId) => sendJsonRpc(child, {
+    method: "session/update", params: { sessionId, update: value },
+  });
+  child = createFakeAcpProcess({
+    kill: vi.fn(() => { child.finish(0, null); return true; }),
+    onMessage: (_proc, raw) => {
+      const message = raw as Message;
       requests.push(message);
       switch (message.method) {
         case "initialize": respond(message, { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: options.version ?? "1.5.17" },
@@ -73,8 +70,9 @@ function fixture(options: { resume?: string; listedCwd?: string; confirm?: boole
         case "session/close": if (!options.hangClose) respond(message, {}); break;
         default: if (message.id !== undefined) respond(message, {});
       }
-    }
+    },
   });
+  const process = child as unknown as SpawnedProcessHandle;
   const ctx = fakeLaunchContext("agy", directory, {
     standingPrompt: "standing instructions", prompt: "first",
     config: { runtimeConfig: { model: { kind: "default" } } },

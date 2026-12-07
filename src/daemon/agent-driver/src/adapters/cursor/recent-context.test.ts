@@ -1,7 +1,6 @@
-import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
+import type { PassThrough } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { SpawnedProcessHandle } from "../../internal/adapter.js";
+import { createFakeRpcProcess, type RpcRequest } from "../../testing/acp-harness.js";
 import { discoverCursorRecentContext } from "./recent-context.js";
 import path from "node:path";
 
@@ -13,40 +12,11 @@ vi.mock("../../internal/killTree.js", async () => {
   return { ...actual, killProcessTree: killTreeMocks.killProcessTree };
 });
 
-type RpcRequest = { id: number; method: string; params: Record<string, unknown> };
-
 function fakeRpcProcess(
   onRequest: (request: RpcRequest, respond: (result: unknown) => void) => void,
-  writeResponse: (stdout: PassThrough, payload: Buffer) => void = (stdout, payload) => { stdout.write(payload); },
+  writeResponse?: (stdout: PassThrough, payload: Buffer) => void,
 ) {
-  const stdout = new PassThrough();
-  const stderr = new PassThrough();
-  const stdin = new PassThrough();
-  const requests: RpcRequest[] = [];
-  let buffer = "";
-  const process = Object.assign(new EventEmitter(), {
-    stdout,
-    stderr,
-    stdin,
-    pid: undefined,
-    exitCode: null,
-    signalCode: null,
-    kill: vi.fn(() => true),
-  }) as unknown as SpawnedProcessHandle;
-  stdin.on("data", (chunk) => {
-    buffer += chunk.toString();
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      const request = JSON.parse(line) as RpcRequest;
-      requests.push(request);
-      onRequest(request, (result) => queueMicrotask(() => {
-        writeResponse(stdout, Buffer.from(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result })}\n`));
-      }));
-    }
-  });
-  return { process, requests };
+  return createFakeRpcProcess(onRequest, { kill: vi.fn(() => true), writeResponse });
 }
 
 describe("Cursor recent-context discovery", () => {
@@ -321,7 +291,7 @@ describe("Cursor recent-context discovery", () => {
       recentSessionFilesTopK: 0,
       recentProjectsTopK: 1,
     }, { spawn: () => exited.process, cleanup: async () => {} });
-    (exited.process as unknown as EventEmitter).emit("exit", 1, null);
+    exited.process.emit("exit", 1, null);
     await expect(exitedDiscovery).rejects.toThrow("process exited early");
   });
 

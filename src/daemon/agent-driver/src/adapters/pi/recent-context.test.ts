@@ -3,15 +3,10 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { readFirstLine } from "../../internal/recent-context.js";
+import { fsError } from "../../testing/acp-harness.js";
 import { discoverPiRecentContext } from "./recent-context.js";
 
 const projectPath = (...segments: string[]) => path.join(path.parse(process.cwd()).root, "projects", ...segments);
-
-function fsError(code: string): NodeJS.ErrnoException {
-  const error = new Error(code) as NodeJS.ErrnoException;
-  error.code = code;
-  return error;
-}
 
 function writeSession(filePath: string, header: Record<string, unknown>, modifiedAt: string): void {
   writeFileSync(filePath, `${JSON.stringify(header)}\n{\"type\":\"message\",\"secret\":\"not-read\"}\n`);

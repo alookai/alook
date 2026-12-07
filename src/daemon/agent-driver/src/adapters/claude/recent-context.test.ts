@@ -2,15 +2,10 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, w
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { fsError } from "../../testing/acp-harness.js";
 import { discoverClaudeRecentContext, readClaudeProjectPath } from "./recent-context.js";
 
 const projectPath = (...segments: string[]) => path.join(path.parse(process.cwd()).root, "projects", ...segments);
-
-function fsError(code: string): NodeJS.ErrnoException {
-  const error = new Error(code) as NodeJS.ErrnoException;
-  error.code = code;
-  return error;
-}
 
 function writeSession(filePath: string, cwd: string, modifiedAt: string): void {
   writeFileSync(filePath, `{\"type\":\"queue-operation\"}\n{\"cwd\":${JSON.stringify(cwd)}}\n`);

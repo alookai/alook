@@ -1,47 +1,17 @@
 import { RUNTIME_MODEL_CATALOG_MAX } from "../../internal/modelCatalog.js";
-import { EventEmitter } from "node:events";
-import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import type { SpawnedProcessHandle } from "../../internal/adapter.js";
+import {
+  createFakeAcpProcess,
+  respondJsonRpc as respond,
+  type FakeAcpProcess as FakeProcess,
+} from "../../testing/acp-harness.js";
 import {
   parseCursorAcpModelCatalog,
   probeCursorAcpCatalog,
 } from "./catalog-probe.js";
 
-type FakeProcess = SpawnedProcessHandle & {
-  stdout: PassThrough;
-  stderr: PassThrough;
-  stdin: PassThrough;
-  emit(event: string, ...args: unknown[]): boolean;
-};
-
 function fakeProcess(onMessage: (process: FakeProcess, message: Record<string, unknown>) => void): FakeProcess {
-  const stdout = new PassThrough();
-  const stderr = new PassThrough();
-  const stdin = new PassThrough();
-  const process = Object.assign(new EventEmitter(), {
-    stdout,
-    stderr,
-    stdin,
-    pid: 4242,
-    exitCode: null,
-    signalCode: null,
-    kill: vi.fn(() => true),
-  }) as unknown as FakeProcess;
-  let buffer = "";
-  stdin.on("data", (chunk) => {
-    buffer += chunk.toString();
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      if (line.trim()) onMessage(process, JSON.parse(line) as Record<string, unknown>);
-    }
-  });
-  return process;
-}
-
-function respond(process: FakeProcess, request: Record<string, unknown>, result: unknown): void {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result })}\n`);
+  return createFakeAcpProcess({ onMessage, pid: 4242, kill: vi.fn(() => true) });
 }
 
 describe("Cursor ACP model catalog", () => {
