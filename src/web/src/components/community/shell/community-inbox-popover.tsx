@@ -51,6 +51,7 @@ import { readCommunityProfile } from "@/lib/community/profile-read"
 import { avatarInitial } from "@/lib/community/avatar"
 import { flattenMessageItems } from "@/lib/community/message-list-items"
 import { useInboxCardExit } from "@/hooks/use-inbox-card-exit"
+import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
 import styles from "./community-inbox-popover.module.css"
 import {
   memo,
@@ -244,6 +245,8 @@ function UnreadDeckCard({
   read,
   replyPlaceholder,
   onReply,
+  getScrollOffset,
+  onScrollOffsetChange,
   children,
 }: {
   channelId: string
@@ -271,10 +274,17 @@ function UnreadDeckCard({
   read?: InboxChannelReadAction
   replyPlaceholder?: string
   onReply?: (content: string, nonce: string, options?: InboxChannelReplyOptions) => Promise<unknown>
+  getScrollOffset?: () => number
+  onScrollOffsetChange?: (scrollTop: number) => void
   children: ReactNode
 }) {
   const [replyingTo, setReplyingTo] = useState<InboxMessageReplyTarget | null>(null)
   const composerRef = useRef<ComposerHandle | null>(null)
+  const { viewportRef, handleScroll } = useInboxCardScrollMemory({
+    active: isActive && !isPreviewOnly,
+    getSavedOffset: getScrollOffset,
+    onSaveOffset: onScrollOffsetChange,
+  })
   const handleReplyMessage = useCallback((target: InboxMessageReplyTarget) => {
     setReplyingTo({ ...target })
     composerRef.current?.focusEditor()
@@ -357,6 +367,8 @@ function UnreadDeckCard({
         className="min-h-0 flex-1 overflow-hidden"
       >
         <ScrollAreaViewport
+          ref={viewportRef}
+          onScroll={handleScroll}
           className={cn(
             "h-full overflow-x-hidden overflow-y-auto",
             styles.deckCardScroll,
@@ -562,6 +574,8 @@ function UnreadsTab({
   mentions,
   profilesByUserId,
   directory,
+  getScrollOffset,
+  onScrollOffsetChange,
 }: {
   friendRequests: Array<ActionableFriendRequest<InboxFriendRequest>>
   todos: InboxTodo[]
@@ -608,6 +622,8 @@ function UnreadsTab({
   mentions: Mention[]
   profilesByUserId: ReadonlyMap<string, CommunityProfile>
   directory: InboxCardDirectory
+  getScrollOffset?: (cardKey?: string) => number
+  onScrollOffsetChange?: (scrollTop: number, cardKey?: string) => void
 }) {
   const [selection, setSelection] = useState<{
     key: string | null
@@ -1106,6 +1122,8 @@ function UnreadsTab({
           read={channelReadActions?.get(dm.channelId)}
           replyPlaceholder={isGroupDm ? `Reply in ${displayName}…` : `Reply to ${displayName}…`}
           onReply={onReplyChannel ? (content, nonce, options) => handleReplyChannel(dm.channelId, content, nonce, options) : undefined}
+          getScrollOffset={getScrollOffset ? () => getScrollOffset(entry.key) : undefined}
+          onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange(scrollTop, entry.key) : undefined}
         >
           <InboxDmCardIdentity
             name={displayName}
@@ -1160,6 +1178,8 @@ function UnreadsTab({
           read={channelReadActions?.get(channel.channelId)}
           replyPlaceholder={`Reply in /${channel.channelName}…`}
           onReply={onReplyChannel && channel.type !== "forum" ? (content, nonce, options) => handleReplyChannel(channel.channelId, content, nonce, options) : undefined}
+          getScrollOffset={getScrollOffset ? () => getScrollOffset(entry.key) : undefined}
+          onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange(scrollTop, entry.key) : undefined}
         >
           <InboxServerCardIdentity server={server} name={channel.channelName} kind={channel.type}
             location={channelLocation(directory, channel.channelId)} showJumpCue />
@@ -1207,6 +1227,8 @@ function UnreadsTab({
           read={channelReadActions?.get(child.channelId)}
           replyPlaceholder={`Reply in /${child.channelName}…`}
           onReply={onReplyChannel ? (content, nonce, options) => handleReplyChannel(child.channelId, content, nonce, options) : undefined}
+          getScrollOffset={getScrollOffset ? () => getScrollOffset(entry.key) : undefined}
+          onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange(scrollTop, entry.key) : undefined}
         >
           <InboxServerCardIdentity server={server} name={child.channelName} kind={child.type} location={channel.channelName} showJumpCue />
         </UnreadDeckCard>
@@ -1328,6 +1350,136 @@ function UnreadsTab({
   )
 }
 
+function MarkedDeckCard({
+  mk,
+  meta,
+  directory,
+  peer,
+  onOpenMarked,
+  onOpenReplyTarget,
+  onUnmark,
+  viewerUserId,
+  onSubmitDecisionCard,
+  onPreviewImage,
+  onPreviewAttachment,
+  onOpenPage,
+  getScrollOffset,
+  onScrollOffsetChange,
+}: {
+  mk: Marked
+  meta: { isActive: boolean; isPreviewOnly: boolean }
+  directory: InboxCardDirectory
+  peer: ReturnType<typeof useInboxCardDirectory>["dms"] extends Array<infer T> | undefined ? T | undefined : undefined
+  onOpenMarked?: (m: Marked) => void
+  onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
+  onUnmark?: (messageId: string) => void
+  viewerUserId?: string | null
+  onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
+  onPreviewImage?: (image: ImagePreview) => void
+  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
+  getScrollOffset?: () => number
+  onScrollOffsetChange?: (scrollTop: number) => void
+}) {
+  const { viewportRef, handleScroll } = useInboxCardScrollMemory({
+    active: meta.isActive && !meta.isPreviewOnly,
+    getSavedOffset: getScrollOffset,
+    onSaveOffset: onScrollOffsetChange,
+  })
+  const channel = directory.channels.get(mk.channelId)
+  const server = mk.serverId ? directory.servers.get(mk.serverId) : undefined
+  const isGroupDm = !mk.serverId && (peer?.kind === "group_dm" || channel?.type === "group_dm")
+  const name = peer?.name ?? channel?.name ?? mk.channel
+  const open = onOpenMarked ? () => onOpenMarked(mk) : undefined
+  const isOtherAuthorInDm = !mk.serverId && Boolean(peer?.userId && mk.m.authorId && mk.m.authorId !== peer.userId)
+  const continuation = !mk.serverId && !isGroupDm && !isOtherAuthorInDm
+  return (
+    <article
+      data-testid={tid.inboxMarkedCard(mk.id)}
+      data-slot="inbox-deck-card"
+      className={cn(
+        "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl text-card-foreground",
+        styles.deckCard,
+      )}
+    >
+      <header
+        data-slot="inbox-card-header"
+        data-expanded="true"
+        className="flex min-w-0 shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5"
+      >
+        <div className="min-w-0 flex-1">
+          <Badge
+            variant={open ? "outline" : "ghost"}
+            style={open ? identityStickerStyle : undefined}
+            className={cn(identityActionClassName, expandedIdentityActionClassName, !open && "cursor-default px-0")}
+            render={<button type="button" tabIndex={meta.isActive ? undefined : -1} onClick={open} disabled={!open} />}
+          >
+            {mk.serverId
+              ? <InboxServerCardIdentity name={name} kind={channel?.type === "dm" || channel?.type === "group_dm" ? undefined : channel?.type}
+                  location={channelLocation(directory, mk.channelId, mk.parentChannelId)}
+                  server={{ serverId: mk.serverId, serverName: server?.name ?? mk.server, serverIcon: server?.icon }}
+                  showJumpCue={Boolean(open)} />
+              : <InboxDmCardIdentity name={name} avatar={peer?.avatar ?? avatarInitial(name)}
+                  userId={peer?.userId ?? mk.channelId} discriminator={peer?.discriminator}
+                  groupMembers={isGroupDm ? (peer?.memberPreviews ?? []) : undefined}
+                  showJumpCue={Boolean(open)} />}
+          </Badge>
+        </div>
+        {onUnmark && (
+          <IconButton
+            variant="secondary"
+            size="icon"
+            tabIndex={meta.isActive ? undefined : -1}
+            tooltip="Unmark"
+            data-testid={tid.inboxUnmark(mk.m.id)}
+            className="relative size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-inset"
+            onClick={() => onUnmark(mk.m.id)}
+          >
+            <X className="size-4" />
+          </IconButton>
+        )}
+      </header>
+      <ScrollAreaRoot
+        data-slot="inbox-card-preview"
+        className="min-h-0 flex-1 overflow-hidden"
+      >
+        <ScrollAreaViewport
+          ref={viewportRef}
+          onScroll={handleScroll}
+          className={cn(
+            "h-full overflow-x-hidden overflow-y-auto",
+            styles.deckCardScroll,
+          )}
+        >
+          <ScrollAreaContent className="px-3.5 pt-0.5 pb-2">
+            {!meta.isPreviewOnly && (
+              <div data-slot="inbox-card-messages" className="min-w-0">
+                <InboxMessagePreview
+                  message={{ ...mk.m, grouped: false }}
+                  continuation={continuation}
+                  first
+                  onOpen={open}
+                  onJumpReply={onOpenReplyTarget && mk.m.replyTo && !mk.m.replyTo.deleted
+                    ? () => onOpenReplyTarget({ channelId: mk.channelId, serverId: mk.serverId, messageId: mk.m.replyTo!.id })
+                    : undefined}
+                  viewerUserId={viewerUserId}
+                  onSubmitDecisionCard={onSubmitDecisionCard
+                    ? (messageId, content, nonce) => onSubmitDecisionCard(mk.channelId, messageId, content, nonce)
+                    : undefined}
+                  onPreviewImage={onPreviewImage}
+                  onPreviewAttachment={onPreviewAttachment}
+                  onOpenPage={onOpenPage}
+                />
+              </div>
+            )}
+          </ScrollAreaContent>
+        </ScrollAreaViewport>
+        {meta.isActive && <ScrollBar orientation="vertical" className="right-1 py-2" />}
+      </ScrollAreaRoot>
+    </article>
+  )
+}
+
 function MarkedTab({
   marked,
   loading,
@@ -1343,6 +1495,8 @@ function MarkedTab({
   onPreviewAttachment,
   onOpenPage,
   directory,
+  getScrollOffset,
+  onScrollOffsetChange,
 }: {
   marked: Marked[]
   loading?: boolean
@@ -1358,6 +1512,8 @@ function MarkedTab({
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void
   directory: InboxCardDirectory
+  getScrollOffset?: (cardKey?: string) => number
+  onScrollOffsetChange?: (scrollTop: number, cardKey?: string) => void
 }) {
   const [selection, setSelection] = useState<{
     key: string | null
@@ -1411,99 +1567,24 @@ function MarkedTab({
     })
   }, [marked])
 
-  const renderMarkedCard = (mk: Marked, meta: { isActive: boolean; isPreviewOnly: boolean }) => {
-    const channel = directory.channels.get(mk.channelId)
-    const server = mk.serverId ? directory.servers.get(mk.serverId) : undefined
-    const peer = peersByChannel.get(mk.channelId)
-    const isGroupDm = !mk.serverId && (peer?.kind === "group_dm" || channel?.type === "group_dm")
-    const name = peer?.name ?? channel?.name ?? mk.channel
-    const open = onOpenMarked ? () => onOpenMarked(mk) : undefined
-    const isOtherAuthorInDm = !mk.serverId && Boolean(peer?.userId && mk.m.authorId && mk.m.authorId !== peer.userId)
-    const continuation = !mk.serverId && !isGroupDm && !isOtherAuthorInDm
-    return (
-      <article
-        data-testid={tid.inboxMarkedCard(mk.id)}
-        data-slot="inbox-deck-card"
-        className={cn(
-          "flex h-full min-h-0 flex-col overflow-hidden rounded-3xl text-card-foreground",
-          styles.deckCard,
-        )}
-      >
-        <header
-          data-slot="inbox-card-header"
-          data-expanded="true"
-          className="flex min-w-0 shrink-0 items-center justify-between gap-2 px-3.5 pt-3 pb-2.5"
-        >
-          <div className="min-w-0 flex-1">
-            <Badge
-              variant={open ? "outline" : "ghost"}
-              style={open ? identityStickerStyle : undefined}
-              className={cn(identityActionClassName, expandedIdentityActionClassName, !open && "cursor-default px-0")}
-              render={<button type="button" tabIndex={meta.isActive ? undefined : -1} onClick={open} disabled={!open} />}
-            >
-              {mk.serverId
-                ? <InboxServerCardIdentity name={name} kind={channel?.type === "dm" || channel?.type === "group_dm" ? undefined : channel?.type}
-                    location={channelLocation(directory, mk.channelId, mk.parentChannelId)}
-                    server={{ serverId: mk.serverId, serverName: server?.name ?? mk.server, serverIcon: server?.icon }}
-                    showJumpCue={Boolean(open)} />
-                : <InboxDmCardIdentity name={name} avatar={peer?.avatar ?? avatarInitial(name)}
-                    userId={peer?.userId ?? mk.channelId} discriminator={peer?.discriminator}
-                    groupMembers={isGroupDm ? (peer?.memberPreviews ?? []) : undefined}
-                    showJumpCue={Boolean(open)} />}
-            </Badge>
-          </div>
-          {onUnmark && (
-            <IconButton
-              variant="secondary"
-              size="icon"
-              tabIndex={meta.isActive ? undefined : -1}
-              tooltip="Unmark"
-              data-testid={tid.inboxUnmark(mk.m.id)}
-              className="relative size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground focus-visible:ring-inset"
-              onClick={() => onUnmark(mk.m.id)}
-            >
-              <X className="size-4" />
-            </IconButton>
-          )}
-        </header>
-        <ScrollAreaRoot
-          data-slot="inbox-card-preview"
-          className="min-h-0 flex-1 overflow-hidden"
-        >
-          <ScrollAreaViewport
-            className={cn(
-              "h-full overflow-x-hidden overflow-y-auto",
-              styles.deckCardScroll,
-            )}
-          >
-            <ScrollAreaContent className="px-3.5 pt-0.5 pb-2">
-              {!meta.isPreviewOnly && (
-                <div data-slot="inbox-card-messages" className="min-w-0">
-                  <InboxMessagePreview
-                    message={{ ...mk.m, grouped: false }}
-                    continuation={continuation}
-                    first
-                    onOpen={open}
-                    onJumpReply={onOpenReplyTarget && mk.m.replyTo && !mk.m.replyTo.deleted
-                      ? () => onOpenReplyTarget({ channelId: mk.channelId, serverId: mk.serverId, messageId: mk.m.replyTo!.id })
-                      : undefined}
-                    viewerUserId={viewerUserId}
-                    onSubmitDecisionCard={onSubmitDecisionCard
-                      ? (messageId, content, nonce) => onSubmitDecisionCard(mk.channelId, messageId, content, nonce)
-                      : undefined}
-                    onPreviewImage={onPreviewImage}
-                    onPreviewAttachment={onPreviewAttachment}
-                    onOpenPage={onOpenPage}
-                  />
-                </div>
-              )}
-            </ScrollAreaContent>
-          </ScrollAreaViewport>
-          {meta.isActive && <ScrollBar orientation="vertical" className="right-1 py-2" />}
-        </ScrollAreaRoot>
-      </article>
-    )
-  }
+  const renderMarkedCard = (mk: Marked, meta: { isActive: boolean; isPreviewOnly: boolean }) => (
+    <MarkedDeckCard
+      mk={mk}
+      meta={meta}
+      directory={directory}
+      peer={peersByChannel.get(mk.channelId)}
+      onOpenMarked={onOpenMarked}
+      onOpenReplyTarget={onOpenReplyTarget}
+      onUnmark={onUnmark}
+      viewerUserId={viewerUserId}
+      onSubmitDecisionCard={onSubmitDecisionCard}
+      onPreviewImage={onPreviewImage}
+      onPreviewAttachment={onPreviewAttachment}
+      onOpenPage={onOpenPage}
+      getScrollOffset={getScrollOffset ? () => getScrollOffset(mk.id) : undefined}
+      onScrollOffsetChange={onScrollOffsetChange ? (scrollTop) => onScrollOffsetChange(scrollTop, mk.id) : undefined}
+    />
+  )
 
   return (
     <div ref={markedHostRef} data-testid={tid.inboxTabScroll("marked")} className="pointer-events-none relative flex min-h-0 flex-col justify-end overflow-visible">
@@ -1576,8 +1657,8 @@ export const InboxPopover = memo(function InboxPopover({
   onMarkAllRead,
   activeTab,
   onActiveTabChange,
-  getScrollOffset: _getScrollOffset,
-  onScrollOffsetChange: _onScrollOffsetChange,
+  getScrollOffset,
+  onScrollOffsetChange,
   renderUnreadMessages,
   onMarkChannelRead,
   onReplyChannel,
@@ -1634,8 +1715,8 @@ export const InboxPopover = memo(function InboxPopover({
   onMarkAllRead?: () => void
   activeTab?: InboxTab
   onActiveTabChange?: (tab: InboxTab) => void
-  getScrollOffset?: (tab: InboxTab) => number
-  onScrollOffsetChange?: (tab: InboxTab, scrollTop: number) => void
+  getScrollOffset?: (tab: InboxTab, cardKey?: string) => number
+  onScrollOffsetChange?: (tab: InboxTab, scrollTop: number, cardKey?: string) => void
   renderUnreadMessages?: (input: InboxUnreadMessagesInput) => ReactNode
   onMarkChannelRead?: (channelId: string, throughSeq: number) => Promise<unknown>
   onReplyChannel?: (
@@ -1756,6 +1837,8 @@ export const InboxPopover = memo(function InboxPopover({
           onOpenDm={onOpenDm}
           profilesByUserId={profilesByUserId}
           directory={directory}
+          getScrollOffset={getScrollOffset ? (cardKey) => getScrollOffset("unreads", cardKey) : undefined}
+          onScrollOffsetChange={onScrollOffsetChange ? (scrollTop, cardKey) => onScrollOffsetChange("unreads", scrollTop, cardKey) : undefined}
         />
       </TabsContent>
       <TabsContent value="marked" className="pointer-events-none flex min-h-0 w-full flex-col justify-end">
@@ -1774,6 +1857,8 @@ export const InboxPopover = memo(function InboxPopover({
           onPreviewAttachment={onPreviewAttachment}
           onOpenPage={onOpenPage}
           directory={directory}
+          getScrollOffset={getScrollOffset ? (cardKey) => getScrollOffset("marked", cardKey) : undefined}
+          onScrollOffsetChange={onScrollOffsetChange ? (scrollTop, cardKey) => onScrollOffsetChange("marked", scrollTop, cardKey) : undefined}
         />
       </TabsContent>
       <div

@@ -5,9 +5,10 @@ import { USER_BAR_INTERACTIVE_SELECTOR } from "@/components/community/shell/user
 const SWALLOW_FALLBACK_MS = 400
 
 // Portaled overlays launched from inside Inbox (message context menus, reaction
-// pickers, select lists, confirmation dialogs, and toasts) stay interactive
-// instead of dismissing Inbox when clicked.
-const PORTALED_CHILD_OVERLAY_SELECTOR = [
+// pickers, select lists, confirmation dialogs, image lightboxes, sheets, and
+// toasts) — including their backdrops — stay interactive instead of dismissing
+// Inbox underneath when clicked or dismissed.
+const PORTALED_CHILD_OVERLAY_CONTENT_SELECTOR = [
   "[data-slot='dropdown-menu-content']",
   "[data-slot='dropdown-menu-sub-content']",
   "[data-slot='context-menu-content']",
@@ -18,8 +19,21 @@ const PORTALED_CHILD_OVERLAY_SELECTOR = [
   "[data-slot='alert-dialog-content']",
   "[data-slot='sheet-content']",
   "[data-message-touch-menu]",
+].join(",")
+
+const PORTALED_CHILD_OVERLAY_SELECTOR = [
+  PORTALED_CHILD_OVERLAY_CONTENT_SELECTOR,
+  "[data-slot='dialog-overlay']",
+  "[data-slot='alert-dialog-overlay']",
+  "[data-slot='sheet-overlay']",
+  "[data-slot='popover-backdrop']",
+  ".app-safe-overlay-viewport",
   "[data-sonner-toast]",
 ].join(",")
+
+export function hasOpenInboxChildOverlay(doc: Document): boolean {
+  return doc.querySelector(PORTALED_CHILD_OVERLAY_CONTENT_SELECTOR) !== null
+}
 
 export function isInboxOutsideDismissExempt(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return true

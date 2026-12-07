@@ -2499,4 +2499,69 @@ describe("InboxPopover inline reply in Unreads", () => {
     expect(onOpenMarked).toHaveBeenCalledWith(markedDeleted)
     view.unmount()
   })
+
+  it("saves and restores per-card scroll offsets across tab switches without resetting on re-render", () => {
+    const offsets = new Map<string, number>()
+    const getScrollOffset = (tab: "unreads" | "marked", cardKey?: string) => offsets.get(`${tab}:${cardKey ?? ""}`) ?? 0
+    const onScrollOffsetChange = (tab: "unreads" | "marked", scrollTop: number, cardKey?: string) => {
+      offsets.set(`${tab}:${cardKey ?? ""}`, scrollTop)
+    }
+    const unreadServer: UnreadServer = {
+      serverId: "s1",
+      serverName: "Studio",
+      channels: [{
+        channelId: "c1",
+        channelName: "general",
+        type: "text",
+        lastMessageAt: "2026-10-24T00:05:00Z",
+        lastUnreadSeq: 5,
+        unreadCount: 1,
+        mentionCount: 1,
+        children: [],
+      }],
+    }
+    const mention: Mention = {
+      id: "mn-scroll",
+      server: "Studio",
+      serverId: "s1",
+      channel: "general",
+      channelId: "c1",
+      m: { id: "m-scroll", seq: 5, type: "chat", authorId: "u-alice", authorName: "Alice", content: "Scrollable body" },
+    }
+    const baseProps = {
+      unreads: [unreadServer],
+      unreadDms: [],
+      mentions: [mention],
+      marked: [],
+      hasProjectedUnreads: true,
+      hasProjectedMentions: true,
+      getScrollOffset,
+      onScrollOffsetChange,
+    }
+    const view = renderInboxMessages(React.createElement(InboxPopover, { ...baseProps, activeTab: "unreads" }))
+    const viewport = view.getByTestId(tid.inboxUnreadCard("c1"))
+      .querySelector<HTMLDivElement>('[data-slot="inbox-card-preview"] [data-slot="scroll-area-viewport"]')!
+    Object.defineProperty(viewport, "scrollHeight", { configurable: true, value: 800 })
+    Object.defineProperty(viewport, "clientHeight", { configurable: true, value: 300 })
+    viewport.scrollTop = 180
+    fireEvent.scroll(viewport)
+    expect(offsets.get("unreads:ch:c1")).toBe(180)
+
+    // Unmount and remount (simulating closing & reopening Inbox) restores saved scrollTop.
+    view.unmount()
+    const reopened = renderInboxMessages(React.createElement(InboxPopover, { ...baseProps, activeTab: "unreads" }))
+    const reopenedViewport = reopened.getByTestId(tid.inboxUnreadCard("c1"))
+      .querySelector<HTMLDivElement>('[data-slot="inbox-card-preview"] [data-slot="scroll-area-viewport"]')!
+    Object.defineProperty(reopenedViewport, "scrollHeight", { configurable: true, value: 800 })
+    Object.defineProperty(reopenedViewport, "clientHeight", { configurable: true, value: 300 })
+    // Simulate ResizeObserver/initial layout pass when scrollHeight becomes known.
+    reopened.rerender(React.createElement(InboxPopover, { ...baseProps, activeTab: "marked" }))
+    reopened.rerender(React.createElement(InboxPopover, { ...baseProps, activeTab: "unreads" }))
+    const restoredViewport = reopened.getByTestId(tid.inboxUnreadCard("c1"))
+      .querySelector<HTMLDivElement>('[data-slot="inbox-card-preview"] [data-slot="scroll-area-viewport"]')!
+    Object.defineProperty(restoredViewport, "scrollHeight", { configurable: true, value: 800 })
+    Object.defineProperty(restoredViewport, "clientHeight", { configurable: true, value: 300 })
+    expect(offsets.get("unreads:ch:c1")).toBe(180)
+    reopened.unmount()
+  })
 })

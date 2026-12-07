@@ -5,7 +5,11 @@ import { Popover, PopoverPortal, PopoverPositioner, PopoverPopup } from "@/compo
 import { tid } from "@/lib/community/testids"
 import { useProfileSecondaryPosition } from "@/components/community/social/profile-secondary-position"
 import { useUserBarMorph } from "@/hooks/use-user-bar-morph"
-import { useInboxOutsideDismiss } from "@/hooks/use-inbox-outside-dismiss"
+import {
+  hasOpenInboxChildOverlay,
+  isInboxOutsideDismissExempt,
+  useInboxOutsideDismiss,
+} from "@/hooks/use-inbox-outside-dismiss"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "./user-bar-extension-state"
 
 export function UserBarPopover({ open = true, anchor, children, companion, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape, dismissSuspended = false }: {
@@ -80,12 +84,19 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
           details.cancel()
           return
         }
+        if (inbox && details.reason === "escape-key" && typeof document !== "undefined" && hasOpenInboxChildOverlay(document)) {
+          details.cancel()
+          return
+        }
         const target = details.event instanceof FocusEvent
           ? details.event.relatedTarget
           : details.event.target
         if (
           target instanceof Element
-          && target.closest(USER_BAR_INTERACTIVE_SELECTOR)?.closest(`[data-testid="${tid.userBar}"]`)
+          && (
+            target.closest(USER_BAR_INTERACTIVE_SELECTOR)?.closest(`[data-testid="${tid.userBar}"]`)
+            || (inbox && isInboxOutsideDismissExempt(target))
+          )
         ) {
           details.cancel()
           return

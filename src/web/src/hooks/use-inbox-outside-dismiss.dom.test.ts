@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
 import {
+  hasOpenInboxChildOverlay,
   installInboxOutsideDismissGuard,
   isInboxOutsideDismissExempt,
 } from "./use-inbox-outside-dismiss"
@@ -68,6 +69,16 @@ describe("use-inbox-outside-dismiss", () => {
     const sheetButton = document.createElement("button")
     sheet.appendChild(sheetButton)
     expect(isInboxOutsideDismissExempt(sheetButton)).toBe(true)
+
+    for (const overlaySlot of ["dialog-overlay", "alert-dialog-overlay", "sheet-overlay", "popover-backdrop"]) {
+      const overlay = track(document.createElement("div"))
+      overlay.setAttribute("data-slot", overlaySlot)
+      expect(isInboxOutsideDismissExempt(overlay)).toBe(true)
+    }
+
+    const viewport = track(document.createElement("div"))
+    viewport.className = "app-safe-overlay-viewport"
+    expect(isInboxOutsideDismissExempt(viewport)).toBe(true)
 
     const channelLink = track(document.createElement("a"))
     channelLink.href = "#channel"
@@ -169,5 +180,18 @@ describe("use-inbox-outside-dismiss", () => {
     } finally {
       cleanup()
     }
+  })
+
+  it("detects open Inbox child overlays while ignoring the UserBar popover itself", () => {
+    expect(hasOpenInboxChildOverlay(document)).toBe(false)
+
+    const userBarPopover = track(document.createElement("div"))
+    userBarPopover.setAttribute("data-slot", "popover-content")
+    userBarPopover.setAttribute("data-alook-userbar-popover", "")
+    expect(hasOpenInboxChildOverlay(document)).toBe(false)
+
+    const lightbox = track(document.createElement("div"))
+    lightbox.setAttribute("data-slot", "dialog-content")
+    expect(hasOpenInboxChildOverlay(document)).toBe(true)
   })
 })

@@ -237,4 +237,47 @@ describe("UserBarPopover", () => {
       matchMediaSpy.mockRestore()
     }
   })
+
+  it("cancels desktop Inbox outside-press and Escape while a child overlay or backdrop is open", () => {
+    popoverPropsSpy.mockClear()
+    const onDismiss = vi.fn()
+    const onEscape = vi.fn()
+    const dialogOverlay = document.createElement("div")
+    dialogOverlay.setAttribute("data-slot", "dialog-overlay")
+    const dialogContent = document.createElement("div")
+    dialogContent.setAttribute("data-slot", "dialog-content")
+    document.body.appendChild(dialogOverlay)
+    document.body.appendChild(dialogContent)
+    const renderer = render(
+      <UserBarPopover open anchor={{ current: null }} inbox onDismiss={onDismiss} onEscape={onEscape}>
+        <div>Inbox</div>
+      </UserBarPopover>,
+    )
+    try {
+      const onOpenChange = popoverPropsSpy.mock.calls.at(-1)?.[0].onOpenChange as (
+        open: boolean,
+        details: { reason: string; event: Event; cancel: () => void },
+      ) => void
+
+      const overlayCancel = vi.fn()
+      onOpenChange(false, { reason: "outside-press", event: { target: dialogOverlay } as unknown as Event, cancel: overlayCancel })
+      expect(overlayCancel).toHaveBeenCalledOnce()
+      expect(onDismiss).not.toHaveBeenCalled()
+
+      const escapeCancel = vi.fn()
+      onOpenChange(false, { reason: "escape-key", event: { target: document.body } as unknown as Event, cancel: escapeCancel })
+      expect(escapeCancel).toHaveBeenCalledOnce()
+      expect(onEscape).not.toHaveBeenCalled()
+
+      dialogContent.remove()
+      const escapeAfterClose = vi.fn()
+      onOpenChange(false, { reason: "escape-key", event: { target: document.body } as unknown as Event, cancel: escapeAfterClose })
+      expect(escapeAfterClose).not.toHaveBeenCalled()
+      expect(onEscape).toHaveBeenCalledOnce()
+    } finally {
+      renderer.unmount()
+      dialogOverlay.remove()
+      dialogContent.remove()
+    }
+  })
 })

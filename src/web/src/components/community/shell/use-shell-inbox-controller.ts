@@ -95,7 +95,7 @@ export function useShellInboxController({
   const loading = attention.isLoading
   const [markedTabOpened, setMarkedTabOpened] = useAtom(useCreateAtom(false))
   const [activeTab, setActiveTab] = useAtom(useCreateAtom<InboxTab>("unreads"))
-  const scrollOffsetsRef = useRef<Record<InboxTab, number>>({
+  const scrollOffsetsRef = useRef<Record<string, number>>({
     unreads: 0,
     marked: 0,
   })
@@ -121,11 +121,11 @@ export function useShellInboxController({
     setActiveTab(tab)
     if (tab === "marked") setMarkedTabOpened(true)
   }, [setActiveTab, setMarkedTabOpened])
-  const getScrollOffset = useCallback((tab: InboxTab) => (
-    scrollOffsetsRef.current[tab]
+  const getScrollOffset = useCallback((tab: InboxTab, cardKey?: string) => (
+    scrollOffsetsRef.current[cardKey ? `${tab}:${cardKey}` : tab] ?? 0
   ), [])
-  const setScrollOffset = useCallback((tab: InboxTab, scrollTop: number) => {
-    scrollOffsetsRef.current[tab] = scrollTop
+  const setScrollOffset = useCallback((tab: InboxTab, scrollTop: number, cardKey?: string) => {
+    scrollOffsetsRef.current[cardKey ? `${tab}:${cardKey}` : tab] = scrollTop
   }, [])
   const acceptRequest = useCallback(
     (friendshipId: string) => acceptFriendRequest.mutateAsync({ friendshipId }),
