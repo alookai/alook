@@ -628,6 +628,168 @@ describe("scope room coordination", () => {
     }
   })
 
+  it("keeps unchanged server room, split-view channel, and presence alive past 30m during frequent same-server channel switches and sub-10m jitter", async () => {
+    vi.useFakeTimers()
+    try {
+      const startMs = Date.UTC(2026, 11, 7, 13, 0, 0)
+      vi.setSystemTime(startMs)
+
+      const db = createCountingSqliteD1(openDbs as never)
+      seedServerWithMembers(db.sqlite, 4)
+      const nowIso = "2026-12-07T13:00:00.000Z"
+      db.sqlite.prepare(
+        "INSERT INTO community_channel (id, server_id, category_id, name, type, parent_channel_id, creator_id, created_at) VALUES ('ch-2', 'srv-1', NULL, 'ch-2', 'text', NULL, 'user-0', ?), ('ch-3', 'srv-1', NULL, 'ch-3', 'text', NULL, 'user-0', ?)",
+      ).run(nowIso, nowIso)
+
+      const roomInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
+      const userInstances = new Map<string, InstanceType<typeof WebSocketDurableObject>>()
+
+      const env = {
+        DB: db.d1,
+        WS_DO: {
+          idFromName: vi.fn((name: string) => name),
+          get: vi.fn((id: string) => ({
+            fetch: vi.fn(async (request: Request) => {
+              if (id.startsWith("room:")) {
+                let roomDo = roomInstances.get(id)
+                if (!roomDo) {
+                  const { ctx } = createMockCtx()
+                  roomDo = new WebSocketDurableObject(ctx, env)
+                  roomInstances.set(id, roomDo)
+                }
+                return roomDo.fetch(request)
+              }
+              if (id.startsWith("user:")) {
+                const targetDo = userInstances.get(id)
+                if (targetDo) return targetDo.fetch(request)
+                return Response.json({ sent: 0 })
+              }
+              return Response.json({ ok: true })
+            }),
+          })),
+        },
+      } as unknown as Env
+
+      const { ctx: viewerCtx, getWebSockets: viewerSockets } = createMockCtx()
+      const viewerDo = new WebSocketDurableObject(viewerCtx, env)
+      userInstances.set("user:user-0", viewerDo)
+
+      const viewerWs = createMockWebSocket()
+      viewerWs.serializeAttachment({
+        type: "user",
+        userId: "user-0",
+        targetUserId: "user-0",
+        authenticated: true,
+        sessionId: "sess-0",
+        sessionValidUntil: startMs + 2 * 60 * 60_000,
+        name: "User 0",
+        discriminator: "0000",
+        communityContract: BUSINESS_SCHEMA_VERSION,
+        focusRenewedAt: startMs,
+      })
+      viewerSockets.mockReturnValue([viewerWs])
+
+      // Register online presence in room:server:srv-1 at t = 0 and focus split-view [ch-1, ch-2] at t = 20s (startup offset).
+      vi.setSystemTime(startMs + 20_000)
+      await viewerDo.webSocketMessage(
+        viewerWs as unknown as WebSocket,
+        JSON.stringify({
+          type: COMMUNITY_FOCUS_SET_EVENT,
+          serverId: "srv-1",
+          channelIds: ["ch-1", "ch-2"],
+          schemaVersion: BUSINESS_SCHEMA_VERSION,
+        }),
+      )
+      await roomInstances.get("room:server:srv-1")!.fetch(new Request("http://internal/room/presence-change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-0", online: true }),
+      }))
+
+      // Switch secondary channel every 5m while keeping srv-1 and split-view ch-1 unchanged,
+      // and send connection.ping with sub-10m jitter (9m 30s intervals: 9.5m, 19m, 28.5m).
+      const timelineEvents: Array<{ ms: number; kind: "switch" | "ping"; channel?: "ch-2" | "ch-3" }> = [
+        { ms: 5 * 60_000, kind: "switch", channel: "ch-3" },
+        { ms: 9 * 60_000 + 30_000, kind: "ping" },
+        { ms: 10 * 60_000, kind: "switch", channel: "ch-2" },
+        { ms: 15 * 60_000, kind: "switch", channel: "ch-3" },
+        { ms: 19 * 60_000, kind: "ping" },
+        { ms: 20 * 60_000, kind: "switch", channel: "ch-2" },
+        { ms: 25 * 60_000, kind: "switch", channel: "ch-3" },
+        { ms: 28 * 60_000 + 30_000, kind: "ping" },
+        { ms: 30 * 60_000, kind: "switch", channel: "ch-2" },
+      ]
+
+      for (const step of timelineEvents) {
+        vi.setSystemTime(startMs + step.ms)
+        if (step.kind === "switch") {
+          await viewerDo.webSocketMessage(
+            viewerWs as unknown as WebSocket,
+            JSON.stringify({
+              type: COMMUNITY_FOCUS_SET_EVENT,
+              serverId: "srv-1",
+              channelIds: ["ch-1", step.channel!],
+              schemaVersion: BUSINESS_SCHEMA_VERSION,
+            }),
+          )
+        } else {
+          await viewerDo.webSocketMessage(
+            viewerWs as unknown as WebSocket,
+            JSON.stringify({ type: "connection.ping", nonce: `jitter-${step.ms}` }),
+          )
+          await vi.advanceTimersByTimeAsync(10)
+          const attachment = viewerWs.deserializeAttachment() as { focusRenewedAt?: number }
+          expect(attachment.focusRenewedAt).toBe(startMs + step.ms)
+        }
+      }
+
+      // Advance to t = 50m (> 30m since 19m ping, < 30m since 28.5m ping) so skipping the 28.5m sub-10m jitter ping would expire rooms.
+      vi.setSystemTime(startMs + 50 * 60_000)
+      viewerWs.send.mockClear()
+
+      // Unchanged split-view channel ch-1 still delivers typing past 30m.
+      const ch1TypingRes = await roomInstances.get("room:channel:ch-1")!.fetch(new Request("http://internal/room/typing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          senderUserId: "user-1",
+          event: { type: WS_EVENTS.TYPING_START, channelId: "ch-1", userId: "user-1" },
+        }),
+      }))
+      expect(await ch1TypingRes.json()).toEqual({ ok: true, notified: 1 })
+
+      // Unchanged server room srv-1 still delivers broadcasts AND preserves online presence past 30m.
+      const serverRoom = roomInstances.get("room:server:srv-1")!
+      const broadcastRes = await serverRoom.fetch(new Request("http://internal/room/server-broadcast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: "user-1",
+          event: {
+            type: WS_EVENTS.STATUS_UPDATE,
+            userId: "user-1",
+            statusEmoji: "⚡",
+            statusText: "Active",
+          },
+        }),
+      }))
+      expect(await broadcastRes.json()).toEqual({ ok: true, notified: 1 })
+
+      const presenceSnapRes = await serverRoom.fetch(new Request("http://internal/room/focus", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: "user-2", active: true, includeSnapshot: true }),
+      }))
+      expect(await presenceSnapRes.json()).toEqual({ ok: true, onlineUserIds: ["user-0"] })
+
+      const receivedTypes = viewerWs.send.mock.calls.map(([raw]) => (JSON.parse(String(raw)) as { type: string }).type)
+      expect(receivedTypes).toContain(WS_EVENTS.TYPING_START)
+      expect(receivedTypes).toContain(WS_EVENTS.STATUS_UPDATE)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("enforces 1:1 DM blocks in canDeliverCommunityContent, handleClientFocusSet, and friend.block focus eviction", async () => {
     const db = createCountingSqliteD1(openDbs as never)
     seedServerWithMembers(db.sqlite, 3)

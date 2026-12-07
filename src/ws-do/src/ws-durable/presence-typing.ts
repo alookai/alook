@@ -25,7 +25,7 @@ import {
 
 const MAX_FOCUSED_CHANNELS_PER_SOCKET = 4
 const BOT_PRESENCE_D1_CHUNK_SIZE = 1000
-const FOCUS_RENEW_INTERVAL_MS = 10 * 60 * 1000
+const FOCUS_RENEW_INTERVAL_MS = 8 * 60 * 1000
 
 function normalizeBrowserPayload(
   context: WsDurableContext,
@@ -279,7 +279,7 @@ export function handleClientFocusSet(
       ...current,
       focusedServerId: authorizedServerId,
       focusedChannelIds: authorizedChannelIds,
-      focusRenewedAt: Date.now(),
+      focusRenewedAt: current.focusRenewedAt ?? Date.now(),
     } as ConnectionState)
 
     const operations: Promise<unknown>[] = []
