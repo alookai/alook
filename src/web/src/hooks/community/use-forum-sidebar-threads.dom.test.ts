@@ -18,6 +18,7 @@ import { ChannelSidebarRevealBoundary } from "@/components/community/channels/ch
 import { tid } from "@/lib/community/testids"
 import {
   patchCanonicalCommunityChannel,
+  patchCanonicalCommunityMessage,
   captureCommunityLiveSnapshotToken,
   ingestAttentionSnapshot,
   ingestMessages,
@@ -38,6 +39,8 @@ import {
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useChannelMetadata } from "./use-channel-metadata"
+import { buildChannelRouteModel } from "./use-channel-route-model"
+import { resolveChannelDisplayName } from "@/lib/community/channel-display-name"
 import { projectForumSidebar } from "@/lib/community/forum-sidebar"
 import { useForumOpenerHint } from "./use-forum-opener-hint"
 import { isChannelMetadataTokenCurrent } from "@/lib/community/channel-metadata"
@@ -557,8 +560,14 @@ describe("forum sidebar canonical projection", () => {
     })
     await waitFor(() => expect(getCanonicalCommunityChannels(queryClient).some((row) => row.id === "text-child")).toBe(true))
     expect(getCanonicalCommunityMessages(queryClient).find((row) => row.id === "text-opener")?.content).toBe("Text reply opener")
-    expect(rendered.result.current.threads.map((row) => row.id)).toEqual(["post-1", "text-child"])
-    expect(getForumSidebarBase(queryClient, "server-1").threads.map((row) => row.id)).toEqual(["post-1", "text-child"])
+    expect(rendered.result.current.threads.map((row) => ({ id: row.id, title: row.title }))).toEqual([
+      { id: "post-1", title: "Canonical title" },
+      { id: "text-child", title: "Text reply" },
+    ])
+    expect(getForumSidebarBase(queryClient, "server-1").threads.map((row) => ({ id: row.id, title: row.title }))).toEqual([
+      { id: "post-1", title: "Canonical title" },
+      { id: "text-child", title: "Text reply" },
+    ])
     expect(registry.collections.channelMemberships.get("text-child:viewer:notify")).toBeDefined()
     rendered.unmount()
   })
@@ -1710,6 +1719,216 @@ describe("forum sidebar canonical projection", () => {
     apiFetchMock.mockResolvedValue(envelopeFor([]))
     await reconcileForumSidebarNotifyMemberships(queryClient, "server-1")
     expect(queryClient.getQueryData(communityKeys.forumSidebarThreads("server-1"))).toMatchObject({ threads: [], window: { base: [], retained: null } })
+  })
+
+  it("normalizes renamed text-channel side thread names while keeping forum post opener titles", () => {
+    const activityAt = new Date(Date.now() - 60_000).toISOString()
+    const expiresAt = new Date(Date.parse(activityAt) + 72 * 60 * 60 * 1000).toISOString()
+    const server = serverResourceFixture({ id: "server-1", ownerId: "viewer" })
+    const parents = [
+      channelResourceFixture({ id: "text-public", serverId: server.id, type: "text", name: "general", categoryId: "cat-public" }),
+      channelResourceFixture({ id: "text-private", serverId: server.id, type: "text", name: "ops", categoryId: "cat-private" }),
+      channelResourceFixture({ id: "forum-1", serverId: server.id, type: "forum", name: "forum", categoryId: "cat-public" }),
+    ]
+    const threads = [
+      channelResourceFixture({ id: "thread-public", serverId: server.id, type: "thread", name: "renamed-public", parentChannelId: "text-public", parentMessageId: "opener-public", lastMessageAt: activityAt }),
+      channelResourceFixture({ id: "thread-private", serverId: server.id, type: "thread", name: "renamed-private", parentChannelId: "text-private", parentMessageId: "opener-private", lastMessageAt: activityAt }),
+      channelResourceFixture({ id: "thread-fallback", serverId: server.id, type: "thread", name: "", parentChannelId: "text-public", parentMessageId: "opener-fallback", lastMessageAt: activityAt }),
+      channelResourceFixture({ id: "post-1", serverId: server.id, type: "thread", name: "stale-forum-slug", parentChannelId: "forum-1", parentMessageId: "opener-forum", lastMessageAt: activityAt }),
+    ]
+    const openers = [
+      messageResourceFixture({ id: "opener-public", channelId: "text-public", content: "Original public message" }),
+      messageResourceFixture({ id: "opener-private", channelId: "text-private", content: "Original private message" }),
+      messageResourceFixture({ id: "opener-fallback", channelId: "text-public", content: "Empty-name fallback message" }),
+      messageResourceFixture({ id: "opener-forum", channelId: "forum-1", content: "Canonical forum post title" }),
+    ]
+    const summaries = threads.map((thread) => CommunityForumSidebarChannelSummarySchema.parse({
+      id: thread.id,
+      name: thread.name,
+      serverId: server.id,
+      parentChannelId: thread.parentChannelId,
+      parentMessageId: thread.parentMessageId,
+      activityAt,
+      expiresAt,
+      unread: false,
+    }))
+    const normalized = normalizeForumSidebarEnvelope({
+      schemaVersion: BUSINESS_SCHEMA_VERSION,
+      serverId: server.id,
+      channels: summaries,
+      canonicalChannels: summaries,
+      retainedChannel: null,
+      retainedDisposition: null,
+      serverNow: new Date().toISOString(),
+      resources: fullResourceBundleFixture("viewer", [server], [...parents, ...threads], openers),
+    }, null)
+
+    const titleById = new Map(normalized.base.threads.map((thread) => [thread.id, thread.title]))
+    expect(titleById.get("thread-public")).toBe("renamed-public")
+    expect(titleById.get("thread-private")).toBe("renamed-private")
+    expect(titleById.get("thread-fallback")).toBe("Empty-name fallback message")
+    expect(titleById.get("post-1")).toBe("Canonical forum post title")
+  })
+
+  it.each(["public", "private"] as const)("updates %s text-channel side thread sidebar row on live child_update rename and survives opening message edit across live update and reload", async (visibility) => {
+    const parentId = visibility === "public" ? "text-public" : "text-private"
+    const threadId = visibility === "public" ? "thread-public" : "thread-private"
+    const openerId = visibility === "public" ? "opener-public" : "opener-private"
+    const buildEnvelope = (threadName: string, openerContent: string, forumOpenerContent = "Forum opener title"): SidebarThreadEnvelope => {
+      const activityAt = new Date(Date.now() - 60_000).toISOString()
+      const expiresAt = new Date(Date.parse(activityAt) + 72 * 60 * 60 * 1000).toISOString()
+      const server = serverResourceFixture({ id: "server-1", ownerId: "viewer" })
+      const parents = [
+        channelResourceFixture({ id: parentId, serverId: server.id, type: "text", name: visibility === "public" ? "general" : "ops", categoryId: "cat-1" }),
+        channelResourceFixture({ id: "forum-1", serverId: server.id, type: "forum", name: "forum", categoryId: "cat-1" }),
+      ]
+      const threads = [
+        channelResourceFixture({ id: threadId, serverId: server.id, type: "thread", name: threadName, parentChannelId: parentId, parentMessageId: openerId, lastMessageAt: activityAt }),
+        channelResourceFixture({ id: "post-1", serverId: server.id, type: "thread", name: "stale-forum-slug", parentChannelId: "forum-1", parentMessageId: "opener-forum", lastMessageAt: activityAt }),
+      ]
+      const openers = [
+        messageResourceFixture({ id: openerId, channelId: parentId, content: openerContent }),
+        messageResourceFixture({ id: "opener-forum", channelId: "forum-1", content: forumOpenerContent }),
+      ]
+      const summaries = threads.map((thread) => CommunityForumSidebarChannelSummarySchema.parse({
+        id: thread.id,
+        name: thread.name,
+        serverId: server.id,
+        parentChannelId: thread.parentChannelId,
+        parentMessageId: thread.parentMessageId,
+        activityAt,
+        expiresAt,
+        unread: false,
+      }))
+      return {
+        schemaVersion: BUSINESS_SCHEMA_VERSION,
+        serverId: server.id,
+        channels: summaries,
+        canonicalChannels: summaries,
+        retainedChannel: null,
+        retainedDisposition: null,
+        serverNow: new Date().toISOString(),
+        resources: fullResourceBundleFixture("viewer", [server], [...parents, ...threads], openers),
+      }
+    }
+
+    const seedDirectory = (registry: NonNullable<ReturnType<typeof getCommunityDbRegistry>>) => ingestServerDetail(registry, serverDirectoryFixture({
+      id: "server-1",
+      name: "Server",
+      discriminator: "0001",
+      description: "",
+      icon: null,
+      ownerId: "viewer",
+      categories: [{
+        id: "cat-1",
+        name: visibility === "public" ? "Channels" : "Private",
+        private: visibility === "private",
+        channels: [
+          { id: parentId, name: visibility === "public" ? "general" : "ops", type: "text", active: false, unread: false },
+          { id: "forum-1", name: "forum", type: "forum", active: false, unread: false },
+        ],
+      }],
+    }))
+
+    function SidebarAndThreadHeader({ targetThreadId }: { targetThreadId: string }) {
+      const server = useServerTreeProjection("server-1")
+      const meta = useChannelMetadata("server-1", targetThreadId)
+      const identity = meta.canRead && meta.data?.id === targetThreadId ? meta.data : undefined
+      const childMeta = identity?.parentChannelId && identity.parentMessageId
+        ? { ...identity, serverId: "server-1", parentChannelId: identity.parentChannelId, parentMessageId: identity.parentMessageId, activityAt: identity.lastMessageAt ?? identity.createdAt }
+        : null
+      const model = buildChannelRouteModel(server, childMeta, targetThreadId, { channelId: targetThreadId, settled: meta.canRead }, identity)
+      const headerTitle = resolveChannelDisplayName({
+        forumPostTitle: model.isForumPostChild ? "Forum header" : null,
+        topLevelName: model.channel?.name,
+        childChannelName: model.isForumPostChild ? null : model.currentChannelMeta?.name,
+        fallback: "channel",
+      })
+      return createElement("div", null,
+        createElement("h1", { "data-testid": "thread-header-title" }, headerTitle),
+        createElement(ProjectedSidebar),
+      )
+    }
+
+    const owner = await setup()
+    await act(() => seedDirectory(owner.registry))
+    apiFetchMock.mockImplementation((url: string) => {
+      if (url.includes(`/api/community/channels/${threadId}/messages`)) {
+        return Promise.resolve(conversationEntryFromChannel(channelResourceFixture({
+          id: threadId,
+          serverId: "server-1",
+          type: "thread",
+          name: "initial-thread-name",
+          parentChannelId: parentId,
+          parentMessageId: openerId,
+        })))
+      }
+      return Promise.resolve(buildEnvelope("initial-thread-name", "Original root message"))
+    })
+
+    const view = render(createElement(SidebarAndThreadHeader, { targetThreadId: threadId }), { wrapper: owner.wrapper })
+    await waitFor(() => expect(view.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("initial-thread-name"))
+    await waitFor(() => expect(view.getByTestId("thread-header-title")).toHaveTextContent("initial-thread-name"))
+    expect(view.getByTestId(tid.forumSidebarThread("post-1"))).toHaveTextContent("Forum opener title")
+
+    // Live rename via WS child_update updates sidebar row and thread header immediately
+    await act(() => {
+      projectCommunityWsEventToDb(owner.queryClient, {
+        type: "community:channel.child_update",
+        parentChannelId: parentId,
+        channelId: threadId,
+        changes: { name: "saved-thread-name" },
+      })
+    })
+    await waitFor(() => expect(view.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("saved-thread-name"))
+    expect(view.getByTestId("thread-header-title")).toHaveTextContent("saved-thread-name")
+
+    // Editing the opening message in another tab must not revert sidebar row or thread header
+    await act(() => {
+      patchCanonicalCommunityMessage(owner.queryClient, openerId, (row) => ({
+        ...row,
+        content: "Edited opening message from second tab",
+      }))
+      patchCanonicalCommunityMessage(owner.queryClient, "opener-forum", (row) => ({
+        ...row,
+        content: "Edited forum opener title",
+      }))
+    })
+    expect(view.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("saved-thread-name")
+    expect(view.getByTestId("thread-header-title")).toHaveTextContent("saved-thread-name")
+    expect(view.getByTestId(tid.forumSidebarThread("post-1"))).toHaveTextContent("Edited forum opener title")
+
+    // patchForumSidebarTitleExact updates channel.name for text parents without mutating opener content
+    await act(() => {
+      patchForumSidebarTitleExact(owner.queryClient, "server-1", threadId, "patched-thread-name")
+    })
+    expect(view.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("patched-thread-name")
+    expect(view.getByTestId("thread-header-title")).toHaveTextContent("patched-thread-name")
+    expect(owner.registry.collections.messages.get(openerId)?.content).toBe("Edited opening message from second tab")
+    view.unmount()
+
+    // Reload: fresh session hydrating from server carrying the saved thread name + edited opening message
+    const reloaded = await setup()
+    await act(() => seedDirectory(reloaded.registry))
+    apiFetchMock.mockImplementation((url: string) => {
+      if (url.includes(`/api/community/channels/${threadId}/messages`)) {
+        return Promise.resolve(conversationEntryFromChannel(channelResourceFixture({
+          id: threadId,
+          serverId: "server-1",
+          type: "thread",
+          name: "saved-thread-name",
+          parentChannelId: parentId,
+          parentMessageId: openerId,
+        })))
+      }
+      return Promise.resolve(buildEnvelope("saved-thread-name", "Edited opening message from second tab", "Edited forum opener title"))
+    })
+
+    const reloadedView = render(createElement(SidebarAndThreadHeader, { targetThreadId: threadId }), { wrapper: reloaded.wrapper })
+    await waitFor(() => expect(reloadedView.getByTestId(tid.forumSidebarThread(threadId))).toHaveTextContent("saved-thread-name"))
+    await waitFor(() => expect(reloadedView.getByTestId("thread-header-title")).toHaveTextContent("saved-thread-name"))
+    expect(reloadedView.getByTestId(tid.forumSidebarThread("post-1"))).toHaveTextContent("Edited forum opener title")
+    reloadedView.unmount()
   })
 
 })

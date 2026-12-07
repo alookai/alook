@@ -36,7 +36,7 @@ type CommunityFreshQueryProof,
 type CommunityForumSidebarChannel,
 type CommunityForumSidebarOpener,
 } from "@/lib/community-db/sync"
-import { supportsSidebarThreads, forumSidebarActivityAt, forumSidebarCandidates, viewerNotifyChannelIds, compareForumSidebarThreads as compareThreads,
+import { supportsSidebarThreads, forumSidebarActivityAt, forumSidebarCandidates, resolveSidebarThreadTitle, viewerNotifyChannelIds, compareForumSidebarThreads as compareThreads,
   type ForumSidebarThread } from "@/lib/community/forum-sidebar"
 export type { ForumSidebarThread } from "@/lib/community/forum-sidebar"
 
@@ -88,14 +88,21 @@ export function hasForumSidebarThread(
 }
 
 function projectForumSidebarThreads(data: SidebarThreadEnvelope) {
+  const channelById = new Map(data.resources.channels.map((channel) => [channel.id, channel]))
   const openerById = new Map(data.resources.messages.map((message) => [message.id, message]))
   return data.channels.flatMap((channel): ForumSidebarThread[] => {
     if (!channel.parentChannelId || !channel.parentMessageId) return []
+    const parentType = channelById.get(channel.parentChannelId)?.type
     return [{
       id: channel.id,
       parentChannelId: channel.parentChannelId,
       parentMessageId: channel.parentMessageId,
-      title: openerById.get(channel.parentMessageId)?.content || channel.name || "Post",
+      title: resolveSidebarThreadTitle(
+        parentType,
+        channel.name,
+        openerById.get(channel.parentMessageId)?.content,
+        parentType === "text" ? "" : "Post",
+      ),
       activityAt: channel.activityAt,
       expiresAt: channel.expiresAt,
       unread: false,
@@ -269,9 +276,21 @@ export function patchForumSidebarTitleExact(
   childId: string,
   title: string,
 ) {
-  const channel = getCanonicalCommunityChannels(queryClient)
+  const channels = getCanonicalCommunityChannels(queryClient)
+  const channel = channels
     .find((candidate) => candidate.id === childId && candidate.serverId === serverId)
-  if (channel?.parentMessageId) {
+  if (!channel) return
+  const parent = channel.parentChannelId
+    ? channels.find((candidate) => candidate.id === channel.parentChannelId && candidate.serverId === serverId)
+    : undefined
+  if (parent?.type === "text") {
+    patchCanonicalCommunityChannel(queryClient, channel.id, (row) => ({
+      ...row,
+      name: title,
+    }), ["name"])
+    return
+  }
+  if (channel.parentMessageId) {
     patchCanonicalCommunityMessage(queryClient, channel.parentMessageId, (row) => ({
       ...row,
       content: title,

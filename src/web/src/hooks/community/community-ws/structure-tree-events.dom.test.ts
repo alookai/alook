@@ -9,7 +9,7 @@ import { getCapturedRuntime, seedCanonicalStream, seedCanonicalMessages, canonic
 import { useServerRailProjection, useServerTreeProjection } from "@/lib/community-db/projections"
 import { mapForumFeedPages } from "@/hooks/community/use-forum-feed"
 import { normalizeThreadResources, forumFeedWindow } from "@/lib/community/forum-feed-window"
-import { publishCommunityChannelMetadata, publishCommunityForumFeed, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
+import { publishCommunityChannelMetadata, publishCommunityForumFeed, captureCommunityLiveSnapshotToken, setCanonicalCommunityChannelMembership } from "@/lib/community-db/sync"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryObserver } from "@tanstack/react-query"
 import type {
@@ -757,6 +757,32 @@ describe("useCommunityWs — child_create patches parent thread badge with count
     expect(capturedQueryClient.getQueryData<{ name: string }>(
       communityKeys.channelMeta("s1", "ch_thread"),
     )?.name).toBe("old")
+  })
+
+  it("child_update rename immediately updates text-channel side thread title in canonical sidebar", async () => {
+    await mountHook()
+    await seedKnownThread("s1", "ch_text", "text", "ch_thread", "m_opener")
+    await act(async () => {
+      await seedCanonicalMessages("ch_text", [{ id: "m_opener", content: "Original parent message", seq: 1 }])
+      setCanonicalCommunityChannelMembership(capturedQueryClient, "ch_thread", "notify", true)
+    })
+
+    expect(canonicalForumSidebar("s1").threads).toEqual([
+      expect.objectContaining({ id: "ch_thread", title: "Channel" }),
+    ])
+
+    await act(async () => {
+      capturedOnMessage!(currentCommunityEventFixture({
+        type: "community:channel.child_update",
+        parentChannelId: "ch_text",
+        channelId: "ch_thread",
+        changes: { name: "renamed-side-thread" },
+      } satisfies CommunityChildChannelUpdate))
+    })
+
+    expect(canonicalForumSidebar("s1").threads).toEqual([
+      expect.objectContaining({ id: "ch_thread", title: "renamed-side-thread" }),
+    ])
   })
 
   it("child_update removes archived sidebar rows and invalidates on reopen", async () => {

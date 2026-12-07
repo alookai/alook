@@ -13,6 +13,22 @@ export function supportsSidebarThreads(type: string | null | undefined) {
   return type === "forum" || type === "text"
 }
 
+export function resolveSidebarThreadTitle(
+  parentType: string | null | undefined,
+  channelName: string | null | undefined,
+  openerContent: string | null | undefined,
+  fallback = "",
+) {
+  if (parentType === "text") {
+    if (channelName?.trim()) return channelName
+    if (openerContent?.trim()) return openerContent
+    return fallback
+  }
+  if (openerContent?.trim()) return openerContent
+  if (channelName?.trim()) return channelName
+  return fallback
+}
+
 
 type AttentionProjection = {
   servers: Map<string, { unread: boolean; mentions: number }>
@@ -69,15 +85,17 @@ export function forumSidebarCandidates(
   const messageById = new Map(messages.map((message) => [message.id, message]))
   const unreadScopes = projectCommunityAttention(attention).scopes
   const parents = channels.filter((channel) => channel.serverId === serverId && supportsSidebarThreads(channel.type))
-  const parentIds = new Set(parents.map((channel) => channel.id))
+  const parentById = new Map(parents.map((channel) => [channel.id, channel]))
   return channels.flatMap((channel) => {
+    const parent = channel.parentChannelId ? parentById.get(channel.parentChannelId) : undefined
     if (channel.serverId !== serverId || channel.type !== "thread" || channel.archived
       || channel.tags.includes(FORUM_ARCHIVE_TAG) || !participating.has(channel.id)
-      || !channel.parentChannelId || !parentIds.has(channel.parentChannelId) || !channel.parentMessageId) return []
+      || !channel.parentChannelId || !parent || !channel.parentMessageId) return []
     const activityAt = forumSidebarActivityAt(channel), activityMs = Date.parse(activityAt)
     const expiresAt = Number.isFinite(activityMs) ? new Date(activityMs + FORUM_SIDEBAR_ACTIVITY_WINDOW_MS).toISOString() : activityAt
     return [{ id: channel.id, parentChannelId: channel.parentChannelId, parentMessageId: channel.parentMessageId,
-      title: messageById.get(channel.parentMessageId)?.content ?? channel.name ?? "", activityAt, expiresAt, unread: unreadScopes.has(channel.id) }]
+      title: resolveSidebarThreadTitle(parent.type, channel.name, messageById.get(channel.parentMessageId)?.content),
+      activityAt, expiresAt, unread: unreadScopes.has(channel.id) }]
   }).sort(compareForumSidebarThreads)
 }
 

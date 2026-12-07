@@ -180,6 +180,8 @@ describe("materializeThreadsResponse", () => {
     expect(forum[1]).not.toHaveProperty("openerMessageId")
     messages.set("opener", { ...messages.get("opener")!, content })
     expect(materializeThreadsResponse({ ...data, parentType: "text" }, messages, channels)[0]).toMatchObject({ name: "Fallback", parent: { text: content.slice(0, 100) } })
+    channels.set("text-empty", channelSchema.parse({ ...base, id: "text-empty", name: "", createdAt: "created", parentMessageId: "opener" }))
+    expect(materializeThreadsResponse({ ...data, parentType: "text", threads: [{ id: "text-empty", openerMessageId: "opener" }] }, messages, channels)[0]).toMatchObject({ name: content })
   })
   it("filters missing openers and projects forum and text content from canonical rows", async () => {
     const { materializeThreadsResponse } = await import("./use-channel-panels")

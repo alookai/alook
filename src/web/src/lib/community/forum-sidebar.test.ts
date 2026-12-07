@@ -1,0 +1,117 @@
+import { describe, expect, it } from "vitest"
+import { forumSidebarCandidates, resolveSidebarThreadTitle } from "./forum-sidebar"
+import {
+  canonicalChannelMembershipRow,
+  canonicalChannelRow,
+  type ChannelRow,
+  type MessageRow,
+} from "@/lib/community-db/schema"
+
+function channelFixture(overrides: Partial<ChannelRow> & Pick<ChannelRow, "id" | "name" | "type">): ChannelRow {
+  return canonicalChannelRow({
+    serverId: "server-1",
+    categoryId: null,
+    parentChannelId: null,
+    parentMessageId: null,
+    topic: "",
+    position: 0,
+    muted: false,
+    archived: false,
+    tags: [],
+    messageCount: 0,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    lastMessageAt: "2026-10-02T00:00:00.000Z",
+    creatorId: "viewer",
+    ...overrides,
+  })
+}
+
+function messageFixture(id: string, channelId: string, content: string): MessageRow {
+  return {
+    id,
+    channelId,
+    seq: 1,
+    authorId: "viewer",
+    authorName: "Viewer",
+    authorAvatarVersion: 0,
+    type: "chat",
+    content,
+    replyToId: null,
+    clientNonce: null,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    attachments: [],
+  } as unknown as MessageRow
+}
+
+describe("resolveSidebarThreadTitle", () => {
+  it("prefers channel name for text-channel side threads and falls back to opener content when empty", () => {
+    expect(resolveSidebarThreadTitle("text", "release-checklist", "Original opening message")).toBe("release-checklist")
+    expect(resolveSidebarThreadTitle("text", "release-checklist", "Edited opening message")).toBe("release-checklist")
+    expect(resolveSidebarThreadTitle("text", "", "Fallback opening message")).toBe("Fallback opening message")
+    expect(resolveSidebarThreadTitle("text", "   ", "Fallback opening message")).toBe("Fallback opening message")
+    expect(resolveSidebarThreadTitle("text", null, "Fallback opening message")).toBe("Fallback opening message")
+    expect(resolveSidebarThreadTitle("text", "", "", "Thread")).toBe("Thread")
+  })
+
+  it("keeps forum posts preferring opener message content with channel name fallback", () => {
+    expect(resolveSidebarThreadTitle("forum", "fallback-slug", "Canonical forum title")).toBe("Canonical forum title")
+    expect(resolveSidebarThreadTitle("forum", "fallback-slug", "")).toBe("fallback-slug")
+    expect(resolveSidebarThreadTitle("forum", "fallback-slug", "   ")).toBe("fallback-slug")
+    expect(resolveSidebarThreadTitle("forum", "", "", "Post")).toBe("Post")
+  })
+})
+
+describe("forumSidebarCandidates", () => {
+  it("projects channel.name for public and private text-channel side threads while preserving forum post titles", () => {
+    const channels: ChannelRow[] = [
+      channelFixture({ id: "text-public", name: "general", type: "text", categoryId: "cat-public" }),
+      channelFixture({ id: "text-private", name: "ops", type: "text", categoryId: "cat-private" }),
+      channelFixture({ id: "forum-1", name: "forum", type: "forum", categoryId: "cat-public" }),
+      channelFixture({
+        id: "thread-public",
+        name: "renamed-public-thread",
+        type: "thread",
+        parentChannelId: "text-public",
+        parentMessageId: "msg-public",
+      }),
+      channelFixture({
+        id: "thread-private",
+        name: "renamed-private-thread",
+        type: "thread",
+        parentChannelId: "text-private",
+        parentMessageId: "msg-private",
+      }),
+      channelFixture({
+        id: "thread-empty-name",
+        name: "",
+        type: "thread",
+        parentChannelId: "text-public",
+        parentMessageId: "msg-empty-name",
+      }),
+      channelFixture({
+        id: "forum-post",
+        name: "initial-slug",
+        type: "thread",
+        parentChannelId: "forum-1",
+        parentMessageId: "msg-forum",
+      }),
+    ]
+    const memberships = ["thread-public", "thread-private", "thread-empty-name", "forum-post"].map((id) =>
+      canonicalChannelMembershipRow(id, "viewer", "notify", { source: "explicit" }),
+    )
+    const messages = [
+      messageFixture("msg-public", "text-public", "Edited public opening message"),
+      messageFixture("msg-private", "text-private", "Edited private opening message"),
+      messageFixture("msg-empty-name", "text-public", "Opening message fallback"),
+      messageFixture("msg-forum", "forum-1", "Updated forum opener title"),
+    ]
+
+    const candidates = forumSidebarCandidates(channels, memberships, messages, "viewer", "server-1")
+    const titleById = new Map(candidates.map((candidate) => [candidate.id, candidate.title]))
+
+    expect(titleById.get("thread-public")).toBe("renamed-public-thread")
+    expect(titleById.get("thread-private")).toBe("renamed-private-thread")
+    expect(titleById.get("thread-empty-name")).toBe("Opening message fallback")
+    expect(titleById.get("forum-post")).toBe("Updated forum opener title")
+  })
+})
