@@ -223,6 +223,21 @@ function parseAllowedSendersInput(raw: string): string[] {
   ]
 }
 
+function StatusDotLabel({
+  tone,
+  label,
+}: {
+  tone: "warning" | "destructive"
+  label: string
+}) {
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 text-xs font-medium", tone === "warning" ? "text-warning" : "text-destructive")}>
+      <span aria-hidden="true" className={cn("inline-block size-1.5 rounded-full", tone === "warning" ? "bg-warning" : "bg-destructive")} />
+      <span>{label}</span>
+    </span>
+  )
+}
+
 function TriggerStatusBadge({ webhook }: { webhook: BotWebhookSummary }) {
   switch (webhook.connectionStatus) {
     case "connected":
@@ -242,27 +257,115 @@ function TriggerStatusBadge({ webhook }: { webhook: BotWebhookSummary }) {
     case "scan_required":
       return <Badge variant="outline">Scan to connect</Badge>
     case "session_expired":
-      return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-warning">
-          <span aria-hidden="true" className="inline-block size-1.5 rounded-full bg-warning" />
-          <span>Session expired</span>
-        </span>
-      )
+      return <StatusDotLabel tone="warning" label="Session expired" />
     case "machine_offline":
-      return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-warning">
-          <span aria-hidden="true" className="inline-block size-1.5 rounded-full bg-warning" />
-          <span>Machine offline</span>
-        </span>
-      )
+      return <StatusDotLabel tone="warning" label="Machine offline" />
     case "error":
-      return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-destructive">
-          <span aria-hidden="true" className="inline-block size-1.5 rounded-full bg-destructive" />
-          <span>Error</span>
-        </span>
-      )
+      return <StatusDotLabel tone="destructive" label="Error" />
   }
+}
+
+function DisclosureToggle({
+  open,
+  onToggle,
+  label,
+}: {
+  open: boolean
+  onToggle: () => void
+  label: string
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      aria-expanded={open}
+      onClick={onToggle}
+      className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
+    >
+      <ChevronDown
+        aria-hidden
+        className={cn(
+          "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
+          open ? "rotate-0" : "-rotate-90",
+        )}
+      />
+      {label}
+    </Button>
+  )
+}
+
+function MonoInputField({
+  id,
+  label,
+  testId,
+  value,
+  onChange,
+  placeholder,
+  disabled,
+  required,
+  maxLength,
+  type = "password",
+  autoComplete = "new-password",
+  compact = false,
+}: {
+  id: string
+  label: string
+  testId: string
+  value: string
+  onChange: (value: string) => void
+  placeholder?: string
+  disabled: boolean
+  required?: boolean
+  maxLength?: number
+  type?: "password" | "text"
+  autoComplete?: string
+  compact?: boolean
+}) {
+  return (
+    <div className={compact ? "space-y-1.5" : "space-y-2"}>
+      <Label htmlFor={id} className={compact ? "text-xs" : undefined}>
+        {label}
+      </Label>
+      <Input
+        id={id}
+        data-testid={testId}
+        type={type === "password" ? "password" : undefined}
+        className={`${control} font-mono text-xs`}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        maxLength={maxLength}
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        required={required}
+        disabled={disabled}
+      />
+    </div>
+  )
+}
+
+function useCopyText(sourceKey: string) {
+  const [copyState, setCopyState] = useAtom(useCreateAtom<"idle" | "copied" | "error">("idle"))
+  const source = useCommunityViewSource(sourceKey)
+  const copy = async (text: string) => {
+    const assert = source.capture()
+    try {
+      assert()
+      await navigator.clipboard.writeText(text)
+      assert()
+      setCopyState("copied")
+    } catch (cause) {
+      if (!isAbortError(cause)) {
+        try {
+          assert()
+          setCopyState("error")
+        } catch {
+          return
+        }
+      }
+    }
+  }
+  return { copyState, setCopyState, copy }
 }
 
 function SetupStepsList({
@@ -295,8 +398,7 @@ function CopyableWellField({
   value: string
   testId: string
 }) {
-  const [copyState, setCopyState] = useAtom(useCreateAtom<"idle" | "copied" | "error">("idle"))
-  const source = useCommunityViewSource(`webhook-copy:${id}`)
+  const { copyState, copy } = useCopyText(`webhook-copy:${id}`)
   return (
     <div data-slot="invite-link-well" className="space-y-2 rounded-xl p-3">
       <Label htmlFor={id} className="text-xs text-muted-foreground">
@@ -318,24 +420,7 @@ function CopyableWellField({
           variant="ghost"
           className={`${control} shrink-0 gap-1.5 px-3`}
           aria-label={`Copy ${label}`}
-          onClick={async () => {
-            const assert = source.capture()
-            try {
-              assert()
-              await navigator.clipboard.writeText(value)
-              assert()
-              setCopyState("copied")
-            } catch (cause) {
-              if (!isAbortError(cause)) {
-                try {
-                  assert()
-                  setCopyState("error")
-                } catch {
-                  return
-                }
-              }
-            }
-          }}
+          onClick={() => { void copy(value) }}
         >
           {copyState === "copied" ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
           {copyState === "copied" ? "Copied" : "Copy"}
@@ -361,9 +446,8 @@ function ImPairingSection({
   refreshing: boolean
   onRefreshCode: (webhookId: string) => Promise<void>
 }) {
-  const [copyState, setCopyState] = useAtom(useCreateAtom<"idle" | "copied" | "error">("idle"))
+  const { copyState, setCopyState, copy } = useCopyText(`im-pair:${webhook.id}`)
   const [refreshError, setRefreshError] = useAtom(useCreateAtom<string | null>(null))
-  const source = useCommunityViewSource(`im-pair:${webhook.id}`)
   const meta = BOT_WEBHOOK_PROVIDER_META[webhook.provider]
   const isPaired = webhook.accessPolicy === "anyone" || webhook.allowedSenders.length > 0
   const code = webhook.pairingCode
@@ -430,24 +514,7 @@ function ImPairingSection({
                 variant="ghost"
                 className={`${control} shrink-0 gap-1.5 px-3`}
                 aria-label="Copy pairing code"
-                onClick={async () => {
-                  const assert = source.capture()
-                  try {
-                    assert()
-                    await navigator.clipboard.writeText(code)
-                    assert()
-                    setCopyState("copied")
-                  } catch (cause) {
-                    if (!isAbortError(cause)) {
-                      try {
-                        assert()
-                        setCopyState("error")
-                      } catch {
-                        return
-                      }
-                    }
-                  }
-                }}
+                onClick={() => { void copy(code) }}
               >
                 {copyState === "copied" ? (
                   <Check className="size-4" aria-hidden />
@@ -766,25 +833,30 @@ function ProviderChooser({
   onSelect: (provider: BotWebhookProvider) => void
   onCancel: () => void
 }) {
+  const header = (
+    <div className="space-y-2">
+      {canGoBack ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="-ml-2 h-9 gap-1 text-muted-foreground hover:text-foreground sm:h-7"
+          onClick={onCancel}
+        >
+          <ChevronLeft className="size-4" aria-hidden />
+          Triggers
+        </Button>
+      ) : null}
+      <h3 className="text-base font-medium">
+        {category === "im" ? "Connect a messaging platform" : "Choose a source"}
+      </h3>
+    </div>
+  )
+
   if (category === "im") {
     return (
       <section className="space-y-4">
-        <div className="space-y-2">
-          {canGoBack ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="-ml-2 h-9 gap-1 text-muted-foreground hover:text-foreground sm:h-7"
-              onClick={onCancel}
-            >
-              <ChevronLeft className="size-4" aria-hidden />
-              Triggers
-            </Button>
-          ) : null}
-          <h3 className="text-base font-medium">Connect a messaging platform</h3>
-        </div>
-
+        {header}
         <div className="space-y-2">
           {IM_PROVIDERS.map((provider) => {
             const meta = BOT_WEBHOOK_PROVIDER_META[provider]
@@ -814,22 +886,7 @@ function ProviderChooser({
   const genericMeta = BOT_WEBHOOK_PROVIDER_META.generic
   return (
     <section className="space-y-4">
-      <div className="space-y-2">
-        {canGoBack ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="-ml-2 h-9 gap-1 text-muted-foreground hover:text-foreground sm:h-7"
-            onClick={onCancel}
-          >
-            <ChevronLeft className="size-4" aria-hidden />
-            Triggers
-          </Button>
-        ) : null}
-        <h3 className="text-base font-medium">Choose a source</h3>
-      </div>
-
+      {header}
       <div className="grid grid-cols-2 gap-2">
         {WEBHOOK_NAMED_PROVIDERS.map((provider) => {
           const meta = BOT_WEBHOOK_PROVIDER_META[provider]
@@ -1212,10 +1269,28 @@ function TriggerForm({
           }
         }
 
+        const commonFields = {
+          name,
+          ...(meta.secretMode === "optional" ? { requireSecret } : {}),
+          ...(provider === "feishu"
+            ? {
+                feishuRegion,
+                ...(trimmedVerifyToken.length > 0 ? { feishuVerificationToken: trimmedVerifyToken } : {}),
+                ...(trimmedEncryptKey.length > 0 ? { feishuEncryptKey: trimmedEncryptKey } : {}),
+              }
+            : {}),
+          ...(isIm
+            ? {
+                accessPolicy,
+                allowedSenders,
+                ...(meta.supportsGroups ? { requireMentionInGroups } : {}),
+              }
+            : {}),
+        }
+
         if (webhook) {
           const updatePayload: BotWebhookUpdateInput = {
-            name,
-            ...(meta.secretMode === "optional" ? { requireSecret } : {}),
+            ...commonFields,
             ...((meta.secretMode === "external" || provider === "slack") && trimmedSecret.length > 0
               ? { signingSecret: trimmedSecret }
               : {}),
@@ -1224,18 +1299,8 @@ function TriggerForm({
               : {}),
             ...(provider === "feishu"
               ? {
-                  feishuRegion,
                   ...(trimmedAppId.length > 0 ? { feishuAppId: trimmedAppId } : {}),
                   ...(trimmedAppSecret.length > 0 ? { feishuAppSecret: trimmedAppSecret } : {}),
-                  ...(trimmedVerifyToken.length > 0 ? { feishuVerificationToken: trimmedVerifyToken } : {}),
-                  ...(trimmedEncryptKey.length > 0 ? { feishuEncryptKey: trimmedEncryptKey } : {}),
-                }
-              : {}),
-            ...(isIm
-              ? {
-                  accessPolicy,
-                  allowedSenders,
-                  ...(meta.supportsGroups ? { requireMentionInGroups } : {}),
                 }
               : {}),
           }
@@ -1255,31 +1320,13 @@ function TriggerForm({
         }
 
         const createPayload = {
-          name,
+          ...commonFields,
           provider,
           instruction: "",
           eventFilter: null,
-          ...(meta.secretMode === "optional" ? { requireSecret } : {}),
-          ...(provider === "slack"
-            ? { signingSecret: trimmedSecret, botToken: trimmedBotToken }
-            : {}),
+          ...(provider === "slack" ? { signingSecret: trimmedSecret, botToken: trimmedBotToken } : {}),
           ...(provider === "telegram" ? { botToken: trimmedBotToken } : {}),
-          ...(provider === "feishu"
-            ? {
-                feishuRegion,
-                feishuAppId: trimmedAppId,
-                feishuAppSecret: trimmedAppSecret,
-                ...(trimmedVerifyToken.length > 0 ? { feishuVerificationToken: trimmedVerifyToken } : {}),
-                ...(trimmedEncryptKey.length > 0 ? { feishuEncryptKey: trimmedEncryptKey } : {}),
-              }
-            : {}),
-          ...(isIm
-            ? {
-                accessPolicy,
-                allowedSenders,
-                ...(meta.supportsGroups ? { requireMentionInGroups } : {}),
-              }
-            : {}),
+          ...(provider === "feishu" ? { feishuAppId: trimmedAppId, feishuAppSecret: trimmedAppSecret } : {}),
         }
         const parsed = BotWebhookCreateSchema.safeParse(createPayload)
         if (!parsed.success) {
@@ -1364,135 +1411,83 @@ function TriggerForm({
 
       {provider === "telegram" ? (
         <div className="space-y-3">
-          <div className="space-y-2">
-            <Label htmlFor="bot-im-telegram-token">
-              {webhook?.hasOutboundCredentials ? "Replace Bot Token (optional)" : "Bot Token"}
-            </Label>
-            <Input
-              id="bot-im-telegram-token"
-              data-testid={tid.botImBotTokenInput}
-              type="password"
-              className={`${control} font-mono text-xs`}
-              value={botToken}
-              onChange={(event) => setBotToken(event.target.value)}
-              placeholder={
-                webhook?.hasOutboundCredentials ? "Leave blank to keep current token" : "123456789:AA..."
-              }
-              autoComplete="new-password"
-              required={!webhook}
-              disabled={pending}
-            />
-          </div>
+          <MonoInputField
+            id="bot-im-telegram-token"
+            label={webhook?.hasOutboundCredentials ? "Replace Bot Token (optional)" : "Bot Token"}
+            testId={tid.botImBotTokenInput}
+            value={botToken}
+            onChange={setBotToken}
+            placeholder={
+              webhook?.hasOutboundCredentials ? "Leave blank to keep current token" : "123456789:AA..."
+            }
+            required={!webhook}
+            disabled={pending}
+          />
           <div className="flex flex-col gap-1.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-expanded={setupStepsOpen}
-              onClick={() => setSetupStepsOpen((open) => !open)}
-              className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
-            >
-              <ChevronDown
-                aria-hidden
-                className={cn(
-                  "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                  setupStepsOpen ? "rotate-0" : "-rotate-90",
-                )}
-              />
-              How to get a Telegram Bot Token
-            </Button>
+            <DisclosureToggle
+              open={setupStepsOpen}
+              onToggle={() => setSetupStepsOpen((open) => !open)}
+              label="How to get a Telegram Bot Token"
+            />
             {setupStepsOpen ? <SetupStepsList label="Telegram" steps={meta.setupSteps} /> : null}
           </div>
         </div>
       ) : provider === "feishu" ? (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="bot-im-feishu-appid">App ID</Label>
-            <Input
-              id="bot-im-feishu-appid"
-              data-testid={tid.botImFeishuAppIdInput}
-              className={`${control} font-mono text-xs`}
-              value={feishuAppId}
-              onChange={(event) => setFeishuAppId(event.target.value)}
-              placeholder="cli_a1b2c3d4e5f6"
-              autoComplete="off"
-              required={!webhook}
-              disabled={pending}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="bot-im-feishu-secret">
-              {webhook?.hasOutboundCredentials ? "Replace App Secret (optional)" : "App Secret"}
-            </Label>
-            <Input
-              id="bot-im-feishu-secret"
-              data-testid={tid.botImFeishuAppSecretInput}
-              type="password"
-              className={`${control} font-mono text-xs`}
-              value={feishuAppSecret}
-              onChange={(event) => setFeishuAppSecret(event.target.value)}
-              placeholder={
-                webhook?.hasOutboundCredentials
-                  ? "Leave blank to keep current secret"
-                  : "Paste Feishu App Secret"
-              }
-              autoComplete="new-password"
-              required={!webhook}
-              disabled={pending}
-            />
-          </div>
+          <MonoInputField
+            id="bot-im-feishu-appid"
+            label="App ID"
+            testId={tid.botImFeishuAppIdInput}
+            type="text"
+            autoComplete="off"
+            value={feishuAppId}
+            onChange={setFeishuAppId}
+            placeholder="cli_a1b2c3d4e5f6"
+            required={!webhook}
+            disabled={pending}
+          />
+          <MonoInputField
+            id="bot-im-feishu-secret"
+            label={webhook?.hasOutboundCredentials ? "Replace App Secret (optional)" : "App Secret"}
+            testId={tid.botImFeishuAppSecretInput}
+            value={feishuAppSecret}
+            onChange={setFeishuAppSecret}
+            placeholder={
+              webhook?.hasOutboundCredentials
+                ? "Leave blank to keep current secret"
+                : "Paste Feishu App Secret"
+            }
+            required={!webhook}
+            disabled={pending}
+          />
           <div className="flex flex-col gap-2">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-expanded={feishuSecurityOpen}
-              onClick={() => setFeishuSecurityOpen((open) => !open)}
-              className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
-            >
-              <ChevronDown
-                aria-hidden
-                className={cn(
-                  "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                  feishuSecurityOpen ? "rotate-0" : "-rotate-90",
-                )}
-              />
-              Event verification &amp; encryption (optional)
-            </Button>
+            <DisclosureToggle
+              open={feishuSecurityOpen}
+              onToggle={() => setFeishuSecurityOpen((open) => !open)}
+              label="Event verification & encryption (optional)"
+            />
             {feishuSecurityOpen ? (
               <div className="space-y-3 pt-1">
-                <div className="space-y-1.5">
-                  <Label htmlFor="bot-im-feishu-verify" className="text-xs">
-                    Verification Token
-                  </Label>
-                  <Input
-                    id="bot-im-feishu-verify"
-                    data-testid={tid.botImFeishuVerificationTokenInput}
-                    type="password"
-                    className={`${control} font-mono text-xs`}
-                    value={feishuVerificationToken}
-                    onChange={(event) => setFeishuVerificationToken(event.target.value)}
-                    placeholder="Optional Verification Token"
-                    autoComplete="new-password"
-                    disabled={pending}
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="bot-im-feishu-encrypt" className="text-xs">
-                    Encrypt Key
-                  </Label>
-                  <Input
-                    id="bot-im-feishu-encrypt"
-                    data-testid={tid.botImFeishuEncryptKeyInput}
-                    type="password"
-                    className={`${control} font-mono text-xs`}
-                    value={feishuEncryptKey}
-                    onChange={(event) => setFeishuEncryptKey(event.target.value)}
-                    placeholder="Optional Encrypt Key"
-                    autoComplete="new-password"
-                    disabled={pending}
-                  />
-                </div>
+                <MonoInputField
+                  id="bot-im-feishu-verify"
+                  label="Verification Token"
+                  testId={tid.botImFeishuVerificationTokenInput}
+                  value={feishuVerificationToken}
+                  onChange={setFeishuVerificationToken}
+                  placeholder="Optional Verification Token"
+                  disabled={pending}
+                  compact
+                />
+                <MonoInputField
+                  id="bot-im-feishu-encrypt"
+                  label="Encrypt Key"
+                  testId={tid.botImFeishuEncryptKeyInput}
+                  value={feishuEncryptKey}
+                  onChange={setFeishuEncryptKey}
+                  placeholder="Optional Encrypt Key"
+                  disabled={pending}
+                  compact
+                />
               </div>
             ) : null}
           </div>
@@ -1502,23 +1497,11 @@ function TriggerForm({
                 Next: Alook creates an Event Callback URL for you to paste into Feishu Open Platform.
               </p>
               <div className="flex flex-col gap-1.5">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-expanded={setupStepsOpen}
-                  onClick={() => setSetupStepsOpen((open) => !open)}
-                  className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
-                >
-                  <ChevronDown
-                    aria-hidden
-                    className={cn(
-                      "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                      setupStepsOpen ? "rotate-0" : "-rotate-90",
-                    )}
-                  />
-                  How to get a Feishu App ID &amp; Secret
-                </Button>
+                <DisclosureToggle
+                  open={setupStepsOpen}
+                  onToggle={() => setSetupStepsOpen((open) => !open)}
+                  label="How to get a Feishu App ID & Secret"
+                />
                 {setupStepsOpen ? <SetupStepsList label={meta.label} steps={meta.setupSteps} /> : null}
               </div>
             </div>
@@ -1528,74 +1511,48 @@ function TriggerForm({
         </div>
       ) : provider === "slack" ? (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="bot-im-slack-signing">
-              {webhook?.hasSigningSecret ? "Replace Signing Secret (optional)" : "Signing Secret"}
-            </Label>
-            <Input
-              id="bot-im-slack-signing"
-              data-testid={tid.botWebhookExternalSecretInput}
-              type="password"
-              className={`${control} font-mono text-xs`}
-              value={externalSecret}
-              onChange={(event) => setExternalSecret(event.target.value)}
-              maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
-              placeholder={
-                webhook?.hasSigningSecret
-                  ? "Leave blank to keep current secret"
-                  : meta.secretPlaceholder
-              }
-              autoComplete="new-password"
-              required={!webhook}
-              disabled={pending}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="bot-im-slack-token">
-              {webhook?.hasOutboundCredentials
+          <MonoInputField
+            id="bot-im-slack-signing"
+            label={webhook?.hasSigningSecret ? "Replace Signing Secret (optional)" : "Signing Secret"}
+            testId={tid.botWebhookExternalSecretInput}
+            value={externalSecret}
+            onChange={setExternalSecret}
+            maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
+            placeholder={
+              webhook?.hasSigningSecret
+                ? "Leave blank to keep current secret"
+                : meta.secretPlaceholder
+            }
+            required={!webhook}
+            disabled={pending}
+          />
+          <MonoInputField
+            id="bot-im-slack-token"
+            label={
+              webhook?.hasOutboundCredentials
                 ? "Replace Bot User OAuth Token (optional)"
-                : "Bot User OAuth Token (xoxb-...)"}
-            </Label>
-            <Input
-              id="bot-im-slack-token"
-              data-testid={tid.botImBotTokenInput}
-              type="password"
-              className={`${control} font-mono text-xs`}
-              value={botToken}
-              onChange={(event) => setBotToken(event.target.value)}
-              placeholder={
-                webhook?.hasOutboundCredentials
-                  ? "Leave blank to keep current token"
-                  : "xoxb-..."
-              }
-              autoComplete="new-password"
-              required={!webhook}
-              disabled={pending}
-            />
-          </div>
+                : "Bot User OAuth Token (xoxb-...)"
+            }
+            testId={tid.botImBotTokenInput}
+            value={botToken}
+            onChange={setBotToken}
+            placeholder={
+              webhook?.hasOutboundCredentials ? "Leave blank to keep current token" : "xoxb-..."
+            }
+            required={!webhook}
+            disabled={pending}
+          />
           {!webhook ? (
             <div className="space-y-2">
               <p className="text-xs leading-5 text-muted-foreground">
                 Next: Alook creates an Event Request URL to paste into Slack Event Subscriptions.
               </p>
               <div className="flex flex-col gap-1.5">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-expanded={setupStepsOpen}
-                  onClick={() => setSetupStepsOpen((open) => !open)}
-                  className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
-                >
-                  <ChevronDown
-                    aria-hidden
-                    className={cn(
-                      "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                      setupStepsOpen ? "rotate-0" : "-rotate-90",
-                    )}
-                  />
-                  How to get a Slack Signing Secret &amp; Bot Token
-                </Button>
+                <DisclosureToggle
+                  open={setupStepsOpen}
+                  onToggle={() => setSetupStepsOpen((open) => !open)}
+                  label="How to get a Slack Signing Secret & Bot Token"
+                />
                 {setupStepsOpen ? <SetupStepsList label="Slack" steps={meta.setupSteps} /> : null}
               </div>
             </div>
@@ -1624,25 +1581,18 @@ function TriggerForm({
         </div>
       ) : meta.secretMode === "external" && webhook ? (
         <div className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="bot-webhook-edit-secret">
-              {webhook.hasSigningSecret ? "Replace verification key (optional)" : "Verification key"}
-            </Label>
-            <Input
-              id="bot-webhook-edit-secret"
-              data-testid={tid.botWebhookExternalSecretInput}
-              type="password"
-              className={`${control} font-mono text-xs`}
-              value={externalSecret}
-              onChange={(event) => setExternalSecret(event.target.value)}
-              maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
-              placeholder={
-                webhook.hasSigningSecret ? "Leave blank to keep current key" : meta.secretPlaceholder
-              }
-              autoComplete="new-password"
-              disabled={pending}
-            />
-          </div>
+          <MonoInputField
+            id="bot-webhook-edit-secret"
+            label={webhook.hasSigningSecret ? "Replace verification key (optional)" : "Verification key"}
+            testId={tid.botWebhookExternalSecretInput}
+            value={externalSecret}
+            onChange={setExternalSecret}
+            maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
+            placeholder={
+              webhook.hasSigningSecret ? "Leave blank to keep current key" : meta.secretPlaceholder
+            }
+            disabled={pending}
+          />
           <SetupStepsList label={meta.label} steps={meta.setupSteps} />
         </div>
       ) : !webhook ? (
@@ -1716,23 +1666,11 @@ function TriggerForm({
             </RadioGroup>
             {accessPolicy === "allowlist" ? (
               <div className="flex flex-col gap-1.5 pt-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-expanded={allowedSendersOpen}
-                  onClick={() => setAllowedSendersOpen((open) => !open)}
-                  className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
-                >
-                  <ChevronDown
-                    aria-hidden
-                    className={cn(
-                      "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-                      allowedSendersOpen ? "rotate-0" : "-rotate-90",
-                    )}
-                  />
-                  Pre-approve sender IDs (optional)
-                </Button>
+                <DisclosureToggle
+                  open={allowedSendersOpen}
+                  onToggle={() => setAllowedSendersOpen((open) => !open)}
+                  label="Pre-approve sender IDs (optional)"
+                />
                 {allowedSendersOpen ? (
                   <div className="space-y-1.5 pt-1">
                     <Label htmlFor="bot-im-allowed-senders" className="text-xs text-muted-foreground">
@@ -2073,6 +2011,22 @@ function BotWebhooksSheetContent({
   }
 
   const sheetDirty = formDirty && !webhooksApi.creating && !webhooksApi.updating
+  const createTriggerButton = (extraClass: string) => (
+    <Button
+      type="button"
+      className={`${control} ${extraClass} gap-1.5`}
+      data-testid={tid.botWebhooksCreateOpen}
+      disabled={atLimit}
+      title={atLimit ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.` : undefined}
+      onClick={() => {
+        setActionError(null)
+        setView({ kind: "choose", category: activeTab })
+      }}
+    >
+      <Plus className="size-4" aria-hidden />
+      {activeTab === "im" ? "Connect messaging" : "Connect an app"}
+    </Button>
+  )
 
   return (
     <>
@@ -2332,20 +2286,7 @@ function BotWebhooksSheetContent({
                             : `Connect GitHub, Linear, Sentry, or any other app to wake ${bot.name} automatically.`
                         }
                       />
-                      <Button
-                        type="button"
-                        className={`${control} -mt-6 gap-1.5`}
-                        data-testid={tid.botWebhooksCreateOpen}
-                        disabled={atLimit}
-                        title={atLimit ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.` : undefined}
-                        onClick={() => {
-                          setActionError(null)
-                          setView({ kind: "choose", category: activeTab })
-                        }}
-                      >
-                        <Plus className="size-4" aria-hidden />
-                        {activeTab === "im" ? "Connect messaging" : "Connect an app"}
-                      </Button>
+                      {createTriggerButton("-mt-6")}
                     </div>
                   </div>
                 ) : (
@@ -2356,20 +2297,7 @@ function BotWebhooksSheetContent({
                           ? `Chat with ${bot.name} from Telegram, Feishu, Slack, or WeChat.`
                           : `Wake ${bot.name} from other apps — never posts to channels.`}
                       </p>
-                      <Button
-                        type="button"
-                        className={`${control} shrink-0 gap-1.5`}
-                        data-testid={tid.botWebhooksCreateOpen}
-                        disabled={atLimit}
-                        title={atLimit ? `Maximum of ${BOT_WEBHOOK_MAX_PER_BOT} triggers per bot reached.` : undefined}
-                        onClick={() => {
-                          setActionError(null)
-                          setView({ kind: "choose", category: activeTab })
-                        }}
-                      >
-                        <Plus className="size-4" aria-hidden />
-                        {activeTab === "im" ? "Connect messaging" : "Connect an app"}
-                      </Button>
+                      {createTriggerButton("shrink-0")}
                     </div>
 
                     <ul className="divide-y divide-border/70">
