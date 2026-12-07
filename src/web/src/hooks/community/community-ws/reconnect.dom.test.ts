@@ -953,4 +953,24 @@ describe("useCommunityWs — resyncs machines on WS reconnect", () => {
     expect(started).toContain(JSON.stringify(communityKeys.schedule()))
     vi.useRealTimers()
   })
+
+  it("invalidates all cached server and DM sidebar following-bots queries across reconnect, including inactive servers", async () => {
+    const { reconcileCommunityWsReconnect } = await import("./reconnect")
+    const { communityWsReconnectPolicies } = await import("./registry")
+    getCapturedRuntime().ui.actions.setCurrentServerId("srv-active")
+    const activeSrvKey = communityKeys.serverFollowingBots("srv-active")
+    const inactiveSrvKey = communityKeys.serverFollowingBots("srv-inactive")
+    const dmKey = communityKeys.dmFollowingBots()
+    capturedQueryClient.setQueryData(activeSrvKey, { channels: {} })
+    capturedQueryClient.setQueryData(inactiveSrvKey, { channels: {} })
+    capturedQueryClient.setQueryData(dmKey, { channels: {} })
+
+    await reconcileCommunityWsReconnect(capturedQueryClient, 0, {
+      excludePolicies: communityWsReconnectPolicies.filter((policy) => policy !== "focused-following-bots"),
+    })
+
+    expect(capturedQueryClient.getQueryState(activeSrvKey)?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(inactiveSrvKey)?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(dmKey)?.isInvalidated).toBe(true)
+  })
 })

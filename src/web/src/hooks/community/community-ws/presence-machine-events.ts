@@ -16,7 +16,10 @@ import type {
   CommunityWsEvent,
 } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
-import { patchFollowingBotStatusInCache } from "@/hooks/community/use-channel-following-bots"
+import {
+  clearFollowingBotRunningInCache,
+  patchFollowingBotStatusInCache,
+} from "@/hooks/community/use-channel-following-bots"
 
 import type { PresenceMachineEventContext } from "@/hooks/community/community-ws/handler-context"
 
@@ -33,6 +36,9 @@ export function handlePresenceUpdate(
     event.userId,
     event.online ? "online" : "offline",
   )
+  if (!event.online) {
+    clearFollowingBotRunningInCache(queryClient, event.userId)
+  }
 }
 
 export function handlePresenceSnapshot(

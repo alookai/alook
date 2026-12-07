@@ -355,5 +355,11 @@ test.describe("channel following bots live status card", () => {
       await alice.page.waitForTimeout(250)
       await alice.page.screenshot({ path: path.join(saveDir, "5-dm-1on1-running.png") })
     }
+
+    // 7. Real machine disconnect (bot goes offline) clears running state across both DM and server sidebar rows live.
+    await machine.close()
+    await expect(alice.page.getByTestId(tid.channelRowFollowingBots(dmId))).toHaveCount(0, { timeout: 15_000 })
+    await expect(dmToggle.locator('[data-slot="following-bots-working"]')).toHaveAttribute("data-active", "false", { timeout: 15_000 })
+    await expect(bob.page.getByTestId(tid.channelRowFollowingBots(forumThreadId))).toHaveCount(0, { timeout: 15_000 })
   })
 })

@@ -179,7 +179,7 @@ export function handleBotFollowUpdate(
   { queryClient, projection }: CommunityWsHandlerContext,
 ) {
   if (!applyBotFollowUpdateToCache(queryClient, event)) {
-    invalidateChannelFollowingBots(projection, event.channelId)
+    invalidateChannelFollowingBots(projection, event.channelId, event.serverId)
   }
 }
 

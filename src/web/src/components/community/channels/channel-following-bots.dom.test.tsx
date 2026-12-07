@@ -293,4 +293,61 @@ describe("FollowingBotsToggleButton + FollowingBotsTray", () => {
     const dmTray = screen.getByTestId(tid.followingBotsTray)
     expect(dmTray.querySelector('[data-slot="badge"]')).toHaveTextContent("Running")
   })
+
+  it("syncs authoritative channel following-bots payloads back into server and DM sidebar caches without redundant writes", async () => {
+    const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
+    const { ingestDms, ingestServerDetail } = await import("@/lib/community-db/sync")
+    const { communityKeys } = await import("@/lib/query-keys")
+    const { syncChannelFollowingBotsToSidebarCaches } = await import("@/hooks/community/use-channel-following-bots")
+    const { dmListRowFixture, serverDirectoryFixture } = await import("@/test/community-resource-fixtures")
+
+    const { client: qc, registry } = await createCommunityQueryOwner("u_me")
+    ingestServerDetail(registry, serverDirectoryFixture({
+      id: "srv_sync",
+      name: "Sync Server",
+      discriminator: "0001",
+      description: "",
+      icon: null,
+      ownerId: "u_me",
+      categories: [{ id: "cat_1", name: "Text", channels: [{ id: "ch_sync", name: "general", active: false, unread: false }] }],
+    }))
+    ingestDms(registry, {
+      conversations: [dmListRowFixture({
+        id: "dm_sync",
+        userId: "bot_1",
+        name: "Alli",
+        discriminator: "6011",
+        avatar: "",
+        status: "online",
+        preview: "",
+      }, "u_me")],
+    })
+
+    const srvKey = communityKeys.serverFollowingBots("srv_sync")
+    const dmKey = communityKeys.dmFollowingBots()
+    qc.setQueryData(srvKey, { channels: {} })
+    qc.setQueryData(dmKey, { channels: {} })
+
+    const runningBot = makeBot(1, { name: "Alli", running: true })
+    syncChannelFollowingBotsToSidebarCaches(qc, "ch_sync", [runningBot])
+    syncChannelFollowingBotsToSidebarCaches(qc, "dm_sync", [runningBot])
+
+    const srvSnap1 = qc.getQueryData(srvKey)
+    const dmSnap1 = qc.getQueryData(dmKey)
+    expect(srvSnap1).toEqual({ channels: { ch_sync: [runningBot] } })
+    expect(dmSnap1).toEqual({ channels: { dm_sync: [runningBot] } })
+
+    // Re-syncing identical data must be a reference-preserving no-op.
+    syncChannelFollowingBotsToSidebarCaches(qc, "ch_sync", [runningBot])
+    syncChannelFollowingBotsToSidebarCaches(qc, "dm_sync", [runningBot])
+    expect(qc.getQueryData(srvKey)).toBe(srvSnap1)
+    expect(qc.getQueryData(dmKey)).toBe(dmSnap1)
+
+    // Syncing an empty list removes the channel key cleanly from sidebar maps.
+    syncChannelFollowingBotsToSidebarCaches(qc, "ch_sync", [])
+    syncChannelFollowingBotsToSidebarCaches(qc, "dm_sync", [])
+    expect(qc.getQueryData(srvKey)).toEqual({ channels: {} })
+    expect(qc.getQueryData(dmKey)).toEqual({ channels: {} })
+    qc.clear()
+  })
 })
