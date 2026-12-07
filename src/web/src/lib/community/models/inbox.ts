@@ -27,6 +27,12 @@ export type InboxMessageReplyTarget = {
   text: string
 }
 
+export type InboxReplyJumpTarget = {
+  channelId: string
+  serverId?: string | null
+  messageId: string
+}
+
 export type InboxChannelReplyOptions = {
   replyToId?: string
   mentionType?: MentionType
@@ -50,6 +56,7 @@ export type InboxUnreadMessagesInput = {
   onReact?: (messageId: string, emoji: string) => void
   onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
   onReplyMessage?: (target: InboxMessageReplyTarget) => void
+  onOpenReplyTarget?: (messageId: string) => void
   onPreviewImage?: (image: ImagePreview) => void
   onPreviewAttachment?: (attachment: FileAttachment) => void
   onOpenPage?: (page: AlookPageOpenTarget) => void

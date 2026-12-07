@@ -21,31 +21,44 @@ export function MessageReplyPreview({ reply, authorName, onJump, avatarSize = 40
   const gridStyle = !hideAvatar && avatarSize !== 40 && avatarSize !== 32
     ? { gridTemplateColumns: `${avatarSize}px minmax(0, 1fr)` }
     : undefined
+  const content = <>
+    <div className="h-2 w-4 shrink-0 rounded-tl-md border-l-2 border-t-2 border-border" />
+    {reply.deleted ? <span className="truncate italic text-muted-foreground">Original message was deleted</span> : loading ? (
+      <div role="status" aria-label="Loading quoted message" className="flex min-w-0 flex-1 items-center gap-2">
+        <Skeleton aria-hidden className="h-3 w-16 shrink-0" />
+        <Skeleton aria-hidden className="h-3 min-w-0 flex-1" />
+      </div>
+    ) : <>
+      <span className="max-w-[40%] shrink-0 truncate text-foreground/80">@{authorName}</span>
+      {" "}
+      <span className="min-w-0 truncate">{reply.text}</span>
+    </>}
+  </>
+  const baseClass = `${hideAvatar ? "col-start-1" : "col-start-2"} flex h-auto min-w-0 items-center justify-start gap-2 whitespace-nowrap p-0 text-left text-[13px] leading-5 font-normal text-muted-foreground`
+  const interactive = Boolean(onJump && !reply.deleted)
   return <div className={gridClass} style={gridStyle}>
-    <Button
-      variant="link"
-      size="sm"
-      aria-label={reply.deleted
-        ? "Show original message: Original message was deleted"
-        : loading
+    {interactive ? (
+      <Button
+        variant="link"
+        size="sm"
+        aria-label={loading
           ? "Show original message"
           : `Show original message: @${authorName} ${reply.text}`}
-      aria-busy={loading || undefined}
-      onClick={onJump}
-      style={{ height: 20 }}
-      className={`${hideAvatar ? "col-start-1" : "col-start-2"} flex h-auto min-w-0 items-center justify-start gap-2 whitespace-nowrap p-0 text-left text-[13px] leading-5 font-normal text-muted-foreground hover:text-foreground hover:no-underline`}
-    >
-      <div className="h-2 w-4 shrink-0 rounded-tl-md border-l-2 border-t-2 border-border" />
-      {reply.deleted ? <span className="truncate italic text-muted-foreground">Original message was deleted</span> : loading ? (
-        <div role="status" aria-label="Loading quoted message" className="flex min-w-0 flex-1 items-center gap-2">
-          <Skeleton aria-hidden className="h-3 w-16 shrink-0" />
-          <Skeleton aria-hidden className="h-3 min-w-0 flex-1" />
-        </div>
-      ) : <>
-        <span className="max-w-[40%] shrink-0 truncate text-foreground/80">@{authorName}</span>
-        {" "}
-        <span className="min-w-0 truncate">{reply.text}</span>
-      </>}
-    </Button>
+        aria-busy={loading || undefined}
+        onClick={onJump}
+        style={{ height: 20 }}
+        className={`${baseClass} hover:text-foreground hover:no-underline`}
+      >
+        {content}
+      </Button>
+    ) : (
+      <div
+        aria-busy={loading || undefined}
+        style={{ height: 20 }}
+        className={baseClass}
+      >
+        {content}
+      </div>
+    )}
   </div>
 }

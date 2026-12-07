@@ -1,10 +1,13 @@
 "use client"
-import { completeCommunityPublication } from "@/lib/community-db/sync"
+import type { CommunityMessageRead } from "@alook/shared"
+import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
+import { captureCommunityLiveSnapshotToken, completeCommunityPublication } from "@/lib/community-db/sync"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { createElement, useCallback, useMemo, useRef, type ComponentProps } from "react"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelHref } from "@/lib/community/community-route"
-import type { InboxChannelReplyOptions, InboxTodo, Marked, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
+import type { InboxChannelReplyOptions, InboxReplyJumpTarget, InboxTodo, Marked, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import { dmSummaryFromInbox } from "@/lib/community/dm-cache"
 import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
@@ -256,6 +259,60 @@ export function useShellInboxController({
     }
   }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, viewerId])
 
+  const openReplyTarget = useCallback((target: InboxReplyJumpTarget) => {
+    const previousOpen = inbox.closeWithoutProjection()
+    cancelPendingNavigation()
+    clearThreadOpenerReadHandoff(queryClient)
+    const navigateToSeq = (seq?: number) => {
+      const seqQuery = seq != null ? `?seq=${seq}` : ""
+      const href = target.serverId
+        ? `${channelHref(target.serverId, target.channelId)}${seqQuery}`
+        : `/c/me/${target.channelId}${seqQuery}`
+      pushInboxHref(href, () => {
+        void startConversationNavigationWarmup(queryClient, {
+          href,
+          viewerId,
+          channelId: target.channelId,
+          ...(target.serverId ? { serverId: target.serverId } : {}),
+          scopeKind: target.serverId ? "channel" : "dm",
+          ...(seq != null ? { anchorSeq: seq } : {}),
+          ...(!target.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+        })
+      })
+    }
+    const cachedSeq = getCommunityDbRegistry(queryClient)?.collections.messages.get(target.messageId)?.seq
+    if (cachedSeq != null) {
+      try {
+        navigateToSeq(cachedSeq)
+      } catch (error) {
+        cancelPendingNavigation()
+        inbox.onOpenChange(previousOpen)
+        throw error
+      }
+      return
+    }
+    const account = captureCommunityLiveSnapshotToken(queryClient)
+    void apiFetchCommunity<CommunityMessageRead>(
+      `/api/community/messages/${encodeURIComponent(target.messageId)}`,
+      undefined,
+      account,
+    )
+      .then((read) => {
+        const seq = typeof read.message?.seq === "number" && Number.isSafeInteger(read.message.seq) && read.message.seq > 0
+          ? read.message.seq
+          : undefined
+        navigateToSeq(seq)
+      })
+      .catch(() => {
+        try {
+          navigateToSeq()
+        } catch {
+          cancelPendingNavigation()
+          inbox.onOpenChange(previousOpen)
+        }
+      })
+  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, viewerId])
+
   const openDm = useCallback((dm: UnreadDm) => {
     const dmId = dm.channelId
     pushProjected(
@@ -446,6 +503,7 @@ export function useShellInboxController({
     onReplyTodo: replyTodo,
     onDismissTodo: dismissTodo,
     onOpenMarked: openMarked,
+    onOpenReplyTarget: openReplyTarget,
     onOpenFriendRequests: openFriendRequests,
     onAcceptFriendRequest,
     onRejectFriendRequest,
@@ -502,6 +560,7 @@ export function useShellInboxController({
     openDm,
     openFriendRequests,
     openMarked,
+    openReplyTarget,
     openServerChannel,
     openThread,
     openTodo,

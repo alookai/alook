@@ -22,11 +22,13 @@ function isInboxPreviewContentClick(event: MouseEvent<HTMLElement>) {
 
 export function InboxMessagePreview({
   message,
+  rowKey,
   testId,
   continuation,
   first,
   onOpen,
   onOpenThread,
+  onJumpReply,
   viewerUserId,
   onSubmitDecisionCard,
   onToggleReaction,
@@ -41,11 +43,13 @@ export function InboxMessagePreview({
   paddingBottom = MESSAGE_ROW_VERTICAL_PADDING_PX,
 }: {
   message: RenderMsg
+  rowKey?: string
   testId?: string
   continuation?: boolean
   first?: boolean
   onOpen?: () => void
   onOpenThread?: () => void
+  onJumpReply?: () => void
   viewerUserId?: string | null
   onSubmitDecisionCard?: (
     messageId: string,
@@ -71,6 +75,7 @@ export function InboxMessagePreview({
 
   return (
     <div
+      data-inbox-message-key={rowKey}
       data-testid={testId}
       className="flow-root min-w-0"
       style={{ paddingBlock: `${first ? 8 : paddingTop}px ${paddingBottom}px` }}
@@ -80,6 +85,7 @@ export function InboxMessagePreview({
       <Message
         m={message}
         onOpenThread={onOpenThread}
+        onJumpReply={onJumpReply}
         viewerUserId={viewerUserId ?? undefined}
         onSubmitDecisionCard={onSubmitDecisionCard}
         allowDecisionCardSubmit={Boolean(onSubmitDecisionCard)}

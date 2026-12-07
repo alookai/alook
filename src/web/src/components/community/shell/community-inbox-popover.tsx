@@ -17,6 +17,7 @@ import { InboxMessagePreview, InboxTodoReferenceRow } from "./inbox-message-prev
 import { InboxReplyComposer } from "./inbox-reply-composer"
 import { InboxUnreadCardDeck } from "./inbox-unread-card-deck"
 import { InboxUnreadOverflowIcon, useRetainedInboxCount } from "./inbox-unread-indicator"
+import type { ComposerHandle } from "../messages/composer"
 import { DecisionCard } from "../messages/decision-card"
 import { MessageOverlayHostProvider } from "../messages/message-overlay-host"
 import type { OpenProfile } from "../social/profile-types"
@@ -26,6 +27,7 @@ import type {
   InboxChannelReplyOptions,
   InboxFriendRequest,
   InboxMessageReplyTarget,
+  InboxReplyJumpTarget,
   InboxTodo,
   InboxUnreadMessagesInput,
   Marked,
@@ -207,6 +209,15 @@ function copyInboxMessageText(message: RenderMsg, selectedText?: string) {
   toast("Copied to clipboard")
 }
 
+function InboxUnreadMessagesSlot({
+  renderUnreadMessages,
+  ...input
+}: InboxUnreadMessagesInput & {
+  renderUnreadMessages: (input: InboxUnreadMessagesInput) => ReactNode
+}) {
+  return renderUnreadMessages(input)
+}
+
 function UnreadDeckCard({
   channelId,
   serverId,
@@ -229,6 +240,7 @@ function UnreadDeckCard({
   onToggleReaction,
   onReact,
   onCopyMessage,
+  onOpenReplyTarget,
   read,
   replyPlaceholder,
   onReply,
@@ -255,14 +267,17 @@ function UnreadDeckCard({
   onToggleReaction?: (messageId: string, emoji: string) => void
   onReact?: (messageId: string, emoji: string) => void
   onCopyMessage?: (message: RenderMsg, selectedText?: string) => void
+  onOpenReplyTarget?: (messageId: string) => void
   read?: InboxChannelReadAction
   replyPlaceholder?: string
   onReply?: (content: string, nonce: string, options?: InboxChannelReplyOptions) => Promise<unknown>
   children: ReactNode
 }) {
   const [replyingTo, setReplyingTo] = useState<InboxMessageReplyTarget | null>(null)
+  const composerRef = useRef<ComposerHandle | null>(null)
   const handleReplyMessage = useCallback((target: InboxMessageReplyTarget) => {
     setReplyingTo({ ...target })
+    composerRef.current?.focusEditor()
   }, [])
   const handleCancelReply = useCallback(() => {
     setReplyingTo(null)
@@ -350,15 +365,17 @@ function UnreadDeckCard({
           <ScrollAreaContent className="px-3.5 py-1.5">
             {!isPreviewOnly && (
               <section aria-label={`Unread messages in ${name}`} className="min-w-0">
-                {renderUnreadMessages({
-                  channelId,
-                  throughSeq,
-                  mentions,
-                  onToggleReaction,
-                  onReact,
-                  onCopyMessage,
-                  onReplyMessage: onReply ? handleReplyMessage : undefined,
-                })}
+                <InboxUnreadMessagesSlot
+                  renderUnreadMessages={renderUnreadMessages}
+                  channelId={channelId}
+                  throughSeq={throughSeq}
+                  mentions={mentions}
+                  onToggleReaction={onToggleReaction}
+                  onReact={onReact}
+                  onCopyMessage={onCopyMessage}
+                  onReplyMessage={onReply ? handleReplyMessage : undefined}
+                  onOpenReplyTarget={onOpenReplyTarget}
+                />
               </section>
             )}
           </ScrollAreaContent>
@@ -371,6 +388,7 @@ function UnreadDeckCard({
           className="min-w-0 shrink-0 px-3 pt-1 pb-3"
         >
           <InboxReplyComposer
+            ref={composerRef}
             channel={name}
             channelId={channelId}
             serverId={serverId}
@@ -524,6 +542,7 @@ function UnreadsTab({
   onOpenThread,
   onOpenDm,
   onOpenTodo,
+  onOpenReplyTarget,
   onSubmitTodo,
   onReplyTodo,
   onDismissTodo,
@@ -564,6 +583,7 @@ function UnreadsTab({
   onOpenThread: (server: UnreadServer, parent: UnreadChannel, child: UnreadChild) => void
   onOpenDm?: (dm: UnreadDm) => void
   onOpenTodo?: (todo: InboxTodo) => void
+  onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
   onSubmitTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
   onReplyTodo?: (todo: InboxTodo, content: string, nonce: string) => Promise<{ replyToId: string | null }>
   onDismissTodo?: (todo: InboxTodo) => void
@@ -680,6 +700,9 @@ function UnreadsTab({
                       authorName: resolvedAuthorName,
                       text: messagePreviewText(item.m),
                     }) : undefined}
+                    onJumpReply={input.onOpenReplyTarget && item.m.replyTo && !item.m.replyTo.deleted
+                      ? () => input.onOpenReplyTarget!(item.m.replyTo!.id)
+                      : undefined}
                     onPreviewImage={input.onPreviewImage}
                     onPreviewAttachment={input.onPreviewAttachment}
                     onOpenPage={input.onOpenPage}
@@ -1077,6 +1100,9 @@ function UnreadsTab({
           onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(dm.channelId, true, messageId, emoji) : undefined}
           onReact={onReactMessage ? (messageId, emoji) => onReactMessage(dm.channelId, true, messageId, emoji) : undefined}
           onCopyMessage={copyMessageHandler}
+          onOpenReplyTarget={onOpenReplyTarget
+            ? (messageId) => onOpenReplyTarget({ channelId: dm.channelId, serverId: null, messageId })
+            : undefined}
           read={channelReadActions?.get(dm.channelId)}
           replyPlaceholder={isGroupDm ? `Reply in ${displayName}…` : `Reply to ${displayName}…`}
           onReply={onReplyChannel ? (content, nonce, options) => handleReplyChannel(dm.channelId, content, nonce, options) : undefined}
@@ -1128,6 +1154,9 @@ function UnreadsTab({
           onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(channel.channelId, false, messageId, emoji) : undefined}
           onReact={onReactMessage ? (messageId, emoji) => onReactMessage(channel.channelId, false, messageId, emoji) : undefined}
           onCopyMessage={copyMessageHandler}
+          onOpenReplyTarget={onOpenReplyTarget
+            ? (messageId) => onOpenReplyTarget({ channelId: channel.channelId, serverId: server.serverId, messageId })
+            : undefined}
           read={channelReadActions?.get(channel.channelId)}
           replyPlaceholder={`Reply in /${channel.channelName}…`}
           onReply={onReplyChannel && channel.type !== "forum" ? (content, nonce, options) => handleReplyChannel(channel.channelId, content, nonce, options) : undefined}
@@ -1172,6 +1201,9 @@ function UnreadsTab({
           onToggleReaction={onToggleReactionMessage ? (messageId, emoji) => onToggleReactionMessage(child.channelId, false, messageId, emoji) : undefined}
           onReact={onReactMessage ? (messageId, emoji) => onReactMessage(child.channelId, false, messageId, emoji) : undefined}
           onCopyMessage={copyMessageHandler}
+          onOpenReplyTarget={onOpenReplyTarget
+            ? (messageId) => onOpenReplyTarget({ channelId: child.channelId, serverId: server.serverId, messageId })
+            : undefined}
           read={channelReadActions?.get(child.channelId)}
           replyPlaceholder={`Reply in /${child.channelName}…`}
           onReply={onReplyChannel ? (content, nonce, options) => handleReplyChannel(child.channelId, content, nonce, options) : undefined}
@@ -1303,6 +1335,7 @@ function MarkedTab({
   retrying,
   onRetry,
   onOpenMarked,
+  onOpenReplyTarget,
   onUnmark,
   viewerUserId,
   onSubmitDecisionCard,
@@ -1317,6 +1350,7 @@ function MarkedTab({
   retrying?: boolean
   onRetry?: () => void
   onOpenMarked?: (m: Marked) => void
+  onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
   onUnmark?: (messageId: string) => void
   viewerUserId?: string | null
   onSubmitDecisionCard?: (channelId: string, messageId: string, content: string, nonce: string) => Promise<{ replyToId: string | null }>
@@ -1450,6 +1484,9 @@ function MarkedTab({
                     continuation={continuation}
                     first
                     onOpen={open}
+                    onJumpReply={onOpenReplyTarget && mk.m.replyTo && !mk.m.replyTo.deleted
+                      ? () => onOpenReplyTarget({ channelId: mk.channelId, serverId: mk.serverId, messageId: mk.m.replyTo!.id })
+                      : undefined}
                     viewerUserId={viewerUserId}
                     onSubmitDecisionCard={onSubmitDecisionCard
                       ? (messageId, content, nonce) => onSubmitDecisionCard(mk.channelId, messageId, content, nonce)
@@ -1533,6 +1570,7 @@ export const InboxPopover = memo(function InboxPopover({
   onDismissTodo,
   onOpenProfile,
   onOpenMarked,
+  onOpenReplyTarget,
   onUnmark,
   onMarkedTabSelected,
   onMarkAllRead,
@@ -1589,6 +1627,7 @@ export const InboxPopover = memo(function InboxPopover({
   onDismissTodo?: (todo: InboxTodo) => void
   onOpenProfile?: OpenProfile
   onOpenMarked?: (m: Marked) => void
+  onOpenReplyTarget?: (target: InboxReplyJumpTarget) => void
   onUnmark?: (messageId: string) => void
 
   onMarkedTabSelected?: () => void
@@ -1697,6 +1736,7 @@ export const InboxPopover = memo(function InboxPopover({
           onPreviewAttachment={onPreviewAttachment}
           onOpenPage={onOpenPage}
           onOpenTodo={onOpenTodo}
+          onOpenReplyTarget={onOpenReplyTarget}
           onSubmitTodo={onSubmitTodo}
           onReplyTodo={onReplyTodo}
           onDismissTodo={onDismissTodo}
@@ -1726,6 +1766,7 @@ export const InboxPopover = memo(function InboxPopover({
           retrying={markedRetrying}
           onRetry={onRetryMarked}
           onOpenMarked={onOpenMarked}
+          onOpenReplyTarget={onOpenReplyTarget}
           onUnmark={onUnmark}
           viewerUserId={viewerUserId}
           onSubmitDecisionCard={onSubmitDecisionCard}

@@ -1,4 +1,5 @@
-import { attentionSnapshotScenarioFixture } from "@/test/community-resource-fixtures"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
+import { attentionSnapshotScenarioFixture, messageResourceFixture, singleMessageReadFixture } from "@/test/community-resource-fixtures"
 import "fake-indexeddb/auto"
 import { createElement } from "react"
 import { type QueryClient, useQueryClient, useIsRestoring } from "@tanstack/react-query"
@@ -753,5 +754,103 @@ describe("useShellInboxController", () => {
       userId: "viewer",
     })
     expect(hook.pushed).toEqual([])
+  })
+
+  it("opens reply targets with canonical seq URLs when cached and resolves seq via API when uncached", async () => {
+    const hook = await renderController()
+    const registry = getCommunityDbRegistry(hook.queryClient)!
+    await act(async () => {
+      registry.collections.messages.utils.writeUpsert(messageResourceFixture({
+        id: "orig-ch",
+        channelId: "c1",
+        seq: 42,
+        content: "Original channel message",
+      }))
+      registry.collections.messages.utils.writeUpsert(messageResourceFixture({
+        id: "orig-dm",
+        channelId: "dm1",
+        seq: 11,
+        content: "Original dm message",
+      }))
+    })
+    order.length = 0
+    await act(async () => hook.current.popoverProps.onOpenReplyTarget?.({
+      channelId: "c1",
+      serverId: "s1",
+      messageId: "orig-ch",
+    }))
+    expect(order).toEqual(["close", "cancel", "clear", "push"])
+    expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=42"])
+    expect(mocks.warmup).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      href: "/c/channels/s1/c1?seq=42",
+      serverId: "s1",
+      channelId: "c1",
+      scopeKind: "channel",
+      anchorSeq: 42,
+    }))
+
+    await act(async () => hook.current.popoverProps.onOpenReplyTarget?.({
+      channelId: "dm1",
+      serverId: null,
+      messageId: "orig-dm",
+    }))
+    expect(hook.pushed).toEqual(["/c/channels/s1/c1?seq=42", "/c/me/dm1?seq=11"])
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify(singleMessageReadFixture(messageResourceFixture({
+          id: "older-uncached",
+          channelId: "c1",
+          seq: 7,
+          authorId: "author",
+          authorName: "Author",
+          authorAvatarVersion: 0,
+        }))),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            [COMMUNITY_CONTRACT_HEADER]: String(BUSINESS_SCHEMA_VERSION),
+          },
+        },
+      ),
+    )
+    try {
+      await act(async () => {
+        hook.current.popoverProps.onOpenReplyTarget?.({
+          channelId: "c1",
+          serverId: "s1",
+          messageId: "older-uncached",
+        })
+      })
+      await waitFor(() => {
+        expect(hook.pushed).toEqual([
+          "/c/channels/s1/c1?seq=42",
+          "/c/me/dm1?seq=11",
+          "/c/channels/s1/c1?seq=7",
+        ])
+      })
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it("reopens Inbox when opening a cached reply target throws", async () => {
+    const hook = await renderController(undefined, () => { throw new Error("reply jump failed") })
+    const registry = getCommunityDbRegistry(hook.queryClient)!
+    await act(async () => {
+      registry.collections.messages.utils.writeUpsert(messageResourceFixture({
+        id: "orig-ch",
+        channelId: "c1",
+        seq: 42,
+        content: "Original channel message",
+      }))
+    })
+    await expect(act(async () => hook.current.popoverProps.onOpenReplyTarget?.({
+      channelId: "c1",
+      serverId: "s1",
+      messageId: "orig-ch",
+    }))).rejects.toThrow("reply jump failed")
+    expect(mocks.onOpenChange).toHaveBeenCalledWith(true)
   })
 })
