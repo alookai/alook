@@ -19,18 +19,28 @@ export const GET = withAuth(humanAuthPolicy, async (_req, ctx) => {
   const db = getDb(ctx.env.DB)
   // D1 read is fail-closed via `readOrStale`; a transient outage yields
   // `{ online: [] }` with `stale: true` rather than a 500.
-  const { value, stale } = await readOrStale<{ friendIds: string[] }>(
+  const { value, stale } = await readOrStale<{ peerIds: string[] }>(
     async () => {
-      const allFriendIds = await queries.communityFriendship.getFriendUserIds(db, ctx.userId)
-      // There's no enforced cap on friend count today — reuse the server
-      // presence cap defensively so a pathological friend list can't blow past
+      const [allFriendIds, dmPeerIds] = await Promise.all([
+        queries.communityFriendship.getFriendUserIds(db, ctx.userId),
+        queries.communityDm.listDmPeerUserIds(db, ctx.userId),
+      ])
+      const peerIds: string[] = []
+      const seen = new Set<string>()
+      for (const id of [...allFriendIds, ...dmPeerIds]) {
+        if (!id || id === ctx.userId || seen.has(id)) continue
+        seen.add(id)
+        peerIds.push(id)
+      }
+      // There's no enforced cap on friend/DM peer count today — reuse the
+      // server presence cap defensively so a pathological list can't blow past
       // `/presence/users`'s own 1000-id limit and fail the whole check.
-      return { friendIds: allFriendIds.slice(0, PRESENCE_MEMBER_CAP) }
+      return { peerIds: peerIds.slice(0, PRESENCE_MEMBER_CAP) }
     },
-    { friendIds: [] },
+    { peerIds: [] },
     { route: "community/friends/presence" },
   )
 
-  const presence = stale ? undefined : await fetchUserPresence(ctx.env, value.friendIds, ctx.userId)
+  const presence = stale ? undefined : await fetchUserPresence(ctx.env, value.peerIds, ctx.userId)
   return writeJSON(presence ?? { online: [], offline: [], stale: true })
 })

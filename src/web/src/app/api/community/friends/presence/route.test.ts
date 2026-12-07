@@ -4,6 +4,7 @@ import { makeD1Error } from "@alook/shared/db/resilience-testing"
 
 const mockWsDoWorkerFetch = vi.fn<(...args: unknown[]) => Promise<Response>>()
 const mockGetFriendUserIds = vi.fn()
+const mockListDmPeerUserIds = vi.fn()
 const mockFetch = vi.fn<(...args: unknown[]) => Promise<Response>>()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
@@ -15,6 +16,9 @@ vi.mock("@alook/shared", async () => {
     queries: {
       communityFriendship: {
         getFriendUserIds: (...a: unknown[]) => mockGetFriendUserIds(...a),
+      },
+      communityDm: {
+        listDmPeerUserIds: (...a: unknown[]) => mockListDmPeerUserIds(...a),
       },
     },
   }
@@ -42,6 +46,7 @@ const originalFetch = globalThis.fetch
 beforeEach(() => {
   vi.stubEnv("NODE_ENV", "development")
   vi.clearAllMocks()
+  mockListDmPeerUserIds.mockResolvedValue([])
   globalThis.fetch = mockFetch as unknown as typeof fetch
 })
 
@@ -68,6 +73,22 @@ describe("GET /api/community/friends/presence", () => {
     const [url, init] = mockWsDoWorkerFetch.mock.calls[0] as [string, RequestInit]
     expect(url).toBe("http://internal/presence/users")
     expect(JSON.parse(init.body as string)).toEqual({ ids: ["f1", "f2", "f3"] })
+  })
+
+  it("includes deduplicated DM peers (such as non-friend bots) alongside accepted friends", async () => {
+    mockGetFriendUserIds.mockResolvedValue(["f1", "f2"])
+    mockListDmPeerUserIds.mockResolvedValue(["f2", "bot_idle", "u1"])
+    mockWsDoWorkerFetch.mockResolvedValue(
+      new Response(JSON.stringify({ online: ["f1", "bot_idle"], offline: ["f2"] }), { status: 200 }),
+    )
+
+    const res = await GET(getReq())
+
+    expect(res.status).toBe(200)
+    expect(mockListDmPeerUserIds).toHaveBeenCalledWith({}, "u1")
+    expect(await res.json()).toEqual({ online: ["f1", "bot_idle"], offline: ["f2"] })
+    const [, init] = mockWsDoWorkerFetch.mock.calls[0] as [string, RequestInit]
+    expect(JSON.parse(init.body as string)).toEqual({ ids: ["f1", "f2", "bot_idle"] })
   })
 
   it("returns { online: [] } without calling wsDoFetch when the caller has zero friends", async () => {

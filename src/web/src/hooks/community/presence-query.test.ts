@@ -5,7 +5,7 @@ import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/c
 import { communityKeys } from "@/lib/query-keys"
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { friendsPresenceQueryFn } from "./use-friends"
-import { presenceQueryFn } from "./use-server-panels"
+import { channelPresenceQueryFn, presenceQueryFn } from "./use-server-panels"
 
 const apiFetch = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", () => ({ apiFetch }))
@@ -17,7 +17,7 @@ function deferred<T>() {
 }
 const payload = (online: string[], offline: string[] = []) => ({ online, offline, truncated: false, limit: 1000 })
 
-describe.each(["friends", "server"] as const)("%s presence publication", surface => {
+describe.each(["friends", "server", "channel"] as const)("%s presence publication", surface => {
   async function fixture() {
     apiFetch.mockReset()
     const owner = await createCommunityQueryOwner()
@@ -25,8 +25,16 @@ describe.each(["friends", "server"] as const)("%s presence publication", surface
       writeCommunityProfilePatches([communityUserProfilePatch(id, profileResourceFixture({ id, name: id }))], owner.registry)
       owner.runtime.ws.actions.setPresence(id, "online")
     }
-    const queryKey = surface === "friends" ? communityKeys.friendsPresence() : communityKeys.presence("server")
-    const queryFn = surface === "friends" ? friendsPresenceQueryFn : presenceQueryFn("server")
+    const queryKey = surface === "friends"
+      ? communityKeys.friendsPresence()
+      : surface === "server"
+        ? communityKeys.presence("server")
+        : communityKeys.channelPresence("gdm_1")
+    const queryFn = surface === "friends"
+      ? friendsPresenceQueryFn
+      : surface === "server"
+        ? presenceQueryFn("server")
+        : channelPresenceQueryFn("gdm_1")
     return { ...owner, queryKey, queryFn }
   }
 
@@ -79,5 +87,13 @@ describe.each(["friends", "server"] as const)("%s presence publication", surface
     response.resolve(payload([], ["peer"]))
     expect(await fetching).toBeTruthy()
     expect(f.runtime.ws.get().presenceByUserId.get("peer")).toBe("online")
+  })
+
+  it("seeds the authenticated viewer online even if the snapshot reports viewer offline", async () => {
+    const f = await fixture()
+    apiFetch.mockResolvedValueOnce(payload([], ["viewer", "peer"]))
+    await f.client.query({ queryKey: f.queryKey, queryFn: f.queryFn })
+    expect(f.runtime.ws.get().presenceByUserId.get("viewer")).toBe("online")
+    expect(f.runtime.ws.get().presenceByUserId.get("peer")).toBe("offline")
   })
 })

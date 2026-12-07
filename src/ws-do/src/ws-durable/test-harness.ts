@@ -138,6 +138,7 @@ export const mockGetResourceProfiles = vi.fn<(db: unknown, userIds: readonly str
   .mockResolvedValue([])
 export const mockGetDMPeer = vi.fn()
 const mockListDmPeerUserIds = vi.fn<(db: unknown, userId: string) => Promise<string[]>>().mockResolvedValue([])
+export const mockListGroupDmPeerUserIds = vi.fn<(db: unknown, userId: string) => Promise<string[]>>().mockResolvedValue([])
 export const mockIsBlocked = vi.fn()
 export const mockAreFriends = vi.fn()
 export const mockListMembers = vi.fn()
@@ -513,6 +514,7 @@ vi.mock("@alook/shared", async () => {
         createOrGetDM: (...a: [unknown, { userId1: string; userId2: string }]) => mockCreateOrGetDM(...a),
         getDMPeer: (...a: any[]) => mockGetDMPeer(...a),
         listDmPeerUserIds: (...a: [unknown, string]) => mockListDmPeerUserIds(...a),
+        listGroupDmPeerUserIds: (...a: [unknown, string]) => mockListGroupDmPeerUserIds(...a),
       },
       communityMessage: {
         createMessage: (...a: [unknown, any]) => mockCreateMessage(...a),
@@ -640,6 +642,7 @@ export function resetHarness() {
     }))
     mockGetResourceProfiles.mockReset().mockResolvedValue([])
     mockListDmPeerUserIds.mockResolvedValue([])
+    mockListGroupDmPeerUserIds.mockResolvedValue([])
     mockIsBlocked.mockResolvedValue(false)
     mockAreFriends.mockResolvedValue(true)
     mockResolveScopeMemberUserIds.mockResolvedValue([])

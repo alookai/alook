@@ -5,6 +5,7 @@ import type { Database } from "../../src/db"
 import {
   listDmChannelIdsForUser,
   listDmPeerUserIds,
+  listGroupDmPeerUserIds,
 } from "../../src/db/queries/community/dm"
 
 describe("listDmChannelIdsForUser — readable mark scope", () => {
@@ -64,5 +65,34 @@ describe("listDmChannelIdsForUser — readable mark scope", () => {
 
   it("uses the same readable-DM boundary for identity fanout peers", async () => {
     await expect(listDmPeerUserIds(db, "me")).resolves.toEqual(["open_peer"])
+  })
+
+  it("lists deduplicated active group_dm peers including bots and excluding deleted, notify, and non-group rows", async () => {
+    sqlite.exec(`
+      INSERT INTO community_channel (id, type) VALUES
+        ('gdm_1', 'group_dm'),
+        ('gdm_2', 'group_dm'),
+        ('srv_ch', 'text');
+      INSERT INTO user (id, deletedAt) VALUES
+        ('group_human', NULL),
+        ('group_bot', NULL),
+        ('deleted_peer', '2026-01-01T00:00:00.000Z'),
+        ('notify_only', NULL),
+        ('server_peer', NULL);
+      INSERT INTO community_channel_member (channel_id, user_id, relation) VALUES
+        ('gdm_1', 'me', 'access'),
+        ('gdm_1', 'group_human', 'access'),
+        ('gdm_1', 'group_bot', 'access'),
+        ('gdm_1', 'deleted_peer', 'access'),
+        ('gdm_1', 'notify_only', 'notify'),
+        ('gdm_1', 'peer_blocked', 'access'),
+        ('gdm_2', 'me', 'access'),
+        ('gdm_2', 'group_bot', 'access'),
+        ('srv_ch', 'me', 'access'),
+        ('srv_ch', 'server_peer', 'access');
+    `)
+
+    const peers = await listGroupDmPeerUserIds(db, "me")
+    expect(peers.sort()).toEqual(["group_bot", "group_human", "peer_blocked"])
   })
 })

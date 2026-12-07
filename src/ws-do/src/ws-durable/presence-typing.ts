@@ -507,12 +507,16 @@ async function listDirectPresencePeerIds(
   db: Database,
   userId: string,
 ): Promise<string[]> {
-  const [friendIds, dmPeerIds] = await Promise.all([
+  const [friendIds, dmPeerIds, groupDmPeerIds] = await Promise.all([
     queries.communityFriendship.getFriendUserIds(db, userId),
     queries.communityDm.listDmPeerUserIds(db, userId),
+    queries.communityDm.listGroupDmPeerUserIds(db, userId),
   ])
   const unique = new Set<string>(friendIds)
   for (const peerId of dmPeerIds) {
+    if (peerId && peerId !== userId) unique.add(peerId)
+  }
+  for (const peerId of groupDmPeerIds) {
     if (peerId && peerId !== userId) unique.add(peerId)
   }
   return [...unique]

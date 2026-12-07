@@ -1,4 +1,8 @@
-import { publishMachinePresence } from "./machine-presence"
+import {
+  BOT_PRESENCE_RENEW_INTERVAL_MS,
+  publishMachinePresence,
+  renewMachineBotsPresence,
+} from "./machine-presence"
 import { clearAllPendingRestarts, pruneExpiredPendingRestarts } from "./machine-restart"
 import {
   COMMUNITY_MACHINE_HEARTBEAT_MS,
@@ -214,7 +218,12 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
   await sweepDiagnosticDeadlines(context, now)
   await pruneExpiredPendingRestarts(context, now)
 
-  const liveMachines: Array<{ userId: string; machineId: string }> = []
+  const liveMachines: Array<{
+    ws: WebSocket
+    userId: string
+    machineId: string
+    presenceRenewedAt?: number
+  }> = []
   let expiredMachineSocket = false
   let earliestReadyDeadline: number | null = null
   for (const ws of authenticatedMachineSockets(context)) {
@@ -244,7 +253,12 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
     const nonce = state.pendingHeartbeatNonce ?? crypto.randomUUID()
     ws.serializeAttachment({ ...state, pendingHeartbeatNonce: nonce })
     try { ws.send(JSON.stringify({ type: "machine:heartbeat", nonce })) } catch { }
-    liveMachines.push({ userId: state.userId, machineId: state.machineId })
+    liveMachines.push({
+      ws,
+      userId: state.userId,
+      machineId: state.machineId,
+      presenceRenewedAt: state.presenceRenewedAt,
+    })
   }
 
   if (liveMachines.length > 0) {
@@ -270,6 +284,20 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
             continue
           }
           currentLeaseCount++
+          const stampPresenceRenewedAt = () => {
+            const latest = machine.ws.deserializeAttachment() as ConnectionState
+            if (
+              latest?.type === "community-machine" &&
+              latest.authenticated &&
+              latest.userId === machine.userId &&
+              latest.machineId === machine.machineId
+            ) {
+              machine.ws.serializeAttachment({
+                ...latest,
+                presenceRenewedAt: now,
+              } satisfies CommunityMachineConnectionState)
+            }
+          }
           if (heartbeat.priorStatus === "offline") {
             await publishMachinePresence(context, identity.userId, {
               type: WS_EVENTS.MACHINE_STATUS,
@@ -277,6 +305,13 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
               status: "online",
               lastSeenAt: heartbeat.machine.lastSeenAt ?? new Date().toISOString(),
             }).catch(() => { })
+            stampPresenceRenewedAt()
+          } else if (
+            machine.presenceRenewedAt === undefined ||
+            now - machine.presenceRenewedAt >= BOT_PRESENCE_RENEW_INTERVAL_MS
+          ) {
+            const renewed = await renewMachineBotsPresence(context, identity.machineId)
+            if (renewed) stampPresenceRenewedAt()
           }
         } catch (err) {
           heartbeatUnavailable = true

@@ -86,6 +86,8 @@ export const communityKeys = {
   channelMembers: (channelId: string, relation?: "access" | "notify") =>
     relation ? [...communityKeys.all, "channel", channelId, "members", relation] as const
       : [...communityKeys.all, "channel", channelId, "members"] as const,
+  channelPresence: (channelId: string) =>
+    [...communityKeys.all, "channel", channelId, "presence"] as const,
   channelAddableMembers: (channelId: string) =>
     [...communityKeys.all, "channel", channelId, "addable-members"] as const,
 

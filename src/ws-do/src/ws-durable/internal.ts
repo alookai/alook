@@ -45,6 +45,7 @@ export type ConnectionState =
     controlHeartbeat?: boolean
     lastHeartbeatAckAt?: number
     pendingHeartbeatNonce?: string
+    presenceRenewedAt?: number
   }
 
 export type UserConnectionState = Extract<ConnectionState, { type: "user" }>

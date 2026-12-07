@@ -6,7 +6,7 @@ import type { QueryFunctionContext } from "@tanstack/react-query"
 
 import { useQuery,useQueryClient,useMutationState,keepPreviousData,type UseQueryResult } from "@tanstack/react-query"
 import { apiFetch } from "@/lib/api/client"
-import { communityUserProfilePatch } from "@/lib/community/profile-seed"
+import { communityUserProfilePatch, presenceReadPatches } from "@/lib/community/profile-seed"
 import { captureCommunityLiveSnapshotToken,assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 
 import { useCanonicalProfilesProjection } from "@/lib/community-db/projections"
@@ -93,16 +93,18 @@ export function useInvites(
 
 export type PresenceResponse = CommunityPresenceRead
 
-export const presenceQueryFn = (serverId: string) => (context: QueryFunctionContext) =>
-  loadAndSeedProfiles(
+export const presenceQueryFn = (serverId: string) => (context: QueryFunctionContext) => {
+  const registry = getCommunityDbRegistry(context.client)
+  return loadAndSeedProfiles(
     (origin) => apiFetch<unknown>(
       `/api/community/servers/${serverId}/presence`,
       origin,
     ).then(data => throwIfStale(CommunityPresenceReadSchema.parse(data))),
-    data => [...data.online.map(id => ({ id, presence: "online" as const })), ...data.offline.map(id => ({ id, presence: "offline" as const }))],
-    getCommunityDbRegistry(context.client),
+    data => presenceReadPatches(data, registry?.accountId),
+    registry,
     context.signal,
   )
+}
 
 const EMPTY_ONLINE: readonly string[] = Object.freeze([])
 export function usePresence(
@@ -116,12 +118,47 @@ export function usePresence(
       : (() => Promise.reject(new Error("disabled"))),
     enabled,
     placeholderData: keepPreviousData,
-    staleTime: Infinity,
     refetchOnReconnect: true,
   })
   return {
     ...query,
 
+    online: query.data?.online ?? EMPTY_ONLINE,
+  }
+}
+
+export const channelPresenceQueryFn = (channelId: string) => (context: QueryFunctionContext) => {
+  const registry = getCommunityDbRegistry(context.client)
+  const token = captureCommunityLiveSnapshotToken(context.client, channelId)
+  return loadAndSeedProfiles(
+    (origin) => apiFetch<unknown>(
+      `/api/community/channels/${encodeURIComponent(channelId)}/presence`,
+      origin,
+    ).then((data) => throwIfStale(CommunityPresenceReadSchema.parse(data))),
+    (data) => presenceReadPatches(data, registry?.accountId),
+    registry,
+    context.signal,
+    token,
+  )
+}
+
+export function useChannelPresence(
+  channelId: string | null,
+  enabled = true,
+): UseQueryResult<PresenceResponse> & { online: readonly string[] } {
+  const active = !!channelId && enabled
+  const query = useQuery({
+    queryKey: active ? communityKeys.channelPresence(channelId!) : communityKeys.channelPresence("__none__"),
+    queryFn: active
+      ? channelPresenceQueryFn(channelId!)
+      : (() => Promise.reject(new Error("disabled"))),
+    enabled: active,
+    subscribed: active,
+    placeholderData: keepPreviousData,
+    refetchOnReconnect: true,
+  })
+  return {
+    ...query,
     online: query.data?.online ?? EMPTY_ONLINE,
   }
 }

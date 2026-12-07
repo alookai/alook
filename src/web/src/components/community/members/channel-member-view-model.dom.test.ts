@@ -803,4 +803,43 @@ describe("useChannelMemberViewModel", () => {
     })
     await expect(latestModel().onLeaveChannel!()).rejects.toMatchObject({ name: "AbortError" })
   })
+
+  it("preserves owner and admin member.role in private channels and threads with member fallback", () => {
+    mocks.channelMembers.set("priv_1", [
+      member("owner_1", "Owner", { role: "owner" }),
+      member("admin_1", "Admin", { role: "admin" }),
+      member("null_role_1", "NoRole", { role: null }),
+    ])
+    let renderer!: ReturnType<typeof rtlRender>
+    act(() => {
+      renderer = rtlRender(renderHarness(props({
+        channelId: "priv_1",
+        currentServer: { categories: [{ private: true, channels: [{ id: "priv_1" }] }] },
+      })))
+    })
+    expect(latestModel().memberPanelProps.members.map((m) => [m.userId, m.role])).toEqual([
+      ["owner_1", "owner"],
+      ["admin_1", "admin"],
+      ["null_role_1", "member"],
+    ])
+
+    mocks.channelMembers.set("thread_roles", [
+      member("owner_1", "Owner", { role: "owner" }),
+      member("admin_1", "Admin", { role: "admin" }),
+      member("null_role_1", "NoRole", { role: null }),
+    ])
+    act(() => {
+      renderer.rerender(renderHarness(props({
+        channelId: "thread_roles",
+        currentChannelMeta: { name: "t", parentChannelId: "priv_1" },
+        isChildChannel: true,
+        isNotifyUnit: true,
+      })))
+    })
+    expect(latestModel().memberPanelProps.members.map((m) => [m.userId, m.role])).toEqual([
+      ["owner_1", "owner"],
+      ["admin_1", "admin"],
+      ["null_role_1", "member"],
+    ])
+  })
 })
