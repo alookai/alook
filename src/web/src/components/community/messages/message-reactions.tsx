@@ -207,6 +207,7 @@ function ReactionChip({
         suppressClickRef.current = true
       }}
       onLostPointerCapture={() => {
+        if (!startRef.current) return
         clearHold()
         startRef.current = null
         suppressClickRef.current = true

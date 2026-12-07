@@ -141,6 +141,7 @@ async function markIdentityOffline(
   await context.ctx.storage.delete(IDENTITY_KEY)
   await clearAllPendingRestarts(context)
   context.botTypingAuthCache?.clear()
+  context.quotaPersistenceCache?.clear()
   return true
 }
 

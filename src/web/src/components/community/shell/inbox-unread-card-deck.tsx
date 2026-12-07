@@ -687,7 +687,6 @@ export function InboxUnreadCardDeck<T>({
           onPointerMove={onPointerMove}
           onPointerUp={(event) => finishGesture(event, false)}
           onPointerCancel={(event) => finishGesture(event, true)}
-          onLostPointerCapture={(event) => finishGesture(event, true)}
           onClickCapture={onClickCapture}
         >
           {nextMountedKeys.map((key) => {
@@ -832,7 +831,9 @@ export function InboxUnreadCardDeck<T>({
                 onPointerMove={onScrubPointerMove}
                 onPointerUp={finishScrub}
                 onPointerCancel={finishScrub}
-                onLostPointerCapture={finishScrub}
+                onLostPointerCapture={(event) => {
+                  if (event.target === event.currentTarget) finishScrub(event)
+                }}
                 onClickCapture={onScrubClickCapture}
                 className={cn(
                   "inline-flex touch-none items-center gap-1.5 rounded-full px-3 py-2 transition duration-150 motion-reduce:transition-none data-[scrubbing=true]:scale-105",

@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS idx_community_machine_user_last_seen;

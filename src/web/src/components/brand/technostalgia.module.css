@@ -224,7 +224,7 @@
 [data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]) {
   border-width: 1px;
   border-color: rgb(255 255 255 / 18%);
-  background: transparent;
+  background: var(--card);
   color: var(--tn-text);
   box-shadow: none;
   text-shadow: none;
@@ -232,7 +232,7 @@
 
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover,
 [data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover {
-  background: rgb(255 255 255 / 7%);
+  background: var(--popover);
   filter: none;
 }
 

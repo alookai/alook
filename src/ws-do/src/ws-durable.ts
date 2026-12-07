@@ -3,6 +3,7 @@ import { createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
 import type { WsDurableContext } from "./ws-durable/internal"
 import { BotTypingAuthCache } from "./ws-durable/bot-typing-auth-cache"
 import { ChannelAccessCache } from "./ws-durable/channel-access-cache"
+import { QuotaPersistenceCache } from "./ws-durable/quota-persistence-cache"
 import { createScopeRoomState, handleScopeRoomFetch } from "./ws-durable/scope-room"
 import {
   acceptUserWebSocket,
@@ -43,6 +44,8 @@ export class WebSocketDurableObject extends DurableObject<Env> {
 
   private botTypingAuthCache = new BotTypingAuthCache()
 
+  private quotaPersistenceCache = new QuotaPersistenceCache()
+
   private scopeRoom = createScopeRoomState()
 
   private static readonly SUBREQUEST_BATCH_SIZE = 40
@@ -58,6 +61,7 @@ export class WebSocketDurableObject extends DurableObject<Env> {
       subrequestBatchSize: WebSocketDurableObject.SUBREQUEST_BATCH_SIZE,
       channelAccessCache: this.channelAccessCache,
       botTypingAuthCache: this.botTypingAuthCache,
+      quotaPersistenceCache: this.quotaPersistenceCache,
       scopeRoom: this.scopeRoom,
     }
   }

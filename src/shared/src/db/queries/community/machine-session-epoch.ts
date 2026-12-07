@@ -84,6 +84,44 @@ async function transitionLiveLease(
   command: Exclude<MachineSessionEpochCommand, { type: "rotate" }>,
 ): Promise<MachineSessionEpochResult> {
   const { epoch } = command;
+  const nowIso = new Date().toISOString();
+  const currentEpochMachineIds = db
+    .select({ machineId: communityMachineCredential.machineId })
+    .from(communityMachineCredential)
+    .where(
+      and(
+        eq(communityMachineCredential.credentialHash, epoch.credentialHash),
+        isNull(communityMachineCredential.revokedAt),
+      ),
+    );
+  const currentEpochGuard = inArray(communityMachine.id, currentEpochMachineIds);
+
+  if (command.type === "renew") {
+    const fastRows = await db
+      .update(communityMachine)
+      .set({ lastSeenAt: nowIso })
+      .where(
+        and(
+          eq(communityMachine.id, epoch.machineId),
+          eq(communityMachine.userId, epoch.userId),
+          eq(communityMachine.status, "online"),
+          currentEpochGuard,
+        ),
+      )
+      .returning();
+    if (fastRows.length > 0) {
+      const machine = fastRows[0] as MachineRow;
+      return {
+        type: "transitioned",
+        machine,
+        priorLastSeenAt: null,
+        priorAvailableRuntimes: machine.availableRuntimes,
+        priorDaemonVersion: machine.daemonVersion,
+        priorStatus: "online",
+      };
+    }
+  }
+
   const existing = await db
     .select()
     .from(communityMachine)
@@ -97,7 +135,6 @@ async function transitionLiveLease(
   if (existing.length === 0) return { type: "stale_epoch" };
 
   const prior = existing[0]!;
-  const nowIso = new Date().toISOString();
   const values = command.type === "ready"
     ? {
         hostname: command.metadata.hostname ?? prior.hostname,
@@ -123,15 +160,6 @@ async function transitionLiveLease(
   const statusGuard = command.type === "close" || command.type === "expire"
     ? eq(communityMachine.status, "online")
     : undefined;
-  const currentEpochMachineIds = db
-    .select({ machineId: communityMachineCredential.machineId })
-    .from(communityMachineCredential)
-    .where(
-      and(
-        eq(communityMachineCredential.credentialHash, epoch.credentialHash),
-        isNull(communityMachineCredential.revokedAt),
-      ),
-    );
   const transition = db
     .update(communityMachine)
     .set(values)
@@ -145,7 +173,7 @@ async function transitionLiveLease(
               WHERE online_machine.user_id = ${epoch.userId} AND online_machine.status = 'online'
             ) < ${machinesMaxForUserSql(epoch.userId)}`)
           : undefined,
-        inArray(communityMachine.id, currentEpochMachineIds),
+        currentEpochGuard,
       ),
     )
     .returning();

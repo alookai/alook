@@ -171,9 +171,28 @@ export async function handleActivityFrame(
       const profileChanged = preset !== null
         && (preset.emoji !== priorEmoji || preset.text !== priorText)
       const quota = validQuota?.agentBackendId === binding.runtime ? validQuota : undefined
+      const nowIso = now.toISOString()
+      const nowMs = now.getTime()
+      let quotaDay: string | undefined
+      if (quota) {
+        quotaDay = validUsageCalendar?.day ?? nowIso.slice(0, 10)
+        if (!validUsageCalendar && binding.machineTimeZone) {
+          try {
+            quotaDay = dayKeyInTimeZone(now, binding.machineTimeZone)
+          } catch { }
+        }
+      }
+      const quotaToPersist = quota && quotaDay && !context.quotaPersistenceCache?.shouldSkip(
+        identity.machineId,
+        quota,
+        quotaDay,
+        nowMs,
+      )
+        ? { snapshot: quota, day: quotaDay }
+        : undefined
       const hasTelemetry = validUsageCalendar !== undefined
         || (validUsage?.length ?? 0) > 0
-        || quota !== undefined
+        || quotaToPersist !== undefined
       if (!hasTelemetry) {
         if (!profileChanged || !preset) return
         await withD1Retry(
@@ -191,7 +210,6 @@ export async function handleActivityFrame(
         })
         return
       }
-      const nowIso = now.toISOString()
       const statements: D1PreparedStatement[] = []
       const profileStatementIndex = profileChanged && preset ? statements.length : -1
       if (profileChanged && preset) {
@@ -228,16 +246,24 @@ export async function handleActivityFrame(
           utcDayKeyDaysAgo(now, TOKEN_USAGE_RETENTION_DAYS - 1),
         ))
       }
-      if (quota) {
-        let quotaDay = validUsageCalendar?.day ?? nowIso.slice(0, 10)
-        if (!validUsageCalendar && binding.machineTimeZone) {
-          try {
-            quotaDay = dayKeyInTimeZone(now, binding.machineTimeZone)
-          } catch { }
-        }
-        statements.push(prepareQuotaReplace(context.env.DB, identity, quota, nowIso, quotaDay))
+      if (quotaToPersist) {
+        statements.push(prepareQuotaReplace(
+          context.env.DB,
+          identity,
+          quotaToPersist.snapshot,
+          nowIso,
+          quotaToPersist.day,
+        ))
       }
       const results = await context.env.DB.batch(statements)
+      if (quotaToPersist) {
+        context.quotaPersistenceCache?.record(
+          identity.machineId,
+          quotaToPersist.snapshot,
+          quotaToPersist.day,
+          nowMs,
+        )
+      }
       if (
         profileStatementIndex >= 0
         && preset
