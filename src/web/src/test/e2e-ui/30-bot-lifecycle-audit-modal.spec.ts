@@ -150,14 +150,16 @@ let caseJourneyFailure2Present = false
     await expect(sticker.getByRole("tab")).toHaveCount(0)
     await expect(alice.page.locator(`[data-testid^="${tid.botMarkStickerRow("")}"]`))
       .toHaveCount(4)
-    const [profileBox, stickerBox] = await Promise.all([
-      alice.page.getByTestId(tid.profileCard).boundingBox(),
-      sticker.boundingBox(),
-    ])
-    expect(profileBox).not.toBeNull()
-    expect(stickerBox).not.toBeNull()
-    expect(Math.abs(stickerBox!.width - profileBox!.width)).toBeLessThanOrEqual(1)
-    expect(Math.abs(stickerBox!.height - profileBox!.height)).toBeLessThanOrEqual(1)
+    await expect(async () => {
+      const [profileBox, stickerBox] = await Promise.all([
+        alice.page.getByTestId(tid.profileCard).boundingBox(),
+        sticker.boundingBox(),
+      ])
+      expect(profileBox).not.toBeNull()
+      expect(stickerBox).not.toBeNull()
+      expect(Math.abs(stickerBox!.width - profileBox!.width)).toBeLessThanOrEqual(1)
+      expect(Math.abs(stickerBox!.height - profileBox!.height)).toBeLessThanOrEqual(1)
+    }).toPass()
     await expect(sticker.getByTitle(`${server!.name} · #${channelName}`).first()).toBeVisible()
     await expect(sticker).toContainText(botName)
     await expect(sticker).toContainText(`Long marked task ${suffix}`)

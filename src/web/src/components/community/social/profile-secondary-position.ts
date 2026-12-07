@@ -82,8 +82,16 @@ export function useProfileSecondaryPosition(
     let active = true
     let frame = 0
     const observedMotionElements = new Set<HTMLElement>()
+    const observedResizeElements = new Set<HTMLElement>()
     const observedAnimations = new WeakSet<Animation>()
     const animationCleanups: Array<() => void> = []
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update)
+
+    const attachResizeObserver = (element: HTMLElement | null) => {
+      if (!element || !observer || observedResizeElements.has(element)) return
+      observedResizeElements.add(element)
+      observer.observe(element)
+    }
 
     const attachMotionListeners = (element: HTMLElement | null) => {
       if (!element || observedMotionElements.has(element)) return
@@ -126,6 +134,8 @@ export function useProfileSecondaryPosition(
       const popoverElement = popoverRef.current
       attachMotionListeners(popoverElement)
       attachMotionListeners(cardElement)
+      attachResizeObserver(cardElement)
+      attachResizeObserver(previewElement)
       observeAnimations(cardElement)
       observeAnimations(popoverElement)
       if (!cardElement || !previewElement) return
@@ -207,9 +217,6 @@ export function useProfileSecondaryPosition(
     frame = requestAnimationFrame(update)
     window.addEventListener("resize", update)
     window.addEventListener("scroll", update, true)
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update)
-    if (cardRef.current) observer?.observe(cardRef.current)
-    if (previewRef.current) observer?.observe(previewRef.current)
     return () => {
       active = false
       cancelAnimationFrame(frame)
@@ -222,6 +229,7 @@ export function useProfileSecondaryPosition(
         element.removeEventListener("transitioncancel", update)
       }
       observedMotionElements.clear()
+      observedResizeElements.clear()
       for (const cleanup of animationCleanups) cleanup()
       animationCleanups.length = 0
       observer?.disconnect()
