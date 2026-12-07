@@ -7,7 +7,7 @@ import { resolve } from "node:path"
 
 import { extractTableDataFromElement } from "streamdown"
 import fullMessagePlugins from "./message-body-full"
-import { isPlainTextMessageBody, MessageBody as RealMessageBody } from "./message-body"
+import { isPlainTextMessageBody, needsFullMessageBodyPlugins, MessageBody as RealMessageBody } from "./message-body"
 import { MessageBlockActionsContext } from "./message-block-action-bar"
 import { MessageBodyView } from "./message-body-view"
 
@@ -651,5 +651,27 @@ describe("MessageBody — plain-text fast path", () => {
     expect(body).toHaveAttribute("data-message-body-mode", "plain")
     expect(body.querySelectorAll("br")).toHaveLength(1)
     expect(body.textContent).toBe("第一行第二行")
+  })
+
+  it("gates heavy math/mermaid plugins on actual math or mermaid syntax", () => {
+    for (const lightweight of [
+      "**bold** and `code`",
+      "Total cost is $50 for 2 seats",
+      "```ts\nconst x = 1\n```",
+      "Visit https://example.com with @Alice#0001 and ||spoiler||",
+      "[REDACTED_EMAIL]",
+    ]) {
+      expect(needsFullMessageBodyPlugins(lightweight), lightweight).toBe(false)
+    }
+
+    for (const heavy of [
+      "Inline math $x^2 + y^2 = z^2$",
+      "Block math:\n$$\n\\int_0^1 x dx\n$$",
+      "Escaped \\(a + b\\) or \\[c + d\\]",
+      "```mermaid\ngraph TD;\nA-->B;\n```",
+      "~~~MERMAID\nsequenceDiagram\n~~~",
+    ]) {
+      expect(needsFullMessageBodyPlugins(heavy), heavy).toBe(true)
+    }
   })
 })

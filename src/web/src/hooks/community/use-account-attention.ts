@@ -54,10 +54,15 @@ function currentReadRevision(registry: CommunityDbRegistry | null) {
   return revision
 }
 
+function readRevisionMatches(captured: number | undefined, current: number, registry: CommunityDbRegistry | null) {
+  if (captured === current) return true
+  return captured === -1 && current === 0 && (registry?.collections.readStates.size ?? 0) === 0
+}
+
 export function accountAttentionMatchesReadState(registry: CommunityDbRegistry) {
   const query = registry.queryClient.getQueryCache().find<{ loaded: boolean; readRevision: number; todosTruncated?: boolean }>({ queryKey: communityKeys.accountAttention(), exact: true })
-  return query?.state.status === "success" && query.state.fetchStatus === "idle"
-    && query.state.data?.readRevision === currentReadRevision(registry)
+  return query?.state.status === "success" && !query.state.isInvalidated && query.state.fetchStatus === "idle"
+    && readRevisionMatches(query.state.data?.readRevision, currentReadRevision(registry), registry)
 }
 
 const accountAttentionQueryFn = (queryClient: QueryClient) => {
@@ -72,7 +77,7 @@ const accountAttentionQueryFn = (queryClient: QueryClient) => {
     const snapshot = await fetchAccountAttention(communityRequestOptions(queryClient, requestToken, signal))
     assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
     if (!query || queryClient.getQueryCache().get(query.queryHash) !== query) throw new DOMException("Attention query retired", "AbortError")
-    if (currentReadRevision(token.registry) !== readRevision) throw new StaleAttentionReadError()
+    if (!readRevisionMatches(readRevision, currentReadRevision(token.registry), token.registry)) throw new StaleAttentionReadError()
     await publishAccountAttentionSnapshot(queryClient, { snapshot, proof: { token: requestToken, signal } })
     return { loaded: true, readRevision, todosTruncated: Boolean(snapshot.todosTruncated) }
   }
@@ -89,13 +94,21 @@ function accountAttentionOptions(queryClient: QueryClient) {
   }
 }
 
-export function useAccountAttention() {
+export function useAccountAttention(options?: { enabled?: boolean }) {
   const queryClient = useQueryClient()
   const scopes = useAttentionScopes()
   const items = useAttentionItems()
   const query = useQuery({
     ...accountAttentionOptions(queryClient),
-    refetchOnMount: "always",
+    staleTime: () => {
+      const registry = getCommunityDbRegistry(queryClient)
+      return registry && accountAttentionMatchesReadState(registry) ? Infinity : 0
+    },
+    enabled: options?.enabled ?? true,
+    refetchOnMount: () => {
+      const registry = getCommunityDbRegistry(queryClient)
+      return !registry || !accountAttentionMatchesReadState(registry)
+    },
     refetchInterval: query => query.state.status === "error" && !isAbortError(query.state.error) ? 5_000 : false,
   })
   return { ...query, scopes, items }
@@ -121,7 +134,8 @@ export async function reconcileAccountAttention(
 ) {
   const client = registry.queryClient, token = captureCommunityLiveSnapshotToken(client)
   const query = client.getQueryCache().find({ queryKey: communityKeys.accountAttention(), exact: true })
-  if (query?.state.fetchStatus === "fetching" && query.meta?.attentionReadRevision !== currentReadRevision(registry)) {
+  const inFlightRevision = typeof query?.meta?.attentionReadRevision === "number" ? query.meta.attentionReadRevision : undefined
+  if (query?.state.fetchStatus === "fetching" && !readRevisionMatches(inFlightRevision, currentReadRevision(registry), registry)) {
     await client.cancelQueries({ queryKey: communityKeys.accountAttention(), exact: true })
     assertCommunityLiveSnapshotTokenCurrent(client, token, undefined)
     const completed = client.getQueryState<{ loaded: boolean; readRevision: number; todosTruncated?: boolean }>(communityKeys.accountAttention())

@@ -1,17 +1,37 @@
 "use client"
 
-import { useId, type ReactNode } from "react"
+import { useId, useState, type ReactNode } from "react"
+import dynamic from "next/dynamic"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
-import { UserSettings } from "../settings/user-settings"
-import { ProfileCard } from "../social/profile-card"
-import { ImageLightbox } from "../messages/image-lightbox"
-import { AttachmentPreviewSheet } from "../messages/attachment-preview-sheet"
-import { OpenArtifactSheet } from "../messages/open-artifact-sheet"
-import { ImageCropDialog } from "../image-crop-dialog"
 import { QuickSwitcherDialog } from "./quick-switcher-dialog"
 import type { useShellProfileController } from "./use-shell-profile-controller"
+
+const UserSettings = dynamic(
+  () => import("../settings/user-settings").then((m) => m.UserSettings),
+  { loading: () => null },
+)
+const ProfileCard = dynamic(
+  () => import("../social/profile-card").then((m) => m.ProfileCard),
+  { loading: () => null },
+)
+const ImageLightbox = dynamic(
+  () => import("../messages/image-lightbox").then((m) => m.ImageLightbox),
+  { loading: () => null },
+)
+const AttachmentPreviewSheet = dynamic(
+  () => import("../messages/attachment-preview-sheet").then((m) => m.AttachmentPreviewSheet),
+  { loading: () => null },
+)
+const OpenArtifactSheet = dynamic(
+  () => import("../messages/open-artifact-sheet").then((m) => m.OpenArtifactSheet),
+  { loading: () => null },
+)
+const ImageCropDialog = dynamic(
+  () => import("../image-crop-dialog").then((m) => m.ImageCropDialog),
+  { loading: () => null },
+)
 
 type ProfileController = ReturnType<typeof useShellProfileController>
 
@@ -29,6 +49,29 @@ export function ShellFrameOverlays({
   const settingsTitleId = useId()
   const { profile, currentUser } = controller
   const pendingAvatarCrop = controller.pendingAvatarCrop
+  const [everOpened, setEverOpened] = useState({
+    preview: false,
+    attachment: false,
+    page: false,
+    settings: false,
+  })
+  const nextPreview = everOpened.preview || Boolean(controller.preview)
+  const nextAttachment = everOpened.attachment || Boolean(controller.attachmentPreview)
+  const nextPage = everOpened.page || Boolean(controller.activePage)
+  const nextSettings = everOpened.settings || controller.editingProfile
+  if (
+    nextPreview !== everOpened.preview
+    || nextAttachment !== everOpened.attachment
+    || nextPage !== everOpened.page
+    || nextSettings !== everOpened.settings
+  ) {
+    setEverOpened({
+      preview: nextPreview,
+      attachment: nextAttachment,
+      page: nextPage,
+      settings: nextSettings,
+    })
+  }
   return (
     <>
       {profile && !suppressProfileCard && (
@@ -47,17 +90,21 @@ export function ShellFrameOverlays({
           onOpenBotAudit={controller.openBotAudit}
         />
       )}
-      <ImageLightbox image={controller.preview} onClose={controller.closePreview} />
-      <AttachmentPreviewSheet
-        attachment={controller.attachmentPreview}
-        open={!!controller.attachmentPreview}
-        onOpenChange={controller.onAttachmentPreviewOpenChange}
-      />
-      <OpenArtifactSheet
-        page={controller.activePage}
-        open={!!controller.activePage}
-        onOpenChange={controller.onActivePageOpenChange}
-      />
+      {nextPreview && <ImageLightbox image={controller.preview} onClose={controller.closePreview} />}
+      {nextAttachment && (
+        <AttachmentPreviewSheet
+          attachment={controller.attachmentPreview}
+          open={!!controller.attachmentPreview}
+          onOpenChange={controller.onAttachmentPreviewOpenChange}
+        />
+      )}
+      {nextPage && (
+        <OpenArtifactSheet
+          page={controller.activePage}
+          open={!!controller.activePage}
+          onOpenChange={controller.onActivePageOpenChange}
+        />
+      )}
       <Dialog
         open={controller.editingProfile}
         onOpenChange={controller.onUserSettingsOpenChange}
@@ -68,7 +115,7 @@ export function ShellFrameOverlays({
           showCloseButton={false}
           aria-labelledby={settingsTitleId}
         >
-          <UserSettings {...controller.userSettingsProps} titleId={settingsTitleId} />
+          {nextSettings && <UserSettings {...controller.userSettingsProps} titleId={settingsTitleId} />}
         </DialogContent>
       </Dialog>
       {controller.userSettingsDiscardDialog && (

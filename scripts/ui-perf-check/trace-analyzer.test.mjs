@@ -8,7 +8,9 @@ import {
   analyzeSidebarDragGeometry,
   analyzeLiveCssom,
   analyzeCommunityBootBundle,
+  analyzeCommunityBootApis,
   COMMUNITY_BOOT_JS_BUDGET,
+  COMMUNITY_BOOT_API_BUDGET,
   isTimingOnlyFailure,
   selectMedianTimingAnalysis,
 } from './trace-analyzer.mjs'
@@ -356,4 +358,39 @@ test('analyzeCommunityBootBundle passes within budget and fails on excess chunks
   })
   assert.equal(bloated.hazards.length, 3)
   assert.ok(bloated.hazards.every(h => h.ruleId === 'runtime-community-initial-js-budget' && h.severity === 'error'))
+})
+
+test('analyzeCommunityBootApis passes clean channel boot and fails on excess fan-out, duplicate identical URLs, or forbidden /friends/* fetches', () => {
+  const clean = analyzeCommunityBootApis({
+    route: '/c/channels/*',
+    requests: [
+      { method: 'GET', pathname: '/api/community/users/me/attention', search: '' },
+      { method: 'GET', pathname: '/api/community/servers', search: '' },
+      { method: 'GET', pathname: '/api/community/channels/ch1/messages', search: '?includeRefs=1' },
+    ],
+  })
+  assert.equal(clean.totalRequests, 3)
+  assert.equal(clean.uniqueRequests, 3)
+  assert.equal(clean.hazards.length, 0)
+
+  const regressed = analyzeCommunityBootApis({
+    route: '/c/channels/*',
+    requests: [
+      { method: 'GET', pathname: '/api/community/channels/ch1/messages', search: '?includeRefs=1' },
+      { method: 'GET', pathname: '/api/community/channels/ch1/messages', search: '?includeRefs=1' },
+      { method: 'GET', pathname: '/api/community/friends/accepted', search: '' },
+      { method: 'GET', pathname: '/api/community/servers', search: '' },
+    ],
+    budget: {
+      ...COMMUNITY_BOOT_API_BUDGET,
+      maxApiRequests: 3,
+      maxDuplicateRequestCount: 1,
+    },
+  })
+  assert.deepEqual(regressed.hazards.map(h => h.ruleId), [
+    'runtime-community-boot-api-budget',
+    'runtime-community-boot-api-duplicate',
+    'runtime-community-boot-api-forbidden',
+  ])
+  assert.ok(regressed.hazards.every(h => h.severity === 'error'))
 })

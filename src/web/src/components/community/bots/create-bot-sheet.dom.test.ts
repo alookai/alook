@@ -554,8 +554,10 @@ describe("actual create-sheet avatar ownership", () => {
       fireEvent.click(view.getByRole("tab", { name: "Photo" }))
       const input = document.querySelector<HTMLInputElement>('input[type="file"]')!
       fireEvent.change(input, { target: { files: [new File(["a"], "a.png", { type: "image/png" })] } })
+      await waitFor(() => expect(cropRenders.length).toBeGreaterThan(0))
       const a = cropRenders.at(-1)!
       fireEvent.change(input, { target: { files: [new File(["b"], "b.png", { type: "image/png" })] } })
+      await waitFor(() => expect(cropRenders.at(-1)).not.toBe(a))
       const b = cropRenders.at(-1)!
       expect(revoke.mock.calls).toEqual([["blob:source-a"]])
       act(() => a.onCropped(new File(["stale"], "stale.webp", { type: "image/webp" })))

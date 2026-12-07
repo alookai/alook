@@ -81,12 +81,24 @@ export async function reconcileAccountReadState(
   }
   const pending = read()
   if (options.reconcileAttention === false) return pending
-  const initialAttention = reconcileAccountAttention(token.registry!)
-  const qualifiedRead = pending.then(async snapshot => {
-    assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
-    if (!accountAttentionMatchesReadState(token.registry!)) await reconcileAccountAttention(token.registry!)
-    return snapshot
-  })
+  const hasReadClock = token.registry?.collections.readStateClock.get("account") !== undefined
+  const initialAttention = hasReadClock ? reconcileAccountAttention(token.registry!) : Promise.resolve(undefined)
+  const qualifiedRead = pending.then(
+    async snapshot => {
+      assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
+      if (!hasReadClock || !accountAttentionMatchesReadState(token.registry!)) await reconcileAccountAttention(token.registry!)
+      return snapshot
+    },
+    async error => {
+      if (!hasReadClock && token.registry) {
+        try {
+          assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
+          await reconcileAccountAttention(token.registry)
+        } catch {}
+      }
+      throw error
+    },
+  )
   const [snapshot, attention] = await Promise.allSettled([qualifiedRead, initialAttention])
   assertCommunityLiveSnapshotTokenCurrent(queryClient, token, undefined)
   if (snapshot.status === "rejected") throw snapshot.reason

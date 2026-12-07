@@ -1,5 +1,4 @@
 import type { DiagramPlugin, MermaidConfig, MermaidInstance, MermaidPluginOptions } from "@streamdown/mermaid";
-export { cjk, math } from "./streamdown-remark-plugins";
 
 const LIGHT_MERMAID_VARS = {
   primaryColor: "#eceae6",

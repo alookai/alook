@@ -9,6 +9,7 @@ export function buildReport({ head, css, source, surfaceInventory = null, runtim
   if (runtime) {
     if (runtime.cssomAnalysis?.hazards) runtimeHazards.push(...runtime.cssomAnalysis.hazards)
     if (runtime.communityBootBundle?.hazards) runtimeHazards.push(...runtime.communityBootBundle.hazards)
+    if (runtime.communityBootApis?.hazards) runtimeHazards.push(...runtime.communityBootApis.hazards)
     for (const p of runtime.scalingProbes ?? []) runtimeHazards.push(...p.hazards)
     for (const p of runtime.leakProbes ?? []) runtimeHazards.push(...p.hazards)
     if (runtime.resizeGeometry?.hazards) runtimeHazards.push(...runtime.resizeGeometry.hazards)
@@ -126,6 +127,24 @@ export function markdownReport(report) {
         `- Largest JS chunk: **${largest}** (budget: ≤ ${(b.budget.maxSingleJsChunkDecodedBytes / 1024).toFixed(1)} KiB)`,
         '',
       )
+    }
+
+    if (report.runtime.communityBootApis) {
+      const a = report.runtime.communityBootApis
+      lines.push(
+        '### Community (`/c/channels/*`) Authenticated Boot API Requests',
+        `- Total \`/api/community/*\` requests: **${a.totalRequests}** (${a.uniqueRequests} unique, budget: ≤ ${a.budget.maxApiRequests})`,
+        `- Duplicate identical requests: **${a.duplicates.length}** (budget: max ${a.budget.maxDuplicateRequestCount}x per URL)`,
+        `- Forbidden non-channel boot requests: **${a.forbidden.length}**`,
+        '',
+      )
+      if (a.requestCounts?.length) {
+        lines.push('| Request | Count |', '|---|---:|')
+        for (const item of a.requestCounts) {
+          lines.push(`| \`${item.key}\` | ${item.count} |`)
+        }
+        lines.push('')
+      }
     }
 
     if (report.runtime.scalingProbes?.length) {

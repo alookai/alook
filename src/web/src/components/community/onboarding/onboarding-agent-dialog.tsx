@@ -16,9 +16,14 @@ import { ProviderLogo } from "@/components/provider-logo"
 import { useBots } from "@/hooks/community/use-bots"
 import { useMachines } from "@/hooks/community/use-machines"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
+import dynamic from "next/dynamic"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { MachinePairMessageDiagram } from "../machines/machine-pair-message-diagram"
 import { buildPairCommand } from "../machines/pair-machine-sheet"
+
+const MachinePairMessageDiagram = dynamic(
+  () => import("../machines/machine-pair-message-diagram").then((m) => m.MachinePairMessageDiagram),
+  { loading: () => null },
+)
 
 type Pair = { tokenId: string; expiresAt: string; machineId?: string }
 type Setup = { signal?: AbortSignal; pair?: Pair; code?: AutomationAccessCodeCreateResponse }

@@ -6,16 +6,28 @@ import { IconButton } from "@/components/ui/icon-button"
 import { Card } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
+import dynamic from "next/dynamic"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { CreateTile } from "@/components/community/onboarding-tiles/create-tile"
 import { tid } from "@/lib/community/testids"
 import { HomeMobileHeader } from "../home-mobile-header"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { BotActiveSummary } from "./bot-active-summary"
-import { BotTokenUsagePanel, BotTokenUsageSkeleton } from "./bot-token-usage-chart"
 import { renderBotMachineGroup } from "./bot-list-machine-group"
 import { renderBotListOverlaySlots } from "./bot-list-overlays"
 import type { BotListController, BotListProps } from "./bot-list-types"
+
+const CreateTile = dynamic(
+  () => import("@/components/community/onboarding-tiles/create-tile").then((m) => m.CreateTile),
+  { loading: () => null },
+)
+const BotTokenUsagePanel = dynamic(
+  () => import("./bot-token-usage-chart").then((m) => m.BotTokenUsagePanel),
+  { loading: () => null },
+)
+const BotTokenUsageSkeleton = dynamic(
+  () => import("./bot-token-usage-chart").then((m) => m.BotTokenUsageSkeleton),
+  { loading: () => null },
+)
 
 function BotCardSkeleton() {
   return (

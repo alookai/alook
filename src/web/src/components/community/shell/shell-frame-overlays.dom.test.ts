@@ -2,7 +2,7 @@ import staticContractInput0 from "./shell-frame-overlays.tsx?raw"
 import { createElement } from "react"
 import { resolve } from "node:path"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { render } from "@/test/react-dom-harness"
+import { render, waitFor } from "@/test/react-dom-harness"
 import { ShellFrameOverlays } from "./shell-frame-overlays"
 
 const hostProps = new Map<string, Record<string, unknown>>()
@@ -81,12 +81,21 @@ describe("ShellFrameOverlays", () => {
     }
   })
 
-  it("renders each overlay once in the preserved order", () => {
+  it("renders each overlay once in the preserved order", async () => {
     const renderer = render(createElement(ShellFrameOverlays, {
       controller,
       breakpoint: "desktop",
       extraDialogs: createElement("extra-dialog"),
     }))
+
+    await waitFor(() => {
+      expect(renderer.container.querySelectorAll("profile-card")).toHaveLength(1)
+      expect(renderer.container.querySelectorAll("image-lightbox")).toHaveLength(1)
+      expect(renderer.container.querySelectorAll("attachment-sheet")).toHaveLength(1)
+      expect(renderer.container.querySelectorAll("open-artifact-sheet")).toHaveLength(1)
+      expect(renderer.container.querySelectorAll("user-settings")).toHaveLength(1)
+      expect(renderer.container.querySelectorAll("crop-dialog")).toHaveLength(1)
+    })
 
     const types = Array.from(renderer.container.querySelectorAll("*"))
       .map((node) => node.localName)
@@ -143,7 +152,7 @@ describe("ShellFrameOverlays", () => {
     expect(hostProps.get("profile-card")).toMatchObject({ canMessage: false, data: controller.profile.data, onMessage: controller.profileMessage })
   })
 
-  it("omits nullable overlays while keeping closed sheet and settings wiring", () => {
+  it("omits nullable overlays until first opened and preserves closed sheet/settings wiring after closing", async () => {
     const emptyController = {
       ...controller,
       profile: null,
@@ -158,6 +167,23 @@ describe("ShellFrameOverlays", () => {
       breakpoint: "desktop",
     }))
 
+    // Cold boot: closed overlays stay unmounted so their lazy chunks do not load.
+    expect(renderer.container.querySelectorAll("profile-card")).toHaveLength(0)
+    expect(renderer.container.querySelectorAll("image-lightbox")).toHaveLength(0)
+    expect(renderer.container.querySelectorAll("crop-dialog")).toHaveLength(0)
+    expect(renderer.container.querySelectorAll("attachment-sheet")).toHaveLength(0)
+    expect(renderer.container.querySelectorAll("open-artifact-sheet")).toHaveLength(0)
+    expect(renderer.container.querySelectorAll("user-settings")).toHaveLength(0)
+    expect(hostProps.get("dialog-root")?.open).toBe(false)
+
+    // After opening and closing, sheets/lightbox/settings remain mounted closed for exit animations.
+    renderer.rerender(createElement(ShellFrameOverlays, { controller, breakpoint: "desktop" }))
+    await waitFor(() => {
+      expect(renderer.container.querySelectorAll("image-lightbox")).toHaveLength(1)
+      expect(renderer.container.querySelectorAll("attachment-sheet")).toHaveLength(1)
+      expect(renderer.container.querySelectorAll("user-settings")).toHaveLength(1)
+    })
+    renderer.rerender(createElement(ShellFrameOverlays, { controller: emptyController, breakpoint: "desktop" }))
     expect(renderer.container.querySelectorAll("profile-card")).toHaveLength(0)
     expect(hostProps.get("image-lightbox")).toMatchObject({ image: null })
     expect(renderer.container.querySelectorAll("crop-dialog")).toHaveLength(0)

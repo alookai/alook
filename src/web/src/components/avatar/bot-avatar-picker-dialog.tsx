@@ -12,9 +12,14 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import dynamic from "next/dynamic";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { ImageCropDialog } from "@/components/community/image-crop-dialog";
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/image-crop";
+
+const ImageCropDialog = dynamic(
+  () => import("@/components/community/image-crop-dialog").then((m) => m.ImageCropDialog),
+  { loading: () => null },
+);
 import { toast } from "sonner";
 import { type AvatarDraft } from "@/lib/avatar/model";
 import { GeneratedAvatar } from "./generated-avatar";

@@ -143,7 +143,7 @@ describe("renderBotListOverlaySlots", () => {
       (slot!.type as React.ComponentType).displayName)).toEqual([
       "Host(billing)",
       "Host(create)",
-      "Host(help)",
+      "AgentHelpGallery",
       "Host(edit)",
       "Host(activity)",
       "Host(bug)",

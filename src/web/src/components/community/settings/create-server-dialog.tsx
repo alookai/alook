@@ -12,10 +12,15 @@ import { cn } from "@/lib/utils"
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/image-crop"
 import { previewSlug } from "@/lib/community/slug-preview"
 import { tid } from "@/lib/community/testids"
+import dynamic from "next/dynamic"
 import { CreateDialogShell } from "./create-dialog-shell"
-import { ImageCropDialog } from "../image-crop-dialog"
 import { SlugHint } from "./slug-hint"
 import { Input } from "@/components/ui/input"
+
+const ImageCropDialog = dynamic(
+  () => import("../image-crop-dialog").then((m) => m.ImageCropDialog),
+  { loading: () => null },
+)
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)"
 

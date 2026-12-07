@@ -21,7 +21,7 @@ describe("native account read-state reconciliation", () => {
     await reconcileAccountReadState(owner.client)
     expect(currentConversationReadState(owner.client, "c1")).toMatchObject(row(1))
     expect(owner.client.getQueryData(communityKeys.accountReadStateSnapshot())).toEqual({ revision: 1 })
-    expect(apiFetch.mock.calls.map(([path]) => path)).toEqual(["/api/community/users/me/read-state", "/api/community/users/me/attention", "/api/community/users/me/attention"])
+    expect(apiFetch.mock.calls.map(([path]) => path)).toEqual(["/api/community/users/me/read-state", "/api/community/users/me/attention"])
     expect(projectReadStateEnvelope(owner.client, { revision: 1, inboxChanged: true })).toBe("stale")
     expect(projectReadStateEnvelope(owner.client, { revision: 2, inboxChanged: true })).toBe("gap")
   })
@@ -34,9 +34,11 @@ describe("native account read-state reconciliation", () => {
   })
 
   it("rechecks an early attention count only after a held read-state advances its confirmed revision", async () => {
+    await reconcileAccountReadState(owner.client, { reconcileAttention: false })
+    apiFetch.mockClear()
     const gate = deferred<ReturnType<typeof snapshot>>()
     let attentionReads = 0
-    apiFetch.mockImplementation(async (path: string) => path.endsWith("/read-state") ? gate.promise : attentionSnapshotScenarioFixture({
+    apiFetch.mockImplementation(async (path: string) => path.includes("/read-state") ? gate.promise : attentionSnapshotScenarioFixture({
       ...attention,
       scopes: [{ scopeId: "c1", channelId: "c1", serverId: null, parentChannelId: null, ordinaryUnread: true, lastUnreadSeq: 5, unreadCount: ++attentionReads === 1 ? 5 : 3, attentionCount: 0, lastAttentionSeq: null }],
       included: { ...attention.included, dms: [{ id: "c1", userId: "peer", name: "Peer", discriminator: "0002", avatar: "P", avatarVersion: 0, lastMessageAt: "2026-10-27T00:00:05.000Z", lastUnreadSeq: 5 }], profiles: [{ userId: "peer", name: "Peer", discriminator: "0002", avatar: "P", avatarVersion: 0 }] },

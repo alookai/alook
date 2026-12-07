@@ -23,8 +23,13 @@ import { copyTextToClipboard } from "@/lib/clipboard"
 import { buildPairMachineAgentPrompt } from "@/lib/community/fix-prompt"
 import { tid } from "@/lib/community/testids"
 import { isLocalServiceEnvironment, WS_DO_PORT_DEFAULT } from "@/lib/utils"
+import dynamic from "next/dynamic"
 import { websocketUrl } from "@/lib/websocket-url"
-import { MachinePairMessageDiagram } from "./machine-pair-message-diagram"
+
+const MachinePairMessageDiagram = dynamic(
+  () => import("./machine-pair-message-diagram").then((m) => m.MachinePairMessageDiagram),
+  { loading: () => null },
+)
 
 // Production daemons use their built-in endpoints. Local development appends
 // the browser origin and local ws-do address so the command stays on the dev stack.

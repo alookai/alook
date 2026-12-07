@@ -6,7 +6,8 @@ import { readCommunityServerRailServers } from "@/lib/community-db/server-rail"
 import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
-import { useCallback, useEffect, useMemo, useRef } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import dynamic from "next/dynamic"
 import { usePathname, useSearchParams } from "next/navigation"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
 import { useQueryClient } from "@tanstack/react-query"
@@ -29,9 +30,16 @@ import { ForumPostCountsProvider } from "@/components/community/channels/forum-p
 import { ServerFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { ChannelSidebarRevealBoundary } from "@/components/community/channels/channel-sidebar-tree-owner"
 import { useServerSettingsEditor } from "@/components/community/settings/server-settings-editor"
-import { ServerSettings } from "@/components/community/settings/server-settings"
-import { ImageCropDialog } from "@/components/community/image-crop-dialog"
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/image-crop"
+
+const ServerSettings = dynamic(
+  () => import("@/components/community/settings/server-settings").then((m) => m.ServerSettings),
+  { loading: () => null },
+)
+const ImageCropDialog = dynamic(
+  () => import("@/components/community/image-crop-dialog").then((m) => m.ImageCropDialog),
+  { loading: () => null },
+)
 import type { SettingsSection } from "@/components/community/settings/settings-types"
 import { supportsSidebarThreads } from "@/lib/community/forum-sidebar"
 import { canManageServer, notifLevelDisplay, type ChannelType } from "@alook/shared"
@@ -512,10 +520,17 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   })
 
   const membersHook = useServerMembers(settingsAdmitted ? serverId : null)
+  const [settingsEverOpened, setSettingsEverOpened] = useState(false)
+  const renderServerSettings = settingsEverOpened || settingsAdmitted
+  if (settingsAdmitted && !settingsEverOpened) {
+    setSettingsEverOpened(true)
+  }
+
   const serverSettingsDialog = (
     <>
       <Dialog open={settingsAdmitted} onOpenChange={settingsCloseGuard.onOpenChange}>
         <DialogContent data-alook="settings-dialog" className="flex h-full max-h-full w-full max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[calc(100%-4rem)] sm:max-h-180 sm:w-[calc(100%-4rem)] sm:max-w-4xl sm:rounded-xl" showCloseButton={false}>
+          {renderServerSettings && (
           <ServerSettings
             isAdmin={isAdmin}
             section={settingsSection}
@@ -595,6 +610,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
           })}
           onOpenProfile={openProfile}
         />
+          )}
       </DialogContent>
     </Dialog>
       {settingsEditor.dirty || settingsCloseGuard.confirmOpen ? (
