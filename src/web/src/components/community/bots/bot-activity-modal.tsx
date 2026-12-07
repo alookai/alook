@@ -19,9 +19,30 @@ import { useBotAuditLog } from "@/hooks/community/use-bot-audit-log"
 import type { BotSummary } from "@/hooks/community/use-bots"
 import { tid } from "@/lib/community/testids"
 import { BotActivityRow } from "./bot-activity-row"
-import { compareAuditEventsNewestFirst } from "@/lib/community/models/audit"
+import { compareAuditEventsNewestFirst, type AuditEvent } from "@/lib/community/models/audit"
 
 const DAY_DIVIDER_HEIGHT = 33
+
+export type BotActivityFilter = "all" | "errors" | "tools" | "lifecycle"
+
+export function filterBotActivityEvents(
+  events: readonly AuditEvent[],
+  filter: BotActivityFilter,
+): AuditEvent[] {
+  if (filter === "all") return events as AuditEvent[]
+  if (filter === "errors") return events.filter((event) => event.kind === "error")
+  if (filter === "tools") {
+    return events.filter((event) => event.kind === "tool_call" || event.kind === "cli_invocation")
+  }
+  return events.filter((event) =>
+    event.kind === "wake_trigger"
+    || event.kind === "turn_interrupt"
+    || event.kind === "session_reset"
+    || event.kind === "nap"
+    || event.kind === "model_changed"
+    || event.kind === "provider_changed"
+  )
+}
 
 export function BotActivityModal({
   bot,
@@ -53,7 +74,16 @@ export function BotActivityModal({
   } = useBotAuditLog(bot?.id ?? null)
 
   // Live arrivals can interleave with paginated rows; reversal alone is insufficient.
-  const chronological = useMemo(() => [...events].sort((a, b) => compareAuditEventsNewestFirst(b, a)), [events])
+  const allChronological = useMemo(() => [...events].sort((a, b) => compareAuditEventsNewestFirst(b, a)), [events])
+  const [activityFilter, setActivityFilter] = useAtom(useCreateAtom<BotActivityFilter>("all"))
+  const errorCount = useMemo(
+    () => allChronological.reduce((count, event) => count + (event.kind === "error" ? 1 : 0), 0),
+    [allChronological],
+  )
+  const chronological = useMemo(
+    () => filterBotActivityEvents(allChronological, activityFilter),
+    [allChronological, activityFilter],
+  )
 
   const dateAfter = useMemo(() => chronological.map((event, index) => {
     const next = chronological[index + 1]
@@ -155,6 +185,33 @@ export function BotActivityModal({
           <span>Activity log</span>
         </span>
       )}
+      headerSubbar={allChronological.length > 0 ? (
+        <div
+          role="group"
+          aria-label="Filter activity events"
+          data-slot="bot-activity-filter"
+          className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 bg-background px-4 py-2"
+        >
+          {(
+            [
+              { id: "all", label: "All" },
+              { id: "errors", label: errorCount > 0 ? `Errors ${errorCount}` : "Errors" },
+              { id: "tools", label: "Tools" },
+              { id: "lifecycle", label: "Lifecycle" },
+            ] as const
+          ).map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              aria-pressed={activityFilter === option.id}
+              onClick={() => setActivityFilter(option.id)}
+              className={`rounded-full border px-2.5 py-0.5 text-xs font-medium tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${activityFilter === option.id ? "border-foreground/20 bg-foreground text-background" : option.id === "errors" && errorCount > 0 ? "border-destructive/30 text-destructive hover:bg-destructive/10" : "border-border text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      ) : undefined}
       desktopWidth={672}
       resizable
       footer={isFetchNextPageError ? (
@@ -172,15 +229,19 @@ export function BotActivityModal({
       bodyClassName="bg-background p-0 [overflow-anchor:none] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
       bodyViewportClassName="bg-background [overflow-anchor:none] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
     >
-      {isLoading && chronological.length === 0 ? (
+      {isLoading && allChronological.length === 0 ? (
         <SkeletonRows />
-      ) : isError && chronological.length === 0 ? (
+      ) : isError && allChronological.length === 0 ? (
         <div className="flex h-full flex-col">
           <ConversationResolutionErrorFrame as="div" title="Could not load activity." retrying={isFetching} onRetry={() => { void refetch() }} />
         </div>
-      ) : chronological.length === 0 ? (
+      ) : allChronological.length === 0 ? (
         <div className="flex h-full flex-col">
           <EmptyState icon={Activity} label="No activity yet" description="This bot hasn&apos;t run since activity history was enabled. New runs will stream in here as they happen." />
+        </div>
+      ) : chronological.length === 0 ? (
+        <div className="flex h-48 flex-col items-center justify-center px-6 text-center text-sm text-muted-foreground">
+          No matching events in loaded history.
         </div>
       ) : (
         <VirtualRows

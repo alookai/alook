@@ -27,6 +27,7 @@ export const ALL_DECLARED_SURFACES = [
   'thread_split_panel',
   'inbox_popover',
   'settings_modal',
+  'quick_switcher',
   'server_switch',
   'dm_switch',
   'window_resize',
@@ -447,6 +448,77 @@ async function sampleCdpMetrics(cdp) {
   }
 }
 
+export async function runQuickSwitcherProbe({
+  page,
+  cdp,
+  coveredSurfaces,
+  scenarioTraces,
+  leakProbes,
+  settleFramesFn = settleFrames,
+  withCdpTraceFn = withCdpTrace,
+  sampleCdpMetricsFn = sampleCdpMetrics,
+}) {
+  const triggerBtn = page.locator('[data-testid="community-server-rail-quick-switcher"]:visible').first()
+  if (!(await triggerBtn.count())) return
+
+  const dialog = page.locator('[data-slot="quick-switcher-dialog"]').first()
+  const input = dialog.locator('[role="combobox"]').first()
+
+  const ensureClosed = async () => {
+    if (await dialog.isVisible().catch(() => false)) {
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {})
+      await settleFramesFn(page, 2)
+    }
+  }
+
+  // Warm up once before tracing so directory cache & portal animation settle cleanly
+  await triggerBtn.click()
+  await input.waitFor({ state: 'visible', timeout: 8000 })
+  await settleFramesFn(page, 2)
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden', timeout: 5000 })
+  await settleFramesFn(page, 2)
+
+  coveredSurfaces.add('quick_switcher')
+  const { analysis } = await withCdpTraceFn(
+    cdp,
+    page,
+    'quick_switcher_spotlight',
+    async () => {
+      await triggerBtn.click()
+      await input.waitFor({ state: 'visible', timeout: 8000 })
+      await settleFramesFn(page, 2)
+      await page.keyboard.type('prfl', { delay: 12 })
+      await settleFramesFn(page, 2)
+      await page.keyboard.press('ArrowDown')
+      await settleFramesFn(page, 2)
+      await page.keyboard.press('ArrowUp')
+      await settleFramesFn(page, 2)
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden', timeout: 5000 })
+      await settleFramesFn(page, 2)
+    },
+    { beforeRetry: ensureClosed },
+  )
+  scenarioTraces.push(analysis)
+
+  // 4-cycle open -> fuzzy type -> arrow nav -> close leak probe
+  const switcherSamples = []
+  for (let c = 1; c <= 4; c++) {
+    await triggerBtn.click()
+    await input.waitFor({ state: 'visible', timeout: 8000 })
+    await page.keyboard.type('prfl', { delay: 8 })
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden', timeout: 5000 })
+    await settleFramesFn(page, 2)
+    const m = await sampleCdpMetricsFn(cdp)
+    switcherSamples.push({ cycle: c, ...m })
+  }
+  leakProbes.push(analyzeNavigationLeak({ cycleName: 'quick_switcher_open_close', samples: switcherSamples }))
+}
+
 export async function runMobileViewportNavigation({
   page,
   cdp,
@@ -804,6 +876,15 @@ export async function runRuntimeProbe({ root, webUrl }) {
         scenarioTraces.push(analysis)
       }
     }
+
+    // 11b. Traced quick_switcher_spotlight (open, fuzzy type, arrow nav, close) + 4-cycle leak probe
+    await runQuickSwitcherProbe({
+      page,
+      cdp,
+      coveredSurfaces,
+      scenarioTraces,
+      leakProbes,
+    })
 
     // 12. Traced warm_server_switch + K-cycle server switch leak probe
     {

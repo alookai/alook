@@ -8,6 +8,7 @@ import { UserBarExtensionSlot } from "@/components/community/shell/user-bar-exte
 import { UserBar } from "@/components/community/shell/user-bar"
 import { InboxPopover, type InboxTab } from "@/components/community/shell/community-inbox-popover"
 import { InboxMessagePreview, InboxTodoReferenceRow } from "@/components/community/shell/inbox-message-preview"
+import { QuickSwitcherPalette } from "@/components/community/shell/quick-switcher-dialog"
 import { ImageLightbox } from "@/components/community/messages/image-lightbox"
 import type { InboxTodo, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import type { ImagePreview, RenderMsg } from "@/lib/community/models/message"
@@ -350,3 +351,24 @@ export const InboxTodoMobile: Story = { render: () => <div className="p-3"><Inte
 export const InboxUnreadsDesktop: Story = { render: () => <div className="p-4"><InteractiveTodoInbox surface="desktop" /></div> }
 export const InboxUnreadsMobile: Story = { render: () => <div className="p-3"><InteractiveTodoInbox surface="mobile" /></div> }
 export const ChannelFrame: Story = { render: () => <div className="flex h-128 flex-col"><ChannelHeader channel="general" kind="text" rightPanel={null} onToggle={fn()} /><div className="flex min-h-0 flex-1 flex-col"><MessageListSkeleton /><ComposerPreview /></div></div> }
+export const QuickSwitcher: Story = {
+  render: () => (
+    <QuickSwitcherPalette
+      items={[
+        { id: "ch:general", kind: "channel", label: "general", subtitle: "Alook", href: "/c/channels/s1/c1", serverId: "srv-alook", serverInitial: "A" },
+        { id: "ch:design-crit", kind: "channel", label: "design-crit", subtitle: "Alook", href: "/c/channels/s1/c5", serverId: "srv-alook", serverInitial: "A" },
+        { id: "ch:studio-general", kind: "channel", label: "general", subtitle: "Studio", href: "/c/channels/s2/c4", serverId: "srv-studio", serverInitial: "S" },
+        { id: "ch:issues", kind: "forum", label: "issues", subtitle: "Alook", href: "/c/channels/s1/c2", serverId: "srv-alook", serverInitial: "A" },
+        { id: "th:spotlight", kind: "thread", label: "Spotlight search & motion spec", subtitle: "Alook", parentChannelName: "issues", href: "/c/channels/s1/t1", serverId: "srv-alook", serverInitial: "A" },
+        { id: "dm:maya", kind: "dm", label: "Maya", href: "/c/me/dm1", keywords: "Maya#1042 @Maya#1042", avatar: "avatar:beam:demo-maya", avatarSeed: "demo-maya" },
+        { id: "dm:noah", kind: "dm", label: "Noah", href: "/c/me/dm2", keywords: "Noah#2088 @Noah#2088", avatar: "avatar:beam:demo-noah", avatarSeed: "demo-noah" },
+        { id: "server:alook", kind: "server", label: "Alook", href: "/c/channels/s1", keywords: "Alook#0001", serverId: "srv-alook", serverInitial: "A" },
+        { id: "server:studio", kind: "server", label: "Studio", href: "/c/channels/s2", keywords: "Studio#1024", serverId: "srv-studio", serverInitial: "S" },
+        { id: "home:friends", kind: "home", label: "Friends", href: "/c/me" },
+        { id: "home:machines", kind: "home", label: "Machines", href: "/c/me/machines" },
+      ]}
+      onSelect={fn()}
+      onClose={fn()}
+    />
+  ),
+}

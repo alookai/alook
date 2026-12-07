@@ -37,6 +37,9 @@ vi.mock("../messages/open-artifact-sheet", () => ({
 vi.mock("../image-crop-dialog", () => ({
   ImageCropDialog: host("crop-dialog"),
 }))
+vi.mock("./quick-switcher-dialog", () => ({
+  QuickSwitcherDialog: host("quick-switcher-dialog"),
+}))
 
 const controller = {
   currentUser: { id: "self" },
@@ -94,12 +97,14 @@ describe("ShellFrameOverlays", () => {
     expect(types.filter((type) => type === "user-settings")).toHaveLength(1)
     expect(types.filter((type) => type === "crop-dialog")).toHaveLength(1)
     expect(types.filter((type) => type === "extra-dialog")).toHaveLength(1)
+    expect(types.filter((type) => type === "quick-switcher-dialog")).toHaveLength(1)
     expect(types.indexOf("profile-card")).toBeLessThan(types.indexOf("image-lightbox"))
     expect(types.indexOf("image-lightbox")).toBeLessThan(types.indexOf("attachment-sheet"))
     expect(types.indexOf("attachment-sheet")).toBeLessThan(types.indexOf("open-artifact-sheet"))
     expect(types.indexOf("open-artifact-sheet")).toBeLessThan(types.indexOf("dialog-root"))
     expect(types.indexOf("dialog-root")).toBeLessThan(types.indexOf("crop-dialog"))
     expect(types.indexOf("crop-dialog")).toBeLessThan(types.indexOf("extra-dialog"))
+    expect(types.indexOf("extra-dialog")).toBeLessThan(types.indexOf("quick-switcher-dialog"))
 
     const profileCard = hostProps.get("profile-card")!
     expect("initialStatusEmoji" in profileCard).toBe(false)

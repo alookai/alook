@@ -16,7 +16,8 @@ import {
   type Ref,
 } from "react"
 import { isTauri, type ServerRailEntry } from "@alook/shared"
-import { Download, Plus } from "@/components/icons/lucide";
+import { Download, Plus, Search } from "@/components/icons/lucide";
+import { openQuickSwitcher } from "@/hooks/use-quick-switcher-shortcut"
 import { CommunityDndProvider, useCommunityDndScrolling } from "../community-dnd"
 import { RailIcon } from "./rail-icon"
 import { useHydratedClient } from "./use-hydrated-client"
@@ -495,6 +496,16 @@ function ServerRailContent({
               href="/download"
               target="_blank"
               rel="noopener noreferrer"
+            />
+          )}
+          {!isPreview && (
+            <RailIcon
+              label={<Search className="size-5" />}
+              round
+              accent
+              tooltip="Quick Switcher (⌘K)"
+              testId={tid.serverRailQuickSwitcher}
+              onClick={openQuickSwitcher}
             />
           )}
         </>

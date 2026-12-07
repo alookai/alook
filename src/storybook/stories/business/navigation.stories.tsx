@@ -4,6 +4,7 @@ import { useState } from "react"
 import { AccountFixtures } from "../../preview/business-fixtures"
 import { ChannelSidebarTreeOwner } from "@/components/community/channels/channel-sidebar-tree-owner"
 import { ServerRail } from "@/components/community/shell/server-rail"
+import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { DEMO_CHANNELS, DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
 import { EntityIcon } from "@/components/community/entity-icon"
 import { DropLine } from "@/components/community/drop-line"
@@ -21,6 +22,14 @@ export const Member: Story = { args: { admin: false } }
 export const GlyphsAndIndicators: Story = { render: () => <div className="flex flex-wrap items-center gap-6"><EntityIcon kind="text" /><EntityIcon kind="forum" /><EntityIcon kind="thread" /><ServerIcon id="storybook-server" name="Studio" initial="S" /><div className="w-14"><RailIcon label="A" active /><RailIcon label="+" accent /></div><div className="relative border border-border px-4 py-3"><DropLine side="top" /><ChannelUnreadIndicator visible />Unread channel</div></div> }
 
 export const Folder: Story = { args: { grouped: true } }
+
+export const QuickSwitcherRail: Story = {
+  render: () => (
+    <CommunityPreviewNavigation value={false}>
+      <NavigationExample admin />
+    </CommunityPreviewNavigation>
+  ),
+}
 
 function ForumNavigationExample() {
   const [thread, setThread] = useState<string | null>("storybook-post-one")

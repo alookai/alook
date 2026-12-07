@@ -3681,6 +3681,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/shell/quick-switcher-dialog.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-shell-details--quick-switcher",
+        "region": "Open Cmd+K / Ctrl+K quick switcher dialog over sample servers, channels, and DMs"
+      }
+    ],
+    "reason": "The authored story mounts QuickSwitcherPalette directly; QuickSwitcherDialog wires the global Cmd+K / Ctrl+K shortcut and communityDb projections in ShellFrameOverlays."
+  },
   "src/web/src/components/community/shell/user-bar-extension-slot.tsx": {
     "kind": "composition",
     "examples": [

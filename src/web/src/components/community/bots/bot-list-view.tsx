@@ -1,4 +1,5 @@
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
+import { isPresenceOnline } from "@alook/shared"
 import { BarChart3, Bot, HelpCircle } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
@@ -199,10 +200,70 @@ export function renderBotListView(
                 Usage
               </TabsTrigger>
             </TabsList>
-            <TabsContent value="manage" className="flex flex-col">
-              <div className="flex flex-col gap-6">
-                {controller.groups.map((group) => renderBotMachineGroup(group, controller))}
-              </div>
+            <TabsContent value="manage" className="flex flex-col gap-4">
+              {(() => {
+                const statusFilter = controller.statusFilter ?? "all"
+                const onlineBots = controller.bots.filter((bot) => isPresenceOnline(bot.presence)).length
+                const offlineBots = controller.bots.length - onlineBots
+                const filteredGroups = statusFilter === "all"
+                  ? controller.groups
+                  : controller.groups
+                      .map((group) => ({
+                        ...group,
+                        bots: group.bots.filter((bot) =>
+                          statusFilter === "online"
+                            ? isPresenceOnline(bot.presence)
+                            : !isPresenceOnline(bot.presence),
+                        ),
+                      }))
+                      .filter((group) => group.bots.length > 0)
+                return (
+                  <>
+                    {controller.bots.length > 1 && controller.setStatusFilter && (
+                      <div
+                        role="group"
+                        aria-label="Filter bots by status"
+                        data-slot="bot-status-filter"
+                        className="flex flex-wrap items-center gap-1.5"
+                      >
+                        {(
+                          [
+                            { id: "all", label: `All ${controller.bots.length}` },
+                            { id: "online", label: `Online ${onlineBots}` },
+                            { id: "offline", label: `Offline ${offlineBots}` },
+                          ] as const
+                        ).map((option) => (
+                          <button
+                            key={option.id}
+                            type="button"
+                            aria-pressed={statusFilter === option.id}
+                            onClick={() => controller.setStatusFilter?.(option.id)}
+                            className={`rounded-full border px-3 py-1 text-xs font-medium tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${statusFilter === option.id ? "border-foreground/20 bg-foreground text-background" : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+                          >
+                            {option.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {filteredGroups.length === 0 ? (
+                      <Card className="flex flex-col items-center justify-center gap-2 p-8 text-center">
+                        <p className="text-sm font-medium text-foreground">
+                          {statusFilter === "online" ? "No online bots" : "No offline bots"}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {statusFilter === "online"
+                            ? "None of your bots are currently connected."
+                            : "All of your bots are currently online."}
+                        </p>
+                      </Card>
+                    ) : (
+                      <div className="flex flex-col gap-6">
+                        {filteredGroups.map((group) => renderBotMachineGroup(group, controller))}
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
             </TabsContent>
             <TabsContent value="usage" className="flex flex-col">
               {controller.usageLoading ? (

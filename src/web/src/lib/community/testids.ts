@@ -46,6 +46,7 @@ export const tid = {
   messageRouteAlert: (messageId: string) => `community-message-route-alert-${messageId}`,
   serverAdd: "community-server-add",
   serverRailDownload: "community-server-rail-download",
+  serverRailQuickSwitcher: "community-server-rail-quick-switcher",
   serverRailEnd: "community-server-rail-end",
   serverRailDragPreview: "community-server-rail-drag-preview",
   serverRailDragName: "community-server-rail-drag-name",

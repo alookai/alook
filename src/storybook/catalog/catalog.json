@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 400,
+    "composition": 401,
     "environment": 15,
     "direct": 178,
     "nonvisual": 34
@@ -5858,6 +5858,26 @@
       "reason": "Deleted-server/history guard is a routing/account lifecycle effect with no independent view; no destructive server deletion or production route recovery is exercised."
     },
     {
+      "source": "src/web/src/components/community/shell/quick-switcher-dialog.tsx",
+      "application": "Web",
+      "candidates": [
+        "ConnectedQuickSwitcherBody",
+        "HighlightMatch",
+        "QuickSwitcherDialog",
+        "QuickSwitcherLeading",
+        "QuickSwitcherPalette",
+        "QuickSwitcherPaletteBody"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-shell-details--quick-switcher",
+          "region": "Open Cmd+K / Ctrl+K quick switcher dialog over sample servers, channels, and DMs"
+        }
+      ],
+      "reason": "The authored story mounts QuickSwitcherPalette directly; QuickSwitcherDialog wires the global Cmd+K / Ctrl+K shortcut and communityDb projections in ShellFrameOverlays."
+    },
+    {
       "source": "src/web/src/components/community/shell/rail-folder.tsx",
       "application": "Web",
       "candidates": [
@@ -10901,6 +10921,12 @@
       "source": "src/storybook/stories/business/navigation.stories.tsx"
     },
     {
+      "id": "web-business-navigation--quick-switcher-rail",
+      "title": "Web/Business/Navigation",
+      "name": "Quick Switcher Rail",
+      "source": "src/storybook/stories/business/navigation.stories.tsx"
+    },
+    {
       "id": "web-business-navigation--forum-threads",
       "title": "Web/Business/Navigation",
       "name": "Forum Threads",
@@ -11120,6 +11146,12 @@
       "id": "web-business-shell-details--channel-frame",
       "title": "Web/Business/Shell details",
       "name": "Channel Frame",
+      "source": "src/storybook/stories/business/shell-details.stories.tsx"
+    },
+    {
+      "id": "web-business-shell-details--quick-switcher",
+      "title": "Web/Business/Shell details",
+      "name": "Quick Switcher",
       "source": "src/storybook/stories/business/shell-details.stories.tsx"
     },
     {

@@ -32,6 +32,7 @@ type CommunitySheetProps = {
   title: React.ReactNode
   description?: React.ReactNode
   headerLeading?: React.ReactNode
+  headerSubbar?: React.ReactNode
   footer?: React.ReactNode | ((requestClose: () => void) => React.ReactNode)
   children: React.ReactNode
   bodyClassName?: string
@@ -53,6 +54,7 @@ export function CommunitySheet({
   title,
   description,
   headerLeading,
+  headerSubbar,
   footer,
   children,
   bodyClassName,
@@ -88,6 +90,7 @@ export function CommunitySheet({
             title={title}
             description={description}
             headerLeading={headerLeading}
+            headerSubbar={headerSubbar}
             footer={footer}
             bodyClassName={bodyClassName}
             bodyViewportClassName={bodyViewportClassName}
@@ -108,6 +111,7 @@ export function CommunitySheet({
             title={title}
             description={description}
             headerLeading={headerLeading}
+            headerSubbar={headerSubbar}
             footer={footer}
             bodyClassName={bodyClassName}
             bodyViewportClassName={bodyViewportClassName}
@@ -138,6 +142,7 @@ type CommunitySheetContentProps = Pick<
   | "title"
   | "description"
   | "headerLeading"
+  | "headerSubbar"
   | "footer"
   | "children"
   | "bodyClassName"
@@ -161,6 +166,7 @@ function CommunitySheetContent({
   title,
   description,
   headerLeading,
+  headerSubbar,
   footer,
   children,
   bodyClassName,
@@ -207,6 +213,7 @@ function CommunitySheetContent({
           </div>
         )}
       </SheetHeader>
+      {headerSubbar}
       <SheetBody ref={bodyRef} data-testid={bodyTestId} className={bodyClassName} viewportClassName={bodyViewportClassName} scrollable={bodyScrollable}>
         {children}
       </SheetBody>

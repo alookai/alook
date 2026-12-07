@@ -10,6 +10,7 @@ import { ImageLightbox } from "../messages/image-lightbox"
 import { AttachmentPreviewSheet } from "../messages/attachment-preview-sheet"
 import { OpenArtifactSheet } from "../messages/open-artifact-sheet"
 import { ImageCropDialog } from "../image-crop-dialog"
+import { QuickSwitcherDialog } from "./quick-switcher-dialog"
 import type { useShellProfileController } from "./use-shell-profile-controller"
 
 type ProfileController = ReturnType<typeof useShellProfileController>
@@ -80,6 +81,7 @@ export function ShellFrameOverlays({
         />
       )}
       {extraDialogs}
+      <QuickSwitcherDialog />
     </>
   )
 }
