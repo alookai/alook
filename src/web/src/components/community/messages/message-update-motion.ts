@@ -7,7 +7,7 @@ import type { Reaction } from "@/lib/community/models/message"
 const ARRIVAL_DURATION_MS = 220
 const ARRIVAL_EASING = "cubic-bezier(0.22, 1, 0.36, 1)"
 const UPDATE_DURATION_MS = 150
-export const MESSAGE_ARRIVAL_KEYFRAMES: Keyframe[] = [
+const MESSAGE_ARRIVAL_KEYFRAMES: Keyframe[] = [
   { opacity: 0, transform: "translate3d(0, 10px, 0)" },
   { opacity: 1, transform: "translate3d(0, 0, 0)" },
 ]

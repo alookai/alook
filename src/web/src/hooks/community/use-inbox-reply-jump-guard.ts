@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef } from "react"
 
-export type AsyncNavigationAttempt = {
+type AsyncNavigationAttempt = {
   signal: AbortSignal
   isCurrent: () => boolean
 }

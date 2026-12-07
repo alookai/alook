@@ -5529,6 +5529,7 @@
         "InboxIconAction",
         "InboxPopover",
         "InboxServerCardIdentity",
+        "InboxUnreadMessagesSlot",
         "InboxUnreadsSkeleton",
         "MarkedTab",
         "UnreadDeckCard",
