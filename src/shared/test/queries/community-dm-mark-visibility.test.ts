@@ -16,6 +16,7 @@ describe("listDmChannelIdsForUser — readable mark scope", () => {
     sqlite.exec(`
       CREATE TABLE community_channel (
         id TEXT PRIMARY KEY,
+        name TEXT,
         type TEXT NOT NULL
       );
       CREATE TABLE community_channel_member (

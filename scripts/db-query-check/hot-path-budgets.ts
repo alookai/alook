@@ -1,14 +1,24 @@
 import type Sqlite from "better-sqlite3"
 import type { DailyUsageSnapshot, ProviderQuotaSnapshot } from "../../src/shared/src/provider-telemetry"
 import { createMigratedDb } from "../../src/shared/test/helpers/migrated-db"
+import {
+  listAccessVisibleAnchorScopeForUser,
+  listUnreadMessagesForAgent,
+  toAgentMessages,
+  type PrefetchedScopeChannel,
+} from "../../src/shared/src/db/queries/community/agent-inbox"
 import { recordBotModelObservation } from "../../src/shared/src/db/queries/community/bot"
 import { listFollowingBotsForServer } from "../../src/shared/src/db/queries/community/bot-follow"
 import {
   listVisibleChannelIdsForUser,
   listVisibleTopLevelChannelsForUser,
 } from "../../src/shared/src/db/queries/community/channel"
+import { listParticipatingUnreadCandidateThreads } from "../../src/shared/src/db/queries/community/inbox"
 import { findCredentialByHash } from "../../src/shared/src/db/queries/community/machine"
 import { transitionMachineSessionEpoch } from "../../src/shared/src/db/queries/community/machine-session-epoch"
+import { createMessage } from "../../src/shared/src/db/queries/community/message"
+import { loadUserNotificationSettingLookup } from "../../src/shared/src/db/queries/community/notification-eligibility"
+import { bumpReadCursor } from "../../src/shared/src/db/queries/community/read-state"
 import {
   prepareMachineTimeZoneUpdate,
   prepareQuotaReplace,
@@ -35,6 +45,8 @@ interface HotPathPreset {
     readonly credentialThrottle: number
     readonly visibleChannels: number
     readonly followingBots: number
+    readonly notifyThreads: number
+    readonly inboxPullPipeline: number
   }
 }
 
@@ -57,6 +69,8 @@ const HOT_PATH_PRESETS: Record<HotPathPresetName, HotPathPreset> = {
       credentialThrottle: 40,
       visibleChannels: 20,
       followingBots: 40,
+      notifyThreads: 40,
+      inboxPullPipeline: 20,
     },
   },
   bench: {
@@ -77,6 +91,8 @@ const HOT_PATH_PRESETS: Record<HotPathPresetName, HotPathPreset> = {
       credentialThrottle: 1_000,
       visibleChannels: 200,
       followingBots: 500,
+      notifyThreads: 1_000,
+      inboxPullPipeline: 200,
     },
   },
 }
@@ -279,6 +295,42 @@ function seedFixture(sqlite: Sqlite.Database, preset: HotPathPreset): number {
     }
     for (let f = 1; f <= Math.min(15, preset.servers - 1); f++) {
       insFollow.run("bot_2", `ch_${f}_0`, `srv_${f}`, startIso, startIso)
+    }
+
+    // Seed historical notify-thread memberships for bot_1 across all srv_0
+    // threads: (srv0Threads - 2) already read (has_unread = 0 via trigger) and
+    // 2 unread (next_seq = 2 > last_read_seq = 1, has_unread = 1).
+    const insMsg = sqlite.prepare(
+      "INSERT INTO community_message (id, author_id, content, channel_id, seq, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    const insSeq = sqlite.prepare(
+      "INSERT INTO community_message_seq (channel_id, next_seq) VALUES (?, ?)",
+    )
+    const insRead = sqlite.prepare(
+      "INSERT INTO community_read_state (id, user_id, channel_id, last_read_at, last_read_message_id, last_read_seq) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    const insNotify = sqlite.prepare(
+      "INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES (?, ?, ?, 'notify', 'spoke', ?)",
+    )
+    const unreadStart = Math.max(0, preset.srv0Threads - 2)
+    // Give the two unread threads a real parent_message_id on ch_0_0 so
+    // toAgentMessages resolves canonical thread refs without fallback.
+    insMsg.run("msg_parent_0", "owner_1", "parent opener 0", "ch_0_0", 1, startIso)
+    insMsg.run("msg_parent_1", "owner_1", "parent opener 1", "ch_0_0", 2, startIso)
+    insSeq.run("ch_0_0", 2)
+    insRead.run("rs_bot1_ch0", "bot_1", "ch_0_0", startIso, "msg_parent_1", 2)
+    sqlite.prepare("UPDATE community_channel SET parent_message_id = 'msg_parent_0' WHERE id = ?").run(`th_${unreadStart}`)
+    sqlite.prepare("UPDATE community_channel SET parent_message_id = 'msg_parent_1' WHERE id = ?").run(`th_${unreadStart + 1}`)
+    const unreadTime = "2026-12-07T01:00:00.000Z"
+    for (let t = 0; t < preset.srv0Threads; t++) {
+      const tid = `th_${t}`
+      const isUnread = t >= unreadStart
+      insSeq.run(tid, isUnread ? 2 : 1)
+      insRead.run(`rs_bot1_${t}`, "bot_1", tid, startIso, `msg_${t}_1`, 1)
+      insNotify.run(`cm_notify_bot1_${t}`, tid, "bot_1", startIso)
+      if (isUnread) {
+        insMsg.run(`msg_${t}_2`, "owner_1", `unread thread msg ${t}`, tid, 2, unreadTime)
+      }
     }
   })()
 
@@ -690,6 +742,134 @@ export async function runHotPathBudgets(presetName: HotPathPresetName = "ci"): P
           captured.length,
           0,
           "idx_bot_channel_follow_server -> channel PK",
+          elapsed,
+          failures,
+        ),
+      )
+    }
+
+    // 11. inbox.notify_threads_pruned (partial index O(unread) + trigger maintenance)
+    {
+      const failures: string[] = []
+      const unreadStart = Math.max(0, preset.srv0Threads - 2)
+      const unreadA = `th_${unreadStart}`
+      const unreadB = `th_${unreadStart + 1}`
+
+      captured.length = 0
+      capturing = true
+      const candidates = await listParticipatingUnreadCandidateThreads(db, "bot_1", ["ch_0_0"])
+      capturing = false
+
+      const sqlCount = captured.length
+      const plan = captured[0] ? explainDetails(sqlite, captured[0]) : []
+      const candidateIds = candidates.map((c) => c.id).sort()
+      const expectedIds = [unreadA, unreadB].sort()
+      if (sqlCount !== 1) failures.push(`expected 1 SQL for notify threads, got ${sqlCount}`)
+      if (JSON.stringify(candidateIds) !== JSON.stringify(expectedIds)) {
+        failures.push(`expected unread threads ${expectedIds.join(",")}, got ${candidateIds.join(",")}`)
+      }
+      if (!plan[0]?.includes("idx_channel_member_user_notify_unread")) {
+        failures.push(`notify thread query did not drive from idx_channel_member_user_notify_unread: ${plan.join(" | ")}`)
+      }
+
+      const t0 = performance.now()
+      for (let i = 0; i < preset.iterations.notifyThreads; i++) {
+        await listParticipatingUnreadCandidateThreads(db, "bot_1", ["ch_0_0"])
+      }
+      const elapsed = performance.now() - t0
+
+      // Verify trigger round-trip: acking unreadA drops it; new message on read th_0 adds th_0.
+      await bumpReadCursor(db, "bot_1", { channelId: unreadA }, 2)
+      const afterAck = (await listParticipatingUnreadCandidateThreads(db, "bot_1", ["ch_0_0"])).map((c) => c.id)
+      if (afterAck.length !== 1 || afterAck[0] !== unreadB) {
+        failures.push(`expected only ${unreadB} after acking ${unreadA}, got ${afterAck.join(",")}`)
+      }
+      await createMessage(db, {
+        authorId: "owner_1",
+        authorKind: "human",
+        channelId: "th_0",
+        content: "wake read thread",
+      })
+      const afterNewMsg = (await listParticipatingUnreadCandidateThreads(db, "bot_1", ["ch_0_0"])).map((c) => c.id).sort()
+      if (JSON.stringify(afterNewMsg) !== JSON.stringify(["th_0", unreadB].sort())) {
+        failures.push(`expected th_0 + ${unreadB} after new message on th_0, got ${afterNewMsg.join(",")}`)
+      }
+      // Restore th_0 read state so budget 12 observes the clean unreadB thread with parent_message_id.
+      await bumpReadCursor(db, "bot_1", { channelId: "th_0" }, 2)
+
+      budgets.push(
+        recordMetric(
+          "inbox.notify_threads_pruned",
+          preset.iterations.notifyThreads,
+          sqlCount,
+          0,
+          `idx_channel_member_user_notify_unread (2/${preset.srv0Threads} threads)`,
+          elapsed,
+          failures,
+        ),
+      )
+    }
+
+    // 12. inbox.pull_agent_pipeline (parallel settings + prefetched channels = 0 redundant channel re-reads)
+    {
+      const failures: string[] = []
+      const runPullPipeline = async () => {
+        const [anchorScope, settings] = await Promise.all([
+          listAccessVisibleAnchorScopeForUser(db, "bot_1"),
+          loadUserNotificationSettingLookup(db, "bot_1"),
+        ])
+        const resolvedChannels = new Map<string, PrefetchedScopeChannel>()
+        const unreadRows = await listUnreadMessagesForAgent(db, "bot_1", {
+          max: 21,
+          anchorScope,
+          settings,
+          resolvedChannels,
+        })
+        const hydrated = await toAgentMessages(
+          db,
+          unreadRows,
+          "bot_1",
+          Promise.resolve(new Map()),
+          { prefetchedChannels: resolvedChannels },
+        )
+        return { unreadRows, hydrated }
+      }
+
+      captured.length = 0
+      capturing = true
+      const single = await runPullPipeline()
+      capturing = false
+
+      const totalSql = captured.length
+      if (single.unreadRows.length !== 1 || single.hydrated.length !== 1) {
+        failures.push(`expected 1 unread hydrated message, got raw=${single.unreadRows.length} hydrated=${single.hydrated.length}`)
+      }
+      if (!single.hydrated[0]?.channel.includes("/#2")) {
+        failures.push(`expected canonical thread ref ending with /#2, got ${single.hydrated[0]?.channel}`)
+      }
+      // Verify toAgentMessages skipped redundant community_channel lookups by ID.
+      const redundantChannelById = captured.filter((entry) =>
+        /from "community_channel" where "community_channel"\."id" in/i.test(entry.sql),
+      )
+      if (redundantChannelById.length > 0) {
+        failures.push(`inbox/pull re-queried community_channel by id ${redundantChannelById.length} time(s) during hydration`)
+      }
+      if (totalSql > 12) {
+        failures.push(`expected <= 12 total SQLs for full inbox/pull pipeline, got ${totalSql}`)
+      }
+
+      const t0 = performance.now()
+      for (let i = 0; i < preset.iterations.inboxPullPipeline; i++) {
+        await runPullPipeline()
+      }
+      const elapsed = performance.now() - t0
+      budgets.push(
+        recordMetric(
+          "inbox.pull_agent_pipeline",
+          preset.iterations.inboxPullPipeline,
+          totalSql,
+          0,
+          "prefetched channels (0 channel re-reads) + notify partial idx",
           elapsed,
           failures,
         ),

@@ -23,6 +23,12 @@ import { mapMessageForWs, loadApiMessageContext, readCommunityMessageProfiles } 
 import { sendMessageDeliveryBatch } from "./message-delivery-transport"
 import { enqueueQueueTasks } from "./queue-producer"
 import { recordDirectWakeAudits, sendDirectMachineWakes } from "./wake-delivery-transport"
+import {
+  clearInFlightCommittedDispatch,
+  getInFlightCommittedDispatch,
+  setInFlightCommittedDispatch,
+  type InFlightCommittedDispatch,
+} from "./committed-dispatch-cache"
 
 import { groupAttachments } from "./messages"
 
@@ -91,16 +97,28 @@ type AudienceAndWakePlan = {
   browserExcludedBotUserIds: ReadonlySet<string>
 }
 
+type CommittedMessageRow = Awaited<ReturnType<typeof queries.communityMessage.getMessage>>
+
+type CommittedMessageDispatchHandle = InFlightCommittedDispatch<
+  CommittedMessageCore,
+  AudienceAndWakePlan,
+  SharedChannelRefOutcome | null,
+  CommittedMessageRow
+>
+
 async function loadCommittedMessageCore(
   db: Database,
   messageId: string,
   structural: CommittedMessageStructuralOutcome,
+  messagePromise?: Promise<CommittedMessageRow>,
 ): Promise<CommittedMessageCore> {
   const [message, attentionTargets, attachments, clientNonce] = await Promise.all([
-    withD1Retry(
-      () => queries.communityMessage.getMessage(db, messageId),
-      { route: "message-dispatcher:message" },
-    ),
+    messagePromise
+      ? messagePromise
+      : withD1Retry(
+          () => queries.communityMessage.getMessage(db, messageId),
+          { route: "message-dispatcher:message" },
+        ),
     withD1Retry(
       () => queries.communityMention.listMessageAttentionTargets(db, messageId),
       { route: "message-dispatcher:attention" },
@@ -511,6 +529,35 @@ export async function buildLocalMachineWakeCommands(
   messageId: string,
   verifiedLocalMachineId: string,
 ): Promise<AgentWakeCommand[]> {
+  const dispatchHandle = getInFlightCommittedDispatch<
+    CommittedMessageCore,
+    AudienceAndWakePlan,
+    SharedChannelRefOutcome | null,
+    CommittedMessageRow
+  >(db, messageId)
+  if (dispatchHandle) {
+    const [core, audience, sharedChannelRef] = await Promise.all([
+      dispatchHandle.corePromise,
+      dispatchHandle.audiencePromise,
+      dispatchHandle.sharedChannelRefPromise,
+    ])
+    const sameMachineEligible = audience.eligibleWakeCandidates
+      .filter((candidate) => candidate.machineId === verifiedLocalMachineId)
+      .slice(0, MAX_LOCAL_WAKE_FRAMES)
+    if (sameMachineEligible.length === 0) return []
+    const { byMachine } = await buildWakeCommandsForCandidates(
+      db,
+      core,
+      sameMachineEligible,
+      sharedChannelRef ? Promise.resolve(sharedChannelRef) : null,
+    )
+    const group = byMachine.get(verifiedLocalMachineId) ?? []
+    return group
+      .map((entry) => entry.command)
+      .filter((command): command is AgentWakeCommand => command.type === "agent:wake")
+      .slice(0, MAX_LOCAL_WAKE_FRAMES)
+  }
+
   const [message, attentionTargets] = await Promise.all([
     withD1Retry(
       () => queries.communityMessage.getMessage(db, messageId),
@@ -691,29 +738,64 @@ async function dispatchDirectBotWakes(
   return candidates.length
 }
 
-async function runCommittedMessageDispatch(
+function createCommittedMessageDispatchHandle(
   db: Database,
   messageId: string,
   structural: CommittedMessageStructuralOutcome,
+): CommittedMessageDispatchHandle {
+  const messagePromise = withD1Retry(
+    () => queries.communityMessage.getMessage(db, messageId),
+    { route: "message-dispatcher:message" },
+  )
+  const corePromise = loadCommittedMessageCore(db, messageId, structural, messagePromise)
+  const audiencePromise = corePromise.then((core) => resolveAudienceAndWake(db, core))
+  const sharedChannelRefPromise = corePromise.then((core): Promise<SharedChannelRefOutcome | null> | null => {
+    if (core.channel.type === "dm" || core.notificationUserIds.length === 0) return null
+    return withD1Retry(
+      () => queries.communityAgentInbox.resolveUnreadNoticeChannel(
+        db,
+        { channelId: core.channel.id, channel: core.channel },
+      ),
+      { route: "message-dispatcher:wake-channel-ref" },
+    ).then(
+      (ref): SharedChannelRefOutcome => ({ ok: true, ref }),
+      (err): SharedChannelRefOutcome => ({ ok: false, err }),
+    )
+  })
+  const handle: CommittedMessageDispatchHandle = {
+    messageId,
+    messagePromise,
+    corePromise,
+    audiencePromise,
+    sharedChannelRefPromise,
+  }
+  setInFlightCommittedDispatch(db, handle)
+  // Prevent unhandled rejections if a sibling branch throws before a caller
+  // awaits one of the shared promises, and evict failed handles so retries do
+  // not reuse a rejected read.
+  const evictOnReject = () => {
+    clearInFlightCommittedDispatch(db, messageId, handle)
+  }
+  void messagePromise.catch(evictOnReject)
+  void corePromise.catch(evictOnReject)
+  void audiencePromise.catch(evictOnReject)
+  void sharedChannelRefPromise.catch(() => {})
+  return handle
+}
+
+async function runCommittedMessageDispatch(
+  db: Database,
+  handle: CommittedMessageDispatchHandle,
   executionContext?: ExecutionContext,
 ): Promise<void> {
   const startedAt = Date.now()
   const contract = BUSINESS_SCHEMA_VERSION
-  const core = await loadCommittedMessageCore(db, messageId, structural)
-  const audiencePromise = resolveAudienceAndWake(db, core)
+  const { messageId, corePromise, audiencePromise, sharedChannelRefPromise } = handle
+  const core = await corePromise
   const browserHydrationPromise = hydrateBrowserMessage(db, core, contract)
-  const sharedChannelRefPromise: Promise<SharedChannelRefOutcome> | null =
+  const resolvedSharedChannelRefPromise: Promise<SharedChannelRefOutcome> | null =
     core.channel.type !== "dm" && core.notificationUserIds.length > 0
-      ? withD1Retry(
-          () => queries.communityAgentInbox.resolveUnreadNoticeChannel(
-            db,
-            { channelId: core.channel.id, channel: core.channel },
-          ),
-          { route: "message-dispatcher:wake-channel-ref" },
-        ).then(
-          (ref): SharedChannelRefOutcome => ({ ok: true, ref }),
-          (err): SharedChannelRefOutcome => ({ ok: false, err }),
-        )
+      ? sharedChannelRefPromise.then((outcome) => outcome ?? { ok: true, ref: null })
       : null
 
   const botWake = audiencePromise.then((audience) =>
@@ -722,7 +804,7 @@ async function runCommittedMessageDispatch(
       core,
       audience.eligibleWakeCandidates,
       executionContext,
-      sharedChannelRefPromise,
+      resolvedSharedChannelRefPromise,
     ),
   )
 
@@ -801,7 +883,8 @@ export function dispatchCommittedMessage(
   } catch {
     // Unit tests and non-Cloudflare callers may not expose a request context.
   }
-  const work = runCommittedMessageDispatch(db, messageId, structural, executionContext).catch((err) => {
+  const handle = createCommittedMessageDispatchHandle(db, messageId, structural)
+  const work = runCommittedMessageDispatch(db, handle, executionContext).catch((err) => {
     log.warn("committed_message_dispatch_failed", { messageId, err: String(err) })
   })
   executionContext?.waitUntil(work)

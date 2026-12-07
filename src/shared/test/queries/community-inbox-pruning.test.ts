@@ -33,7 +33,11 @@ import {
   listAccessVisibleAnchorScopeForUser,
   listAccessVisibleChannelIdsForUser,
   listUnreadMessagesForAgent,
+  toAgentMessages,
+  type PrefetchedScopeChannel,
 } from "../../src/db/queries/community/agent-inbox";
+import { createMessage } from "../../src/db/queries/community/message";
+import { bumpReadCursor, markAllServerChannelsRead } from "../../src/db/queries/community/read-state";
 import {
   listUnreadMentions,
   listUnreadMentionScopes,
@@ -342,6 +346,114 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
       const anchorMarkList = await listMarksForUser(db, "u_bot", { visibleAnchorChannelIds: botAnchorScope.anchorChannelIds });
       expect(anchorMarkList.map((r) => r.mark.id)).toEqual(legacyMarkList.map((r) => r.mark.id));
       expect(anchorMarkList.map((r) => r.mark.id).sort()).toEqual(["mk_gdm_th", "mk_nonpart", "mk_top"]);
+
+      // 5. Prefetched channels + Promise attachments parity in toAgentMessages
+      const resolvedChannels = new Map<string, PrefetchedScopeChannel>();
+      const prefetchedPull = await listUnreadMessagesForAgent(db, "u_bot", {
+        max: 50,
+        anchorScope: botAnchorScope,
+        resolvedChannels,
+      });
+      expect(prefetchedPull).toEqual(prunedPull);
+      // Exclude synthetic th_archived fixture (parentMessageId: null has no canonical thread ref).
+      const resolvablePull = prefetchedPull.filter((m) => m.channelId !== "th_archived");
+      const baselineFormatted = await toAgentMessages(db, resolvablePull, "u_bot", new Map());
+      const prefetchedFormatted = await toAgentMessages(
+        db,
+        resolvablePull,
+        "u_bot",
+        Promise.resolve(new Map()),
+        { prefetchedChannels: resolvedChannels },
+      );
+      expect(prefetchedFormatted).toEqual(baselineFormatted);
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("maintains community_channel_member.has_unread via triggers across message writes, ack, bulk read, and read-state delete", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      const t0 = "2026-06-01T00:00:00.000Z";
+      await db.insert(user).values([
+        { id: "u_bot", name: "Bot", email: "bot@test.dev", discriminator: "0001", isBot: true },
+        { id: "u_peer", name: "Peer", email: "peer@test.dev", discriminator: "0002", isBot: false },
+      ]).run();
+      await db.insert(communityServer).values({
+        id: "srv_1",
+        name: "Ops",
+        discriminator: "1000",
+        ownerId: "u_peer",
+        createdAt: t0,
+      }).run();
+      await db.insert(communityServerMember).values([
+        { id: "sm_b", serverId: "srv_1", userId: "u_bot", role: "member", joinedAt: t0 },
+        { id: "sm_p", serverId: "srv_1", userId: "u_peer", role: "owner", joinedAt: t0 },
+      ]).run();
+      await db.insert(communityChannel).values([
+        { id: "ch_parent", serverId: "srv_1", name: "general", type: "text", position: 0, archived: 0, createdAt: t0 },
+        { id: "th_1", serverId: "srv_1", name: "thread-1", type: "thread", parentChannelId: "ch_parent", archived: 0, createdAt: t0 },
+      ]).run();
+
+      const readHasUnread = (userId: string, channelId: string): number | undefined => {
+        const row = sqlite
+          .prepare("SELECT has_unread FROM community_channel_member WHERE user_id = ? AND channel_id = ? AND relation = 'notify'")
+          .get(userId, channelId) as { has_unread: number } | undefined;
+        return row?.has_unread;
+      };
+
+      // Author speaks in a thread: author's new notify row immediately clears to has_unread = 0,
+      // while peer's notify row starts unread (1).
+      await createMessage(db, {
+        channelId: "th_1",
+        authorId: "u_bot",
+        authorKind: "bot",
+        content: "bot opens thread reply",
+        participants: [
+          { userId: "u_bot", source: "spoke" },
+          { userId: "u_peer", source: "mention" },
+        ],
+      });
+      expect(readHasUnread("u_bot", "th_1")).toBe(0);
+      expect(readHasUnread("u_peer", "th_1")).toBe(1);
+      expect(await listParticipatingUnreadCandidateThreads(db, "u_bot", ["ch_parent"])).toEqual([]);
+
+      // Peer replies: seq advances -> bot's notify row flips 0 -> 1.
+      await createMessage(db, {
+        channelId: "th_1",
+        authorId: "u_peer",
+        authorKind: "human",
+        content: "peer replies",
+        participants: [{ userId: "u_peer", source: "spoke" }],
+      });
+      expect(readHasUnread("u_bot", "th_1")).toBe(1);
+      expect(readHasUnread("u_peer", "th_1")).toBe(0);
+      expect((await listParticipatingUnreadCandidateThreads(db, "u_bot", ["ch_parent"])).map((t) => t.id)).toEqual(["th_1"]);
+
+      // Bot acks up to seq 2 -> has_unread flips 1 -> 0.
+      await bumpReadCursor(db, "u_bot", { channelId: "th_1" }, 2);
+      expect(readHasUnread("u_bot", "th_1")).toBe(0);
+      expect(await listParticipatingUnreadCandidateThreads(db, "u_bot", ["ch_parent"])).toEqual([]);
+
+      // Deleting read_state rewinds read cursor -> has_unread flips back 0 -> 1.
+      sqlite.prepare("DELETE FROM community_read_state WHERE user_id = ? AND channel_id = ?").run("u_bot", "th_1");
+      expect(readHasUnread("u_bot", "th_1")).toBe(1);
+      expect((await listParticipatingUnreadCandidateThreads(db, "u_bot", ["ch_parent"])).map((t) => t.id)).toEqual(["th_1"]);
+
+      // Bulk server mark-all-read clears thread has_unread back to 0.
+      await markAllServerChannelsRead(db, "u_bot", ["ch_parent", "th_1"]);
+      expect(readHasUnread("u_bot", "th_1")).toBe(0);
+      expect(await listParticipatingUnreadCandidateThreads(db, "u_bot", ["ch_parent"])).toEqual([]);
+
+      // Verify SQLite uses the partial index idx_channel_member_user_notify_unread.
+      const planRows = sqlite.prepare(`
+        EXPLAIN QUERY PLAN
+        SELECT c.id FROM community_channel_member cm
+        INNER JOIN community_channel c ON c.id = cm.channel_id
+        WHERE cm.user_id = ? AND cm.relation = 'notify' AND cm.has_unread = 1
+          AND c.type = 'thread' AND c.parent_channel_id IN (?)
+      `).all("u_bot", "ch_parent") as Array<{ detail: string }>;
+      expect(planRows.map((r) => r.detail).join(" ")).toContain("idx_channel_member_user_notify_unread");
     } finally {
       sqlite.close();
     }

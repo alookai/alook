@@ -54,7 +54,17 @@ import {
   hasDirectMentionSql,
   loadUserNotificationSettingLookup,
   resolveEffectiveNotificationLevel,
+  type NotificationSettingLookup,
 } from "./notification-eligibility";
+
+export type PrefetchedScopeChannel = {
+  id: string;
+  name: string | null;
+  type: string | null;
+  serverId: string | null;
+  parentChannelId: string | null;
+  parentMessageId: string | null;
+};
 
 type RawAgentMessage = {
   id: string;
@@ -98,35 +108,57 @@ type ScopeInfo = {
 async function resolveScopeRefs(
   db: Database,
   scopes: Array<{ channelId: string }>,
-  viewerId: string
+  viewerId: string,
+  prefetchedChannels?: ReadonlyMap<string, PrefetchedScopeChannel>,
 ): Promise<Map<string, ScopeInfo>> {
   const channelIds = [...new Set(scopes.map((s) => s.channelId))];
   if (channelIds.length === 0) return new Map();
 
+  const prefetchedList: PrefetchedScopeChannel[] = [];
+  const missingChannelIds: string[] = [];
+  for (const id of channelIds) {
+    const cached = prefetchedChannels?.get(id);
+    if (cached) prefetchedList.push(cached);
+    else missingChannelIds.push(id);
+  }
+
   // Chunk the `inArray` for D1's 100-param limit — a page of up to 201 agent
   // messages can span >100 distinct channels; no order/limit → concat.
-  const channels = (
-    await Promise.all(
-      chunk(channelIds, D1_MAX_IN_PARAMS).map((ids) =>
-        withD1Retry(() => db
-          .select({
-            id: communityChannel.id,
-            name: communityChannel.name,
-            type: communityChannel.type,
-            serverId: communityChannel.serverId,
-            parentChannelId: communityChannel.parentChannelId,
-            parentMessageId: communityChannel.parentMessageId,
-          })
-          .from(communityChannel)
-          .where(inArray(communityChannel.id, ids)), { route: "community/agent-inbox:scope-channels" })
-      )
-    )
-  ).flat();
+  const fetchedChannels = missingChannelIds.length > 0
+    ? (
+        await Promise.all(
+          chunk(missingChannelIds, D1_MAX_IN_PARAMS).map((ids) =>
+            withD1Retry(() => db
+              .select({
+                id: communityChannel.id,
+                name: communityChannel.name,
+                type: communityChannel.type,
+                serverId: communityChannel.serverId,
+                parentChannelId: communityChannel.parentChannelId,
+                parentMessageId: communityChannel.parentMessageId,
+              })
+              .from(communityChannel)
+              .where(inArray(communityChannel.id, ids)), { route: "community/agent-inbox:scope-channels" })
+          )
+        )
+      ).flat()
+    : [];
+  const channels = [...prefetchedList, ...fetchedChannels];
 
   const dmChannelIds = channels.filter((c) => c.type === "dm").map((c) => c.id);
+  const knownChannelById = new Map<string, { id: string; name: string | null; type: string | null }>();
+  if (prefetchedChannels) {
+    for (const [id, ch] of prefetchedChannels) {
+      knownChannelById.set(id, { id: ch.id, name: ch.name, type: ch.type });
+    }
+  }
+  for (const ch of channels) {
+    knownChannelById.set(ch.id, { id: ch.id, name: ch.name, type: ch.type });
+  }
   const parentChannelIds = [
     ...new Set(channels.map((c) => c.parentChannelId).filter((x): x is string => !!x)),
   ];
+  const missingParentChannelIds = parentChannelIds.filter((id) => !knownChannelById.has(id));
   const parentMessageIds = [
     ...new Set(channels.map((c) => c.parentMessageId).filter((x): x is string => !!x)),
   ];
@@ -193,9 +225,9 @@ async function resolveScopeRefs(
     };
   };
 
-  const [{ peerByDmChannel, dmPeerById }, parentChannels, servers, parentMessages] = await Promise.all([
+  const [{ peerByDmChannel, dmPeerById }, fetchedParentChannels, servers, parentMessages] = await Promise.all([
     resolveDmPeers(),
-    chunkedIn(parentChannelIds, (ids) =>
+    chunkedIn(missingParentChannelIds, (ids) =>
       db
         .select({ id: communityChannel.id, name: communityChannel.name, type: communityChannel.type })
         .from(communityChannel)
@@ -209,7 +241,10 @@ async function resolveScopeRefs(
     ),
   ]);
 
-  const parentChannelById = new Map(parentChannels.map((c) => [c.id, c]));
+  const parentChannelById = new Map(knownChannelById);
+  for (const c of fetchedParentChannels) {
+    parentChannelById.set(c.id, c);
+  }
   const serverHandleById = new Map(servers.map((s) => [s.id, formatHandle(s.name, s.discriminator)]));
   const parentSeqById = new Map(parentMessages.map((m) => [m.id, m.seq]));
 
@@ -240,7 +275,7 @@ async function resolveScopeRefs(
       type: emitType,
       serverHandle,
       name: ch.name,
-      parentName: parent?.name,
+      parentName: parent?.name ?? undefined,
       rootSeq,
       peerSegment,
       groupId: storedType === "group_dm" ? ch.id : parent?.type === "group_dm" ? parent.id : undefined,
@@ -276,13 +311,14 @@ export async function toAgentMessages(
   db: Database,
   rows: RawAgentMessage[],
   viewerId: string,
-  attachmentsByMessageId?: Map<string, AgentAttachmentRef[]>
+  attachmentsByMessageId?: Map<string, AgentAttachmentRef[]> | Promise<Map<string, AgentAttachmentRef[]>>,
+  opts?: { prefetchedChannels?: ReadonlyMap<string, PrefetchedScopeChannel> },
 ): Promise<Message[]> {
   if (rows.length === 0) return [];
 
   const authorIds = [...new Set(rows.map((r) => r.authorId))];
-  const [refs, users, replyByMessageId] = await Promise.all([
-    resolveScopeRefs(db, rows, viewerId),
+  const [refs, users, replyByMessageId, resolvedAttachments] = await Promise.all([
+    resolveScopeRefs(db, rows, viewerId, opts?.prefetchedChannels),
     // Chunk the `inArray` for D1's 100-param limit — a page of up to 201 agent
     // messages can carry >100 distinct authors; no order/limit → concat.
     Promise.all(
@@ -294,6 +330,7 @@ export async function toAgentMessages(
       )
     ).then((r) => r.flat()),
     resolveReplyRefs(db, rows),
+    attachmentsByMessageId ? Promise.resolve(attachmentsByMessageId) : Promise.resolve(undefined),
   ]);
   const userById = new Map(users.map((u) => [u.id, u]));
 
@@ -305,7 +342,7 @@ export async function toAgentMessages(
     const sender = author ? `@${formatHandle(author.name, author.discriminator)}` : "Deleted user";
     // Absent (not empty array) when a message has no attachments — smaller
     // wire payload; documented invariant in the plan.
-    const atts = attachmentsByMessageId?.get(r.id);
+    const atts = resolvedAttachments?.get(r.id);
     const decisionCard = r.type === DECISION_CARD_MESSAGE_TYPE
       ? extractDecisionCardFromEmbeds(parseRawEmbedsArray(r.embeds)).card
       : undefined;
@@ -575,6 +612,8 @@ async function resolveAgentDeliverableChannelsByPolicy(
   opts?: {
     accessVisibleChannelIds?: string[];
     anchorScope?: AccessVisibleAnchorScope;
+    settings?: NotificationSettingLookup;
+    resolvedChannels?: Map<string, PrefetchedScopeChannel>;
   }
 ): Promise<AgentChannelsByPolicy> {
   if (opts?.accessVisibleChannelIds !== undefined) {
@@ -591,7 +630,7 @@ async function resolveAgentDeliverableChannelsByPolicy(
         })
         .from(communityChannel)
         .where(inArray(communityChannel.id, jsonTextSet(db, uniqueVisibleIds))),
-      loadUserNotificationSettingLookup(db, botUserId),
+      opts.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, botUserId),
     ]);
     const narrowIds = typeRows
       .filter((r) => reachIsParticipantSet(r.type))
@@ -615,12 +654,22 @@ async function resolveAgentDeliverableChannelsByPolicy(
 
   const [anchorScope, settings] = await Promise.all([
     opts?.anchorScope ? Promise.resolve(opts.anchorScope) : listAccessVisibleAnchorScopeForUser(db, botUserId),
-    loadUserNotificationSettingLookup(db, botUserId),
+    opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, botUserId),
   ]);
   if (anchorScope.anchorChannelIds.length === 0) return { allIds: [], mentionsIds: [] };
 
   const nonThreadLevelById = new Map<string, "all" | "mentions">();
   for (const ch of [...anchorScope.topLevelServerChannels, ...anchorScope.dmAndGroupChannels]) {
+    if (opts?.resolvedChannels && ch.name !== undefined) {
+      opts.resolvedChannels.set(ch.id, {
+        id: ch.id,
+        name: ch.name,
+        type: ch.type,
+        serverId: ch.serverId,
+        parentChannelId: ch.parentChannelId,
+        parentMessageId: null,
+      });
+    }
     if (reachIsParticipantSet(ch.type)) continue;
     const level = resolveEffectiveNotificationLevel(settings, ch);
     if (level === "all" || level === "mentions") {
@@ -645,6 +694,16 @@ async function resolveAgentDeliverableChannelsByPolicy(
     else if (level === "mentions") mentionsIds.push(id);
   }
   for (const ch of candidateThreads) {
+    if (opts?.resolvedChannels && ch.name !== undefined && ch.parentMessageId !== undefined) {
+      opts.resolvedChannels.set(ch.id, {
+        id: ch.id,
+        name: ch.name,
+        type: ch.type,
+        serverId: ch.serverId,
+        parentChannelId: ch.parentChannelId,
+        parentMessageId: ch.parentMessageId,
+      });
+    }
     if (!reachIsParticipantSet(ch.type)) continue;
     const level = resolveEffectiveNotificationLevel(settings, ch);
     if (level === "all") allIds.push(ch.id);
@@ -681,7 +740,13 @@ const agentUnreadMessageWindow = or(
 export async function listUnreadMessagesForAgent(
   db: Database,
   botUserId: string,
-  opts: { max: number; visibleChannelIds?: string[]; anchorScope?: AccessVisibleAnchorScope }
+  opts: {
+    max: number;
+    visibleChannelIds?: string[];
+    anchorScope?: AccessVisibleAnchorScope;
+    settings?: NotificationSettingLookup;
+    resolvedChannels?: Map<string, PrefetchedScopeChannel>;
+  }
 ): Promise<RawAgentMessage[]> {
   const { allIds, mentionsIds } = await resolveAgentDeliverableChannelsByPolicy(
     db,
@@ -689,6 +754,8 @@ export async function listUnreadMessagesForAgent(
     {
       accessVisibleChannelIds: opts.visibleChannelIds,
       anchorScope: opts.anchorScope,
+      settings: opts.settings,
+      resolvedChannels: opts.resolvedChannels,
     }
   );
   if (allIds.length === 0 && mentionsIds.length === 0) return [];

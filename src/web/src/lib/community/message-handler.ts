@@ -19,6 +19,7 @@ import type { MentionType } from "@alook/shared"
 import type { Database } from "@alook/shared"
 import { nanoid } from "nanoid"
 import { dispatchCommittedMessage } from "./message-dispatcher"
+import { getInFlightCommittedDispatch } from "./committed-dispatch-cache"
 import { attachmentThumbnailUrl, attachmentUrl } from "./storage"
 import { broadcastToUserSafe, fanOutToChannel } from "./fanout"
 
@@ -586,9 +587,15 @@ export async function createCommunityMessage(params: {
     }
   }
 
+  const inFlightMessagePromise = getInFlightCommittedDispatch<
+    unknown,
+    unknown,
+    unknown,
+    Awaited<ReturnType<typeof queries.communityMessage.getMessage>>
+  >(db, created.id)?.messagePromise
   const [attachments, row] = await Promise.all([
     attachmentIds?.length ? hydrateStoredAttachments(db, created.id) : Promise.resolve([]),
-    withD1Retry(
+    inFlightMessagePromise ?? withD1Retry(
       () => queries.communityMessage.getMessage(db, created.id),
       { route: "message-handler:read-back" },
     ),

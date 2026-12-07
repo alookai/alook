@@ -68,7 +68,8 @@ function createDatabase() {
       relation TEXT NOT NULL DEFAULT 'access',
       source TEXT NOT NULL DEFAULT 'added',
       added_by TEXT,
-      added_at TEXT NOT NULL
+      added_at TEXT NOT NULL,
+      has_unread INTEGER NOT NULL DEFAULT 1
     );
     CREATE TABLE community_message_mark (
       id TEXT PRIMARY KEY,

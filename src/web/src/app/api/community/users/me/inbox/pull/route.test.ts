@@ -26,6 +26,7 @@ const mockGetUserInternal = vi.fn()
 const mockGetBotBinding = vi.fn()
 const mockListUnreadMessagesForAgent = vi.fn()
 const mockListAccessVisibleAnchorScopeForUser = vi.fn()
+const mockLoadUserNotificationSettingLookup = vi.fn()
 const mockToAgentMessages = vi.fn()
 const mockListByMessageIds = vi.fn()
 const mockCountMarksForUser = vi.fn()
@@ -45,6 +46,9 @@ vi.mock("@alook/shared", async () => {
         listAccessVisibleAnchorScopeForUser: (...a: unknown[]) => mockListAccessVisibleAnchorScopeForUser(...a),
         listUnreadMessagesForAgent: (...a: unknown[]) => mockListUnreadMessagesForAgent(...a),
         toAgentMessages: (...a: unknown[]) => mockToAgentMessages(...a),
+      },
+      communityNotificationEligibility: {
+        loadUserNotificationSettingLookup: (...a: unknown[]) => mockLoadUserNotificationSettingLookup(...a),
       },
       communityMessageMark: {
         countMarksForUser: (...a: unknown[]) => mockCountMarksForUser(...a),
@@ -82,6 +86,10 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
       topLevelServerChannels: [{ id: "c_1", type: "text", serverId: "s_1", parentChannelId: null, archived: 0 }],
       dmAndGroupChannels: [],
       anchorChannelIds: ["c_1"],
+    })
+    mockLoadUserNotificationSettingLookup.mockResolvedValue({
+      serverLevels: new Map(),
+      channelLevels: new Map(),
     })
     mockCountMarksForUser.mockResolvedValue(0)
   })
@@ -122,6 +130,7 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
     expect(mockGetBotBinding).toHaveBeenCalledOnce()
     for (const [name, mock] of Object.entries({
       visibility: mockListAccessVisibleAnchorScopeForUser,
+      notificationSettings: mockLoadUserNotificationSettingLookup,
       unread: mockListUnreadMessagesForAgent,
       marks: mockCountMarksForUser,
       attachments: mockListByMessageIds,
@@ -137,6 +146,7 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
     expect(res.status).toBe(200)
     await expect(res.json()).resolves.toEqual({ messages: [], hasMore: false, markedCount: 0 })
     expect(mockListAccessVisibleAnchorScopeForUser).not.toHaveBeenCalled()
+    expect(mockLoadUserNotificationSettingLookup).not.toHaveBeenCalled()
     expect(mockListUnreadMessagesForAgent).not.toHaveBeenCalled()
     expect(mockCountMarksForUser).not.toHaveBeenCalled()
     expect(mockListByMessageIds).not.toHaveBeenCalled()
@@ -157,8 +167,14 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
         dmAndGroupChannels: [],
         anchorChannelIds: ["c_1"],
       },
+      settings: {
+        serverLevels: new Map(),
+        channelLevels: new Map(),
+      },
+      resolvedChannels: expect.any(Map),
     })
     expect(mockListAccessVisibleAnchorScopeForUser).toHaveBeenCalledOnce()
+    expect(mockLoadUserNotificationSettingLookup).toHaveBeenCalledWith(primaryDb, "bot_1")
     expect(mockCountMarksForUser).toHaveBeenCalledWith(expect.anything(), "bot_1", {
       visibleAnchorChannelIds: ["c_1"],
     })
@@ -231,13 +247,16 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
     expect(mockGetPrimaryDb).toHaveBeenCalledOnce()
     expect(mockListUnreadMessagesForAgent).toHaveBeenCalledWith(primaryDb, "bot_1", expect.any(Object))
     expect(mockListByMessageIds).toHaveBeenCalledWith(expect.anything(), ["m_dm", "m_thread", "m_forum"])
-    const attachments = mockToAgentMessages.mock.calls[0]![3] as Map<string, unknown>
+    const attachments = await (mockToAgentMessages.mock.calls[0]![3] as Promise<Map<string, unknown>>)
     expect([...attachments.entries()]).toEqual([["m_dm", [{
       id: "att_1",
       filename: "proof.png",
       contentType: "image/png",
       size: 12544,
     }]]])
+    expect(mockToAgentMessages.mock.calls[0]![4]).toEqual({
+      prefetchedChannels: expect.any(Map),
+    })
   })
 
   it("returns the numeric markedCount in the HTTP response unchanged", async () => {
@@ -278,8 +297,10 @@ describe("POST /api/community/users/me/inbox/pull — bot arm (folds inboxPull)"
       expect.anything(),
       [{ id: "m_1" }],
       "bot_1",
-      expect.any(Map),
+      expect.any(Promise),
+      { prefetchedChannels: expect.any(Map) },
     )
+    await expect(mockToAgentMessages.mock.calls[0]![3]).resolves.toBeInstanceOf(Map)
   })
 
   it("keeps unread failures strict even when mark count succeeds", async () => {

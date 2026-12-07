@@ -140,6 +140,7 @@ export const communityChannelMember = sqliteTable(
     source: text("source").notNull().default("added"),
     addedBy: text("added_by").references(() => user.id, { onDelete: "set null" }),
     addedAt: text("added_at").notNull().$defaultFn(() => new Date().toISOString()),
+    hasUnread: integer("has_unread").notNull().default(1),
   },
   (t) => [
     index("idx_community_channel_member_added_by_lookup").on(t.addedBy),
@@ -147,6 +148,9 @@ export const communityChannelMember = sqliteTable(
     index("idx_channel_member_channel_relation_user").on(t.channelId, t.relation, t.userId),
     index("idx_channel_member_user").on(t.userId),
     index("idx_channel_member_user_relation_channel").on(t.userId, t.relation, t.channelId),
+    index("idx_channel_member_user_notify_unread")
+      .on(t.userId, t.channelId)
+      .where(sql`${t.relation} = 'notify' AND ${t.hasUnread} = 1`),
   ]
 );
 
