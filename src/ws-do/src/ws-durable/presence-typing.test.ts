@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMockWebSocket } from "../__mocks__/cf"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
-import { cleanupHarness, createDO, flushAsyncWork, mockD1WithSession, mockGetChannelForMember, mockGetChannelType, mockGetCoMemberUserIds, mockGetDMPeer, mockIsBlocked, mockIsThreadParticipant, mockAreFriends, mockGetFriendUserIds, mockGetUserInternal, mockGetValidSessionWithIdentity, mockIsBotOnline, mockListBotsForMachine, mockListChannelMemberUserIds, mockListMembers, mockListServerIdsForUser, mockListThreadParticipantUserIds, mockLogWarn, mockResolveScopeMemberUserIds, mockResolveChannelRecipientUserIds, mockStubFetch, mockWithD1Retry, resetHarness } from "./test-harness"
+import { cleanupHarness, createDO, flushAsyncWork, mockD1WithSession, mockGetChannelForMember, mockGetChannelType, mockGetCoMemberUserIds, mockGetDMPeer, mockIsBlocked, mockIsThreadParticipant, mockAreFriends, mockGetFriendUserIds, mockGetUserInternal, mockGetValidSessionWithIdentity, mockIsBotOnline, mockListBotsForMachine, mockListChannelMemberUserIds, mockListGroupDmPeerUserIds, mockListMembers, mockListServerIdsForUser, mockListThreadParticipantUserIds, mockLogWarn, mockResolveScopeMemberUserIds, mockResolveChannelRecipientUserIds, mockStubFetch, mockWithD1Retry, resetHarness } from "./test-harness"
 import { publishMachinePresence } from "./machine-presence"
 import { getPresenceAudience, broadcastPresence, sendPresenceSnapshot } from "./presence-typing"
 import { ChannelAccessCache } from "./channel-access-cache"
@@ -304,6 +304,34 @@ describe("WebSocketDurableObject", () => {
       expect(ws.send).toHaveBeenCalledWith(
         JSON.stringify({ type: "community:presence.snapshot", onlineUserIds: ["friend-c"], schemaVersion: BUSINESS_SCHEMA_VERSION }),
       )
+    })
+
+    it("includes group_dm peers in direct presence audience, snapshots, and live broadcasts", async () => {
+      const { context, env } = createPresenceDomain()
+      mockGetFriendUserIds.mockResolvedValue(["friend-1"])
+      mockListGroupDmPeerUserIds.mockResolvedValue(["group-peer-1", "friend-1", "user-1"])
+      mockListServerIdsForUser.mockResolvedValue([])
+
+      const audience = await getPresenceAudience(context, "user-1")
+      expect(audience.sort()).toEqual(["friend-1", "group-peer-1"])
+
+      mockStubFetch.mockResolvedValue(
+        new (globalThis.Response as any)(JSON.stringify({ online: true })),
+      )
+      const ws = createMockWebSocket()
+      await sendPresenceSnapshot(context, ws as any, "user-1")
+      const snapshotFrame = JSON.parse(ws.send.mock.calls[0]![0] as string) as {
+        type: string
+        onlineUserIds: string[]
+      }
+      expect(snapshotFrame.type).toBe("community:presence.snapshot")
+      expect(snapshotFrame.onlineUserIds.sort()).toEqual(["friend-1", "group-peer-1"])
+
+      mockStubFetch.mockClear()
+      ;(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mockClear()
+      await broadcastPresence(context, "user-1", true)
+      expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:group-peer-1")
+      expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:friend-1")
     })
 
     it("authentication snapshot sends only fulfilled non-stale online friend entries in one frame", async () => {

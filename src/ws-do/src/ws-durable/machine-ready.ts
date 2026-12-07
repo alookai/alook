@@ -218,6 +218,20 @@ export async function handleReadyFrame(
         type: WS_EVENTS.MACHINE_UPDATED,
         machine: summary,
       }, priorStatus !== "online")
+      if (priorStatus !== "online") {
+        const latestState = ws.deserializeAttachment() as import("./internal").ConnectionState
+        if (
+          latestState?.type === "community-machine" &&
+          latestState.authenticated &&
+          latestState.userId === identity.userId &&
+          latestState.machineId === identity.machineId
+        ) {
+          ws.serializeAttachment({
+            ...latestState,
+            presenceRenewedAt: Date.now(),
+          })
+        }
+      }
     }
 
     await scheduleHeartbeatAlarm(context)

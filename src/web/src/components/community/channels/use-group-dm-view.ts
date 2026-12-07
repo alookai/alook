@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import { MAX_GROUP_DM_MEMBERS } from "@alook/shared"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import { useChannelMembers } from "@/hooks/community/use-channel-members"
+import { useChannelPresence } from "@/hooks/community/use-server-panels"
 import {
   useDissolveGroupDm,
   useRemoveGroupDmMember,
@@ -77,6 +78,7 @@ export function useGroupDmView({
   const removeGroupDmMember = useRemoveGroupDmMember(dmId)
   const dissolveGroupDm = useDissolveGroupDm(dmId)
   const membersQuery = useChannelMembers(dmId, isGroupDm && !readDenied)
+  useChannelPresence(isGroupDm && !readDenied ? dmId : null, isGroupDm && !readDenied)
   const members = membersQuery.members
 
   const rawName = routeChannelName ?? metadataName ?? null

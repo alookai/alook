@@ -230,6 +230,7 @@ export function useChannelMemberViewModel({
     const withPresence = (member: {
       userId: string
       sub: string
+      role?: Role | null
       isCreator?: boolean
       source?: Member["source"]
     }): Member => {
@@ -245,7 +246,7 @@ export function useChannelMemberViewModel({
         avatar: profile.avatar,
         avatarVersion: profile.avatarVersion,
         sub: member.sub,
-        role: "member",
+        role: member.role ?? "member",
         status: profile.presence,
         statusEmoji: profile.statusEmoji,
         statusText: profile.statusText,

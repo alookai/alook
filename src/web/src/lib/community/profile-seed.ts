@@ -242,3 +242,17 @@ export function writeCommunityProfilePatches(
   const rows = [...profiles.values()]
   return writeCommunityCollectionChanges(registry, "profiles", rows)
 }
+
+export function presenceReadPatches(
+  data: { online: readonly string[]; offline: readonly string[] },
+  viewerId?: string | null,
+): Array<{ id: string; presence: "online" | "offline" }> {
+  const onlineIds = new Set(data.online)
+  if (viewerId) onlineIds.add(viewerId)
+  return [
+    ...[...onlineIds].map((id) => ({ id, presence: "online" as const })),
+    ...data.offline
+      .filter((id) => id !== viewerId && !onlineIds.has(id))
+      .map((id) => ({ id, presence: "offline" as const })),
+  ]
+}

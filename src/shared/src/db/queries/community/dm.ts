@@ -284,6 +284,39 @@ export async function listDmPeerUserIds(
   return rows.map((row) => row.userId)
 }
 
+export async function listGroupDmPeerUserIds(
+  db: Database,
+  userId: string,
+): Promise<string[]> {
+  const self = alias(communityChannelMember, "identity_group_dm_self")
+  const peer = alias(communityChannelMember, "identity_group_dm_peer")
+  const rows = await db
+    .selectDistinct({ userId: user.id })
+    .from(self)
+    .innerJoin(
+      communityChannel,
+      and(
+        eq(communityChannel.id, self.channelId),
+        eq(communityChannel.type, "group_dm"),
+      ),
+    )
+    .innerJoin(
+      peer,
+      and(
+        eq(peer.channelId, communityChannel.id),
+        ne(peer.userId, userId),
+        eq(peer.relation, "access"),
+      ),
+    )
+    .innerJoin(user, eq(user.id, peer.userId))
+    .where(and(
+      eq(self.userId, userId),
+      eq(self.relation, "access"),
+      isNull(user.deletedAt),
+    ))
+  return rows.map((row) => row.userId)
+}
+
 export async function listOtherDmAccessMembers(db: Database, viewerId: string, readableDmIds: string[]) {
   if (readableDmIds.length === 0) return [];
   return db

@@ -33,6 +33,7 @@ import {
   mockListBotsForMachine,
   mockListChannelMemberUserIds,
   mockListMembers,
+  mockListServerIdsForUser,
   mockListThreadParticipantUserIds,
   mockMarkMachineOffline,
   mockMarkMachineOnlineIfOffline,
@@ -893,6 +894,190 @@ describe("WebSocketDurableObject", () => {
           ["community-machine-handle"],
           ["community-machine-identity"],
         ])
+      })
+
+      it("renews an idle connected bot's server room presence past 30m without disturbing its idle status", async () => {
+        vi.useFakeTimers()
+        const startMs = Date.UTC(2026, 11, 7, 10, 0, 0)
+        vi.setSystemTime(startMs)
+
+        const serverRoom = createDO()
+        const { durable, env, store, getWebSockets } = createDO()
+        const renewCalls: Array<{ atMs: number; userId: string }> = []
+        const statusUpdateFrames: string[] = []
+
+        ;(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mockImplementation((name: string) => name)
+        ;(env.WS_DO.get as ReturnType<typeof vi.fn>).mockImplementation((id: string) => ({
+          fetch: vi.fn(async (request: Request) => {
+            if (id === "room:server:srv_1") {
+              if (new URL(request.url).pathname === "/room/presence-renew") {
+                const payload = await request.clone().json() as { userId: string }
+                renewCalls.push({ atMs: Date.now() - startMs, userId: payload.userId })
+              }
+              return serverRoom.durable.fetch(request)
+            }
+            const body = await request.clone().text()
+            if (body.includes("community:status.update")) {
+              statusUpdateFrames.push(body)
+            }
+            return new (globalThis.Response as any)(JSON.stringify({ sent: 1 }))
+          }),
+        }))
+
+        store.set("community-machine-handle", { userId: "u_owner", machineId: "cm_idle" })
+        store.set("community-machine-identity", {
+          userId: "u_owner",
+          machineId: "cm_idle",
+          credentialHash: "hash-idle",
+        })
+        const ws = createMockWebSocket()
+        ws.serializeAttachment({
+          type: "community-machine",
+          machineId: "cm_idle",
+          userId: "u_owner",
+          authenticated: true,
+          connectedAt: startMs,
+        })
+        getWebSockets.mockReturnValue([ws])
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot_idle", name: "IdleBot", discriminator: "0001", description: "" },
+        ])
+        mockListServerIdsForUser.mockResolvedValue(["srv_1"])
+
+        mockUpsertMachineByMachineId.mockResolvedValueOnce({
+          machine: {
+            id: "cm_idle",
+            hostname: "host",
+            displayName: null,
+            platform: "darwin",
+            arch: "arm64",
+            osRelease: "24.0.0",
+            daemonVersion: "1.0.0",
+            lastSeenAt: new Date(startMs).toISOString(),
+            status: "online",
+            availableRuntimes: [],
+            createdAt: new Date(startMs).toISOString(),
+            updatedAt: new Date(startMs).toISOString(),
+          },
+          priorLastSeenAt: null,
+          priorAvailableRuntimes: [],
+          priorDaemonVersion: "1.0.0",
+          priorStatus: "offline",
+        })
+
+        // Initial ready frame transitions machine online with zero running agents (idle bot).
+        await durable.webSocketMessage(ws as any, JSON.stringify({
+          type: "ready",
+          hostname: "host",
+          platform: "darwin",
+          arch: "arm64",
+          osRelease: "24.0.0",
+          daemonVersion: "1.0.0",
+          capabilities: ["control-heartbeat-v1"],
+          runtimeReport: [],
+          runningAgents: [],
+        }))
+
+        // Advance 35 minutes (> 30m ROOM_ENTRY_TTL_MS) with 60s machine heartbeats and zero bot activity.
+        for (let minute = 1; minute <= 35; minute++) {
+          vi.advanceTimersByTime(60_000)
+          mockTouchMachineHeartbeat.mockResolvedValueOnce({
+            machine: {
+              id: "cm_idle",
+              status: "online",
+              lastSeenAt: new Date(Date.now()).toISOString(),
+            },
+            priorLastSeenAt: new Date(Date.now() - 60_000).toISOString(),
+            priorAvailableRuntimes: [],
+            priorDaemonVersion: "1.0.0",
+            priorStatus: "online",
+          })
+          ws.send.mockClear()
+          await durable.alarm()
+          const hb = JSON.parse(ws.send.mock.calls[0]![0] as string) as { type: string; nonce: string }
+          expect(hb.type).toBe("machine:heartbeat")
+          await durable.webSocketMessage(ws as any, JSON.stringify({
+            type: "machine_heartbeat_ack",
+            nonce: hb.nonce,
+          }))
+        }
+
+        // Throttled to 10-minute intervals: renewed at 10m, 20m, and 30m (not every 60s).
+        expect(renewCalls).toEqual([
+          { atMs: 10 * 60_000, userId: "bot_idle" },
+          { atMs: 20 * 60_000, userId: "bot_idle" },
+          { atMs: 30 * 60_000, userId: "bot_idle" },
+        ])
+
+        // Past 30m (at t = 35m), a viewer focusing the server still receives bot_idle online in snapshot.
+        const focusRes = await serverRoom.durable.fetch(new Request("http://internal/room/focus", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ userId: "viewer_1", active: true, includeSnapshot: true }),
+        }))
+        expect(focusRes.status).toBe(200)
+        expect(await focusRes.json()).toEqual({ ok: true, onlineUserIds: ["bot_idle"] })
+        expect(statusUpdateFrames).toEqual([])
+      })
+
+      it("retries bot presence renewal on the next heartbeat after a transient room failure", async () => {
+        vi.useFakeTimers()
+        const startMs = Date.UTC(2026, 11, 7, 11, 0, 0)
+        vi.setSystemTime(startMs)
+
+        const { durable, env, store, getWebSockets } = createDO()
+        let attempts = 0
+        ;(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mockImplementation((name: string) => name)
+        ;(env.WS_DO.get as ReturnType<typeof vi.fn>).mockImplementation(() => ({
+          fetch: vi.fn(async () => {
+            attempts++
+            if (attempts === 1) return new (globalThis.Response as any)("unavailable", { status: 503 })
+            return new (globalThis.Response as any)(JSON.stringify({ ok: true }), { status: 200 })
+          }),
+        }))
+
+        store.set("community-machine-handle", { userId: "u_owner", machineId: "cm_retry" })
+        store.set("community-machine-identity", {
+          userId: "u_owner",
+          machineId: "cm_retry",
+          credentialHash: "hash-retry",
+        })
+        const ws = createMockWebSocket()
+        ws.serializeAttachment({
+          type: "community-machine",
+          machineId: "cm_retry",
+          userId: "u_owner",
+          authenticated: true,
+          controlHeartbeat: true,
+          lastHeartbeatAckAt: startMs,
+          presenceRenewedAt: startMs - 10 * 60_000,
+        })
+        getWebSockets.mockReturnValue([ws])
+        mockListBotsForMachine.mockResolvedValue([
+          { id: "bot_retry", name: "RetryBot", discriminator: "0002", description: "" },
+        ])
+        mockListServerIdsForUser.mockResolvedValue(["srv_1"])
+
+        mockTouchMachineHeartbeat.mockResolvedValue({
+          machine: { id: "cm_retry", status: "online", lastSeenAt: new Date(startMs).toISOString() },
+          priorLastSeenAt: new Date(startMs - 60_000).toISOString(),
+          priorAvailableRuntimes: [],
+          priorDaemonVersion: "1.0.0",
+          priorStatus: "online",
+        })
+
+        // First heartbeat renewal gets 503 -> does not advance presenceRenewedAt.
+        await durable.alarm()
+        expect(attempts).toBe(1)
+        expect((ws._attachment as any).presenceRenewedAt).toBe(startMs - 10 * 60_000)
+
+        // Ack and advance 60s -> retries and stamps presenceRenewedAt on success.
+        const hb = JSON.parse(ws.send.mock.calls[0]![0] as string) as { nonce: string }
+        await durable.webSocketMessage(ws as any, JSON.stringify({ type: "machine_heartbeat_ack", nonce: hb.nonce }))
+        vi.advanceTimersByTime(60_000)
+        await durable.alarm()
+        expect(attempts).toBe(2)
+        expect((ws._attachment as any).presenceRenewedAt).toBe(startMs + 60_000)
       })
     })
 })

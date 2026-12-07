@@ -8,7 +8,7 @@ import type { QueryFunctionContext } from "@tanstack/react-query"
 import { useQuery, keepPreviousData, type UseQueryResult } from "@tanstack/react-query"
 import { useMemo } from "react"
 import { apiFetch } from "@/lib/api/client"
-import { communityUserProfilePatch } from "@/lib/community/profile-seed"
+import { communityUserProfilePatch, presenceReadPatches } from "@/lib/community/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import type { Friend, PendingRequest, BlockedUser } from "@/lib/community/models/people"
 import { useCanonicalIdentitiesByUserId, useCanonicalProfilesByUserId, useFriendshipRows } from "@/lib/community-db/projections"
@@ -124,16 +124,18 @@ export function useFriends(options?: { enabled?: boolean; includePresence?: bool
  */
 export type FriendsPresenceResponse = CommunityPresenceRead
 
-export const friendsPresenceQueryFn = (context: QueryFunctionContext) =>
-  loadAndSeedProfiles(
+export const friendsPresenceQueryFn = (context: QueryFunctionContext) => {
+  const registry = getCommunityDbRegistry(context.client)
+  return loadAndSeedProfiles(
     (origin) => apiFetch<unknown>(
       "/api/community/friends/presence",
       origin,
     ).then(data => throwIfStale(CommunityPresenceReadSchema.parse(data))),
-    data => [...data.online.map(id => ({ id, presence: "online" as const })), ...data.offline.map(id => ({ id, presence: "offline" as const }))],
-    getCommunityDbRegistry(context.client),
+    data => presenceReadPatches(data, registry?.accountId),
+    registry,
     context.signal,
   )
+}
 
 const EMPTY_ONLINE: readonly string[] = Object.freeze([])
 

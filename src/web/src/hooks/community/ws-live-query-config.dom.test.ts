@@ -6,7 +6,7 @@ import { renderHook, waitFor } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { communityKeys } from "@/lib/query-keys"
-import { useInvites, usePresence } from "./use-server-panels"
+import { useChannelPresence, useInvites, usePresence } from "./use-server-panels"
 import { useServer, useServers } from "./use-servers"
 import { useServerMembers } from "./use-server-members"
 
@@ -33,6 +33,7 @@ async function setup(hook: () => unknown) {
 describe("Native WS-live query options", () => {
   it.each([
     ["presence", () => usePresence("srv_1"), communityKeys.presence("srv_1")],
+    ["channel presence", () => useChannelPresence("gdm_1", true), communityKeys.channelPresence("gdm_1")],
     ["server detail", () => useServer("srv_1"), communityKeys.server("srv_1")],
     ["member roster", () => useServerMembers("srv_1"), communityKeys.members("srv_1")],
     ["server rail", () => useServers(), communityKeys.servers()],
@@ -44,7 +45,11 @@ describe("Native WS-live query options", () => {
       if (!resource) throw new Error("Missing live query")
       const options = resource.options as QueryObserverOptions
       const staleTime = typeof options.staleTime === "function" ? options.staleTime(resource) : options.staleTime
-      expect(staleTime).toBe(_name === "server detail" || _name === "server rail" ? 30_000 : Infinity)
+      if (_name === "presence" || _name === "channel presence") {
+        expect(staleTime).not.toBe(Infinity)
+      } else {
+        expect(staleTime).toBe(_name === "server detail" || _name === "server rail" ? 30_000 : Infinity)
+      }
       expect(options.refetchOnReconnect).toBe(true)
     })
   })
