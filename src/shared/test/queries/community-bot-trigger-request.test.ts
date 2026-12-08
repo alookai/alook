@@ -1,0 +1,210 @@
+import { beforeEach, afterEach, describe, it, expect } from "vitest"
+import { readFileSync, readdirSync } from "node:fs"
+import Sqlite from "better-sqlite3"
+import { drizzle } from "drizzle-orm/better-sqlite3"
+import { getTableName } from "drizzle-orm"
+import { getTableConfig } from "drizzle-orm/sqlite-core"
+import { communityBotTriggerRequest } from "../../src/db/bot-trigger-request-schema"
+import type { Database } from "../../src/db"
+import {
+  claimBotTriggerRequestForApproval,
+  declineBotTriggerRequest,
+  finalizeBotTriggerRequestApproval,
+  getBotTriggerRequest,
+  hydrateBotTriggerRequestsForDmMessages,
+  releaseBotTriggerRequestClaim,
+  submitBotTriggerRequest,
+} from "../../src/db/queries/community/bot-trigger-request"
+import { createBotWebhook } from "../../src/db/queries/community/bot-webhook"
+
+let sqlite: Sqlite.Database
+let db: Database
+
+beforeEach(() => {
+  sqlite = new Sqlite(":memory:")
+  sqlite.pragma("foreign_keys = ON")
+  const root = new URL("../../../web/migrations/", import.meta.url)
+  for (const file of readdirSync(root).filter((file) => file.endsWith(".sql")).sort()) {
+    sqlite.exec(readFileSync(new URL(file, root), "utf8"))
+  }
+  const orm = drizzle(sqlite)
+  db = orm as unknown as Database
+  ;(db as any).batch = async (statements: any[]) =>
+    sqlite.transaction(() =>
+      statements.map((statement) =>
+        sqlite.prepare(statement.toSQL().sql).reader ? statement.all() : statement.run(),
+      ),
+    )()
+
+  sqlite
+    .prepare("INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt,isBot,ownerUserId,discriminator) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("owner", "Owner", "owner@test.local", 1, "now", "now", 0, null, "0001")
+  sqlite
+    .prepare("INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt,isBot,ownerUserId,discriminator) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("stranger", "Stranger", "stranger@test.local", 1, "now", "now", 0, null, "0099")
+  sqlite
+    .prepare("INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt,isBot,ownerUserId,discriminator) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("bot-1", "Maia", "bot1@test.local", 1, "now", "now", 1, "owner", "0002")
+  sqlite
+    .prepare("INSERT INTO user(id,name,email,emailVerified,createdAt,updatedAt,isBot,ownerUserId,discriminator) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run("bot-2", "Sibling", "bot2@test.local", 1, "now", "now", 1, "owner", "0003")
+})
+
+afterEach(() => sqlite.close())
+
+describe("bot trigger requests on real migrated SQLite", () => {
+  it("matches migrated foreign keys, lookup indexes and constraints", () => {
+    const config = getTableConfig(communityBotTriggerRequest)
+    const declared = config.foreignKeys
+      .map((key) => {
+        const reference = key.reference()
+        return {
+          from: reference.columns[0]!.name,
+          table: getTableName(reference.foreignTable),
+          to: reference.foreignColumns[0]!.name,
+          on_delete: key.onDelete!.toUpperCase(),
+        }
+      })
+      .sort((a, b) => a.from.localeCompare(b.from))
+    const migrated = (sqlite.pragma("foreign_key_list(community_bot_trigger_request)") as typeof declared)
+      .map(({ from, table, to, on_delete }) => ({ from, table, to, on_delete }))
+      .sort((a, b) => a.from.localeCompare(b.from))
+
+    expect(declared).toHaveLength(4)
+    expect(migrated).toEqual(declared)
+    expect(config.indexes.map((index) => index.config.name).sort()).toEqual([
+      "idx_bot_trigger_req_channel",
+      "idx_bot_trigger_req_owner",
+      "idx_bot_trigger_req_requester",
+    ])
+  })
+
+  it("submits create proposal idempotently, hydrates DM card, and supports claim -> release retry -> finalize", async () => {
+    const first = await submitBotTriggerRequest(db, "owner", "bot-1", {
+      requestId: "req-create-1",
+      action: "create",
+      provider: "telegram",
+      name: "Telegram DM",
+      instruction: "Reply concisely",
+      accessPolicy: "allowlist",
+      requireMentionInGroups: true,
+      reason: "Connect owner Telegram bot",
+    })
+    expect(first.isNew).toBe(true)
+    expect(first.row.status).toBe("pending")
+    expect(first.row.spec.action).toBe("create")
+    expect(first.row.spec.provider).toBe("telegram")
+
+    const duplicate = await submitBotTriggerRequest(db, "owner", "bot-1", {
+      requestId: "req-create-1",
+      action: "create",
+      provider: "telegram",
+      name: "Telegram DM",
+      instruction: "Reply concisely",
+      reason: "Connect owner Telegram bot",
+    })
+    expect(duplicate.isNew).toBe(false)
+    expect(duplicate.row.messageId).toBe(first.row.messageId)
+
+    const hydrated = await hydrateBotTriggerRequestsForDmMessages(db, [first.row.messageId], "owner")
+    expect(hydrated.get(first.row.messageId)).toMatchObject({
+      requestId: "req-create-1",
+      status: "pending",
+      action: "create",
+      provider: "telegram",
+      targetName: "Telegram DM",
+    })
+
+    const claim1 = await claimBotTriggerRequestForApproval(db, "owner", "req-create-1")
+    expect(claim1.kind).toBe("claimed")
+    if (claim1.kind !== "claimed") throw new Error("expected claim")
+
+    await expect(claimBotTriggerRequestForApproval(db, "owner", "req-create-1")).rejects.toMatchObject({
+      code: "DECISION_IN_PROGRESS",
+      status: 409,
+    })
+
+    await releaseBotTriggerRequestClaim(db, "owner", "req-create-1", claim1.decisionNonce)
+
+    const claim2 = await claimBotTriggerRequestForApproval(db, "owner", "req-create-1")
+    expect(claim2.kind).toBe("claimed")
+    if (claim2.kind !== "claimed") throw new Error("expected second claim after release")
+
+    const finalized = await finalizeBotTriggerRequestApproval(db, "owner", "req-create-1", claim2.decisionNonce, {
+      triggerId: "wh_created_1",
+      name: "Telegram DM",
+      provider: "telegram",
+      category: "im",
+      transport: "cloud_webhook",
+      connectionStatus: "pairing_required",
+      botUsername: "my_tg_bot",
+    })
+    expect(finalized.changed).toBe(true)
+    expect(finalized.row.status).toBe("approved")
+    expect(finalized.row.result?.triggerId).toBe("wh_created_1")
+
+    const afterDone = await claimBotTriggerRequestForApproval(db, "owner", "req-create-1")
+    expect(afterDone.kind).toBe("already_decided")
+  })
+
+  it("enforces self-only trigger ownership on update/delete/allow_sender and declines cleanly", async () => {
+    const siblingTrigger = await createBotWebhook(db, {
+      ownerUserId: "owner",
+      botUserId: "bot-2",
+      name: "Sibling Hook",
+      provider: "github",
+      category: "webhook",
+      transport: "cloud_webhook",
+      tokenHash: "hash_sibling",
+      signingSecretEnc: "enc_1",
+      config: null,
+      outboundCredsEnc: null,
+      eventFilter: null,
+      instruction: "",
+    })
+    if (!siblingTrigger.ok) throw new Error("expected sibling webhook")
+
+    await expect(
+      submitBotTriggerRequest(db, "owner", "bot-1", {
+        requestId: "req-cross-bot",
+        action: "delete",
+        targetTriggerId: siblingTrigger.webhook.id,
+        reason: "Try deleting sibling trigger",
+      }),
+    ).rejects.toMatchObject({ code: "TRIGGER_NOT_FOUND", status: 404 })
+    expect(await getBotTriggerRequest(db, "req-cross-bot", { requesterId: "bot-1" })).toBeNull()
+
+    const ownTrigger = await createBotWebhook(db, {
+      ownerUserId: "owner",
+      botUserId: "bot-1",
+      name: "Own TG",
+      provider: "telegram",
+      category: "im",
+      transport: "cloud_webhook",
+      tokenHash: "hash_own",
+      signingSecretEnc: "enc_2",
+      config: { accessPolicy: "allowlist", allowedSenders: [], requireMentionInGroups: true },
+      outboundCredsEnc: "enc_creds",
+      eventFilter: null,
+      instruction: "",
+    })
+    if (!ownTrigger.ok) throw new Error("expected own webhook")
+
+    const allowReq = await submitBotTriggerRequest(db, "owner", "bot-1", {
+      requestId: "req-allow-1",
+      action: "allow_sender",
+      targetTriggerId: ownTrigger.webhook.id,
+      senderId: "tg:12345",
+      reason: "Owner asked to allow Alice",
+    })
+    expect(allowReq.isNew).toBe(true)
+    expect(allowReq.row.spec.allowSender?.senderId).toBe("tg:12345")
+
+    const declined = await declineBotTriggerRequest(db, "owner", "req-allow-1")
+    expect(declined.changed).toBe(true)
+    expect(declined.row.status).toBe("declined")
+
+    const declinedAgain = await declineBotTriggerRequest(db, "owner", "req-allow-1")
+    expect(declinedAgain.changed).toBe(false)
+  })
+})

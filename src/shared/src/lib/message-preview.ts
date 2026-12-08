@@ -22,6 +22,7 @@ export type MessagePreviewInput = Partial<Pick<CommunityMessageResource,
   approval?: Pick<NonNullable<CommunityMessageResource["approval"]>, "friendshipId">
   botCreation?: Pick<NonNullable<CommunityMessageResource["botCreation"]>, "requestId">
   serverSetup?: Pick<NonNullable<CommunityMessageResource["serverSetup"]>, "requestId" | "name">
+  botTrigger?: Pick<NonNullable<CommunityMessageResource["botTrigger"]>, "requestId" | "targetName" | "action">
   decisionCard?: DecisionCardEmbed
   botError?: BotErrorEmbed
 }
@@ -321,6 +322,7 @@ export function messagePreviewText(message: MessagePreviewInput): string {
   if (message.approval) return "Friend request"
   if (message.botCreation) return "Bot creation request"
   if (message.serverSetup) return message.serverSetup.name ? `Server setup request: ${message.serverSetup.name}` : "Server setup request"
+  if (message.botTrigger) return message.botTrigger.targetName ? `Trigger request: ${message.botTrigger.targetName}` : "Trigger request"
   const decisionCard = message.decisionCard ?? extractDecisionCardFromEmbeds(message.embeds).card
   if (decisionCard) {
     return formatDecisionCardSummary(decisionCard).replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()

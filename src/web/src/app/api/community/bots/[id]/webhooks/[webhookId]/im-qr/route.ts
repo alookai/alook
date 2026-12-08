@@ -3,12 +3,14 @@ import { nanoid } from "nanoid"
 import { computeBotTriggerConnectionStatus, queries } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
+import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import {
   fetchImQrStatusFromMachine,
   startImQrLoginOnMachine,
 } from "@/lib/community/server/bot-im.server"
+import { resolveBotTriggerTarget } from "@/lib/community/server/bot-webhook-mutations.server"
 
 export const POST = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const botId = ctx.params?.id as string
@@ -69,26 +71,25 @@ export const POST = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => 
   return response
 })
 
-export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
-  const botId = ctx.params?.id as string
+export const GET = withAuth(communityActorPolicy(), async (_req: NextRequest, ctx) => {
   const webhookId = ctx.params?.webhookId as string
   const db = getPrimaryDb(ctx.env.DB)
 
-  const bot = await queries.communityBot.getBotOwnedBy(db, botId, ctx.userId)
-  if (!bot) return writeError("bot not found", 404)
+  const target = await resolveBotTriggerTarget(db, ctx.actor, ctx.params?.id as string)
+  if (!target.ok) return writeError(target.error, target.status)
 
-  const trigger = await queries.communityBotWebhook.getBotWebhookById(db, ctx.userId, botId, webhookId)
+  const trigger = await queries.communityBotWebhook.getBotWebhookById(db, target.ownerUserId, target.botId, webhookId)
   if (!trigger) return writeError("trigger not found", 404)
   if (trigger.transport !== "daemon_poll") {
     return writeError("QR status is only supported for daemon IM triggers", 400)
   }
 
-  const machine = bot.machineId
-    ? await queries.communityMachine.getMachineByIdForUser(db, ctx.userId, bot.machineId)
+  const machine = target.bot.machineId
+    ? await queries.communityMachine.getMachineByIdForUser(db, target.ownerUserId, target.bot.machineId)
     : null
   const machineOnline = machine ? machine.status === "online" : false
-  const cached = bot.machineId
-    ? await fetchImQrStatusFromMachine(ctx.env, bot.machineId, trigger.id)
+  const cached = target.bot.machineId
+    ? await fetchImQrStatusFromMachine(ctx.env, target.bot.machineId, trigger.id)
     : null
 
   const connectionStatus = computeBotTriggerConnectionStatus({

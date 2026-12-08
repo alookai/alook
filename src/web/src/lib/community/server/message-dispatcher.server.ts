@@ -306,11 +306,16 @@ async function hydrateBrowserMessage(
     ? queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(db, [message.id], message.authorId)
         .then((map) => map.get(message.id))
     : Promise.resolve(undefined)
+  const botTriggerRequestPromise = channel.type === "dm" && message.type === "bot_trigger_request"
+    ? queries.communityBotTriggerRequest.hydrateBotTriggerRequestsForDmMessages(db, [message.id], message.authorId)
+        .then((map) => map.get(message.id))
+    : Promise.resolve(undefined)
 
-  const [replyTarget, creationRequest, serverSetupRequest, operationId] = await Promise.all([
+  const [replyTarget, creationRequest, serverSetupRequest, botTriggerRequest, operationId] = await Promise.all([
     replyTargetPromise,
     creationRequestPromise,
     serverSetupRequestPromise,
+    botTriggerRequestPromise,
     deriveCommunityDeliveryOperationId(message.id),
   ])
 
@@ -332,6 +337,7 @@ async function hydrateBrowserMessage(
       replyMap,
       botCreation: creationRequest,
       serverSetup: serverSetupRequest,
+      botTrigger: botTriggerRequest,
       clientNonce: clientNonce ?? undefined,
       resourceAttachments: groupAttachments(attachments)[message.id] ?? [],
     }, contract, message.channelId),

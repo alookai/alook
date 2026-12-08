@@ -5,7 +5,12 @@ import { silentCommand } from "./command-helpers.js"
 
 const failure = (message: string, code: string, details?: Record<string, unknown>) => Object.assign(new Error(message), { code, platformDetails: details })
 
-export function registerPlatformCommands(program: Command, getApi: () => ServerApi, output: (value: { success: unknown }) => void, readFeedbackInput?: () => Promise<string | undefined>) {
+export function registerPlatformCommands(
+  program: Command,
+  getApi: () => ServerApi,
+  output: (value: { success: unknown }) => void,
+  readFeedbackInput?: (opts?: { command?: string; maxBytes?: number }) => Promise<string | undefined>,
+) {
   const platform = silentCommand(program, "platform", "owner-scoped platform capabilities")
   const feedback = silentCommand(platform, "feedback", "send product feedback to Alook (max 10 KiB UTF-8; goes to Alook, not a chat channel; never include credentials or private conversations)")
     .requiredOption("--stdin", "read feedback text from non-TTY stdin")
@@ -81,7 +86,7 @@ export function registerPlatformCommands(program: Command, getApi: () => ServerA
     const api = getApi()
     if (!api.platformServer) throw failure("Platform server commands are unavailable", "UPGRADE_REQUIRED")
     const { ServerSetupSubmitSchema, SERVER_SETUP_BODY_MAX_BYTES } = await import("@alook/shared")
-    const rawText = hasStdin ? await readFeedbackInput?.() : opts.setup
+    const rawText = hasStdin ? await readFeedbackInput?.({ command: "platform server", maxBytes: SERVER_SETUP_BODY_MAX_BYTES }) : opts.setup
     if (typeof rawText !== "string" || !rawText.trim()) throw failure("Provide a server setup JSON payload", "INVALID_PROPOSAL")
     if (Buffer.byteLength(rawText, "utf8") > SERVER_SETUP_BODY_MAX_BYTES) throw failure("Server setup request is too large", "REQUEST_TOO_LARGE")
     let rawJson: unknown
@@ -95,5 +100,198 @@ export function registerPlatformCommands(program: Command, getApi: () => ServerA
     }
     if (Buffer.byteLength(JSON.stringify(parsed.data), "utf8") > SERVER_SETUP_BODY_MAX_BYTES) throw failure("Server setup request is too large", "REQUEST_TOO_LARGE")
     output({ success: await api.platformServer({ action: "setup", ...parsed.data }) })
+  })
+
+  const trigger = silentCommand(platform, "trigger", "inspect your own triggers/IMs or request owner-approved trigger/IM changes (owner enters API keys/secrets directly on the DM approval card)")
+    .option("--providers [provider]", "list supported webhook/IM providers, bot proposal fields, owner-approval secret fields, and setup steps (local, no network call)")
+    .option("--list", "list your own triggers and IM integrations (non-secret summaries)")
+    .option("--deliveries", "list recent deliveries for --id (optional --limit 1-50)")
+    .option("--test", "send a synthetic test delivery for --id")
+    .option("--qr", "check WeChat QR/connection status for --id")
+    .option("--create", "request owner-approved creation of a trigger/IM (pass --json <json> or --stdin; required: provider, name, reason; never include secret fields)")
+    .option("--update", "request owner-approved update of --id (pass --json <json> or --stdin; required: reason and at least one field; set updateCredentials:true to ask owner to enter/replace secrets on the card)")
+    .option("--delete", "request owner-approved deletion of --id (requires --reason)")
+    .option("--allow-sender <senderId>", "request owner-approved IM allowlist addition for --id (requires --reason)")
+    .option("--id <triggerId>", "target trigger ID (wh_...)")
+    .option("--json <json>", "inline non-secret JSON payload for --create or --update")
+    .option("--stdin", "read non-secret JSON payload from non-TTY stdin for --create or --update")
+    .option("--reason <text>", "reason shown on the owner DM approval card (required for --delete and --allow-sender)")
+    .option("--limit <n>", "max deliveries to return for --deliveries (1-50)")
+  trigger.action(async () => {
+    const opts = trigger.opts<{
+      providers?: boolean | string
+      list?: boolean
+      deliveries?: boolean
+      test?: boolean
+      qr?: boolean
+      create?: boolean
+      update?: boolean
+      delete?: boolean
+      allowSender?: string
+      id?: string
+      json?: string
+      stdin?: boolean
+      reason?: string
+      limit?: string
+    }>()
+    const hasProviders = opts.providers !== undefined
+    const hasAllowSender = typeof opts.allowSender === "string"
+    const actions = [
+      hasProviders,
+      opts.list === true,
+      opts.deliveries === true,
+      opts.test === true,
+      opts.qr === true,
+      opts.create === true,
+      opts.update === true,
+      opts.delete === true,
+      hasAllowSender,
+    ].filter(Boolean).length
+
+    if (!actions && Object.keys(opts).length === 0) {
+      output({ success: { usage: trigger.helpInformation() } })
+      return
+    }
+    if (actions !== 1) {
+      throw failure(
+        "Choose one action: --providers, --list, --deliveries, --test, --qr, --create, --update, --delete, or --allow-sender",
+        "INVALID_ACTION",
+      )
+    }
+
+    if (hasProviders) {
+      if (opts.id || opts.json !== undefined || opts.stdin || opts.reason !== undefined || opts.limit !== undefined) {
+        throw failure("--providers does not accept target, payload, or limit flags", "INVALID_ACTION")
+      }
+      const { BOT_WEBHOOK_PROVIDERS, getBotTriggerProviderCatalog } = await import("@alook/shared")
+      const filter = typeof opts.providers === "string" ? opts.providers.trim() : undefined
+      const providers = getBotTriggerProviderCatalog(filter)
+      if (filter && providers.length === 0) {
+        throw failure(`Unknown provider "${filter}"`, "UNKNOWN_PROVIDER", { allowedProviders: BOT_WEBHOOK_PROVIDERS })
+      }
+      output({ success: { providers } })
+      return
+    }
+
+    const api = getApi()
+    if (!api.platformTrigger) throw failure("Platform trigger commands are unavailable", "UPGRADE_REQUIRED")
+
+    if (opts.limit !== undefined && !opts.deliveries) {
+      throw failure("--limit is only supported with --deliveries", "INVALID_ACTION")
+    }
+    if ((opts.json !== undefined || opts.stdin) && !opts.create && !opts.update) {
+      throw failure("--json and --stdin are only supported with --create or --update", "INVALID_ACTION")
+    }
+    if (opts.reason !== undefined && !opts.delete && !hasAllowSender) {
+      throw failure("--reason flag is for --delete or --allow-sender (include reason inside JSON for --create/--update)", "INVALID_ACTION")
+    }
+
+    if (opts.list) {
+      if (opts.id) throw failure("--list does not accept --id", "INVALID_ACTION")
+      output({ success: await api.platformTrigger({ action: "list" }) })
+      return
+    }
+
+    if (opts.deliveries) {
+      if (!opts.id) throw failure("--id is required for --deliveries", "TRIGGER_ID_REQUIRED")
+      let limit: number | undefined
+      if (opts.limit !== undefined) {
+        if (!/^\d+$/.test(opts.limit.trim())) throw failure("--limit must be an integer between 1 and 50", "INVALID_LIMIT")
+        const parsedLimit = Number(opts.limit.trim())
+        if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 50) {
+          throw failure("--limit must be an integer between 1 and 50", "INVALID_LIMIT")
+        }
+        limit = parsedLimit
+      }
+      output({ success: await api.platformTrigger({ action: "deliveries", triggerId: opts.id, ...(limit !== undefined ? { limit } : {}) }) })
+      return
+    }
+
+    if (opts.test) {
+      if (!opts.id) throw failure("--id is required for --test", "TRIGGER_ID_REQUIRED")
+      output({ success: await api.platformTrigger({ action: "test", triggerId: opts.id }) })
+      return
+    }
+
+    if (opts.qr) {
+      if (!opts.id) throw failure("--id is required for --qr", "TRIGGER_ID_REQUIRED")
+      output({ success: await api.platformTrigger({ action: "qr", triggerId: opts.id }) })
+      return
+    }
+
+    const {
+      BOT_TRIGGER_REQUEST_BODY_MAX_BYTES,
+      BotTriggerRequestSubmitSchema,
+      findForbiddenBotSecretField,
+    } = await import("@alook/shared")
+
+    let candidate: Record<string, unknown>
+
+    if (opts.create || opts.update) {
+      if (opts.create && opts.id) throw failure("--create does not accept --id", "INVALID_ACTION")
+      if (opts.update && !opts.id) throw failure("--id is required for --update", "TRIGGER_ID_REQUIRED")
+      const hasInline = typeof opts.json === "string"
+      const hasStdin = opts.stdin === true
+      if (!hasInline && !hasStdin) {
+        throw failure(`Pass either --json <json> or --stdin for ${opts.create ? "--create" : "--update"}`, "INVALID_ACTION")
+      }
+      if (hasInline && hasStdin) throw failure("Pass either --json <json> or --stdin, not both", "INVALID_ACTION")
+      const rawText = hasStdin
+        ? await readFeedbackInput?.({ command: "platform trigger", maxBytes: BOT_TRIGGER_REQUEST_BODY_MAX_BYTES })
+        : opts.json
+      if (typeof rawText !== "string" || !rawText.trim()) {
+        throw failure("Provide a JSON payload", "INVALID_PROPOSAL")
+      }
+      if (Buffer.byteLength(rawText, "utf8") > BOT_TRIGGER_REQUEST_BODY_MAX_BYTES) {
+        throw failure("Trigger request is too large", "REQUEST_TOO_LARGE")
+      }
+      let rawJson: unknown
+      try {
+        rawJson = JSON.parse(rawText) as unknown
+      } catch {
+        throw failure("Invalid trigger JSON", "INVALID_PROPOSAL")
+      }
+      if (!rawJson || typeof rawJson !== "object" || Array.isArray(rawJson)) {
+        throw failure("Trigger payload must be a JSON object", "INVALID_PROPOSAL")
+      }
+      const forbiddenSecret = findForbiddenBotSecretField(rawJson)
+      if (forbiddenSecret) {
+        throw failure(
+          `Bots cannot submit secret field "${forbiddenSecret}"; your owner enters API keys and secrets directly on the DM approval card`,
+          "SECRETS_ENTERED_BY_OWNER_ON_APPROVAL",
+          { field: forbiddenSecret },
+        )
+      }
+      candidate = opts.create
+        ? { requestId: randomUUID(), action: "create", ...(rawJson as Record<string, unknown>) }
+        : { requestId: randomUUID(), action: "update", targetTriggerId: opts.id, ...(rawJson as Record<string, unknown>) }
+    } else if (opts.delete) {
+      if (!opts.id) throw failure("--id is required for --delete", "TRIGGER_ID_REQUIRED")
+      candidate = { requestId: randomUUID(), action: "delete", targetTriggerId: opts.id, reason: opts.reason ?? "" }
+    } else {
+      if (!opts.id) throw failure("--id is required for --allow-sender", "TRIGGER_ID_REQUIRED")
+      candidate = {
+        requestId: randomUUID(),
+        action: "allow_sender",
+        targetTriggerId: opts.id,
+        senderId: opts.allowSender ?? "",
+        reason: opts.reason ?? "",
+      }
+    }
+
+    const parsed = BotTriggerRequestSubmitSchema.safeParse(candidate)
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]!
+      const field = issue.path.at(-1)
+      throw failure(
+        issue.message,
+        field === "reason" && issue.code === "too_small" ? "REASON_REQUIRED" : "INVALID_PROPOSAL",
+        ...(field ? [{ field }] : []),
+      )
+    }
+    if (Buffer.byteLength(JSON.stringify(parsed.data), "utf8") > BOT_TRIGGER_REQUEST_BODY_MAX_BYTES) {
+      throw failure("Trigger request is too large", "REQUEST_TOO_LARGE")
+    }
+    output({ success: await api.platformTrigger({ action: "submit", request: parsed.data }) })
   })
 }

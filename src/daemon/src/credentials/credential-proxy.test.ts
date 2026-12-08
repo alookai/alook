@@ -291,15 +291,39 @@ describe("startCredentialProxy (zero-trust end to end)", () => {
       ["POST", "/api/community/machines/m1/discover-models"],
       ["POST", "/api/community/bots/creation-requests"],
       ["POST", "/api/community/platform/feedback"],
+      ["GET", "/api/community/bots/me/webhooks"],
+      ["GET", "/api/community/bots/me/webhooks/wh_1/deliveries?limit=10"],
+      ["POST", "/api/community/bots/me/webhooks/wh_1/test"],
+      ["GET", "/api/community/bots/me/webhooks/wh_1/im-qr"],
+      ["POST", "/api/community/bots/trigger-requests"],
     ];
     for (const [method, path] of allowed) {
       const response = await fetch(`${proxy.url}${path}`, { method, headers: { authorization: `Bearer ${reg.voucher}` } });
       expect(response.status).toBe(200);
       await response.text();
     }
-    for (const [method, path] of [["DELETE", "/api/community/machines/m1"], ["POST", "/api/community/machines"], ["PATCH", "/api/community/machines/m1"], ["POST", "/api/community/machines/m1/restart"], ["GET", "/api/community/machines/m1/keys"]]) {
+    for (const [method, path] of [
+      ["DELETE", "/api/community/machines/m1"],
+      ["POST", "/api/community/machines"],
+      ["PATCH", "/api/community/machines/m1"],
+      ["POST", "/api/community/machines/m1/restart"],
+      ["GET", "/api/community/machines/m1/keys"],
+    ]) {
       const response = await fetch(`${proxy.url}${path}`, { method, headers: { authorization: `Bearer ${reg.voucher}` } });
       expect(response.status).toBe(403);
+      await response.text();
+    }
+    for (const [method, path] of [
+      ["GET", "/api/community/bots/other-bot/webhooks"],
+      ["POST", "/api/community/bots/me/webhooks"],
+      ["PATCH", "/api/community/bots/me/webhooks/wh_1"],
+      ["DELETE", "/api/community/bots/me/webhooks/wh_1"],
+      ["POST", "/api/community/bots/me/webhooks/wh_1/allow-sender"],
+      ["POST", "/api/community/bots/me/webhooks/wh_1/im-qr"],
+      ["PATCH", "/api/community/bots/trigger-requests/req_1"],
+    ]) {
+      const response = await fetch(`${proxy.url}${path}`, { method, headers: { authorization: `Bearer ${reg.voucher}` } });
+      expect(response.status).toBe(404);
       await response.text();
     }
     expect(upstream.seen).toHaveLength(allowed.length);

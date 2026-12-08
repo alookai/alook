@@ -7,6 +7,7 @@ import type {
   PlatformBotRequest,
   PlatformMachineRequest,
   PlatformServerRequest,
+  PlatformTriggerRequest,
   ScheduleCreateRequest,
   ScheduleEvent,
   ScheduleListResponse,
@@ -557,6 +558,21 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     return platformCall("/servers/setup-requests", "POST", payload);
   }
 
+  async function callPlatformTrigger(req: PlatformTriggerRequest): Promise<Record<string, unknown>> {
+    if (req.action === "list") return platformCall("/bots/me/webhooks");
+    if (req.action === "deliveries") {
+      const qs = req.limit !== undefined ? `?limit=${req.limit}` : "";
+      return platformCall(`/bots/me/webhooks/${encodeURIComponent(req.triggerId)}/deliveries${qs}`);
+    }
+    if (req.action === "test") {
+      return platformCall(`/bots/me/webhooks/${encodeURIComponent(req.triggerId)}/test`, "POST");
+    }
+    if (req.action === "qr") {
+      return platformCall(`/bots/me/webhooks/${encodeURIComponent(req.triggerId)}/im-qr`);
+    }
+    return platformCall("/bots/trigger-requests", "POST", req.request);
+  }
+
   function callScheduleList(req: {
     from?: string;
     to?: string;
@@ -597,6 +613,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     platformMachine: callPlatformMachine,
     platformBot: callPlatformBot,
     platformServer: callPlatformServer,
+    platformTrigger: callPlatformTrigger,
     scheduleList: callScheduleList,
     scheduleCreate: callScheduleCreate,
     scheduleUpdate: callScheduleUpdate,

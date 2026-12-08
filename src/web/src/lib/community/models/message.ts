@@ -84,11 +84,12 @@ export function applyMessageReaction(source: Msg["reactions"], emoji: string, us
   return rows.filter((row) => row.userIds.length).map((row) => ({ ...row, count: row.userIds.length, me: viewerId !== null && row.userIds.includes(viewerId) }))
 }
 
-export function messageProfileIds(message: Partial<Pick<CommunityMessageResource, "authorId" | "replyTo" | "thread" | "approval" | "botCreation" | "serverSetup">>): string[] {
+export function messageProfileIds(message: Partial<Pick<CommunityMessageResource, "authorId" | "replyTo" | "thread" | "approval" | "botCreation" | "serverSetup" | "botTrigger">>): string[] {
   return [
     ...(message.authorId ? [message.authorId] : []),
     ...(message.botCreation ? [message.botCreation.requesterId, ...message.botCreation.bots.flatMap((bot) => bot.createdBot ? [bot.createdBot.id] : [])] : []),
     ...(message.serverSetup ? [message.serverSetup.requesterId, ...message.serverSetup.members.map((member) => member.userId)] : []),
+    ...(message.botTrigger ? [message.botTrigger.requesterId] : []),
     ...(message.replyTo?.authorId ? [message.replyTo.authorId] : []),
     ...(message.thread?.participants ?? []).map((participant) => participant.id),
     ...[message.approval?.otherProfile, message.approval?.botProfile, message.approval?.waitingOnProfile]

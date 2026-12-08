@@ -38,6 +38,7 @@ export * as communityMachineSession from "./queries/community/machine-session-ep
 export * as communityBot from "./queries/community/bot";
 export * as communityBotCreation from "./queries/community/bot-creation";
 export * as communityServerSetup from "./queries/community/server-setup";
+export * as communityBotTriggerRequest from "./queries/community/bot-trigger-request";
 export * as communityAgentInbox from "./queries/community/agent-inbox";
 export * as communityBotAuditLog from "./queries/community/bot-audit-log";
 export * as communityMessageTag from "./queries/community/message-tag";
