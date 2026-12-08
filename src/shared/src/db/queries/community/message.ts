@@ -419,6 +419,7 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
       userId: data.authorId,
       relation: "notify",
       source: "spoke",
+      hasUnread: 0,
     }),
   ] : [];
   const mentionStatements = chunk(data.mentions ?? [], maxRowsPerInsert(6)).map((mentions) =>
