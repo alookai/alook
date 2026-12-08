@@ -1688,4 +1688,46 @@ describe("Message selected-text menu focus", () => {
     expect(cta?.textContent?.trim()).toBe("· View thread")
   })
 
+  it("renders BotTriggerRequestCard for bot_trigger_request messages and hides actions in readOnly mode", () => {
+    const botTrigger = {
+      requestId: "req-msg-1",
+      status: "pending" as const,
+      requesterId: "bot-1",
+      ownerUserId: "u1",
+      createdAt: "2026-12-08T10:00:00.000Z",
+      resolvedAt: null,
+      action: "create" as const,
+      provider: "github" as const,
+      category: "webhook" as const,
+      transport: "cloud_webhook" as const,
+      targetTriggerId: null,
+      targetName: "alook CI",
+      reason: "Watch CI failures on main.",
+      create: {
+        name: "alook CI",
+        eventFilter: ["workflow_run.completed"],
+        instruction: "Summarize failures.",
+      },
+      result: null,
+    }
+
+    const view = mount({
+      m: baseMsg({ type: "bot_trigger_request", content: "", botTrigger }),
+      viewerUserId: "u1",
+    })
+    expect(view.getByTestId(tid.botTriggerRequestCard)).toBeInTheDocument()
+    expect(view.getByTestId(tid.botTriggerApprove)).toBeInTheDocument()
+
+    view.rerender(
+      makeTree({
+        m: baseMsg({ type: "bot_trigger_request", content: "", botTrigger }),
+        viewerUserId: "u1",
+        readOnly: true,
+        onOpenThread: vi.fn(),
+      }),
+    )
+    expect(view.getByTestId(tid.botTriggerRequestCard)).toBeInTheDocument()
+    expect(view.queryByTestId(tid.botTriggerApprove)).toBeNull()
+  })
+
 })

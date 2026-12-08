@@ -3,7 +3,7 @@
 import { useState, type CSSProperties, type ReactNode } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { buildBotErrorEmbed, formatBotErrorFallbackContent, type BotCreationItem, type BotCreationPayload, type FriendApprovalPayload, type NotifLevel } from "@alook/shared"
+import { buildBotErrorEmbed, formatBotErrorFallbackContent, type BotCreationItem, type BotCreationPayload, type BotTriggerRequestPayload, type FriendApprovalPayload, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { DateDivider } from "@/components/community/dividers"
 import { Message } from "@/components/community/messages/message"
@@ -17,6 +17,7 @@ import { StatusEditor } from "@/components/community/social/status-editor"
 import { CommunityInviteCard } from "@/components/community/social/community-invite-card"
 import { BotApprovalCard } from "@/components/community/social/bot-approval-card"
 import { BotCreationRequestCard } from "@/components/community/social/bot-creation-request-card"
+import { BotTriggerRequestCard } from "@/components/community/social/bot-trigger-request-card"
 import { BotMarkStickerView } from "@/components/community/social/bot-mark-sticker"
 import { BotAuditPreview } from "@/components/community/social/bot-audit-preview"
 import { AddMembersDialog, type AddableCandidate } from "@/components/community/members/add-members-dialog"
@@ -458,8 +459,184 @@ function BotCardSpecimens() {
           <BotCreationRequestCard request={REQ_DECLINED} messageId="msg-bcr-4" viewerUserId="demo-gus" />
         </div>
       </Pad></Specimen>
+      <Specimen label="Bot trigger request — create (IM & Webhook)" note="Inline owner secrets + 1-click approve">
+        <Pad>
+          <Fixtures accountId="demo-gus">
+            <div data-demo-section="bot-trigger-create" style={{ ...stack, gap: 16 }}>
+              <BotTriggerRequestCard request={TRIGGER_REQ_TELEGRAM} messageId="msg-btr-tg" viewerUserId="demo-gus" />
+              <BotTriggerRequestCard request={TRIGGER_REQ_FEISHU} messageId="msg-btr-fs" viewerUserId="demo-gus" />
+              <BotTriggerRequestCard request={TRIGGER_REQ_GITHUB} messageId="msg-btr-gh" viewerUserId="demo-gus" />
+              <BotTriggerRequestCard request={TRIGGER_REQ_STRIPE} messageId="msg-btr-stripe" viewerUserId="demo-gus" />
+              <BotTriggerRequestCard request={TRIGGER_REQ_WECHAT} messageId="msg-btr-wx" viewerUserId="demo-gus" />
+            </div>
+          </Fixtures>
+        </Pad>
+      </Specimen>
+      <Specimen label="Bot trigger request — update, allow sender, delete & resolved" note="Diff summary, destructive confirm, and non-owner view">
+        <Pad>
+          <Fixtures accountId="demo-gus">
+            <div data-demo-section="bot-trigger-actions" style={{ ...stack, gap: 16 }}>
+              <BotTriggerRequestCard request={TRIGGER_REQ_UPDATE} messageId="msg-btr-upd" viewerUserId="demo-gus" />
+              <BotTriggerRequestCard request={TRIGGER_REQ_ALLOW} messageId="msg-btr-allow" viewerUserId="demo-gus" />
+              <BotTriggerRequestCard request={TRIGGER_REQ_DELETE} messageId="msg-btr-del" viewerUserId="demo-gus" />
+              <BotTriggerRequestCard request={TRIGGER_REQ_GITHUB} messageId="msg-btr-wait" viewerUserId="demo-alli" />
+              <BotTriggerRequestCard request={TRIGGER_REQ_DECLINED} messageId="msg-btr-dec" viewerUserId="demo-gus" />
+            </div>
+          </Fixtures>
+        </Pad>
+      </Specimen>
     </>
   )
+}
+
+const TRIGGER_REQ_BASE = {
+  status: "pending" as const,
+  requesterId: "demo-maia",
+  ownerUserId: "demo-gus",
+  createdAt: iso(8),
+  resolvedAt: null,
+  result: null,
+}
+
+const TRIGGER_REQ_TELEGRAM: BotTriggerRequestPayload = {
+  ...TRIGGER_REQ_BASE,
+  requestId: "btr-demo-tg",
+  action: "create",
+  provider: "telegram",
+  category: "im",
+  transport: "cloud_webhook",
+  targetTriggerId: null,
+  targetName: "Telegram Alerts",
+  reason: "Connect your Telegram bot so you can message me directly when away from your laptop.",
+  create: {
+    name: "Telegram Alerts",
+    instruction: "Reply in concise bullet points.",
+    accessPolicy: "allowlist",
+    requireMentionInGroups: true,
+  },
+}
+
+const TRIGGER_REQ_FEISHU: BotTriggerRequestPayload = {
+  ...TRIGGER_REQ_BASE,
+  requestId: "btr-demo-fs",
+  action: "create",
+  provider: "feishu",
+  category: "im",
+  transport: "cloud_webhook",
+  targetTriggerId: null,
+  targetName: "Feishu Ops",
+  reason: "Route production alert threads from Feishu Ops group directly into our triage loop.",
+  create: {
+    name: "Feishu Ops",
+    instruction: "",
+    feishuRegion: "cn",
+    feishuAppId: "cli_a6f9c2e10b8d",
+    accessPolicy: "allowlist",
+    requireMentionInGroups: true,
+  },
+}
+
+const TRIGGER_REQ_GITHUB: BotTriggerRequestPayload = {
+  ...TRIGGER_REQ_BASE,
+  requestId: "btr-demo-gh",
+  action: "create",
+  provider: "github",
+  category: "webhook",
+  transport: "cloud_webhook",
+  targetTriggerId: null,
+  targetName: "alook CI",
+  reason: "Watch workflow_run completions on main and alert immediately when a release check fails.",
+  create: {
+    name: "alook CI",
+    eventFilter: ["workflow_run.completed", "pull_request.opened"],
+    instruction: "Summarize failing jobs and link the exact failing step.",
+  },
+}
+
+const TRIGGER_REQ_STRIPE: BotTriggerRequestPayload = {
+  ...TRIGGER_REQ_BASE,
+  requestId: "btr-demo-stripe",
+  action: "create",
+  provider: "stripe",
+  category: "webhook",
+  transport: "cloud_webhook",
+  targetTriggerId: null,
+  targetName: "Billing alerts",
+  reason: "Notify when subscription payments fail or disputes open.",
+  create: {
+    name: "Billing alerts",
+    eventFilter: ["invoice.payment_failed", "charge.dispute.created"],
+    instruction: "",
+  },
+}
+
+const TRIGGER_REQ_WECHAT: BotTriggerRequestPayload = {
+  ...TRIGGER_REQ_BASE,
+  requestId: "btr-demo-wx",
+  action: "create",
+  provider: "wechat",
+  category: "im",
+  transport: "daemon_poll",
+  targetTriggerId: null,
+  targetName: "WeChat Personal",
+  reason: "Link personal WeChat on MacBook Pro for 1:1 DMs on the go.",
+  create: {
+    name: "WeChat Personal",
+    instruction: "",
+  },
+}
+
+const TRIGGER_REQ_UPDATE: BotTriggerRequestPayload = {
+  ...TRIGGER_REQ_BASE,
+  requestId: "btr-demo-upd",
+  action: "update",
+  provider: "slack",
+  category: "im",
+  transport: "cloud_webhook",
+  targetTriggerId: "wh-demo-sl",
+  targetName: "Slack Support",
+  reason: "Rotate the Slack Bot Token after reinstalling the workspace app and restrict to @mentions.",
+  update: {
+    requireMentionInGroups: true,
+    updateCredentials: true,
+    regeneratePairingCode: true,
+  },
+}
+
+const TRIGGER_REQ_ALLOW: BotTriggerRequestPayload = {
+  ...TRIGGER_REQ_BASE,
+  requestId: "btr-demo-allow",
+  action: "allow_sender",
+  provider: "telegram",
+  category: "im",
+  transport: "cloud_webhook",
+  targetTriggerId: "wh-demo-tg",
+  targetName: "Telegram Alerts",
+  reason: "Allow Jinjia to trigger CI status checks from the shared ops group.",
+  allowSender: {
+    senderId: "tg_8492014",
+    senderLabel: "Jinjia",
+    chatLabel: "Alook Ops",
+  },
+}
+
+const TRIGGER_REQ_DELETE: BotTriggerRequestPayload = {
+  ...TRIGGER_REQ_BASE,
+  requestId: "btr-demo-del",
+  action: "delete",
+  provider: "github",
+  category: "webhook",
+  transport: "cloud_webhook",
+  targetTriggerId: "wh-demo-old",
+  targetName: "Legacy staging hook",
+  reason: "Staging repo was archived last week; removing unused trigger.",
+}
+
+const TRIGGER_REQ_DECLINED: BotTriggerRequestPayload = {
+  ...TRIGGER_REQ_DELETE,
+  requestId: "btr-demo-dec",
+  status: "declined",
+  resolvedAt: iso(2),
 }
 
 const DEMO_BOT_ERROR_WITH_MODEL = buildBotErrorEmbed({

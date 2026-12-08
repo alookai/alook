@@ -1638,6 +1638,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/social/bot-trigger-request-card.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--friends-profiles-and-approvals",
+        "region": "Bot trigger request specimens covering IM & webhook create (inline owner secrets), update diff, allow sender, delete, waiting, and resolved states"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component inside AppPeopleSpecimens. Interactive post-approval credentials reveal, external-secret save, and WeChat QR polling are covered by DOM tests."
+  },
   "src/web/src/components/community/social/bot-mark-sticker.tsx": {
     "kind": "composition",
     "examples": [

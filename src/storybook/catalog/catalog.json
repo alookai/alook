@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 386,
+    "composition": 387,
     "environment": 15,
     "direct": 172,
     "nonvisual": 33
@@ -6255,6 +6255,28 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/social/bot-trigger-request-card.tsx",
+      "application": "Web",
+      "candidates": [
+        "BotTriggerRequestCard",
+        "CopyableWellField",
+        "DisclosureToggle",
+        "InlinePairingPanel",
+        "InlineWeChatQrPanel",
+        "MonoSecretField",
+        "ProposalDetails",
+        "SetupStepsList"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--friends-profiles-and-approvals",
+          "region": "Bot trigger request specimens covering IM & webhook create (inline owner secrets), update diff, allow sender, delete, waiting, and resolved states"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component inside AppPeopleSpecimens. Interactive post-approval credentials reveal, external-secret save, and WeChat QR polling are covered by DOM tests."
     },
     {
       "source": "src/web/src/components/community/social/community-invite-card.tsx",
