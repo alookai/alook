@@ -3635,26 +3635,6 @@
     ],
     "reason": "Server parameter/tracking wrapper delegates visual output to the original InviteAcceptClient, mounted by the invitation stories. The wrapper and SignupTracker are not claimed as mounted or validated."
   },
-  "src/web/src/app/(public-community)/p/[token]/loading.tsx": {
-    "kind": "composition",
-    "examples": [
-      {
-        "story": "web-business-open-artifact--public-share-loading",
-        "region": "Route-level loading wrapper delegating to PageLoadingOverlay"
-      }
-    ],
-    "reason": "Route-level loading boundary delegates directly to PageLoadingOverlay, mounted by the PublicShareLoading story."
-  },
-  "src/web/src/app/(public-community)/p/[token]/page.tsx": {
-    "kind": "nonvisual",
-    "examples": [
-      {
-        "story": "web-business-open-artifact--public-share-unavailable",
-        "region": "Server route wrapper delegating to PublicPageViewer / PublicPageUnavailable"
-      }
-    ],
-    "reason": "Server token-lookup wrapper delegates visual output to PublicPageViewer and PublicPageUnavailable."
-  },
   "src/web/src/app/contact/page.tsx": {
     "kind": "composition",
     "examples": [
@@ -5931,16 +5911,6 @@
       }
     ],
     "reason": "The authored story mounts PageLoadingOverlay directly in fullscreen public Page layout."
-  },
-  "src/web/src/components/community/pages/public-page-viewer.tsx": {
-    "kind": "direct",
-    "examples": [
-      {
-        "story": "web-business-open-artifact--public-share-unavailable",
-        "region": "Public Page unavailable state and floating Made with Alook badge"
-      }
-    ],
-    "reason": "The authored story mounts PublicPageUnavailable and MadeWithAlookBadge directly; live cross-origin OA iframe rendering requires runtime verification."
   },
   "src/web/src/components/ui/calendar.tsx": {
     "kind": "direct",
