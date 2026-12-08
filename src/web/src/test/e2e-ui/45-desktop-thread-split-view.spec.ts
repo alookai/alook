@@ -652,7 +652,10 @@ test.describe("desktop thread split view", () => {
       timeout: 20_000,
     }).toBeLessThan(baseline.width - 200)
 
-    // Start a per-frame RAF probe before closing the thread split view.
+    // Start a per-frame post-paint probe before closing the thread split view.
+    // Sampling via MessageChannel posted from rAF runs immediately after all rAF
+    // callbacks, ResizeObserver, and that frame's paint, capturing the exact
+    // painted scroll position and thread pill presence on every frame.
     const pillTestId = tid.threadIndicator(openerId)
     const scrollerTestId = tid.messageScroller
     const splitTestId = tid.threadSplit
@@ -662,26 +665,33 @@ test.describe("desktop thread split view", () => {
         scrollHeight: number
         clientHeight: number
         distanceFromBottom: number
-        opacity: number
         pillPresent: boolean
       }
       const samples: Sample[] = []
       let stopped = false
       let rafId = 0
-      const tick = () => {
+      const channel = new MessageChannel()
+      channel.port1.onmessage = () => {
         if (stopped) return
         if (!document.querySelector(`[data-testid="${splitTid}"][data-layout="split"]`)) {
           const el = document.querySelector<HTMLElement>(`[data-testid="${scrollerTid}"]`)
           if (el && el.clientWidth > 0 && el.scrollHeight > el.clientHeight + 50) {
-            const style = getComputedStyle(el)
             samples.push({
               scrollTop: el.scrollTop,
               scrollHeight: el.scrollHeight,
               clientHeight: el.clientHeight,
               distanceFromBottom: Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop),
-              opacity: Number.parseFloat(style.opacity || "1"),
               pillPresent: document.querySelector(`[data-testid="${pillTid}"]`) !== null,
             })
+          }
+        }
+      }
+      const tick = () => {
+        if (stopped) return
+        if (!document.querySelector(`[data-testid="${splitTid}"][data-layout="split"]`)) {
+          const el = document.querySelector<HTMLElement>(`[data-testid="${scrollerTid}"]`)
+          if (el && el.clientWidth > 0 && el.scrollHeight > el.clientHeight + 50) {
+            channel.port2.postMessage(null)
           }
         }
         rafId = requestAnimationFrame(tick)
@@ -690,6 +700,8 @@ test.describe("desktop thread split view", () => {
       ;(window as unknown as Record<string, unknown>).__stopThreadReturnProbe = () => {
         stopped = true
         cancelAnimationFrame(rafId)
+        channel.port1.close()
+        channel.port2.close()
         return samples
       }
     }, { pillTid: pillTestId, scrollerTid: scrollerTestId, splitTid: splitTestId })
@@ -717,27 +729,28 @@ test.describe("desktop thread split view", () => {
         scrollHeight: number
         clientHeight: number
         distanceFromBottom: number
-        opacity: number
         pillPresent: boolean
       }>>).__stopThreadReturnProbe
       return stop ? stop() : []
     })
 
-    const revealedSamples = samples.filter((s) => s.opacity > 0.5)
-    expect(revealedSamples.length).toBeGreaterThan(0)
-    for (const sample of revealedSamples) {
-      expect(sample.scrollTop).toBeGreaterThan(100)
-      expect(sample.distanceFromBottom).toBeLessThanOrEqual(24)
-      expect(sample.pillPresent).toBe(true)
-    }
-
     const settled = await scroller.evaluate((el) => ({
       width: el.clientWidth,
       scrollTop: el.scrollTop,
+      scrollHeight: el.scrollHeight,
       distanceFromBottom: Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop),
     }))
     expect(settled.width).toBeGreaterThanOrEqual(baseline.width - 4)
     expect(settled.scrollTop).toBeGreaterThan(200)
     expect(settled.distanceFromBottom).toBeLessThanOrEqual(4)
+
+    expect(samples.length).toBeGreaterThan(0)
+    const badSamples = samples.filter((sample) => (
+      sample.scrollTop <= 100
+      || sample.distanceFromBottom > 24
+      || Math.abs(sample.scrollHeight - settled.scrollHeight) > 8
+      || !sample.pillPresent
+    ))
+    expect(badSamples, JSON.stringify({ baseline, settled, samples })).toEqual([])
   })
 })

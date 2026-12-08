@@ -387,6 +387,7 @@ function createScrollEngine(
       ) {
         const hasMsgs = props.items.some((item) => item.kind === "message")
         if ((props.initialScrollReady || props.dataState !== "pending") && hasMsgs) {
+          props.virtualizerBridge?.syncObservedRect?.(root.clientWidth, root.clientHeight)
           resolveInitialTailEntry(root, prevFirstKey, prevTailKey)
           return
         }
