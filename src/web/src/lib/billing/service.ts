@@ -8,7 +8,7 @@ import {
   GA4_CONSENT_REVISION_METADATA,
   GA4_CONSENT_STATUS_METADATA,
   GA4_SESSION_ID_METADATA,
-} from "@/lib/analytics-consent-server"
+} from "@/lib/analytics-consent.server"
 
 async function requireBillingOwner(db: Database, userId: string, founderAcknowledged = false) {
   const effective = await queries.billing.getEffectivePlan(db, userId)

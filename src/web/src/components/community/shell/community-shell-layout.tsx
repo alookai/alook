@@ -45,7 +45,7 @@ import {
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 import { Shell } from "./shell"
 import { MobilePageMotionContext, type MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
-import { useHydratedClient } from "./use-hydrated-client"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import styles from "./community-shell-layout.module.css"
 
 const SHELL_SURFACE_CLASS = "rounded-tl-xl rounded-tr-none rounded-br-none rounded-bl-none ring-0 border-l border-t border-border/40 shadow-none"

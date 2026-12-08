@@ -1,7 +1,7 @@
 import React from "react"
 import { describe, expect, it } from "vitest"
 import { render, screen } from "@/test/react-dom-harness"
-import { AlookLogoMark } from "../shell/alook-logo-mark"
+import { AlookLogoMark } from "../../brand/alook-logo-mark"
 import { PlatformLinkBadge } from "./platform-link-badge"
 
 describe("PlatformLinkBadge", () => {

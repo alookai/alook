@@ -9,7 +9,7 @@ import {
 } from "react-day-picker"
 import { ChevronDown, ChevronLeft, ChevronRight } from "@/components/icons/lucide"
 import { Button, buttonVariants } from "@/components/ui/button"
-import { useCalendarDayFocus } from "@/hooks/use-calendar-day-focus"
+import { useCalendarDayFocus } from "@/hooks/community/use-calendar-day-focus"
 import { cn } from "@/lib/utils"
 
 function Calendar({

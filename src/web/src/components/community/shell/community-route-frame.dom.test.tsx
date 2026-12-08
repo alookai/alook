@@ -60,7 +60,7 @@ vi.mock("@/components/ui/resizable", () => {
 vi.mock("./server-rail", () => ({ ServerRail: () => <div data-testid="rail"><button data-testid="home">Home</button><input data-testid="rail-state" /></div> }))
 vi.mock("./user-bar", () => ({ UserBar: () => <div data-testid="userbar">{mocks.userId}</div> }))
 vi.mock("@/components/community/social/friends-route", () => ({ default: () => <div data-testid="main">me/friends</div> }))
-vi.mock("@/components/brand/alook-loading/AlookLoading", () => ({ AlookLoading: () => null }))
+vi.mock("@/components/brand/alook-loading/alook-loading", () => ({ AlookLoading: () => null }))
 vi.mock("./community-inbox-popover", () => ({ InboxPopover: () => null }))
 vi.mock("./shell-frame-overlays", () => ({ ShellFrameOverlays: () => null }))
 vi.mock("@/components/community/channels/dm-route", () => ({ DmRoute: ({ dmId, routeCommitted }: { dmId: string; routeCommitted: boolean }) => createElement("main", { "data-dm-target": dmId, "data-committed": String(routeCommitted) }) }))

@@ -28,7 +28,7 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/c/channels/s1/c1", useR
 vi.mock("@tanstack/react-query-devtools", () => ({ ReactQueryDevtools: () => null }))
 vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import("@/lib/api/client")>(), apiFetch: (...args: unknown[]) => mocks.api(...args) }))
 vi.mock("@/lib/query-persister", async original => ({ ...await original<typeof import("@/lib/query-persister")>(), createIdbPersister: () => ({ ...mocks, restoreClient: mocks.restore }) satisfies QualifiedPersister }))
-import { QueryProvider } from "./QueryProvider"
+import { QueryProvider } from "./query-provider"
 let registry: CommunityDbRegistry
 beforeEach(() => { localStorage.clear(); mocks.api.mockReset().mockRejectedValue(new Error("unexpected HTTP")); mocks.restore.mockReset().mockResolvedValue(undefined); mocks.captureAuxiliaryReadEpoch.mockReset().mockResolvedValue(undefined) })
 describe("native client-entry consumers", () => {

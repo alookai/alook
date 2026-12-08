@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite";
-import { BlogImageZoom } from "../../web/blog/src/components/blog-image-zoom";
+import { BlogImageZoom } from "../../../web/blog/src/components/blog/blog-image-zoom";
 
 const meta = {
   title: "Blog/Image Zoom",

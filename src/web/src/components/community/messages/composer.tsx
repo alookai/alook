@@ -3,7 +3,7 @@
 import { createElement, forwardRef, useImperativeHandle, useRef, type RefObject } from "react"
 import { isMobile } from "@alook/shared"
 import { PlusCircle, Smile } from "@/components/icons/lucide"
-import { useHydratedClient } from "@/components/community/shell/use-hydrated-client"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useDeferredHandleReplay, useDeferredMount } from "@/hooks/use-deferred-mount"
 import { tid } from "@/lib/community/testids"
 import type { SendAttachment } from "@/lib/community/models/message"

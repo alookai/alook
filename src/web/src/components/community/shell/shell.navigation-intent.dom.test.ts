@@ -34,11 +34,11 @@ vi.mock("@/components/ui/resizable", () => {
   const Panel = ({ children }: { children: ReactNode }) => createElement("div", null, children)
   return { ResizablePanelGroup: Panel, ResizablePanel: Panel, ResizableHandle: () => null }
 })
-vi.mock("./use-hydrated-client", () => ({ useHydratedClient: () => true }))
+vi.mock("@/hooks/use-hydrated-client", () => ({ useHydratedClient: () => true }))
 vi.mock("@/hooks/community/use-running-owned-bots", () => ({
   useRunningOwnedBots: () => ({ runningBots: [] }),
 }))
-vi.mock("@/components/brand/alook-loading/AlookLoading", () => ({ AlookLoading: () => null }))
+vi.mock("@/components/brand/alook-loading/alook-loading", () => ({ AlookLoading: () => null }))
 vi.mock("./server-sidebar-slot", () => ({ ServerSidebarSlot: () => null }))
 vi.mock("./server-rail", () => ({
   ServerRail: ({ onHome }: { onHome: () => void }) => createElement("button", {

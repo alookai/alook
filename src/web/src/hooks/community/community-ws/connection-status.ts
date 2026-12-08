@@ -1,4 +1,4 @@
-import type { UserWsConnectionPhase } from "@/lib/use-user-ws"
+import type { UserWsConnectionPhase } from "@/hooks/use-user-ws"
 import type { CommunityWsConnectionStatus } from "@/stores/community/ws"
 
 export const COMMUNITY_WS_FAILED_AFTER_MS = 30_000

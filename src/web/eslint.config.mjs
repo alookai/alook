@@ -1417,7 +1417,6 @@ const eslintConfig = defineConfig([
       "src/components/brand/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
       "src/components/provider-logo.tsx",
       "src/components/community/bots/webhook-provider-icon.tsx",
-      "src/components/community/shell/animated-alook-logo.tsx",
       "src/components/community/onboarding-tiles/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
       "src/components/home/landing-sky.tsx",
     ],

@@ -1,5 +1,5 @@
 import { currentCommunityEventFixture, messageResourceFixture, resourceBundleFixture } from "@/test/community-resource-fixtures"
-import { getCapturedRuntime } from "./community-ws/test-harness"
+import { getCapturedRuntime } from "../../test/community-ws-harness"
 import { act } from "@/test/react-dom-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { communityKeys } from "@/lib/query-keys"
@@ -14,7 +14,7 @@ import {
   mountHook,
   resetCommunityWsHarness,
   unmountHook,
-} from "./community-ws/test-harness"
+} from "../../test/community-ws-harness"
 import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { registerReadSurface, releaseReadSurface, submitReadIntent } from "./read-coordinator"
 

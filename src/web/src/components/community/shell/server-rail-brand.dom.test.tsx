@@ -4,7 +4,7 @@ import { act, fireEvent } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import * as mobile from "@/hooks/use-mobile"
 import { tid } from "@/lib/community/testids"
-import { AnimatedAlookLogo, transformForProgress } from "./animated-alook-logo"
+import { AnimatedAlookLogo, transformForProgress } from "../../brand/animated-alook-logo"
 import { ServerRail } from "./server-rail"
 
 vi.mock("@/hooks/community/mutations", () => ({

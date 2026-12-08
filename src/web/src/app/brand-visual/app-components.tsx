@@ -36,7 +36,7 @@ import { CreateChannelDialog } from "@/components/community/settings/create-chan
 import { MachineCard } from "@/components/community/machines/machine-card"
 import type { MachineSummary } from "@/lib/community/machines"
 import type { AvatarDraft } from "@/lib/avatar/model"
-import { useAvatarDraftPreview } from "@/lib/avatar/use-avatar-draft-preview"
+import { useAvatarDraftPreview } from "@/hooks/use-avatar-draft-preview"
 import { ForumView } from "@/components/community/channels/forum-view"
 import type { ForumThread } from "@/lib/community/models/message"
 import { renderBotMachineGroup } from "@/components/community/bots/bot-list-machine-group"

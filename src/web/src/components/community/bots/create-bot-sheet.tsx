@@ -23,7 +23,7 @@ import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Button } from "@/components/ui/button"
 import { type AvatarDraft } from "@/components/avatar"
 import { serializeBeamSeed } from "@/lib/avatar/seed-url"
-import { useAvatarDraftPreview } from "@/lib/avatar/use-avatar-draft-preview"
+import { useAvatarDraftPreview } from "@/hooks/use-avatar-draft-preview"
 import { randomBotName } from "@/lib/community/bot-random-name"
 
 import { useMachines } from "@/hooks/community/use-machines"

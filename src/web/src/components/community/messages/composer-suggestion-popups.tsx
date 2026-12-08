@@ -15,7 +15,7 @@ import {
   measureCommunityVirtualizerElement,
   observeCommunityVirtualizerRect,
 } from "@/hooks/community/virtualizer-react-options"
-import { useLatestRef } from "@/hooks/community/use-latest-ref"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import { Avatar } from "../avatar"
 import { ChannelIcon } from "../channels/channel-icon"
 import { nextListScrollTop } from "@/lib/community/popup-scroll"

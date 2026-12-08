@@ -4,7 +4,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useLatestRef } from "@/hooks/community/use-latest-ref"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElement,

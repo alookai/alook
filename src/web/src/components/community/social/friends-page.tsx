@@ -39,7 +39,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { readCommunityProfile } from "@/lib/community/profile-read"
 import { actionableIncomingRequests, compactRequestCount } from "@/lib/community/friend-requests"
 import { useFriendRequestActionState } from "@/hooks/community/use-friend-request-action-state"
-import { useDebouncedValue } from "@/hooks/community/use-debounced-value"
+import { useDebouncedValue } from "@/hooks/use-debounced-value"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElement,

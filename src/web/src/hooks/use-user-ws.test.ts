@@ -14,7 +14,7 @@ import {
   type CommunityContract,
 } from "@alook/shared"
 import type { UseUserWsOptions } from "./use-user-ws"
-import * as schemaLifecycle from "./business-schema-lifecycle"
+import * as schemaLifecycle from "../lib/business-schema-lifecycle"
 
 type TestSdkSession = {
   data: { user: { id: string }; session?: { id: string; userId: string; token: string; expiresAt: Date } } | null

@@ -1,6 +1,6 @@
 "use client"
 
-import { AlookLoading } from "@/components/brand/alook-loading/AlookLoading"
+import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 import { cn } from "@/lib/utils"
 
 export function PageLoadingOverlay({

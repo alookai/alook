@@ -56,7 +56,7 @@ vi.mock("@/lib/community/share-image-session", () => {
 })
 vi.mock("modern-screenshot", () => ({ domToBlob: vi.fn() }))
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
-vi.mock("@/components/community/shell/animated-alook-logo", () => ({
+vi.mock("@/components/brand/animated-alook-logo", () => ({
   AnimatedAlookLogo: (props: React.ComponentProps<"svg">) => React.createElement(
     "svg",
     { ...props, "data-inline-alook-logo": "", viewBox: "0 0 16 16" },

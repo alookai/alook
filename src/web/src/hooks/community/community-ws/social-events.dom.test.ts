@@ -1,6 +1,6 @@
 import { currentCommunityEventFixture, dmListRowFixture } from "@/test/community-resource-fixtures"
 import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
-import { getCapturedRuntime } from "./test-harness"
+import { getCapturedRuntime } from "../../../test/community-ws-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   CommunityFriendBlock,
@@ -30,7 +30,7 @@ import {
   unreadBump,
   seedCanonicalMessages,
   canonicalMessage,
-} from "./test-harness"
+} from "../../../test/community-ws-harness"
 
 const desktopMode = vi.hoisted(() => ({ value: true }))
 const notificationMocks = vi.hoisted(() => ({

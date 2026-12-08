@@ -5,7 +5,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { cloneElement, useLayoutEffect, useRef, useState, type ReactElement } from "react"
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup } from "@/components/ui/swipe-container"
-import { hasOpenInboxChildOverlay } from "@/hooks/use-inbox-outside-dismiss"
+import { hasOpenInboxChildOverlay } from "@/hooks/community/use-inbox-outside-dismiss"
 import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { tid } from "@/lib/community/testids"
 import { COMMUNITY_USER_BAR_HEIGHT_CSS } from "./shell-frame-geometry"

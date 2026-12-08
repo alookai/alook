@@ -46,7 +46,7 @@ vi.mock("@/lib/query-persister", async (importOriginal) => ({ ...await importOri
   },
 }))
 vi.mock("@/lib/community-db/sync", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community-db/sync")>(), installCommunityDbSync: () => () => undefined }))
-import { QueryProvider } from "./QueryProvider"
+import { QueryProvider } from "./query-provider"
 
 beforeEach(() => {
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })

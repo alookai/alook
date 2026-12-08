@@ -484,7 +484,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/brand/alook-loading/AlookLoading.tsx": {
+  "src/web/src/components/brand/alook-loading/alook-loading.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -494,7 +494,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/brand/alook-loading/BotArtwork.tsx": {
+  "src/web/src/components/brand/alook-loading/bot-artwork.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -504,7 +504,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/brand/alook-loading/LoadingFrame.tsx": {
+  "src/web/src/components/brand/alook-loading/loading-frame.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1386,7 +1386,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/onboarding/onboarding-select-dialog.preview.tsx": {
+  "src/web/src/components/community/onboarding/onboarding-select-preview.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2264,7 +2264,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/create-forum-thread.tsx": {
+  "src/web/src/components/community/channels/create-forum-thread.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2648,7 +2648,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/send-stroke-rounded-icon.tsx": {
+  "src/web/src/components/icons/send-stroke-rounded-icon.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3096,7 +3096,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/alook-logo-mark.tsx": {
+  "src/web/src/components/brand/alook-logo-mark.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3106,7 +3106,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/animated-alook-logo.tsx": {
+  "src/web/src/components/brand/animated-alook-logo.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -4025,7 +4025,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/app/c/QueryProvider.tsx": {
+  "src/web/src/app/c/query-provider.tsx": {
     "kind": "environment",
     "examples": [
       {
@@ -4228,7 +4228,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/blog/src/components/deferred-blog-failure.tsx": {
+  "src/web/blog/src/components/blog/deferred-blog-failure.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -6041,7 +6041,7 @@
     "examples": [],
     "reason": "Community route host wiring /c/me/schedule to live read query hooks, bot-chat starter, and router; its full UI renders in ScheduleWorkspace stories."
   },
-  "src/web/blog/src/components/blog-image-zoom.tsx": {
+  "src/web/blog/src/components/blog/blog-image-zoom.tsx": {
     "kind": "direct",
     "examples": [
       {

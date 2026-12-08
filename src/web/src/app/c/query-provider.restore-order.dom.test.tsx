@@ -49,7 +49,7 @@ vi.mock("@/lib/query-persister", async (importOriginal) => {
   }
 })
 
-import { QueryProvider } from "./QueryProvider"
+import { QueryProvider } from "./query-provider"
 import { CommunityRestoreBoundary } from "@/components/community/shell/community-restore-bootstrap"
 import { createCommunityDbRegistry, getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { getCommunityRuntime, useCommunityRuntime } from "@/stores/community/runtime"

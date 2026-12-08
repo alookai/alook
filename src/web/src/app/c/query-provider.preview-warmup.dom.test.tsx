@@ -37,7 +37,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }))
 vi.mock("next-themes", () => ({ useTheme: () => ({ resolvedTheme: "light" }) }))
 vi.mock("@tanstack/react-query-devtools", () => ({ ReactQueryDevtools: () => null }))
 
-import { QueryProvider } from "./QueryProvider"
+import { QueryProvider } from "./query-provider"
 
 const originalInnerHeight = window.innerHeight
 const popoverDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "popover")

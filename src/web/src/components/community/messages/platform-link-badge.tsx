@@ -32,7 +32,7 @@ import type { PlatformLinkKind } from "@/lib/community/platform-link"
 import { matchPlatformLink } from "@/lib/community/platform-link"
 import { cn } from "@/lib/utils"
 import { OpenAILogo } from "@/components/provider-logo"
-import { AlookLogoMark } from "../shell/alook-logo-mark"
+import { AlookLogoMark } from "../../brand/alook-logo-mark"
 import { MessageExternalLink } from "./message-external-link"
 
 const ICONS = {

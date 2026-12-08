@@ -3,9 +3,9 @@ import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { messageResourceFixture, currentCommunityEventFixture } from "@/test/community-resource-fixtures"
 import { botCreationFixture } from "@/test/bot-creation-fixtures"
 import { conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
-import { seedCanonicalFocusedChannel } from "./test-harness"
+import { seedCanonicalFocusedChannel } from "../../../test/community-ws-harness"
 import { act } from "@/test/react-dom-harness"
-import { getCapturedRuntime, seedCanonicalStream, seedCanonicalMessages, canonicalMessage } from "./test-harness"
+import { getCapturedRuntime, seedCanonicalStream, seedCanonicalMessages, canonicalMessage } from "../../../test/community-ws-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   CommunityMessageCreate,
@@ -42,7 +42,7 @@ import {
   resetCommunityWsHarness,
   resetHookMemoization,
   seedCanonicalForumSidebar,
-} from "./test-harness"
+} from "../../../test/community-ws-harness"
 
 const scheduleGapRepairMock = vi.hoisted(() => vi.fn(() => null))
 vi.mock("@/lib/community/message-reconcile", async original => ({

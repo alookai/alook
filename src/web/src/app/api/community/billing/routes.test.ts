@@ -1,7 +1,7 @@
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { createAnalyticsConsentProof } from "@/lib/analytics-consent-server"
+import { createAnalyticsConsentProof } from "@/lib/analytics-consent.server"
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(), owner: vi.fn(), summary: vi.fn(), checkout: vi.fn(),

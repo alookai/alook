@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
-import { openQuickSwitcher, useQuickSwitcherShortcut } from "@/hooks/use-quick-switcher-shortcut"
+import { openQuickSwitcher, useQuickSwitcherShortcut } from "@/hooks/community/use-quick-switcher-shortcut"
 import {
   filterQuickSwitcherItems,
   QuickSwitcherDialog,

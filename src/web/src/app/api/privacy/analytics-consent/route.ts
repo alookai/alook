@@ -10,7 +10,7 @@ import {
   analyticsConsentCookieValue,
   type AnalyticsConsentDecision,
 } from "@/lib/analytics-consent"
-import { createAnalyticsConsentProof } from "@/lib/analytics-consent-server"
+import { createAnalyticsConsentProof } from "@/lib/analytics-consent.server"
 
 function sameOriginUrl(request: NextRequest): URL | null {
   const origin = request.headers.get("Origin")

@@ -20,7 +20,7 @@ import {
 } from "@/lib/community/conversation-dom-contract"
 import { messageScrollBehavior } from "@/lib/community/message-scroll-behavior"
 import { isReadRectVisible } from "@/hooks/community/use-read-observer"
-import { useLatestRef } from "@/hooks/community/use-latest-ref"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import { useConversationFooterSlot } from "./conversation-footer-shell"
 
 const MAX_REMEMBERED_FOLD_GROUPS = 500

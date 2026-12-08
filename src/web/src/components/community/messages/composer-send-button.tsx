@@ -2,7 +2,7 @@ import type { ComponentProps, MouseEventHandler } from "react"
 import { LoaderCircle } from "@/components/icons/lucide"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { SendStrokeRoundedIcon } from "./send-stroke-rounded-icon"
+import { SendStrokeRoundedIcon } from "../../icons/send-stroke-rounded-icon"
 
 export function ComposerSendButton({
   type = "button",

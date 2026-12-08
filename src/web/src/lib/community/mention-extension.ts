@@ -1,4 +1,4 @@
-import { detectChatMentionType } from "./chat-markdown"
+import { detectChatMentionType } from "@alook/shared/chat-markdown"
 import Mention from "@tiptap/extension-mention"
 import type { Editor } from "@tiptap/react"
 import { PluginKey } from "@tiptap/pm/state"

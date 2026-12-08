@@ -20,7 +20,7 @@ import { useFriendsPresence } from "@/hooks/community/use-friends"
 import { useDmMessageSender, type DmSendReceipt } from "@/hooks/community/use-dm-message-sender"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useLatestRef } from "@/hooks/community/use-latest-ref"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElement,

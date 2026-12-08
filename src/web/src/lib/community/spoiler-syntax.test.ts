@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest"
 import { fromMarkdown } from "mdast-util-from-markdown"
 import type { Root, PhrasingContent } from "mdast"
-import { spoilerSyntax, spoilerFromMarkdown, type SpoilerNode } from "./spoiler-syntax"
+import { spoilerSyntax, spoilerFromMarkdown, type SpoilerNode } from "@alook/shared/spoiler-syntax"
 
 function parse(md: string): Root {
   return fromMarkdown(md, {

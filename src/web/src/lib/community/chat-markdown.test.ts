@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { detectChatMentionType, extractChatMentionedUserIds } from "./chat-markdown"
+import { detectChatMentionType, extractChatMentionedUserIds } from "@alook/shared/chat-markdown"
 
 const candidates = [
   { userId: "alice", name: "Alice", discriminator: "0001" },

@@ -23,6 +23,10 @@ const FORBIDDEN_STATIC_PACKAGES: readonly {
     exactOnly: true,
     reason: "Root barrel pulls zod/remark/micromark into `/`; import lightweight subpaths like @alook/shared/mode or @alook/shared/constants.",
   },
+  {
+    specifier: "@alook/shared/chat-markdown",
+    reason: "Chat markdown pipeline must stay isolated from `/`.",
+  },
   { specifier: "motion", reason: "Framer/Motion runtime (~238 KiB raw) must not load eagerly on `/`." },
   { specifier: "framer-motion", reason: "Framer Motion runtime must not load eagerly on `/`." },
   { specifier: "gsap", reason: "GSAP (~70 KiB raw) must be dynamically imported only when paper entrance animation runs." },
@@ -59,7 +63,6 @@ const FORBIDDEN_INTERNAL_PREFIXES: readonly {
   { prefix: "components/icons/lucide.ts", reason: "Animated-icon barrel pulls motion/react; use static `lucide-react` in root shell & landing." },
   { prefix: "lib/community/desktop-system-notification.ts", reason: "Sign-out notification cleanup must be lazy-imported inside signOut." },
   { prefix: "lib/community/mobile-system-notification.ts", reason: "Mobile push cleanup must be lazy-imported inside signOut." },
-  { prefix: "lib/community/chat-markdown.ts", reason: "Chat markdown pipeline must stay isolated from `/`." },
   { prefix: "lib/community/chat-syntax-plugin.ts", reason: "Chat syntax plugin must stay isolated from `/`." },
 ]
 

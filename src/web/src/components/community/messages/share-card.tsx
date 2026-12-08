@@ -22,7 +22,7 @@ import { formatMessageTime } from "@/lib/community/format-time"
 import type { FileAttachment, RenderMsg } from "@/lib/community/models/message"
 import { readCommunityProfile } from "@/lib/community/profile-read"
 import type { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
-import { AnimatedAlookLogo } from "@/components/community/shell/animated-alook-logo"
+import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo"
 
 function shareFileKindMeta(attachment: FileAttachment): {
   label: string

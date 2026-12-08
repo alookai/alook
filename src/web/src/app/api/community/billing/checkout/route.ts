@@ -4,7 +4,7 @@ import { cookieHumanAuthPolicy } from "@/lib/middleware/auth"
 import { getPrimaryDb } from "@/lib/db"
 import { billingClient, billingFailure, billingResponse } from "@/lib/billing/client"
 import { createCheckout } from "@/lib/billing/service"
-import { readCheckoutAnalyticsConsent } from "@/lib/analytics-consent-server"
+import { readCheckoutAnalyticsConsent } from "@/lib/analytics-consent.server"
 
 export const POST = withAuth(cookieHumanAuthPolicy, async (req, ctx) => {
   const parsed = BillingCheckoutRequestSchema.safeParse(await req.json().catch(() => null))

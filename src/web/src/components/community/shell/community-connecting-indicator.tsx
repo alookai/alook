@@ -1,6 +1,6 @@
 "use client"
 
-import { AlookLoading } from "@/components/brand/alook-loading/AlookLoading"
+import { AlookLoading } from "@/components/brand/alook-loading/alook-loading"
 
 export function CommunityConnectingIndicator({ titleId }: { titleId?: string }) {
   return (

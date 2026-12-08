@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   useDefaultLayout: vi.fn(),
 }))
 
-vi.mock("@/components/brand/alook-loading/AlookLoading", () => ({ AlookLoading: () => null }))
+vi.mock("@/components/brand/alook-loading/alook-loading", () => ({ AlookLoading: () => null }))
 
 vi.mock("react-resizable-panels", () => ({
   useDefaultLayout: (options: unknown) => { mocks.useDefaultLayout(options); return ({

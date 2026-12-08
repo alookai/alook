@@ -10,7 +10,7 @@ import {
   GA4_SESSION_ID_METADATA,
   parseGaClientId,
   parseGaSessionId,
-} from "@/lib/analytics-consent-server"
+} from "@/lib/analytics-consent.server"
 
 const GA_TIMEOUT_MS = 2_500
 const MAX_VALIDATION_MESSAGES = 10

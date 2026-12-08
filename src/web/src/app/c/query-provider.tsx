@@ -28,7 +28,7 @@ import { useSelector } from "@tanstack/react-store"
 import { isRejectedSession } from "@/lib/session-rejection"
 import { useSession, currentSessionViewer } from "@/lib/auth-client"
 import { useRouter } from "next/navigation"
-import { usePersistedAccountLifecycle } from "@/lib/use-persisted-account-lifecycle"
+import { usePersistedAccountLifecycle } from "@/hooks/use-persisted-account-lifecycle"
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { bindAccountLocalStorageOwner } from "@/lib/community/account-local-storage"
 import {

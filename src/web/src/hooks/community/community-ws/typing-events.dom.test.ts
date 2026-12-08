@@ -1,6 +1,6 @@
 import { messageProfilesFixture } from "@/test/community-resource-fixtures"
 import { currentCommunityEventFixture, messageResourceFixture } from "@/test/community-resource-fixtures"
-import { getCapturedRuntime } from "./test-harness"
+import { getCapturedRuntime } from "../../../test/community-ws-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { CommunityMessageCreate, CommunityTypingStart } from "@alook/shared"
 import { act } from "@/test/react-dom-harness"
@@ -19,7 +19,7 @@ import {
   resetCommunityWsHarness,
   resetHookMemoization,
   seedCanonicalThread,
-} from "./test-harness"
+} from "../../../test/community-ws-harness"
 
 beforeEach(resetCommunityWsHarness)
 afterEach(cleanupCommunityWsHarness)

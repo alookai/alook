@@ -28,7 +28,7 @@ import {
   isPhotoAvatarUrl,
 } from "@/components/avatar"
 import { serializeBeamSeed, parseBeamSeed } from "@/lib/avatar/seed-url"
-import { useAvatarDraftPreview } from "@/lib/avatar/use-avatar-draft-preview"
+import { useAvatarDraftPreview } from "@/hooks/use-avatar-draft-preview"
 import { useUpdateBot, useUploadBotAvatar, type BotSummary } from "@/hooks/community/use-bots"
 import { useMachines } from "@/hooks/community/use-machines"
 import { BotFormFields } from "./bot-form-fields"

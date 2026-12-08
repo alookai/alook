@@ -21,7 +21,7 @@ import { captureCommunityLiveSnapshotToken, publishCommunityLiveSnapshot } from 
 const backend = vi.hoisted(() => { const transport = vi.fn(); vi.stubGlobal("fetch", transport); return transport })
 const navigation = vi.hoisted(() => ({ replace: vi.fn() }))
 vi.mock("next/navigation", () => ({ usePathname: () => "/c/me/machines", useSearchParams: () => new URLSearchParams(), useRouter: () => ({ replace: navigation.replace }), notFound: vi.fn() }))
-vi.mock("@/components/community/shell/use-hydrated-client", () => ({ useHydratedClient: () => true }))
+vi.mock("@/hooks/use-hydrated-client", () => ({ useHydratedClient: () => true }))
 vi.mock("@/components/authenticated-context-menu-boundary", () => ({ AuthenticatedContextMenuBoundary: ({ children }: React.PropsWithChildren) => children }))
 vi.mock("@/components/authenticated-native-oauth-cleanup", () => ({ AuthenticatedNativeOauthCleanup: () => null }))
 vi.mock("@/components/signup-tracker", () => ({ SignupTracker: () => null }))
@@ -30,7 +30,7 @@ vi.mock("@/app/c/community-shell", () => ({ CommunityShell: ({ currentUser, chil
 vi.mock("@tanstack/react-query-devtools", () => ({ ReactQueryDevtools: () => null }))
 import { authClient, currentSessionViewer } from "@/lib/auth-session"
 import { CommunityLayoutClient } from "./community-layout-client"
-import { QueryProvider } from "./QueryProvider"
+import { QueryProvider } from "./query-provider"
 
 type Owner = { registry: CommunityDbRegistry; createServer: ReturnType<typeof useCreateServer>; application: ReturnType<typeof useApplicationOwner>; logout: ReturnType<typeof useAccountSignOut> }
 const owners = new Map<string, Owner>()

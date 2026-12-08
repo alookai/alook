@@ -33,7 +33,7 @@ import type { MachineBackendQuota, MachineSummary } from "@/hooks/community/use-
 import type { BugReportPhase } from "@/hooks/community/use-bot-bug-report"
 import type { AuditEvent } from "@/hooks/community/use-bot-audit-log"
 import type { AvatarDraft } from "@/lib/avatar/model"
-import { useAvatarDraftPreview } from "@/lib/avatar/use-avatar-draft-preview"
+import { useAvatarDraftPreview } from "@/hooks/use-avatar-draft-preview"
 import { communityKeys } from "@/lib/query-keys"
 import { DEMO_PROFILES } from "@/components/home/landing-interactive-shell-data"
 import { Fixtures, Specimen } from "./app-components"

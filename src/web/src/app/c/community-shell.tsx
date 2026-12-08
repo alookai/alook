@@ -15,7 +15,7 @@ import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useEffect, useLayoutEffect, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
 
-import { QueryProvider } from "./QueryProvider"
+import { QueryProvider } from "./query-provider"
 import {
   CurrentUserProvider,
   type CurrentUserIdentity,

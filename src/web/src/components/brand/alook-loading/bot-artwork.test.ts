@@ -1,7 +1,7 @@
 import { Fragment, createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
-import { artworkByFace, type FaceKind } from "./BotArtwork"
+import { artworkByFace, type FaceKind } from "./bot-artwork"
 
 function renderFace(face: FaceKind) {
   return renderToStaticMarkup(createElement(Fragment, null, artworkByFace[face](1, 16)))

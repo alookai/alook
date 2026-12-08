@@ -6,7 +6,7 @@ import { act, renderHook, type RenderHookResult } from "@/test/react-dom-harness
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { CommunityChannelResourceSchema, type CommunityMessageCreate } from "@alook/shared"
 import { vi } from "vitest"
-import type { UseUserWsOptions, UserWsConnectionPhase } from "@/lib/use-user-ws"
+import type { UseUserWsOptions, UserWsConnectionPhase } from "@/hooks/use-user-ws"
 import {
   createCommunityDbRegistry,
   registerCommunityDbRegistry,
@@ -67,7 +67,7 @@ export let capturedUseUserWsOptions: UseUserWsOptions | undefined
 let stableSend: ReturnType<typeof vi.fn> = vi.fn()
 let stableReconnectNow: ReturnType<typeof vi.fn> = vi.fn()
 export let useUserWsCallCount = 0
-vi.mock("@/lib/use-user-ws", () => ({
+vi.mock("@/hooks/use-user-ws", () => ({
   useUserWs: (onMessage: (msg: unknown, assertCurrent?: () => void) => void | Promise<void>, options?: UseUserWsOptions) => {
     useUserWsCallCount += 1
     capturedOnMessage = (message, assertCurrent) => {
@@ -139,7 +139,7 @@ function ownerWrapper({ children }: { children: ReactNode }) {
 }
 
 export async function mountHook(options?: { viewerUserId?: string | null } & Record<string, unknown>) {
-  const mod = await import("../use-community-ws")
+  const mod = await import("../hooks/community/use-community-ws")
   await act(async () => {
     if (renderedHook) renderedHook.rerender(options)
     else {
@@ -154,7 +154,7 @@ export async function mountHook(options?: { viewerUserId?: string | null } & Rec
 }
 
 export async function mountAdditionalHook(options?: Parameters<typeof mountHook>[0]) {
-  const mod = await import("../use-community-ws")
+  const mod = await import("../hooks/community/use-community-ws")
   const hook = renderHook((props) => mod.useCommunityWs(props), { initialProps: options, wrapper: ownerWrapper })
   additionalHooks.push(hook)
   return hook.result.current

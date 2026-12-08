@@ -8,7 +8,7 @@ import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
 import { DOCUMENT_UPDATE_AVAILABLE, WORKER_VERSION_PROBE, isBusinessDocumentPath, isCurrentBusinessDocument, probeBusinessIdentity } from "@/lib/service-worker/business-upgrade"
 import { WEB_BUILD_ID } from "@/lib/web-build"
 import { listenNativeWindowLifecycle } from "@/lib/native-window-lifecycle"
-import { AnimatedAlookLogo } from "@/components/community/shell/animated-alook-logo"
+import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo"
 import { Button } from "@/components/ui/button"
 import { tid } from "@/lib/community/testids"
 
