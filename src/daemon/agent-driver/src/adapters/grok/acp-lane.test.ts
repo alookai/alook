@@ -1,11 +1,17 @@
-import { EventEmitter } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AdapterEvent, SpawnedProcessHandle } from "../../internal/adapter.js";
 import { createAgentDriverSdk } from "../../sdk.js";
+import {
+  collectLaneEvents as eventsFrom,
+  createFakeAcpProcess,
+  failJsonRpc,
+  respondJsonRpc as respond,
+  sendJsonRpc as send,
+  type FakeAcpProcess as FakeProcess,
+  type RpcMessage,
+} from "../../testing/acp-harness.js";
 import { fakeLaunchContext } from "../../testing/adapter-fixture.js";
 import { createFakeAgentDriverHost } from "../../testing/fake-host.js";
 import { GrokAcpLane } from "./acp-lane.js";
@@ -18,46 +24,12 @@ vi.mock("../../internal/killTree.js", async () => {
   return { ...actual, killProcessTree };
 });
 
-type RpcMessage = Record<string, unknown>;
-type FakeProcess = SpawnedProcessHandle & {
-  stdout: PassThrough;
-  stderr: PassThrough;
-  stdin: PassThrough;
-  emit(event: string, ...args: unknown[]): boolean;
-};
-
 function fakeProcess(onMessage: (process: FakeProcess, message: RpcMessage) => void): FakeProcess {
-  const process = Object.assign(new EventEmitter(), {
-    stdout: new PassThrough(),
-    stderr: new PassThrough(),
-    stdin: new PassThrough(),
-    pid: undefined,
-    exitCode: null,
-    signalCode: null,
-    kill: vi.fn(() => true),
-  }) as unknown as FakeProcess;
-  let buffer = "";
-  process.stdin.on("data", (chunk) => {
-    buffer += chunk.toString();
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      if (line.trim()) onMessage(process, JSON.parse(line) as RpcMessage);
-    }
-  });
-  return process;
-}
-
-function send(process: FakeProcess, message: RpcMessage): void {
-  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
-}
-
-function respond(process: FakeProcess, request: RpcMessage, result: unknown): void {
-  send(process, { id: request.id, result });
+  return createFakeAcpProcess({ onMessage, kill: vi.fn(() => true) });
 }
 
 function fail(process: FakeProcess, request: RpcMessage, message: string, code = -32000): void {
-  send(process, { id: request.id, error: { code, message } });
+  failJsonRpc(process, request, message, { code });
 }
 
 const modelState = {
@@ -78,13 +50,6 @@ function context(overrides: Record<string, unknown> = {}) {
     config: { runtimeConfig: { model: { kind: "default" } } },
     ...overrides,
   });
-}
-
-function eventsFrom(lane: GrokAcpLane): AdapterEvent[] {
-  const events: AdapterEvent[] = [];
-  lane.on("runtime_event", (event) => events.push(event));
-  lane.on("error", () => {});
-  return events;
 }
 
 function installServer(options: {

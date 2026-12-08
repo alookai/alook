@@ -1,4 +1,5 @@
 import type { ProviderQuotaSnapshot } from "@alook/shared"
+import { setBoundedMapEntry } from "./bounded-map"
 
 const MAX_QUOTA_COALESCE_TTL_MS = 60_000
 const DEFAULT_MAX_QUOTA_CACHE_ENTRIES = 64
@@ -82,17 +83,15 @@ export class QuotaPersistenceCache {
     quotaDay: string,
     nowMs = Date.now(),
   ): void {
-    const k = this.key(machineId, snapshot.agentBackendId)
-    if (this.entries.has(k)) this.entries.delete(k)
-    this.entries.set(k, {
-      fingerprint: buildQuotaPersistenceFingerprint(machineId, snapshot, quotaDay),
-      persistedAtMs: nowMs,
-    })
-    while (this.entries.size > this.maxEntries) {
-      const oldest = this.entries.keys().next().value
-      if (oldest === undefined) break
-      this.entries.delete(oldest)
-    }
+    setBoundedMapEntry(
+      this.entries,
+      this.key(machineId, snapshot.agentBackendId),
+      {
+        fingerprint: buildQuotaPersistenceFingerprint(machineId, snapshot, quotaDay),
+        persistedAtMs: nowMs,
+      },
+      this.maxEntries,
+    )
   }
 
   clear(): void {

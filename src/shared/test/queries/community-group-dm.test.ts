@@ -30,7 +30,7 @@ import { markMessage } from "../../src/db/queries/community/mark";
 import { deleteChannelWithMedia } from "../../src/db/queries/community/delete-media";
 import { listEligibleUnreadGroupDms } from "../../src/db/queries/community/inbox";
 import {
-  listAccessVisibleChannelIdsForUser,
+  listAccessVisibleAnchorScopeForUser,
   resolveUnreadNoticeChannel,
   toAgentMessages,
 } from "../../src/db/queries/community/agent-inbox";
@@ -311,9 +311,8 @@ describe("group_dm D1 queries & ref syntax", () => {
     // Agent inbox sees group + child thread and emits /.group/<id> & /.group/<id>/#<seq>
     const botGroupIds = await listGroupDmChannelIdsForUser(db, "u_bot");
     expect(botGroupIds).toEqual([group.id]);
-    const allVisible = await listAccessVisibleChannelIdsForUser(db, "u_bot");
-    expect(allVisible).toContain(group.id);
-    expect(allVisible).toContain(thread.id);
+    const botScope = await listAccessVisibleAnchorScopeForUser(db, "u_bot");
+    expect(botScope.anchorChannelIds).toContain(group.id);
 
     expect(await resolveUnreadNoticeChannel(db, { channelId: group.id }, "u_bot")).toBe("/.group/grp00004");
     expect(await resolveUnreadNoticeChannel(db, { channelId: thread.id }, "u_bot")).toBe("/.group/grp00004/#1");

@@ -5,6 +5,7 @@ import type {
   LocalPagePreviewResult,
 } from "./pageLocalPreview.js";
 import { withTransientMutationRetry } from "./transientMutationRetry.js";
+import { silentCommand } from "./commandHelpers.js";
 import { registerPlatformCommands } from "./platform.js";
 import { registerScheduleCommands } from "./schedule.js";
 import { registerUseCommands } from "./use.js";
@@ -888,6 +889,25 @@ async function cmdCommit(opts: Record<string, unknown>, stdin: CliInputStream): 
   return await getApi().commit(request);
 }
 
+async function executePageLocal(forwarded: string[], stdin: CliInputStream): Promise<void> {
+  if (forwarded.length === 0) {
+    throw new CliError("page local: pass a local Open Artifact subcommand and arguments (e.g. check <dir>)");
+  }
+  const { ensurePageRuntime, runPageLocalCli } = await import("./pageRuntime.js");
+  const runtime = await ensurePageRuntime();
+  const result = await runPageLocalCli(runtime, forwarded, {
+    ...(stdin.isTTY ? {} : { stdinStream: stdin }),
+  });
+  if (result.exitCode !== 0) {
+    printEnvelope({
+      error: result.stderr.trim() || result.stdout.trim() || `page local exited with code ${result.exitCode}`,
+      code: `EXIT_${result.exitCode}`,
+    });
+    return;
+  }
+  printEnvelope({ success: result });
+}
+
 function buildProgram(stdin: CliInputStream): Command {
   const program = new Command("alook")
     .description("agent CLI")
@@ -898,6 +918,11 @@ function buildProgram(stdin: CliInputStream): Command {
     })
     .option("--agent <id>", "agent identity (or ALOOK_AGENT_ID env)");
 
+  const jsonAction = (handler: (opts: Record<string, unknown>) => Promise<unknown>) =>
+    async function (this: Command) {
+      printEnvelope({ success: await handler({ ...program.opts(), ...this.opts() }) });
+    };
+
   registerPlatformCommands(program, getApi, printEnvelope, async () => {
     const { BOT_FEEDBACK_MAX_BYTES } = await import("@alook/shared");
     return readLiteralInput({ command: "platform feedback", stdinSelected: true, stdin, maxBytes: BOT_FEEDBACK_MAX_BYTES });
@@ -906,12 +931,9 @@ function buildProgram(stdin: CliInputStream): Command {
   registerUseCommands(program, printEnvelope);
 
   registerPiiCommands(program, printEnvelope);
-  const message = program.command("message").description("message operations").exitOverride();
-  message.configureOutput({ writeOut: () => {}, writeErr: () => {} });
+  const message = silentCommand(program, "message", "message operations");
 
-  message
-    .command("send")
-    .description("send a message to a channel, DM, temporary group chat, thread, or external IM reply ref")
+  silentCommand(message, "send", "send a message to a channel, DM, temporary group chat, thread, or external IM reply ref")
     .option("--target <ref>", "destination (path-style ref, e.g. /demo-workspace#1234/general, /.dm/alice#0001, or /.group/<id>)")
     .option(
       "--external-ref <ref>",
@@ -942,23 +964,15 @@ function buildProgram(stdin: CliInputStream): Command {
       "--unfollow",
       "remove this channel from your server-persisted followed set after send commits (errors 409 if not followed)",
     )
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdMessageSend({ ...globalOpts, ...localOpts }, stdin);
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction((opts) => cmdMessageSend(opts, stdin)));
 
-  const pageCommand = program.command("page").description("read or change a published Page through its native file or editor actions")
+  const pageCommand = silentCommand(program, "page", "read or change a published Page through its native file or editor actions")
     .option("--id <id>", "Page id from upload or a message card")
     .option(
       "--stdin",
       'operation JSON on stdin: {"kind":"manifest"}, {"kind":"read","path":"..."}, {"kind":"write","writes":[{"path":"...","content":"<base64>","if_match":"<etag>|null"}]} (read first; use null for new files), {"kind":"actions"}, or {"kind":"action","name":"...","args":{...}}',
     )
     .option("--out <path>", "write a read operation's base64 file response to this local path")
-    .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const opts = this.opts();
       if (!opts.id || !opts.stdin) throw new CliError("page: --id and --stdin are required for operations");
@@ -974,10 +988,9 @@ function buildProgram(stdin: CliInputStream): Command {
       } else printEnvelope({ success: result });
     });
 
-  pageCommand.command("guide").description("ensure the shared Open Artifact runtime (~/.alook/page-runtime/) and read the official authoring SKILL.md and reference docs for any of the 9 Page artifact types")
+  silentCommand(pageCommand, "guide", "ensure the shared Open Artifact runtime (~/.alook/page-runtime/) and read the official authoring SKILL.md and reference docs for any of the 9 Page artifact types")
     .option("--type <type>", "artifact type: docs, slides, sheets, whiteboard, design, data, motion, design-system, or page")
     .option("--ref <file>", "reference markdown filename under the type's reference/ folder (requires --type)")
-    .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const opts = this.opts();
       if (opts.ref && !opts.type) throw new CliError("page guide: --ref requires --type <type>");
@@ -986,32 +999,16 @@ function buildProgram(stdin: CliInputStream): Command {
       printEnvelope({ success: await readPageGuide(runtime, opts.type as string | undefined, opts.ref as string | undefined) });
     });
 
-  pageCommand.command("local [args...]").description("run a local Open Artifact authoring or validation command (create, update, read, batch, write-db, read-db, check, generate, upload, info) via the cached runtime; forwards piped stdin (e.g. - <<'EOF') and upstream flags verbatim")
+  silentCommand(pageCommand, "local [args...]", "run a local Open Artifact authoring or validation command (create, update, read, batch, write-db, read-db, check, generate, upload, info) via the cached runtime; forwards piped stdin (e.g. - <<'EOF') and upstream flags verbatim")
     .allowUnknownOption()
     .allowExcessArguments()
-    .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command, rawArgs: string[]) {
-      const forwarded = Array.isArray(rawArgs) ? rawArgs : [];
-      if (forwarded.length === 0) throw new CliError("page local: pass a local Open Artifact subcommand and arguments (e.g. check <dir>)");
-      const { ensurePageRuntime, runPageLocalCli } = await import("./pageRuntime.js");
-      const runtime = await ensurePageRuntime();
-      const result = await runPageLocalCli(runtime, forwarded, {
-        ...(stdin.isTTY ? {} : { stdinStream: stdin }),
-      });
-      if (result.exitCode !== 0) {
-        printEnvelope({
-          error: result.stderr.trim() || result.stdout.trim() || `page local exited with code ${result.exitCode}`,
-          code: `EXIT_${result.exitCode}`,
-        });
-        return;
-      }
-      printEnvelope({ success: result });
+      await executePageLocal(Array.isArray(rawArgs) ? rawArgs : [], stdin);
     });
 
-  pageCommand.command("preview").description("render a local Page directory (all 9 types) at 16:10, save a screenshot to --out, and automatically shut down the temporary browser and local server")
+  silentCommand(pageCommand, "preview", "render a local Page directory (all 9 types) at 16:10, save a screenshot to --out, and automatically shut down the temporary browser and local server")
     .requiredOption("--dir <directory>", "local artifact directory")
     .option("--out <path>", "required destination image path for the rendered 16:10 screenshot")
-    .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const outPath = this.opts().out ?? pageCommand.opts().out;
       if (!outPath) throw new CliError("page preview: --out <path> is required");
@@ -1019,334 +1016,148 @@ function buildProgram(stdin: CliInputStream): Command {
       printEnvelope({ success: await writeLocalPagePreviewFile(String(this.opts().dir), String(outPath)) });
     });
 
-  pageCommand.command("upload").description("validate and auto-zip a local artifact directory (auto-detects doc/doc.json, sheet/sheet.json, project/deck.json, db/board/meta.json, or root .artifact.json; generic page requires .artifact.json + index.html; auto-excludes .git, node_modules, .DS_Store, _agent; rejects symlinks; limits: 16 MiB compressed, 32 MiB unpacked, 2,000 files), capture its 16:10 homepage cover locally before upload (or use --cover), and return its reusable live Page id")
+  silentCommand(pageCommand, "upload", "validate and auto-zip a local artifact directory (auto-detects doc/doc.json, sheet/sheet.json, project/deck.json, db/board/meta.json, or root .artifact.json; generic page requires .artifact.json + index.html; auto-excludes .git, node_modules, .DS_Store, _agent; rejects symlinks; limits: 16 MiB compressed, 32 MiB unpacked, 2,000 files), capture its 16:10 homepage cover locally before upload (or use --cover), and return its reusable live Page id")
     .requiredOption("--dir <directory>", "directory containing .artifact.json and artifact files")
     .option("--cover <image>", "optional 16:10 cover image override (PNG, JPEG or WebP, max 2 MiB); auto-rendered locally before upload when omitted")
-    .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       printEnvelope({ success: await uploadPageDirectory(getApi(), agentId(program.opts()), String(this.opts().dir), this.opts().cover as string | undefined) });
     });
 
-  pageCommand.command("list").description("list Pages created by this bot, including unused uploads; return the total and message counts")
+  silentCommand(pageCommand, "list", "list Pages created by this bot, including unused uploads; return the total and message counts")
     .option("--limit <n>", "page size, 1..100 (default 50)").option("--cursor <cursor>", "nextCursor from the previous result")
-    .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const opts = this.opts();
       const limit = opts.limit === undefined ? undefined : Number(opts.limit);
       if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) throw new CliError("page list: --limit must be an integer from 1 to 100");
       printEnvelope({ success: await getApi().pageList({ ...(limit === undefined ? {} : { limit }), ...(opts.cursor ? { cursor: String(opts.cursor) } : {}) }) });
     });
-  pageCommand.command("delete").description("permanently delete a Page created by this bot, destroy its cloud data and cover, and unlink all messages (deleting a message removes only that link)")
+
+  silentCommand(pageCommand, "delete", "permanently delete a Page created by this bot, destroy its cloud data and cover, and unlink all messages (deleting a message removes only that link)")
     .option("--id <id>", "required Page id to delete")
-    .exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const id = this.opts().id ?? pageCommand.opts().id;
       if (!id) throw new CliError("page delete: --id is required");
       printEnvelope({ success: await getApi().pageDelete({ id: String(id) }) });
     });
 
-  const property = message.command("property").description("message property operations").exitOverride();
-  property.configureOutput({ writeOut: () => {}, writeErr: () => {} });
+  const property = silentCommand(message, "property", "message property operations");
 
-  property
-    .command("set")
-    .description("add a supported property value to a message")
+  silentCommand(property, "set", "add a supported property value to a message")
     .requiredOption("--target <ref>", "full message ref")
     .requiredOption(
       "--json <json>",
       'property JSON: emoji {"type":"emoji","value":"👍"} (text/DM/thread), tag {"type":"tag","value":["bug"]} or reserved "archived" (forum openers), mark {"type":"mark","value":true,"note":"..."} (shared across bots; note <= 10 KiB UTF-8, omit to keep, null to clear)',
     )
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const result = await cmdMessagePropertySet({ ...program.opts(), ...this.opts() });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdMessagePropertySet));
 
-  property
-    .command("list")
-    .description("list current properties and supported capabilities")
+  silentCommand(property, "list", "list current properties and supported capabilities")
     .requiredOption("--target <ref>", "full message ref")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const result = await cmdMessagePropertyList({ ...program.opts(), ...this.opts() });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdMessagePropertyList));
 
-  property
-    .command("remove")
-    .description("remove a supported property value from a message")
+  silentCommand(property, "remove", "remove a supported property value from a message")
     .requiredOption("--target <ref>", "full message ref")
     .requiredOption(
       "--json <json>",
       'property JSON to remove: emoji {"type":"emoji","value":"👍"}, tag {"type":"tag","value":["bug"]} or "archived" (forum openers), or mark {"type":"mark","value":true}',
     )
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const result = await cmdMessagePropertyRemove({ ...program.opts(), ...this.opts() });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdMessagePropertyRemove));
 
-  const mark = message.command("mark").description("global durable-mark queries").exitOverride();
-  mark.configureOutput({ writeOut: () => {}, writeErr: () => {} });
+  const mark = silentCommand(message, "mark", "global durable-mark queries");
+  silentCommand(mark, "list", "list all currently visible marked messages").action(jsonAction(cmdMessageMarkList));
 
-  mark
-    .command("list")
-    .description("list all currently visible marked messages")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const result = await cmdMessageMarkList({ ...program.opts(), ...this.opts() });
-      printEnvelope({ success: result });
-    });
+  const attachment = silentCommand(message, "attachment", "attachment operations");
 
-  const attachment = message.command("attachment").description("attachment operations").exitOverride();
-  attachment.configureOutput({ writeOut: () => {}, writeErr: () => {} });
-
-  attachment
-    .command("upload")
-    .description("upload a local file and get its reusable attachment id")
+  silentCommand(attachment, "upload", "upload a local file and get its reusable attachment id")
     .option("--target <ref>", "optional legacy target (channel, DM, or thread ref)")
     .option("--file <path>", "local file to upload")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdAttachmentUpload({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdAttachmentUpload));
 
-  attachment
-    .command("download")
-    .description("download an attachment you can read by id to disk, including your own unsent uploads")
+  silentCommand(attachment, "download", "download an attachment you can read by id to disk, including your own unsent uploads")
     .option("--id <id>", "attachment id (from inbox pull / send response)")
     .option("--out <path>", "explicit output path (default: /tmp/alook-attachments/<agent>/<id>/<filename>)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdAttachmentDownload({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdAttachmentDownload));
 
-  const inbox = program.command("inbox").description("inbox operations").exitOverride();
-  inbox.configureOutput({ writeOut: () => {}, writeErr: () => {} });
-
-  inbox
-    .command("pull")
-    .description("fetch unread messages from all channels and advance their read waterlines")
+  const inbox = silentCommand(program, "inbox", "inbox operations");
+  silentCommand(inbox, "pull", "fetch unread messages from all channels and advance their read waterlines")
     .option("--max <n>", "max messages to return")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdInboxPull({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdInboxPull));
 
-  const server = program.command("server").description("server operations").exitOverride();
-  server.configureOutput({ writeOut: () => {}, writeErr: () => {} });
+  const server = silentCommand(program, "server", "server operations");
+  silentCommand(server, "list", "list servers this agent is a member of").action(jsonAction(cmdServerList));
 
-  server
-    .command("list")
-    .description("list servers this agent is a member of")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdServerList({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
-
-  server
-    .command("member")
-    .description("list members of a server (paginated; each member carries online + status)")
+  silentCommand(server, "member", "list members of a server (paginated; each member carries online + status)")
     .option("--server <handle>", "server name#discriminator handle (from `server list`)")
     .option("--limit <n>", "max members per page")
     .option("--cursor <cursor>", "opaque cursor from a prior page's response (omit for the first page)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdServerMember({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdServerMember));
 
-  server
-    .command("join")
-    .description("join a server via an invite link or token")
+  silentCommand(server, "join", "join a server via an invite link or token")
     .option("--invite <link>", "invite URL or bare token")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdServerJoin({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdServerJoin));
 
-  server
-    .command("leave")
-    .description("leave a server you belong to (server owners cannot leave)")
+  silentCommand(server, "leave", "leave a server you belong to (server owners cannot leave)")
     .option("--server <handle>", "server name#NNNN handle (from `server list`)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdServerLeave({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdServerLeave));
 
-  const channel = program.command("channel").description("channel operations").exitOverride();
-  channel.configureOutput({ writeOut: () => {}, writeErr: () => {} });
+  const channel = silentCommand(program, "channel", "channel operations");
 
-  channel
-    .command("list")
-    .description("list top-level channels visible to this agent in one server (or pass --server .group for temporary group chats)")
+  silentCommand(channel, "list", "list top-level channels visible to this agent in one server (or pass --server .group for temporary group chats)")
     .option("--server <handle>", "server name#discriminator handle (from `server list`) or `.group` for temporary group chats")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdChannelList({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdChannelList));
 
-  channel
-    .command("history")
-    .description("fetch a page of messages from a channel, thread, DM, or group chat")
+  silentCommand(channel, "history", "fetch a page of messages from a channel, thread, DM, or group chat")
     .option("--channel <ref>", "channel/thread/DM/group ref (path-style)")
     .option("--before <seq>", "messages before this seq")
     .option("--after <seq>", "messages after this seq")
     .option("--around <seq>", "messages around this seq")
     .option("--limit <n>", "max messages to return")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdChannelHistory({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdChannelHistory));
 
-  channel
-    .command("member")
-    .description("fetch the followed members of a channel, temporary group chat (/.group/<id>), or thread; public channels return a hint pointing at `alook server member`")
+  silentCommand(channel, "member", "fetch the followed members of a channel, temporary group chat (/.group/<id>), or thread; public channels return a hint pointing at `alook server member`")
     .option("--channel <ref>", "channel/thread/group ref (path-style)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdChannelMember({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdChannelMember));
 
-  channel
-    .command("leave")
-    .description("leave a thread, temporary group chat, or private channel/forum (public channels require leaving the server; 1:1 DMs cannot be left)")
+  silentCommand(channel, "leave", "leave a thread, temporary group chat, or private channel/forum (public channels require leaving the server; 1:1 DMs cannot be left)")
     .option("--channel <ref>", "channel/thread/group ref (path-style)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdChannelLeave({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdChannelLeave));
 
-  const friend = program.command("friend").description("friend operations").exitOverride();
-  friend.configureOutput({ writeOut: () => {}, writeErr: () => {} });
+  const friend = silentCommand(program, "friend", "friend operations");
 
-  friend
-    .command("request")
-    .description("send a friend request by handle (owner approves in DM -> pending; same-owner sibling bots auto-accept)")
+  silentCommand(friend, "request", "send a friend request by handle (owner approves in DM -> pending; same-owner sibling bots auto-accept)")
     .option("--username <name#0042>", "the target's global handle, e.g. Alice#0042")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdFriendRequest({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdFriendRequest));
 
-  friend
-    .command("list")
-    .description("list your friends and pending requests (accepted, pendingOutgoing, pendingIncoming)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdFriendList({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+  silentCommand(friend, "list", "list your friends and pending requests (accepted, pendingOutgoing, pendingIncoming)")
+    .action(jsonAction(cmdFriendList));
 
-  friend
-    .command("remove")
-    .description("remove an accepted external friend or cancel your outgoing friend request by handle")
+  silentCommand(friend, "remove", "remove an accepted external friend or cancel your outgoing friend request by handle")
     .option("--username <name#0042>", "the target's global handle, e.g. Alice#0042")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const localOpts = this.opts();
-      const globalOpts = program.opts();
-      const result = await cmdFriendRemove({ ...globalOpts, ...localOpts });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdFriendRemove));
 
-  const setting = program.command("setting").description("account settings").exitOverride();
-  setting.configureOutput({ writeOut: () => {}, writeErr: () => {} });
+  const setting = silentCommand(program, "setting", "account settings");
 
-  setting
-    .command("profile")
-    .description("update your public bio and/or avatar (at least one flag is required)")
+  silentCommand(setting, "profile", "update your public bio and/or avatar (at least one flag is required)")
     .option("--set-bio <text>", "set public bio; pass an empty string to clear it")
     .option("--set-avatar <path>", "upload a png, jpeg, webp, or gif avatar")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async function (this: Command) {
-      const result = await cmdSettingProfile({ ...program.opts(), ...this.opts() });
-      printEnvelope({ success: result });
-    });
+    .action(jsonAction(cmdSettingProfile));
 
-  program
-    .command("commit")
-    .description("record memory review in .commits.jsonl, then reset; log max 10 KiB UTF-8")
+  silentCommand(program, "commit", "record memory review in .commits.jsonl, then reset; log max 10 KiB UTF-8")
     .option("--file <file>", "read the required memory-review log from a UTF-8 file")
     .option("--stdin", "read the required log from piped stdin (max 10 KiB UTF-8)")
     .option("--no-reset", "record the review and continue the current session")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
-      const result = await cmdCommit(this.opts(), stdin);
-      printEnvelope({ success: result });
+      printEnvelope({ success: await cmdCommit(this.opts(), stdin) });
     });
 
-  const daemon = program.command("daemon").description("daemon operations").exitOverride();
-  daemon.configureOutput({ writeOut: () => {}, writeErr: () => {} });
+  const daemon = silentCommand(program, "daemon", "daemon operations");
 
-  daemon
-    .command("start")
-    .description("start the daemon (connects to server, manages agent lifecycles)")
+  silentCommand(daemon, "start", "start the daemon (connects to server, manages agent lifecycles)")
     .option("--machine-key <key>", "machine key for first-time pairing")
     .option("--id <machineId>", "restart a previously paired machine by id")
     .option("--server-url <url>", "server HTTP URL (or ALOOK_SERVER_URL; defaults to production)")
     .option("--ws-url <url>", "server WebSocket URL (or ALOOK_SERVER_WS_URL; defaults to production)")
     .option("--base-dir <path>", "data directory for agent workspaces and pidfile (or ALOOK_DATA_DIR env)")
     .option("--foreground", "run in the current process and tee daemon logs to the terminal")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const localOpts = this.opts();
       const machineKey = localOpts.machineKey as string | undefined;
@@ -1372,25 +1183,17 @@ function buildProgram(stdin: CliInputStream): Command {
       });
     });
 
-  daemon
-    .command("run", { hidden: true })
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async () => {
-      const { daemonRunFromIpc } = await import("./daemonStart.js");
-      await daemonRunFromIpc();
-    });
+  silentCommand(daemon, "run", undefined, { hidden: true }).action(async () => {
+    const { daemonRunFromIpc } = await import("./daemonStart.js");
+    await daemonRunFromIpc();
+  });
 
-  daemon
-    .command("reconnect")
-    .description("rotate and reconnect one previously paired machine")
+  silentCommand(daemon, "reconnect", "rotate and reconnect one previously paired machine")
     .requiredOption("--id <machineId>", "machine id shown by daemon list")
     .requiredOption("--machine-key <key>", "cmt_ reconnect token")
     .option("--server-url <url>", "server HTTP URL (defaults to the saved launch record)")
     .option("--ws-url <url>", "server WebSocket URL (defaults to the saved launch record)")
     .option("--base-dir <path>", "data directory for agent workspaces and pidfile")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const localOpts = this.opts();
       const { daemonReconnect } = await import("./daemonStart.js");
@@ -1403,13 +1206,10 @@ function buildProgram(stdin: CliInputStream): Command {
       });
     });
 
-  daemon
-    .command("resume", { hidden: true })
+  silentCommand(daemon, "resume", undefined, { hidden: true })
     .requiredOption("--id <machineId>")
     .requiredOption("--base-dir <path>")
     .requiredOption("--request-id <id>")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const localOpts = this.opts();
       const { daemonResume } = await import("./daemonStart.js");
@@ -1420,22 +1220,15 @@ function buildProgram(stdin: CliInputStream): Command {
       });
     });
 
-  daemon
-    .command("refresh-run", { hidden: true })
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
-    .action(async () => {
-      const { daemonRefreshFromIpc } = await import("./daemonRefresh.js");
-      await daemonRefreshFromIpc();
-    });
+  silentCommand(daemon, "refresh-run", undefined, { hidden: true }).action(async () => {
+    const { daemonRefreshFromIpc } = await import("./daemonRefresh.js");
+    await daemonRefreshFromIpc();
+  });
 
-  daemon
-    .command("replace", { hidden: true })
+  silentCommand(daemon, "replace", undefined, { hidden: true })
     .requiredOption("--id <machineId>")
     .requiredOption("--base-dir <path>")
     .requiredOption("--request-id <id>")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const localOpts = this.opts();
       const { daemonReplace } = await import("./daemonUpdate.js");
@@ -1446,40 +1239,24 @@ function buildProgram(stdin: CliInputStream): Command {
       });
     });
 
-  daemon
-    .command("stop")
+  silentCommand(daemon, "stop", "stop a daemon by its id (from `alook daemon list`)")
     .argument("<id>", "daemon id from `alook daemon list` (the ID column)")
-    .description("stop a daemon by its id (from `alook daemon list`)")
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command, id: string) {
-      const localOpts = this.opts();
       const { daemonStop } = await import("./daemonStart.js");
-      await daemonStop({
-        id,
-        baseDir: localOpts.baseDir as string | undefined,
-      });
+      await daemonStop({ id, baseDir: this.opts().baseDir as string | undefined });
     });
 
-  daemon
-    .command("saved-machines", { hidden: true })
+  silentCommand(daemon, "saved-machines", undefined, { hidden: true })
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const { savedDaemonMachineIds } = await import("./daemonState.js");
-      const machineIds = savedDaemonMachineIds({ baseDir: this.opts().baseDir as string | undefined });
-      printEnvelope({ success: { machineIds } });
+      printEnvelope({ success: { machineIds: savedDaemonMachineIds({ baseDir: this.opts().baseDir as string | undefined }) } });
     });
 
-  daemon
-    .command("list")
-    .description("list running daemons on this machine")
+  silentCommand(daemon, "list", "list running daemons on this machine")
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
     .option("--json", "print a machine-readable JSON envelope")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const localOpts = this.opts();
       const { daemonList } = await import("./daemonStart.js");
@@ -1494,17 +1271,12 @@ function buildProgram(stdin: CliInputStream): Command {
       process.stdout.write(renderDaemonList(daemons) + "\n");
     });
 
-  daemon
-    .command("status")
+  silentCommand(daemon, "status", "dump each agent's current FSM state from a daemon's status snapshot")
     .argument("[id]", "daemon id from `alook daemon list` (omit if only one daemon)")
-    .description("dump each agent's current FSM state from a daemon's status snapshot")
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command, id: string | undefined) {
-      const localOpts = this.opts();
       const { daemonStatus } = await import("./daemonStart.js");
-      const status = daemonStatus({ id, baseDir: localOpts.baseDir as string | undefined });
+      const status = daemonStatus({ id, baseDir: this.opts().baseDir as string | undefined });
 
       if (status.ambiguous) {
         printEnvelope({
@@ -1513,19 +1285,12 @@ function buildProgram(stdin: CliInputStream): Command {
         });
         return;
       }
-      // ALWAYS surface freshness — a stale snapshot must never read as live
-      // truth (the "state unsynced" blind spot this feature kills). The reader
-      // gets the raw fields + an explicit freshness verdict + snapshot age.
       printEnvelope({ success: { status } });
     });
 
-  daemon
-    .command("probe")
-    .description("probe local AI agent backends the same way the daemon does")
+  silentCommand(daemon, "probe", "probe local AI agent backends the same way the daemon does")
     .option("--backend <id>", "probe a single backend id instead of all builtin backends")
     .option("--current-env", "probe using the current process environment instead of loading the login shell environment")
-    .exitOverride()
-    .configureOutput({ writeOut: () => {}, writeErr: () => {} })
     .action(async function (this: Command) {
       const localOpts = this.opts();
       const { daemonProbe, UnknownBackendError } = await import("./daemonProbe.js");
@@ -1562,23 +1327,7 @@ export async function main(argv = process.argv.slice(2), io: CliIo = {}): Promis
       && argv[1] === "local"
       && !(argv.length === 3 && (argv[2] === "-h" || argv[2] === "--help"))
     ) {
-      const forwarded = argv.slice(2);
-      if (forwarded.length === 0) {
-        throw new CliError("page local: pass a local Open Artifact subcommand and arguments (e.g. check <dir>)");
-      }
-      const { ensurePageRuntime, runPageLocalCli } = await import("./pageRuntime.js");
-      const runtime = await ensurePageRuntime();
-      const result = await runPageLocalCli(runtime, forwarded, {
-        ...(stdin.isTTY ? {} : { stdinStream: stdin }),
-      });
-      if (result.exitCode !== 0) {
-        printEnvelope({
-          error: result.stderr.trim() || result.stdout.trim() || `page local exited with code ${result.exitCode}`,
-          code: `EXIT_${result.exitCode}`,
-        });
-      } else {
-        printEnvelope({ success: result });
-      }
+      await executePageLocal(argv.slice(2), stdin);
       return 0;
     }
     await program.parseAsync(argv, { from: "user" });

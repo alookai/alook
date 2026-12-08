@@ -36,6 +36,21 @@ export function chunk<T>(arr: T[], size: number): T[][] {
 }
 
 /**
+ * Deduplicate `items`, short-circuit empty inputs, run `run` on each D1-safe
+ * chunk in parallel, and flatten the resulting rows.
+ */
+export async function queryInChunks<TInput, TOutput>(
+  items: readonly TInput[],
+  size: number,
+  run: (slice: TInput[]) => PromiseLike<TOutput[]>,
+): Promise<TOutput[]> {
+  const unique = [...new Set(items)];
+  if (unique.length === 0) return [];
+  const parts = await Promise.all(chunk(unique, size).map((slice) => run(slice)));
+  return parts.flat();
+}
+
+/**
  * Max rows per bulk-insert statement given the REAL number of bind params each
  * row emits. `paramsPerRow` is the emitted bind count — Drizzle binds every
  * non-disabled column of each row, including a `$defaultFn` primary key and

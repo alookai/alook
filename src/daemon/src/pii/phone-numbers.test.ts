@@ -68,3 +68,36 @@ it("keeps ordinary references through the full default pipeline and reports only
 it("handles maximum ordinary input inside the unchanged sandbox deadline", async () => {
   expect((await apply(" ".repeat(65536))).text).toHaveLength(65536);
 });
+
+it("preserves exact span redaction for all 23 pruned subsumed tuples including national prefixes", async () => {
+  // Representative synthetic numbers for all 21 pruned NANP (+1, prefix 1) rows,
+  // pruned +7 (prefix 8) Kazakhstan row, and pruned +290 (no prefix) row.
+  const nanpAreaCodes = [
+    "268", "264", "684", "246", "441", "242", "767", "500", "473", "671", "658",
+    "345", "758", "670", "664", "787", "721", "649", "784", "284", "340",
+  ];
+  for (const npa of nanpAreaCodes) {
+    const intl = `Call +1 ${npa}-555-0199 now.`;
+    expect(await apply(intl), `+1 ${npa}`).toEqual({
+      text: "Call [REDACTED_PHONE] now.",
+      triggers: [{ pluginId: phone.id, triggered: true }],
+    });
+    const nat = `Phone: 1-${npa}-555-0199 (ext)`;
+    expect(await apply(nat), `national 1-${npa}`).toEqual({
+      text: "Phone: [REDACTED_PHONE] (ext)",
+      triggers: [{ pluginId: phone.id, triggered: true }],
+    });
+  }
+  expect(await apply("Reach +7 701 555 0199 soon.")).toEqual({
+    text: "Reach [REDACTED_PHONE] soon.",
+    triggers: [{ pluginId: phone.id, triggered: true }],
+  });
+  expect(await apply("Phone: 8 701 555 0199 ok")).toEqual({
+    text: "Phone: [REDACTED_PHONE] ok",
+    triggers: [{ pluginId: phone.id, triggered: true }],
+  });
+  expect(await apply("Desk +290 8123 today.")).toEqual({
+    text: "Desk [REDACTED_PHONE] today.",
+    triggers: [{ pluginId: phone.id, triggered: true }],
+  });
+});

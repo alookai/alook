@@ -1,6 +1,6 @@
 import { CommunityResourceProfileSchema, canonicalCommunityUserImage } from "../../../community-resources"
 import { getUsersByIds } from "../user"
-import { chunk, D1_MAX_IN_PARAMS } from "../_chunk";
+import { D1_MAX_IN_PARAMS, queryInChunks } from "../_chunk";
 import { and, inArray, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { communityBotBinding } from "../../community-machine-schema";
@@ -112,9 +112,9 @@ export async function getPublicProfileForViewer(
 }
 
 export async function getProfilesByUserIds(db: Database, userIds: string[]) {
-  return (await Promise.all(chunk([...new Set(userIds)], D1_MAX_IN_PARAMS).map(ids =>
+  return queryInChunks(userIds, D1_MAX_IN_PARAMS, (ids) =>
     db.select().from(communityUserProfile).where(inArray(communityUserProfile.userId, ids))
-  ))).flat();
+  );
 }
 
 export async function getProfile(db: Database, userId: string) {

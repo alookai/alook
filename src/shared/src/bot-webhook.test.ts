@@ -17,7 +17,6 @@ import {
   formatGitLabWebhookEvent,
   formatLinearWebhookEvent,
   formatSentryWebhookEvent,
-  formatSlackWebhookEvent,
   formatStandardWebhookEvent,
   formatStripeWebhookEvent,
   formatVercelWebhookEvent,
@@ -172,13 +171,6 @@ describe("bot-webhook schemas and formatters", () => {
         object_attributes: { iid: 12, action: "open", title: "Add webhooks" },
       }).summary,
     ).toContain("!12")
-
-    expect(
-      formatSlackWebhookEvent({
-        type: "event_callback",
-        event: { type: "app_mention", channel: "C123", user: "U456", text: "deploy status?" },
-      }).summary,
-    ).toContain("deploy status?")
 
     expect(
       formatStandardWebhookEvent("OpenAI", {

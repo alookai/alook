@@ -5,7 +5,6 @@ import * as operators from "../../src/shared/node_modules/drizzle-orm"
 import { createDb } from "../../src/shared/src/db"
 import { compileSourceDrizzle } from "./source-compile.mjs"
 import { createMigratedDb } from "../../src/shared/test/helpers/migrated-db"
-import { hardDeleteMessage } from "../../src/shared/src/db/queries/community/message"
 import { deleteForumPost } from "../../src/shared/src/db/queries/community/forum-post-delete"
 import { deleteChannelWithMedia, deleteServerWithMedia } from "../../src/shared/src/db/queries/community/delete-media"
 
@@ -24,7 +23,7 @@ it("loads a real query module as exact raw bytes without constructing a query", 
   }
 })
 
-it.each(["message", "forum", "channel", "server"] as const)("executes the real %s guard for index-scope analysis", async kind => {
+it.each(["forum", "channel", "server"] as const)("executes the real %s guard for index-scope analysis", async kind => {
   const { sqlite, db } = createMigratedDb()
   try {
     sqlite.exec(`
@@ -39,8 +38,7 @@ it.each(["message", "forum", "channel", "server"] as const)("executes the real %
       INSERT INTO community_message(id,channel_id,author_id,created_at,seq) VALUES('body','child','owner','2026-01-01',1);
       INSERT INTO community_read_state(id,user_id,channel_id,last_read_message_id,last_read_seq,last_read_at) VALUES('child-rs','owner','child','body',1,'2026-01-01');
     `)
-    if (kind === "message") await hardDeleteMessage(db, "message")
-    else if (kind === "forum") await deleteForumPost(db, { openerId: "message", openerSeq: 1, forumChannelId: "channel", childChannelId: "child" })
+    if (kind === "forum") await deleteForumPost(db, { openerId: "message", openerSeq: 1, forumChannelId: "channel", childChannelId: "child" })
     else if (kind === "channel") await deleteChannelWithMedia(db, { channelId: "channel", serverId: "server" })
     else await deleteServerWithMedia(db, { serverId: "server", ownerId: "owner" })
     expect(sqlite.prepare("SELECT id FROM community_message WHERE id=?").get("message")).toBeUndefined()

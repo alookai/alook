@@ -401,20 +401,4 @@ describe("ws-do router", () => {
       ])
     })
   })
-
-  describe("compat: GET /presence/user/:uid", () => {
-    it("still returns { online: boolean } (kept for rollout safety)", async () => {
-      doMock.stubFetch.mockResolvedValue(
-        new Response(JSON.stringify({ online: true }), { status: 200 })
-      )
-      const req = new Request("http://localhost/presence/user/user-789", { method: "GET" })
-      const res = await handler.fetch(req, env as any)
-
-      expect(doMock.idFromName).toHaveBeenCalledWith("user:user-789")
-      expect(res.status).toBe(200)
-      expect(await res.json()).toEqual({ online: true })
-      const stubReq = doMock.stubFetch.mock.calls[0][0] as Request
-      expect(stubReq.url).toBe("http://internal/check-user-online?userId=user-789")
-    })
-  })
 })

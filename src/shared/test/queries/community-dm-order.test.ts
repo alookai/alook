@@ -1,5 +1,4 @@
-import Sqlite from "better-sqlite3"
-import { drizzle } from "drizzle-orm/better-sqlite3"
+import type Sqlite from "better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { Database } from "../../src/db"
 import { createOrGetDM, getDMBetween, listDMs } from "../../src/db/queries/community/dm"
@@ -29,39 +28,7 @@ describe("listDMs ordering", () => {
   let db: Database
 
   beforeEach(() => {
-    sqlite = new Sqlite(":memory:")
-    sqlite.exec(`
-      CREATE TABLE community_channel (
-        id TEXT PRIMARY KEY,
-        type TEXT NOT NULL,
-        server_id TEXT, category_id TEXT, name TEXT, topic TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0,
-        parent_channel_id TEXT, parent_message_id TEXT, creator_id TEXT, message_count INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
-        last_message_at TEXT,
-        created_at TEXT NOT NULL
-      );
-      CREATE TABLE community_channel_member (
-        channel_id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        relation TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'added'
-      );
-      CREATE TABLE user (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        email TEXT NOT NULL,
-        image TEXT,
-        avatarVersion INTEGER NOT NULL DEFAULT 0,
-        discriminator TEXT NOT NULL DEFAULT '0000',
-        isBot INTEGER NOT NULL DEFAULT 0,
-        ownerUserId TEXT,
-        deletedAt TEXT
-      );
-      CREATE TABLE community_user_profile (
-        user_id TEXT PRIMARY KEY,
-        status_emoji TEXT,
-        status_text TEXT
-      );
-    `)
-    db = drizzle(sqlite) as unknown as Database
+    ({ sqlite, db } = createMigratedDb({ foreignKeys: false }))
   })
 
   afterEach(() => sqlite.close())
@@ -85,16 +52,16 @@ describe("listDMs ordering", () => {
       "INSERT INTO user (id, name, email) VALUES (?, ?, ?)",
     )
     const insertMember = sqlite.prepare(`
-      INSERT INTO community_channel_member (channel_id, user_id, relation)
-      VALUES (?, ?, 'access')
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
+      VALUES (?, ?, ?, 'access', ?)
     `)
 
     channelIds.forEach((channelId, index) => {
       const peerId = `peer-${index}`
       insertChannel.run(channelId, activityAt, activityAt)
       insertUser.run(peerId, peerId, `${peerId}@example.com`)
-      insertMember.run(channelId, "viewer")
-      insertMember.run(channelId, peerId)
+      insertMember.run(`v-${index}`, channelId, "viewer", activityAt)
+      insertMember.run(`p-${index}`, channelId, peerId, activityAt)
     })
 
     const rows = await listDMs(db, "viewer")

@@ -257,9 +257,15 @@ describe("deleteForumPost real D1 batch", () => {
     );
 
     const db = createDb(runtimeEnv.DB);
-    const result = await queries.communityMessage.hardDeleteMessage(db, id.opener);
+    const result = await queries.communityForumPostDelete.deleteForumPost(db, {
+      openerId: id.opener,
+      openerSeq: 3,
+      forumChannelId: id.forum,
+      childChannelId: id.child,
+    });
 
-    expect(new Set(result?.readStateRevisions.map((row) => row.userId))).toEqual(
+    expect(result.deleted).toBe(true);
+    expect(new Set(result.readStateRevisions.map((row) => row.userId))).toEqual(
       new Set([id.owner, id.reader, mentionOnly]),
     );
     for (const userId of [id.owner, id.reader]) {

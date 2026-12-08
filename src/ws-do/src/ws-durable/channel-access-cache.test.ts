@@ -7,7 +7,7 @@ import {
   prepareCommunityDeliveryEvents,
   WS_EVENTS,
 } from "@alook/shared"
-import { createMockCtx, createMockWebSocket } from "../__mocks__/cf"
+import { createMockCtx, createUserSocket } from "../__mocks__/cf"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import { createCountingSqliteD1, seedServerWithMembers } from "../test/sqlite-d1"
 
@@ -38,16 +38,7 @@ describe("in-DO channel access cache", () => {
     const { ctx } = createMockCtx()
     const env = { DB: db.d1, WS_DO: {} } as unknown as Env
     const durable = new WebSocketDurableObject(ctx, env)
-    const ws = createMockWebSocket()
-    ws.serializeAttachment({
-      type: "user",
-      userId: "user-1",
-      targetUserId: "user-1",
-      authenticated: true,
-      communityContract: BUSINESS_SCHEMA_VERSION,
-      sessionId: "sess-1",
-      sessionValidUntil: Date.now() + 60_000,
-    })
+    const ws = createUserSocket({ userId: "user-1", targetUserId: "user-1", communityContract: BUSINESS_SCHEMA_VERSION, sessionId: "sess-1", sessionValidUntil: Date.now() + 60_000 })
     ;(ctx.getWebSockets as ReturnType<typeof vi.fn>).mockReturnValue([ws])
 
     const makeBundleRequest = async (messageId: string) => {

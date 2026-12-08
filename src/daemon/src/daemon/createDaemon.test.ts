@@ -1,6 +1,5 @@
 import * as builtinDriverHost from "@alook/agent-driver/host";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { EventEmitter } from "events";
 import * as http from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,13 +36,17 @@ import { createTypingScopeTracker } from "../manager/typingScopeTracker";
 import { WsControlChannel } from "../server/wsControlChannel";
 import { CredentialBroker } from "../credentials/credentialProxy";
 import type { AgentBackend as Driver } from "../drivers/index.js";
-import type { Logger } from "../logger";
 import {
   DAEMON_SELF_SLEEP_TIMEOUT_MS,
   type DaemonSelfSleepClock,
 } from "./daemonSelfSleep";
 import { createTimelineRecorder, readRecentEntries } from "../timeline/index.js";
 import { ChannelFollowWatchdog } from "./channelFollowWatchdog";
+import {
+  FakeSocket,
+  fakeDriver as fullFakeDriver,
+  taggedStubLogger as stubLogger,
+} from "../test-utils/daemonTestHarness.js";
 
 const timelineSweepHarness = vi.hoisted(() => {
   let implementation: (workingDirectoryBase: string) => Promise<unknown> =
@@ -177,97 +180,11 @@ function spyOnRouterCommandEntry() {
   );
 }
 
-/** Stub logger — records calls per level, and hands out tagged children that report into the same store. */
-function stubLogger(): Logger & { calls: Record<"debug" | "info" | "warn" | "error", Array<[string, string, unknown[]]>> } {
-  const calls: Record<"debug" | "info" | "warn" | "error", Array<[string, string, unknown[]]>> = {
-    debug: [],
-    info: [],
-    warn: [],
-    error: [],
-  };
-  function make(tag: string): Logger {
-    const logger: Logger & { calls: typeof calls } = {
-      calls,
-      debug: (m: string, ...d: unknown[]) => calls.debug.push([tag, m, d]),
-      info: (m: string, ...d: unknown[]) => calls.info.push([tag, m, d]),
-      warn: (m: string, ...d: unknown[]) => calls.warn.push([tag, m, d]),
-      error: (m: string, ...d: unknown[]) => calls.error.push([tag, m, d]),
-      child: (childTag: string) => make(`${tag}:${childTag}`),
-    };
-    return logger;
-  }
-  return make("root") as ReturnType<typeof stubLogger>;
-}
-
-class FakeSocket {
-  url: string;
-  headers: Record<string, string>;
-  sent: string[] = [];
-  private handlers: Record<string, ((...a: any[]) => void)[]> = {};
-  private frameWaiters: Array<{
-    matches: (frame: Record<string, unknown>) => boolean;
-    resolve: (frame: Record<string, unknown>) => void;
-  }> = [];
-  constructor(url: string, headers: Record<string, string>) {
-    this.url = url;
-    this.headers = headers;
-  }
-  on(event: string, cb: (...a: any[]) => void): void {
-    (this.handlers[event] ??= []).push(cb);
-  }
-  send(data: string): void {
-    this.sent.push(data);
-    let frame: Record<string, unknown>;
-    try {
-      frame = JSON.parse(data) as Record<string, unknown>;
-    } catch {
-      return;
-    }
-    for (let index = this.frameWaiters.length - 1; index >= 0; index -= 1) {
-      const waiter = this.frameWaiters[index]!;
-      if (!waiter.matches(frame)) continue;
-      this.frameWaiters.splice(index, 1);
-      waiter.resolve(frame);
-    }
-  }
-  waitForFrame(matches: (frame: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> {
-    return new Promise((resolve) => this.frameWaiters.push({ matches, resolve }));
-  }
-  close(): void {
-    this.emit("close");
-  }
-  ping(): void { }
-  emit(event: string, arg?: unknown): void {
-    (this.handlers[event] ?? []).forEach((h) => h(arg));
-  }
-}
-
 const fakeDriver: Driver = {
   start: vi.fn(),
   stop: vi.fn(),
   status: vi.fn(),
 } as unknown as Driver;
-
-/** A driver complete enough for `AgentProcessManager.doSpawn` to actually spawn it. */
-function fullFakeDriver(id: string): Driver {
-  return {
-    id,
-    lifecycle: { kind: "per_turn", start: "immediate", exit: "natural", inFlightWake: "spawn_new" } as never,
-    session: { recovery: "resume_or_fresh" } as never,
-    model: { detectedModelsVerifiedAs: "launchable", toLaunchSpec: () => ({ args: [] }) } as never,
-    supportsStdinNotification: false,
-    busyDeliveryMode: "none",
-    probe: () => ({ status: "healthy" as const, version: "test" }),
-    spawn: async () => {
-      const proc = new EventEmitter() as unknown as { kill: () => void };
-      proc.kill = () => { };
-      return { process: proc as never };
-    },
-    parseLine: () => [],
-    encodeStdinMessage: () => null,
-    buildSystemPrompt: () => "",
-  } as unknown as Driver;
-}
 
 type DaemonTestSession = AgentSession<BuiltinBackendSpecs, "codex">;
 
@@ -396,6 +313,32 @@ function daemonSessionFactory(
   };
 }
 
+function capturingSessionFactory(
+  sessions: DaemonFakeSession[],
+  options: Parameters<typeof daemonFakeSession>[0] = {},
+): SessionFactory {
+  return () => {
+    const session = daemonFakeSession(options);
+    sessions.push(session);
+    return session;
+  };
+}
+
+function makeTestDaemon(
+  sockets: FakeSocket[],
+  overrides: Omit<Partial<Parameters<typeof createDaemon>[0]>, "machineKey"> & { machineKey: string },
+) {
+  return createDaemon({
+    serverUrl: "http://localhost:9999",
+    serverWsUrl: "ws://x",
+    webSocketFactory: factory(sockets) as never,
+    runtimeReport: [{ id: "codex" }],
+    driverFor: () => fullFakeDriver("codex"),
+    capabilities: [],
+    ...overrides,
+  });
+}
+
 describe("daemon durable local work", () => {
   it("keeps unread wake delivery working when follow observation throws unexpectedly", async () => {
     const root = mkdtempSync(join(tmpdir(), "daemon-recover-io-"));
@@ -412,8 +355,7 @@ describe("daemon durable local work", () => {
       if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
       return Response.json({ attempted: 0 });
     }));
-    const daemon = await createDaemon({ daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_io", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }], driverFor: () => fullFakeDriver("codex"), sessionFactory: daemonSessionFactory({ onStart: starts }), capabilities: [] });
+    const daemon = await makeTestDaemon(sockets, { daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_io", serverUrl: "http://server.invalid", sessionFactory: daemonSessionFactory({ onStart: starts }) });
     try {
       sockets[0].emit("open");
       sockets[0].emit("message", JSON.stringify({ type: "agent:wake", agentId: "a", config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } }, launchId: "real-wake", unreadNotice: { channel: "/demo#1234/general", latestSeq: 8 } }));
@@ -436,8 +378,7 @@ describe("daemon durable local work", () => {
       if (String(input).includes("/enroll-agent")) { enrolling = true; await gate; return Response.json({ runnerKey: "runner_test" }); }
       return Response.json({ attempted: 0 });
     }));
-    const daemon = await createDaemon({ daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_cancel", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }], driverFor: () => fullFakeDriver("codex"), sessionFactory: daemonSessionFactory({ onStart: starts }), capabilities: [] });
+    const daemon = await makeTestDaemon(sockets, { daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_cancel", serverUrl: "http://server.invalid", sessionFactory: daemonSessionFactory({ onStart: starts }) });
     try {
       sockets[0].emit("open");
       await vi.waitFor(() => expect(enrolling).toBe(true));
@@ -473,15 +414,11 @@ describe("daemon durable local work", () => {
       return Response.json({ attempted: 0 });
     }));
     const sessions: DaemonFakeSession[] = [];
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       daemonDir: root,
       workingDirectoryBase: root,
       machineKey: "cmk_follow_restart",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionFactory: () => {
         const s = daemonFakeSession({ onStart: (input) => starts.push(input.text) });
         sessions.push(s);
@@ -542,11 +479,9 @@ describe("daemon durable local work", () => {
       return Response.json({ attempted: 0 });
     }));
     const configs: unknown[] = [];
-    const make = () => createDaemon({
+    const make = () => makeTestDaemon(sockets, {
       daemonDir: join(root, "state"), workingDirectoryBase: root,
-      machineKey: "cmk_recovery", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"), capabilities: [],
+      machineKey: "cmk_recovery", serverUrl: "http://server.invalid",
       sessionFactory: ({ runtimeConfig }) => {
         configs.push(runtimeConfig);
         const session = daemonFakeSession({ onStart: input => starts.push(input.text) });
@@ -606,9 +541,7 @@ describe("daemon durable local work", () => {
       if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
       return Response.json({ attempted: 0 });
     }));
-    const daemon = await createDaemon({ daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_skip", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }], driverFor: () => fullFakeDriver("codex"),
-      sessionFactory: daemonSessionFactory({ onStart: input => starts.push(input.text) }), capabilities: [] });
+    const daemon = await makeTestDaemon(sockets, { daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_skip", serverUrl: "http://server.invalid", sessionFactory: daemonSessionFactory({ onStart: input => starts.push(input.text) }) });
     try {
       sockets[0].emit("open");
       sockets[0].emit("message", JSON.stringify({ type: "agent:event", agentId: "awake", config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } }, launchId: "normal", prompt: "normal wake" }));
@@ -636,11 +569,9 @@ describe("daemon durable local work", () => {
       if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
       return Response.json({});
     }));
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       daemonDir: join(root, "state"), workingDirectoryBase: root,
-      machineKey: "cmk_marked", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"), capabilities: [],
+      machineKey: "cmk_marked", serverUrl: "http://server.invalid",
       sessionFactory: ({ runtimeConfig }) => {
         configs.push(runtimeConfig);
         return daemonFakeSession({ onStart: input => starts.push(input.text) });
@@ -677,11 +608,9 @@ describe("daemon durable local work", () => {
       if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
       return Response.json({});
     }));
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       daemonDir: join(root, "state"), workingDirectoryBase: root,
-      machineKey: "cmk_sleep", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"), capabilities: [],
+      machineKey: "cmk_sleep", serverUrl: "http://server.invalid",
       sessionFactory: ({ agentId }) => {
         const session = daemonFakeSession({
           onStart: input => starts.push({ id: agentId, text: input.text }),
@@ -741,11 +670,9 @@ describe("daemon durable local work", () => {
       if (String(input).includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
       return Response.json({});
     }));
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       daemonDir: root, workingDirectoryBase: root,
-      machineKey: "cmk_dedupe", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"), capabilities: [],
+      machineKey: "cmk_dedupe", serverUrl: "http://server.invalid",
       sessionFactory: ({ agentId }) => daemonFakeSession({
         onStart: input => starts.push({ id: agentId, text: input.text }),
         onSend: input => sends.push({ id: agentId, text: input.text }),
@@ -788,11 +715,9 @@ describe("daemon durable local work", () => {
       if (String(input).includes("/enroll-agent")) { enrolling = true; await gate; return Response.json({ runnerKey: "runner_test" }); }
       return Response.json({});
     }));
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       daemonDir: root, workingDirectoryBase: root, machineKey: "cmk_marked_cancel",
-      serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"), sessionFactory: daemonSessionFactory({ onStart: starts }), capabilities: [],
+      serverUrl: "http://server.invalid", sessionFactory: daemonSessionFactory({ onStart: starts }),
     });
     try {
       sockets[0].emit("open");
@@ -838,15 +763,10 @@ describe("createDaemon", () => {
       }
       return Response.json({ attempted: 0 });
     }));
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_onboarding_context",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionFactory: daemonSessionFactory({ onStart: (input) => starts.push(input) }),
-      capabilities: [],
       workingDirectoryBase,
     });
 
@@ -889,19 +809,12 @@ describe("createDaemon", () => {
       if (url.includes("/enroll-agent")) return Response.json({ runnerKey: "runner_test" });
       return Response.json({ bots: [] });
     }));
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_timeline_provider",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
       runtimeReport: [{ id: "claude" }, { id: "codex" }],
       driverFor: (_agentId, runtimeConfig) => fullFakeDriver(runtimeConfig?.runtime ?? "claude"),
-      sessionFactory: () => {
-        const session = daemonFakeSession();
-        sessions.push(session);
-        return session;
-      },
-      capabilities: [],
+      sessionFactory: capturingSessionFactory(sessions),
       workingDirectoryBase,
     });
 
@@ -971,20 +884,13 @@ describe("createDaemon", () => {
       }
       return Response.json({ attempted: 0 });
     }));
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_telemetry",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
       runtimeReport: [{ id: backendId }],
       driverFor: () => fullFakeDriver(backendId),
-      sessionFactory: () => {
-        const session = daemonFakeSession();
-        sessions.push(session);
-        return session;
-      },
+      sessionFactory: capturingSessionFactory(sessions),
       providerQuotaReader: async () => null,
-      capabilities: [],
       workingDirectoryBase,
     });
 
@@ -1110,19 +1016,12 @@ describe("createDaemon", () => {
       }
       return Response.json({ attempted: 0 });
     }));
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_pi_telemetry",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
       runtimeReport: [{ id: backendId }],
       driverFor: () => fullFakeDriver(backendId),
-      sessionFactory: () => {
-        const session = daemonFakeSession();
-        sessions.push(session);
-        return session;
-      },
-      capabilities: [],
+      sessionFactory: capturingSessionFactory(sessions),
       workingDirectoryBase,
     });
 
@@ -1191,19 +1090,10 @@ describe("createDaemon", () => {
       }
       return Response.json({ attempted: 0 });
     }));
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_telemetry_failure",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
-      sessionFactory: () => {
-        const session = daemonFakeSession();
-        sessions.push(session);
-        return session;
-      },
-      capabilities: [],
+      sessionFactory: capturingSessionFactory(sessions),
       workingDirectoryBase,
       logger,
     });
@@ -1402,11 +1292,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     }));
 
     const sessions: DaemonFakeSession[] = [];
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_follow",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
       runtimeReport: [{ id: "mock" }],
       driverFor: () => fullFakeDriver("mock"),
       sessionFactory: () => {
@@ -1503,11 +1391,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     }));
 
     const sessions: DaemonFakeSession[] = [];
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_follow_err",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
       runtimeReport: [{ id: "mock" }],
       driverFor: () => fullFakeDriver("mock"),
       sessionFactory: () => {
@@ -1631,19 +1517,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       return Response.json({ attempted: 0 });
     }));
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_self_sleep",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
-      sessionFactory: () => {
-        const session = daemonFakeSession();
-        sessions.push(session);
-        return session;
-      },
-      capabilities: [],
+      sessionFactory: capturingSessionFactory(sessions),
       workingDirectoryBase,
       onSelfSleep,
       selfSleepClock: clock,
@@ -1743,14 +1620,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     });
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ bots: [] })));
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_status_clock",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       statusFilePath,
     });
 
@@ -1781,14 +1654,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       return Response.json({});
     }));
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_status_summary",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       statusFilePath,
       workingDirectoryBase: root,
       tickIntervalMs: 1_000_000,
@@ -1850,19 +1719,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       return Response.json({ attempted: 0 });
     }));
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_status_running",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
-      sessionFactory: () => {
-        const session = daemonFakeSession();
-        sessions.push(session);
-        return session;
-      },
-      capabilities: [],
+      sessionFactory: capturingSessionFactory(sessions),
       statusFilePath,
       workingDirectoryBase: root,
       tickIntervalMs: 1_000_000,
@@ -1930,19 +1789,9 @@ for await (const line of createInterface({ input: process.stdin })) {
       return Response.json({ attempted: 0 });
     }));
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_status_deferred_roster",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
-      sessionFactory: () => {
-        const session = daemonFakeSession();
-        sessions.push(session);
-        return session;
-      },
-      capabilities: [],
+      sessionFactory: capturingSessionFactory(sessions),
       statusFilePath,
       workingDirectoryBase: root,
       tickIntervalMs: 1_000_000,
@@ -2136,14 +1985,11 @@ for await (const line of createInterface({ input: process.stdin })) {
 
   it("dials the WS control plane with Authorization: Bearer <machineKey>", async () => {
     const sockets: FakeSocket[] = [];
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_abc123",
-      serverUrl: "http://localhost:9999",
       serverWsUrl: "ws://example/control",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
     });
     expect(sockets.length).toBe(1);
     // No URL-token path anymore — the credential travels only in the header.
@@ -2157,9 +2003,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ bots: [], attempted: 0 })));
     const backends = ["cursor", "cursor-sdk", "copilot", "qoder", "agy"] as const;
     const reader = vi.fn(async (_backend: string) => ({ status: "available" as const, sourceEpoch: "A".repeat(22), planName: "Pro", freshForSeconds: 300, limits: [] }));
-    const daemon = await createDaemon({ machineKey: "cmk_machine_plans", serverUrl: "http://localhost:9999", serverWsUrl: "ws://x", webSocketFactory: factory(sockets) as any,
-      runtimeReport: [...backends.map((id) => ({ id, status: "healthy" as const })), { id: "pi", status: "healthy" as const }],
-      driverFor: () => fakeDriver, capabilities: [], providerQuotaReader: reader });
+    const daemon = await makeTestDaemon(sockets, { machineKey: "cmk_machine_plans", runtimeReport: [...backends.map((id) => ({ id, status: "healthy" as const })), { id: "pi", status: "healthy" as const }],
+      driverFor: () => fakeDriver, providerQuotaReader: reader });
     try {
       reader.mockClear();
       sockets[0].emit("open");
@@ -2182,8 +2027,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (pending) return null;
       return { status: "available" as const, sourceEpoch: "A".repeat(22), planName: "Pro", freshForSeconds: 300, limits: [] };
     });
-    const daemon = await createDaemon({ machineKey: "cmk_aged_plans", serverUrl: "http://localhost:9999", serverWsUrl: "ws://x", webSocketFactory: factory(sockets) as any,
-      runtimeReport: [{ id: "copilot", status: "healthy" }, { id: "cursor", status: "healthy" }], driverFor: () => fakeDriver, capabilities: [], providerQuotaReader: reader });
+    const daemon = await makeTestDaemon(sockets, { machineKey: "cmk_aged_plans", runtimeReport: [{ id: "copilot", status: "healthy" }, { id: "cursor", status: "healthy" }], driverFor: () => fakeDriver, providerQuotaReader: reader });
     try {
       sockets[0].emit("open");
       const ready = () => sockets[0].sent.map((frame) => JSON.parse(frame)).filter((frame) => frame.type === "ready");
@@ -2206,14 +2050,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 
   it("includes hostname/os/arch/daemonVersion in the ready frame", async () => {
     const sockets: FakeSocket[] = [];
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_zzz",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       hostname: "my-mac",
       platform: "darwin",
       arch: "arm64",
@@ -2240,14 +2080,10 @@ for await (const line of createInterface({ input: process.stdin })) {
 
   it("exposes a non-empty credential proxy URL (proxy is always started)", async () => {
     const sockets: FakeSocket[] = [];
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_x",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
     });
     expect(daemon.proxyUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+/);
     await daemon.stop();
@@ -2256,14 +2092,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   it("projects validated property metadata into the daemon audit event", async () => {
     const sockets: FakeSocket[] = [];
     const reportAudit = vi.spyOn(WsControlChannel.prototype, "reportBotAuditEvent");
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_property_audit",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
     });
 
     expect(credentialProxyHarness.onProxyRequest).toBeDefined();
@@ -2297,14 +2129,10 @@ for await (const line of createInterface({ input: process.stdin })) {
   it("wires inbox observation failures to one bounded redacted daemon warning", async () => {
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_observation_warning",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       logger,
     });
 
@@ -2348,14 +2176,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     const workingDirectoryBase = mkdtempSync(join(tmpdir(), "timeline-invalid-token-"));
     startupSweepDirs.push(workingDirectoryBase);
     const recordModelSeen = vi.spyOn(WsControlChannel.prototype, "recordModelSeen");
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_invalid_observation_token",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       workingDirectoryBase,
     });
     const messages = [{
@@ -2395,14 +2219,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     let resolveSweep!: () => void;
     timelineSweepHarness.setImplementation(() => new Promise<void>((resolve) => { resolveSweep = resolve; }));
 
-    const daemonPromise = createDaemon({
+    const daemonPromise = makeTestDaemon(sockets, {
       machineKey: "cmk_sweep",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       workingDirectoryBase,
     });
 
@@ -2422,14 +2242,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       new Error(`private failure at ${workingDirectoryBase}/agent-secret`),
     ));
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_sweep_reject",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       workingDirectoryBase,
       logger,
     });
@@ -2468,19 +2284,12 @@ describe("createDaemon — terminal usage shutdown contract", () => {
       if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }, { id: "bot_2", name: "Bot2", discriminator: "0002" }] });
       return Response.json({ attempted: 0 });
     }));
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_terminal_contract",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
       runtimeReport: [{ id: backend }],
       driverFor: () => fullFakeDriver(backend),
-      sessionFactory: () => {
-        const session = daemonFakeSession();
-        sessions.push(session);
-        return session;
-      },
-      capabilities: [],
+      sessionFactory: capturingSessionFactory(sessions),
       workingDirectoryBase,
       logger,
       ...extra,
@@ -2971,17 +2780,12 @@ describe("createDaemon — logging", () => {
     const driver = fullFakeDriver("codex");
 
     const sockets: FakeSocket[] = [];
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_wake_prompt",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
-      runtimeReport: [{ id: "codex" }],
       driverFor: () => driver,
       sessionFactory: daemonSessionFactory({
         onStart: ({ text }) => { spawnedPrompt = text; },
       }),
-      capabilities: [],
     });
     sockets[0].emit("open");
     await new Promise((r) => setTimeout(r, 20));
@@ -3062,11 +2866,10 @@ setInterval(()=>{
     const logger = stubLogger();
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => String(input).includes("/enroll-agent")
       ? Response.json({ runnerKey: "rk_agy_coverage" }) : Response.json({ bots: [{ id: "bot_agy", name: "AGY", discriminator: "0001" }] })));
-    const daemon = await createDaemon({
-      machineKey: "cmk_agy_coverage", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "agy" }],
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_agy_coverage", serverUrl: "http://server.invalid", runtimeReport: [{ id: "agy" }],
       driverFor: () => ({ id: "agy" } as Driver), providerQuotaReader: async () => null,
-      workingDirectoryBase, agentCliPath: process.execPath, capabilities: [], logger,
+      workingDirectoryBase, agentCliPath: process.execPath, logger,
     });
     const wake = (seq: number) => sockets[0]!.emit("message", JSON.stringify({
       type: "agent:wake", agentId: "bot_agy", launchId: `agy_${seq}`,
@@ -3135,19 +2938,13 @@ setInterval(()=>{
     const starts: Array<{ id: string; text: string }> = [];
     const sends: Array<{ id: string; text: string; sequence?: number }> = [];
     const sockets: FakeSocket[] = [];
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_working_coverage",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
-      runtimeReport: [{ id: "codex" }],
       workingDirectoryBase,
-      driverFor: () => fullFakeDriver("codex"),
       sessionFactory: daemonSessionFactory({
         onStart: (input) => starts.push(input),
         onSend: (input) => sends.push(input),
       }),
-      capabilities: [],
     });
     const wake = (seq: number) => sockets[0].emit("message", JSON.stringify({
       type: "agent:wake",
@@ -3231,21 +3028,15 @@ setInterval(()=>{
     const sends: Array<{ id: string; text: string; sequence?: number }> = [];
     let stopCount = 0;
     const sockets: FakeSocket[] = [];
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_unobserved_replay",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
-      runtimeReport: [{ id: "codex" }],
       workingDirectoryBase,
-      driverFor: () => fullFakeDriver("codex"),
       sessionFactory: () => daemonFakeSession({
         onStart: (input) => starts.push(input),
         onSend: (input) => sends.push(input),
         onStop: () => { stopCount += 1; },
         enforceCommandIdempotency: true,
       }),
-      capabilities: [],
     });
     const wake = (channel: string, latestSeq: number, launchId: string) => sockets[0].emit("message", JSON.stringify({
       type: "agent:wake",
@@ -3330,18 +3121,12 @@ setInterval(()=>{
     mkdirSync(join(workingDirectoryBase, "bot_1"));
     const sockets: FakeSocket[] = [];
     let session: DaemonFakeSession | undefined;
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_pull_owner",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionFactory: () => {
         session = daemonFakeSession();
         return session;
       },
-      capabilities: [],
       workingDirectoryBase,
     });
 
@@ -3408,15 +3193,11 @@ setInterval(()=>{
     };
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_handshake_retry",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [{ id: "cursor" }],
       driverFor: () => driver,
       sessionFactory,
-      capabilities: [],
       handshakeTimeoutMs: 10,
       logger,
     });
@@ -3478,15 +3259,9 @@ setInterval(()=>{
 
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_log",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionFactory: () => daemonFakeSession(),
-      capabilities: [],
       logger,
     });
     sockets[0].emit("open");
@@ -3536,19 +3311,14 @@ setInterval(()=>{
     const driver = fullFakeDriver("codex");
 
     const sockets: FakeSocket[] = [];
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_handle",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
-      runtimeReport: [{ id: "codex" }],
       driverFor: () => driver,
       sessionFactory: (hooks) => {
         const { ctx } = hooks;
         seenConfigs.push(ctx.config);
         return daemonFakeSession();
       },
-      capabilities: [],
     });
     sockets[0].emit("open");
     // Let cold-start warmup's async fetch (bots: []) settle first — it
@@ -3611,14 +3381,10 @@ setInterval(()=>{
 
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_warmup_ok",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       logger,
     });
     sockets[0].emit("open");
@@ -3646,15 +3412,11 @@ setInterval(()=>{
     }), { status: 200 })) as unknown as typeof fetch;
 
     const start = async (sockets: FakeSocket[]) => {
-      const daemon = await createDaemon({
+      const daemon = await makeTestDaemon(sockets, {
         machineKey: "cmk_outbox",
-        serverUrl: "http://localhost:9999",
-        serverWsUrl: "ws://x",
-        webSocketFactory: factory(sockets) as any,
         runtimeReport: [],
         driverFor: () => fakeDriver,
         workingDirectoryBase: base,
-        capabilities: [],
       });
       sockets[0].emit("open");
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -3694,14 +3456,8 @@ setInterval(()=>{
 
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_enroll_fail",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
-      capabilities: [],
       logger,
     });
     sockets[0].emit("open");
@@ -3734,14 +3490,8 @@ setInterval(()=>{
 
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_enroll_text_error",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
-      capabilities: [],
       logger,
     });
     sockets[0].emit("open");
@@ -3779,14 +3529,10 @@ setInterval(()=>{
 
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_resync",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       logger,
     });
     sockets[0].emit("open");
@@ -3809,14 +3555,10 @@ setInterval(()=>{
 
     const sockets: FakeSocket[] = [];
     const logger = stubLogger();
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_resync_fail",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as any,
       runtimeReport: [],
       driverFor: () => fakeDriver,
-      capabilities: [],
       logger,
     });
     sockets[0].emit("open");
@@ -3872,13 +3614,9 @@ describe("createDaemon — level-triggered activity heartbeat (2b: live-connecti
     // Real driver sessions create the per-agent directory before the timeline
     // records session_started; this fake session must establish it explicitly.
     mkdirSync(join(workingDirectoryBase, "bot_1"));
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_hb",
-      serverUrl: "http://localhost:9999",
-      serverWsUrl: "ws://x",
       workingDirectoryBase,
-      webSocketFactory: factory(sockets) as any,
-      runtimeReport: [{ id: "codex" }],
       driverFor: () => persistentDriver,
       sessionFactory: () => {
         const session = daemonFakeSession({
@@ -3889,7 +3627,6 @@ describe("createDaemon — level-triggered activity heartbeat (2b: live-connecti
         sessions.push(session);
         return session;
       },
-      capabilities: [],
       tickIntervalMs: 1_000_000, // park the stall/hibernation loop out of the way
     });
     sockets[0].emit("open");
@@ -4172,10 +3909,8 @@ describe("createDaemon — inactive bot PII management", () => {
     const sessionFactory = vi.fn();
     const routerEntry = spyOnRouterCommandEntry();
     const logger = stubLogger();
-    const daemon = await createDaemon({
-      machineKey: "synthetic-pii-machine", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never, runtimeReport: [], driverFor: () => fakeDriver,
-      capabilities: [], workingDirectoryBase, logger, sessionFactory,
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "synthetic-pii-machine", serverUrl: "http://server.invalid", runtimeReport: [], driverFor: () => fakeDriver, workingDirectoryBase, logger, sessionFactory,
     });
     sockets[0]!.emit("open");
     const manage = async (requestId: string, operation: import("@alook/shared").PiiOperation = { action: "list" }) => {
@@ -4259,11 +3994,9 @@ describe("local memory commit daemon wiring", () => {
       if (String(input).includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_1", name: "Bot", discriminator: "0001" }] });
       return Response.json({ attempted: 0 });
     }));
-    const daemon = await createDaemon({
-      machineKey: "cmk_commit", serverUrl: "http://server.invalid", serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never, runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"), sessionFactory: () => { const session = daemonFakeSession(); sessions.push(session); return session; },
-      providerQuotaReader: async () => null, capabilities: [], workingDirectoryBase,
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_commit", serverUrl: "http://server.invalid", sessionFactory: () => { const session = daemonFakeSession(); sessions.push(session); return session; },
+      providerQuotaReader: async () => null, workingDirectoryBase,
     });
     const wake = (launchId: string, latestSeq: number) => sockets[0]!.emit("message", JSON.stringify({
       type: "agent:wake", agentId: "bot_1", config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
@@ -4361,11 +4094,9 @@ describe("WeChat IM cold-start registration parity with Alook agent:wake", () =>
 
     const receivedInputs: string[] = [];
     const seenDriverRuntimes: string[] = [];
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_wx_parity",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
       // Intentionally put "claude" first to verify cold WeChat delivery uses botMeta.runtime ("codex"), not runtimeReport[0].
       runtimeReport: [{ id: "claude" }, { id: "codex" }],
       driverFor: (_agentId, cfg) => {
@@ -4381,7 +4112,6 @@ describe("WeChat IM cold-start registration parity with Alook agent:wake", () =>
         return session;
       },
       providerQuotaReader: async () => null,
-      capabilities: [],
       workingDirectoryBase,
     });
 
@@ -4523,13 +4253,9 @@ describe("Track 2B JIT pre-delivery inbox pull & background ack", () => {
       return Response.json({ attempted: 0 });
     }));
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_jit",
       serverUrl,
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionFactory: ({ ctx }) => {
         if (ctx.credentialProxy) {
           capturedVoucher = ctx.credentialProxy.broker.mint(
@@ -4628,13 +4354,9 @@ describe("Track 2B JIT pre-delivery inbox pull & background ack", () => {
       return Response.json({ attempted: 0 });
     }));
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_edge",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionFactory: () => daemonFakeSession({
         onStart: (input) => { receivedInputs.push(input.text); },
         onSend: (input) => { receivedInputs.push(input.text); },
@@ -4772,13 +4494,9 @@ describe("Track 2B JIT pre-delivery inbox pull & background ack", () => {
     let emitEvent!: (evt: Record<string, unknown>) => void;
     let flushQueued!: () => Promise<void>;
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_q",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionSupportsBatchPreparation: true,
       sessionFactory: ({ prepareDeliveryBatch }) => {
         batchPreparer = prepareDeliveryBatch as typeof batchPreparer;
@@ -4964,13 +4682,9 @@ describe("Track 2B JIT pre-delivery inbox pull & background ack", () => {
     let emitEvent!: (evt: Record<string, unknown>) => void;
     let flushQueued!: () => Promise<void>;
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_mix",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionSupportsBatchPreparation: true,
       sessionFactory: ({ prepareDeliveryBatch }) => {
         const base = daemonFakeSession();
@@ -5172,13 +4886,9 @@ describe("Track 2B JIT pre-delivery inbox pull & background ack", () => {
     let turnSeq = 0;
     let emitEvent!: (evt: Record<string, unknown>) => void;
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_steer_skip",
       serverUrl,
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionSupportsBatchPreparation: true,
       sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
         if (ctx.credentialProxy) {
@@ -5393,13 +5103,9 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
     let flushQueued!: () => Promise<void>;
     const deliveredBatches: Array<{ turnId: string; commandIds: string[] }> = [];
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_t",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionSupportsBatchPreparation: true,
       sessionFactory: ({ prepareDeliveryBatch }) => {
         const base = daemonFakeSession();
@@ -5611,13 +5317,9 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
     let emitEvent!: (evt: Record<string, unknown>) => void;
     let turnCommandIds: string[] = [];
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_s",
       serverUrl,
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionSupportsBatchPreparation: true,
       sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
         if (ctx.credentialProxy) {
@@ -5733,13 +5435,9 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       return Response.json({ attempted: 0 });
     }));
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_empty",
       serverUrl: "http://server.invalid",
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionSupportsBatchPreparation: true,
       sessionFactory: ({ prepareDeliveryBatch }) => {
         const base = daemonFakeSession();
@@ -5873,13 +5571,9 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       return Response.json({ attempted: 0 });
     }));
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_f",
       serverUrl,
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionSupportsBatchPreparation: true,
       channelFollowClock: {
         scheduleMs: [60_000],
@@ -6145,13 +5839,9 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       return Response.json({ attempted: 0 });
     }));
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_c",
       serverUrl,
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionSupportsBatchPreparation: true,
       sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
         if (ctx.credentialProxy) {
@@ -6374,13 +6064,9 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       return Response.json({ attempted: 0 });
     }));
 
-    const daemon = await createDaemon({
+    const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_r",
       serverUrl,
-      serverWsUrl: "ws://x",
-      webSocketFactory: factory(sockets) as never,
-      runtimeReport: [{ id: "codex" }],
-      driverFor: () => fullFakeDriver("codex"),
       sessionSupportsBatchPreparation: true,
       sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
         if (ctx.credentialProxy) {

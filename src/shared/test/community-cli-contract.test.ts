@@ -12,15 +12,6 @@ import {
   AgentInterruptRequestSchema,
   HostCommandSchema,
 } from "../src/community-cli-contract";
-import { CommunityAgentAttachmentUploadResponseSchema } from "../src/schemas";
-
-describe("attachment thumbnail upload contract", () => {
-  it("accepts the optional server-confirmed hasThumbnail flag", () => {
-    expect(CommunityAgentAttachmentUploadResponseSchema.parse({
-      id: "a1", filename: "photo.png", contentType: "image/png", size: 10, hasThumbnail: true,
-    })).toMatchObject({ hasThumbnail: true });
-  });
-});
 
 describe("agent running-turn interrupt contract", () => {
   it("accepts the exact one-way command", () => {

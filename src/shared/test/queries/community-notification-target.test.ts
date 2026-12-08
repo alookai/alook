@@ -1,9 +1,7 @@
-import Sqlite from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
+import type Sqlite from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import * as coreSchema from "../../src/db/schema";
-import * as communitySchema from "../../src/db/community-schema";
 import type { Database } from "../../src/db";
+import { communityAttachment, communityMessageAttachment } from "../../src/db/community-schema";
 import { getPushNotificationTarget } from "../../src/db/queries/community/notification-target";
 import {
   DECISION_CARD_EMBED_KIND,
@@ -12,77 +10,49 @@ import {
   buildDecisionCardEmbed,
 } from "../../src/community-decision-card";
 import { buildCommunityNotificationCopy } from "../../src/utils/community-notification-copy";
-
-const schema = { ...coreSchema, ...communitySchema };
+import { createMigratedDb } from "../helpers/migrated-db";
+import { seedChannels, seedMessages, seedServers, seedUsers } from "../helpers/community-fixtures";
 
 describe("community notification target query", () => {
   let sqlite: Sqlite.Database;
   let db: Database;
 
-  beforeEach(() => {
-    sqlite = new Sqlite(":memory:");
-    sqlite.exec(`
-      CREATE TABLE user (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL);
-      CREATE TABLE community_server (
-        id TEXT PRIMARY KEY NOT NULL,
-        name TEXT NOT NULL
-      );
-      CREATE TABLE community_channel (
-        id TEXT PRIMARY KEY NOT NULL,
-        server_id TEXT,
-        name TEXT,
-        type TEXT NOT NULL,
-        parent_channel_id TEXT
-      );
-      CREATE TABLE community_message (
-        id TEXT PRIMARY KEY NOT NULL,
-        author_id TEXT NOT NULL,
-        content TEXT NOT NULL,
-        channel_id TEXT NOT NULL,
-        seq INTEGER,
-        type TEXT, friendship_id TEXT, embeds TEXT
-      );
-      CREATE TABLE community_attachment (
-        id TEXT PRIMARY KEY NOT NULL,
-        content_type TEXT,
-        filename TEXT NOT NULL DEFAULT '', size INTEGER,
-        created_at TEXT NOT NULL
-      );
-      CREATE TABLE community_bot_creation_request (id TEXT PRIMARY KEY, message_id TEXT);
-      CREATE TABLE community_server_setup_request (id TEXT PRIMARY KEY, message_id TEXT, spec TEXT);
-      CREATE TABLE community_message_attachment (message_id TEXT, attachment_id TEXT, position INTEGER);
-      INSERT INTO user (id, name) VALUES
-        ('author-1', 'Alice'),
-        ('author-blank', '   ');
-      INSERT INTO community_server (id, name) VALUES
-        ('server-1', 'Studio'),
-        ('server-blank', '   ');
-      INSERT INTO community_channel
-        (id, server_id, name, type, parent_channel_id)
-        VALUES
-        ('dm-1', NULL, NULL, 'dm', NULL),
-        ('channel-1', 'server-1', 'general', 'text', NULL),
-        ('forum-1', 'server-1', 'announcements', 'forum', NULL),
-        ('post-1', 'server-1', 'Release notes', 'thread', 'forum-1'),
-        ('thread-1', 'server-1', 'Focused work', 'thread', 'channel-1'),
-        ('channel-blank', 'server-blank', '   ', 'text', NULL),
-        ('thread-blank', 'server-blank', NULL, 'thread', 'channel-blank'),
-        ('thread-orphan', 'server-missing', 'Still pushable', 'thread', 'parent-missing');
-      INSERT INTO community_message (id, author_id, content, channel_id, seq) VALUES
-        ('message-dm', 'author-1', '**hello**', 'dm-1', 11),
-        ('message-channel', 'author-1', '**hello**', 'channel-1', 12),
-        ('message-thread', 'author-1', '**hello**', 'thread-1', 13),
-        ('message-post', 'author-1', '**hello**', 'post-1', 14),
-        ('message-fallback', 'author-blank', '**hello**', 'thread-blank', 15),
-        ('message-orphan', 'author-1', '**hello**', 'thread-orphan', 16);
-      INSERT INTO community_attachment
-        (id, content_type, created_at)
-        VALUES
-        ('attachment-2', 'application/pdf', '2026-09-12T00:00:01.000Z'),
-        ('attachment-1', 'image/png', '2026-09-12T00:00:00.000Z');
-      INSERT INTO community_message_attachment VALUES ('message-channel', 'attachment-2', 1), ('message-channel', 'attachment-1', 0);
-    `);
-    db = drizzle(sqlite, { schema }) as unknown as Database;
+  beforeEach(async () => {
+    ({ sqlite, db } = createMigratedDb({ foreignKeys: false }));
+    await seedUsers(db, [
+      { id: "author-1", name: "Alice" },
+      { id: "author-blank", name: "   " },
+    ]);
+    await seedServers(db, [
+      { id: "server-1", name: "Studio", ownerId: "author-1" },
+      { id: "server-blank", name: "   ", ownerId: "author-1" },
+    ]);
+    await seedChannels(db, [
+      { id: "dm-1", type: "dm" },
+      { id: "channel-1", serverId: "server-1", name: "general" },
+      { id: "forum-1", serverId: "server-1", name: "announcements", type: "forum" },
+      { id: "post-1", serverId: "server-1", name: "Release notes", type: "thread", parentChannelId: "forum-1" },
+      { id: "thread-1", serverId: "server-1", name: "Focused work", type: "thread", parentChannelId: "channel-1" },
+      { id: "channel-blank", serverId: "server-blank", name: "   " },
+      { id: "thread-blank", serverId: "server-blank", type: "thread", parentChannelId: "channel-blank" },
+      { id: "thread-orphan", serverId: "server-missing", name: "Still pushable", type: "thread", parentChannelId: "parent-missing" },
+    ]);
+    await seedMessages(db, [
+      { id: "message-dm", authorId: "author-1", content: "**hello**", channelId: "dm-1", seq: 11 },
+      { id: "message-channel", authorId: "author-1", content: "**hello**", channelId: "channel-1", seq: 12 },
+      { id: "message-thread", authorId: "author-1", content: "**hello**", channelId: "thread-1", seq: 13 },
+      { id: "message-post", authorId: "author-1", content: "**hello**", channelId: "post-1", seq: 14 },
+      { id: "message-fallback", authorId: "author-blank", content: "**hello**", channelId: "thread-blank", seq: 15 },
+      { id: "message-orphan", authorId: "author-1", content: "**hello**", channelId: "thread-orphan", seq: 16 },
+    ]);
+    await db.insert(communityAttachment).values([
+      { id: "attachment-2", uploaderId: "author-1", targetId: "channel-1", r2Key: "k2", filename: "", contentType: "application/pdf", createdAt: "2026-09-12T00:00:01.000Z" },
+      { id: "attachment-1", uploaderId: "author-1", targetId: "channel-1", r2Key: "k1", filename: "", contentType: "image/png", createdAt: "2026-09-12T00:00:00.000Z" },
+    ]);
+    await db.insert(communityMessageAttachment).values([
+      { messageId: "message-channel", attachmentId: "attachment-2", position: 1 },
+      { messageId: "message-channel", attachmentId: "attachment-1", position: 0 },
+    ]);
   });
 
   afterEach(() => sqlite.close());
@@ -177,7 +147,7 @@ describe("community notification target query", () => {
       [{ userId: "u_gus", handle: "gus#1813" }],
     );
     sqlite.prepare(
-      "INSERT INTO community_message (id, author_id, content, channel_id, type, embeds) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO community_message (id, author_id, content, channel_id, type, embeds, created_at) VALUES (?, ?, ?, ?, ?, ?, '2026-01-01T00:00:00Z')",
     ).run("message-question", "author-1", "定一下时间", "channel-1", "question", JSON.stringify([newCard]));
 
     const target = await getPushNotificationTarget(db, "message-question");
@@ -202,7 +172,7 @@ describe("community notification target query", () => {
       ],
     });
     sqlite.prepare(
-      "INSERT INTO community_message (id, author_id, content, channel_id, type, embeds) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO community_message (id, author_id, content, channel_id, type, embeds, created_at) VALUES (?, ?, ?, ?, ?, ?, '2026-01-01T00:00:00Z')",
     ).run("message-question-legacy", "author-1", "@gus#1813 legacy verbose\n周四 / 周五", "channel-1", "question", JSON.stringify([legacyCard]));
 
     const legacyTarget = await getPushNotificationTarget(db, "message-question-legacy");

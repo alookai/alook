@@ -1,46 +1,60 @@
-import Sqlite from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
+import type Sqlite from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../../src/db";
 import { resolveChannelContentRecipientUserIds, resolveChannelNotificationRecipientUserIds } from "../../src/db/queries/community/members-resolver";
 import { filterChannelReadableUserIds, listReadableChannelsForUser, getReadableMessageChannelId } from "../../src/db/queries/community/channel";
+import { createMigratedDb } from "../helpers/migrated-db";
+import {
+  seedCategories,
+  seedChannelMembers,
+  seedChannels,
+  seedMessages,
+  seedServerMembers,
+  seedUsers,
+} from "../helpers/community-fixtures";
 
 describe("realtime channel audiences with canonical SQLite permissions", () => {
   let sqlite: Sqlite.Database;
   let db: Database;
-  beforeEach(() => {
-    sqlite = new Sqlite(":memory:");
-    sqlite.exec(`
-      CREATE TABLE user (id TEXT PRIMARY KEY);
-      CREATE TABLE community_server_member (id TEXT PRIMARY KEY, server_id TEXT, user_id TEXT, role TEXT);
-      CREATE TABLE community_category (id TEXT PRIMARY KEY, private INTEGER);
-      CREATE TABLE community_channel (id TEXT PRIMARY KEY, server_id TEXT, category_id TEXT, type TEXT, parent_channel_id TEXT, creator_id TEXT);
-      CREATE TABLE community_channel_member (id TEXT PRIMARY KEY, channel_id TEXT, user_id TEXT, relation TEXT);
-      CREATE TABLE community_friendship (id TEXT PRIMARY KEY, requester_id TEXT, addressee_id TEXT, status TEXT);
-      CREATE TABLE community_message (id TEXT PRIMARY KEY, channel_id TEXT);
-      INSERT INTO user VALUES ('author'),('participant'),('reader'),('admin'),('outsider'),('departed');
-      INSERT INTO community_server_member VALUES ('a','server','author','owner'),('p','server','participant','member'),('r','server','reader','member'),('x','server','admin','admin');
-      INSERT INTO community_category VALUES ('private',1),('public',0);
-      INSERT INTO community_channel VALUES
-        ('text','server','public','text',NULL,'author'),
-        ('forum','server','public','forum',NULL,'author'),
-        ('private-text','server','private','text',NULL,'author'),
-        ('private-forum','server','private','forum',NULL,'author'),
-        ('thread','server',NULL,'thread','text','author'),
-        ('post','server',NULL,'thread','forum','author'),
-        ('private-thread','server',NULL,'thread','private-text','author'),
-        ('private-post','server',NULL,'thread','private-forum','author'),
-        ('dm',NULL,NULL,'dm',NULL,'author');
-      INSERT INTO community_channel_member VALUES
-        ('ptp','private-text','participant','access'),('ptr','private-text','reader','access'),('ptd','private-text','departed','access'),
-        ('pfp','private-forum','participant','access'),('pfr','private-forum','reader','access'),
-        ('t','thread','participant','notify'),('p','post','participant','notify'),
-        ('pt','private-thread','participant','notify'),('pp','private-post','participant','notify'),
-        ('stale','private-thread','outsider','notify'),
-        ('da','dm','author','access'),('dr','dm','reader','access');
-      INSERT INTO community_message VALUES ('message','private-thread');
-    `);
-    db = drizzle(sqlite) as unknown as Database;
+  beforeEach(async () => {
+    ({ sqlite, db } = createMigratedDb({ foreignKeys: false }));
+    await seedUsers(db, ["author", "participant", "reader", "admin", "outsider", "departed"].map((id) => ({ id })));
+    await seedServerMembers(db, [
+      { id: "a", serverId: "server", userId: "author", role: "owner" },
+      { id: "p", serverId: "server", userId: "participant", role: "member" },
+      { id: "r", serverId: "server", userId: "reader", role: "member" },
+      { id: "x", serverId: "server", userId: "admin", role: "admin" },
+    ]);
+    await seedCategories(db, [
+      { id: "private", serverId: "server", private: 1 },
+      { id: "public", serverId: "server", private: 0 },
+    ]);
+    await seedChannels(db, [
+      { id: "text", serverId: "server", categoryId: "public", type: "text", creatorId: "author" },
+      { id: "forum", serverId: "server", categoryId: "public", type: "forum", creatorId: "author" },
+      { id: "private-text", serverId: "server", categoryId: "private", type: "text", creatorId: "author" },
+      { id: "private-forum", serverId: "server", categoryId: "private", type: "forum", creatorId: "author" },
+      { id: "thread", serverId: "server", type: "thread", parentChannelId: "text", creatorId: "author" },
+      { id: "post", serverId: "server", type: "thread", parentChannelId: "forum", creatorId: "author" },
+      { id: "private-thread", serverId: "server", type: "thread", parentChannelId: "private-text", creatorId: "author" },
+      { id: "private-post", serverId: "server", type: "thread", parentChannelId: "private-forum", creatorId: "author" },
+      { id: "dm", type: "dm", creatorId: "author" },
+    ]);
+    await seedChannelMembers(db, [
+      { id: "ptp", channelId: "private-text", userId: "participant", relation: "access" },
+      { id: "ptr", channelId: "private-text", userId: "reader", relation: "access" },
+      { id: "ptd", channelId: "private-text", userId: "departed", relation: "access" },
+      { id: "pfp", channelId: "private-forum", userId: "participant", relation: "access" },
+      { id: "pfr", channelId: "private-forum", userId: "reader", relation: "access" },
+      { id: "t", channelId: "thread", userId: "participant", relation: "notify" },
+      { id: "p", channelId: "post", userId: "participant", relation: "notify" },
+      { id: "pt", channelId: "private-thread", userId: "participant", relation: "notify" },
+      { id: "pp", channelId: "private-post", userId: "participant", relation: "notify" },
+      { id: "stale", channelId: "private-thread", userId: "outsider", relation: "notify" },
+      { id: "da", channelId: "dm", userId: "author", relation: "access" },
+      { id: "dr", channelId: "dm", userId: "reader", relation: "access" },
+    ]);
+    await seedMessages(db, [{ id: "message", channelId: "private-thread", authorId: "author", seq: 1 }]);
   });
   afterEach(() => sqlite.close());
 
@@ -82,35 +96,36 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
 
   it("chunks a large readable audience without dropping or duplicating users", async () => {
     const ids = Array.from({ length: 200 }, (_, i) => `reader-${i}`);
-    for (const id of ids) {
-      sqlite.prepare("INSERT INTO user VALUES (?)").run(id);
-      sqlite.prepare("INSERT INTO community_server_member VALUES (?, 'server', ?, 'member')").run(id, id);
-    }
+    await seedUsers(db, ids.map((id) => ({ id })));
+    await seedServerMembers(db, ids.map((id) => ({ id, serverId: "server", userId: id, role: "member" })));
     expect(await filterChannelReadableUserIds(db, "thread", [...ids, ...ids])).toEqual(ids);
   });
 
   it("enforces 1:1 DM blocks in both directions for listReadableChannelsForUser and getReadableMessageChannelId while keeping group_dm readable", async () => {
+    await seedChannels(db, [
+      { id: "dm-viewer-blocked", type: "dm", creatorId: "author" },
+      { id: "dm-peer-blocked", type: "dm", creatorId: "author" },
+      { id: "group-dm", type: "group_dm", creatorId: "author" },
+    ]);
+    await seedChannelMembers(db, [
+      { id: "dvb-a", channelId: "dm-viewer-blocked", userId: "author", relation: "access" },
+      { id: "dvb-p", channelId: "dm-viewer-blocked", userId: "participant", relation: "access" },
+      { id: "dpb-a", channelId: "dm-peer-blocked", userId: "author", relation: "access" },
+      { id: "dpb-r", channelId: "dm-peer-blocked", userId: "outsider", relation: "access" },
+      { id: "gd-a", channelId: "group-dm", userId: "author", relation: "access" },
+      { id: "gd-p", channelId: "group-dm", userId: "participant", relation: "access" },
+    ]);
     sqlite.exec(`
-      INSERT INTO community_channel VALUES
-        ('dm-viewer-blocked', NULL, NULL, 'dm', NULL, 'author'),
-        ('dm-peer-blocked', NULL, NULL, 'dm', NULL, 'author'),
-        ('group-dm', NULL, NULL, 'group_dm', NULL, 'author');
-      INSERT INTO community_channel_member VALUES
-        ('dvb-a', 'dm-viewer-blocked', 'author', 'access'),
-        ('dvb-p', 'dm-viewer-blocked', 'participant', 'access'),
-        ('dpb-a', 'dm-peer-blocked', 'author', 'access'),
-        ('dpb-r', 'dm-peer-blocked', 'outsider', 'access'),
-        ('gd-a', 'group-dm', 'author', 'access'),
-        ('gd-p', 'group-dm', 'participant', 'access');
-      INSERT INTO community_friendship VALUES
-        ('blk-1', 'author', 'participant', 'blocked'),
-        ('blk-2', 'outsider', 'author', 'blocked');
-      INSERT INTO community_message VALUES
-        ('msg-dm-open', 'dm'),
-        ('msg-dm-viewer-blocked', 'dm-viewer-blocked'),
-        ('msg-dm-peer-blocked', 'dm-peer-blocked'),
-        ('msg-group-dm', 'group-dm');
+      INSERT INTO community_friendship (id, requester_id, addressee_id, status, created_at, updated_at) VALUES
+        ('blk-1', 'author', 'participant', 'blocked', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+        ('blk-2', 'outsider', 'author', 'blocked', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
     `);
+    await seedMessages(db, [
+      { id: "msg-dm-open", channelId: "dm", authorId: "author", seq: 2 },
+      { id: "msg-dm-viewer-blocked", channelId: "dm-viewer-blocked", authorId: "author", seq: 1 },
+      { id: "msg-dm-peer-blocked", channelId: "dm-peer-blocked", authorId: "author", seq: 1 },
+      { id: "msg-group-dm", channelId: "group-dm", authorId: "author", seq: 1 },
+    ]);
 
     const readable = await listReadableChannelsForUser(db, "author", [
       "dm",
@@ -127,7 +142,7 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
   });
 
   it("cuts redundant community_channel reads with preloaded and single-query scope resolution while preserving parity", async () => {
-    sqlite.prepare("INSERT INTO community_channel VALUES ('uncat-text','server',NULL,'text',NULL,'author')").run();
+    await seedChannels(db, [{ id: "uncat-text", serverId: "server", type: "text", creatorId: "author" }]);
     const executedSql: string[] = [];
     const origPrepare = sqlite.prepare.bind(sqlite);
     sqlite.prepare = ((sqlText: string) => {
@@ -177,7 +192,7 @@ describe("realtime channel audiences with canonical SQLite permissions", () => {
       parentChannelId: "private-text",
       creatorId: "author",
     });
-    expect(threadNotify).toEqual(["participant", "outsider"]);
+    expect(threadNotify.toSorted()).toEqual(["outsider", "participant"]);
     expect(countChannelReads()).toBe(0);
   });
 });

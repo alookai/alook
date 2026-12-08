@@ -1,48 +1,17 @@
-import Sqlite from "better-sqlite3"
-import { drizzle } from "drizzle-orm/better-sqlite3"
+import type Sqlite from "better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import type { Database } from "../../src/db"
+import { createMigratedDb } from "../helpers/migrated-db"
 
 import * as messageQueries from "../../src/db/queries/community/message"
 import * as tagQueries from "../../src/db/queries/community/message-tag"
 
 describe("forum opener message pagination against real SQLite", () => {
   let sqlite: Sqlite.Database
-  let db: ReturnType<typeof drizzle>
+  let db: Database
 
   beforeEach(() => {
-    sqlite = new Sqlite(":memory:")
-    sqlite.exec(`
-      CREATE TABLE user (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        email TEXT NOT NULL,
-        discriminator TEXT NOT NULL DEFAULT '0001',
-        image TEXT
-        ,avatarVersion INTEGER NOT NULL DEFAULT 0
-        ,avatarObjectKey TEXT
-      );
-      CREATE TABLE community_message (
-        id TEXT PRIMARY KEY,
-        author_id TEXT NOT NULL,
-        content TEXT NOT NULL,
-        type TEXT NOT NULL DEFAULT 'default',
-        mention_type TEXT,
-        reply_to_id TEXT,
-        embeds TEXT,
-        created_at TEXT NOT NULL,
-        channel_id TEXT NOT NULL,
-        seq INTEGER NOT NULL DEFAULT 0,
-        friendship_id TEXT,
-        client_nonce TEXT
-      );
-      CREATE TABLE community_message_tag (
-        id TEXT PRIMARY KEY,
-        message_id TEXT NOT NULL,
-        channel_id TEXT,
-        tag TEXT NOT NULL,
-        UNIQUE(message_id, tag)
-      );
-    `)
+    ({ sqlite, db } = createMigratedDb({ foreignKeys: false }))
     sqlite.prepare("INSERT INTO user (id, name, email, image) VALUES (?, ?, ?, ?)")
       .run("u1", "Alice", "alice@example.com", null)
     const insertMessage = sqlite.prepare(`
@@ -59,7 +28,6 @@ describe("forum opener message pagination against real SQLite", () => {
     insertTag.run("tag-x1-bug", "x1", "c2", "bug")
     insertTag.run("tag-m1-feature", "m1", "c1", "feature")
     insertTag.run("tag-x1-secret", "x1", "c2", "secret")
-    db = drizzle(sqlite)
   })
 
   afterEach(() => sqlite.close())

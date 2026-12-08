@@ -227,17 +227,6 @@ export function markReadToExistingMessageBuilder(
     });
 }
 
-export function advanceReadStateRevisionBuilder(db: Database, userId: string) {
-  return db
-    .insert(communityReadStateRevision)
-    .values({ userId, revision: 1 })
-    .onConflictDoUpdate({
-      target: communityReadStateRevision.userId,
-      set: { revision: sql`${communityReadStateRevision.revision} + 1` },
-    })
-    .returning({ revision: communityReadStateRevision.revision });
-}
-
 export function advanceReadStateRevisionWhenBuilder(
   db: Database,
   userId: string,
@@ -412,17 +401,6 @@ async function getCurrentAccountReadStateRevision(
 ): Promise<number> {
   const rows = await accountReadStateRevisionBuilder(db, userId);
   return rows[0]?.revision ?? 0;
-}
-
-export async function markReadToMessage(
-  db: Database,
-  data: {
-    userId: string;
-    channelId: string;
-    message: { id: string; createdAt: string; seq: number };
-  }
-): Promise<void> {
-  await markReadToMessageBuilder(db, data);
 }
 
 export async function markReadToMessageWithRevision(
@@ -664,18 +642,4 @@ export async function getReadState(
     .from(communityReadState)
     .where(buildTargetFilter(data));
   return rows[0] ?? null;
-}
-
-/**
- * Thin `lastReadSeq` accessor for the unread-wake rebuild path
- * (`buildUnreadWakeCommand`). No row (bot never read this scope) is "never
- * read" — same convention `findWakeCandidates` already uses (`?? 0`).
- */
-export async function getWakeReadSeq(
-  db: Database,
-  botUserId: string,
-  scope: { channelId: string }
-): Promise<number> {
-  const state = await getReadState(db, { userId: botUserId, ...scope });
-  return state?.lastReadSeq ?? 0;
 }

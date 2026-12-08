@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
+import { createSequentialSelectMock } from "../helpers/mock-db";
 import Sqlite from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import type { Database } from "../../src/db";
@@ -13,16 +14,7 @@ import { findWakeCandidates } from "../../src/db/queries/community/bot";
 // here (that's SQL, exercised in e2e/integration); this covers the
 // post-fetch filter and row shape, which is the part `enqueueBotWakes`
 // actually depends on.
-function createSelectMock(...sequences: unknown[][]) {
-  let call = 0;
-  const chain: Record<string, unknown> = {};
-  chain.select = vi.fn(() => chain);
-  chain.from = vi.fn(() => chain);
-  chain.innerJoin = vi.fn(() => chain);
-  chain.leftJoin = vi.fn(() => chain);
-  chain.where = vi.fn(() => Promise.resolve(sequences[call++] ?? []));
-  return chain;
-}
+const createSelectMock = (...sequences: unknown[][]) => createSequentialSelectMock(sequences);
 
 describe("findWakeCandidates", () => {
   const row = (overrides: Record<string, unknown> = {}) => ({

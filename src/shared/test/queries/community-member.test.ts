@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { createSelectMock } from "../helpers/mock-db";
 import * as memberQueries from "../../src/db/queries/community/member";
 import {
   communityCategory,
@@ -63,28 +64,7 @@ it("keeps membership projections and role changes within their server scope", as
   }
 });
 
-function createSelectMock(rows: any[]) {
-  const chain: any = {};
-  chain.select = vi.fn(() => chain);
-  chain.from = vi.fn(() => chain);
-  chain.innerJoin = vi.fn(() => chain);
-  chain.leftJoin = vi.fn(() => chain);
-  chain.where = vi.fn(() => chain);
-  chain.orderBy = vi.fn(() => chain);
-  chain.limit = vi.fn(() => Promise.resolve(rows));
-  // Terminal `where` when there's no orderBy/limit downstream.
-  chain.whereTerminal = () => Promise.resolve(rows);
-  return chain;
-}
-
-// Terminal-where mock: `.where()` itself resolves to rows (used for listMemberUserIds/countMembers).
-function createTerminalWhereMock(rows: any[]) {
-  const chain: any = {};
-  chain.select = vi.fn(() => chain);
-  chain.from = vi.fn(() => chain);
-  chain.where = vi.fn(() => Promise.resolve(rows));
-  return chain;
-}
+const createTerminalWhereMock = (rows: any[]) => createSelectMock(rows, { terminalWhere: true });
 
 
 describe("removeMemberAndOwnerBots", () => {

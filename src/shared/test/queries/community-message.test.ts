@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { createSelectMock as baseSelectMock } from "../helpers/mock-db";
 import { nanoid } from "nanoid";
 import * as messageQueries from "../../src/db/queries/community/message";
 import {
@@ -44,16 +45,7 @@ function messageRow(id: string) {
 }
 
 // Terminal-where mock: `.where()` resolves to rows. Also records call order to
-// prove `.orderBy` is never invoked (per plan §4 — unordered).
-function createSelectMock(rows: any[]) {
-  const chain: any = {};
-  chain.select = vi.fn(() => chain);
-  chain.from = vi.fn(() => chain);
-  chain.innerJoin = vi.fn(() => chain);
-  chain.orderBy = vi.fn(() => chain);
-  chain.where = vi.fn(() => Promise.resolve(rows));
-  return chain;
-}
+const createSelectMock = (rows: any[]) => baseSelectMock(rows, { terminalWhere: true });
 
 describe("getMessageInScope", () => {
 
@@ -979,14 +971,6 @@ describe("read-state invariant property — every write path", () => {
       userId: "u_1",
       channelId: "dm_ch_1",
       message: DM_MSG,
-    });
-
-    // Path C: markReadToMessage (async sibling)
-    const dbC = makePropertyDb();
-    await readState.markReadToMessage(dbC, {
-      userId: "u_1",
-      channelId: "c_2",
-      message: CHANNEL_MSG,
     });
 
     // Path D: createMessage — channel branch (author read-watermark upsert)

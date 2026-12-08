@@ -4,7 +4,6 @@ import { MAX_FOLDER_NAME_LENGTH } from "./constants/community";
 export const MAX_SERVER_RAIL_COMMANDS = 3;
 export const MAX_SERVER_RAIL_FOLDERS = 10;
 export const MAX_SERVER_RAIL_REQUEST_BYTES = 1_000_000;
-export const SERVER_RAIL_SNAPSHOT_STATEMENTS = 4;
 export const SERVER_RAIL_MAX_WRITE_STATEMENTS = 11;
 
 const idSchema = z.string().trim().min(1);

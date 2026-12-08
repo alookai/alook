@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { createSelectMock as baseSelectMock } from "../helpers/mock-db";
 
 // vi.mock is hoisted above the top of the module — plain `const` bindings
 // aren't. vi.hoisted lets the spy live in the mocked module's closure
@@ -38,21 +39,7 @@ function messageRow(id: string, embeds: string | null) {
 
 // Chain mock that resolves either at `.where()` (getMessage/getMessagesByIds)
 // or at `.limit()` (listMessages). Same shape as the existing
-// community-message.test.ts helper.
-function createSelectMock(rows: any[]) {
-  const chain: any = {};
-  chain.select = vi.fn(() => chain);
-  chain.from = vi.fn(() => chain);
-  chain.innerJoin = vi.fn(() => chain);
-  chain.orderBy = vi.fn(() => chain);
-  chain.where = vi.fn(() => {
-    // where() is terminal for getMessage/getMessagesByIds. For listMessages
-    // the chain continues into .limit(), which we also short-circuit below.
-    return Object.assign(Promise.resolve(rows), chain);
-  });
-  chain.limit = vi.fn(() => Promise.resolve(rows));
-  return chain;
-}
+const createSelectMock = (rows: any[]) => baseSelectMock(rows, { thenableWhere: true });
 
 describe("safeParseEmbeds via listMessages", () => {
   beforeEach(() => warn.mockReset());

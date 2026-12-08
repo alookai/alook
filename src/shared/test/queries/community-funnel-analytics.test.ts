@@ -1,81 +1,32 @@
-import Sqlite from "better-sqlite3"
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
-import { drizzle } from "drizzle-orm/better-sqlite3"
+import type Sqlite from "better-sqlite3"
 import { getTableConfig } from "drizzle-orm/sqlite-core"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import * as communityFunnelAnalyticsSchema from "../../community-funnel-analytics-schema"
-import * as communityMachineSchema from "../../community-machine-schema"
-import * as communitySchema from "../../community-schema"
-import * as userSchema from "../../schema"
-import type { Database } from "../../index"
+import * as communityFunnelAnalyticsSchema from "../../src/db/community-funnel-analytics-schema"
+import * as userSchema from "../../src/db/schema"
+import type { Database } from "../../src/db/index"
 import {
   claimPendingEvents,
   recordFirstAgentReplyPersistedStatement,
   recordInvitedHumanJoinedStatement,
   recordRuntimeConnectedStatement,
-} from "./funnel-analytics"
-
-const migrationPath = resolve(
-  import.meta.dirname,
-  "../../../../../web/migrations/0103_community_funnel_analytics_event.sql",
-)
+} from "../../src/db/queries/community/funnel-analytics"
+import { createMigratedDb } from "../helpers/migrated-db"
 
 describe("Community funnel analytics ledger", () => {
   let sqlite: Sqlite.Database
   let db: Database
 
   beforeEach(() => {
-    sqlite = new Sqlite(":memory:")
-    sqlite.exec(`
-      CREATE TABLE user (
-        id TEXT PRIMARY KEY NOT NULL,
-        isBot INTEGER NOT NULL,
-        ownerUserId TEXT,
-        deletedAt TEXT
-      );
-      CREATE TABLE community_machine (
-        id TEXT PRIMARY KEY NOT NULL,
-        user_id TEXT NOT NULL,
-        status TEXT NOT NULL
-      );
-      CREATE TABLE community_machine_credential (
-        id TEXT PRIMARY KEY NOT NULL,
-        user_id TEXT NOT NULL,
-        machine_id TEXT NOT NULL,
-        credential_hash TEXT NOT NULL,
-        revoked_at TEXT
-      );
-      CREATE TABLE community_server_member (
-        id TEXT PRIMARY KEY NOT NULL,
-        server_id TEXT NOT NULL,
-        user_id TEXT NOT NULL
-      );
-      CREATE TABLE community_message (
-        id TEXT PRIMARY KEY NOT NULL,
-        author_id TEXT NOT NULL,
-        type TEXT NOT NULL,
-        deleted_at TEXT
-      );
-    `)
-    sqlite.exec(readFileSync(migrationPath, "utf8"))
-    sqlite.prepare("INSERT INTO user (id, isBot, ownerUserId) VALUES (?, ?, ?)").run("owner", 0, null)
-    sqlite.prepare("INSERT INTO user (id, isBot, ownerUserId) VALUES (?, ?, ?)").run("other", 0, null)
-    sqlite.prepare("INSERT INTO user (id, isBot, ownerUserId) VALUES (?, ?, ?)").run("bot", 1, "owner")
-    sqlite.prepare("INSERT INTO user (id, isBot, ownerUserId) VALUES (?, ?, ?)").run("joined", 0, null)
-    sqlite.prepare("INSERT INTO user (id, isBot, ownerUserId) VALUES (?, ?, ?)").run("joined-bot", 1, "owner")
-    sqlite.prepare("INSERT INTO community_message (id, author_id, type) VALUES (?, ?, ?)")
+    ({ sqlite, db } = createMigratedDb({ foreignKeys: false }))
+    sqlite.prepare("INSERT INTO user (id, name, email, isBot, ownerUserId) VALUES (?, ?, ?, ?, ?)").run("owner", "owner", "owner@test.local", 0, null)
+    sqlite.prepare("INSERT INTO user (id, name, email, isBot, ownerUserId) VALUES (?, ?, ?, ?, ?)").run("other", "other", "other@test.local", 0, null)
+    sqlite.prepare("INSERT INTO user (id, name, email, isBot, ownerUserId) VALUES (?, ?, ?, ?, ?)").run("bot", "bot", "bot@test.local", 1, "owner")
+    sqlite.prepare("INSERT INTO user (id, name, email, isBot, ownerUserId) VALUES (?, ?, ?, ?, ?)").run("joined", "joined", "joined@test.local", 0, null)
+    sqlite.prepare("INSERT INTO user (id, name, email, isBot, ownerUserId) VALUES (?, ?, ?, ?, ?)").run("joined-bot", "joined-bot", "joined-bot@test.local", 1, "owner")
+    sqlite.prepare("INSERT INTO community_message (id, channel_id, author_id, type, created_at) VALUES (?, 'ch1', ?, ?, '2026-01-01T00:00:00Z')")
       .run("message-first", "bot", "default")
-    sqlite.prepare("INSERT INTO community_message (id, author_id, type) VALUES (?, ?, ?)")
+    sqlite.prepare("INSERT INTO community_message (id, channel_id, author_id, type, created_at) VALUES (?, 'ch1', ?, ?, '2026-01-01T00:00:01Z')")
       .run("message-later", "bot", "default")
-    db = drizzle(sqlite, {
-      schema: {
-        ...userSchema,
-        ...communitySchema,
-        ...communityMachineSchema,
-        ...communityFunnelAnalyticsSchema,
-      },
-    }) as unknown as Database
   })
 
   afterEach(() => sqlite.close())
@@ -90,12 +41,12 @@ describe("Community funnel analytics ledger", () => {
   })
 
   it("dedupes authoritative facts, filters actors, and claims exact account payloads once", async () => {
-    sqlite.prepare("INSERT INTO community_machine (id, user_id, status) VALUES (?, ?, ?)").run("machine", "owner", "online")
-    sqlite.prepare("INSERT INTO community_machine_credential (id, user_id, machine_id, credential_hash) VALUES (?, ?, ?, ?)")
+    sqlite.prepare("INSERT INTO community_machine (id, user_id, status, created_at, updated_at) VALUES (?, ?, ?, '2026-01-01', '2026-01-01')").run("machine", "owner", "online")
+    sqlite.prepare("INSERT INTO community_machine_credential (id, user_id, machine_id, credential_hash, do_name, created_at) VALUES (?, ?, ?, ?, 'do-1', '2026-01-01')")
       .run("credential", "owner", "machine", "hash")
-    sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id) VALUES (?, ?, ?)")
+    sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, joined_at) VALUES (?, ?, ?, '2026-01-01')")
       .run("membership", "server", "joined")
-    sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id) VALUES (?, ?, ?)")
+    sqlite.prepare("INSERT INTO community_server_member (id, server_id, user_id, joined_at) VALUES (?, ?, ?, '2026-01-01')")
       .run("bot-membership", "server", "joined-bot")
 
     await recordRuntimeConnectedStatement(db, {
@@ -225,9 +176,9 @@ describe("Community funnel analytics ledger", () => {
   })
 
   it("records first_agent_reply_persisted for Turn 1 decision-card (question) bot replies", async () => {
-    sqlite.prepare("INSERT INTO community_message (id, author_id, type) VALUES (?, ?, ?)")
+    sqlite.prepare("INSERT INTO community_message (id, channel_id, author_id, type, created_at) VALUES (?, 'ch1', ?, ?, '2026-01-01')")
       .run("message-question", "bot", "question")
-    sqlite.prepare("INSERT INTO community_message (id, author_id, type) VALUES (?, ?, ?)")
+    sqlite.prepare("INSERT INTO community_message (id, channel_id, author_id, type, created_at) VALUES (?, 'ch1', ?, ?, '2026-01-01')")
       .run("message-system", "bot", "system")
 
     await recordFirstAgentReplyPersistedStatement(db, {

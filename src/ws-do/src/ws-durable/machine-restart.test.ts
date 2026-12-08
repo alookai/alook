@@ -2,54 +2,20 @@ import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMockWebSocket } from "../__mocks__/cf"
 import {
-  CFResponse,
   cleanupHarness,
   createDO,
-  flushAsyncWork,
-  mockCheckAliveFetch,
-  mockCreateDb,
   mockCreateMessage,
   mockCreateOrGetDM,
-  mockFindCredentialByHash,
-  mockGetBotBinding,
   mockGetBotBindingWithOwner,
-  mockGetChannelForMember,
-  mockGetChannelType,
-  mockGetCoMemberUserIds,
-  mockGetDM,
-  mockGetFriendUserIds,
-  mockGetMachineByIdForUser,
-  mockGetPrivateChannelAudienceUserIds,
-  mockGetProfile,
-  mockGetRuntimeIdsByDaemon,
-  mockGetUserInternal,
-  mockGetValidSession,
-  mockGetValidSessionWithIdentity,
-  mockHashCredential,
   mockInsertBotActivityEventAndPrune,
   mockInsertBotAuditModelChanged,
   mockInsertBotAuditNap,
   mockInsertBotAuditProviderChanged,
   mockInsertBotAuditSessionReset,
-  mockIsBotOnline,
-  mockIsChannelPrivate,
-  mockListBotsForMachine,
-  mockListChannelMemberUserIds,
-  mockListMembers,
-  mockListThreadParticipantUserIds,
-  mockLogDebug,
-  mockLogWarn,
-  mockMarkMachineOffline,
-  mockMarkMachineOnlineIfOffline,
-  mockReconcileBotActivityFromRunningAgents,
-  mockResolveScopeMemberUserIds,
   mockStubFetch,
-  mockToSummary,
   mockTouchBotRefreshContext,
-  mockTouchMachineHeartbeat,
-  mockUpdateProfile,
-  mockUpsertMachineByMachineId,
-  resetHarness
+  resetHarness,
+  createMachineSocket,
 } from "./test-harness"
 
 describe("WebSocketDurableObject", () => {
@@ -503,13 +469,7 @@ describe("WebSocketDurableObject", () => {
           machineId: "cm_1",
           credentialHash: "0".repeat(64),
         })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
         return { ...result, ws }
       }
 
@@ -565,13 +525,7 @@ describe("WebSocketDurableObject", () => {
 
       it("records only valid launch ids from malformed, unknown, and mixed reset frames in order", async () => {
         const { durable, getWebSockets, storage } = setup()
-        const daemon = createMockWebSocket()
-        daemon.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const daemon = createMachineSocket()
         getWebSockets.mockReturnValue([daemon])
         const push = (body: string) => durable.fetch(
           new (globalThis.Request as any)("http://internal/push", { method: "POST", body }),

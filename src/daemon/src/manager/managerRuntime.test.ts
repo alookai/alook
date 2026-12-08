@@ -19,8 +19,6 @@ import {
 import type {
   AgentMessage,
   AgentEvent,
-  AgentSession,
-  AgentSessionResult,
   BuiltinBackendSpecs,
   DeliveryReceipt,
 } from "@alook/agent-driver";
@@ -29,44 +27,13 @@ import { createBuiltinAgentDriverRegistry } from "@alook/agent-driver/adapter-au
 import type { AgentBackend as Driver } from "../drivers/index.js";
 import type { HostLaunchContext as LaunchContext } from "./hostContext.js";
 import type { RuntimeConfig } from "../runtimeConfig.js";
-import type { Logger } from "../logger.js";
 import { createTimelineRecorder } from "../timeline/recorder.js";
-
-/** Stub logger — records calls per level for assertions. */
-function stubLogger(): Logger & { calls: Record<"debug" | "info" | "warn" | "error", Array<[string, unknown[]]>> } {
-  const calls: Record<"debug" | "info" | "warn" | "error", Array<[string, unknown[]]>> = {
-    debug: [],
-    info: [],
-    warn: [],
-    error: [],
-  };
-  const logger = {
-    calls,
-    debug: (m: string, ...d: unknown[]) => calls.debug.push([m, d]),
-    info: (m: string, ...d: unknown[]) => calls.info.push([m, d]),
-    warn: (m: string, ...d: unknown[]) => calls.warn.push([m, d]),
-    error: (m: string, ...d: unknown[]) => calls.error.push([m, d]),
-    child: () => logger,
-  };
-  return logger;
-}
-
-// Minimal driver — the manager only reads .id and .lifecycle here (via register).
-function fakeDriver(id: string): Driver {
-  return {
-    id,
-    lifecycle: { kind: "per_turn", start: "immediate", exit: "natural", inFlightWake: "spawn_new" } as never,
-    session: { recovery: "resume_or_fresh" } as never,
-    model: { detectedModelsVerifiedAs: "launchable", toLaunchSpec: () => ({ args: [] }) } as never,
-    supportsStdinNotification: false,
-    busyDeliveryMode: "none",
-    probe: () => ({ status: "healthy" as const, version: "test" }),
-    spawn: async () => ({ process: {} as never }),
-    parseLine: () => [],
-    encodeStdinMessage: () => null,
-    buildSystemPrompt: () => "",
-  } as unknown as Driver;
-}
+import {
+  fakeDriver,
+  fakeSession,
+  stubLogger,
+  type FakeSession,
+} from "../test-utils/daemonTestHarness.js";
 
 function controllableChildDriver(id: string): { driver: Driver; stdout: PassThrough; parseLine: ReturnType<typeof vi.fn> } {
   const stdout = new PassThrough();
@@ -89,146 +56,33 @@ function controllableChildDriver(id: string): { driver: Driver; stdout: PassThro
   return { driver, stdout, parseLine };
 }
 
-// Fake session with manual EE that we can emit into from tests.
-type TestAgentSession = AgentSession<BuiltinBackendSpecs, "codex">;
-interface FakeSession extends TestAgentSession {
-  fire(evt: string, ...args: unknown[]): Promise<void>;
-  pushAgentEvent(event: Omit<AgentEvent<BuiltinBackendSpecs, "codex">, "sequence" | "sessionInstanceId" | "at">): Promise<void>;
-  startResolver?: () => void;
-  startRejector?: (err: unknown) => void;
+function persistentFakeDriver(extra: Record<string, unknown> = {}): Driver {
+  return {
+    ...fakeDriver("codex"),
+    lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
+    ...extra,
+  } as Driver;
 }
 
-function fakeSession(sessionInstanceId = "test-instance"): FakeSession {
-  type Event = AgentEvent<BuiltinBackendSpecs, "codex">;
-  const queued: Event[] = [];
-  const waiters: Array<(value: IteratorResult<Event>) => void> = [];
-  let sequence = 0;
-  let ended = false;
-  let resolveClosed!: (result: AgentSessionResult) => void;
-  const closed = new Promise<AgentSessionResult>((resolve) => { resolveClosed = resolve; });
-  const push = (payload: Omit<Event, "sequence" | "sessionInstanceId" | "at">) => {
-    if (ended) return;
-    const event = {
-      ...payload,
-      sequence: ++sequence,
-      sessionInstanceId,
-      at: Date.now(),
-    } as Event;
-    const waiter = waiters.shift();
-    if (waiter) waiter({ done: false, value: event });
-    else queued.push(event);
+function defaultBaseContext(overrides: Partial<LaunchContext> = {}): LaunchContext {
+  return {
+    workingDirectory: "/tmp",
+    agentId: "a1",
+    standingPrompt: "",
+    config: {} as LaunchContext["config"],
+    credentialProxy: {} as LaunchContext["credentialProxy"],
+    ...overrides,
   };
-  const s = {
-    backend: "codex",
-    capabilities: {} as TestAgentSession["capabilities"],
-    sessionInstanceId,
-    events: {
-      maxBufferedBytes: 4_194_304 as const,
-      [Symbol.asyncIterator]() {
-        return {
-          next: () => queued.length > 0
-            ? Promise.resolve({ done: false as const, value: queued.shift()! })
-            : ended
-              ? Promise.resolve({ done: true as const, value: undefined })
-              : new Promise<IteratorResult<Event>>((resolve) => waiters.push(resolve)),
-        };
-      },
-    },
-    closed,
-    start(message: { id: string }) {
-      return new Promise((resolve, reject) => {
-        s.startResolver = () => {
-          push({ type: "command_accepted", commandId: message.id, turnId: "test-turn", delivery: "prompt" } as never);
-          push({ type: "turn_started", turnId: "test-turn", commandIds: [message.id] } as never);
-          resolve({
-            status: "accepted",
-            delivery: "prompt",
-            commandId: message.id,
-            turnId: "test-turn",
-          });
-        };
-        s.startRejector = reject;
-      });
-    },
-    async send(message: { id: string }) {
-      push({ type: "command_accepted", commandId: message.id, turnId: "test-turn", delivery: "steer" } as never);
-      push({ type: "turn_started", turnId: "test-turn", commandIds: [message.id] } as never);
-      return {
-        status: "accepted" as const,
-        delivery: "steer" as const,
-        commandId: message.id,
-        turnId: "test-turn",
-      };
-    },
-    async interrupt() { return { status: "not_running" as const }; },
-    async stop(input) {
-      if (input.reason === "shutdown") await s.fire("exit", { reason: "requested", code: 0 });
-      return { status: "accepted" as const, requestId: "test-stop" };
-    },
-    snapshot() {
-      return {
-        sessionInstanceId,
-        state: "working" as const,
-        queuedCommands: [],
-        lastEventSequence: sequence,
-      };
-    },
-    async invokeExtension() {
-      return { ok: false as const, error: { category: "internal" as const, code: "unsupported", message: "unsupported", retryable: false } };
-    },
-    async pushAgentEvent(event) {
-      push(event as never);
-      await Promise.resolve();
-      await Promise.resolve();
-    },
-    async fire(evt: string, ...args: unknown[]) {
-      if (evt === "runtime_event") {
-        const event = args[0] as { kind: string; sessionId?: string; text?: string; name?: string; input?: unknown; code?: string; message?: string; source?: string; itemType?: string; payloadBytes?: number };
-        const turnId = "test-turn";
-        switch (event.kind) {
-          case "session_init":
-            push({ type: "session_started", backendSessionId: event.sessionId ?? "test-session" } as never);
-            break;
-          case "thinking": push({ type: "assistant_reasoning_completed", turnId, text: event.text ?? "", truncated: false } as never); break;
-          case "text": push({ type: "assistant_message_completed", turnId, text: event.text ?? "", truncated: false } as never); break;
-          case "tool_call": push({ type: "tool_started", turnId, name: event.name ?? "unknown", input: (event.input ?? null) as never } as never); break;
-          case "tool_output": push({ type: "tool_finished", turnId, name: event.name ?? "unknown" } as never); break;
-          case "compaction_started":
-          case "compaction_finished":
-          case "review_started":
-          case "review_finished": push({ type: event.kind, turnId } as never); break;
-          case "internal_progress": push({ type: "internal_progress", turnId, source: event.source, itemType: event.itemType, payloadBytes: event.payloadBytes } as never); break;
-          case "error": push({ type: "session_failed", error: { category: "process", code: event.code ?? "runtime_error", message: event.message ?? "Runtime error", retryable: true } } as never); break;
-          case "turn_end": push({ type: "turn_completed", turnId, commandIds: ["test-start"], result: { outcome: "success", backendSessionId: event.sessionId ?? "test-session" } } as never); break;
-          default: push({ type: "internal_progress", turnId, source: "test", itemType: event.kind } as never);
-        }
-      } else if (evt === "error") {
-        const error = args[0] as { code?: string; message?: string } | undefined;
-        push({ type: "session_failed", error: { category: "process", code: error?.code ?? "spawn_error", message: error?.message ?? error?.code ?? "spawn error", retryable: true } } as never);
-      } else if (evt === "stderr") {
-        push({ type: "diagnostic", severity: "warning", source: "codex", message: String(args[0] ?? "") } as never);
-      } else if (evt === "exit") {
-        const info = args[0] as { code?: number | null; signal?: string | null; reason?: string } | undefined;
-        const result: AgentSessionResult = info?.reason === "requested"
-          ? { outcome: "stopped", requested: true, exitCode: info.code ?? null, signal: info.signal ?? null, cleanup: { status: "released" } }
-          : (info?.code ?? null) === 0 && (info?.signal ?? null) === null
-            ? { outcome: "crashed", requested: false, exitCode: 0, signal: null, cleanup: { status: "released" } }
-          : { outcome: "crashed", requested: false, exitCode: info?.code ?? null, signal: info?.signal ?? null, cleanup: { status: "released" } };
-        if (!ended) {
-          push({ type: "session_closed", result } as never);
-          ended = true;
-          for (const waiter of waiters.splice(0)) waiter({ done: true, value: undefined });
-          resolveClosed(result);
-        }
-      }
-      await Promise.resolve();
-      await Promise.resolve();
-      // Terminal handling joins producer closure and FIFO exhaustion. Yield the
-      // event-loop phase so fire(exit) includes those consumer continuations.
-      if (evt === "exit") await drainEventTasks();
-    },
-  } as unknown as FakeSession;
-  return s;
+}
+
+function createTestManager(
+  overrides: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> = {},
+): AgentProcessManager {
+  return new AgentProcessManager({
+    driverFor: () => fakeDriver("codex"),
+    baseContextFor: () => defaultBaseContext(),
+    ...overrides,
+  });
 }
 
 function sessionFactoryFor(session: FakeSession): SessionFactory {
@@ -239,8 +93,7 @@ describe("one-shot active exit recovery", () => {
   it.each(["crash", "stall"])("recovers %s only once and keeps normal wakes usable", async (cause) => {
     const sessions: FakeSession[] = [];
     const starts: string[] = [];
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
+    const mgr = createTestManager({
       baseContextFor: () => ({ workingDirectory: os.tmpdir() }),
       sessionFactory: () => {
         const session = fakeSession();
@@ -281,7 +134,7 @@ describe("one-shot active exit recovery", () => {
   it("does not recover after an explicit owner stop even if the process reports a crash", async () => {
     const session = fakeSession();
     const factory = vi.fn(() => session);
-    const mgr = new AgentProcessManager({ driverFor: () => fakeDriver("codex"), baseContextFor: () => ({ workingDirectory: os.tmpdir() }), sessionFactory: factory, logger: stubLogger() });
+    const mgr = createTestManager({ baseContextFor: () => ({ workingDirectory: os.tmpdir() }), sessionFactory: factory, logger: stubLogger() });
     mgr.register("a");
     mgr.deliver("a", { text: "work" });
     session.startResolver?.();
@@ -361,15 +214,7 @@ function makeManager(opts: { sessionFactory?: SessionFactory; timeline?: Constru
   const factory = sessionFactoryFor(session);
   const onRuntimeSpawnFailed = vi.fn();
   const onRuntimeSessionEstablished = vi.fn();
-  const mgr = new AgentProcessManager({
-    driverFor: () => fakeDriver("codex"),
-    baseContextFor: () => ({
-      workingDirectory: "/tmp",
-      agentId: "a1",
-      standingPrompt: "",
-      config: {} as LaunchContext["config"],
-      credentialProxy: {} as LaunchContext["credentialProxy"],
-    }),
+  const mgr = createTestManager({
     sessionFactory: factory,
     onRuntimeSpawnFailed,
     onRuntimeSessionEstablished,
@@ -554,9 +399,7 @@ describe("AgentProcessManager — nap without handoff", () => {
     const factory = vi.fn().mockReturnValueOnce(old).mockReturnValueOnce(next);
     const forgetSession = vi.fn(() => true);
     const setSession = vi.fn(() => true);
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
+    const mgr = createTestManager({
       sessionFactory: factory,
       timeline: { ...exactTimelineLifecycleStub(), setSession, forgetSession, resumeSessionId: () => null } as never,
     });
@@ -624,9 +467,7 @@ describe("AgentProcessManager — idle memory maintenance", () => {
     const factory = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(resumed);
     const forgetSession = vi.fn(() => true);
     const send = vi.spyOn(first, "send");
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
+    const mgr = createTestManager({
       sessionFactory: factory,
       timeline: { ...exactTimelineLifecycleStub(), setSession: () => true, forgetSession, resumeSessionId: () => "saved-session" } as never,
       now: () => now,
@@ -906,15 +747,7 @@ describe("AgentProcessManager runtime config revisions", () => {
       created.push(session);
       return session;
     };
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
+    const mgr = createTestManager({
       sessionFactory: factory,
     });
     const updateSettings = vi.fn(async () => ({ status: "unsupported" as const }));
@@ -955,15 +788,7 @@ describe("AgentProcessManager runtime config revisions", () => {
     const oldSession = fakeSession("reasoning-idle-throw-old");
     const replacementSession = fakeSession("reasoning-idle-throw-new");
     const created: FakeSession[] = [];
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
+    const mgr = createTestManager({
       sessionFactory: () => {
         const session = created.length === 0 ? oldSession : replacementSession;
         created.push(session);
@@ -1012,15 +837,7 @@ describe("AgentProcessManager runtime config revisions", () => {
     const oldSession = fakeSession("reasoning-throw-old");
     const replacementSession = fakeSession("reasoning-throw-new");
     const created: FakeSession[] = [];
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
+    const mgr = createTestManager({
       sessionFactory: () => {
         const session = created.length === 0 ? oldSession : replacementSession;
         created.push(session);
@@ -1082,15 +899,7 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
     const onAgentSession = vi.fn();
     const onRuntimeSessionEstablished = vi.fn();
     const onRuntimeSpawnFailed = vi.fn();
-    const manager = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
+    const manager = createTestManager({
       sessionFactory: (hooks) => bindFactorySession(hooks, session),
       timeline: {
         ...exactTimelineLifecycleStub(),
@@ -1125,15 +934,7 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       const onBotAuditEvent = vi.fn();
       let controlWritable = false;
       const recordSessionStall = vi.fn(() => controlWritable);
-      const manager = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: {} as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const manager = createTestManager({
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         timeline: {
           ...exactTimelineLifecycleStub(),
@@ -1194,15 +995,7 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       session.stop = vi.fn(session.stop.bind(session));
       let controlWritable = false;
       const forgetSession = vi.fn(() => controlWritable);
-      const manager = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: {} as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const manager = createTestManager({
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         timeline: {
           ...exactTimelineLifecycleStub(),
@@ -1256,15 +1049,7 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
   it("keeps the allowance consumed when its durable clear transition fails", async () => {
     const session = fakeSession("clear-control-failure");
     const clearSessionStall = vi.fn(() => false);
-    const manager = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
+    const manager = createTestManager({
       sessionFactory: (hooks) => bindFactorySession(hooks, session),
       timeline: {
         ...exactTimelineLifecycleStub(),
@@ -1294,15 +1079,7 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
   for (const barrierType of ["reset_session", "nap"] as const) {
     it(`aborts ${barrierType} before spawn/stop when its control transition fails`, async () => {
       const sessionFactory = vi.fn(() => fakeSession());
-      const manager = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: {} as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const manager = createTestManager({
         sessionFactory,
         timeline: {
           ...exactTimelineLifecycleStub(),
@@ -1343,15 +1120,8 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       });
       let launch: LaunchContext | undefined;
       const session = fakeSession("different-session");
-      const manager = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: { sessionId: "sess-poison" } as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const manager = createTestManager({
+        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
         sessionFactory: (hooks) => {
           launch = hooks.ctx;
           return bindFactorySession(hooks, session);
@@ -1396,15 +1166,8 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
 
       let launch: LaunchContext | undefined;
       const session = fakeSession("fresh-after-stale");
-      const manager = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: { sessionId: "sess-poison" } as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const manager = createTestManager({
+        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
         sessionFactory: (hooks) => {
           launch = hooks.ctx;
           return bindFactorySession(hooks, session);
@@ -1448,15 +1211,7 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       });
       const session = fakeSession("clean-restart");
       session.stop = vi.fn(session.stop.bind(session));
-      const manager = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: {} as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const manager = createTestManager({
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         timeline: reader,
         now: () => now,
@@ -1511,15 +1266,8 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       });
       const session = fakeSession("marker-only-restart");
       session.stop = vi.fn(session.stop.bind(session));
-      const manager = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: { sessionId: "sess-poison" } as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const manager = createTestManager({
+        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         timeline: reader,
         now: () => now,
@@ -1562,15 +1310,7 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       const firstSession = fakeSession("before-daemon-restart");
       firstSession.stop = vi.fn(firstSession.stop.bind(firstSession));
       const firstRecorder = makeRecorder();
-      const firstManager = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: {} as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const firstManager = createTestManager({
         sessionFactory: (hooks) => bindFactorySession(hooks, firstSession),
         timeline: firstRecorder,
         now: () => now,
@@ -1604,15 +1344,8 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
       const secondSession = fakeSession("after-daemon-restart");
       secondSession.stop = vi.fn(secondSession.stop.bind(secondSession));
       const secondRecorder = makeRecorder();
-      const secondManager = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: { sessionId: "sess-poison" } as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const secondManager = createTestManager({
+        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
         sessionFactory: (hooks) => bindFactorySession(hooks, secondSession),
         timeline: secondRecorder,
         now: () => now,
@@ -1679,15 +1412,8 @@ describe("AgentProcessManager — repeated backend-session stall recovery", () =
           fencedSessionId: forgottenSessionId ?? null,
         };
       });
-      const mgr = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: { sessionId: "sess-poison" } as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const mgr = createTestManager({
+        baseContextFor: () => defaultBaseContext({ config: { sessionId: "sess-poison" } as LaunchContext["config"] }),
         sessionFactory: (hooks) => {
           launches.push(hooks.ctx);
           const session = fakeSession(`instance-${sessions.length + 1}`);
@@ -1823,15 +1549,9 @@ describe("AgentProcessManager — raw runtime line tap (P0-1)", () => {
     const { driver, stdout, parseLine } = controllableChildDriver("codex");
     const session = fakeSession();
     const onRuntimeRawLine = vi.fn();
-    const mgr = new AgentProcessManager({
+    const mgr = createTestManager({
       driverFor: () => driver,
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "agent_a",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
+      baseContextFor: () => defaultBaseContext({ agentId: "agent_a" }),
       sessionFactory: (hooks) => bindFactorySession(hooks, session),
       onRuntimeRawLine,
     });
@@ -1849,15 +1569,9 @@ describe("AgentProcessManager — raw runtime line tap (P0-1)", () => {
     const session = fakeSession();
     const sessionFactory = vi.fn(() => session);
     const onRuntimeRawLine = vi.fn();
-    const mgr = new AgentProcessManager({
+    const mgr = createTestManager({
       driverFor: () => fakeDriver("custom"),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "agent_a",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
+      baseContextFor: () => defaultBaseContext({ agentId: "agent_a" }),
       sessionFactory,
       onRuntimeRawLine,
     });
@@ -1902,22 +1616,10 @@ describe("AgentProcessManager — logging", () => {
 
   it("describes a busy wake as submitted until the logical session accepts it", async () => {
     const logger = stubLogger();
-    const persistentDriver = {
-      ...fakeDriver("codex"),
-      lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      supportsStdinNotification: true,
-      busyDeliveryMode: "direct",
-    } as Driver;
+    const persistentDriver = persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
     const session = fakeSession();
-    const mgr = new AgentProcessManager({
+    const mgr = createTestManager({
       driverFor: () => persistentDriver,
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
       sessionFactory: (hooks) => bindFactorySession(hooks, session),
       logger,
     });
@@ -2017,15 +1719,7 @@ describe("AgentProcessManager — launchId threading", () => {
       capturedCtx = ctx;
       return bindFactorySession(hooks, fakeSession());
     };
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
+    const mgr = createTestManager({
       sessionFactory: factory,
       onRuntimeSpawnFailed: vi.fn(),
       onRuntimeSessionEstablished: vi.fn(),
@@ -2043,8 +1737,7 @@ describe("AgentProcessManager — launchId threading", () => {
       capturedCtx = ctx;
       return bindFactorySession(hooks, fakeSession());
     };
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
+    const mgr = createTestManager({
       baseContextFor: () => ({
         workingDirectory: "/tmp",
         agentId: "a1",
@@ -2082,15 +1775,7 @@ describe("AgentProcessManager — session race conditions", () => {
       sessions.push(s);
       return bindFactorySession(hooks, s);
     };
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
+    const mgr = createTestManager({
       sessionFactory: factory,
       logger,
     });
@@ -2131,15 +1816,7 @@ describe("AgentProcessManager — session race conditions", () => {
       vi.spyOn(oldSession, "stop").mockImplementation(() => new Promise((resolve) => {
         releaseOldStop = () => resolve({ status: "accepted", requestId: "restart-race-stop" });
       }));
-      const mgr = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: {} as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const mgr = createTestManager({
         sessionFactory: factory,
         now: () => now,
         resetStuckThresholdMs: 100,
@@ -2712,21 +2389,11 @@ describe("AgentProcessManager — session race conditions", () => {
     try {
       let currentTime = 0;
       const logger = stubLogger();
-      const persistentDriver = {
-        ...fakeDriver("codex"),
-        lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      } as Driver;
+      const persistentDriver = persistentFakeDriver();
       const session = fakeSession();
       const factory: SessionFactory = (hooks) => bindFactorySession(hooks, session);
-      const mgr = new AgentProcessManager({
+      const mgr = createTestManager({
         driverFor: () => persistentDriver,
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: {} as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
         sessionFactory: factory,
         logger,
         now: () => currentTime,
@@ -2760,17 +2427,13 @@ describe("AgentProcessManager — session race conditions", () => {
     try {
       let currentTime = 0;
       const stopSpy = vi.fn();
-      const persistentDriver = {
-        ...fakeDriver("codex"),
-        lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      } as Driver;
+      const persistentDriver = persistentFakeDriver();
       const session = fakeSession();
       session.stop = stopSpy; // spy: was the process asked to die?
       // A live session handle is present → force_exit takes the kill path
       // (session.stop), not the orphan-warn path.
-      const mgr = new AgentProcessManager({
+      const mgr = createTestManager({
         driverFor: () => persistentDriver,
-        baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         now: () => currentTime,
         tickIntervalMs: 5,
@@ -2808,16 +2471,12 @@ describe("AgentProcessManager — session race conditions", () => {
     vi.useFakeTimers();
     try {
       let currentTime = 0;
-      const persistentDriver = {
-        ...fakeDriver("codex"),
-        lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      } as Driver;
+      const persistentDriver = persistentFakeDriver();
       const session = fakeSession();
       const stopSpy = vi.fn().mockRejectedValue(new Error("stop rejected"));
       session.stop = stopSpy;
-      const mgr = new AgentProcessManager({
+      const mgr = createTestManager({
         driverFor: () => persistentDriver,
-        baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         now: () => currentTime,
         tickIntervalMs: 5,
@@ -2849,14 +2508,10 @@ describe("AgentProcessManager — session race conditions", () => {
     try {
       let currentTime = 0;
       const logger = stubLogger();
-      const persistentDriver = {
-        ...fakeDriver("codex"),
-        lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      } as Driver;
+      const persistentDriver = persistentFakeDriver();
       const session = fakeSession(); // no pid set → getter returns undefined → recorded pid stays null
-      const mgr = new AgentProcessManager({
+      const mgr = createTestManager({
         driverFor: () => persistentDriver,
-        baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         logger,
         now: () => currentTime,
@@ -2892,15 +2547,7 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
     async (order) => {
       const session = fakeSession(`activity-${order}`);
       const onAgentActivity = vi.fn();
-      const mgr = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: {} as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const mgr = createTestManager({
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         onAgentActivity,
       });
@@ -2948,24 +2595,12 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
     vi.useFakeTimers();
     try {
       let currentTime = 0;
-      const persistentDriver = {
-        ...fakeDriver("codex"),
-        lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-        supportsStdinNotification: true,
-        busyDeliveryMode: "direct",
-      } as Driver;
+      const persistentDriver = persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
       const session = fakeSession();
       const factory: SessionFactory = (hooks) => bindFactorySession(hooks, session);
       const onAgentActivity = vi.fn();
-      const mgr = new AgentProcessManager({
+      const mgr = createTestManager({
         driverFor: () => persistentDriver,
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: {} as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
         sessionFactory: factory,
         onAgentActivity,
         now: () => currentTime,
@@ -2999,24 +2634,12 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
   });
 
   it("full cycle on a persistent agent — wake, spawned, turn_end, re-wake, turn_end — fires the right derived state at each step", async () => {
-    const persistentDriver = {
-      ...fakeDriver("codex"),
-      lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      supportsStdinNotification: true,
-      busyDeliveryMode: "direct",
-    } as Driver;
+    const persistentDriver = persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
     const session = fakeSession();
     const factory: SessionFactory = (hooks) => bindFactorySession(hooks, session);
     const onAgentActivity = vi.fn();
-    const mgr = new AgentProcessManager({
+    const mgr = createTestManager({
       driverFor: () => persistentDriver,
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
       sessionFactory: factory,
       onAgentActivity,
     });
@@ -3040,22 +2663,10 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
   });
 
   it("liveAgentActivities / agentActivity report the DERIVED state (running while a turn is in flight, idle once it ends) — the level-triggered source for resync + heartbeat re-assert", async () => {
-    const persistentDriver = {
-      ...fakeDriver("codex"),
-      lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      supportsStdinNotification: true,
-      busyDeliveryMode: "direct",
-    } as Driver;
+    const persistentDriver = persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
     const session = fakeSession();
-    const mgr = new AgentProcessManager({
+    const mgr = createTestManager({
       driverFor: () => persistentDriver,
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
       sessionFactory: (hooks) => bindFactorySession(hooks, session),
     });
     mgr.register("a1");
@@ -3081,12 +2692,7 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
     vi.useFakeTimers();
     try {
       let currentTime = 0;
-      const persistentDriver = {
-        ...fakeDriver("codex"),
-        lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-        supportsStdinNotification: true,
-        busyDeliveryMode: "direct",
-      } as Driver;
+      const persistentDriver = persistentFakeDriver({ supportsStdinNotification: true, busyDeliveryMode: "direct" });
       const sessionA = fakeSession();
       const sessionB = fakeSession();
       const factory: SessionFactory = (hooks) => bindFactorySession(
@@ -3143,15 +2749,7 @@ describe("AgentProcessManager — onAgentActivity (derived activity reporting)",
 
   it("register alone (no wake) never fires onAgentActivity", async () => {
     const onAgentActivity = vi.fn();
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
+    const mgr = createTestManager({
       sessionFactory: (hooks) => bindFactorySession(hooks, fakeSession()),
       onAgentActivity,
     });
@@ -3599,15 +3197,7 @@ describe("AgentProcessManager — handshake watchdog", () => {
     const stopSpy = vi.fn(() => session.fire("exit", { reason: "requested" }));
     session.stop = stopSpy as never;
     const onRuntimeSpawnFailed = vi.fn();
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
+    const mgr = createTestManager({
       sessionFactory: (hooks) => bindFactorySession(hooks, session),
       onRuntimeSpawnFailed,
       onBotAuditEvent: onBotAuditEvent as never,
@@ -3643,15 +3233,7 @@ describe("AgentProcessManager — handshake watchdog", () => {
     const session = fakeSession();
     session.stop = stopSpy as never;
     const onRuntimeSpawnFailed = vi.fn();
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
+    const mgr = createTestManager({
       sessionFactory: (hooks) => bindFactorySession(hooks, session),
       onRuntimeSpawnFailed,
       onBotAuditEvent: onBotAuditEvent as never,
@@ -4060,9 +3642,7 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
     const session = fakeSession();
     const sessions = [session];
     let sessionIndex = 0;
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
+    const mgr = createTestManager({
       sessionFactory: () => {
         const next = sessions[sessionIndex] ?? fakeSession();
         if (!sessions[sessionIndex]) sessions.push(next);
@@ -4114,9 +3694,7 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
         },
       },
     });
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
+    const mgr = createTestManager({
       sessionFactory: sessionFactoryFor(session),
       onFsmTransition: ((row: Record<string, unknown>) => recs.push(row)) as never,
     });
@@ -4170,9 +3748,7 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
       let now = 0;
       const recs: Record<string, unknown>[] = [];
       const session = fakeSession();
-      const mgr = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
+      const mgr = createTestManager({
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         now: () => now,
         tickIntervalMs: 5,
@@ -4202,14 +3778,10 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
     try {
       let now = 0;
       const recs: Record<string, unknown>[] = [];
-      const persistentDriver = {
-        ...fakeDriver("codex"),
-        lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      } as Driver;
+      const persistentDriver = persistentFakeDriver();
       const session = fakeSession();
-      const mgr = new AgentProcessManager({
+      const mgr = createTestManager({
         driverFor: () => persistentDriver,
-        baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         now: () => now,
         tickIntervalMs: 5,
@@ -4331,9 +3903,7 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
       // sub-clause — the same setup the proven "terminate_stalled from the stall
       // watchdog" test uses. We only add the trace sink.
       const session = fakeSession();
-      const mgr = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
+      const mgr = createTestManager({
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         now: () => now,
         tickIntervalMs: 5,
@@ -4382,9 +3952,7 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
       const session = fakeSession();
       const rebornSession = fakeSession();
       session.stop = stopSpy;
-      const mgr = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"), // per_turn — same stall setup as the killed_stalled test above
-        baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
+      const mgr = createTestManager({ // per_turn — same stall setup as the killed_stalled test above
         sessionFactory: (() => {
           let index = 0;
           const sessions = [session, rebornSession];
@@ -4440,14 +4008,10 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
     try {
       let now = 0;
       const recs: Record<string, unknown>[] = [];
-      const persistentDriver = {
-        ...fakeDriver("codex"),
-        lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      } as Driver;
+      const persistentDriver = persistentFakeDriver();
       const session = fakeSession();
-      const mgr = new AgentProcessManager({
+      const mgr = createTestManager({
         driverFor: () => persistentDriver,
-        baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         now: () => now,
         tickIntervalMs: 5,
@@ -4616,9 +4180,7 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
     // Fresh session per spawn so the second (successful) launch is a real new
     // session, exercising a real second doSpawn with its own `state`.
     const sessions: FakeSession[] = [];
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
-      baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
+    const mgr = createTestManager({
       sessionFactory: (hooks) => {
         const s = fakeSession();
         sessions.push(s);
@@ -4656,9 +4218,7 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
       let now = 0;
       const recs: Record<string, unknown>[] = [];
       const session = fakeSession();
-      const mgr = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
+      const mgr = createTestManager({
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         now: () => now,
         tickIntervalMs: 5,
@@ -4690,14 +4250,10 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
     try {
       let now = 0;
       const recs: Record<string, unknown>[] = [];
-      const persistentDriver = {
-        ...fakeDriver("codex"),
-        lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      } as Driver;
+      const persistentDriver = persistentFakeDriver();
       const session = fakeSession();
-      const mgr = new AgentProcessManager({
+      const mgr = createTestManager({
         driverFor: () => persistentDriver,
-        baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         now: () => now,
         tickIntervalMs: 5,
@@ -4731,15 +4287,11 @@ describe("AgentProcessManager — onFsmTransition trace (observability, zero beh
     try {
       let now = 0;
       const recs: Record<string, unknown>[] = [];
-      const persistentDriver = {
-        ...fakeDriver("codex"),
-        lifecycle: { kind: "persistent", start: "immediate", exit: "natural", inFlightWake: "queue" } as never,
-      } as Driver;
+      const persistentDriver = persistentFakeDriver();
       const session = fakeSession();
       session.stop = vi.fn(); // swallow the stop so no real exit fires — force wedge
-      const mgr = new AgentProcessManager({
+      const mgr = createTestManager({
         driverFor: () => persistentDriver,
-        baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         now: () => now,
         tickIntervalMs: 5,
@@ -4794,9 +4346,7 @@ describe("T1 — abnormal-exit user audit stays gated (no nap-noise on deliberat
       const recs: Record<string, unknown>[] = [];
       const onBotAuditEvent = vi.fn();
       const session = fakeSession();
-      const mgr = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({ workingDirectory: "/tmp", agentId: "a1", standingPrompt: "", config: {} as LaunchContext["config"], credentialProxy: {} as LaunchContext["credentialProxy"] }),
+      const mgr = createTestManager({
         sessionFactory: (hooks) => bindFactorySession(hooks, session),
         now: () => now,
         tickIntervalMs: 5,
@@ -4906,15 +4456,8 @@ function b1Manager(opts: {
 } = {}) {
   const sessions = opts.sessions ?? [b1Session([])];
   let index = 0;
-  const mgr = new AgentProcessManager({
+  const mgr = createTestManager({
     driverFor: () => opts.driver ?? b1PersistentDriver(),
-    baseContextFor: () => ({
-      workingDirectory: "/tmp",
-      agentId: "a1",
-      standingPrompt: "",
-      config: {} as LaunchContext["config"],
-      credentialProxy: {} as LaunchContext["credentialProxy"],
-    }),
     sessionFactory: (hooks) => bindFactorySession(hooks, sessions[index++]!),
     onFsmTransition: opts.trace as never,
     now: opts.now,
@@ -5419,15 +4962,8 @@ describe("AgentProcessManager — terminal usage shutdown contract", () => {
 
   function managerFor(sessionFactory: SessionFactory, extra: Partial<ConstructorParameters<typeof AgentProcessManager>[0]> = {}) {
     const onTokenUsage = vi.fn();
-    const mgr = new AgentProcessManager({
+    const mgr = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
       sessionFactory,
       onTokenUsage,
       ...extra,
@@ -5949,15 +5485,8 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     let resolveFactory!: (session: FakeSession) => void;
     const created = new Promise<FakeSession>((resolve) => { resolveFactory = resolve; });
     const session = b1Session([]);
-    const mgr = new AgentProcessManager({
+    const mgr = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
       sessionFactory: (() => created) as SessionFactory,
     });
     mgr.register("a1", { launchId: "launch-a" });
@@ -6698,15 +6227,7 @@ describe("Codex root event ownership — subagent completion isolation", () => {
       let now = 0;
       const session = fakeSession();
       const adapter = createBuiltinAgentDriverRegistry().get("codex").createAdapter();
-      const mgr = new AgentProcessManager({
-        driverFor: () => fakeDriver("codex"),
-        baseContextFor: () => ({
-          workingDirectory: "/tmp",
-          agentId: "a1",
-          standingPrompt: "",
-          config: {} as LaunchContext["config"],
-          credentialProxy: {} as LaunchContext["credentialProxy"],
-        }),
+      const mgr = createTestManager({
         sessionFactory: sessionFactoryFor(session),
         now: () => now,
         tickIntervalMs: 5,
@@ -6894,8 +6415,7 @@ describe("JIT pre-delivery unread preparation", () => {
       onAccepted,
     }));
     let capturedSession!: FakeSession;
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
+    const mgr = createTestManager({
       baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
       sessionFactory: () => {
         const s = fakeSession();
@@ -6963,8 +6483,7 @@ describe("JIT pre-delivery unread preparation", () => {
       return { kind: "skip" as const, onSkipped };
     });
     let capturedSession!: FakeSession;
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
+    const mgr = createTestManager({
       baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
       sessionFactory: () => {
         const s = fakeSession();
@@ -7015,8 +6534,7 @@ describe("JIT pre-delivery unread preparation", () => {
     const beginTurn = vi.fn();
     const abortTurn = vi.fn();
     let stopSpy!: ReturnType<typeof vi.spyOn>;
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
+    const mgr = createTestManager({
       baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
       sessionFactory: () => {
         const s = fakeSession();
@@ -7055,8 +6573,7 @@ describe("JIT pre-delivery unread preparation", () => {
   it("never calls onAccepted when command_failed occurs before command_accepted", async () => {
     const onAccepted = vi.fn();
     let capturedSession!: FakeSession;
-    const mgr = new AgentProcessManager({
-      driverFor: () => fakeDriver("codex"),
+    const mgr = createTestManager({
       baseContextFor: (agentId) => ({ agentId, workingDirectory: "/tmp" }),
       sessionFactory: () => {
         const s = fakeSession();
@@ -7096,15 +6613,8 @@ describe("JIT pre-delivery unread preparation", () => {
     const onTypingChannelsActivated = vi.fn();
     const onAcceptedRetry = vi.fn();
     let prepareCount = 0;
-    const mgr = new AgentProcessManager({
+    const mgr = createTestManager({
       driverFor: () => b1PersistentDriver(),
-      baseContextFor: () => ({
-        workingDirectory: "/tmp",
-        agentId: "a1",
-        standingPrompt: "",
-        config: {} as LaunchContext["config"],
-        credentialProxy: {} as LaunchContext["credentialProxy"],
-      }),
       sessionFactory: (hooks) => bindFactorySession(hooks, session),
       onBotAuditEvent,
       onTypingChannelsActivated,

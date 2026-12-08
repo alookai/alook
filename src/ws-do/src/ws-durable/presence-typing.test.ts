@@ -1,9 +1,38 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createMockWebSocket } from "../__mocks__/cf"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
-import { cleanupHarness, createDO, flushAsyncWork, mockD1WithSession, mockGetChannelForMember, mockGetChannelType, mockGetCoMemberUserIds, mockGetDMPeer, mockIsBlocked, mockIsThreadParticipant, mockAreFriends, mockGetFriendUserIds, mockGetUserInternal, mockGetValidSessionWithIdentity, mockIsBotOnline, mockListBotsForMachine, mockListChannelMemberUserIds, mockListGroupDmPeerUserIds, mockListMembers, mockListServerIdsForUser, mockListThreadParticipantUserIds, mockLogWarn, mockResolveScopeMemberUserIds, mockResolveChannelRecipientUserIds, mockStubFetch, mockWithD1Retry, resetHarness } from "./test-harness"
+import {
+  cleanupHarness,
+  createDO,
+  flushAsyncWork,
+  mockD1WithSession,
+  mockGetChannelForMember,
+  mockGetChannelType,
+  mockGetCoMemberUserIds,
+  mockGetDMPeer,
+  mockIsBlocked,
+  mockIsThreadParticipant,
+  mockAreFriends,
+  mockGetFriendUserIds,
+  mockGetUserInternal,
+  mockGetValidSessionWithIdentity,
+  mockIsBotOnline,
+  mockListBotsForMachine,
+  mockListChannelMemberUserIds,
+  mockListGroupDmPeerUserIds,
+  mockListMembers,
+  mockListServerIdsForUser,
+  mockListThreadParticipantUserIds,
+  mockLogWarn,
+  mockResolveScopeMemberUserIds,
+  mockResolveChannelRecipientUserIds,
+  mockStubFetch,
+  mockWithD1Retry,
+  resetHarness,
+  createUserSocket,
+} from "./test-harness"
 import { publishMachinePresence } from "./machine-presence"
-import { getPresenceAudience, broadcastPresence, broadcastToAudience, sendPresenceSnapshot } from "./presence-typing"
+import { broadcastPresence, broadcastToAudience, sendPresenceSnapshot } from "./presence-typing"
 import { ChannelAccessCache } from "./channel-access-cache"
 import { createScopeRoomState } from "./scope-room"
 import { BUSINESS_SCHEMA_VERSION, createLogger, TYPING_INDICATOR_THROTTLE_MS } from "@alook/shared"
@@ -244,26 +273,36 @@ describe("WebSocketDurableObject", () => {
   })
 
   describe("presence audience — scoped server rooms + friends", () => {
-    it("getPresenceAudience returns direct friends without querying global co-members", async () => {
+    it("sendPresenceSnapshot queries direct friends without querying global co-members", async () => {
       const { context } = createPresenceDomain()
       mockGetCoMemberUserIds.mockResolvedValue(["member-a", "shared-b"])
       mockGetFriendUserIds.mockResolvedValue(["shared-b", "friend-c"])
+      mockStubFetch.mockResolvedValue(
+        new (globalThis.Response as any)(JSON.stringify({ online: true })),
+      )
+      const ws = createMockWebSocket()
 
-      const audience = await getPresenceAudience(context, "user-1")
+      await sendPresenceSnapshot(context, ws as any, "user-1")
 
-      expect(new Set(audience)).toEqual(new Set(["shared-b", "friend-c"]))
-      expect(audience).toHaveLength(2)
+      const snapshotFrame = JSON.parse(ws.send.mock.calls[0]![0] as string) as {
+        type: string
+        onlineUserIds: string[]
+      }
+      expect(new Set(snapshotFrame.onlineUserIds)).toEqual(new Set(["shared-b", "friend-c"]))
+      expect(snapshotFrame.onlineUserIds).toHaveLength(2)
       expect(mockGetCoMemberUserIds).not.toHaveBeenCalled()
       expect(mockGetFriendUserIds).toHaveBeenCalledWith({}, "user-1")
     })
 
-    it("getPresenceAudience returns [] when the user has no friends", async () => {
+    it("sendPresenceSnapshot no-ops when the user has no friends or group_dm peers", async () => {
       const { context } = createPresenceDomain()
       mockGetFriendUserIds.mockResolvedValue([])
+      const ws = createMockWebSocket()
 
-      const audience = await getPresenceAudience(context, "user-1")
+      await sendPresenceSnapshot(context, ws as any, "user-1")
 
-      expect(audience).toEqual([])
+      expect(ws.send).not.toHaveBeenCalled()
+      expect(mockStubFetch).not.toHaveBeenCalled()
     })
 
     it("broadcastPresence fans out to a friend who shares no server", async () => {
@@ -306,14 +345,11 @@ describe("WebSocketDurableObject", () => {
       )
     })
 
-    it("includes group_dm peers in direct presence audience, snapshots, and live broadcasts", async () => {
+    it("includes group_dm peers in direct presence snapshots and live broadcasts (deduped, self excluded)", async () => {
       const { context, env } = createPresenceDomain()
       mockGetFriendUserIds.mockResolvedValue(["friend-1"])
       mockListGroupDmPeerUserIds.mockResolvedValue(["group-peer-1", "friend-1", "user-1"])
       mockListServerIdsForUser.mockResolvedValue([])
-
-      const audience = await getPresenceAudience(context, "user-1")
-      expect(audience.sort()).toEqual(["friend-1", "group-peer-1"])
 
       mockStubFetch.mockResolvedValue(
         new (globalThis.Response as any)(JSON.stringify({ online: true })),
@@ -330,8 +366,10 @@ describe("WebSocketDurableObject", () => {
       mockStubFetch.mockClear()
       ;(env.WS_DO.idFromName as ReturnType<typeof vi.fn>).mockClear()
       await broadcastPresence(context, "user-1", true)
+      expect(env.WS_DO.idFromName).toHaveBeenCalledTimes(2)
       expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:group-peer-1")
       expect(env.WS_DO.idFromName).toHaveBeenCalledWith("user:friend-1")
+      expect(env.WS_DO.idFromName).not.toHaveBeenCalledWith("user:user-1")
     })
 
     it("delivers Bot STATUS_UPDATE Running/Idle flips to non-friend group_dm peers with no shared server", async () => {
@@ -404,13 +442,7 @@ describe("WebSocketDurableObject", () => {
           throw new Error("unreachable user DO")
         }),
       }))
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({
-        type: "user",
-        userId: "",
-        targetUserId: "user-1",
-        authenticated: false,
-      })
+      const ws = createUserSocket({ userId: "", targetUserId: "user-1", authenticated: false })
 
       await durable.webSocketMessage(ws as any, JSON.stringify({ type: "auth", token: "valid-token", communityContract: BUSINESS_SCHEMA_VERSION }))
       await flushAsyncWork()

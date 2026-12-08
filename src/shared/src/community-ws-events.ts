@@ -467,7 +467,6 @@ export function communityWsEventSchemaForContract(contract: number = COMMUNITY_C
 }
 
 export type CommunityWsEvent = z.infer<typeof CommunityWsEventSchema>
-export type CommunityResourceWsEvent = CommunityWsEvent
 export type CommunityMessageCreate = Extract<CommunityWsEvent, { type: "community:message.create" }>
 export type CommunityMessageUpdated = Extract<CommunityWsEvent, { type: "community:message.updated" }>
 export type CommunityReactionAdd = Extract<CommunityWsEvent, { type: "community:reaction.add" }>
@@ -671,10 +670,6 @@ export function isCommunityEventType(value: unknown): value is CommunityWsEvent[
 
 export function isCommunityEventCandidate(value: unknown): value is Record<string, unknown> & { type: `community:${string}` } {
   return isRecord(value) && typeof value.type === "string" && value.type.startsWith("community:")
-}
-
-export function isCommunityEvent(msg: { type: string }): msg is CommunityWsEvent {
-  return isCommunityEventType(msg.type)
 }
 
 export function isWellFormedUnicode(value: string): boolean {

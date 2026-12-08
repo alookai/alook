@@ -7,9 +7,7 @@ import { user } from "../../src/db/schema"
 import {
   dismissMentionWithRevision,
   markAllMentionsReadWithRevision,
-  markMessageMentionsReadBuilder,
   unreadChannelMentionThroughSeqCondition,
-  unreadMessageMentionCondition,
 } from "../../src/db/queries/community/mention"
 
 describe("community mention revision effects", () => {
@@ -66,7 +64,6 @@ describe("community mention revision effects", () => {
     return (db as any)
       .select({
         throughOne: unreadChannelMentionThroughSeqCondition(db, "u1", "c1", 1),
-        exactFive: unreadMessageMentionCondition(db, "u1", "m5"),
       })
       .from(user)
       .where(eq(user.id, "u1"))
@@ -74,14 +71,11 @@ describe("community mention revision effects", () => {
   }
 
   it("guards bounded mention repairs and versions only real mark-all or dismiss effects", async () => {
-    expect(conditions()).toEqual({ throughOne: 1, exactFive: 1 })
+    expect(conditions()).toEqual({ throughOne: 1 })
 
     sqlite.prepare("UPDATE community_mention SET read = 1 WHERE id = 'mention-1'").run()
-    expect(conditions()).toEqual({ throughOne: 0, exactFive: 1 })
+    expect(conditions()).toEqual({ throughOne: 0 })
     sqlite.prepare("UPDATE community_mention SET read = 0 WHERE id = 'mention-1'").run()
-
-    ;(markMessageMentionsReadBuilder(db, "u1", "m5") as any).run()
-    expect(conditions()).toEqual({ throughOne: 1, exactFive: 0 })
 
     await expect(markAllMentionsReadWithRevision(db, "u1"))
       .resolves.toEqual({ changed: true, revision: 1 })

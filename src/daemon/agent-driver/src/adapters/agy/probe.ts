@@ -1,4 +1,4 @@
-import { DiscoveryProcessError, runBoundedDiscoveryProcess, type DiscoveryProcessControl } from "../../internal/discovery-process.js";
+import { createLineStdoutHandler, DiscoveryProcessError, runBoundedDiscoveryProcess, type DiscoveryProcessControl } from "../../internal/discovery-process.js";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -180,7 +180,6 @@ async function probeAgyModelsViaAcp(
       return { status: "unhealthy", version: cliVersion, lastError: "agy_model_probe_failed" };
     }
     let control: DiscoveryProcessControl<ProbeResult>;
-    let buffer = "";
     let reportedVersion = cliVersion;
     let canClose = false;
     let pendingResult: ProbeResult | undefined;
@@ -201,20 +200,14 @@ async function probeAgyModelsViaAcp(
       stderr: "ignore",
       cleanupGraceMs: 250,
       exitEvent: "close",
-      onStdout: (text) => {
-        buffer += text;
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
-          if (control.settled) return;
-          if (!line.trim()) continue;
+      onStdout: createLineStdoutHandler((line) => {
           let message: Record<string, unknown> | null;
           try { message = asRecord(JSON.parse(line)); } catch { return fail("agy_model_probe_failed"); }
           if (message?.method) {
             if (message.method === "session/request_permission" && (typeof message.id === "number" || typeof message.id === "string")) {
               write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "cancelled" } } });
             }
-            continue;
+            return;
           }
           if (message?.id === 1) {
             const result = asRecord(message.result);
@@ -236,7 +229,7 @@ async function probeAgyModelsViaAcp(
             reportedVersion = serverVersion;
             canClose = asRecord(asRecord(capabilities?.sessionCapabilities)?.close) !== null;
             write({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: probeDir, mcpServers: [] } });
-            continue;
+            return;
           }
           if (message?.id === 2) {
             if (message.jsonrpc !== "2.0" || message.error || !("result" in message)) {
@@ -255,14 +248,12 @@ async function probeAgyModelsViaAcp(
             } else {
               finish(success);
             }
-            continue;
+            return;
           }
           if (message?.id === 3 && pendingResult) {
             finish(pendingResult);
-            continue;
           }
-        }
-      },
+      }),
       onExit: () => {
         if (pendingResult) finish(pendingResult);
         else fail("agy_model_probe_failed");

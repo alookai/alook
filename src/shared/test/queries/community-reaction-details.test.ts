@@ -1,5 +1,4 @@
-import Sqlite from "better-sqlite3"
-import { drizzle } from "drizzle-orm/better-sqlite3"
+import type Sqlite from "better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { Database } from "../../src/db"
 import {
@@ -51,45 +50,7 @@ describe("getReactionDetailsActors against real SQLite", () => {
   let db: Database
 
   beforeEach(() => {
-    sqlite = new Sqlite(":memory:")
-    sqlite.exec(`
-      CREATE TABLE user (
-        id TEXT PRIMARY KEY,
-        name TEXT NOT NULL,
-        email TEXT NOT NULL UNIQUE,
-        image TEXT,
-        avatarVersion INTEGER NOT NULL DEFAULT 0,
-        isBot INTEGER NOT NULL DEFAULT 0,
-        ownerUserId TEXT,
-        deletedAt TEXT,
-        discriminator TEXT NOT NULL DEFAULT '0000'
-      );
-      CREATE TABLE community_server_member (
-        id TEXT PRIMARY KEY,
-        server_id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        role TEXT DEFAULT 'member',
-        rail_order INTEGER DEFAULT 0,
-        joined_at TEXT NOT NULL
-      );
-      CREATE TABLE community_channel_member (
-        id TEXT PRIMARY KEY,
-        channel_id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        relation TEXT NOT NULL,
-        source TEXT NOT NULL DEFAULT 'added',
-        added_by TEXT,
-        added_at TEXT NOT NULL
-      );
-      CREATE TABLE community_reaction (
-        id TEXT PRIMARY KEY,
-        message_id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        emoji TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
-    `)
-    db = drizzle(sqlite) as unknown as Database
+    ({ sqlite, db } = createMigratedDb({ foreignKeys: false }))
   })
 
   afterEach(() => sqlite.close())

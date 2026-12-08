@@ -88,27 +88,3 @@ export async function handleBatchPresence({ request, env, url, traceId, log }: R
   })
   return Response.json({ online, offline })
 }
-
-export async function handleSinglePresence({ request, env, url }: RouterContext): Promise<Response | null> {
-  const presenceCheck = url.pathname.match(/^\/presence\/user\/(.+)$/)
-  if (!presenceCheck || request.method !== "GET") return null
-
-  const uid = presenceCheck[1]!
-  if (env.DB) {
-    const { value, stale } = await readOrStale(
-      () => queries.communityMachine.getBotPresenceStates(createDb(env.DB), [uid]),
-      { botUserIds: new Set<string>(), onlineBotUserIds: new Set<string>() },
-      { route: "ws-do/single-presence-bot" },
-    )
-    if (stale) return Response.json({ online: false, stale: true })
-    if (value.botUserIds.has(uid)) {
-      return Response.json({ online: value.onlineBotUserIds.has(uid) })
-    }
-  }
-
-  const doId = env.WS_DO.idFromName("user:" + uid)
-  const stub = env.WS_DO.get(doId)
-  return stub.fetch(
-    new Request(`http://internal/check-user-online?userId=${encodeURIComponent(uid)}`),
-  )
-}

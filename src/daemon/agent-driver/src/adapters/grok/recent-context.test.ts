@@ -1,40 +1,10 @@
-import { EventEmitter } from "node:events";
 import path from "node:path";
-import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
-import type { SpawnedProcessHandle } from "../../internal/adapter.js";
+import { createFakeAcpProcess, createFakeRpcProcess, respondJsonRpc, type RpcRequest } from "../../testing/acp-harness.js";
 import { discoverGrokRecentContext } from "./recent-context.js";
 
-type RpcRequest = { id: number; method: string; params: Record<string, unknown> };
-
 function fakeRpcProcess(onRequest: (request: RpcRequest, respond: (result: unknown) => void) => void) {
-  const stdout = new PassThrough();
-  const stdin = new PassThrough();
-  const requests: RpcRequest[] = [];
-  let buffer = "";
-  const process = Object.assign(new EventEmitter(), {
-    stdout,
-    stderr: new PassThrough(),
-    stdin,
-    pid: undefined,
-    exitCode: null,
-    signalCode: null,
-    kill: vi.fn(() => true),
-  }) as unknown as SpawnedProcessHandle;
-  stdin.on("data", (chunk) => {
-    buffer += chunk.toString();
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-    for (const line of lines) {
-      if (!line.trim()) continue;
-      const request = JSON.parse(line) as RpcRequest;
-      requests.push(request);
-      onRequest(request, (result) => queueMicrotask(() => {
-        stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result })}\n`);
-      }));
-    }
-  });
-  return { process, requests };
+  return createFakeRpcProcess(onRequest, { kill: vi.fn(() => true) });
 }
 
 describe("Grok recent-context discovery", () => {
@@ -111,41 +81,26 @@ describe("Grok recent-context discovery", () => {
   it("accepts the data compatibility field and flushes a final line without a newline", async () => {
     const root = path.parse(process.cwd()).root;
     const project = path.join(root, "projects", "grok-final");
-    const stdout = new PassThrough();
-    const stdin = new PassThrough();
-    let buffer = "";
-    const processHandle = Object.assign(new EventEmitter(), {
-      stdout,
-      stderr: new PassThrough(),
-      stdin,
-      pid: undefined,
-      exitCode: null,
-      signalCode: null,
+    const processHandle = createFakeAcpProcess({
       kill: vi.fn(() => true),
-    }) as unknown as SpawnedProcessHandle;
-    stdin.on("data", (chunk) => {
-      buffer += chunk.toString();
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        const request = JSON.parse(line) as RpcRequest;
+      onMessage: (proc, raw) => {
+        const request = raw as unknown as RpcRequest;
         if (request.method === "initialize") {
-          stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {
+          respondJsonRpc(proc, request, {
             protocolVersion: 1,
             agentCapabilities: { sessionCapabilities: { list: {} } },
             authMethods: [{ id: "cached_token" }],
-          } })}\n`);
+          });
         } else if (request.method === "authenticate") {
-          stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: {} })}\n`);
+          respondJsonRpc(proc, request, {});
         } else {
-          stdout.end(JSON.stringify({
+          proc.stdout.end(JSON.stringify({
             jsonrpc: "2.0",
             id: request.id,
             result: { data: [{ cwd: project, updatedAt: "2026-09-04T00:00:00Z" }] },
           }));
         }
-      }
+      },
     });
 
     await expect(discoverGrokRecentContext({
@@ -192,7 +147,7 @@ describe("Grok recent-context discovery", () => {
 
     let exited!: ReturnType<typeof fakeRpcProcess>;
     exited = fakeRpcProcess(() => queueMicrotask(() => {
-      (exited.process as unknown as EventEmitter).emit("exit", 1, null);
+      exited.process.emit("exit", 1, null);
     }));
     await expect(discoverGrokRecentContext({
       recentSessionFilesTopK: 0,

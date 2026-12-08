@@ -19,7 +19,6 @@ import {
   listPending,
   removeFriend,
   sendRequest,
-  supersedePendingBetween,
 } from "../../src/db/queries/community/friendship"
 import { createMigratedDb } from "../helpers/migrated-db"
 
@@ -188,11 +187,6 @@ it("accepts and replaces pending relationships without modifying other pairs", a
     await expect(acceptRequest(db, { friendshipId: "explicit", actorId: "delta" })).resolves.toMatchObject({
       ok: true, friendship: { id: "explicit", status: "accepted" },
     })
-
-    await expect(supersedePendingBetween(db, { userA: "alpha", userB: "delta" })).resolves.toMatchObject({
-      superseded: [{ id: "replace", status: "superseded" }],
-    })
-    await expect(getFriendship(db, "replace")).resolves.toMatchObject({ status: "superseded" })
     await expect(getFriendship(db, "unrelated")).resolves.toMatchObject({ status: "pending" })
 
     await expect(removeFriend(db, "crossover")).resolves.toMatchObject({ id: "crossover", status: "accepted" })

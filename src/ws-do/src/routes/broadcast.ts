@@ -78,19 +78,16 @@ function invalidBulkRequest(): Response {
   return Response.json({ error: "Invalid bulk broadcast request" }, { status: 400 })
 }
 
-async function broadcastToBulkTarget(
+async function sendBulkTargetRequest(
   env: Env,
   userId: string,
-  messageBody: string,
+  createRequest: (signal: AbortSignal) => Request,
 ): Promise<BulkTargetResult> {
   let response: Response
   try {
     const doId = env.WS_DO.idFromName("user:" + userId)
     const stub = env.WS_DO.get(doId)
-    response = await fetchStubWithTimeout(
-      stub,
-      (signal) => createInternalUserBroadcastRequest(userId, messageBody, undefined, false, signal),
-    )
+    response = await fetchStubWithTimeout(stub, createRequest)
   } catch (err) {
     return {
       ok: false,
@@ -104,50 +101,6 @@ async function broadcastToBulkTarget(
     return { ok: false, failureKind: "non-ok", status: response.status }
   }
 
-  let payload: unknown
-  try {
-    payload = await response.json()
-  } catch {
-    return { ok: false, failureKind: "invalid-json", status: response.status }
-  }
-  if (
-    !isRecord(payload)
-    || typeof payload.sent !== "number"
-    || !Number.isFinite(payload.sent)
-    || !Number.isInteger(payload.sent)
-    || payload.sent < 0
-  ) {
-    return { ok: false, failureKind: "invalid-sent", status: response.status }
-  }
-  return { ok: true, sent: payload.sent }
-}
-
-async function broadcastCommunityToBulkTarget(
-  env: Env,
-  userId: string,
-  messageBody: string,
-  contract: CommunityContract,
-): Promise<BulkTargetResult> {
-  let response: Response
-  try {
-    const doId = env.WS_DO.idFromName("user:" + userId)
-    const stub = env.WS_DO.get(doId)
-    response = await fetchStubWithTimeout(
-      stub,
-      (signal) => createInternalCommunityUserBroadcastRequest(userId, messageBody, contract, signal),
-    )
-  } catch (err) {
-    return {
-      ok: false,
-      failureKind: "throw",
-      err: String(err),
-      timedOut: err instanceof StubFetchTimeoutError,
-    }
-  }
-  if (!response.ok) {
-    void response.body?.cancel()?.catch(() => {})
-    return { ok: false, failureKind: "non-ok", status: response.status }
-  }
   let payload: unknown
   try {
     payload = await response.json()
@@ -158,6 +111,97 @@ async function broadcastCommunityToBulkTarget(
     return { ok: false, failureKind: "invalid-sent", status: response.status }
   }
   return { ok: true, sent: payload.sent }
+}
+
+async function executeBulkBroadcastFanout<T>({
+  items,
+  getUserId,
+  send,
+  reqLog,
+  warnEvent,
+  completeEvent,
+  warnOnNonThrowFailure,
+}: {
+  items: readonly T[]
+  getUserId: (item: T) => string
+  send: (item: T) => Promise<BulkTargetResult>
+  reqLog: RouterContext["log"]
+  warnEvent: string
+  completeEvent: string
+  warnOnNonThrowFailure: boolean
+}): Promise<Response> {
+  const startedAt = Date.now()
+  let active = 0
+  let maxActive = 0
+  const results = await settleInBatches(
+    items,
+    async (item) => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      try {
+        return await send(item)
+      } finally {
+        active -= 1
+      }
+    },
+    bulkBatchSize,
+  )
+
+  let sent = 0
+  let successCount = 0
+  let failureCount = 0
+  const failureCounts: Record<BulkFailureKind, number> = {
+    throw: 0,
+    "non-ok": 0,
+    "invalid-json": 0,
+    "invalid-sent": 0,
+  }
+  for (const [index, result] of results.entries()) {
+    const userId = getUserId(items[index]!)
+    if (result.status === "rejected") {
+      failureCount += 1
+      failureCounts.throw += 1
+      reqLog.warn(warnEvent, {
+        userId,
+        failureKind: "throw",
+        err: String(result.reason),
+      })
+    } else if (!result.value.ok) {
+      failureCount += 1
+      failureCounts[result.value.failureKind] += 1
+      if (result.value.failureKind === "throw") {
+        reqLog.warn(warnEvent, {
+          userId,
+          failureKind: "throw",
+          err: result.value.err,
+          timedOut: result.value.timedOut,
+        })
+      } else if (warnOnNonThrowFailure) {
+        reqLog.warn(warnEvent, {
+          userId,
+          failureKind: result.value.failureKind,
+          status: result.value.status,
+        })
+      }
+    } else {
+      successCount += 1
+      sent += result.value.sent
+    }
+  }
+
+  reqLog.info(completeEvent, {
+    targetCount: items.length,
+    resultCount: results.length,
+    successCount,
+    failureCount,
+    failureCounts,
+    sent,
+    maxActive,
+    batchSize: bulkBatchSize,
+    batchCount: Math.ceil(items.length / bulkBatchSize),
+    durationMs: Date.now() - startedAt,
+  })
+  return Response.json({ sent })
 }
 
 export async function handleUserBroadcast({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
@@ -241,75 +285,19 @@ export async function handleUsersBroadcast({ request, env, url, traceId, log }: 
   reqLog.debug("broadcasting to users")
 
   const messageBody = JSON.stringify(body.message)
-  const startedAt = Date.now()
-  let active = 0
-  let maxActive = 0
-  let successCount = 0
-  let failureCount = 0
-  let sent = 0
-  const failureCounts: Record<BulkFailureKind, number> = {
-    throw: 0,
-    "non-ok": 0,
-    "invalid-json": 0,
-    "invalid-sent": 0,
-  }
-
-  const results = await settleInBatches(targetUserIds, async (userId) => {
-    active += 1
-    maxActive = Math.max(maxActive, active)
-    try {
-      return await broadcastToBulkTarget(env, userId, messageBody)
-    } finally {
-      active -= 1
-    }
-  }, bulkBatchSize)
-
-  for (const [index, result] of results.entries()) {
-    const userId = targetUserIds[index]
-    if (result.status === "rejected") {
-      failureCount += 1
-      failureCounts.throw += 1
-      reqLog.warn("bulk user broadcast target failed", {
-        userId,
-        failureKind: "throw",
-        err: String(result.reason),
-      })
-    } else if (!result.value.ok) {
-      failureCount += 1
-      failureCounts[result.value.failureKind] += 1
-      if (result.value.failureKind === "throw") {
-        reqLog.warn("bulk user broadcast target failed", {
-          userId,
-          failureKind: "throw",
-          err: result.value.err,
-          timedOut: result.value.timedOut,
-        })
-      } else {
-        reqLog.warn("bulk user broadcast target failed", {
-          userId,
-          failureKind: result.value.failureKind,
-          status: result.value.status,
-        })
-      }
-    } else {
-      successCount += 1
-      sent += result.value.sent
-    }
-  }
-
-  reqLog.info("bulk user broadcast complete", {
-    targetCount: targetUserIds.length,
-    resultCount: results.length,
-    successCount,
-    failureCount,
-    failureCounts,
-    sent,
-    maxActive,
-    batchSize: bulkBatchSize,
-    batchCount: Math.ceil(targetUserIds.length / bulkBatchSize),
-    durationMs: Date.now() - startedAt,
+  return executeBulkBroadcastFanout({
+    items: targetUserIds,
+    getUserId: (userId) => userId,
+    send: (userId) => sendBulkTargetRequest(
+      env,
+      userId,
+      (signal) => createInternalUserBroadcastRequest(userId, messageBody, undefined, false, signal),
+    ),
+    reqLog,
+    warnEvent: "bulk user broadcast target failed",
+    completeEvent: "bulk user broadcast complete",
+    warnOnNonThrowFailure: true,
   })
-  return Response.json({ sent })
 }
 
 export async function handleCommunityUsersBroadcast({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
@@ -366,71 +354,19 @@ export async function handleCommunityUsersBroadcast({ request, env, url, traceId
     excludedCount: uniqueUserIds.length - targetUserIds.length,
   })
   reqLog.debug("broadcasting community event to users")
-
-  const startedAt = Date.now()
-  let active = 0
-  let maxActive = 0
-  const results = await settleInBatches(
-    targetUserIds,
-    async (userId) => {
-      active += 1
-      maxActive = Math.max(maxActive, active)
-      try {
-        return await broadcastCommunityToBulkTarget(env, userId, event.body, event.contract)
-      } finally {
-        active -= 1
-      }
-    },
-    bulkBatchSize,
-  )
-  let sent = 0
-  let successCount = 0
-  let failureCount = 0
-  const failureCounts: Record<BulkFailureKind, number> = {
-    throw: 0,
-    "non-ok": 0,
-    "invalid-json": 0,
-    "invalid-sent": 0,
-  }
-  for (const [index, result] of results.entries()) {
-    const userId = targetUserIds[index]
-    if (result.status === "rejected") {
-      failureCount += 1
-      failureCounts.throw += 1
-      reqLog.warn("community bulk user broadcast target failed", {
-        userId,
-        failureKind: "throw",
-        err: String(result.reason),
-      })
-    } else if (!result.value.ok) {
-      failureCount += 1
-      failureCounts[result.value.failureKind] += 1
-      if (result.value.failureKind === "throw") {
-        reqLog.warn("community bulk user broadcast target failed", {
-          userId,
-          failureKind: "throw",
-          err: result.value.err,
-          timedOut: result.value.timedOut,
-        })
-      }
-    } else {
-      successCount += 1
-      sent += result.value.sent
-    }
-  }
-  reqLog.info("community bulk user broadcast complete", {
-    targetCount: targetUserIds.length,
-    resultCount: results.length,
-    successCount,
-    failureCount,
-    failureCounts,
-    sent,
-    maxActive,
-    batchSize: bulkBatchSize,
-    batchCount: Math.ceil(targetUserIds.length / bulkBatchSize),
-    durationMs: Date.now() - startedAt,
+  return executeBulkBroadcastFanout({
+    items: targetUserIds,
+    getUserId: (userId) => userId,
+    send: (userId) => sendBulkTargetRequest(
+      env,
+      userId,
+      (signal) => createInternalCommunityUserBroadcastRequest(userId, event.body, event.contract, signal),
+    ),
+    reqLog,
+    warnEvent: "community bulk user broadcast target failed",
+    completeEvent: "community bulk user broadcast complete",
+    warnOnNonThrowFailure: false,
   })
-  return Response.json({ sent })
 }
 
 export async function handleCommunityDeliveriesBroadcast({ request, env, url, traceId, log }: RouterContext): Promise<Response | null> {
@@ -493,68 +429,17 @@ export async function handleCommunityDeliveriesBroadcast({ request, env, url, tr
   }
 
   const reqLog = log.child({ traceId, targetCount: normalizedDeliveries.length })
-  const startedAt = Date.now()
-  let active = 0
-  let maxActive = 0
-  const results = await settleInBatches(
-    normalizedDeliveries,
-    async (delivery) => {
-      active += 1
-      maxActive = Math.max(maxActive, active)
-      try {
-        return await broadcastCommunityToBulkTarget(env, delivery.userId, delivery.body, delivery.contract)
-      } finally {
-        active -= 1
-      }
-    },
-    bulkBatchSize,
-  )
-  let sent = 0
-  let successCount = 0
-  let failureCount = 0
-  const failureCounts: Record<BulkFailureKind, number> = {
-    throw: 0,
-    "non-ok": 0,
-    "invalid-json": 0,
-    "invalid-sent": 0,
-  }
-  for (const [index, result] of results.entries()) {
-    const userId = normalizedDeliveries[index]?.userId
-    if (result.status === "rejected") {
-      failureCount += 1
-      failureCounts.throw += 1
-      reqLog.warn("community bulk deliveries broadcast target failed", {
-        userId,
-        failureKind: "throw",
-        err: String(result.reason),
-      })
-    } else if (!result.value.ok) {
-      failureCount += 1
-      failureCounts[result.value.failureKind] += 1
-      if (result.value.failureKind === "throw") {
-        reqLog.warn("community bulk deliveries broadcast target failed", {
-          userId,
-          failureKind: "throw",
-          err: result.value.err,
-          timedOut: result.value.timedOut,
-        })
-      }
-    } else {
-      successCount += 1
-      sent += result.value.sent
-    }
-  }
-  reqLog.info("community bulk deliveries broadcast complete", {
-    targetCount: normalizedDeliveries.length,
-    resultCount: results.length,
-    successCount,
-    failureCount,
-    failureCounts,
-    sent,
-    maxActive,
-    batchSize: bulkBatchSize,
-    batchCount: Math.ceil(normalizedDeliveries.length / bulkBatchSize),
-    durationMs: Date.now() - startedAt,
+  return executeBulkBroadcastFanout({
+    items: normalizedDeliveries,
+    getUserId: (delivery) => delivery.userId,
+    send: (delivery) => sendBulkTargetRequest(
+      env,
+      delivery.userId,
+      (signal) => createInternalCommunityUserBroadcastRequest(delivery.userId, delivery.body, delivery.contract, signal),
+    ),
+    reqLog,
+    warnEvent: "community bulk deliveries broadcast target failed",
+    completeEvent: "community bulk deliveries broadcast complete",
+    warnOnNonThrowFailure: false,
   })
-  return Response.json({ sent })
 }

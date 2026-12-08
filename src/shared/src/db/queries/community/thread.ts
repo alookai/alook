@@ -2,7 +2,8 @@ import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, no
 import { communityChannel, communityChannelMember, communityForumPostCount, communityMessageTag } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../../index";
-import { chunk, D1_MAX_IN_PARAMS } from "../_chunk";
+import { CHANNEL_COLUMNS } from "./channel";
+import { chunk, D1_MAX_IN_PARAMS, queryInChunks } from "../_chunk";
 import { jsonTextSet } from "../_json-set";
 import { FORUM_ARCHIVE_TAG, type ParticipantSource } from "../../../constants/community";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
@@ -200,24 +201,18 @@ export async function listParticipatingThreadIds(
   threadChannelIds: string[],
   userId: string
 ): Promise<string[]> {
-  if (threadChannelIds.length === 0) return [];
-  // Chunk the `inArray` for D1's 100-param limit; no order/limit → concat.
-  const rows = (
-    await Promise.all(
-      chunk(threadChannelIds, D1_MAX_IN_PARAMS).map((ids) =>
-        db
-          .select({ channelId: communityChannelMember.channelId })
-          .from(communityChannelMember)
-          .where(
-            and(
-              inArray(communityChannelMember.channelId, ids),
-              eq(communityChannelMember.userId, userId),
-              eq(communityChannelMember.relation, "notify")
-            )
-          )
+  const rows = await queryInChunks(threadChannelIds, D1_MAX_IN_PARAMS, (ids) =>
+    db
+      .select({ channelId: communityChannelMember.channelId })
+      .from(communityChannelMember)
+      .where(
+        and(
+          inArray(communityChannelMember.channelId, ids),
+          eq(communityChannelMember.userId, userId),
+          eq(communityChannelMember.relation, "notify")
+        )
       )
-    )
-  ).flat();
+  );
   return rows.map((r) => r.channelId);
 }
 
@@ -303,20 +298,7 @@ export async function listForumThreadsByCreatedAt(
   }
 
   const select = {
-    id: communityChannel.id,
-    serverId: communityChannel.serverId,
-    categoryId: communityChannel.categoryId,
-    name: communityChannel.name,
-    type: communityChannel.type,
-    topic: communityChannel.topic,
-    position: communityChannel.position,
-    parentChannelId: communityChannel.parentChannelId,
-    creatorId: communityChannel.creatorId,
-    messageCount: communityChannel.messageCount,
-    archived: communityChannel.archived,
-    parentMessageId: communityChannel.parentMessageId,
-    lastMessageAt: communityChannel.lastMessageAt,
-    createdAt: communityChannel.createdAt,
+    ...CHANNEL_COLUMNS,
     activityAt: activityAt.as("activity_at"),
   } as const;
 
@@ -359,20 +341,7 @@ export async function listParticipatingForumThreads(
 
   const activityAt = sql<string>`coalesce(${communityChannel.lastMessageAt}, ${communityChannel.createdAt})`;
   const select = {
-    id: communityChannel.id,
-    serverId: communityChannel.serverId,
-    categoryId: communityChannel.categoryId,
-    name: communityChannel.name,
-    type: communityChannel.type,
-    topic: communityChannel.topic,
-    position: communityChannel.position,
-    parentChannelId: communityChannel.parentChannelId,
-    creatorId: communityChannel.creatorId,
-    messageCount: communityChannel.messageCount,
-    archived: communityChannel.archived,
-    parentMessageId: communityChannel.parentMessageId,
-    lastMessageAt: communityChannel.lastMessageAt,
-    createdAt: communityChannel.createdAt,
+    ...CHANNEL_COLUMNS,
     activityAt: activityAt.as("activity_at"),
   } as const;
 

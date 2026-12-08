@@ -1,5 +1,3 @@
-import { DEV_WEB_URL } from "./constants";
-
 export type AlookMode = "production" | "dev" | "app" | "desktop" | "mobile";
 
 export interface ModeSignals {
@@ -150,19 +148,4 @@ export function updateCommand(mode: AlookMode): string {
     return `npx ${pkg} stop && npx ${pkg}@latest update && npx ${pkg} start`;
   }
   return `npx ${pkg}@latest daemon stop && npx ${pkg}@latest daemon start`;
-}
-
-export interface BaseUrlSignals {
-  serverUrl?: string;
-  appUrl?: string;
-  nodeEnv?: string;
-}
-
-const DEFAULT_BASE_URL = "https://alook.ai";
-
-export function getBaseUrl(signals: BaseUrlSignals): string {
-  if (signals.serverUrl) return signals.serverUrl;
-  if (signals.appUrl) return signals.appUrl;
-  if (signals.nodeEnv === "development") return DEV_WEB_URL;
-  return DEFAULT_BASE_URL;
 }

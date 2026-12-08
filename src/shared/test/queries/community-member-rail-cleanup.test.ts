@@ -1,5 +1,3 @@
-import Sqlite from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
 import { describe, expect, it } from "vitest";
 import { projectServerRailCommit } from "../../src/community-server-rail";
 import { removeMemberAndOwnerBots } from "../../src/db/queries/community/member";
@@ -7,87 +5,16 @@ import {
   buildServerRailWriteStatements,
   readServerRailSnapshot,
 } from "../../src/db/queries/community/server-rail";
+import { createMigratedDb } from "../helpers/migrated-db";
 
 function createDatabase() {
-  const sqlite = new Sqlite(":memory:");
-  try {
-    sqlite.exec(`
-      PRAGMA foreign_keys = ON;
-      CREATE TABLE user (
-        id TEXT PRIMARY KEY,
-        isBot INTEGER NOT NULL DEFAULT 0,
-        deletedAt TEXT
-      );
-      CREATE TABLE community_server (id TEXT PRIMARY KEY);
-      CREATE TABLE community_server_rail (user_id TEXT PRIMARY KEY, entries TEXT NOT NULL);
-      CREATE TABLE community_server_member (
-        id TEXT PRIMARY KEY,
-        server_id TEXT NOT NULL REFERENCES community_server(id) ON DELETE CASCADE,
-        user_id TEXT NOT NULL,
-        role TEXT DEFAULT 'member',
-        rail_order INTEGER DEFAULT 0,
-        joined_at TEXT NOT NULL
-      );
-      CREATE TABLE community_server_folder (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        name TEXT NOT NULL,
-        position INTEGER DEFAULT 0
-      );
-      CREATE TABLE community_server_folder_item (
-        folder_id TEXT NOT NULL REFERENCES community_server_folder(id) ON DELETE CASCADE,
-        server_id TEXT NOT NULL REFERENCES community_server(id) ON DELETE CASCADE,
-        position INTEGER DEFAULT 0,
-        PRIMARY KEY(folder_id, server_id)
-      );
-      CREATE TABLE community_channel (
-        id TEXT PRIMARY KEY,
-        server_id TEXT NOT NULL REFERENCES community_server(id) ON DELETE CASCADE,
-        category_id TEXT,
-        type TEXT NOT NULL DEFAULT 'text',
-        parent_channel_id TEXT,
-        creator_id TEXT
-      );
-      CREATE TABLE community_category (
-        id TEXT PRIMARY KEY,
-        server_id TEXT NOT NULL REFERENCES community_server(id) ON DELETE CASCADE,
-        private INTEGER DEFAULT 0
-      );
-      CREATE TABLE community_channel_member (
-        id TEXT PRIMARY KEY,
-        channel_id TEXT NOT NULL REFERENCES community_channel(id) ON DELETE CASCADE,
-        user_id TEXT NOT NULL,
-        relation TEXT NOT NULL,
-        source TEXT NOT NULL DEFAULT 'added',
-        added_by TEXT,
-        added_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'
-      );
-      CREATE TABLE community_message_mark (
-        id TEXT PRIMARY KEY,
-        user_id TEXT NOT NULL,
-        channel_id TEXT NOT NULL REFERENCES community_channel(id) ON DELETE CASCADE,
-        message_id TEXT NOT NULL,
-        note TEXT,
-        updated_at TEXT,
-        created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'
-      );
-    `);
-    const db = drizzle(sqlite) as any;
-    let lastBatchParamCounts: number[] = [];
-    db.batch = async (statements: any[]) => {
-      lastBatchParamCounts = statements.map((statement) => statement.toSQL().params.length);
-      return sqlite.transaction(() =>
-        statements.map((statement) => {
-          const query = statement.toSQL();
-          return sqlite.prepare(query.sql).reader ? statement.all() : statement.run();
-        }),
-      )();
-    };
-    return { sqlite, db, getLastBatchParamCounts: () => lastBatchParamCounts };
-  } catch (error) {
-    sqlite.close();
-    throw error;
-  }
+  const { sqlite, db, batch } = createMigratedDb({ foreignKeys: false });
+  return {
+    sqlite,
+    db,
+    getLastBatchParamCounts: () =>
+      (batch.mock.calls.at(-1)?.[0] ?? []).map((statement) => statement.toSQL().params.length),
+  };
 }
 
 describe("member removal server rail cleanup", () => {
@@ -95,32 +22,32 @@ describe("member removal server rail cleanup", () => {
     const { sqlite, db } = createDatabase();
     try {
       sqlite.exec(`
-        INSERT INTO community_server (id) VALUES ('gone'), ('keep');
-        INSERT INTO community_server_member (id, server_id, user_id, role, rail_order, joined_at)
+        INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('gone', 'Gone', 'owner', '2026-01-01T00:00:00Z'), ('keep', 'Keep', 'owner', '2026-01-01T00:00:00Z');
+        INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
         VALUES
-          ('target-gone', 'gone', 'target', 'member', 0, '2026-01-01T00:00:00.000Z'),
-          ('target-keep', 'keep', 'target', 'member', 1, '2026-01-01T00:00:01.000Z'),
-          ('bot-gone', 'gone', 'bot', 'member', 0, '2026-01-01T00:00:00.000Z'),
-          ('other-gone', 'gone', 'other', 'member', 0, '2026-01-01T00:00:00.000Z');
-        INSERT INTO community_server_folder (id, user_id, name, position)
+          ('target-gone', 'gone', 'target', 'member', '2026-01-01T00:00:00.000Z'),
+          ('target-keep', 'keep', 'target', 'member', '2026-01-01T00:00:01.000Z'),
+          ('bot-gone', 'gone', 'bot', 'member', '2026-01-01T00:00:00.000Z'),
+          ('other-gone', 'gone', 'other', 'member', '2026-01-01T00:00:00.000Z');
+        INSERT INTO community_server_folder (id, user_id, name)
         VALUES
-          ('target-folder', 'target', 'Target', 0),
-          ('bot-folder', 'bot', 'Bot', 0),
-          ('other-folder', 'other', 'Other', 0);
+          ('target-folder', 'target', 'Target'),
+          ('bot-folder', 'bot', 'Bot'),
+          ('other-folder', 'other', 'Other');
         INSERT INTO community_server_folder_item (folder_id, server_id, position)
         VALUES
           ('target-folder', 'gone', 0),
           ('bot-folder', 'gone', 0),
           ('other-folder', 'gone', 0);
-        INSERT INTO community_channel (id, server_id)
-        VALUES ('gone-channel', 'gone'), ('keep-channel', 'keep');
-        INSERT INTO community_channel_member (id, channel_id, user_id, relation)
+        INSERT INTO community_channel (id, server_id, created_at)
+        VALUES ('gone-channel', 'gone', '2026-01-01T00:00:00Z'), ('keep-channel', 'keep', '2026-01-01T00:00:00Z');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
         VALUES
-          ('target-gone-access', 'gone-channel', 'target', 'access'),
-          ('bot-gone-notify', 'gone-channel', 'bot', 'notify'),
-          ('other-gone-access', 'gone-channel', 'other', 'access'),
-          ('target-keep-access', 'keep-channel', 'target', 'access'),
-          ('bot-keep-notify', 'keep-channel', 'bot', 'notify');
+          ('target-gone-access', 'gone-channel', 'target', 'access', '2026-01-01T00:00:00Z'),
+          ('bot-gone-notify', 'gone-channel', 'bot', 'notify', '2026-01-01T00:00:00Z'),
+          ('other-gone-access', 'gone-channel', 'other', 'access', '2026-01-01T00:00:00Z'),
+          ('target-keep-access', 'keep-channel', 'target', 'access', '2026-01-01T00:00:00Z'),
+          ('bot-keep-notify', 'keep-channel', 'bot', 'notify', '2026-01-01T00:00:00Z');
       `);
 
       await expect(removeMemberAndOwnerBots(
@@ -184,23 +111,23 @@ describe("member removal server rail cleanup", () => {
     const { sqlite, db, getLastBatchParamCounts } = createDatabase();
     try {
       sqlite.exec(`
-        INSERT INTO community_server (id) VALUES ('gone'), ('keep');
-        INSERT INTO community_server_member (id, server_id, user_id, role, rail_order, joined_at)
-        VALUES ('target-gone', 'gone', 'target', 'member', 0, '2026-01-01T00:00:00.000Z');
-        INSERT INTO community_channel (id, server_id)
-        VALUES ('gone-channel', 'gone'), ('keep-channel', 'keep');
-        INSERT INTO community_channel_member (id, channel_id, user_id, relation)
-        VALUES ('other-gone', 'gone-channel', 'other', 'access');
+        INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('gone', 'Gone', 'owner', '2026-01-01T00:00:00Z'), ('keep', 'Keep', 'owner', '2026-01-01T00:00:00Z');
+        INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
+        VALUES ('target-gone', 'gone', 'target', 'member', '2026-01-01T00:00:00.000Z');
+        INSERT INTO community_channel (id, server_id, created_at)
+        VALUES ('gone-channel', 'gone', '2026-01-01T00:00:00Z'), ('keep-channel', 'keep', '2026-01-01T00:00:00Z');
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
+        VALUES ('other-gone', 'gone-channel', 'other', 'access', '2026-01-01T00:00:00Z');
       `);
 
       const botIds = Array.from({ length: 120 }, (_, index) => `bot-${index}`);
       const insertMember = sqlite.prepare(`
-        INSERT INTO community_server_member (id, server_id, user_id, role, rail_order, joined_at)
-        VALUES (?, 'gone', ?, 'member', 0, '2026-01-01T00:00:00.000Z')
+        INSERT INTO community_server_member (id, server_id, user_id, role, joined_at)
+        VALUES (?, 'gone', ?, 'member', '2026-01-01T00:00:00.000Z')
       `);
       const insertChannelMember = sqlite.prepare(`
-        INSERT INTO community_channel_member (id, channel_id, user_id, relation)
-        VALUES (?, ?, ?, 'access')
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, added_at)
+        VALUES (?, ?, ?, 'access', '2026-01-01T00:00:00Z')
       `);
       sqlite.transaction(() => {
         for (const botId of botIds) {

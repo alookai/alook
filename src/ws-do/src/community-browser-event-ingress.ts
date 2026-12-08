@@ -1,5 +1,6 @@
 import { readBoundedJsonRequest as readBoundedHttpJsonRequest } from "@alook/shared"
 import {
+  AGENT_WAKE_BATCH_MAX_COMMANDS,
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
   COMMUNITY_CONTRACT_HEADER,
   BUSINESS_SCHEMA_VERSION,
@@ -190,4 +191,23 @@ export function logCommunityBrowserEventRejected(
     ...(failure.byteCount === undefined ? {} : { byteCount: failure.byteCount }),
     ...(targetCount === undefined ? {} : { targetCount }),
   })
+}
+
+export function parseAgentWakeBatchBody(value: unknown): unknown[] | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  if (Object.keys(record).some((key) => key !== "commands")) return null
+  if (!Array.isArray(record.commands)) return null
+  if (record.commands.length === 0 || record.commands.length > AGENT_WAKE_BATCH_MAX_COMMANDS) return null
+  for (const command of record.commands) {
+    if (
+      typeof command !== "object"
+      || command === null
+      || Array.isArray(command)
+      || (command as { type?: unknown }).type !== "agent:wake"
+    ) {
+      return null
+    }
+  }
+  return record.commands
 }

@@ -354,12 +354,6 @@ export function decodeCommunityBrowserEventBatch(
   }
 }
 
-export function projectCommunityEventForContract(event: CommunityWsEvent, contract: number, sourceContract: number = COMMUNITY_CONTRACT_VERSION): CommunityWsEvent | null {
-  if (contract !== COMMUNITY_CONTRACT_VERSION || sourceContract !== COMMUNITY_CONTRACT_VERSION) return null
-  const decoded = validateCommunityWsEvent(event)
-  return decoded.ok ? decoded.event : null
-}
-
 export async function encodeCommunityBrowserEventBatchForContract(input: {
   operationId: CommunityDeliveryOperationId; prepared: PreparedCommunityDeliveryEvents; contract: CommunityContract;
 }): Promise<CommunityBrowserEventBatchEncodeResult> {

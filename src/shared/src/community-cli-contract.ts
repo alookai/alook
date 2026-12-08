@@ -1,3 +1,8 @@
+import type {
+  BotAuditEvent,
+  HostBotAuditEventFrame as SchemaHostBotAuditEventFrame,
+  SessionErrorFrame,
+} from "./schemas";
 import { MachineRefreshCommandSchema } from "./machine-refresh-contract";
 import { PiiCommandSchema, type PiiCommand, type PiiResultFrame } from "./pii-contract";
 import {
@@ -1116,84 +1121,14 @@ export interface HostAgentActivity {
  */
 export const BOT_AUDIT_TEXT_MAX_BYTES = 1024;
 
-export type BotAuditEventPayload =
-  | {
-      kind: "cli_invocation";
-      payload: {
-        subcommand: string;
-        propertyType?: "emoji" | "tag" | "mark";
-      };
-    }
-  | { kind: "tool_call"; payload: { name: string; target?: string } }
-  | { kind: "thinking"; payload: { text: string; truncated: boolean; chars: number } }
-  | { kind: "text"; payload: { text: string; truncated: boolean; chars: number } }
-  | { kind: "turn_interrupt"; payload: { status: "accepted" } }
-  | {
-      kind: "wake_trigger";
-      payload:
-        | {
-            messageId: string;
-            channel: ChannelRef;
-            seq: Seq;
-            senderId: string;
-            senderHandle: string;
-            reason: "unread" | "mention";
-          }
-        | {
-            reason: "webhook";
-            triggerId: string;
-            triggerName: string;
-            provider: string;
-            eventType: string;
-            summary: string;
-          }
-        | {
-            reason: "schedule";
-            scheduleId: string;
-            runId: string;
-            title: string;
-            channel?: ChannelRef;
-            seq?: Seq;
-          }
-        | {
-            reason: "im";
-            triggerId: string;
-            triggerName: string;
-            platform: "telegram" | "feishu" | "slack" | "wechat";
-            senderLabel: string;
-            chatLabel?: string;
-            summary: string;
-          };
-    }
-  | {
-      kind: "error";
-      payload: {
-        scope: "spawn" | "runtime" | "exit" | "handshake_timeout" | "model_switch" | "reset";
-        code: string;
-        message: string;
-        model: string | null;
-      };
-    }
-  // Reset/nap completion events. Owner reset/nap are emitted by the DO when the
-  // reborn agent's `agent_session` frame lands; `idle_timeout` is emitted by
-  // the daemon only after its local six-hour reset barrier commits. `trigger`
-  // distinguishes the entry-point so my-bots can read "was reset" vs "slept";
-  // `actorId` never travels — it is the bot owner, resolved server-side at the
-  // landing because reset is owner-only.
-  | { kind: "session_reset"; payload: { trigger: "single" | "reset_all" | "idle_timeout" } }
-  | { kind: "nap"; payload: { trigger: "nap" } };
+export type BotAuditEventPayload = Exclude<
+  BotAuditEvent,
+  { kind: "model_changed" | "provider_changed" }
+>;
 
-export interface HostBotAuditEventFrame {
-  type: "bot_audit_event";
-  /** Stable id for reliable events; required on `session_reset/idle_timeout`. */
-  eventId?: string;
-  /** Durable barrier completion time; required on `session_reset/idle_timeout`. */
-  occurredAt?: string;
-  agentId: AgentId;
-  sessionId?: string | null;
-  launchId?: string | null;
+export type HostBotAuditEventFrame = Omit<SchemaHostBotAuditEventFrame, "event"> & {
   event: BotAuditEventPayload;
-}
+};
 
 export type HostRuntimeModelsFrame = {
   type: "runtime_models";
@@ -1206,13 +1141,7 @@ export type HostRuntimeModelsFrame = {
  * `session.error` frame — daemon → server. Currently used by the daemon's
  * agent router when a runtime isn't available on the host.
  */
-export interface SessionErrorFrame {
-  type: "session.error";
-  code: "runtime_not_available";
-  agentId?: AgentId;
-  launchId?: string;
-  payload?: Record<string, unknown>;
-}
+export type { SessionErrorFrame };
 
 /**
  * The host's view of the control connection: subscribe to server commands, and

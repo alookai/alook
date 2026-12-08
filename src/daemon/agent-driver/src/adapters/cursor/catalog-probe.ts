@@ -1,13 +1,13 @@
 import type { RuntimeReasoningCatalog } from "../../contract.js";
 import type { SpawnedProcessHandle } from "../../internal/adapter.js";
-import { runBoundedDiscoveryProcess, type DiscoveryProcessControl, type DiscoveryProcessDependencies } from "../../internal/discovery-process.js";
+import { createLineStdoutHandler, runBoundedDiscoveryProcess, type DiscoveryProcessControl, type DiscoveryProcessDependencies } from "../../internal/discovery-process.js";
 import { spawnAgentProcess } from "../../internal/killTree.js";
 import {
   normalizeRuntimeModelId,
   RUNTIME_MODEL_CATALOG_MAX,
 } from "../../internal/modelCatalog.js";
 import { resolveSpawnSpec } from "../../internal/probe.js";
-import { jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
+import { asRecord, jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
 
 const ACP_PROTOCOL_VERSION = 1;
 const AUTH_METHOD_ID = "cursor_login";
@@ -17,12 +17,6 @@ const MODEL_DISPLAY_NAME_MAX = 256;
 const MODEL_OPTION_NESTING_MAX = 16;
 
 type JsonRecord = Record<string, unknown>;
-
-function record(value: unknown): JsonRecord | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as JsonRecord
-    : null;
-}
 
 function normalizeDisplayName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -41,7 +35,7 @@ export function flattenCursorAcpSelectOptions(
       options.push(...flattenCursorAcpSelectOptions(item, depth + 1));
       continue;
     }
-    const candidate = record(item);
+    const candidate = asRecord(item);
     if (!candidate) continue;
     const exactValue = normalizeRuntimeModelId(candidate.value);
     if (exactValue) {
@@ -56,9 +50,9 @@ export function flattenCursorAcpSelectOptions(
 }
 
 export function parseCursorAcpModelCatalog(session: unknown): RuntimeReasoningCatalog | undefined {
-  const payload = record(session);
+  const payload = asRecord(session);
   const configOptions = Array.isArray(payload?.configOptions) ? payload.configOptions : [];
-  const modelConfig = configOptions.map(record).find((option) => option?.id === "model") ?? null;
+  const modelConfig = configOptions.map(asRecord).find((option) => option?.id === "model") ?? null;
   if (!modelConfig) return undefined;
   const seen = new Set<string>();
   const models: RuntimeReasoningCatalog["models"][number][] = [];
@@ -93,7 +87,6 @@ export async function probeCursorAcpCatalog(
   }
 
   let control: DiscoveryProcessControl<RuntimeReasoningCatalog | undefined>;
-  let buffer = "";
   let requestId = 0;
   let expectedId = 0;
   let expectedMethod = "";
@@ -106,7 +99,7 @@ export async function probeCursorAcpCatalog(
   };
   const onLine = (line: string) => {
     const parsed = tryParseJsonLine(line);
-    const message = record(parsed);
+    const message = asRecord(parsed);
     if (!message) return finish();
     if (message.id !== expectedId) return;
     if (message.error !== undefined) return finish();
@@ -115,12 +108,12 @@ export async function probeCursorAcpCatalog(
       request("session/new", { cwd, mcpServers: [] });
       return;
     }
-    const result = record(message.result);
+    const result = asRecord(message.result);
     if (!result) return finish();
     if (expectedMethod === "initialize") {
       const authMethods = Array.isArray(result.authMethods) ? result.authMethods : [];
       if (result.protocolVersion !== ACP_PROTOCOL_VERSION
-        || !authMethods.some((method) => record(method)?.id === AUTH_METHOD_ID)) return finish();
+        || !authMethods.some((method) => asRecord(method)?.id === AUTH_METHOD_ID)) return finish();
       request("authenticate", { methodId: AUTH_METHOD_ID });
       return;
     }
@@ -135,15 +128,7 @@ export async function probeCursorAcpCatalog(
       process: processHandle, label: "Cursor", timeoutMs: options.timeoutMs ?? CATALOG_PROBE_TIMEOUT_MS,
       outputMaxBytes: options.outputMaxBytes ?? CATALOG_PROBE_OUTPUT_MAX_BYTES,
       cleanup: options.cleanup, exitEvent: "exit",
-      onStdout: (text) => {
-        buffer += text;
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
-          if (control.settled) break;
-          if (line.trim()) onLine(line);
-        }
-      },
+      onStdout: createLineStdoutHandler(onLine),
       onExit: () => finish(),
       onStart: (transport) => {
         control = transport;

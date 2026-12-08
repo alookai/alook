@@ -3,62 +3,36 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { calendarDayKeyDaysAgo, dayKeyInTimeZone } from "@alook/shared"
 import { createMockWebSocket } from "../__mocks__/cf"
 import {
-  CFResponse,
   cleanupHarness,
   createDO,
   flushAsyncWork,
-  mockCheckAliveFetch,
-  mockCreateDb,
   mockCreateMessage,
   mockCreateOrGetDM,
   mockD1Batch,
-  mockFindCredentialByHash,
   mockGetBotBinding,
   mockGetBotBindingWithOwner,
   mockGetChannelForMember,
   mockGetChannelType,
-  mockGetCoMemberUserIds,
-  mockGetDM,
   mockGetDMPeer,
   mockGetResourceProfiles,
   mockIsBlocked,
   mockAreFriends,
   mockGetFriendUserIds,
-  mockGetMachineByIdForUser,
-  mockGetPrivateChannelAudienceUserIds,
   mockGetProfile,
-  mockGetRuntimeIdsByDaemon,
-  mockGetUserInternal,
-  mockGetValidSession,
-  mockGetValidSessionWithIdentity,
-  mockHashCredential,
   mockInsertBotActivityEventAndPrune,
-  mockInsertBotAuditModelChanged,
   mockInsertBotAuditNap,
-  mockInsertBotAuditProviderChanged,
-  mockInsertBotAuditSessionReset,
-  mockIsBotOnline,
-  mockIsChannelPrivate,
-  mockListBotsForMachine,
   mockListChannelMemberUserIds,
-  mockListMembers,
-  mockListThreadParticipantUserIds,
-  mockLogDebug,
   mockLogWarn,
-  mockMarkMachineOffline,
-  mockMarkMachineOnlineIfOffline,
   mockRateLimitFetch,
   mockRecordBotModelObservation,
-  mockReconcileBotActivityFromRunningAgents,
-  mockResolveScopeMemberUserIds,
   mockStubFetch,
-  mockToSummary,
   mockTouchBotRefreshContext,
   mockTouchBotRefreshContextForAuditEventStatement,
-  mockTouchMachineHeartbeat,
   mockUpdateProfile,
   mockUpsertMachineByMachineId,
-  resetHarness
+  resetHarness,
+  createMachineDO,
+  createMachineSocket,
 } from "./test-harness"
 
 describe("WebSocketDurableObject", () => {
@@ -74,22 +48,11 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("writes the translated statusEmoji/statusText via updateProfile and fans out community:status.update when the frame's machine owns the bot", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
         mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running" })
         await durable.webSocketMessage(ws as any, frame)
@@ -117,21 +80,10 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("drops a frame naming a bot bound to a different machine — no DB write, no fan-out", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_OTHER", runtime: "codex" })
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running" })
         await durable.webSocketMessage(ws as any, frame)
@@ -141,21 +93,10 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("drops a frame for an unbound (unknown) bot — no DB write, no fan-out", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue(null)
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({ type: "agent_activity", agentId: "ghost_bot", state: "idle" })
         await durable.webSocketMessage(ws as any, frame)
@@ -165,12 +106,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("regression #3 — an owner-set custom status is NOT overwritten by a running frame (write-path guard); no DB write, no fan-out", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
         // Prior status is a custom (non-preset) pair the owner set.
         mockGetProfile.mockResolvedValue({ statusEmoji: "🎨", statusText: "Painting" })
@@ -192,12 +128,7 @@ describe("WebSocketDurableObject", () => {
         // back as (null, "") not (null, null). The custom-status guard must treat
         // that as "no status" (writable), NOT mistake "" for a custom status —
         // otherwise new bots never get a pill (the reported regression).
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
         mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
         mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: "" })
@@ -215,12 +146,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("regression #4 — a known idle preset still flips to running (guard didn't over-reach)", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
         mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
         // Prior is the idle PRESET (pipeline-owned) — must remain writable.
@@ -239,12 +165,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("regression #4 — a known running preset still flips back to idle (guard didn't over-reach)", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
         mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
         // Prior is a running PRESET — an idle frame must be allowed to overwrite it.
@@ -263,21 +184,10 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("drops the frame with phase='binding_check' when getBotBinding throws — socket stays open, no write", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockRejectedValue(new Error("D1 down"))
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({ type: "agent_activity", agentId: "bot_1", state: "running" })
         await durable.webSocketMessage(ws as any, frame)
@@ -289,12 +199,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("persists an idle bot's usage and matching backend quota in one D1 batch", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
         const ws = createMockWebSocket()
         ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
@@ -349,12 +254,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("persists backend and model token usage breakdowns when reported by the daemon", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "claude", isActive: true })
         mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
         const ws = createMockWebSocket()
@@ -395,12 +295,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("accepts all 30 unique machine-local usage days", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
         mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
         const ws = createMockWebSocket()
@@ -429,12 +324,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("advances the computer-local usage day without creating an empty usage row", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
         mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
         const ws = createMockWebSocket()
@@ -462,12 +352,7 @@ describe("WebSocketDurableObject", () => {
       it.each(["Pacific/Kiritimati", "Etc/GMT+12"])(
         "accepts the legal calendar envelope for edge timezone %s",
         async (usageTimeZone) => {
-          const { durable, store } = createDO()
-          store.set("community-machine-identity", {
-            userId: "u_1",
-            machineId: "cm_1",
-            credentialHash: "0".repeat(64),
-          })
+          const { durable, store } = createMachineDO()
           mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
           mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
           const ws = createMockWebSocket()
@@ -498,12 +383,7 @@ describe("WebSocketDurableObject", () => {
         vi.useFakeTimers()
         vi.setSystemTime(new Date("2026-08-29T10:30:00Z"))
         try {
-          const { durable, store } = createDO()
-          store.set("community-machine-identity", {
-            userId: "u_1",
-            machineId: "cm_1",
-            credentialHash: "0".repeat(64),
-          })
+          const { durable, store } = createMachineDO()
           mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
           mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
           const ws = createMockWebSocket()
@@ -539,12 +419,7 @@ describe("WebSocketDurableObject", () => {
         vi.useFakeTimers()
         vi.setSystemTime(new Date("2026-08-29T12:00:00Z"))
         try {
-          const { durable, store } = createDO()
-          store.set("community-machine-identity", {
-            userId: "u_1",
-            machineId: "cm_1",
-            credentialHash: "0".repeat(64),
-          })
+          const { durable, store } = createMachineDO()
           mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
           mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
           const ws = createMockWebSocket()
@@ -590,12 +465,7 @@ describe("WebSocketDurableObject", () => {
           metrics: { input: -1, output: 1, cache: 2 },
         }]],
       ])("rejects %s without discarding valid calendar metadata", async (_label, snapshots) => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
         mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
         const ws = createMockWebSocket()
@@ -619,12 +489,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("does not accept usage calendar metadata on a non-idle frame", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
         const ws = createMockWebSocket()
         ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
@@ -648,12 +513,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("rejects mismatched computer-timezone metadata without treating its snapshots as legacy UTC", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
         mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
         const ws = createMockWebSocket()
@@ -676,12 +536,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("persists each valid telemetry section when the sibling section is malformed", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
         mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
         const ws = createMockWebSocket()
@@ -732,12 +587,7 @@ describe("WebSocketDurableObject", () => {
         vi.useFakeTimers()
         try {
           vi.setSystemTime(new Date("2026-12-07T04:00:00.000Z"))
-          const { durable, store } = createDO()
-          store.set("community-machine-identity", {
-            userId: "u_1",
-            machineId: "cm_1",
-            credentialHash: "0".repeat(64),
-          })
+          const { durable, store } = createMachineDO()
           mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex", isActive: true })
           mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })
           mockUpsertMachineByMachineId.mockResolvedValue({
@@ -756,13 +606,7 @@ describe("WebSocketDurableObject", () => {
             priorStatus: "online",
           })
 
-          const ws = createMockWebSocket()
-          ws.serializeAttachment({
-            type: "community-machine",
-            machineId: "cm_1",
-            userId: "u_1",
-            authenticated: true,
-          })
+          const ws = createMachineSocket()
 
           const makeQuota = (usedPercent: number, freshForSeconds = 90) => ({
             agentBackendId: "codex",
@@ -839,12 +683,7 @@ describe("WebSocketDurableObject", () => {
         vi.useFakeTimers()
         try {
           vi.setSystemTime(new Date("2026-12-07T04:00:00.000Z"))
-          const { durable, store } = createDO()
-          store.set("community-machine-identity", {
-            userId: "u_1",
-            machineId: "cm_1",
-            credentialHash: "0".repeat(64),
-          })
+          const { durable, store } = createMachineDO()
           mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex", isActive: true })
           mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })
           mockUpsertMachineByMachineId.mockResolvedValue({
@@ -863,13 +702,7 @@ describe("WebSocketDurableObject", () => {
             priorStatus: "online",
           })
 
-          const ws = createMockWebSocket()
-          ws.serializeAttachment({
-            type: "community-machine",
-            machineId: "cm_1",
-            userId: "u_1",
-            authenticated: true,
-          })
+          const ws = createMachineSocket()
 
           const quotaSnapshot = {
             agentBackendId: "codex",
@@ -933,22 +766,11 @@ describe("WebSocketDurableObject", () => {
 
       it("deduplicates model_observation writes in DO memory, retries after error, and invalidates on bot:updated", async () => {
         mockRecordBotModelObservation.mockReset().mockResolvedValue(undefined)
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex", isActive: true })
         mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const report = (observedAt: string, model = "gpt-5.4") => ({
           agentId: "bot_1",
@@ -1023,12 +845,7 @@ describe("WebSocketDurableObject", () => {
         vi.useFakeTimers()
         try {
           vi.setSystemTime(new Date("2026-12-07T04:00:00.000Z"))
-          const { durable, store } = createDO()
-          store.set("community-machine-identity", {
-            userId: "u_1",
-            machineId: "cm_1",
-            credentialHash: "0".repeat(64),
-          })
+          const { durable, store } = createMachineDO()
           mockGetBotBinding.mockResolvedValue({
             machineId: "cm_1",
             runtime: "codex",
@@ -1037,13 +854,7 @@ describe("WebSocketDurableObject", () => {
           })
           mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: null })
 
-          const ws = createMockWebSocket()
-          ws.serializeAttachment({
-            type: "community-machine",
-            machineId: "cm_1",
-            userId: "u_1",
-            authenticated: true,
-          })
+          const ws = createMachineSocket()
 
           const idleFrame = (inputTokens: number, timeZone = "Asia/Shanghai") => JSON.stringify({
             type: "agent_activity",
@@ -1110,12 +921,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("agent_typing: fans out community:typing.start to the DM peer when machine owns the bot and DM is valid", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
           runtime: "codex",
@@ -1127,13 +933,7 @@ describe("WebSocketDurableObject", () => {
         mockGetChannelType.mockResolvedValue("dm")
         mockListChannelMemberUserIds.mockResolvedValue(["bot_1", "peer_1"])
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({
           type: "agent_typing",
@@ -1163,12 +963,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("agent_typing: drops a frame naming a bot bound to a different machine — no fan-out", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_OTHER",
           runtime: "codex",
@@ -1177,13 +972,7 @@ describe("WebSocketDurableObject", () => {
           discriminator: "0007",
         })
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({
           type: "agent_typing",
@@ -1197,12 +986,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("agent_typing: drops a stale frame for an inactive bot", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
           runtime: "codex",
@@ -1211,13 +995,7 @@ describe("WebSocketDurableObject", () => {
           discriminator: "0007",
           isActive: false,
         })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         await durable.webSocketMessage(ws as any, JSON.stringify({
           type: "agent_typing",
@@ -1230,12 +1008,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("agent_typing: drops a frame for a bot that is not a DM participant — no fan-out", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
           runtime: "codex",
@@ -1247,13 +1020,7 @@ describe("WebSocketDurableObject", () => {
         // so fanOutTyping bails before resolving recipients.
         mockGetChannelForMember.mockResolvedValue(null)
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({
           type: "agent_typing",
@@ -1266,12 +1033,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("agent_typing_stop: fans out community:typing.stop to the DM peer, excludes sender", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
           runtime: "codex",
@@ -1283,13 +1045,7 @@ describe("WebSocketDurableObject", () => {
         mockGetChannelType.mockResolvedValue("dm")
         mockListChannelMemberUserIds.mockResolvedValue(["bot_1", "peer_1"])
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({
           type: "agent_typing_stop",
@@ -1319,12 +1075,7 @@ describe("WebSocketDurableObject", () => {
         vi.useFakeTimers()
         try {
           vi.setSystemTime(new Date("2026-12-04T12:00:00.000Z"))
-          const { durable, store } = createDO()
-          store.set("community-machine-identity", {
-            userId: "u_1",
-            machineId: "cm_1",
-            credentialHash: "0".repeat(64),
-          })
+          const { durable, store } = createMachineDO()
           mockGetBotBindingWithOwner.mockResolvedValue({
             machineId: "cm_1",
             runtime: "codex",
@@ -1335,13 +1086,7 @@ describe("WebSocketDurableObject", () => {
           })
           mockGetChannelForMember.mockResolvedValue({ id: "dm_1", serverId: null, type: "dm" })
 
-          const ws = createMockWebSocket()
-          ws.serializeAttachment({
-            type: "community-machine",
-            machineId: "cm_1",
-            userId: "u_1",
-            authenticated: true,
-          })
+          const ws = createMachineSocket()
           const frame = JSON.stringify({ type: "agent_typing", agentId: "bot_1", channelId: "dm_1" })
 
           // First heartbeat hits D1 once and populates 60s cache.
@@ -1367,12 +1112,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("agent_typing: never caches denied membership verdicts", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
           runtime: "codex",
@@ -1384,13 +1124,7 @@ describe("WebSocketDurableObject", () => {
         mockGetChannelForMember.mockResolvedValueOnce(null)
         mockGetChannelForMember.mockResolvedValueOnce({ id: "dm_1", serverId: null, type: "dm" })
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
         const frame = JSON.stringify({ type: "agent_typing", agentId: "bot_1", channelId: "dm_1" })
 
         await durable.webSocketMessage(ws as any, frame)
@@ -1402,12 +1136,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("agent_typing: invalidates cached auth immediately when /push delivers bot:removed", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValueOnce({
           machineId: "cm_1",
           runtime: "codex",
@@ -1426,13 +1155,7 @@ describe("WebSocketDurableObject", () => {
         })
         mockGetChannelForMember.mockResolvedValue({ id: "dm_1", serverId: null, type: "dm" })
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
         const frame = JSON.stringify({ type: "agent_typing", agentId: "bot_1", channelId: "dm_1" })
 
         await durable.webSocketMessage(ws as any, frame)
@@ -1480,12 +1203,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("persists a daemon-accepted turn interrupt", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
           ownerUserId: "owner_1",
@@ -1497,13 +1215,7 @@ describe("WebSocketDurableObject", () => {
           id: "bae_stop",
           createdAt: "2026-09-01T15:00:00.000Z",
         })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         await durable.webSocketMessage(ws as any, JSON.stringify({
           type: "bot_audit_event",
@@ -1525,12 +1237,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("preserves the durable completion time when a reset is replayed two hours late", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
           runtime: "codex",
@@ -1542,13 +1249,7 @@ describe("WebSocketDurableObject", () => {
           id: data.id,
           createdAt: data.createdAt,
         }))
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
         const occurredAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()
 
         await durable.webSocketMessage(
@@ -1600,19 +1301,8 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("rejects an idle-reset completion timestamp beyond the future-skew bound", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const { durable, store } = createMachineDO()
+        const ws = createMachineSocket()
 
         await durable.webSocketMessage(ws as any, JSON.stringify({
           type: "bot_audit_event",
@@ -1628,12 +1318,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("inserts + prunes atomically and notifies the OWNER only when the machine owns the bot", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
           runtime: "codex",
@@ -1647,13 +1332,7 @@ describe("WebSocketDurableObject", () => {
         })
         expect(mockTouchBotRefreshContext).not.toHaveBeenCalled()
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({
           type: "bot_audit_event",
@@ -1702,12 +1381,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("drops a frame naming a bot bound to a different machine — no insert, no fan-out", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_OTHER",
           runtime: "codex",
@@ -1716,13 +1390,7 @@ describe("WebSocketDurableObject", () => {
           discriminator: "0007",
         })
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({
           type: "bot_audit_event",
@@ -1737,21 +1405,10 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("drops a frame for a soft-deleted/unknown bot — no insert, no fan-out", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue(null)
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({
           type: "bot_audit_event",
@@ -1765,12 +1422,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("does not fan out when the INSERT returns null (empty batch result)", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
           runtime: "codex",
@@ -1781,13 +1433,7 @@ describe("WebSocketDurableObject", () => {
         // Simulate the D1 batch returning no rows for the primary statement.
         mockInsertBotActivityEventAndPrune.mockResolvedValue(null)
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({
           type: "bot_audit_event",
@@ -1801,12 +1447,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("acks an idempotent idle-reset retry without a second Awake write or broadcast", async () => {
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
           runtime: "codex",
@@ -1815,13 +1456,7 @@ describe("WebSocketDurableObject", () => {
           discriminator: "0007",
         })
         mockInsertBotActivityEventAndPrune.mockResolvedValue(null)
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         await durable.webSocketMessage(ws as any, JSON.stringify({
           type: "bot_audit_event",
@@ -1843,12 +1478,7 @@ describe("WebSocketDurableObject", () => {
         // This is the ws_frame_dropped_write category — the audit-loss SLO
         // signal. The DO must NOT close the socket, and no owner fan-out
         // should be emitted (the row was never persisted).
-        const { durable, store } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
           runtime: "codex",
@@ -1858,13 +1488,7 @@ describe("WebSocketDurableObject", () => {
         })
         mockInsertBotActivityEventAndPrune.mockRejectedValue(new Error("D1 insert failed"))
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         const frame = JSON.stringify({
           type: "bot_audit_event",
@@ -1901,13 +1525,7 @@ describe("WebSocketDurableObject", () => {
           machineId: "cm_1",
           credentialHash: "0".repeat(64),
         })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
         return { ...result, ws }
       }
 
@@ -2080,13 +1698,7 @@ describe("WebSocketDurableObject", () => {
         machineId: "cm_1",
         credentialHash: "0".repeat(64),
       })
-      const ws = createMockWebSocket()
-      ws.serializeAttachment({
-        type: "community-machine",
-        machineId: "cm_1",
-        userId: "owner_1",
-        authenticated: true,
-      })
+      const ws = createMachineSocket({ userId: "owner_1" })
       return { ...result, ws }
     }
 

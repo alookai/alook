@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { communityFriendship } from "../../src/db/community-schema";
+import {
+  getMessageIdentityByChannelAndSeq,
+  listMessagesReferencingFriendship,
+} from "../../src/db/queries/community/message";
+import { createMigratedDb } from "../helpers/migrated-db";
+import { seedChannelMembers, seedChannels, seedMessages, seedUsers } from "../helpers/community-fixtures";
+
+describe("community message lookup queries", () => {
+  it("resolves message identity by channel and seq", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await seedUsers(db, [{ id: "author" }]);
+      await seedChannels(db, [{ id: "chan-1" }, { id: "chan-2" }]);
+      await seedMessages(db, [
+        { id: "msg-1", channelId: "chan-1", authorId: "author", seq: 1 },
+        { id: "msg-2", channelId: "chan-1", authorId: "author", seq: 2 },
+        { id: "msg-other", channelId: "chan-2", authorId: "author", seq: 2 },
+      ]);
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-1" }, 2)).resolves.toEqual({
+        id: "msg-2",
+        channelId: "chan-1",
+      });
+      await expect(getMessageIdentityByChannelAndSeq(db, { channelId: "chan-1" }, 99)).resolves.toBeNull();
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("hydrates only the access peers in DMs that reference the requested friendship", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await seedUsers(db, ["left", "right", "other", "notified"].map((id) => ({ id })));
+      await db.insert(communityFriendship).values([
+        { id: "friendship", requesterId: "left", addresseeId: "right" },
+        { id: "other-friendship", requesterId: "left", addresseeId: "other" },
+      ]);
+      await seedChannels(db, ["first-dm", "second-dm", "other-dm"].map((id) => ({ id, type: "dm" })));
+      await seedChannelMembers(db, [
+        { id: "m1", channelId: "first-dm", userId: "left", relation: "access" },
+        { id: "m2", channelId: "first-dm", userId: "right", relation: "access" },
+        { id: "m3", channelId: "first-dm", userId: "notified", relation: "notify" },
+        { id: "m4", channelId: "second-dm", userId: "right", relation: "access" },
+        { id: "m5", channelId: "second-dm", userId: "other", relation: "access" },
+        { id: "m6", channelId: "other-dm", userId: "notified", relation: "access" },
+      ]);
+      await seedMessages(db, [
+        { id: "card-1", channelId: "first-dm", authorId: "left", friendshipId: "friendship", seq: 1 },
+        { id: "card-2", channelId: "second-dm", authorId: "right", friendshipId: "friendship", seq: 1 },
+        { id: "other-card", channelId: "other-dm", authorId: "left", friendshipId: "other-friendship", seq: 1 },
+      ]);
+
+      const cards = await listMessagesReferencingFriendship(db, "friendship");
+      expect(
+        cards
+          .map((card) => ({ ...card, peerUserIds: card.peerUserIds.toSorted() }))
+          .toSorted((a, b) => a.messageId.localeCompare(b.messageId)),
+      ).toEqual([
+        { messageId: "card-1", channelId: "first-dm", peerUserIds: ["left", "right"] },
+        { messageId: "card-2", channelId: "second-dm", peerUserIds: ["other", "right"] },
+      ]);
+      await expect(listMessagesReferencingFriendship(db, "absent")).resolves.toEqual([]);
+    } finally {
+      sqlite.close();
+    }
+  });
+});

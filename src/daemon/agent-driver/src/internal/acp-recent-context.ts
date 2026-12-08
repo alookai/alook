@@ -1,5 +1,5 @@
 import type { RecentContextDiscoveryData, RecentContextDiscoveryRequest } from "../contract.js";
-import { type DiscoveryProcessControl, type DiscoveryProcessDependencies, runBoundedDiscoveryProcess } from "./discovery-process.js";
+import { createLineStdoutHandler, type DiscoveryProcessControl, type DiscoveryProcessDependencies, runBoundedDiscoveryProcess } from "./discovery-process.js";
 import type { SpawnedProcessHandle } from "./adapter.js";
 import { RecentContextCollector } from "./recent-context.js";
 import { asRecord, jsonRpcRequest, tryParseJsonLine } from "./utils.js";
@@ -13,7 +13,6 @@ export async function discoverAcpRecentContext(
 ): Promise<RecentContextDiscoveryData> {
   const collector = new RecentContextCollector(request, "unavailable");
   if (collector.satisfied) return collector.result();
-  let buffer = "";
   let requestId = 0;
   let expectedId = 0;
   let expectedMethod = "";
@@ -83,17 +82,7 @@ export async function discoverAcpRecentContext(
     outputMaxBytes: dependencies.outputMaxBytes ?? 4 * 1024 * 1024,
     cleanup: dependencies.cleanup,
     exitEvent: "exit",
-    onStdout: (text, final, control) => {
-      buffer += text;
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) if (line.trim()) onLine(line, control);
-      if (final && buffer.trim()) {
-        const line = buffer;
-        buffer = "";
-        onLine(line, control);
-      }
-    },
+    onStdout: createLineStdoutHandler(onLine, { flushFinal: true }),
     onExit: (_code, _signal, control) => control.fail(`${options.label} discovery process exited early`),
     onStart: (control) => requestRpc("initialize", {
       protocolVersion: ACP_PROTOCOL_VERSION,

@@ -1,5 +1,6 @@
 import { vi } from "vitest"
-import { createMockCtx, createMockWebSocket } from "../__mocks__/cf"
+import { createMockCtx, createMockWebSocket, createUserSocket } from "../__mocks__/cf"
+export { createUserSocket }
 
 const loggerMocks = vi.hoisted(() => ({
   mockLogDebug: vi.fn(),
@@ -89,7 +90,6 @@ vi.mock("cloudflare:workers", () => ({
 export const mockGetValidSession = vi.fn<(db: unknown, token: string) => Promise<string | null>>()
 export const mockGetValidSessionByIdForUser = vi.fn().mockResolvedValue({ expiresAt: "2099-01-01T00:00:00.000Z" })
 export const mockGetValidSessionWithIdentity = vi.fn<(db: unknown, token: string) => Promise<{ userId: string; name: string; discriminator: string } | null>>()
-export const mockGetRuntimeIdsByDaemon = vi.fn()
 export const mockCreateDb = vi.fn().mockReturnValue({})
 export const mockHashCredential = vi.fn(async (bearer: string) => `hash:${bearer}`)
 export const mockFindCredentialByHash = vi.fn()
@@ -110,8 +110,6 @@ export const mockListReadableChannelsForUser = vi.fn()
 const mockGetReadableMessageChannelId = vi.fn()
 export const mockGetChannelForMember = vi.fn()
 export const mockListChannelMemberUserIds = vi.fn<(db: unknown, channelId: string) => Promise<string[]>>().mockResolvedValue([])
-export const mockIsChannelPrivate = vi.fn<(db: unknown, channelId: string) => Promise<boolean>>().mockResolvedValue(false)
-export const mockGetPrivateChannelAudienceUserIds = vi.fn<(db: unknown, channelId: string) => Promise<string[]>>().mockResolvedValue([])
 export const mockResolveScopeMemberUserIds = vi.fn<(db: unknown, opts: { scope: string; scopeId: string }) => Promise<string[]>>().mockResolvedValue([])
 // Default: non-thread channel → typing uses the shared resolver path.
 export const mockGetChannelType = vi.fn<(db: unknown, channelId: string) => Promise<string | null>>().mockResolvedValue("text")
@@ -124,7 +122,6 @@ async function resolveChannelContentRecipientUserIdsMock(db: unknown, channelId:
 }
 export const mockResolveChannelRecipientUserIds = vi.fn(resolveChannelContentRecipientUserIdsMock)
 export const mockWithD1Retry = vi.fn(async <T>(fn: () => Promise<T>, _opts?: unknown): Promise<T> => fn())
-export const mockGetDM = vi.fn()
 export const mockCreateOrGetDM = vi.fn<(db: unknown, data: { userId1: string; userId2: string }) => Promise<{ id: string }>>()
   .mockResolvedValue({ id: "dm_alert_1" })
 export const mockCreateMessage = vi.fn<(db: unknown, data: any) => Promise<{ id: string; seq: number; content: string; createdAt: string } | null>>()
@@ -173,7 +170,7 @@ export const mockD1Batch = vi.fn(async (statements: unknown[]) =>
 export const mockGetUserInternal = vi.fn<(db: unknown, id: string) => Promise<{ isBot: boolean; ownerUserId: string | null } | null>>().mockResolvedValue(null)
 // mockToSummary now returns row.status verbatim — status is the source of
 // truth on the column, not a derivation from lastSeenAt.
-export const mockToSummary = vi.fn((row: any) => ({
+const mockToSummary = vi.fn((row: any) => ({
   id: row.id,
   hostname: row.hostname ?? "",
   displayName: row.displayName ?? row.hostname ?? "",
@@ -201,161 +198,11 @@ vi.mock("@alook/shared", async () => {
     error: mockLogError,
     child: () => noopLogger,
   }
-  // Bare-minimum safeParse stubs — the DO only calls `.safeParse(msg)` and
-  // reads `.success` / `.data`. Enough to route the test frames correctly
-  // without pulling in zod (which isn't a direct dep of @alook/ws-do).
-  const SessionErrorFrameSchema = {
-    safeParse(v: unknown) {
-      const m = v as { type?: unknown; code?: unknown; agentId?: unknown; launchId?: unknown; payload?: unknown }
-      if (m?.type !== "session.error" || m?.code !== "runtime_not_available") {
-        return { success: false } as const
-      }
-      return {
-        success: true as const,
-        data: {
-          type: "session.error" as const,
-          code: "runtime_not_available" as const,
-          agentId: typeof m.agentId === "string" ? (m.agentId as string) : undefined,
-          // launchId rides the frame now (Melisa's source half) — the DO uses
-          // it to evict pending reset/nap attribution on cold-start branch A.
-          launchId: typeof m.launchId === "string" ? (m.launchId as string) : undefined,
-          payload: (m.payload as Record<string, unknown> | undefined) ?? undefined,
-        },
-      }
-    },
-  }
-  const HostReadyMessageSchema = actual.HostReadyMessageSchema
-  const MachineHeartbeatAckMessageSchema = {
-    safeParse(v: unknown) {
-      const m = v as { type?: unknown; nonce?: unknown }
-      return m?.type === "machine_heartbeat_ack" && typeof m.nonce === "string" && m.nonce.length > 0
-        ? { success: true as const, data: { type: "machine_heartbeat_ack" as const, nonce: m.nonce } }
-        : { success: false as const }
-    },
-  }
-  const DiagnosticCommandAckMessageSchema = {
-    safeParse(v: unknown) {
-      const m = v as { type?: unknown; reportId?: unknown }
-      return m?.type === "diagnostics_ack" && typeof m.reportId === "string" && /^dbr_[A-Za-z0-9_-]+$/.test(m.reportId)
-        ? { success: true as const, data: { type: "diagnostics_ack" as const, reportId: m.reportId } }
-        : { success: false as const }
-    },
-  }
-  const AgentActivityMessageSchema = actual.AgentActivityMessageSchema
-  const AgentTypingMessageSchema = {
-    safeParse(v: unknown) {
-      const m = v as { type?: unknown; agentId?: unknown; channelId?: unknown }
-      if (m?.type !== "agent_typing") return { success: false } as const
-      if (typeof m.agentId !== "string" || m.agentId.length === 0) return { success: false } as const
-      if (typeof m.channelId !== "string" || m.channelId.length === 0) return { success: false } as const
-      return {
-        success: true as const,
-        data: { type: "agent_typing" as const, agentId: m.agentId, channelId: m.channelId },
-      }
-    },
-  }
-  const AgentTypingStopMessageSchema = {
-    safeParse(v: unknown) {
-      const m = v as { type?: unknown; agentId?: unknown; channelId?: unknown }
-      if (m?.type !== "agent_typing_stop") return { success: false } as const
-      if (typeof m.agentId !== "string" || m.agentId.length === 0) return { success: false } as const
-      if (typeof m.channelId !== "string" || m.channelId.length === 0) return { success: false } as const
-      return {
-        success: true as const,
-        data: { type: "agent_typing_stop" as const, agentId: m.agentId, channelId: m.channelId },
-      }
-    },
-  }
-  const AgentSessionMessageSchema = {
-    safeParse(v: unknown) {
-      const m = v as { type?: unknown; agentId?: unknown; sessionId?: unknown; launchId?: unknown }
-      if (m?.type !== "agent_session") return { success: false } as const
-      if (typeof m.agentId !== "string" || m.agentId.length === 0) return { success: false } as const
-      if (typeof m.sessionId !== "string" || m.sessionId.length === 0) return { success: false } as const
-      if (typeof m.launchId !== "string" || m.launchId.length === 0) return { success: false } as const
-      return {
-        success: true as const,
-        data: {
-          type: "agent_session" as const,
-          agentId: m.agentId,
-          sessionId: m.sessionId,
-          launchId: m.launchId,
-        },
-      }
-    },
-  }
-  const HostBotAuditEventFrameSchema = {
-    safeParse(v: unknown) {
-      const m = v as { type?: unknown; eventId?: unknown; occurredAt?: unknown; agentId?: unknown; sessionId?: unknown; launchId?: unknown; event?: unknown }
-      if (m?.type !== "bot_audit_event") return { success: false } as const
-      if (typeof m.agentId !== "string" || m.agentId.length === 0) return { success: false } as const
-      const ev = m.event as { kind?: unknown; payload?: unknown }
-      if (!ev || typeof ev !== "object") return { success: false } as const
-      const kind = ev.kind
-      const payload = ev.payload as Record<string, unknown> | undefined
-      if (!payload || typeof payload !== "object") return { success: false } as const
-      let ok = false
-      if (kind === "cli_invocation") ok = typeof payload.subcommand === "string"
-      else if (kind === "tool_call") ok = typeof payload.name === "string"
-      else if (kind === "text")
-        ok = typeof payload.text === "string" && payload.text.length > 0 && new TextEncoder().encode(payload.text).byteLength <= 1024 && typeof payload.truncated === "boolean" && typeof payload.chars === "number"
-      else if (kind === "thinking")
-        ok = typeof payload.text === "string" && typeof payload.truncated === "boolean" && typeof payload.chars === "number"
-      else if (kind === "turn_interrupt") ok = payload.status === "accepted"
-      else if (kind === "session_reset")
-        ok = payload.trigger === "single" || payload.trigger === "reset_all" || payload.trigger === "idle_timeout"
-      else if (kind === "error")
-        ok = ["spawn", "runtime", "exit", "handshake_timeout", "model_switch", "reset"].includes(String(payload.scope))
-          && typeof payload.code === "string"
-          && payload.code.length > 0
-          && payload.code.length <= 120
-          && typeof payload.message === "string"
-          && payload.message.length <= 2048
-          && (payload.model === null || typeof payload.model === "string")
-      if (kind === "session_reset" && payload.trigger === "idle_timeout") {
-        ok = ok
-          && typeof m.eventId === "string"
-          && m.eventId.length > 0
-          && typeof m.occurredAt === "string"
-          && Number.isFinite(Date.parse(m.occurredAt))
-      }
-      if (!ok) return { success: false } as const
-      return {
-        success: true as const,
-        data: {
-          type: "bot_audit_event" as const,
-          eventId: typeof m.eventId === "string" ? m.eventId : undefined,
-          occurredAt: typeof m.occurredAt === "string" ? m.occurredAt : undefined,
-          agentId: m.agentId,
-          sessionId: typeof m.sessionId === "string" ? m.sessionId : m.sessionId === null ? null : undefined,
-          launchId: typeof m.launchId === "string" ? m.launchId : m.launchId === null ? null : undefined,
-          event: { kind, payload },
-        },
-      }
-    },
-  }
   return {
     ...actual,
     encodeCommunityBrowserEventBatchForContract: (
       input: Parameters<typeof actual.encodeCommunityBrowserEventBatchForContract>[0],
     ) => mockEncodeCommunityBrowserEventBatchForContract(input),
-    // Real WS event-type strings the DO reads at runtime (#5 T2 — ws-do
-    // broadcasts now use WS_EVENTS.* instead of raw literals). Values match
-    // @alook/shared so the event assertions still hold.
-    WS_EVENTS: {
-      MESSAGE_CREATE: "community:message.create",
-      UNREAD_BUMP: "community:unread.bump",
-      TYPING_START: "community:typing.start",
-      TYPING_STOP: "community:typing.stop",
-      MACHINE_STATUS: "community:machine.status",
-      MACHINE_UPDATED: "community:machine.updated",
-      RUNTIME_MODELS: "community:runtime.models",
-      STATUS_UPDATE: "community:status.update",
-      BOT_AUDIT_EVENT: "community:bot.audit_event",
-      PRESENCE_UPDATE: "community:presence.update",
-      PRESENCE_SNAPSHOT: "community:presence.snapshot",
-    },
-    COMMUNITY_FOCUS_SET_EVENT: "community:focus.set",
     createDb: (d1: unknown) => mockCreateDb(d1),
     createLogger: () => noopLogger,
     withD1Retry: <T>(fn: () => Promise<T>, opts?: unknown): Promise<T> =>
@@ -374,13 +221,22 @@ vi.mock("@alook/shared", async () => {
     },
     COMMUNITY_MACHINE_HEARTBEAT_MS: 60_000,
     COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS: 120_000,
-    SessionErrorFrameSchema,
-    HostReadyMessageSchema,
-    AgentActivityMessageSchema,
-    AgentTypingMessageSchema,
-    AgentTypingStopMessageSchema,
-    AgentSessionMessageSchema,
-    HostBotAuditEventFrameSchema,
+    SessionErrorFrameSchema: {
+      safeParse(v: unknown) {
+        const m = v as { type?: unknown; code?: unknown; agentId?: unknown; launchId?: unknown; payload?: unknown }
+        if (m?.type !== "session.error" || m?.code !== "runtime_not_available") return { success: false } as const
+        return {
+          success: true as const,
+          data: {
+            type: "session.error" as const,
+            code: "runtime_not_available" as const,
+            agentId: typeof m.agentId === "string" ? m.agentId : undefined,
+            launchId: typeof m.launchId === "string" ? m.launchId : undefined,
+            payload: (m.payload as Record<string, unknown> | undefined) ?? undefined,
+          },
+        }
+      },
+    },
     // Deterministic preset picker so the assertion can pin exact
     // `statusEmoji`/`statusText` values regardless of the injected `seed`.
     pickBotActivityPreset: (state: string) => {
@@ -388,31 +244,6 @@ vi.mock("@alook/shared", async () => {
       if (state === "starting") return { emoji: "🌀", text: "Waking up" }
       if (state === "stopping") return { emoji: "🌙", text: "Wrapping up" }
       return { emoji: "💤", text: "Idle" }
-    },
-    RUNNING_PRESETS: [
-      { emoji: "⚡", text: "Working on it" },
-      { emoji: "🛠️", text: "Cooking" },
-      { emoji: "🧠", text: "Thinking hard" },
-      { emoji: "🔧", text: "Tinkering" },
-      { emoji: "🚀", text: "On it" },
-      { emoji: "🔥", text: "In the zone" },
-    ],
-    // Real impl of the write-path/reconciler guard — mirrors the shared module
-    // over the presets emitted above (idle/starting/stopping + running pool).
-    isBotActivityStatus: (emoji: string | null, text: string | null) => {
-      if (emoji === null && text === null) return false
-      const pairs = [
-        { emoji: "💤", text: "Idle" },
-        { emoji: "🌀", text: "Waking up" },
-        { emoji: "🌙", text: "Wrapping up" },
-        { emoji: "⚡", text: "Working on it" },
-        { emoji: "🛠️", text: "Cooking" },
-        { emoji: "🧠", text: "Thinking hard" },
-        { emoji: "🔧", text: "Tinkering" },
-        { emoji: "🚀", text: "On it" },
-        { emoji: "🔥", text: "In the zone" },
-      ]
-      return pairs.some((p) => p.emoji === emoji && p.text === text)
     },
     queries: {
       productPlan: { ...actual.queries.productPlan, assertMachineCapacity: (...a: any[]) => mockAssertMachineCapacity(...a) },
@@ -424,7 +255,6 @@ vi.mock("@alook/shared", async () => {
         },
         getValidSessionByIdForUser: (...args: unknown[]) => mockGetValidSessionByIdForUser(...args),
       },
-      runtime: { getRuntimeIdsByDaemon: (...a: any[]) => mockGetRuntimeIdsByDaemon(...a) },
       communityMachine: {
         hashCredential: (bearer: string) => mockHashCredential(bearer),
         findCredentialByHash: (...a: any[]) => mockFindCredentialByHash(...a),
@@ -497,8 +327,6 @@ vi.mock("@alook/shared", async () => {
         getChannelForMember: (...a: any[]) => mockGetChannelForMember(...a),
         getChannelType: (...a: any[]) => mockGetChannelType(...a),
         listChannelMemberUserIds: (...a: any[]) => mockListChannelMemberUserIds(...a),
-        isChannelPrivate: (...a: any[]) => mockIsChannelPrivate(...a),
-        getPrivateChannelAudienceUserIds: (...a: any[]) => mockGetPrivateChannelAudienceUserIds(...a),
       },
       communityMembersResolver: {
         resolveScopeMemberUserIds: (...a: any[]) => mockResolveScopeMemberUserIds(...a),
@@ -510,7 +338,6 @@ vi.mock("@alook/shared", async () => {
         isThreadParticipant: (...a: [unknown, string, string]) => mockIsThreadParticipant(...a),
       },
       communityDm: {
-        getDM: (...a: any[]) => mockGetDM(...a),
         createOrGetDM: (...a: [unknown, { userId1: string; userId2: string }]) => mockCreateOrGetDM(...a),
         getDMPeer: (...a: any[]) => mockGetDMPeer(...a),
         listDmPeerUserIds: (...a: [unknown, string]) => mockListDmPeerUserIds(...a),
@@ -545,9 +372,6 @@ vi.mock("@alook/shared", async () => {
         getUserInternal: (...a: [unknown, string]) => mockGetUserInternal(...a),
       },
     },
-    CONTROL_HEARTBEAT_CAPABILITY: "control-heartbeat-v1",
-    MachineHeartbeatAckMessageSchema,
-    DiagnosticCommandAckMessageSchema,
   }
 })
 
@@ -555,7 +379,6 @@ vi.mock("@alook/shared", async () => {
 const { WebSocketDurableObject } = await import("../ws-durable")
 
 export const mockStubFetch = vi.fn().mockResolvedValue(new (globalThis.Response as any)(JSON.stringify({ sent: 1 })))
-export const mockCheckAliveFetch = vi.fn().mockResolvedValue(new (globalThis.Response as any)(JSON.stringify({ alive: true })))
 
 const rateLimitWindows = new Map<string, { count: number; windowStart: number }>()
 async function defaultRateLimitCheck(doName: string, req: Request): Promise<Response> {
@@ -624,8 +447,6 @@ export function resetHarness() {
     mockIsBotOnline.mockResolvedValue(false)
     mockGetBotPresenceStates.mockResolvedValue({ botUserIds: new Set(), onlineBotUserIds: new Set() })
     mockGetUserInternal.mockResolvedValue(null)
-    mockIsChannelPrivate.mockResolvedValue(false)
-    mockGetPrivateChannelAudienceUserIds.mockResolvedValue([])
     // Non-thread default so typing uses the shared resolver path; the
     // thread-typing test overrides this.
     mockGetChannelType.mockResolvedValue("text")
@@ -665,6 +486,31 @@ export function resetHarness() {
     // default to a present row so auth-flow success tests pass. Tests that
     // exercise a missing machine override this.
 
+}
+
+export function createMachineDO(
+  overrides: Partial<{ userId: string; machineId: string; credentialHash: string }> = {},
+) {
+  const result = createDO()
+  result.store.set("community-machine-identity", {
+    userId: "u_1",
+    machineId: "cm_1",
+    credentialHash: "0".repeat(64),
+    ...overrides,
+  })
+  return result
+}
+
+export function createMachineSocket(overrides: Record<string, unknown> = {}) {
+  const ws = createMockWebSocket()
+  ws.serializeAttachment({
+    type: "community-machine",
+    machineId: "cm_1",
+    userId: "u_1",
+    authenticated: true,
+    ...overrides,
+  })
+  return ws
 }
 
 export function cleanupHarness() {

@@ -1277,44 +1277,6 @@ async function casTransition(
   return rows[0] ?? null;
 }
 
-// ─── Supersede ───────────────────────────────────────────────────────────────
-
-/**
- * Direction-agnostic, atomic supersede of any active pending row between two
- * users. Returns the superseded rows + the MESSAGE_UPDATED fanout for every
- * card referencing them (rehydrate as "Replaced"). No-op on non-pending rows.
- */
-export async function supersedePendingBetween(
-  db: Database,
-  data: { userA: string; userB: string }
-): Promise<{ superseded: FriendshipRow[]; broadcasts: FriendshipBroadcast[] }> {
-  assertValidFriendshipTransition("pending", "superseded");
-  const rows = await db
-    .update(communityFriendship)
-    .set({ status: "superseded", resolvedAt: nowIso(), updatedAt: nowIso() })
-    .where(
-      and(
-        eq(communityFriendship.status, "pending"),
-        or(
-          and(
-            eq(communityFriendship.requesterId, data.userA),
-            eq(communityFriendship.addresseeId, data.userB),
-          ),
-          and(
-            eq(communityFriendship.requesterId, data.userB),
-            eq(communityFriendship.addresseeId, data.userA),
-          ),
-        ),
-      ),
-    )
-    .returning();
-  const broadcasts: FriendshipBroadcast[] = [];
-  for (const r of rows) {
-    broadcasts.push(...(await buildCardUpdateBroadcasts(db, r)));
-  }
-  return { superseded: rows, broadcasts };
-}
-
 /**
  * Requester withdraws a still-pending request: mark the row 'cancelled' (a
  * terminal state, distinct from 'superseded') instead of hard-deleting it, and

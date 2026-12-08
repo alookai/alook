@@ -4,6 +4,10 @@ import {
   PushProviderError,
   runPushProviderStage,
 } from "./diagnostics"
+import {
+  createPemCredentialFingerprint,
+  createSingleFlightTokenCache,
+} from "./token-cache"
 
 export { PushProviderError } from "./diagnostics"
 
@@ -57,39 +61,13 @@ async function createApnsProviderToken(
 }
 
 async function createCredentialFingerprint(config: ApnsTokenConfig): Promise<string> {
-  return runPushProviderStage("apns", "credential_fingerprint", async () => {
-    const encoded = new TextEncoder().encode(JSON.stringify([
-      config.teamId,
-      config.keyId,
-      base64Url(pemToBytes(config.privateKey)),
-    ]))
-    return base64Url(await crypto.subtle.digest("SHA-256", encoded))
-  })
+  return createPemCredentialFingerprint("apns", [config.teamId, config.keyId], config.privateKey)
 }
 
 type ApnsProviderTokenDependencies = {
   createProviderToken: typeof createApnsProviderToken
   createFingerprint: typeof createCredentialFingerprint
   now: () => number
-}
-
-type CachedApnsProviderToken = {
-  issuedAtEpochMs: number
-  token: string
-}
-
-type ApnsProviderTokenFlight = {
-  promise: Promise<CachedApnsProviderToken>
-  startedAtEpochMs: number
-}
-
-type ApnsProviderTokenEntry = {
-  cached?: CachedApnsProviderToken
-  inFlight?: ApnsProviderTokenFlight
-}
-
-function providerTokenAge(now: number, issuedAtEpochMs: number): number {
-  return Math.max(0, now - issuedAtEpochMs)
 }
 
 /**
@@ -101,90 +79,16 @@ function providerTokenAge(now: number, issuedAtEpochMs: number): number {
 export function createApnsProviderTokenProvider(
   overrides: Partial<ApnsProviderTokenDependencies> = {},
 ): (config: ApnsTokenConfig) => Promise<string> {
-  const dependencies: ApnsProviderTokenDependencies = {
-    createProviderToken: createApnsProviderToken,
-    createFingerprint: createCredentialFingerprint,
-    now: Date.now,
-    ...overrides,
-  }
-  const entryByCredential = new Map<string, ApnsProviderTokenEntry>()
-
-  function pruneExpiredEntries(now: number): void {
-    for (const [credentialFingerprint, entry] of entryByCredential) {
-      if (entry.inFlight) continue
-      if (
-        !entry.cached
-        || providerTokenAge(now, entry.cached.issuedAtEpochMs)
-          >= APNS_PROVIDER_TOKEN_EXPIRATION_INTERVAL_MS
-      ) {
-        entryByCredential.delete(credentialFingerprint)
-      }
-    }
-  }
-
-  async function settleFlight(
-    credentialFingerprint: string,
-    entry: ApnsProviderTokenEntry,
-    flight: ApnsProviderTokenFlight,
-  ): Promise<string> {
-    try {
-      const signed = await flight.promise
-      if (entryByCredential.get(credentialFingerprint) === entry && entry.inFlight === flight) {
-        entry.cached = signed
-        entry.inFlight = undefined
-      }
-      return signed.token
-    } catch (error) {
-      if (entryByCredential.get(credentialFingerprint) === entry && entry.inFlight === flight) {
-        entry.inFlight = undefined
-      }
-      const entryIsCurrent = entryByCredential.get(credentialFingerprint) === entry
-      const fallback = entryIsCurrent ? entry.cached : undefined
-      if (
-        fallback
-        && providerTokenAge(dependencies.now(), fallback.issuedAtEpochMs)
-          < APNS_PROVIDER_TOKEN_EXPIRATION_INTERVAL_MS
-      ) {
-        return fallback.token
-      }
-      if (entryIsCurrent && !entry.inFlight) {
-        entry.cached = undefined
-        entryByCredential.delete(credentialFingerprint)
-      }
-      throw error
-    }
-  }
-
-  return async (config) => {
-    const credentialFingerprint = await dependencies.createFingerprint(config)
-    const now = dependencies.now()
-    pruneExpiredEntries(now)
-    let entry = entryByCredential.get(credentialFingerprint)
-    if (!entry) {
-      entry = {}
-      entryByCredential.set(credentialFingerprint, entry)
-    }
-    const cached = entry.cached
-    if (entry.inFlight) {
-      return settleFlight(credentialFingerprint, entry, entry.inFlight)
-    }
-    if (cached) {
-      const age = providerTokenAge(now, cached.issuedAtEpochMs)
-      if (age < APNS_PROVIDER_TOKEN_REFRESH_INTERVAL_MS) {
-        return cached.token
-      }
-    }
-
-    const issuedAtEpochMs = Math.floor(now / 1000) * 1000
-    const flight: ApnsProviderTokenFlight = {
-      promise: Promise.resolve()
-        .then(() => dependencies.createProviderToken(config, issuedAtEpochMs))
-        .then((token) => ({ issuedAtEpochMs, token })),
-      startedAtEpochMs: now,
-    }
-    entry.inFlight = flight
-    return settleFlight(credentialFingerprint, entry, flight)
-  }
+  return createSingleFlightTokenCache({
+    createToken: overrides.createProviderToken ?? createApnsProviderToken,
+    createFingerprint: overrides.createFingerprint ?? createCredentialFingerprint,
+    now: overrides.now,
+    resolveGrant: (token) => ({
+      token,
+      refreshIntervalMs: APNS_PROVIDER_TOKEN_REFRESH_INTERVAL_MS,
+      expirationIntervalMs: APNS_PROVIDER_TOKEN_EXPIRATION_INTERVAL_MS,
+    }),
+  })
 }
 
 const getApnsProviderToken = createApnsProviderTokenProvider()

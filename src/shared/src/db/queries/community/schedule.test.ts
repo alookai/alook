@@ -20,7 +20,6 @@ import {
   listDueEventsForOwner,
   listOwnerScheduleEvents,
   listPendingRunsForBot,
-  listPendingRunsForOwner,
   updatePendingRunStatus,
   updateScheduleEvent,
 } from "./schedule"
@@ -116,14 +115,14 @@ describe("community schedule D1 queries", () => {
     expect(metaUpdated.event.nextRunAtMs).toBe(baseMs + 86_400_000)
     expect(metaUpdated.latestRun?.titleSnapshot).toBe("Daily check v2")
 
-    const pending = await listPendingRunsForOwner(db, "owner_1")
+    const pending = await listPendingRunsForBot(db, "owner_1", "bot_1")
     expect(pending.map((r) => r.id)).toEqual([claimedRun!.id])
     expect(await updatePendingRunStatus(db, claimedRun!.id, {
       status: "dispatched",
       lastError: null,
       updatedAtMs: baseMs + 2000,
     })).toBe(true)
-    expect(await listPendingRunsForOwner(db, "owner_1")).toEqual([])
+    expect(await listPendingRunsForBot(db, "owner_1", "bot_1")).toEqual([])
 
     const acked = await updateScheduleEvent(db, "owner_1", created.event.id, {
       ack: true,

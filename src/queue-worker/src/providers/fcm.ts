@@ -4,6 +4,10 @@ import {
   PushProviderError,
   runPushProviderStage,
 } from "./diagnostics"
+import {
+  createPemCredentialFingerprint,
+  createSingleFlightTokenCache,
+} from "./token-cache"
 
 export interface FcmConfig {
   projectId: string
@@ -59,13 +63,7 @@ async function createFcmServiceAccountAssertion(
 }
 
 async function createFcmCredentialFingerprint(config: FcmTokenConfig): Promise<string> {
-  return runPushProviderStage("fcm", "credential_fingerprint", async () => {
-    const encoded = new TextEncoder().encode(JSON.stringify([
-      config.clientEmail,
-      base64Url(pemToBytes(config.privateKey)),
-    ]))
-    return base64Url(await crypto.subtle.digest("SHA-256", encoded))
-  })
+  return createPemCredentialFingerprint("fcm", [config.clientEmail], config.privateKey)
 }
 
 type FcmTokenDependencies = {
@@ -133,27 +131,6 @@ type FcmAccessTokenProviderDependencies = {
   now: () => number
 }
 
-type CachedFcmAccessToken = {
-  issuedAtEpochMs: number
-  token: string
-  refreshIntervalMs: number
-  expirationIntervalMs: number
-}
-
-type FcmAccessTokenFlight = {
-  promise: Promise<CachedFcmAccessToken>
-  startedAtEpochMs: number
-}
-
-type FcmAccessTokenEntry = {
-  cached?: CachedFcmAccessToken
-  inFlight?: FcmAccessTokenFlight
-}
-
-function accessTokenAge(now: number, issuedAtEpochMs: number): number {
-  return Math.max(0, now - issuedAtEpochMs)
-}
-
 function resolveFcmTokenLifetime(ttlMs?: number): {
   refreshIntervalMs: number
   expirationIntervalMs: number
@@ -180,98 +157,18 @@ function resolveFcmTokenLifetime(ttlMs?: number): {
 export function createFcmAccessTokenProvider(
   overrides: Partial<FcmAccessTokenProviderDependencies> = {},
 ): (config: FcmTokenConfig) => Promise<string> {
-  const dependencies: FcmAccessTokenProviderDependencies = {
-    createAccessToken: (config, now) => exchangeFcmAccessToken(config, undefined, now),
-    createFingerprint: createFcmCredentialFingerprint,
-    now: Date.now,
-    ...overrides,
-  }
-  const entryByCredential = new Map<string, FcmAccessTokenEntry>()
-
-  function pruneExpiredEntries(now: number): void {
-    for (const [credentialFingerprint, entry] of entryByCredential) {
-      if (entry.inFlight) continue
-      if (
-        !entry.cached
-        || accessTokenAge(now, entry.cached.issuedAtEpochMs) >= entry.cached.expirationIntervalMs
-      ) {
-        entryByCredential.delete(credentialFingerprint)
+  return createSingleFlightTokenCache({
+    createToken: overrides.createAccessToken ?? ((config, now) => exchangeFcmAccessToken(config, undefined, now)),
+    createFingerprint: overrides.createFingerprint ?? createFcmCredentialFingerprint,
+    now: overrides.now,
+    resolveGrant: (result) => {
+      const grant = typeof result === "string" ? { token: result } : result
+      return {
+        token: grant.token,
+        ...resolveFcmTokenLifetime(grant.ttlMs),
       }
-    }
-  }
-
-  async function settleFlight(
-    credentialFingerprint: string,
-    entry: FcmAccessTokenEntry,
-    flight: FcmAccessTokenFlight,
-  ): Promise<string> {
-    try {
-      const granted = await flight.promise
-      if (entryByCredential.get(credentialFingerprint) === entry && entry.inFlight === flight) {
-        entry.cached = granted
-        entry.inFlight = undefined
-      }
-      return granted.token
-    } catch (error) {
-      if (entryByCredential.get(credentialFingerprint) === entry && entry.inFlight === flight) {
-        entry.inFlight = undefined
-      }
-      const entryIsCurrent = entryByCredential.get(credentialFingerprint) === entry
-      const fallback = entryIsCurrent ? entry.cached : undefined
-      if (
-        fallback
-        && accessTokenAge(dependencies.now(), fallback.issuedAtEpochMs)
-          < fallback.expirationIntervalMs
-      ) {
-        return fallback.token
-      }
-      if (entryIsCurrent && !entry.inFlight) {
-        entry.cached = undefined
-        entryByCredential.delete(credentialFingerprint)
-      }
-      throw error
-    }
-  }
-
-  return async (config) => {
-    const credentialFingerprint = await dependencies.createFingerprint(config)
-    const now = dependencies.now()
-    pruneExpiredEntries(now)
-    let entry = entryByCredential.get(credentialFingerprint)
-    if (!entry) {
-      entry = {}
-      entryByCredential.set(credentialFingerprint, entry)
-    }
-    const cached = entry.cached
-    if (entry.inFlight) {
-      return settleFlight(credentialFingerprint, entry, entry.inFlight)
-    }
-    if (cached) {
-      const age = accessTokenAge(now, cached.issuedAtEpochMs)
-      if (age < cached.refreshIntervalMs) {
-        return cached.token
-      }
-    }
-
-    const issuedAtEpochMs = Math.floor(now / 1000) * 1000
-    const flight: FcmAccessTokenFlight = {
-      promise: Promise.resolve()
-        .then(() => dependencies.createAccessToken(config, issuedAtEpochMs))
-        .then((result) => {
-          const grant = typeof result === "string" ? { token: result } : result
-          const { refreshIntervalMs, expirationIntervalMs } = resolveFcmTokenLifetime(grant.ttlMs)
-          return {
-            issuedAtEpochMs,
-            token: grant.token,
-            refreshIntervalMs,
-            expirationIntervalMs,
-          }
-        }),
-      startedAtEpochMs: now,
-    }
-    entry.inFlight = flight
-    return settleFlight(credentialFingerprint, entry, flight)
-  }
+    },
+  })
 }
 
 export const getFcmAccessToken = createFcmAccessTokenProvider()

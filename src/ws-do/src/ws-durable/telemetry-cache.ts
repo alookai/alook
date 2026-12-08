@@ -1,4 +1,5 @@
 import type { AgentModelReport, DailyUsageSnapshot, queries } from "@alook/shared"
+import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-map"
 
 const DEFAULT_READ_CACHE_TTL_MS = 30_000
 const DEFAULT_MAX_ENTRIES = 256
@@ -9,26 +10,11 @@ type BotBindingWithOwnerResult = NonNullable<
 >
 type BotProfileResult = Awaited<ReturnType<typeof queries.communityUserProfile.getProfile>>
 
-interface TtlEntry<T> {
-  value: T
-  expiresAt: number
-}
-
 interface CachedModelObservation {
   machineId: string
   backendId: string
   runtimeConfigRevision: number
   observedAtIso: string
-}
-
-function setBounded<K, V>(map: Map<K, V>, key: K, value: V, maxEntries: number): void {
-  if (map.has(key)) map.delete(key)
-  map.set(key, value)
-  while (map.size > maxEntries) {
-    const oldest = map.keys().next().value
-    if (oldest === undefined) break
-    map.delete(oldest)
-  }
 }
 
 function buildUsageFingerprint(snapshot: DailyUsageSnapshot): string {
@@ -73,7 +59,7 @@ export class MachineTelemetryCache {
 
   recordModelObservation(machineId: string, report: AgentModelReport): void {
     const observedAtIso = new Date(report.observedAt).toISOString()
-    setBounded(
+    setBoundedMapEntry(
       this.modelObservations,
       report.agentId,
       {
@@ -93,7 +79,7 @@ export class MachineTelemetryCache {
 
   recordUsage(machineId: string, snapshot: DailyUsageSnapshot): void {
     const key = `${machineId}\u0000${snapshot.botId}\u0000${snapshot.day}`
-    setBounded(this.usageFingerprints, key, buildUsageFingerprint(snapshot), this.maxEntries)
+    setBoundedMapEntry(this.usageFingerprints, key, buildUsageFingerprint(snapshot), this.maxEntries)
   }
 
   shouldSkipUsagePrune(machineId: string, botId: string, oldestDay: string): boolean {
@@ -104,23 +90,16 @@ export class MachineTelemetryCache {
 
   recordUsagePrune(machineId: string, botId: string, oldestDay: string): void {
     const key = `${machineId}\u0000${botId}`
-    setBounded(this.usagePrunedDay, key, oldestDay, this.maxEntries)
+    setBoundedMapEntry(this.usagePrunedDay, key, oldestDay, this.maxEntries)
   }
 
   getBotBinding(machineId: string, agentId: string, nowMs = Date.now()): BotBindingResult | undefined {
-    const key = `${machineId}\u0000${agentId}`
-    const entry = this.botBindings.get(key)
-    if (!entry) return undefined
-    if (entry.expiresAt <= nowMs) {
-      this.botBindings.delete(key)
-      return undefined
-    }
-    return entry.value
+    const entry = getUnexpiredEntry(this.botBindings, `${machineId}\u0000${agentId}`, nowMs)
+    return entry.hit ? entry.value : undefined
   }
 
   setBotBinding(machineId: string, agentId: string, value: BotBindingResult, nowMs = Date.now()): void {
-    const key = `${machineId}\u0000${agentId}`
-    setBounded(this.botBindings, key, { value, expiresAt: nowMs + this.readTtlMs }, this.maxEntries)
+    setBoundedMapEntry(this.botBindings, `${machineId}\u0000${agentId}`, { value, expiresAt: nowMs + this.readTtlMs }, this.maxEntries)
   }
 
   updateMachineTimeZone(machineId: string, timeZone: string): void {
@@ -137,14 +116,8 @@ export class MachineTelemetryCache {
     agentId: string,
     nowMs = Date.now(),
   ): BotBindingWithOwnerResult | undefined {
-    const key = `${machineId}\u0000${agentId}`
-    const entry = this.botBindingsWithOwner.get(key)
-    if (!entry) return undefined
-    if (entry.expiresAt <= nowMs) {
-      this.botBindingsWithOwner.delete(key)
-      return undefined
-    }
-    return entry.value
+    const entry = getUnexpiredEntry(this.botBindingsWithOwner, `${machineId}\u0000${agentId}`, nowMs)
+    return entry.hit ? entry.value : undefined
   }
 
   setBotBindingWithOwner(
@@ -153,22 +126,15 @@ export class MachineTelemetryCache {
     value: BotBindingWithOwnerResult,
     nowMs = Date.now(),
   ): void {
-    const key = `${machineId}\u0000${agentId}`
-    setBounded(this.botBindingsWithOwner, key, { value, expiresAt: nowMs + this.readTtlMs }, this.maxEntries)
+    setBoundedMapEntry(this.botBindingsWithOwner, `${machineId}\u0000${agentId}`, { value, expiresAt: nowMs + this.readTtlMs }, this.maxEntries)
   }
 
   getBotProfile(agentId: string, nowMs = Date.now()): { hit: true; value: BotProfileResult } | { hit: false } {
-    const entry = this.botProfiles.get(agentId)
-    if (!entry) return { hit: false }
-    if (entry.expiresAt <= nowMs) {
-      this.botProfiles.delete(agentId)
-      return { hit: false }
-    }
-    return { hit: true, value: entry.value }
+    return getUnexpiredEntry(this.botProfiles, agentId, nowMs)
   }
 
   setBotProfile(agentId: string, value: BotProfileResult, nowMs = Date.now()): void {
-    setBounded(this.botProfiles, agentId, { value, expiresAt: nowMs + this.readTtlMs }, this.maxEntries)
+    setBoundedMapEntry(this.botProfiles, agentId, { value, expiresAt: nowMs + this.readTtlMs }, this.maxEntries)
   }
 
   updateBotProfileStatus(agentId: string, statusEmoji: string | null, statusText: string | null, nowMs = Date.now()): void {

@@ -1,6 +1,7 @@
 import { createDb, ImCommandSchema, queries } from "@alook/shared"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { decodePathSegment, type RouterContext } from "../router-context"
+import { fanOutStrictGatedMachineCommand } from "./machine-command-forwarding"
 
 const IM_COMMAND_MAX_BYTES = 16 * 1024
 
@@ -46,31 +47,7 @@ export async function handleMachineIm({ request, env, url }: RouterContext): Pro
         )
       }
 
-      let sent = 0
-      let unsupported = 0
-      for (const name of doNames) {
-        const stub = env.WS_DO.get(env.WS_DO.idFromName("community-machine:" + name))
-        const response = await stub.fetch(
-          new Request("http://internal/im", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(payload.data),
-          }),
-        )
-        if (!response.ok) throw 0
-        const receipt = (await response.json()) as { sent?: unknown; unsupported?: unknown }
-        if (
-          !Number.isSafeInteger(receipt.sent) ||
-          (receipt.sent as number) < 0 ||
-          !Number.isSafeInteger(receipt.unsupported) ||
-          (receipt.unsupported as number) < 0
-        ) {
-          throw 0
-        }
-        sent += receipt.sent as number
-        unsupported += receipt.unsupported as number
-      }
-      return Response.json({ sent, unsupported })
+      return Response.json(await fanOutStrictGatedMachineCommand(env, doNames, "/im", payload.data))
     } catch {
       return Response.json({ error: "IM dispatch unavailable" }, { status: 503 })
     }

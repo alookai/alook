@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import * as mentionQueries from "../../src/db/queries/community/mention";
+import { createSelectMock } from "../helpers/mock-db";
 import { communityChannel, communityMention, communityMessage } from "../../src/db/community-schema";
 import { user } from "../../src/db/schema";
 import { createMigratedDb } from "../helpers/migrated-db";
@@ -68,15 +69,6 @@ function createUpdateBuilderMock() {
 
 
 describe("hasMentionForMessage", () => {
-  function createSelectMock(rows: unknown[]) {
-    const chain: any = {};
-    chain.from = vi.fn(() => chain);
-    chain.where = vi.fn(() => chain);
-    chain.limit = vi.fn(() => Promise.resolve(rows));
-    return {
-      select: vi.fn(() => chain),
-    };
-  }
   it("returns true when a mention row exists", async () => {
     const db = createSelectMock([{ id: "mention_1" }]);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

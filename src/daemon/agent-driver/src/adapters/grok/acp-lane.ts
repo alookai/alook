@@ -1,20 +1,4 @@
-import { acpModelObservation } from "../../internal/model-observation.js";
-import { Utf8LineFramer, Utf8TextDecoder } from "../../internal/utf8-lines.js";
 import { randomBytes } from "node:crypto";
-import { EventEmitter } from "node:events";
-import type {
-  AdapterEvent,
-  AdapterLaunchContext,
-  LaneAdmission,
-  LaneInterruptInput,
-  LaneSendInput,
-  LaneStartInput,
-  LaneStopInput,
-  RuntimeLane,
-  RuntimeLaneEventMap,
-  SpawnedProcess,
-  SpawnedProcessHandle,
-} from "../../internal/adapter.js";
 import type {
   AgentDriverError,
   ReasoningEffort,
@@ -22,92 +6,45 @@ import type {
   RuntimeSettingsUpdate,
   RuntimeSettingsUpdateResult,
 } from "../../contract.js";
+import type {
+  AdapterLaunchContext,
+  LaneAdmission,
+  LaneSendInput,
+  LaneStartInput,
+  LaneStopInput,
+  SpawnedProcess,
+} from "../../internal/adapter.js";
+import {
+  ACP_PROMPT_STOP_REASONS,
+  AcpAuthenticationError,
+  AcpIncompatibleError,
+  AcpLaneBase,
+  AcpRpcError,
+  type AcpBasePromptRequest,
+  type AcpLaneBaseOptions,
+  type AcpProcessFactory,
+  type JsonRecord,
+} from "../../internal/acp-lane-base.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
-import { killProcessTree, SESSION_STOP_GRACE_MS } from "../../internal/killTree.js";
+import { SESSION_STOP_GRACE_MS } from "../../internal/killTree.js";
+import { acpModelObservation } from "../../internal/model-observation.js";
 import { SettledUsageProjector } from "../../internal/token-usage.js";
 import { asRecord } from "../../internal/utils.js";
 import { parseGrokModelCatalog } from "./catalog-probe.js";
 import { normalizeGrokBilling, projectGrokUsage } from "./telemetry.js";
 
-const ACP_PROTOCOL_VERSION = 1;
 const AUTH_METHOD_ID = "cached_token";
 const INTERACTIVE_AUTH_METHOD_IDS = new Set(["grok.com"]);
-const HANDSHAKE_TIMEOUT_MS = 15_000;
 const SESSION_CLOSE_TIMEOUT_MS = 1_000;
-const PROMPT_STOP_REASONS = new Set([
-  "end_turn",
-  "max_tokens",
-  "max_turn_requests",
-  "refusal",
-  "cancelled",
-]);
 
-type JsonRpcId = number | string;
-type JsonRecord = Record<string, unknown>;
-
-interface PendingCall {
-  readonly kind: "call";
-  readonly method: string;
-  readonly resolve: (result: unknown) => void;
-  readonly reject: (error: Error) => void;
-  readonly timer?: ReturnType<typeof setTimeout>;
-}
-
-interface PromptRequest {
-  readonly requestId: number;
-  readonly receipt: string;
+interface GrokPromptRequest extends AcpBasePromptRequest {
   readonly providerPromptId: string;
   fallbackUsage?: unknown;
 }
 
-interface PendingPrompt {
-  readonly kind: "prompt";
-  readonly method: "session/prompt";
-  readonly prompt: PromptRequest;
-}
+export type GrokAcpProcessFactory = AcpProcessFactory<SpawnedProcess>;
 
-type PendingRequest = PendingCall | PendingPrompt;
-
-interface RpcRequest {
-  readonly id: number;
-  readonly promise: Promise<unknown>;
-}
-
-export interface GrokAcpProcessFactory {
-  spawn(ctx: AdapterLaunchContext): Promise<SpawnedProcess>;
-}
-
-interface GrokAcpLaneOptions {
-  readonly onRawStdoutLine?: (line: string) => void;
-  readonly handshakeTimeoutMs?: number;
-}
-
-class GrokAcpResetRequiredError extends Error {}
-class GrokAcpIncompatibleError extends Error {}
-class GrokAcpAuthenticationError extends Error {}
-
-class GrokAcpRpcError extends Error {
-  constructor(readonly method: string, readonly code: number | undefined, message: string) {
-    super(message);
-  }
-}
-
-function safeLabel(value: unknown): string {
-  return typeof value === "string" && /^[a-z0-9_.\/-]{1,96}$/i.test(value) ? value : "unknown";
-}
-
-function rpcErrorMessage(error: unknown): string {
-  const payload = asRecord(error);
-  return typeof payload?.message === "string" && payload.message.trim()
-    ? payload.message
-    : "Grok ACP request failed";
-}
-
-function isMissingSessionError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return /\bsession\b.*\b(not found|missing|unknown|invalid)\b/i.test(message)
-    || /\b(not found|missing|unknown|invalid)\b.*\bsession\b/i.test(message);
-}
+type GrokAcpLaneOptions = AcpLaneBaseOptions;
 
 function settingsError(
   category: AgentDriverError["category"],
@@ -118,94 +55,33 @@ function settingsError(
   return { category, code, message, retryable };
 }
 
-export class GrokAcpLane implements RuntimeLane {
-  private readonly events = new EventEmitter();
-  private readonly pending = new Map<number, PendingRequest>();
+export class GrokAcpLane extends AcpLaneBase<GrokPromptRequest, SpawnedProcess, GrokAcpLaneOptions> {
   private readonly openToolCalls = new Map<string, string>();
   private readonly usageProjector = new SettledUsageProjector();
   private readonly quotaSourceEpoch = randomBytes(16).toString("base64url");
-  private process: SpawnedProcessHandle | null = null;
-  private requestSequence = 0;
-  private started = false;
-  private ready = false;
-  private sessionId: string | null = null;
-  private currentPromptRequestId: number | null = null;
-  private terminalOwner: string | null = null;
   private catalog: RuntimeReasoningCatalog | undefined;
   private currentModelId: string | undefined;
   private currentReasoningEffort: ReasoningEffort | undefined;
-  private requestedStopReason?: string;
-  private spawnPromise?: Promise<SpawnedProcess>;
-  private stopPromise?: Promise<void>;
-  private suppressExit = false;
-  private processTerminal = false;
-  private processActivated = false;
-  private processStartError: Error | null = null;
   private billingInFlight = false;
 
   constructor(
-    private readonly factory: GrokAcpProcessFactory,
-    private readonly ctx: AdapterLaunchContext,
-    private readonly options: GrokAcpLaneOptions = {},
-  ) {}
-
-  get currentSessionId(): string | null {
-    return this.sessionId;
-  }
-
-  on<K extends keyof RuntimeLaneEventMap>(
-    event: K,
-    listener: (value: RuntimeLaneEventMap[K]) => void,
-  ): void {
-    this.events.on(event, listener);
-  }
-
-  async start(input: LaneStartInput): Promise<LaneAdmission> {
-    if (this.started) return { ok: false, reason: "runtime_error", error: "Grok ACP session already started" };
-    this.started = true;
-    const launchCtx: AdapterLaunchContext = {
-      ...this.ctx,
-      prompt: input.text,
-      config: { ...this.ctx.config, sessionId: input.sessionId ?? this.ctx.config.sessionId },
-    };
-    try {
-      this.spawnPromise = this.factory.spawn(launchCtx).then((spawned) => {
-        this.process = spawned.process;
-        this.attachProcess(spawned.process);
-        return spawned;
-      });
-      await this.spawnPromise;
-      if (this.requestedStopReason) {
-        await this.stop({ reason: this.requestedStopReason, forceAfterMs: 0 });
-        throw new Error("Grok ACP start was cancelled");
-      }
-      await this.handshake(launchCtx);
-      if (this.requestedStopReason) {
-        await this.stop({ reason: this.requestedStopReason, forceAfterMs: 0 });
-        throw new Error("Grok ACP start was cancelled");
-      }
-      if (this.processStartError) throw this.processStartError;
-      if (this.processTerminal || this.isClosed()) throw new Error("Grok ACP process exited during startup");
-      const sessionId = this.sessionId;
-      if (!sessionId) throw new Error("Grok ACP handshake completed without a session id");
-      this.processActivated = true;
-      this.ready = true;
-      this.events.emit("runtime_event", { kind: "session_init", sessionId, acquisition: { status: input.sessionId ? "resumed" : "created", evidence: "native_api" } } satisfies AdapterEvent);
-      return this.admitPrompt(input.text, input.terminalOwner);
-    } catch (error) {
-      this.suppressExit = true;
-      await this.stop({ reason: "failed_start", forceAfterMs: 0 }).catch(() => {});
-      if (error instanceof GrokAcpResetRequiredError) {
-        return { ok: false, reason: "reset_required", error: error.message };
-      }
-      if (error instanceof GrokAcpIncompatibleError) {
-        return { ok: false, reason: "incompatible_configuration", error: error.message };
-      }
-      if (error instanceof GrokAcpAuthenticationError) {
-        return { ok: false, reason: "authentication", error: error.message };
-      }
-      throw error;
-    }
+    factory: GrokAcpProcessFactory,
+    ctx: AdapterLaunchContext,
+    options: GrokAcpLaneOptions = {},
+  ) {
+    super(
+      {
+        label: "Grok ACP",
+        source: "grok.acp",
+        errorPrefix: "grok",
+        includeRpcErrorDataDetail: false,
+        safeLabelPattern: /^[a-z0-9_.\/-]{1,96}$/i,
+        permissionMode: "active_prompt",
+      },
+      factory,
+      ctx,
+      options,
+    );
   }
 
   send(input: LaneSendInput): Promise<LaneAdmission> {
@@ -220,14 +96,6 @@ export class GrokAcpLane implements RuntimeLane {
       });
     }
     return Promise.resolve(this.admitPrompt(input.text, input.terminalOwner));
-  }
-
-  interrupt(_input: LaneInterruptInput): Promise<boolean> {
-    if (!this.ready || !this.sessionId || this.currentPromptRequestId === null || this.isClosed()) {
-      return Promise.resolve(false);
-    }
-    this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
-    return Promise.resolve(true);
   }
 
   async updateSettings(input: RuntimeSettingsUpdate): Promise<RuntimeSettingsUpdateResult> {
@@ -253,17 +121,19 @@ export class GrokAcpLane implements RuntimeLane {
     }
   }
 
-  stop(input: LaneStopInput = {}): Promise<void> {
-    this.requestedStopReason ??= input.reason ?? "requested_stop";
-    this.ready = false;
-    this.currentPromptRequestId = null;
-    this.terminalOwner = null;
+  protected override onStopReset(): void {
     this.finishOpenTools();
-    this.stopPromise ??= this.stopPhysicalOnce(input);
-    return this.stopPromise;
   }
 
-  private async stopPhysicalOnce(input: LaneStopInput): Promise<void> {
+  protected override onProcessTerminalCleanup(): void {
+    this.finishOpenTools();
+  }
+
+  protected override admitInitialPrompt(input: LaneStartInput): LaneAdmission {
+    return this.admitPrompt(input.text, input.terminalOwner);
+  }
+
+  protected override async stopPhysicalOnce(input: LaneStopInput): Promise<void> {
     await this.spawnPromise?.catch(() => undefined);
     const proc = this.process;
     if (!proc) return;
@@ -275,26 +145,11 @@ export class GrokAcpLane implements RuntimeLane {
       )).catch(() => undefined);
     }
     this.rejectAllPending(new Error("Grok ACP lane stopped"));
-    if (proc.pid) {
-      await killProcessTree(proc.pid, { graceMs: input.forceAfterMs ?? SESSION_STOP_GRACE_MS });
-    } else if (!this.isClosed()) {
-      proc.kill(input.signal ?? "SIGTERM");
-    }
+    await this.killSpawnedProcess(proc, input.forceAfterMs ?? SESSION_STOP_GRACE_MS, input.signal);
   }
 
-  private async handshake(ctx: AdapterLaunchContext): Promise<void> {
-    const initialize = asRecord(await this.call("initialize", {
-      protocolVersion: ACP_PROTOCOL_VERSION,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-      clientInfo: { name: "alook-agent-driver", version: "0.1.31" },
-    }));
-    if (initialize?.protocolVersion !== ACP_PROTOCOL_VERSION) {
-      throw new GrokAcpIncompatibleError("Installed Grok ACP does not support protocol version 1");
-    }
-    const capabilities = asRecord(initialize.agentCapabilities);
-    if (capabilities?.loadSession !== true) {
-      throw new GrokAcpIncompatibleError("Installed Grok ACP does not support persistent session loading");
-    }
+  protected override async handshake(ctx: AdapterLaunchContext): Promise<void> {
+    const initialize = await this.initializeAcp({ name: "alook-agent-driver", version: "0.1.31" });
     const authMethods = Array.isArray(initialize.authMethods) ? initialize.authMethods : [];
     const authMethodIds = authMethods.flatMap((method) => {
       const id = asRecord(method)?.id;
@@ -302,59 +157,27 @@ export class GrokAcpLane implements RuntimeLane {
     });
     if (!authMethodIds.includes(AUTH_METHOD_ID)) {
       if (authMethodIds.some((id) => INTERACTIVE_AUTH_METHOD_IDS.has(id))) {
-        throw new GrokAcpAuthenticationError("Grok authentication failed; run `grok login` and retry");
+        throw new AcpAuthenticationError("Grok authentication failed; run `grok login` and retry");
       }
-      throw new GrokAcpIncompatibleError("Installed Grok ACP does not expose cached-token authentication");
+      throw new AcpIncompatibleError("Installed Grok ACP does not expose cached-token authentication");
     }
     this.adoptCatalogFromInitialize(initialize);
     try {
       await this.call("authenticate", { methodId: AUTH_METHOD_ID });
     } catch {
-      throw new GrokAcpAuthenticationError("Grok authentication failed; run `grok login` and retry");
+      throw new AcpAuthenticationError("Grok authentication failed; run `grok login` and retry");
     }
     void this.refreshBilling();
 
-    const requestedSessionId = ctx.config.sessionId;
-    let session: JsonRecord | null;
-    if (requestedSessionId) {
-      try {
-        session = asRecord(await this.call("session/load", {
-          sessionId: requestedSessionId,
-          cwd: ctx.workingDirectory,
-          mcpServers: [],
-        }));
-      } catch (error) {
-        if (isMissingSessionError(error)) {
-          throw new GrokAcpResetRequiredError("Grok session could not be loaded; reset this agent to start a new session");
-        }
-        throw error;
-      }
-    } else {
-      session = asRecord(await this.call("session/new", {
-        cwd: ctx.workingDirectory,
-        mcpServers: [],
-        _meta: { yoloMode: true },
-      }));
-    }
-    if (!session) throw new Error("Grok ACP did not return a valid session response");
-    const returnedSessionId = session.sessionId;
-    if (requestedSessionId) {
-      if (returnedSessionId !== undefined && (typeof returnedSessionId !== "string" || !returnedSessionId.trim())) {
-        throw new Error("Grok ACP returned an invalid session id");
-      }
-      if (typeof returnedSessionId === "string" && returnedSessionId !== requestedSessionId) {
-        throw new GrokAcpResetRequiredError("Grok ACP loaded a different session; reset this agent before continuing");
-      }
-      this.sessionId = requestedSessionId;
-    } else {
-      if (typeof returnedSessionId !== "string" || !returnedSessionId.trim()) {
-        throw new Error("Grok ACP did not return a valid session id");
-      }
-      this.sessionId = returnedSessionId;
-    }
+    const session = await this.openOrResumeSession(ctx, {
+      resumeMethod: "session/load",
+      newParams: { _meta: { yoloMode: true } },
+      missingSessionMessage: "Grok session could not be loaded; reset this agent to start a new session",
+      invalidResumeSessionIdMessage: "Grok ACP returned an invalid session id",
+    });
     this.catalog = parseGrokModelCatalog(session.models) ?? this.catalog;
     const observedModel = acpModelObservation(session);
-    if (observedModel) this.events.emit("runtime_event", observedModel);
+    if (observedModel) this.emitRuntimeEvent(observedModel);
     await this.configureModel(ctx);
   }
 
@@ -369,15 +192,15 @@ export class GrokAcpLane implements RuntimeLane {
     const requestedModel = configured.model;
     const modelId = requestedModel ?? this.catalog?.defaultModelId;
     if (requestedModel && !this.catalog?.models.some((model) => model.id === requestedModel)) {
-      throw new GrokAcpIncompatibleError(`Configured Grok model is unavailable: ${requestedModel}`);
+      throw new AcpIncompatibleError(`Configured Grok model is unavailable: ${requestedModel}`);
     }
     if (configured.reasoningEffort && (!modelId || !this.supportsReasoning(modelId, configured.reasoningEffort))) {
-      throw new GrokAcpIncompatibleError(`Configured Grok reasoning effort is unavailable: ${configured.reasoningEffort}`);
+      throw new AcpIncompatibleError(`Configured Grok reasoning effort is unavailable: ${configured.reasoningEffort}`);
     }
     this.currentModelId = modelId;
     this.currentReasoningEffort = configured.reasoningEffort;
     if (requestedModel || configured.reasoningEffort) {
-      if (!modelId) throw new GrokAcpIncompatibleError("Grok did not publish a model catalog");
+      if (!modelId) throw new AcpIncompatibleError("Grok did not publish a model catalog");
       await this.setModel(modelId, configured.reasoningEffort);
     }
   }
@@ -395,14 +218,14 @@ export class GrokAcpLane implements RuntimeLane {
       ...(reasoningEffort ? { _meta: { reasoningEffort } } : {}),
     });
     const observedModel = acpModelObservation(response);
-    if (observedModel) this.events.emit("runtime_event", observedModel);
+    if (observedModel) this.emitRuntimeEvent(observedModel);
   }
 
   private admitPrompt(text: string, requestedOwner?: string): LaneAdmission {
     if (!this.sessionId) return { ok: false, reason: "not_ready", error: "Grok ACP session is not ready" };
     const requestId = ++this.requestSequence;
     const receipt = requestedOwner?.trim() || `grok:acp:${requestId}`;
-    const prompt: PromptRequest = { requestId, receipt, providerPromptId: `alook-${requestId}` };
+    const prompt: GrokPromptRequest = { requestId, receipt, providerPromptId: `alook-${requestId}` };
     this.currentPromptRequestId = requestId;
     this.terminalOwner = receipt;
     this.openToolCalls.clear();
@@ -427,10 +250,10 @@ export class GrokAcpLane implements RuntimeLane {
     return { ok: true, acceptedAs: "prompt", receipt };
   }
 
-  private completePrompt(prompt: PromptRequest, value: unknown): void {
+  protected override completePrompt(prompt: GrokPromptRequest, value: unknown): void {
     if (this.currentPromptRequestId !== prompt.requestId) return;
     const result = asRecord(value);
-    if (!result || typeof result.stopReason !== "string" || !PROMPT_STOP_REASONS.has(result.stopReason)) {
+    if (!result || typeof result.stopReason !== "string" || !ACP_PROMPT_STOP_REASONS.has(result.stopReason)) {
       this.failPrompt(prompt, new Error("Grok ACP prompt response did not contain a supported stopReason"), "grok.invalid_stop_reason");
       return;
     }
@@ -451,232 +274,38 @@ export class GrokAcpLane implements RuntimeLane {
     this.currentPromptRequestId = null;
     this.terminalOwner = null;
     this.finishOpenTools();
-    if (usage) this.events.emit("runtime_event", usage);
-    this.events.emit("runtime_event", {
+    if (usage) this.emitRuntimeEvent(usage);
+    this.emitRuntimeEvent({
       kind: "turn_end",
       sessionId: this.sessionId ?? undefined,
       turnOwner: terminalOwner,
       outcome: result.stopReason === "cancelled" ? "interrupted" : result.stopReason === "end_turn" ? "success" : "failed",
       stopReason: result.stopReason,
-    } satisfies AdapterEvent);
+    });
     void this.refreshBilling();
   }
 
-  private failPrompt(prompt: PromptRequest, error: unknown, code = "grok.prompt_failed"): void {
+  protected override failPrompt(prompt: GrokPromptRequest, error: unknown, code = "grok.prompt_failed"): void {
     if (this.currentPromptRequestId !== prompt.requestId) return;
     const terminalOwner = this.terminalOwner ?? prompt.receipt;
     this.currentPromptRequestId = null;
     this.terminalOwner = null;
     this.finishOpenTools();
-    this.events.emit("runtime_event", {
+    this.emitRuntimeEvent({
       kind: "error",
       code,
       message: error instanceof Error ? error.message : String(error),
-    } satisfies AdapterEvent);
-    this.events.emit("runtime_event", {
+    });
+    this.emitRuntimeEvent({
       kind: "turn_end",
       sessionId: this.sessionId ?? undefined,
       turnOwner: terminalOwner,
       outcome: "failed",
-    } satisfies AdapterEvent);
+    });
     void this.refreshBilling();
   }
 
-  private call(method: string, params: JsonRecord, timeoutMs?: number): Promise<unknown> {
-    return this.request(method, params, timeoutMs ?? this.options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS).promise;
-  }
-
-  private request(method: string, params: JsonRecord, timeoutMs?: number): RpcRequest {
-    const id = ++this.requestSequence;
-    let resolve!: (result: unknown) => void;
-    let reject!: (error: Error) => void;
-    const promise = new Promise<unknown>((accept, decline) => {
-      resolve = accept;
-      reject = decline;
-    });
-    const timer = timeoutMs === undefined ? undefined : setTimeout(() => {
-      const pending = this.pending.get(id);
-      if (!pending || pending.kind !== "call") return;
-      this.pending.delete(id);
-      pending.reject(new Error(`Grok ACP ${method} timed out`));
-    }, timeoutMs);
-    timer?.unref?.();
-    this.pending.set(id, { kind: "call", method, resolve, reject, ...(timer ? { timer } : {}) });
-    try {
-      this.write({ jsonrpc: "2.0", id, method, params });
-    } catch (error) {
-      const pending = this.pending.get(id);
-      this.pending.delete(id);
-      if (pending?.kind === "call" && pending.timer) clearTimeout(pending.timer);
-      throw error instanceof Error ? error : new Error(String(error));
-    }
-    return { id, promise };
-  }
-
-  private write(message: JsonRecord): void {
-    const stdin = this.process?.stdin;
-    if (!stdin || stdin.destroyed || stdin.writableEnded || stdin.writable === false) {
-      throw new Error("Grok ACP stdin is not writable");
-    }
-    stdin.write(`${JSON.stringify(message)}\n`);
-  }
-
-  private attachProcess(proc: SpawnedProcessHandle): void {
-    const stdout = new Utf8LineFramer();
-    const stderr = new Utf8TextDecoder();
-    proc.stdout?.on("data", (chunk) => {
-      const lines = stdout.write(chunk);
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        try {
-          this.options.onRawStdoutLine?.(line);
-        } catch {}
-        let message: unknown;
-        try {
-          message = JSON.parse(line);
-        } catch {
-          this.protocolFailure("Grok ACP emitted malformed JSON");
-          continue;
-        }
-        try {
-          this.handleMessage(message);
-        } catch {
-          this.protocolFailure("Grok ACP could not answer a client-side protocol request");
-        }
-      }
-    });
-    proc.stderr?.on("data", (chunk) => {
-      const text = stderr.write(chunk).trim();
-      if (text) this.events.emit("stderr", text);
-    });
-    proc.stderr?.on("end", () => {
-      const text = stderr.end().trim();
-      if (text) this.events.emit("stderr", text);
-    });
-    proc.on("error", (error) => {
-      if (this.process !== proc || this.processTerminal) return;
-      const normalized = error instanceof Error ? error : new Error(String(error));
-      this.rejectAllPending(normalized);
-      if (!this.processActivated || this.requestedStopReason) {
-        if (!this.processActivated) this.processStartError ??= normalized;
-        this.events.emit("error", normalized);
-        return;
-      }
-      this.processTerminal = true;
-      this.ready = false;
-      this.currentPromptRequestId = null;
-      this.terminalOwner = null;
-      this.finishOpenTools();
-      this.stopPromise ??= this.stopPhysicalOnce({ reason: "runtime_error", forceAfterMs: 0 });
-      void this.stopPromise.catch(() => {});
-      this.events.emit("error", normalized);
-      if (!this.suppressExit) this.events.emit("exit", { code: null, signal: null, reason: "runtime_exit" });
-    });
-    proc.on("exit", (code, signal) => {
-      if (this.processTerminal || this.process !== proc) return;
-      this.processTerminal = true;
-      this.ready = false;
-      this.currentPromptRequestId = null;
-      this.terminalOwner = null;
-      this.finishOpenTools();
-      this.rejectAllPending(new Error("Grok ACP process exited"));
-      if (this.suppressExit || !this.processActivated) return;
-      this.events.emit("exit", {
-        code,
-        signal,
-        reason: this.requestedStopReason ? "requested" : "runtime_exit",
-      });
-    });
-  }
-
-  private handleMessage(value: unknown): void {
-    const message = asRecord(value);
-    if (!message || message.jsonrpc !== "2.0") {
-      this.protocolFailure("Grok ACP emitted an invalid JSON-RPC message");
-      return;
-    }
-    if (typeof message.method === "string") {
-      if (message.id !== undefined) this.handleRequest(message.id as JsonRpcId, message.method, message.params);
-      else this.handleNotification(message.method, message.params);
-      return;
-    }
-    if (typeof message.id === "number" || typeof message.id === "string") {
-      this.handleResponse(message.id, message);
-      return;
-    }
-    this.protocolFailure("Grok ACP emitted an unrecognized JSON-RPC message");
-  }
-
-  private handleResponse(id: JsonRpcId, message: JsonRecord): void {
-    const pending = typeof id === "number" ? this.pending.get(id) : undefined;
-    if (typeof id !== "number" || !pending) {
-      this.diagnostic("warning", "Grok ACP emitted a duplicate or unknown response id");
-      return;
-    }
-    if (pending.kind === "prompt") {
-      this.pending.delete(id);
-      if (message.error !== undefined) {
-        const payload = asRecord(message.error);
-        const code = typeof payload?.code === "number" && Number.isSafeInteger(payload.code) ? payload.code : undefined;
-        this.failPrompt(
-          pending.prompt,
-          new GrokAcpRpcError(pending.method, code, rpcErrorMessage(message.error)),
-          code === undefined ? "grok.rpc_error" : `grok.rpc.${code}`,
-        );
-      } else if (!("result" in message)) {
-        this.failPrompt(pending.prompt, new Error("Grok ACP response omitted result"), "grok.invalid_response");
-      } else {
-        this.completePrompt(pending.prompt, message.result);
-      }
-      return;
-    }
-    if (message.error !== undefined) {
-      const payload = asRecord(message.error);
-      this.settleRequest(id, false, new GrokAcpRpcError(
-        pending.method,
-        typeof payload?.code === "number" && Number.isSafeInteger(payload.code) ? payload.code : undefined,
-        rpcErrorMessage(message.error),
-      ));
-      return;
-    }
-    if (!("result" in message)) {
-      this.settleRequest(id, false, new Error("Grok ACP response omitted result"));
-      return;
-    }
-    this.settleRequest(id, true, message.result);
-  }
-
-  private settleRequest(id: number, ok: boolean, value: unknown): void {
-    const pending = this.pending.get(id);
-    if (!pending || pending.kind !== "call") return;
-    this.pending.delete(id);
-    if (pending.timer) clearTimeout(pending.timer);
-    if (ok) pending.resolve(value);
-    else pending.reject(value instanceof Error ? value : new Error(String(value)));
-  }
-
-  private handleRequest(id: JsonRpcId, method: string, params: unknown): void {
-    if (method !== "session/request_permission") {
-      this.write({ jsonrpc: "2.0", id, error: { code: -32601, message: "Unsupported Grok ACP client request" } });
-      this.diagnostic("warning", `Unsupported Grok ACP client request: ${safeLabel(method)}`);
-      return;
-    }
-    const payload = asRecord(params);
-    const options = Array.isArray(payload?.options) ? payload.options.map(asRecord).filter(Boolean) as JsonRecord[] : [];
-    const allowOnce = options.find((option) => option.kind === "allow_once" && typeof option.optionId === "string" && option.optionId.trim());
-    if (!this.ready || this.currentPromptRequestId === null || payload?.sessionId !== this.sessionId || !allowOnce) {
-      this.write({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } });
-      this.diagnostic("error", "Grok ACP permission request was not allowed for the active prompt");
-      return;
-    }
-    this.write({
-      jsonrpc: "2.0",
-      id,
-      result: { outcome: { outcome: "selected", optionId: allowOnce.optionId } },
-    });
-  }
-
-  private handleNotification(method: string, params: unknown): void {
+  protected override handleNotification(method: string, params: unknown): void {
     if (method === "_x.ai/models/update" || method === "x.ai/models/update") {
       this.catalog = parseGrokModelCatalog(params) ?? this.catalog;
       this.currentModelId ??= this.catalog?.defaultModelId;
@@ -690,7 +319,7 @@ export class GrokAcpLane implements RuntimeLane {
       this.handlePrivateSessionUpdate(params);
       return;
     }
-    this.diagnostic("warning", `Unsupported Grok ACP notification: ${safeLabel(method)}`);
+    this.diagnostic("warning", `Unsupported Grok ACP notification: ${this.safeLabel(method)}`);
   }
 
   private handleSessionUpdate(params: unknown): void {
@@ -707,17 +336,17 @@ export class GrokAcpLane implements RuntimeLane {
       return;
     }
     const observedModel = acpModelObservation(update);
-    if (observedModel) this.events.emit("runtime_event", observedModel);
+    if (observedModel) this.emitRuntimeEvent(observedModel);
     const updateType = update?.sessionUpdate;
     switch (updateType) {
       case "agent_message_chunk":
       case "agent_thought_chunk": {
         const content = asRecord(update.content);
         if (content?.type === "text" && typeof content.text === "string") {
-          this.events.emit("runtime_event", {
+          this.emitRuntimeEvent({
             kind: updateType === "agent_message_chunk" ? "assistant_message_delta" : "assistant_reasoning_delta",
             text: content.text,
-          } satisfies AdapterEvent);
+          });
         }
         return;
       }
@@ -729,12 +358,12 @@ export class GrokAcpLane implements RuntimeLane {
           return;
         }
         this.openToolCalls.set(update.toolCallId, update.title);
-        this.events.emit("runtime_event", {
+        this.emitRuntimeEvent({
           kind: "tool_call",
           callId: update.toolCallId,
           name: update.title,
           input: update.rawInput,
-        } satisfies AdapterEvent);
+        });
         return;
       }
       case "tool_call_update": {
@@ -745,18 +374,18 @@ export class GrokAcpLane implements RuntimeLane {
           const name = this.openToolCalls.get(update.toolCallId);
           if (name) {
             this.openToolCalls.delete(update.toolCallId);
-            this.events.emit("runtime_event", {
+            this.emitRuntimeEvent({
               kind: "tool_output",
               callId: update.toolCallId,
               outcome: update.status === "failed" ? "failed" : "success", output: update.rawOutput,
               name: typeof update.title === "string" ? update.title : name,
-            } satisfies AdapterEvent);
+            });
           }
         }
         return;
       }
       case "plan":
-        this.events.emit("runtime_event", { kind: "internal_progress", source: "grok.acp", itemType: "plan" } satisfies AdapterEvent);
+        this.emitRuntimeEvent({ kind: "internal_progress", source: "grok.acp", itemType: "plan" });
         return;
       case "current_model_update": {
         const modelId = typeof update.modelId === "string" ? update.modelId : update.model_id;
@@ -764,7 +393,7 @@ export class GrokAcpLane implements RuntimeLane {
         return;
       }
       default:
-        this.diagnostic("warning", `Unsupported Grok ACP session update: ${safeLabel(updateType)}`);
+        this.diagnostic("warning", `Unsupported Grok ACP session update: ${this.safeLabel(updateType)}`);
     }
   }
 
@@ -785,7 +414,7 @@ export class GrokAcpLane implements RuntimeLane {
     pending.fallbackUsage ??= update.usage ?? updateMeta?.usage ?? payload.usage ?? payloadMeta?.usage;
   }
 
-  private currentPrompt(): PromptRequest | null {
+  private currentPrompt(): GrokPromptRequest | null {
     if (this.currentPromptRequestId === null) return null;
     const pending = this.pending.get(this.currentPromptRequestId);
     return pending?.kind === "prompt" ? pending.prompt : null;
@@ -798,20 +427,20 @@ export class GrokAcpLane implements RuntimeLane {
       const result = await this.call("_x.ai/billing", {});
       if (this.requestedStopReason) return;
       const payload = asRecord(result);
-      this.events.emit("runtime_event", {
+      this.emitRuntimeEvent({
         kind: "telemetry",
         name: "rate_limits",
         source: "grok_billing",
         quota: normalizeGrokBilling(payload?.billing ?? result, this.quotaSourceEpoch),
-      } satisfies AdapterEvent);
+      });
     } catch (error) {
       if (this.requestedStopReason) return;
-      const code = error instanceof GrokAcpRpcError && error.code === -32601
+      const code = error instanceof AcpRpcError && error.code === -32601
         ? "unavailable"
-        : error instanceof GrokAcpRpcError && (error.code === 401 || error.code === -32001)
+        : error instanceof AcpRpcError && (error.code === 401 || error.code === -32001)
           ? "unauthorized"
           : "provider_error";
-      this.events.emit("runtime_event", {
+      this.emitRuntimeEvent({
         kind: "telemetry",
         name: "rate_limits",
         source: "grok_billing",
@@ -821,7 +450,7 @@ export class GrokAcpLane implements RuntimeLane {
           code,
           retryable: code !== "unauthorized" && code !== "unavailable",
         },
-      } satisfies AdapterEvent);
+      });
     } finally {
       this.billingInFlight = false;
     }
@@ -829,33 +458,8 @@ export class GrokAcpLane implements RuntimeLane {
 
   private finishOpenTools(): void {
     for (const [callId, name] of this.openToolCalls) {
-      this.events.emit("runtime_event", { kind: "tool_output", callId, name, outcome: "unknown" } satisfies AdapterEvent);
+      this.emitRuntimeEvent({ kind: "tool_output", callId, name, outcome: "unknown" });
     }
     this.openToolCalls.clear();
-  }
-
-  private diagnostic(severity: "error" | "warning", message: string): void {
-    this.events.emit("runtime_event", { kind: "runtime_diagnostic", severity, source: "grok.acp", message } satisfies AdapterEvent);
-  }
-
-  private protocolFailure(message: string): void {
-    const error = new Error(message);
-    this.rejectAllPending(error);
-    this.events.emit("error", error);
-    void this.stop({ reason: "protocol_error", forceAfterMs: 0 }).catch(() => {});
-  }
-
-  private rejectAllPending(error: Error): void {
-    for (const [id, pending] of [...this.pending]) {
-      this.pending.delete(id);
-      if (pending.kind === "call") {
-        if (pending.timer) clearTimeout(pending.timer);
-        pending.reject(error);
-      }
-    }
-  }
-
-  private isClosed(): boolean {
-    return this.process ? this.process.exitCode !== null || this.process.signalCode !== null : false;
   }
 }

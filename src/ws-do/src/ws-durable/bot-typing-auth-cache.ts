@@ -1,12 +1,13 @@
+import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-map"
+
 export type TypingFanOutRoute =
   | { kind: "dm"; dmPeerUserId: string }
   | { kind: "room" }
 
-export interface CachedBotTypingAuth {
+type BotTypingAuthValue = {
   name: string | null
   discriminator: string | null
   route: TypingFanOutRoute
-  expiresAt: number
 }
 
 const DEFAULT_BOT_TYPING_AUTH_TTL_MS = 60_000
@@ -18,7 +19,7 @@ const DEFAULT_MAX_BOT_TYPING_AUTH_ENTRIES = 512
  * stay active, while bounding revocation latency to `ttlMs`.
  */
 export class BotTypingAuthCache {
-  private readonly entries = new Map<string, CachedBotTypingAuth>()
+  private readonly entries = new Map<string, TtlEntry<BotTypingAuthValue>>()
   private readonly ttlMs: number
   private readonly maxEntries: number
 
@@ -36,39 +37,19 @@ export class BotTypingAuthCache {
     agentId: string,
     channelId: string,
     now = Date.now(),
-  ): Omit<CachedBotTypingAuth, "expiresAt"> | undefined {
-    const k = this.key(machineId, agentId, channelId)
-    const entry = this.entries.get(k)
-    if (!entry) return undefined
-    if (entry.expiresAt <= now) {
-      this.entries.delete(k)
-      return undefined
-    }
-    return {
-      name: entry.name,
-      discriminator: entry.discriminator,
-      route: entry.route,
-    }
+  ): BotTypingAuthValue | undefined {
+    const entry = getUnexpiredEntry(this.entries, this.key(machineId, agentId, channelId), now)
+    return entry.hit ? entry.value : undefined
   }
 
   set(
     machineId: string,
     agentId: string,
     channelId: string,
-    value: Omit<CachedBotTypingAuth, "expiresAt">,
+    value: BotTypingAuthValue,
     now = Date.now(),
   ): void {
-    const k = this.key(machineId, agentId, channelId)
-    if (this.entries.has(k)) this.entries.delete(k)
-    this.entries.set(k, {
-      ...value,
-      expiresAt: now + this.ttlMs,
-    })
-    while (this.entries.size > this.maxEntries) {
-      const oldest = this.entries.keys().next().value
-      if (oldest === undefined) break
-      this.entries.delete(oldest)
-    }
+    setBoundedMapEntry(this.entries, this.key(machineId, agentId, channelId), { value, expiresAt: now + this.ttlMs }, this.maxEntries)
   }
 
   invalidateAgent(agentId: string): void {

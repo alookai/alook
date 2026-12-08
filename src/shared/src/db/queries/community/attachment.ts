@@ -3,7 +3,7 @@ import { communityAttachment, communityChannel, communityMessage, communityMessa
 import { nanoid } from "nanoid";
 import { user } from "../../schema";
 import type { Database } from "../../index";
-import { chunk, D1_MAX_IN_PARAMS } from "../_chunk";
+import { D1_MAX_IN_PARAMS, queryInChunks } from "../_chunk";
 import { messageChannelReadableSql } from "./channel";
 
 export async function createAttachment(db: Database, data: typeof communityAttachment.$inferInsert) {
@@ -62,6 +62,6 @@ export async function listMessageAttachments(db: Database, messageId: string) {
 }
 
 export async function listByMessageIds(db: Database, messageIds: string[]) {
-  const rows = (await Promise.all(chunk(messageIds, D1_MAX_IN_PARAMS).map((ids) => messageAttachments(db, ids)))).flat();
+  const rows = await queryInChunks(messageIds, D1_MAX_IN_PARAMS, (ids) => messageAttachments(db, ids));
   return rows.sort((a, b) => a.position - b.position || a.createdAt.localeCompare(b.createdAt));
 }

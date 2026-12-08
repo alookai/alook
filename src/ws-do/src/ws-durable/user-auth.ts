@@ -92,6 +92,42 @@ function hasUnverifiedTargetSocket(unverifiedSockets: ReadonlySet<WebSocket>, ta
   return false
 }
 
+async function authorizeCommunityDelivery(
+  context: WsDurableContext,
+  targetUserId: string,
+  events: Parameters<typeof canDeliverCommunityContent>[2],
+  unverifiedSockets: ReadonlySet<WebSocket>,
+  options: {
+    readonly route: string
+    readonly errorLog: string
+    readonly operationId?: string
+  },
+): Promise<"deliver" | "denied" | Response> {
+  for (const ev of events) {
+    context.channelAccessCache.invalidateForControlEvent(targetUserId, ev)
+  }
+  await evictRevokedFocusForControlEvents(context, targetUserId, events)
+  const errorBase = options.operationId !== undefined ? { operationId: options.operationId } : {}
+  if (hasUnverifiedTargetSocket(unverifiedSockets, targetUserId)) {
+    return jsonResponse({ ...errorBase, error: "session_check_failed" }, 503)
+  }
+  if (!hasAuthenticatedTargetSocket(context, targetUserId)) return "deliver"
+  try {
+    const allowed = await withD1Retry(
+      () => canDeliverCommunityContent(createDb(context.env.DB), targetUserId, events, context.channelAccessCache),
+      { route: options.route },
+    )
+    return allowed ? "deliver" : "denied"
+  } catch (error) {
+    context.log.warn(options.errorLog, {
+      targetUserId,
+      error: String(error),
+      cause: error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined,
+    })
+    return jsonResponse({ ...errorBase, error: "access_check_failed" }, 503)
+  }
+}
+
 export async function handleUserFetch(
   context: WsDurableContext,
   request: Request,
@@ -117,42 +153,21 @@ export async function handleUserFetch(
       logCommunityBrowserEventRejected(context.log, "target-do-bundle", bundle)
       return deliveryErrorResponse(400, { operationId: null, code: "invalid_request" })
     }
-    for (const ev of bundle.prepared.events) {
-      context.channelAccessCache.invalidateForControlEvent(targetUserId, ev)
-    }
-    await evictRevokedFocusForControlEvents(context, targetUserId, bundle.prepared.events)
-    if (hasUnverifiedTargetSocket(unverifiedSockets, targetUserId)) {
-      return jsonResponse({ operationId: bundle.operationId, error: "session_check_failed" }, 503)
-    }
-    if (!hasAuthenticatedTargetSocket(context, targetUserId)) {
-      return deliverCommunityBundle(context, bundle, targetUserId)
-    }
-    try {
-      if (!await withD1Retry(
-        () => canDeliverCommunityContent(
-          createDb(context.env.DB),
-          targetUserId,
-          bundle.prepared.events,
-          context.channelAccessCache,
-        ),
-        { route: "ws-do:community-delivery-access" },
-      )) {
-        return jsonResponse({
-          status: "cancelled",
-          reason: "access-revoked",
-          targetUserId,
-          operationId: bundle.operationId,
-          operationDigest: bundle.operationDigest,
-          eventCount: bundle.eventCount,
-        } satisfies CommunityDeliveryCancellation, 200)
-      }
-    } catch (error) {
-      context.log.warn("community_delivery_access_failed", {
+    const auth = await authorizeCommunityDelivery(context, targetUserId, bundle.prepared.events, unverifiedSockets, {
+      route: "ws-do:community-delivery-access",
+      errorLog: "community_delivery_access_failed",
+      operationId: bundle.operationId,
+    })
+    if (auth instanceof Response) return auth
+    if (auth === "denied") {
+      return jsonResponse({
+        status: "cancelled",
+        reason: "access-revoked",
         targetUserId,
-        error: String(error),
-        cause: error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined,
-      })
-      return jsonResponse({ operationId: bundle.operationId, error: "access_check_failed" }, 503)
+        operationId: bundle.operationId,
+        operationDigest: bundle.operationDigest,
+        eventCount: bundle.eventCount,
+      } satisfies CommunityDeliveryCancellation, 200)
     }
     return deliverCommunityBundle(context, bundle, targetUserId)
   }
@@ -169,47 +184,21 @@ export async function handleUserFetch(
       logCommunityBrowserEventRejected(context.log, "target-do", event)
       return invalidCommunityBrowserEventResponse(event)
     }
-    context.channelAccessCache.invalidateForControlEvent(targetUserId, event.event)
-    await evictRevokedFocusForControlEvents(context, targetUserId, [event.event])
-    if (hasUnverifiedTargetSocket(unverifiedSockets, targetUserId)) {
-      return jsonResponse({ error: "session_check_failed" }, 503)
-    }
-    if (!hasAuthenticatedTargetSocket(context, targetUserId)) {
-      return jsonResponse({ sent: broadcastCommunity(context, event.event, targetUserId, event.contract, event.body) })
-    }
-    try {
-      if (!await withD1Retry(
-        () => canDeliverCommunityContent(
-          createDb(context.env.DB),
-          targetUserId,
-          [event.event],
-          context.channelAccessCache,
-        ),
-        { route: "ws-do:community-content-access" },
-      )) {
-        context.log.info("community_content_access_denied", { targetUserId, type: event.event.type })
-        return jsonResponse({ sent: 0 }, 200)
-      }
-    } catch (error) {
-      context.log.warn("community_content_access_failed", {
-        targetUserId,
-        error: String(error),
-        cause: error instanceof Error && error.cause instanceof Error ? error.cause.message : undefined,
-      })
-      return jsonResponse({ error: "access_check_failed" }, 503)
-    }
-    const sent = broadcastCommunity(context, event.event, targetUserId, event.contract, event.body)
-    return new Response(JSON.stringify({ sent }), {
-      headers: { "Content-Type": "application/json" },
+    const auth = await authorizeCommunityDelivery(context, targetUserId, [event.event], unverifiedSockets, {
+      route: "ws-do:community-content-access",
+      errorLog: "community_content_access_failed",
     })
+    if (auth instanceof Response) return auth
+    if (auth === "denied") {
+      context.log.info("community_content_access_denied", { targetUserId, type: event.event.type })
+      return jsonResponse({ sent: 0 }, 200)
+    }
+    return Response.json({ sent: broadcastCommunity(context, event.event, targetUserId, event.contract, event.body) })
   }
 
   if (url.pathname === "/broadcast" && request.method === "POST") {
     const body = await request.text()
-    const sent = broadcast(context, body, getInternalUserTarget(request), unverifiedSockets)
-    return new Response(JSON.stringify({ sent }), {
-      headers: { "Content-Type": "application/json" },
-    })
+    return Response.json({ sent: broadcast(context, body, getInternalUserTarget(request), unverifiedSockets) })
   }
 
   if (url.pathname === "/check-user-online") {
@@ -224,9 +213,7 @@ export async function handleUserFetch(
         invalidateMismatchedUserSocket(context, ws, state, targetUserId, "online-check")
       }
     }
-    return new Response(JSON.stringify({ online: hasAuthUser }), {
-      headers: { "Content-Type": "application/json" },
-    })
+    return Response.json({ online: hasAuthUser })
   }
 
   return null

@@ -7,7 +7,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../../index";
-import { chunk, maxInParams } from "../_chunk";
+import { maxInParams, queryInChunks } from "../_chunk";
 import { jsonTextSet } from "../_json-set";
 
 export const DEFAULT_REACTION_ACTORS_LIMIT = 100;
@@ -248,17 +248,12 @@ export async function listReactionsByMessageIds(
   db: Database,
   messageIds: string[]
 ) {
-  if (messageIds.length === 0) return [];
-  return (
-    await Promise.all(
-      chunk([...new Set(messageIds)], maxInParams(0)).map((ids) =>
-        db
-          .select()
-          .from(communityReaction)
-          .where(inArray(communityReaction.messageId, ids))
-      )
-    )
-  ).flat();
+  return queryInChunks(messageIds, maxInParams(0), (ids) =>
+    db
+      .select()
+      .from(communityReaction)
+      .where(inArray(communityReaction.messageId, ids))
+  );
 }
 
 export type SummarizedReaction = {

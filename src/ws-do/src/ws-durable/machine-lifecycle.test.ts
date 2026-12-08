@@ -1,53 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { createMockWebSocket } from "../__mocks__/cf"
 import {
-  CFResponse,
   cleanupHarness,
   createDO,
-  flushAsyncWork,
-  mockCheckAliveFetch,
-  mockCreateDb,
-  mockFindCredentialByHash,
-  mockGetBotBinding,
-  mockGetBotBindingWithOwner,
-  mockGetChannelForMember,
-  mockGetChannelType,
-  mockGetCoMemberUserIds,
-  mockGetDM,
-  mockGetFriendUserIds,
   mockGetMachineByIdForUser,
-  mockGetPrivateChannelAudienceUserIds,
-  mockGetProfile,
-  mockGetRuntimeIdsByDaemon,
-  mockGetUserInternal,
-  mockGetValidSession,
-  mockGetValidSessionWithIdentity,
-  mockHashCredential,
-  mockInsertBotActivityEventAndPrune,
-  mockInsertBotAuditModelChanged,
-  mockInsertBotAuditNap,
-  mockInsertBotAuditProviderChanged,
-  mockInsertBotAuditSessionReset,
-  mockIsBotOnline,
-  mockIsChannelPrivate,
   mockListBotsForMachine,
-  mockListChannelMemberUserIds,
-  mockListMembers,
   mockListServerIdsForUser,
-  mockListThreadParticipantUserIds,
   mockMarkMachineOffline,
   mockMarkMachineOnlineIfOffline,
-  mockReconcileBotActivityFromRunningAgents,
-  mockResolveScopeMemberUserIds,
   mockStubFetch,
-  mockToSummary,
-  mockTouchBotRefreshContext,
   mockTouchMachineHeartbeat,
   mockTimeoutPendingDiagnosticReportsForMachine,
   mockGetNextPendingDiagnosticDeadlineForMachine,
-  mockUpdateProfile,
   mockUpsertMachineByMachineId,
-  resetHarness
+  resetHarness,
+  createMachineDO,
+  createMachineSocket,
 } from "./test-harness"
 
 describe("WebSocketDurableObject", () => {
@@ -57,12 +24,7 @@ describe("WebSocketDurableObject", () => {
   describe("community-machine — webSocketClose presence lifecycle", () => {
       // These tests cover the "graceful daemon quit → immediate offline" fix.
       it("flips status=offline via credential-scoped markMachineOffline and broadcasts on real transition", async () => {
-        const { durable, store, ctx } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "0".repeat(64),
-        })
+        const { durable, store, ctx } = createMachineDO()
         // Arm a placeholder alarm so we can check deleteAlarm ran.
         await ctx.storage.setAlarm(Date.now() + 90_000)
         mockMarkMachineOffline.mockResolvedValueOnce({
@@ -72,13 +34,7 @@ describe("WebSocketDurableObject", () => {
           lastSeenAt: "2026-07-06T00:00:00.000Z",
         })
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         await durable.webSocketClose(ws as any, 1000, "test complete", true)
 
@@ -107,13 +63,7 @@ describe("WebSocketDurableObject", () => {
         })
         mockMarkMachineOffline.mockResolvedValueOnce(null)
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         mockStubFetch.mockClear()
         ;(ctx.storage.setAlarm as any).mockClear?.()
@@ -134,13 +84,7 @@ describe("WebSocketDurableObject", () => {
         // No identity in storage.
         expect(store.has("community-machine-identity")).toBe(false)
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
           // Clear any setAlarm calls made during createDO setup.
           ; (ctx.storage.setAlarm as any).mockClear?.()
@@ -155,29 +99,12 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("keeps online state and DO identity when a replacement socket becomes ready before the old socket closes", async () => {
-        const { durable, store, getWebSockets, ctx } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "same-cmk",
-        })
+        const { durable, store, getWebSockets, ctx } = createMachineDO({ credentialHash: "same-cmk" })
         store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
         await ctx.storage.setAlarm(Date.now() + 90_000)
 
-        const oldSocket = createMockWebSocket()
-        oldSocket.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
-        const newSocket = createMockWebSocket()
-        newSocket.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const oldSocket = createMachineSocket()
+        const newSocket = createMachineSocket()
         getWebSockets.mockReturnValue([oldSocket, newSocket])
 
         mockUpsertMachineByMachineId.mockResolvedValueOnce({
@@ -225,19 +152,8 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("does not count the closing socket itself as a live replacement", async () => {
-        const { durable, store, getWebSockets } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "credential",
-        })
-        const closing = createMockWebSocket()
-        closing.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const { durable, store, getWebSockets } = createMachineDO({ credentialHash: "credential" })
+        const closing = createMachineSocket()
         getWebSockets.mockReturnValue([closing])
         mockMarkMachineOffline.mockResolvedValueOnce(null)
 
@@ -247,40 +163,11 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("does not let different-user, different-machine, or unauthenticated sockets suppress offline", async () => {
-        const { durable, store, getWebSockets } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "credential",
-        })
-        const closing = createMockWebSocket()
-        closing.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
-        const otherMachine = createMockWebSocket()
-        otherMachine.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_2",
-          userId: "u_1",
-          authenticated: true,
-        })
-        const otherUser = createMockWebSocket()
-        otherUser.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_2",
-          authenticated: true,
-        })
-        const unauthenticated = createMockWebSocket()
-        unauthenticated.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: false,
-        })
+        const { durable, store, getWebSockets } = createMachineDO({ credentialHash: "credential" })
+        const closing = createMachineSocket()
+        const otherMachine = createMachineSocket({ machineId: "cm_2" })
+        const otherUser = createMachineSocket({ userId: "u_2" })
+        const unauthenticated = createMachineSocket({ authenticated: false })
         getWebSockets.mockReturnValue([closing, otherMachine, otherUser, unauthenticated])
         mockMarkMachineOffline.mockResolvedValueOnce(null)
 
@@ -300,15 +187,7 @@ describe("WebSocketDurableObject", () => {
           machineId: "cm_1",
           credentialHash: "hash",
         })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          controlHeartbeat: true,
-          lastHeartbeatAckAt: 9_940_000,
-        })
+        const ws = createMachineSocket({ controlHeartbeat: true, lastHeartbeatAckAt: 9_940_000 })
         getWebSockets.mockReturnValue([ws])
         mockTouchMachineHeartbeat.mockResolvedValueOnce({
           machine: { id: "cm_1", status: "online", lastSeenAt: "now" },
@@ -359,15 +238,7 @@ describe("WebSocketDurableObject", () => {
           machineId: "cm_1",
           credentialHash: "hash",
         })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          controlHeartbeat: true,
-          lastHeartbeatAckAt: 19_800_000,
-        })
+        const ws = createMachineSocket({ controlHeartbeat: true, lastHeartbeatAckAt: 19_800_000 })
         getWebSockets.mockReturnValue([ws])
         mockMarkMachineOffline.mockResolvedValueOnce({
           id: "cm_1",
@@ -394,15 +265,7 @@ describe("WebSocketDurableObject", () => {
           machineId: "cm_1",
           credentialHash: "revoked-credential",
         })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          controlHeartbeat: true,
-          lastHeartbeatAckAt: 19_800_000,
-        })
+        const ws = createMachineSocket({ controlHeartbeat: true, lastHeartbeatAckAt: 19_800_000 })
         getWebSockets.mockReturnValue([ws])
         mockMarkMachineOffline.mockResolvedValueOnce(null)
         mockStubFetch.mockClear()
@@ -424,13 +287,7 @@ describe("WebSocketDurableObject", () => {
           machineId: "cm_1",
           credentialHash: "hash",
         })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
         getWebSockets.mockReturnValue([ws])
         mockMarkMachineOffline.mockResolvedValueOnce({
           id: "cm_1",
@@ -457,14 +314,7 @@ describe("WebSocketDurableObject", () => {
           machineId: "cm_1",
           credentialHash: "hash",
         })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          connectedAt: nowMs - 2_000,
-        })
+        const ws = createMachineSocket({ connectedAt: nowMs - 2_000 })
         getWebSockets.mockReturnValue([ws])
 
         await durable.alarm()
@@ -508,15 +358,7 @@ describe("WebSocketDurableObject", () => {
           trigger: "single",
           createdAt: nowMs - 60_000,
         })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          controlHeartbeat: true,
-          lastHeartbeatAckAt: nowMs,
-        })
+        const ws = createMachineSocket({ controlHeartbeat: true, lastHeartbeatAckAt: nowMs })
         getWebSockets.mockReturnValue([ws])
         mockTouchMachineHeartbeat.mockResolvedValueOnce({
           machine: { id: "cm_1", status: "online", lastSeenAt: "now" },
@@ -562,23 +404,10 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("current-epoch heartbeat projects an offline row online and broadcasts", async () => {
-        const { durable, store, getWebSockets, ctx } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "abc",
-        })
+        const { durable, store, getWebSockets, ctx } = createMachineDO({ credentialHash: "abc" })
 
         // Attach a live authenticated community-machine WS.
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          controlHeartbeat: true,
-          lastHeartbeatAckAt: Date.now(),
-        })
+        const ws = createMachineSocket({ controlHeartbeat: true, lastHeartbeatAckAt: Date.now() })
         getWebSockets.mockReturnValue([ws])
 
         mockTouchMachineHeartbeat.mockResolvedValueOnce({
@@ -602,22 +431,9 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("live-WS + status=online row (steady state): no broadcast fires (double-broadcast regression guard)", async () => {
-        const { durable, store, getWebSockets, ctx } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "abc",
-        })
+        const { durable, store, getWebSockets, ctx } = createMachineDO({ credentialHash: "abc" })
 
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          controlHeartbeat: true,
-          lastHeartbeatAckAt: Date.now(),
-        })
+        const ws = createMachineSocket({ controlHeartbeat: true, lastHeartbeatAckAt: Date.now() })
         getWebSockets.mockReturnValue([ws])
 
         mockTouchMachineHeartbeat.mockResolvedValueOnce({
@@ -739,20 +555,9 @@ describe("WebSocketDurableObject", () => {
   describe("C2b characterization — machine lifecycle", () => {
       it("arms the exact offline retry when close-time D1 marking rejects", async () => {
         vi.spyOn(Date, "now").mockReturnValue(3_000_000)
-        const { durable, store, storage } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "hash",
-        })
+        const { durable, store, storage } = createMachineDO({ credentialHash: "hash" })
         mockMarkMachineOffline.mockRejectedValueOnce(new Error("d1 unavailable"))
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-        })
+        const ws = createMachineSocket()
 
         await expect(
           durable.webSocketClose(ws as any, 1006, "", false),
@@ -794,21 +599,8 @@ describe("WebSocketDurableObject", () => {
 
       it("reschedules the exact heartbeat when live heartbeat touch rejects", async () => {
         vi.spyOn(Date, "now").mockReturnValue(4_000_000)
-        const { durable, getWebSockets, store, storage } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "hash",
-        })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          controlHeartbeat: true,
-          lastHeartbeatAckAt: 4_000_000,
-        })
+        const { durable, getWebSockets, store, storage } = createMachineDO({ credentialHash: "hash" })
+        const ws = createMachineSocket({ controlHeartbeat: true, lastHeartbeatAckAt: 4_000_000 })
         getWebSockets.mockReturnValue([ws])
         mockTouchMachineHeartbeat.mockRejectedValueOnce(new Error("d1 unavailable"))
 
@@ -818,21 +610,8 @@ describe("WebSocketDurableObject", () => {
 
       it("reschedules without broadcasting when current-epoch heartbeat is a guarded no-op", async () => {
         vi.spyOn(Date, "now").mockReturnValue(5_000_000)
-        const { durable, getWebSockets, store, storage } = createDO()
-        store.set("community-machine-identity", {
-          userId: "u_1",
-          machineId: "cm_1",
-          credentialHash: "hash",
-        })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_1",
-          userId: "u_1",
-          authenticated: true,
-          controlHeartbeat: true,
-          lastHeartbeatAckAt: 5_000_000,
-        })
+        const { durable, getWebSockets, store, storage } = createMachineDO({ credentialHash: "hash" })
+        const ws = createMachineSocket({ controlHeartbeat: true, lastHeartbeatAckAt: 5_000_000 })
         getWebSockets.mockReturnValue([ws])
         mockTouchMachineHeartbeat.mockResolvedValueOnce(null)
 
@@ -930,14 +709,7 @@ describe("WebSocketDurableObject", () => {
           machineId: "cm_idle",
           credentialHash: "hash-idle",
         })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_idle",
-          userId: "u_owner",
-          authenticated: true,
-          connectedAt: startMs,
-        })
+        const ws = createMachineSocket({ machineId: "cm_idle", userId: "u_owner", connectedAt: startMs })
         getWebSockets.mockReturnValue([ws])
         mockListBotsForMachine.mockResolvedValue([
           { id: "bot_idle", name: "IdleBot", discriminator: "0001", description: "" },
@@ -1042,16 +814,7 @@ describe("WebSocketDurableObject", () => {
           machineId: "cm_retry",
           credentialHash: "hash-retry",
         })
-        const ws = createMockWebSocket()
-        ws.serializeAttachment({
-          type: "community-machine",
-          machineId: "cm_retry",
-          userId: "u_owner",
-          authenticated: true,
-          controlHeartbeat: true,
-          lastHeartbeatAckAt: startMs,
-          presenceRenewedAt: startMs - 10 * 60_000,
-        })
+        const ws = createMachineSocket({ machineId: "cm_retry", userId: "u_owner", controlHeartbeat: true, lastHeartbeatAckAt: startMs, presenceRenewedAt: startMs - 10 * 60_000 })
         getWebSockets.mockReturnValue([ws])
         mockListBotsForMachine.mockResolvedValue([
           { id: "bot_retry", name: "RetryBot", discriminator: "0002", description: "" },

@@ -30,12 +30,10 @@ import {
 } from "../../../community-decision-card";
 import { formatHandle } from "../../../lib/discriminator";
 import {
-  listVisibleChannelIdsForUser,
   listVisibleTopLevelChannelsForUser,
   type VisibleTopLevelChannel,
 } from "./channel";
 import {
-  listDmChannelIdsForUser,
   listReadableDmAndGroupAnchorChannelsForUser,
   type ReadableHomeAnchorChannel,
 } from "./dm";
@@ -588,17 +586,6 @@ export async function listAccessVisibleAnchorScopeForUser(
     ]),
   ];
   return { topLevelServerChannels, dmAndGroupChannels, anchorChannelIds };
-}
-
-export async function listAccessVisibleChannelIdsForUser(
-  db: Database,
-  userId: string
-): Promise<string[]> {
-  const [serverChannelIds, dmAndGroupChannelIds] = await Promise.all([
-    listVisibleChannelIdsForUser(db, userId),
-    listDmChannelIdsForUser(db, userId, { includeGroupDms: true }),
-  ]);
-  return [...new Set([...serverChannelIds, ...dmAndGroupChannelIds])];
 }
 
 type AgentChannelsByPolicy = {

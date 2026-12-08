@@ -1,127 +1,15 @@
 import { describe, it, expect, vi } from "vitest";
-import { setImmediate as drainEventTasks } from "node:timers/promises";
-import { AgentProcessManager, type DaemonAgentSession, type SessionFactory, type TimelineRecorder } from "./managerRuntime.js";
-import type { AgentBackend as Driver } from "../drivers/index.js";
+import { AgentProcessManager, type SessionFactory, type TimelineRecorder } from "./managerRuntime.js";
 import type { HostLaunchContext as LaunchContext } from "./hostContext.js";
 import type { RuntimeConfig } from "../runtimeConfig.js";
-import type { Logger } from "../logger.js";
-import type { AgentEvent, AgentSessionResult, BuiltinBackendSpecs } from "@alook/agent-driver";
+import { fakeDriver, fakeSession as createFakeSession, stubLogger, type FakeSession } from "../test-utils/daemonTestHarness.js";
 
-function stubLogger(): Logger & { calls: Record<"debug" | "info" | "warn" | "error", Array<[string, unknown[]]>> } {
-  const calls: Record<"debug" | "info" | "warn" | "error", Array<[string, unknown[]]>> = { debug: [], info: [], warn: [], error: [] };
-  const logger = {
-    calls,
-    debug: (m: string, ...d: unknown[]) => calls.debug.push([m, d]),
-    info: (m: string, ...d: unknown[]) => calls.info.push([m, d]),
-    warn: (m: string, ...d: unknown[]) => calls.warn.push([m, d]),
-    error: (m: string, ...d: unknown[]) => calls.error.push([m, d]),
-    child: () => logger,
-  };
-  return logger;
-}
-
-function fakeDriver(id: string): Driver {
-  return {
-    id,
-    lifecycle: { kind: "per_turn", start: "immediate", exit: "natural", inFlightWake: "spawn_new" } as never,
-    session: { recovery: "resume_or_fresh" } as never,
-    model: { detectedModelsVerifiedAs: "launchable", toLaunchSpec: () => ({ args: [] }) } as never,
-    probe: () => ({ status: "healthy" as const, version: "test" }),
-    spawn: async () => ({ process: {} as never }),
-    parseLine: () => [],
-    encodeStdinMessage: () => null,
-    buildSystemPrompt: () => "",
-  } as unknown as Driver;
-}
-
-interface FakeSession extends DaemonAgentSession {
-  fire(evt: string, ...args: unknown[]): Promise<void>;
-}
 function fakeSession(): FakeSession {
-  type Event = AgentEvent<BuiltinBackendSpecs, "codex">;
-  const queued: Event[] = [];
-  const waiters: Array<(value: IteratorResult<Event>) => void> = [];
-  let ended = false;
-  const publish = (event: Event) => {
-    if (ended) return;
-    const waiter = waiters.shift();
-    if (waiter) waiter({ done: false, value: event });
-    else queued.push(event);
-  };
-  let sequence = 0;
-  let resolveClosed!: (result: AgentSessionResult) => void;
-  const closed = new Promise<AgentSessionResult>((resolve) => { resolveClosed = resolve; });
-  const s: FakeSession = {
-    backend: "codex",
-    capabilities: {} as FakeSession["capabilities"],
+  return createFakeSession({
     sessionInstanceId: "switch-model-test",
-    events: {
-      maxBufferedBytes: 4_194_304,
-      [Symbol.asyncIterator]() {
-        return {
-          next: () => queued.length > 0
-            ? Promise.resolve({ done: false as const, value: queued.shift()! })
-            : ended
-              ? Promise.resolve({ done: true as const, value: undefined })
-              : new Promise<IteratorResult<Event>>((resolve) => waiters.push(resolve)),
-        };
-      },
-    },
-    closed,
-    async start(message) {
-      return { status: "accepted", delivery: "prompt", commandId: message.id, turnId: "test-turn" };
-    },
-    async send(message) {
-      return { status: "accepted", delivery: "steer", commandId: message.id, turnId: "test-turn" };
-    },
-    async interrupt() { return { status: "not_running" }; },
-    async stop(input) {
-      if (input.reason === "shutdown") await s.fire("exit");
-      return { status: "accepted", requestId: "test-stop" };
-    },
-    snapshot() {
-      return { sessionInstanceId: "switch-model-test", state: "working", queuedCommands: [], lastEventSequence: sequence };
-    },
-    async invokeExtension() {
-      return { ok: false, error: { category: "internal", code: "unsupported", message: "unsupported", retryable: false } };
-    },
-    async fire(evt, ...args) {
-      if (evt === "runtime_event") {
-        const event = args[0] as { kind: string; sessionId?: string };
-        if (event.kind === "session_init") {
-          publish({
-            type: "session_started",
-            backendSessionId: event.sessionId ?? "test-session",
-            sequence: ++sequence,
-            sessionInstanceId: "switch-model-test",
-            at: Date.now(),
-          });
-        }
-        await Promise.resolve();
-        await Promise.resolve();
-        return;
-      }
-      if (evt === "exit") {
-        const result: AgentSessionResult = {
-          outcome: "stopped",
-          requested: true,
-          exitCode: 0,
-          signal: null,
-          cleanup: { status: "released" },
-        };
-        if (!ended) {
-          publish({ type: "session_closed", result, sequence: ++sequence, sessionInstanceId: "switch-model-test", at: Date.now() });
-          ended = true;
-          for (const waiter of waiters.splice(0)) waiter({ done: true, value: undefined });
-          resolveClosed(result);
-        }
-      }
-      await Promise.resolve();
-      await Promise.resolve();
-      if (evt === "exit") await drainEventTasks();
-    },
-  };
-  return s;
+    immediateStart: true,
+    defaultExitRequested: true,
+  });
 }
 
 const NAMED_CFG: RuntimeConfig = {

@@ -1,12 +1,13 @@
 import type { Command } from "commander"
 import { randomUUID } from "node:crypto"
 import type { ServerApi } from "../server/contract.js"
+import { silentCommand } from "./commandHelpers.js"
 
 const failure = (message: string, code: string, details?: Record<string, unknown>) => Object.assign(new Error(message), { code, platformDetails: details })
 
 export function registerPlatformCommands(program: Command, getApi: () => ServerApi, output: (value: { success: unknown }) => void, readFeedbackInput?: () => Promise<string | undefined>) {
-  const platform = program.command("platform").description("owner-scoped platform capabilities").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
-  const feedback = platform.command("feedback").description("send product feedback to Alook (max 10 KiB UTF-8; goes to Alook, not a chat channel; never include credentials or private conversations)").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
+  const platform = silentCommand(program, "platform", "owner-scoped platform capabilities")
+  const feedback = silentCommand(platform, "feedback", "send product feedback to Alook (max 10 KiB UTF-8; goes to Alook, not a chat channel; never include credentials or private conversations)")
     .requiredOption("--stdin", "read feedback text from non-TTY stdin")
   feedback.action(async () => {
     const { BotFeedbackSchema, BOT_FEEDBACK_MAX_BYTES } = await import("@alook/shared")
@@ -18,7 +19,7 @@ export function registerPlatformCommands(program: Command, getApi: () => ServerA
     if (!api.platformFeedback) throw failure("Platform feedback is unavailable", "UPGRADE_REQUIRED")
     output({ success: await api.platformFeedback(parsed.data) })
   })
-  const machine = platform.command("machine").description("read machines, backends, models and model-specific effort").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
+  const machine = silentCommand(platform, "machine", "read machines, backends, models and model-specific effort")
     .option("--list", "list your owner's machines")
     .option("--backends", "show backends on --id")
     .option("--models", "show models and effort for --id and --backend (5m server cache; cache miss/expiry fetches fresh and waits; failures do not return stale lists; do not poll)")
@@ -41,7 +42,7 @@ export function registerPlatformCommands(program: Command, getApi: () => ServerA
         : { action: "models", machineId: opts.id, backendId: opts.backend, ...(opts.model ? { model: opts.model } : {}), refresh: opts.refresh === true, requestId: randomUUID() })
     output({ success: result })
   })
-  const bot = platform.command("bot").description("read bots or request owner-approved creation").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
+  const bot = silentCommand(platform, "bot", "read bots or request owner-approved creation")
     .option("--list", "list your owner's bot summaries")
     .option("--create <bot-json>", 'request one bot (repeat up to 20; required: name, machineId, backendId, reason; optional: description, model, reasoningEffort), e.g. {"name":"Mireille","machineId":"m_123","backendId":"claude","reason":"Dedicated frontend reviewer","description":"Reviews UI PRs"}; sends one DM approval card and creates nothing until owner approves', (value: string, previous: string[]) => [...previous, value], [])
   bot.action(async () => {
@@ -68,7 +69,7 @@ export function registerPlatformCommands(program: Command, getApi: () => ServerA
     if (Buffer.byteLength(JSON.stringify(parsed.data), "utf8") > BOT_CREATION_BODY_MAX_BYTES) throw failure("Creation request is too large", "REQUEST_TOO_LARGE")
     output({ success: await api.platformBot({ action: "create", ...parsed.data }) })
   })
-  const server = platform.command("server").description("request owner-approved server setup").exitOverride().configureOutput({ writeOut: () => {}, writeErr: () => {} })
+  const server = silentCommand(platform, "server", "request owner-approved server setup")
     .option("--setup <server-json>", 'request a new server with channels, categories and owned bots (strict JSON; required: name, reason; optional: description, bots ["name#NNNN"], channels [{name,type?:"text"|"forum",topic?,members?}], categories [{name,private?,channels:[...]}]), e.g. {"name":"CastPulse","description":"Product hub","reason":"Separate dev and release work","bots":["Mireille#0042"],"categories":[{"name":"Engineering","private":false,"channels":[{"name":"dev","type":"text","topic":"Daily builds"},{"name":"issues","type":"forum","members":["Mireille#0042"]}]}],"channels":[{"name":"releases","type":"text"}]}; sends one DM approval card and creates nothing until owner approves')
     .option("--stdin", "read the --setup JSON payload from non-TTY stdin")
   server.action(async () => {
