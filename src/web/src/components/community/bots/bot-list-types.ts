@@ -1,6 +1,6 @@
 
 import type { Atom } from "@tanstack/react-store"
-import type { BotPlanSummary, BotSummary } from "@/hooks/community/use-bots"
+import type { BotCapacitySummary, BotSummary } from "@/hooks/community/use-bots"
 import type { MachineSummary } from "@/hooks/community/use-machines"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import type { UsageWindowDays } from "./bot-token-usage-model"
@@ -23,7 +23,7 @@ export type BotListController = {
   setBillingOpen: (open: boolean) => void
   canShowLimit: boolean
   bots: BotSummary[]
-  planSummary: BotPlanSummary | null
+  planSummary: BotCapacitySummary | null
   isCreateDisabled: boolean
   pendingActiveBotIds: ReadonlySet<string>
   setBotActive: (bot: BotSummary, active: boolean) => Promise<void>

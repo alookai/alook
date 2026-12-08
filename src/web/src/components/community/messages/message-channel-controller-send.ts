@@ -2,12 +2,11 @@ import type { MentionType } from "@alook/shared"
 import type { SendAttachment } from "./composer"
 import type { ReplyTarget, Viewer } from "./message-channel-controller-types"
 import { acceptMessageIntent, prepareMessageIntent } from "@/lib/community/message-send-intent"
-import type { SendMessageArgs } from "@/lib/community/message-send-input"
+import type { ActiveViewGuard, SendMessageArgs } from "@/lib/community/message-send-input"
+import type { MessageStreamScope } from "@/lib/community/message-stream"
 import type { UploadFileArgs, UploadFileResult } from "@/lib/community/attachment-upload"
 import type { CommunityRuntime } from "@/stores/community/runtime"
 import { communityWsEndTyping } from "@/hooks/community/use-community-ws"
-
-type ControllerMessageScope = import("@/lib/community/message-stream").MessageScope
 
 type UploadFile = (input: Omit<UploadFileArgs, "target"> & { target: { channelId: string } }) => Promise<UploadFileResult>
 
@@ -27,9 +26,9 @@ export async function runAcceptedMessageIntent({
   viewer,
 }: {
   runtime: CommunityRuntime
-  assertActive?: (() => void) & { signal: AbortSignal }
+  assertActive?: ActiveViewGuard
   assertCommand: () => void
-  messageScope: ControllerMessageScope
+  messageScope: MessageStreamScope
   nonce: string
   uploadFileAsync: UploadFile
   sendMessageAsync: SendMessage
@@ -91,7 +90,7 @@ export function acceptChannelMessage({
   markdown: string
   attachments?: SendAttachment[]
   mentionType?: MentionType
-  messageScope: ControllerMessageScope
+  messageScope: MessageStreamScope
   viewer: Viewer
   replyTo: ReplyTarget | null
   nonce?: string

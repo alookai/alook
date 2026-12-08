@@ -273,10 +273,10 @@ export class RatePacer {
   }
 }
 
-interface ServerRow { id: string; name: string }
-interface ChannelRow { id: string; name: string; categoryId?: string | null }
+interface SeedServerRecord { id: string; name: string }
+interface SeedChannelRecord { id: string; name: string; categoryId?: string | null }
 
-async function ensureServer(client: SeedClient, existing: ServerRow[], name: string): Promise<string> {
+async function ensureServer(client: SeedClient, existing: SeedServerRecord[], name: string): Promise<string> {
   // The server route slugifies the name before storing (`"Load Test 01"` ->
   // `"Load-Test-01"`), so idempotency must compare against the SLUGIFIED form —
   // matching the raw input would never hit and every re-run would duplicate.
@@ -287,8 +287,8 @@ async function ensureServer(client: SeedClient, existing: ServerRow[], name: str
   return data.server.id
 }
 
-async function listChannels(client: SeedClient, serverId: string): Promise<ChannelRow[]> {
-  const data = await client.get<{ channels: ChannelRow[] }>(
+async function listChannels(client: SeedClient, serverId: string): Promise<SeedChannelRecord[]> {
+  const data = await client.get<{ channels: SeedChannelRecord[] }>(
     `/api/community/servers/${serverId}/channels`,
   )
   return data.channels
@@ -297,7 +297,7 @@ async function listChannels(client: SeedClient, serverId: string): Promise<Chann
 async function ensureChannel(
   client: SeedClient,
   serverId: string,
-  existing: ChannelRow[],
+  existing: SeedChannelRecord[],
   name: string,
 ): Promise<string> {
   // Channel names are slugified server-side too — compare against the slug.
@@ -351,7 +351,7 @@ export async function runSeedStress(opts: SeedStressOptions): Promise<SeedManife
   const me = await client.get<{ userId: string }>("/api/ws/token")
   log.info("[seed] identity ready", { userId: me.userId })
 
-  const existingServers = await client.get<{ servers: ServerRow[] }>("/api/community/servers")
+  const existingServers = await client.get<{ servers: SeedServerRecord[] }>("/api/community/servers")
 
   // One pacer for the whole run — the msgSend limit is a single per-user bucket
   // shared across all channels/servers, so pacing must be global, not per-channel.

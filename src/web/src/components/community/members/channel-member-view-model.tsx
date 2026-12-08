@@ -6,7 +6,7 @@ import { useCallback, useContext, useEffect, useMemo, type ComponentProps, type 
 import { toast } from "sonner"
 import { supportsSidebarThreads } from "@/lib/community/forum-sidebar"
 import { type CommunityRole as Role, type CommunityChannelIdentity } from "@alook/shared"
-import type { Category, Channel } from "@/lib/community/models/navigation"
+import type { Category, NavigationChannel } from "@/lib/community/models/navigation"
 import { AddMembersDialog } from "@/components/community/members/add-members-dialog"
 import type { CommunityPanel } from "@/components/community/shell/community-panel"
 import type { Member } from "@/lib/community/models/people"
@@ -29,10 +29,10 @@ import {
   useRemoveThreadParticipant,
 } from "@/hooks/community/use-thread-participants"
 import { useKickMember, useSetMemberRole } from "@/hooks/community/mutations"
-import type { MemberOriginalView } from "./member-management-types"
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 import { useCanonicalProfilesByUserId, useChannelRosterRows } from "@/lib/community-db/projections"
 
-type MentionCandidateSource = NonNullable<ComposerProps["mentionCandidates"]>
+type ChannelMentionCandidates = NonNullable<ComposerProps["mentionCandidates"]>
 
 type PanelProps = ComponentProps<typeof CommunityPanel>
 
@@ -58,7 +58,7 @@ export type ChannelMemberPanelProps = Pick<
 >
 
 type ServerModel = {
-  categories?: Array<Pick<Category, "private"> & { channels: Array<Pick<Channel, "id"> & { type?: string }> }>
+  categories?: Array<Pick<Category, "private"> & { channels: Array<Pick<NavigationChannel, "id"> & { type?: string }> }>
 } | null | undefined
 
 type ChannelModel = Partial<Pick<CommunityChannelIdentity, "creatorId">> | null
@@ -93,7 +93,7 @@ export function useChannelMemberViewModel({
   roleDisplayAllowed?: boolean
 }): {
   composerMembers: Member[]
-  composerMentionCandidates?: MentionCandidateSource
+  composerMentionCandidates?: ChannelMentionCandidates
   memberPanelProps: ChannelMemberPanelProps
   manageMembersDialog: ReactNode
   resolveUserName: (userId: string) => string
@@ -119,11 +119,11 @@ export function useChannelMemberViewModel({
   const composerMembersHook = useServerMemberSearch(searchServerId, baseMembersHook)
   const source = useCommunityViewSource(`channel-members:${serverId ?? "dm"}:${channelId}`, accessAllowed)
   const leaveSource = useCommunityViewSource(`channel-leave:${serverId ?? "dm"}:${channelId}`, routeActive)
-  const originalView = useCallback((caller?: MemberOriginalView) => {
+  const originalView = useCallback((caller?: ActiveViewGuard) => {
     const local = source.capture()
     return Object.assign(() => { local(); caller?.() }, { signal: caller?.signal ?? local.signal })
   }, [source])
-  const leaveView = useCallback((caller?: MemberOriginalView) => {
+  const leaveView = useCallback((caller?: ActiveViewGuard) => {
     const local = leaveSource.capture()
     return Object.assign(() => { local.assertOwner(); caller?.() }, { signal: caller?.signal ?? local.signal })
   }, [leaveSource])
@@ -334,7 +334,7 @@ export function useChannelMemberViewModel({
   const retryComposerChannelMembers = useCallback(() => {
     void composerMemberSource.refetch()
   }, [composerMemberSource])
-  const composerMentionCandidates = useMemo<MentionCandidateSource | undefined>(
+  const composerMentionCandidates = useMemo<ChannelMentionCandidates | undefined>(
     () => usesParentAccessRoster
       ? {
           loading: composerMemberSource.loading,
@@ -422,11 +422,11 @@ export function useChannelMemberViewModel({
         viewerIsCreator: viewerIsUnitCreator,
         unitLabel: currentChannelMeta?.name ?? channelName,
         unitKind: isNotifyUnit ? ("thread" as const) : ("channel" as const),
-        onLeave: (userId: string, caller?: MemberOriginalView) => {
+        onLeave: (userId: string, caller?: ActiveViewGuard) => {
           if (!isChannelMembersCurrentRead()) throw new DOMException("Member roster changed", "AbortError")
           return removeMember.mutateAsync({ userId, assertActive: leaveView(caller) })
         },
-        onRemove: (userId: string, caller?: MemberOriginalView) => {
+        onRemove: (userId: string, caller?: ActiveViewGuard) => {
           if (!isChannelMembersCurrentRead()) throw new DOMException("Member roster changed", "AbortError")
           return removeMember.mutateAsync({ userId, assertActive: originalView(caller) })
         },
@@ -455,7 +455,7 @@ export function useChannelMemberViewModel({
       onError: (error) => toastApiError(error, "Failed to update role", assert),
     })
   }, [isMembersCurrentRead, serverId, setMemberRoleMut, source])
-  const onKickMember = useCallback((memberId: string, caller?: MemberOriginalView) => {
+  const onKickMember = useCallback((memberId: string, caller?: ActiveViewGuard) => {
     if (!serverId) return Promise.resolve()
     const assert = originalView(caller)
     assert()

@@ -9,7 +9,7 @@ import { usePathname } from "next/navigation"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { isForum as isForumType, type CommunityChannelResource } from "@alook/shared"
-import type { Channel } from "@/lib/community/models/navigation"
+import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { ChannelRow } from "@/lib/community-db/schema"
 import { useServer } from "./use-servers"
 
@@ -26,11 +26,11 @@ import { useChannelMetadata } from "./use-channel-metadata"
 import type { ChildChannelMeta } from "./use-forum-sidebar-threads"
 
 
-type Server = ReturnType<typeof useServer>["server"]
+type ActiveServerResource = ReturnType<typeof useServer>["server"]
 type ChannelMeta = ChildChannelMeta | null
 
 export function buildChannelRouteModel(
-  server: Server,
+  server: ActiveServerResource,
   currentChannelMeta: ChannelMeta,
   channelId: string,
   metaState: { channelId: string; settled: boolean } | null = null,
@@ -44,10 +44,10 @@ export function buildChannelRouteModel(
   const metaSettled = !isChild || metaState?.channelId === channelId && metaState.settled
   const currentMetaMatches = !currentChannelMeta || !("id" in currentChannelMeta) || currentChannelMeta.id === channelId
   const channelMeta = metaSettled && currentMetaMatches ? currentChannelMeta : null
-  const channel: Channel | null = target && (target.type === "text" || target.type === "forum") ? { ...target, type: target.type, name: target.name ?? "", active: false, unread: false }
+  const channel: NavigationChannel | null = target && (target.type === "text" || target.type === "forum") ? { ...target, type: target.type, name: target.name ?? "", active: false, unread: false }
     : directoryChannel
   const parentId = channelMeta?.parentChannelId
-  const parent: Channel | null = parentId && canonicalParent?.id === parentId && !canonicalParent.pending && (canonicalParent.type === "text" || canonicalParent.type === "forum")
+  const parent: NavigationChannel | null = parentId && canonicalParent?.id === parentId && !canonicalParent.pending && (canonicalParent.type === "text" || canonicalParent.type === "forum")
     ? { ...canonicalParent, type: canonicalParent.type, name: canonicalParent.name ?? "", active: false, unread: false }
     : channels.find((candidate) => candidate.id === parentId) ?? null
   return {

@@ -1,4 +1,4 @@
-import type { Server } from "./models/navigation"
+import type { NavigationServer } from "./models/navigation"
 import { ApiError } from "@/lib/errors"
 import { communityServerId } from "./community-route"
 import type { QueryClient } from "@tanstack/react-query"
@@ -165,7 +165,7 @@ export function isDefinitiveChildMetaFailure(error: unknown): boolean {
 // has any other servers, the first in the canonical rail sequence wins.
 // Otherwise the DM home is the only safe landing spot.
 export function pickPostEjectDestination(
-  servers: readonly Pick<Server, "id">[],
+  servers: readonly Pick<NavigationServer, "id">[],
   ejectedServerId: string,
   serverDestination?: (serverId: string) => string,
 ): string {
@@ -176,7 +176,7 @@ export function pickPostEjectDestination(
 
 export function runAuthoritativeServerEject(args: {
   serverId: string
-  servers: readonly Server[]
+  servers: readonly NavigationServer[]
   isSuccess: boolean
   isFetching: boolean
   ownerDeleteRouteProtected?: boolean

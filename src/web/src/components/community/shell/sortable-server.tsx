@@ -22,7 +22,7 @@ import { NumberTicker } from "@/components/ui/number-ticker";
 import { RailServerIcon } from "./rail-server-icon"
 import { RailFolderIcon } from "./rail-folder"
 import { tid } from "@/lib/community/testids";
-import type { Server } from "@/lib/community/models/navigation"
+import type { NavigationServer } from "@/lib/community/models/navigation"
 import type { RailOperation } from "@/lib/community/server-rail-model"
 import { RailDndBinding, type RailDndController } from "./use-server-rail-dnd"
 
@@ -33,7 +33,7 @@ import { useDndContextMenu } from "../use-dnd-context-menu"
 type SortableServerProps = {
   href?: string;
   navigationDisabled?: boolean;
-  server: Server;
+  server: NavigationServer;
   active?: boolean;
   onClick: () => void;
   onLeave?: () => void;
@@ -42,7 +42,7 @@ type SortableServerProps = {
   inFolder?: boolean;
   dragging?: boolean;
   preview?: RailOperation | null;
-  combineWith?: Server;
+  combineWith?: NavigationServer;
   dnd?: RailDndController;
   dragDescriptionId?: string;
 };

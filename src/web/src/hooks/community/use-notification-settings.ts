@@ -1,6 +1,7 @@
 "use client"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 
 import {
@@ -34,7 +35,7 @@ import {
   publishCommunityLiveSnapshot,
 } from "@/lib/community-db/sync"
 
-import type { NotificationSettingRow, NotificationSettings } from "@/lib/community/models/notification"
+import type { NotificationSettingEntry, NotificationSettings } from "@/lib/community/models/notification"
 export type { NotificationSettings } from "@/lib/community/models/notification"
 
 const EMPTY_NOTIF_SERVER: Readonly<Record<string, string>> = Object.freeze({})
@@ -58,7 +59,7 @@ export const notificationSettingsQueryFn = async (
   assertCommunityLiveSnapshotTokenCurrent(context.client, publicationToken, context.signal)
   await registry.collections.notificationSettings.preload()
   assertCommunityLiveSnapshotTokenCurrent(context.client, publicationToken, context.signal)
-  const rows = await apiFetch<NotificationSettingRow[]>(
+  const rows = await apiFetch<NotificationSettingEntry[]>(
     "/api/community/users/me/notifications",
     communityRequestOptions(context.client, publicationToken, context.signal),
   )
@@ -140,7 +141,7 @@ export function useBotNotificationSetting(
 export function useSetBotNotificationSetting() {
   const queryClient = useQueryClient()
   const origin = useCommunityMutationOrigin(), source = useCommunityViewSource("bot-notification-setting")
-  type Input = { botId: string; scope: BotNotificationScope; level: string | null; assertActive?: (() => void) & { signal: AbortSignal } }
+  type Input = { botId: string; scope: BotNotificationScope; level: string | null; assertActive?: ActiveViewGuard }
   type Intent = Input & { original: ReturnType<typeof origin.begin>["token"]; view: ReturnType<typeof source.capture>; resources: Query[]; confirmation: Query }
   const native = useMutation({
     mutationKey: ["community", "bot-notification-setting-command"], scope: { id: "community-bot-notification-setting-commands" }, gcTime: 0,

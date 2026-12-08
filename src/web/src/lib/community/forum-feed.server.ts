@@ -1,7 +1,7 @@
 import { queries, type Database } from "@alook/shared"
-import { encodeForumCreatedAtCursor, type ForumCreatedAtCursor } from "./forum-feed-cursor"
+import { encodeForumCreatedAtCursor, type ForumFeedCursor } from "./forum-feed-cursor"
 
-export async function readCommunityForumRows(db: Database, channelId: string, input: { tag?: string; cursor?: Pick<ForumCreatedAtCursor, "createdAt" | "id">; pageSize: number; includes: ReadonlySet<string> }) {
+export async function readCommunityForumRows(db: Database, channelId: string, input: { tag?: string; cursor?: Pick<ForumFeedCursor, "createdAt" | "id">; pageSize: number; includes: ReadonlySet<string> }) {
   const rows = await queries.communityThread.listForumThreadsByCreatedAt(db, { parentChannelId: channelId, ...(input.tag ? { tag: input.tag } : {}), ...(input.cursor ? { cursor: input.cursor } : {}), limit: input.pageSize + 1 })
   const hasMore = rows.length > input.pageSize
   const threads = hasMore ? rows.slice(0, input.pageSize) : rows

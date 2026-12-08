@@ -44,7 +44,7 @@ import { ConnectTile } from "@/components/community/onboarding-tiles/connect-til
 import { BotFormFields } from "@/components/community/bots/bot-form-fields"
 import { BotRuntimeFields } from "@/components/community/bots/bot-runtime-fields"
 import { UserBar } from "@/components/community/shell/user-bar"
-import type { Category, Server } from "@/lib/community/models/navigation"
+import type { Category, NavigationServer } from "@/lib/community/models/navigation"
 import type { CommunityProfile, DM } from "@/lib/community/models/people"
 import type { RenderMsg } from "@/lib/community/models/message"
 import type { UnreadServer } from "@/lib/community/models/inbox"
@@ -68,17 +68,17 @@ import { LANDING_DEMO_REQUESTS } from "./landing-demo-copy"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
 import { useLandingMotionPlayback } from "./use-landing-motion-playback"
 
-const SERVERS: Server[] = [
+const SERVERS: NavigationServer[] = [
   { id: "gus", name: "Gus", initial: "G", active: true, unread: false, mentions: 0, isOwner: true, icon: null },
 ]
 
-const SPACE_SERVERS: Server[] = [
+const SPACE_SERVERS: NavigationServer[] = [
   { id: "work", name: "Studio", initial: "S", active: true, unread: false, mentions: 0, isOwner: true, icon: null },
   { id: "life", name: "Home", initial: "H", active: false, unread: false, mentions: 0, isOwner: true, icon: null },
   { id: "play", name: "Game Night", initial: "G", active: false, unread: false, mentions: 0, isOwner: true, icon: null },
 ]
 
-const OVERVIEW_SERVERS: Server[] = [
+const OVERVIEW_SERVERS: NavigationServer[] = [
   ...SERVERS,
   ...SPACE_SERVERS.map((server) => ({ ...server, active: false })),
 ]
@@ -663,7 +663,7 @@ export function LandingShellMotion({
   children?: ReactNode
   dms?: DM[]
   activeDm?: string
-  previewServers?: Server[]
+  previewServers?: NavigationServer[]
   previewChannels?: Category[]
   userAvatar?: string
 }) {
@@ -891,7 +891,7 @@ function PrototypeShell({
   children?: ReactNode
   dms?: DM[]
   activeDm?: string
-  previewServers?: Server[]
+  previewServers?: NavigationServer[]
   previewChannels?: Category[]
   userAvatar?: string
 }) {
@@ -1075,7 +1075,7 @@ function PrototypeServerRail({
   activeServerId,
   serverView,
 }: {
-  servers: Server[]
+  servers: NavigationServer[]
   activeServerId: string
   serverView: boolean
 }) {

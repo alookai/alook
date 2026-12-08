@@ -7,7 +7,7 @@ import {
   reduceMessageOverlay,
   type CanonicalMessage,
   type MessageOverlayIds,
-  type MessageScope,
+  type MessageStreamScope,
 } from "@/lib/community/message-stream"
 import type { Msg } from "@/lib/community/models/message"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -15,7 +15,7 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 type UseConversationTimelineInput = Readonly<{
   client: QueryClient
   channelId: string | null
-  scope: MessageScope
+  scope: MessageStreamScope
   tag: string | null
   canRead: boolean
   revoked: boolean

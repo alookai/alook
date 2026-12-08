@@ -12,7 +12,7 @@ type PermissionError =
   | { ok: false; status: 401 | 403 | 404; error: string }
 
 type Ok<T> = { ok: true; value: T }
-export type Result<T> = Ok<T> | PermissionError
+export type PermissionResult<T> = Ok<T> | PermissionError
 
 const ok = <T>(value: T): Ok<T> => ({ ok: true, value })
 const err = (status: 401 | 403 | 404, error: string): PermissionError => ({ ok: false, status, error })
@@ -21,7 +21,7 @@ export async function requireServerMember(
   db: Database,
   serverId: string,
   userId: string,
-): Promise<Result<Awaited<ReturnType<typeof queries.communityMember.getMember>>>> {
+): Promise<PermissionResult<Awaited<ReturnType<typeof queries.communityMember.getMember>>>> {
   const member = await queries.communityMember.getMember(db, serverId, userId)
   if (!member) return err(403, "not a member of this server")
   return ok(member)
@@ -31,7 +31,7 @@ export async function requireServerAdmin(
   db: Database,
   serverId: string,
   userId: string,
-): Promise<Result<Awaited<ReturnType<typeof queries.communityMember.getMember>>>> {
+): Promise<PermissionResult<Awaited<ReturnType<typeof queries.communityMember.getMember>>>> {
   const member = await queries.communityMember.getMember(db, serverId, userId)
   if (!member) return err(403, "not a member of this server")
   if (!canManageServer(member.role)) return err(403, "admin permission required")
@@ -53,7 +53,7 @@ export async function requireChannelMember(
   db: Database,
   channelId: string,
   userId: string,
-): Promise<Result<NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannelForMember>>>>> {
+): Promise<PermissionResult<NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannelForMember>>>>> {
   const channel = await withD1Retry(
     () => queries.communityChannel.getChannelForMember(db, channelId, userId),
     { route: "community/permissions:channel-member" },
@@ -95,7 +95,7 @@ export async function requireChannelAccess(
   db: Database,
   channelId: string,
   userId: string,
-): Promise<Result<ChannelAccess>> {
+): Promise<PermissionResult<ChannelAccess>> {
   const ctx = await queries.communityChannel.resolveChannelAccessContext(db, channelId, userId)
   if (!ctx) return err(403, "forbidden")
 
@@ -147,7 +147,7 @@ export async function requireDMAccess(
   db: Database,
   channelId: string,
   userId: string,
-): Promise<Result<DMAccess>> {
+): Promise<PermissionResult<DMAccess>> {
   const [dm, peer] = await Promise.all([
     queries.communityDm.getDM(db, channelId),
     queries.communityDm.getDMPeer(db, channelId, userId),
@@ -176,7 +176,7 @@ export async function requireDMCommunicationAccess(
   db: Database,
   channelId: string,
   userId: string,
-): Promise<Result<DMAccess>> {
+): Promise<PermissionResult<DMAccess>> {
   const access = await requireDMAccess(db, channelId, userId)
   if (!access.ok) return access
   const accepted = await queries.communityFriendship.areFriends(
@@ -224,7 +224,7 @@ export async function requireMessageSurfaceAccess(
   db: Database,
   channelId: string,
   userId: string,
-): Promise<Result<MessageSurfaceAccess>> {
+): Promise<PermissionResult<MessageSurfaceAccess>> {
   return requireMessageSurfaceAccessWithDmGate(db, channelId, userId, requireDMAccess)
 }
 
@@ -232,14 +232,14 @@ type DMGate = (
   db: Database,
   channelId: string,
   userId: string,
-) => Promise<Result<DMAccess>>
+) => Promise<PermissionResult<DMAccess>>
 
 async function requireMessageSurfaceAccessWithDmGate(
   db: Database,
   channelId: string,
   userId: string,
   dmGate: DMGate,
-): Promise<Result<MessageSurfaceAccess>> {
+): Promise<PermissionResult<MessageSurfaceAccess>> {
 
   const channel = await queries.communityChannel.getChannel(db, channelId)
   if (!channel) return err(404, "not found")
@@ -291,7 +291,7 @@ export async function requireMessageSurfaceCommunicationAccess(
   db: Database,
   channelId: string,
   userId: string,
-): Promise<Result<MessageSurfaceAccess>> {
+): Promise<PermissionResult<MessageSurfaceAccess>> {
   return requireMessageSurfaceAccessWithDmGate(
     db,
     channelId,
@@ -309,7 +309,7 @@ export async function requireNotBlocked(
   db: Database,
   userA: string,
   userB: string,
-): Promise<Result<true>> {
+): Promise<PermissionResult<true>> {
   const blocked = await queries.communityFriendship.isBlocked(db, userA, userB)
   if (blocked) return err(403, "blocked")
   return ok(true)

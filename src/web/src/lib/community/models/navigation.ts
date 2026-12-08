@@ -3,7 +3,7 @@ import type { ChannelType, CommunityRole, ServerRailEntry } from "@alook/shared"
 export type EntityKind = "text" | "forum" | "thread"
 
 // ── Servers / rail ───────────────────────────────────────────────────────────
-export type Server = {
+export type NavigationServer = {
   id: string // nanoid
   name: string
   discriminator?: string
@@ -38,7 +38,7 @@ export type CommunityFolder = {
 }
 
 // ── Channels / categories ────────────────────────────────────────────────────
-export type Channel = {
+export type NavigationChannel = {
   id: string // nanoid
   name: string
   active: boolean
@@ -55,14 +55,14 @@ export type Channel = {
 export type Category = {
   id: string
   name: string
-  channels: Channel[]
+  channels: NavigationChannel[]
   private?: number | boolean
   creatorId?: string | null
   // Optimistic placeholder category — reconciled when the create resolves.
   pending?: boolean
 }
 
-export type ServersResponse = { servers: Server[] }
+export type ServersResponse = { servers: NavigationServer[] }
 export type FoldersResponse = { folders: CommunityFolder[]; topOrder?: ServerRailEntry[] | null }
 
 export type ServerDetail = {

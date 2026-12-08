@@ -1,6 +1,7 @@
 "use client"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 
 import { useCallback } from "react"
 
@@ -10,8 +11,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { invitesQueryFn, type InvitesResponse } from "../use-server-panels"
 
 export type ResolveInviteResult = { token: string; uses: number; maxUses: number | null; expiresAt: string | null }
-type OriginalView = (() => void) & { signal: AbortSignal }
-type ResolveInviteArgs = { currentUserId: string; assert: OriginalView }
+type ResolveInviteArgs = { currentUserId: string; assert: ActiveViewGuard }
 
 export function useResolveOrCreateInvite(serverId: string) {
   const client = useQueryClient(), origin = useCommunityMutationOrigin()
@@ -51,7 +51,7 @@ export function useResolveOrCreateInvite(serverId: string) {
   return useNativeMutationFacade(native, capture, assertCurrent)
 }
 
-export type RevokeInviteArgs = { serverId: string; code: string; assertActive?: OriginalView }
+export type RevokeInviteArgs = { serverId: string; code: string; assertActive?: ActiveViewGuard }
 
 export function useRevokeInvite() {
   const client = useQueryClient(), origin = useCommunityMutationOrigin()

@@ -5,6 +5,6 @@ export type {
   ScheduleOccurrenceItem,
   ScheduleOccurrenceRunStatus,
   ScheduleRecurrenceSummary,
-  ScheduleSourceMessage,
+  ScheduleSourceMessageView,
   ScheduleViewMode,
 } from "@/lib/community/schedule"

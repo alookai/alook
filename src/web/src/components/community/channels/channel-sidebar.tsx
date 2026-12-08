@@ -25,7 +25,7 @@ import { CategorySettingsDialog } from "../settings/category-settings-dialog"
 import { projectChannelTreeDrop, type ChannelCategoryMove, type ChannelTree, type ChannelTreeDrop } from "./use-channel-tree"
 import { InviteDialog } from "../social/invite-dialog"
 import { ChannelAddMembersDialog } from "../members/channel-add-members-dialog"
-import type { Channel } from "@/lib/community/models/navigation"
+import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { SettingsSection } from "@/components/community/settings/settings-types"
 import type { ChannelType } from "@alook/shared"
 import { tid } from "@/lib/community/testids"
@@ -63,8 +63,8 @@ function resolveEffectiveThreadMute({
 
 type SidebarVirtualEntry =
   | { kind: "category-header"; key: string; id: string; name: string; open: boolean; isPrivate: boolean; pending: boolean; hasChannels: boolean; canCreate: boolean }
-  | { kind: "channel"; key: string; channel: Channel; categoryId: string; isPrivate: boolean }
-  | { kind: "pending-channel"; key: string; channel: Channel }
+  | { kind: "channel"; key: string; channel: NavigationChannel; categoryId: string; isPrivate: boolean }
+  | { kind: "pending-channel"; key: string; channel: NavigationChannel }
   | { kind: "forum-threads"; key: string; parentId: string; parentMuted?: boolean; threads: ForumSidebarThread[] }
   | { kind: "drop-end"; key: string; categoryId: string; before: boolean; lastRowId?: string }
 
@@ -172,13 +172,13 @@ function ChannelSidebarContent({
     if (id) setActiveChannel(id)
   }, [onCreateChannel, setActiveChannel])
 
-  const handleEditChannel = useCallback((ch: Channel, categoryId = "") => {
+  const handleEditChannel = useCallback((ch: NavigationChannel, categoryId = "") => {
     setDialog({ kind: "edit-channel", id: ch.id, categoryId, name: ch.name, type: ch.type ?? "text" })
   }, [setDialog])
-  const handleRequestDeleteChannel = useCallback((ch: Channel) => {
+  const handleRequestDeleteChannel = useCallback((ch: NavigationChannel) => {
     setDialog({ kind: "delete-channel", channelId: ch.id, channelName: ch.name })
   }, [setDialog])
-  const handleManageChannelMembers = useCallback((ch: Channel) => {
+  const handleManageChannelMembers = useCallback((ch: NavigationChannel) => {
     setDialog({ kind: "manage-members", channelId: ch.id, channelName: ch.name })
   }, [setDialog])
   const handleCategorySettings = useCallback((categoryId: string) => {

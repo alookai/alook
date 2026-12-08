@@ -11,7 +11,7 @@ import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 import { LandingShellMotion } from "@/components/home/landing-shell-motion"
 import type { AgentRuntimePage } from "@/lib/agents"
 import type { RenderMsg } from "@/lib/community/models/message"
-import type { Category, Server } from "@/lib/community/models/navigation"
+import type { Category, NavigationServer } from "@/lib/community/models/navigation"
 import type { CommunityProfile, DM } from "@/lib/community/models/people"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 
@@ -130,7 +130,7 @@ function slugId(value: string) {
 
 export function AgentChannelPreview({ agent }: { agent: AgentRuntimePage }) {
   const channelName = agent.channelPreview.channelName.replace(/^#/, "")
-  const previewServers: Server[] = [
+  const previewServers: NavigationServer[] = [
     { id: "alook-team", name: "Studio", initial: "S", active: true, unread: false, mentions: 0, isOwner: true, icon: null },
   ]
   const previewChannels: Category[] = [

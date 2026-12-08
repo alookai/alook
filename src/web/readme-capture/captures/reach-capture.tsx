@@ -7,7 +7,7 @@ import { CommunityPreviewNavigation } from "@/components/community/shell/communi
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 import { LandingShellMotion } from "@/components/home/landing-shell-motion"
 import type { RenderMsg } from "@/lib/community/models/message"
-import type { Category, Server } from "@/lib/community/models/navigation"
+import type { Category, NavigationServer } from "@/lib/community/models/navigation"
 import type { CommunityProfile, DM } from "@/lib/community/models/people"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 
@@ -20,7 +20,7 @@ const REACH_PROFILES = new Map<string, CommunityProfile>([
   ["rc-shelly", { id: "rc-shelly", name: "Shelly", discriminator: "3863", avatar: LANDING_HUMAN_AVATARS.shelly, presence: "online" }],
 ])
 
-const REACH_SERVERS: Server[] = [
+const REACH_SERVERS: NavigationServer[] = [
   { id: "rc-gus", name: "Gus", initial: "G", active: true, unread: false, mentions: 0, isOwner: true, icon: null },
   { id: "rc-studio", name: "Studio", initial: "S", active: false, unread: false, mentions: 0, isOwner: true, icon: null },
 ]

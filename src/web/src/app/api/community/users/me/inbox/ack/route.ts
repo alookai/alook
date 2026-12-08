@@ -10,16 +10,11 @@ import { requireChannelMember, requireDMAccess, requireMessageSurfaceAccess } fr
 
 const ACK_CONCURRENCY = 8
 
-type AckFailure = {
-  channel: string
-  seq: number
-  code: "unresolvable" | "forbidden" | "no_such_seq"
-  error: string
-}
+type InboxAckFailure = CommunityCliAckResponse["failed"][number]
 
 type AckCursorOutcome =
   | { ok: true; channel: string; seq: number }
-  | { ok: false; failure: AckFailure }
+  | { ok: false; failure: InboxAckFailure }
 
 type ChannelAuthResolution =
   | { ok: true; channelId: string }
@@ -174,7 +169,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   })
 
   const applied: Array<{ channel: string; seq: number }> = []
-  const failed: AckFailure[] = []
+  const failed: InboxAckFailure[] = []
   for (const outcome of outcomes) {
     if (!outcome) continue
     if (outcome.ok) applied.push({ channel: outcome.channel, seq: outcome.seq })

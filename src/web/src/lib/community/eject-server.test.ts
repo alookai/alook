@@ -21,7 +21,7 @@ import {
   registerOwnerServerDeleteRoute,
   runAuthoritativeServerEject,
 } from "./eject-server"
-import type { Server } from "./models/navigation"
+import type { NavigationServer } from "./models/navigation"
 import { ApiError } from "@/lib/errors"
 import {
   clearCommunityColdEntryAttempts,
@@ -32,7 +32,7 @@ import {
 let queryClient: QueryClient
 beforeEach(() => { queryClient = new QueryClient(); createCommunityDbRegistry(queryClient, "viewer") })
 
-function makeServer(id: string): Server {
+function makeServer(id: string): NavigationServer {
   return {
     id,
     name: id,

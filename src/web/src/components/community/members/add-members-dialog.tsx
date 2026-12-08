@@ -10,7 +10,7 @@ import {
   measureCommunityVirtualizerElement,
   observeCommunityVirtualizerRect,
 } from "@/hooks/community/virtualizer-react-options"
-import type { MemberOriginalView } from "./member-management-types"
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 import type React from "react"
 import { memo, useCallback, useMemo, useRef } from "react"
 import { Search, Loader2 } from "@/components/icons/lucide";
@@ -106,7 +106,7 @@ export function AddMembersDialog({
   loadingMore?: boolean
   onLoadMore?: () => void
   onSearch?: (query: string) => void
-  onAdd: (userId: string, assert?: MemberOriginalView) => Promise<unknown> | void
+  onAdd: (userId: string, assert?: ActiveViewGuard) => Promise<unknown> | void
   onClose: () => void
 }) {
   const client = useQueryClient()

@@ -1,4 +1,4 @@
-import type { CommunityTypingStart, CommunityWsEvent } from "@alook/shared"
+import type { CommunityTypingStart, CommunityTypingStop } from "@alook/shared"
 import {
   applyTypingIndicator,
   clearTypingIndicator,
@@ -6,11 +6,6 @@ import {
 } from "@/lib/community/typing"
 import type { TypingEventContext } from "@/hooks/community/community-ws/handler-context"
 import { getCanonicalCommunityTypingMembership } from "@/lib/community-db/sync"
-
-type CommunityTypingStop = Extract<
-  CommunityWsEvent,
-  { type: "community:typing.stop" }
->
 
 export function handleTypingStart(
   event: CommunityTypingStart,

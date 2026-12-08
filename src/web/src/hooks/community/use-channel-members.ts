@@ -1,5 +1,6 @@
 "use client"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 
@@ -702,9 +703,9 @@ export function useAddableMembers(serverId: string | null | undefined, channelId
   }
 }
 
-export type ChannelMemberCommandInput = { userId: string; assertActive?: (() => void) & { signal: AbortSignal } }
+export type ChannelMemberCommandInput = { userId: string; assertActive?: ActiveViewGuard }
 
-export function useChannelMemberCommand(channelId: string, kind: "add" | "remove", options?: { endpoint?: "members" | "participants"; relation?: "access" | "notify"; selfRemoveUserId?: string; onConfirmed?: (userId: string, assertActive: (() => void) & { signal: AbortSignal }) => void | Promise<void> }) {
+export function useChannelMemberCommand(channelId: string, kind: "add" | "remove", options?: { endpoint?: "members" | "participants"; relation?: "access" | "notify"; selfRemoveUserId?: string; onConfirmed?: (userId: string, assertActive: ActiveViewGuard) => void | Promise<void> }) {
   const origin = useCommunityMutationOrigin(), client = useQueryClient()
   const source = useCommunityViewSource(`channel-member-command:${channelId}`)
   type Intent = ChannelMemberCommandInput & { view: ReturnType<typeof source.capture>; original: ReturnType<typeof origin.begin>["token"]; resources: ReturnType<ReturnType<typeof client.getQueryCache>["findAll"]> }

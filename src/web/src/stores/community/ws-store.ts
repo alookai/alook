@@ -16,7 +16,7 @@ type DeliveryOperationState = {
   completed: boolean
 }
 
-type CommunityPresenceSnapshot = {
+type PresenceRevisionState = {
   viewerId: string | null
   accountEpoch: number
   revision: number
@@ -57,9 +57,9 @@ export type CommunityWsStoreState = {
   seenDeliveryOperations: Map<string, DeliveryOperationState>
 
   activateProfileAccount: (viewerId: string | null) => number
-  beginPresenceSnapshot: () => CommunityPresenceSnapshot
+  beginPresenceSnapshot: () => PresenceRevisionState
   seedPresence: (
-    snapshot: CommunityPresenceSnapshot,
+    snapshot: PresenceRevisionState,
     patches: ReadonlyMap<string, CommunityPresence> | readonly [string, CommunityPresence][],
   ) => boolean
   setPresence: (userId: string, presence: CommunityPresence) => boolean
@@ -153,7 +153,7 @@ export function createCommunityWsStore(viewerId: string | null, publishPresence?
   }
 
   const writePresence = (
-    snapshot: CommunityPresenceSnapshot,
+    snapshot: PresenceRevisionState,
     patches: ReadonlyMap<string, CommunityPresence> | readonly [string, CommunityPresence][],
     guardSnapshot: boolean,
     coalesce: boolean,

@@ -6,7 +6,7 @@ import { createCommunityQueryOwner, seedCommunityMessageWindow } from "@/test/co
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { ingestMessages, publishCommunityMessageFields, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { getCommunityRuntime } from "@/stores/community/runtime"
-import type { CanonicalMessage, MessageScope } from "@/lib/community/message-stream"
+import type { CanonicalMessage, MessageStreamScope } from "@/lib/community/message-stream"
 import { CommunityTestProvider as QueryClientProvider } from "@/test/community-owner-fixture"
 import { createElement, type PropsWithChildren } from "react"
 import { type QueryClient } from "@tanstack/react-query"
@@ -16,7 +16,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { useDmMessages, useMessages } from "./use-messages"
 import { getMessageStreamState } from "@/test/community-query-owner"
 
-function dispatchLive(client: QueryClient, scope: MessageScope, event: { type: "wsMessage"; message: CanonicalMessage }) {
+function dispatchLive(client: QueryClient, scope: MessageStreamScope, event: { type: "wsMessage"; message: CanonicalMessage }) {
   const registry = getCommunityDbRegistry(client)
   if (!registry) throw new Error("Missing original message fixture owner")
   ingestMessages(registry, scope.id, [messageResourceFixture({ ...event.message, channelId: scope.id })])
@@ -106,7 +106,7 @@ describe("useMessages — isLoading while the anchor snapshot is unresolved", ()
 describe("useMessages — instant channel switch", () => {
   it.each(["channel", "dm"] as const)("reads one canonical rich body for the %s window and live IDs", async (kind) => {
     const { client, registry } = await createCommunityQueryOwner()
-    const scope: MessageScope = kind === "channel" ? { kind, id: "ch_new", serverId: "s1" } : { kind, id: "dm_new" }
+    const scope: MessageStreamScope = kind === "channel" ? { kind, id: "ch_new", serverId: "s1" } : { kind, id: "dm_new" }
     const attachments = [{ id: "attachment", name: "notes.txt", url: "/notes.txt", sizeBytes: 1024, thumbnailUrl: null, contentType: "text/plain", width: null, height: null }]
     const presentedAttachments = [{ id: "attachment", name: "notes.txt", url: "/notes.txt", sizeBytes: 1024, contentType: "text/plain", kind: "file", size: "1.0 KB" }]
     const embeds = [{ title: "Existing embed" }], replyTo = { id: "reply", authorId: "peer", authorName: "Peer" }

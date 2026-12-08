@@ -8,7 +8,7 @@ import { useCommunityMutationOrigin } from "../community-origin"
 import { publishCommunityMessageFields } from "@/lib/community-db/sync"
 import { invalidateBotSurfaces } from "../use-bots"
 
-type DecisionInput = {
+export type ApprovalDecisionInput = {
   requestId: string
   messageId: string
   decision: "approve" | "decline"
@@ -17,7 +17,7 @@ type DecisionInput = {
 export function useBotCreationDecision() {
   const origin = useCommunityMutationOrigin()
   const client = useQueryClient()
-  return useCommunityCommandMutation<{ botCreation: BotCreationPayload }, Error, DecisionInput>(origin, {
+  return useCommunityCommandMutation<{ botCreation: BotCreationPayload }, Error, ApprovalDecisionInput>(origin, {
     mutationKey: ["community", "bot-creation", "decision"],
     retry: false,
     mutationFn: async ({ requestId, messageId, decision, original }) => {

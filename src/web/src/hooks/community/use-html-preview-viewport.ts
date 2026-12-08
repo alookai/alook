@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react"
 import { HTML_PREVIEW_THEME_VARIABLES } from "@/lib/community/html-preview-policy"
+import type { VerticalScrollFade } from "@/hooks/community/use-message-block-scroll-fade"
 import {
   parseHtmlPreviewSelectionPayload,
   type IframeSelectionReport,
@@ -202,9 +203,7 @@ function computeMaxHeight(viewportHeight: number): number {
   )
 }
 
-export type HtmlPreviewScrollFade = "none" | "top" | "bottom" | "both"
-
-export function buildHtmlPreviewScrollFadeMask(fade: HtmlPreviewScrollFade): string | undefined {
+export function buildHtmlPreviewScrollFadeMask(fade: VerticalScrollFade): string | undefined {
   if (fade === "both") {
     return "linear-gradient(to bottom, transparent 0px, black 28px, black calc(100% - 36px), transparent 100%)"
   }
@@ -325,7 +324,7 @@ export function useHtmlPreviewViewport({
     || overflowingScrollHeight > maxHeight + OVERFLOW_EPSILON_PX
   const canScrollUp = canScroll && scrollTop > OVERFLOW_EPSILON_PX
   const canScrollDown = canScroll && scrollTop < maxScrollTop - OVERFLOW_EPSILON_PX
-  const scrollFade: HtmlPreviewScrollFade =
+  const scrollFade: VerticalScrollFade =
     canScrollUp && canScrollDown
       ? "both"
       : canScrollUp

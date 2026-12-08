@@ -1,6 +1,7 @@
 "use client"
 
 import { parseCommunitySelfProfileRead, type CommunitySelfProfileRead } from "@alook/shared"
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 
@@ -10,22 +11,20 @@ import { useCommunityMutationOrigin } from "../community-origin"
 import { useMutation } from "@tanstack/react-query"
 import { beginCommunityProfileSeed, writeCommunityProfilePatches } from "@/lib/community/profile-seed"
 
-type OriginalView = (() => void) & { signal: AbortSignal }
-
 export type UpdateProfileArgs = {
-  assertActive?: OriginalView
+  assertActive?: ActiveViewGuard
   name?: string
   aboutMe?: string
   statusEmoji?: string | null
   statusText?: string | null
 }
 
-export type UpdateProfileResult = CommunitySelfProfileRead
+export type UpdateProfileMutationResult = CommunitySelfProfileRead
 
 export function useUpdateProfile() {
   const origin = useCommunityMutationOrigin()
   type Intent = UpdateProfileArgs & { original: ReturnType<typeof origin.begin>["token"] }
-  const native = useMutation<UpdateProfileResult, Error, Intent>({
+  const native = useMutation<UpdateProfileMutationResult, Error, Intent>({
     mutationKey: ["community", "profile-command"], scope: { id: "community-profile-command" }, gcTime: 0,
     mutationFn: async ({ original, assertActive, ...patch }) => {
       origin.assert(original); assertActive?.()
@@ -45,7 +44,7 @@ export function useUpdateProfile() {
   return useNativeMutationFacade(native, capture, assertCurrent)
 }
 
-export type UploadUserAvatarArgs = { file: File; assertActive?: OriginalView }
+export type UploadUserAvatarArgs = { file: File; assertActive?: ActiveViewGuard }
 export type UploadUserAvatarResult = { url: string; avatarVersion: number }
 
 export function useUploadUserAvatar() {

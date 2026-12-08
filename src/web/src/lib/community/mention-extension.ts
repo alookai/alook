@@ -4,7 +4,7 @@ import type { Editor } from "@tiptap/react"
 import { PluginKey } from "@tiptap/pm/state"
 import { MENTION_TYPES, type MentionType } from "@alook/shared"
 import type { Member } from "@/lib/community/models/people"
-import { createSuggestionBridge } from "@/lib/community/suggestion-bridge"
+import { createSuggestionBridge, type SuggestionBridgePopupState } from "@/lib/community/suggestion-bridge"
 
 export type MentionContext = "channel" | "thread" | "dm"
 
@@ -98,12 +98,8 @@ export function rankMentionItems(
 // Mobile visualViewport and keyboard movement can move the caret without
 // causing another suggestion update; the popup subscribes to those signals
 // and re-reads this resolver.
-export interface MentionPopupState {
-  items: MentionItem[]
+export type MentionPopupState = Omit<SuggestionBridgePopupState<MentionItem, { id: string; label: string }>, "query"> & {
   query: string
-  selectedIndex: number
-  command: ((props: { id: string; label: string }) => void) | null
-  getRect: (() => DOMRect | null) | null
 }
 
 export const EMPTY_MENTION_STATE: MentionPopupState = {

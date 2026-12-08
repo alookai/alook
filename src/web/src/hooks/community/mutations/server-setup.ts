@@ -6,17 +6,12 @@ import { completeCommunityPublication, publishCommunityMessageFields } from "@/l
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityCommandMutation } from "../use-community-command-mutation"
 import { useCommunityMutationOrigin } from "../community-origin"
-
-type DecisionInput = {
-  requestId: string
-  messageId: string
-  decision: "approve" | "decline"
-}
+import type { ApprovalDecisionInput } from "./bot-creation"
 
 export function useServerSetupDecision() {
   const origin = useCommunityMutationOrigin()
   const client = useQueryClient()
-  return useCommunityCommandMutation<{ serverSetup: ServerSetupPayload }, Error, DecisionInput>(origin, {
+  return useCommunityCommandMutation<{ serverSetup: ServerSetupPayload }, Error, ApprovalDecisionInput>(origin, {
     mutationKey: ["community", "server-setup", "decision"],
     retry: false,
     mutationFn: async ({ requestId, messageId, decision, original }) => {

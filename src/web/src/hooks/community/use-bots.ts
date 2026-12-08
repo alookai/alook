@@ -16,12 +16,12 @@ import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { botProfilePatch, botUsageOptions, botsOptions, type BotSummary, type BotUsageResponse, type BotsResourceResponse } from "@/lib/community/bots"
 
 
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 import { useCommunityMutationOrigin as useBotMutationOrigin } from "./community-origin"
 
-export type { BotUsageDay, BotTokenUsage, BotSummary, BotPlanSummary, BotsResourceResponse } from "@/lib/community/bots"
+export type { BotUsageDay, BotTokenUsage, BotSummary, BotCapacitySummary, BotsResourceResponse } from "@/lib/community/bots"
 
-type OriginalBotView = (() => void) & { signal: AbortSignal }
-type BotViewInput = { assertActive?: OriginalBotView }
+type BotViewInput = { assertActive?: ActiveViewGuard }
 
 export function useBots(options?: { refetchInterval?: number | false; enabled?: boolean }): UseQueryResult<BotsResourceResponse> & { bots: BotSummary[]; profilesPending: boolean } {
   const query = useQuery({ ...botsOptions(), ...options })
@@ -95,7 +95,7 @@ function useBotCommand<TInput extends BotViewInput, TResult>(kind: string, execu
   return useNativeMutationFacade<TResult, Error, TInput, Intent, unknown>(native, capture, assertCurrent)
 }
 
-export type CreateBotInput = BotViewInput & {
+export type CreateBotMutationInput = BotViewInput & {
   name: string
   description?: string
   machineId: string
@@ -112,7 +112,7 @@ export function invalidateBotSurfaces(client: ReturnType<typeof useQueryClient>,
 }
 
 export function useCreateBot() {
-  return useBotCommand<CreateBotInput, { bot: BotSummary; dmId?: string | null }>("create-command", async ({ assertActive: _assertActive, ...input }, context) => {
+  return useBotCommand<CreateBotMutationInput, { bot: BotSummary; dmId?: string | null }>("create-command", async ({ assertActive: _assertActive, ...input }, context) => {
     const data = await context.request<{ bot: BotSummary; dmId?: string | null }>("/api/community/bots", { method: "POST", body: JSON.stringify(input) })
     await context.publishProfile(botProfilePatch(data.bot))
     return data
@@ -140,7 +140,7 @@ export function useSetBotActive() {
 
 export type UpdateBotInput = {
   id: string
-  assertActive?: OriginalBotView
+  assertActive?: ActiveViewGuard
   name?: string
   description?: string
   image?: string | null

@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { hasChannelMenu, PendingChannelRow } from "./sortable-channel"
-import type { Channel } from "@/lib/community/models/navigation"
+import type { NavigationChannel } from "@/lib/community/models/navigation"
 
 const noop = () => {}
 
@@ -19,7 +19,7 @@ describe("hasChannelMenu", () => {
 })
 
 describe("PendingChannelRow", () => {
-  const ch: Channel = { id: "tmp_ch_x", name: "my-new-channel", active: false, unread: false, pending: true }
+  const ch: NavigationChannel = { id: "tmp_ch_x", name: "my-new-channel", active: false, unread: false, pending: true }
   const html = renderToStaticMarkup(createElement(PendingChannelRow, { ch }))
 
   it("renders the channel name", () => {

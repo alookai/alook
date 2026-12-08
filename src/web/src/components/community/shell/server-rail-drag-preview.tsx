@@ -1,7 +1,7 @@
 "use client"
 
 import { DndDragPreview } from "../dnd-drag-preview"
-import type { Server } from "@/lib/community/models/navigation"
+import type { NavigationServer } from "@/lib/community/models/navigation"
 import { RailServerIcon } from "./rail-server-icon"
 import { RailFolderIcon } from "./rail-folder"
 import { useServerRailDrag, type RailDndController } from "./use-server-rail-dnd"
@@ -10,7 +10,7 @@ import { tid } from "@/lib/community/testids"
 
 export function ServerRailDragPreview({ dnd, servers, folderNames, state, activeServerId }: {
   dnd: RailDndController
-  servers: ReadonlyMap<string, Server>
+  servers: ReadonlyMap<string, NavigationServer>
   folderNames: ReadonlyMap<string, string>
   state: RailState
   activeServerId: string

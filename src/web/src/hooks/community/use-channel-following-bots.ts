@@ -8,17 +8,11 @@ import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import { isBotActivityActive } from "@/lib/community/bot-activity-status"
+import type { ChannelFollowingBot } from "@/lib/community/bots"
 import { useConversationPresentation } from "@/contexts/view-activity"
 import { useCommunityOnlineAccount } from "./community-origin"
 
-export type ChannelFollowingBot = {
-  id: string
-  name: string
-  discriminator: string
-  avatar: string | null
-  running: boolean
-  lastActivityAt: string
-}
+export type { ChannelFollowingBot } from "@/lib/community/bots"
 
 export type ChannelFollowingBotsResponse = {
   bots: ChannelFollowingBot[]

@@ -1,6 +1,6 @@
 import { queryOptions } from "@tanstack/react-query"
 import { parseCommunityBotsProfileRead, CommunityBotProfileSummarySchema, type CommunityBotsProfileRead } from "@alook/shared"
-import type { DailyUsageBreakdownEntry, DailyUsageMetric, ReasoningEffort, StoredModelObservation } from "@alook/shared"
+import type { BotCapacitySummary, DailyUsageBreakdownEntry, DailyUsageMetric, ReasoningEffort, StoredModelObservation } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import type { CommunityProfilePatch } from "./models/people"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -49,20 +49,21 @@ export type BotSummary = {
   // placeholder instead of inventing zero usage.
   usage?: BotTokenUsage
 }
-export type BotPlanSummary = {
-  isFounder: boolean
-  plan: {
-    id: string
-    displayName: string
-  }
-  limit: number
-  ownedCount: number
-  activeCount: number
-}
-type BotResource = Omit<BotSummary, "name" | "description" | "image" | "avatarVersion" | "presence">
-export type BotsResourceResponse = Partial<BotPlanSummary> & { bots: BotResource[]; observed?: boolean; source?: "network" | "rsc" | "restored_idb" }
+export type { BotCapacitySummary } from "@alook/shared"
 
-export type BotsResponse = BotPlanSummary & { bots: Array<BotSummary & CommunityBotsProfileRead["bots"][number]> }
+export type ChannelFollowingBot = {
+  id: string
+  name: string
+  discriminator: string
+  avatar: string | null
+  running: boolean
+  lastActivityAt: string
+}
+
+type BotResource = Omit<BotSummary, "name" | "description" | "image" | "avatarVersion" | "presence">
+export type BotsResourceResponse = Partial<BotCapacitySummary> & { bots: BotResource[]; observed?: boolean; source?: "network" | "rsc" | "restored_idb" }
+
+export type BotsResponse = BotCapacitySummary & { bots: Array<BotSummary & CommunityBotsProfileRead["bots"][number]> }
 
 export function botProfilePatch(bot: Pick<BotSummary, "id" | "name" | "image" | "avatarVersion"> & { description?: string; runtime?: string }): CommunityProfilePatch {
   const identity = CommunityBotProfileSummarySchema.parse(bot)

@@ -6,9 +6,9 @@ import { describe, expect, it } from "vitest"
 import { UNCATEGORIZED_CATEGORY_ID } from "@alook/shared"
 import { catOf, collapsedCategoriesKey, projectChannelTreeDrop, resolveChannelTreeDrop, useChannelTree, type ChannelTreeDrop } from "./use-channel-tree"
 import { resolveChannelRowPlacement } from "./channel-dnd"
-import type { Category, Channel } from "@/lib/community/models/navigation"
+import type { Category, NavigationChannel } from "@/lib/community/models/navigation"
 
-const ch = (id: string, fields: Partial<Channel> = {}): Channel => ({ id, name: id, active: false, unread: false, ...fields })
+const ch = (id: string, fields: Partial<NavigationChannel> = {}): NavigationChannel => ({ id, name: id, active: false, unread: false, ...fields })
 const categories: Category[] = [
   { id: "opaque-a", name: "A", channels: [ch("text"), ch("forum", { type: "forum" }), ch("last")] },
   { id: "opaque-b", name: "B", channels: [ch("b1"), ch("b2")] },

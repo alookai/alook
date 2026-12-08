@@ -1,5 +1,5 @@
 import type { NextRequest, NextResponse } from "next/server"
-import { isDmRef, NOTIFICATION_LEVEL_VALUES, WS_EVENTS } from "@alook/shared"
+import { isDmRef, NOTIFICATION_LEVEL_VALUES, WS_EVENTS, type queries } from "@alook/shared"
 import type { getDb } from "@/lib/db"
 import { isBotActivityActive } from "@/lib/community/bot-activity-status"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
@@ -44,15 +44,8 @@ export async function broadcastNotificationPolicyRevision(
   })
 }
 
-export interface FollowingBotChannelRow {
+export type FollowingBotChannelRow = queries.communityBotFollow.FollowingBotPublicProfileRow & {
   channelId: string
-  id: string
-  name: string
-  discriminator: string
-  image: string | null
-  avatarVersion: number
-  statusEmoji: string | null
-  statusText: string | null
   followUpdatedAt: string
 }
 

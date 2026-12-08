@@ -19,7 +19,8 @@ import { installMessageScrollFixture, restoreMessageScrollFixture, resize, runFr
 import { captureCommunityLiveSnapshotToken, ingestReadStateSnapshot, publishAccountAttentionSnapshot } from "@/lib/community-db/sync"
 import { currentConversationReadState } from "@/lib/community/conversation-entry"
 import { disposeReadCoordinator, getLocalReadingPosition, getReadCoordinator, READ_COORDINATOR_DEBOUNCE_MS } from "./read-coordinator"
-import { disposeAccountReadStateReconciliation, type AccountReadStateSnapshot } from "./community-ws/read-state-reconciliation"
+import type { queries } from "@alook/shared"
+import { disposeAccountReadStateReconciliation } from "./community-ws/read-state-reconciliation"
 import { PERSIST_BUSTER, readCommunityRestoredCollections } from "@/lib/query-persister"
 import { restoreConversationDisplayWindows } from "@/lib/community/restored-conversation-window"
 import { communityKeys } from "@/lib/query-keys"
@@ -123,7 +124,7 @@ async function setup(kind: Kind, ownTail = false, strict = false, options: {
   latestAttentionSeq?: number
   refresh?: Promise<ReturnType<typeof entry>>
   refreshWindow?: Promise<ReturnType<typeof entry>>
-  readPointer?: AccountReadStateSnapshot["readStates"][number]
+  readPointer?: queries.communityReadState.AccountReadStateSnapshot["readStates"][number]
   initialActive?: boolean
   restored?: boolean
   restoreAfterMount?: boolean

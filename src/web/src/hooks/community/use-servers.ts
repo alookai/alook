@@ -20,7 +20,7 @@ import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { avatarInitial } from "@/lib/community/avatar"
 import { isServerOwner, type CommunityRole } from "@alook/shared"
-import type { Server,Channel,ServersResponse,ServerDetail } from "@/lib/community/models/navigation"
+import type { NavigationServer,NavigationChannel,ServersResponse,ServerDetail } from "@/lib/community/models/navigation"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
@@ -41,7 +41,7 @@ type CommunityLiveSnapshotToken,
 
 const absentAuthority = createStore<null>(null)
 
-function canonicalServerIdsSignature(servers: readonly Pick<Server, "id">[]) {
+function canonicalServerIdsSignature(servers: readonly Pick<NavigationServer, "id">[]) {
   return JSON.stringify([...new Set(servers.map((server) => server.id))].sort())
 }
 
@@ -61,7 +61,7 @@ type RawServerRow = {
   mentionSources?: Array<{ channelId: string; count: number; lastSeq: number }>
 }
 
-const EMPTY_SERVERS: readonly Server[] = Object.freeze([])
+const EMPTY_SERVERS: readonly NavigationServer[] = Object.freeze([])
 
 export const serversQueryFn = async (
   context?: QueryFunctionContext,
@@ -69,7 +69,7 @@ export const serversQueryFn = async (
   if (!context?.client) throw new DOMException("Missing server query owner", "AbortError")
   const token = captureCommunityLiveSnapshotToken(context.client)
   const data = await apiFetch<{ servers: RawServerRow[] }>("/api/community/servers", communityRequestOptions(context.client, token, context.signal))
-  const servers: Server[] = data.servers.map((s, position) => ({
+  const servers: NavigationServer[] = data.servers.map((s, position) => ({
     ...serverSchema.parse({ id: s.id, position, name: s.name, discriminator: s.discriminator, description: s.description, ownerId: s.ownerId, icon: s.icon, official: s.official, isOwner: isServerOwner(s.role) }),
     initial: avatarInitial(s.name),
     active: false,
@@ -123,7 +123,7 @@ function serversQueryOptions(queryClient: QueryClient) {
   } as const
 }
 
-export function useServers(): UseQueryResult<string[]> & { servers: Server[]; isLiveAuthoritative: boolean } {
+export function useServers(): UseQueryResult<string[]> & { servers: NavigationServer[]; isLiveAuthoritative: boolean } {
   const registry = useOptionalCommunityDbRegistry()
   const authority = useSelector(registry?.serverListAuthority ?? absentAuthority, (value) => value)
   const dbRail = useServerRailProjection()
@@ -133,7 +133,7 @@ export function useServers(): UseQueryResult<string[]> & { servers: Server[]; is
   const query = useQuery({ ...serversQueryOptions(queryClient), refetchOnReconnect: true })
   const servers = useMemo(() => {
     const raw = dbRail?.servers.filter((_server) => !serverAccess.has(_server.id))
-    if (!raw) return EMPTY_SERVERS as Server[]
+    if (!raw) return EMPTY_SERVERS as NavigationServer[]
     return raw
   }, [dbRail?.servers, serverAccess])
   void structuralGeneration
@@ -168,7 +168,7 @@ export function useViewerServerRole(serverId: string | null, viewerId: string): 
   return role === "owner" || role === "admin" || role === "member" ? role : undefined
 }
 
-type RawChannel = Channel & { categoryId: string | null }
+type RawChannel = NavigationChannel & { categoryId: string | null }
 async function resolveServerIdentity(queryClient: QueryClient, serverId: string, signal?: AbortSignal): Promise<ServerRow | undefined> {
   const token = captureCommunityLiveSnapshotToken(queryClient)
   const registry = token.registry
