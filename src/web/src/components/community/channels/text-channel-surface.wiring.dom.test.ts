@@ -2,8 +2,8 @@ import React from "react"
 import { describe, expect, it, vi } from "vitest"
 import { render } from "@/test/react-dom-harness"
 import { TextChannelSurface } from "./text-channel-surface"
-import { Composer } from "../messages/composer"
-import type { MessageChannelControllerValue } from "../messages/message-channel-controller"
+import { Composer } from "../messages/composer/composer"
+import type { MessageChannelControllerValue } from "../messages/list/message-channel-controller"
 
 const mocks = vi.hoisted(() => ({
   replyTarget: {
@@ -44,13 +44,13 @@ vi.mock("@/components/community/channels/channel-shell", () => ({
 vi.mock("@/components/community/shell/community-panel", () => ({
   CommunityPanel: () => null,
 }))
-vi.mock("@/components/community/messages/composer", () => ({
+vi.mock("@/components/community/messages/composer/composer", () => ({
   Composer: vi.fn(() => null),
 }))
 vi.mock("@/components/community/messages/message-context-sheet", () => ({
   MessageContextSheet: () => null,
 }))
-vi.mock("@/components/community/messages/message-list", () => ({
+vi.mock("@/components/community/messages/list/message-list", () => ({
   MessageList: () => null,
 }))
 vi.mock("@/components/community/messages/use-author-mention-insertion", () => ({
@@ -60,7 +60,7 @@ vi.mock("@/components/community/messages/use-author-mention-insertion", () => ({
     insertMentionText: vi.fn(),
   }),
 }))
-vi.mock("@/components/community/messages/message-channel-controller", () => ({
+vi.mock("@/components/community/messages/list/message-channel-controller", () => ({
   MessageChannelController: ({ children }: {
     children: (value: MessageChannelControllerValue) => React.ReactNode
   }) => children({

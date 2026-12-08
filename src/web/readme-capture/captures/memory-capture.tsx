@@ -1,6 +1,6 @@
 "use client"
 
-import { DmHeader } from "@/components/community/channels/dm-header"
+import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { Message } from "@/components/community/messages/message"
 import { ServerIcon } from "@/components/community/server-icon"
 import { BotMarkStickerView } from "@/components/community/social/bot-mark-sticker"

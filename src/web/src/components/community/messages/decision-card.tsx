@@ -24,7 +24,7 @@ import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 import { tid } from "@/lib/community/testids"
 import type { OpenProfile } from "../social/profile-types"
-import { MentionPill } from "./inline-marks"
+import { MentionPill } from "./markdown/inline-marks"
 
 const OTHER_RADIO_VALUE = "__decision_card_other__"
 

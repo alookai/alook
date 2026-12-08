@@ -14,7 +14,7 @@ import {
   buildPairCommand,
   PairMachineSteps,
 } from "@/components/community/machines/pair-machine-sheet"
-import { ProviderLogo } from "@/components/provider-logo"
+import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"

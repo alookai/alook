@@ -3,18 +3,18 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CurrentUserProvider } from "@/contexts/community/current-user";
 import { ProductComposer } from "./ProductComposer";
 import { Shell } from "@/components/community/shell/shell";
-import { ServerRail } from "@/components/community/shell/server-rail";
-import { ChannelSidebarTreeOwner } from "@/components/community/channels/channel-sidebar-tree-owner";
+import { ServerRail } from "@/components/community/shell/rail/server-rail";
+import { ChannelSidebarTreeOwner } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner";
 
 
 import { ChannelHeader } from "@/components/community/channels/channel-header";
 import {messageMotion,playbackAge} from "./message-motion";
 import { VideoMessage } from "./VideoMessage";
-import { UserBar } from "@/components/community/shell/user-bar";
+import { UserBar } from "@/components/community/shell/user-bar/user-bar";
 import { AppSurface } from "@/components/ui/app-surface";
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview";
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar";
-import { ProviderLogo } from "@/components/provider-logo";
+import { ProviderLogo } from "@/components/brand/provider-logo";
 import { staticFile, delayRender, continueRender } from "remotion"
 import type { RenderMsg } from "@/lib/community/models/message";
 

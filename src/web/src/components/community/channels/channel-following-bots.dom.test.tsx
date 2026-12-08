@@ -14,7 +14,7 @@ import {
   FollowingBotsTray,
 } from "./channel-following-bots"
 import { ChannelHeader } from "./channel-header"
-import { DmHeader } from "./dm-header"
+import { DmHeader } from "./dm/dm-header"
 import { ConversationSurface } from "./conversation-surface"
 
 const NOW_MS = Date.parse("2026-12-04T12:00:00.000Z")

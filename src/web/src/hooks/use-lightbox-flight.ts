@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 
 import {
   computePaintedImageRect,
   type ImageDimensions,
-} from "@/components/community/messages/image-lightbox-layout"
+} from "@/components/community/messages/media/image-lightbox-layout"
 import {
   animateLightboxClose,
   animateLightboxOpen,

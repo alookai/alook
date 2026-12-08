@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { BusinessFixtures } from "../../preview/business-fixtures"
-import { MessageBody } from "@/components/community/messages/message-body"
+import { MessageBody } from "@/components/community/messages/markdown/message-body"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 
 const rich = '## Project notes\n\nA **real renderer** with [source code](https://github.com/alookai/alook), `inline code`, a table and local image.\n\n| Item | State |\n| --- | --- |\n| Brief | Ready |\n| Review | Open |\n\n$$E = mc^2$$\n\n```mermaid\nflowchart LR\n  Brief --> Review\n  Review --> Preview\n```\n\n![Local profile artwork](/landing/people/lin.webp)'

@@ -26,7 +26,7 @@ import { Badge } from "@/components/ui/badge"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Avatar } from "../avatar"
+import { Avatar } from "../community-avatar"
 import { EmptyState } from "../empty-state"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { ServerIcon } from "../server-icon"
@@ -49,7 +49,7 @@ import {
 } from "@/hooks/community/use-notification-settings"
 import { toastApiError } from "@/lib/api/client"
 import { ServerSettingsChannels } from "./server-settings-channels"
-import { VirtualRows } from "../messages/virtual-cursor-list"
+import { VirtualRows } from "../messages/list/virtual-cursor-list"
 
 const SETTABLE_ROLES: Role[] = ["admin", "member"]
 

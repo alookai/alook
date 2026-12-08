@@ -2,7 +2,7 @@
 
 import type { BotWebhookProvider } from "@alook/shared"
 import { Link2 } from "@/components/icons/lucide"
-import { OpenAILogo } from "@/components/provider-logo"
+import { OpenAILogo } from "@/components/brand/provider-logo"
 import { cn } from "@/lib/utils"
 
 export function WebhookProviderIcon({

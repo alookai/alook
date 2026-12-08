@@ -3,13 +3,13 @@ import { ConversationActivityContext } from "@/contexts/view-activity"
 import { act, fireEvent } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { MessageChannelController } from "../messages/message-channel-controller"
-import type { MessageChannelControllerValue } from "../messages/message-channel-controller"
+import { MessageChannelController } from "../messages/list/message-channel-controller"
+import type { MessageChannelControllerValue } from "../messages/list/message-channel-controller"
 import { ChannelHeader } from "./channel-header"
 import { TextChannelSurface } from "./text-channel-surface"
 import { MessageContextSheet } from "../messages/message-context-sheet"
-import { ConversationFooterShell } from "../messages/conversation-footer-shell"
-import { MessageList } from "../messages/message-list"
+import { ConversationFooterShell } from "../messages/composer/conversation-footer-shell"
+import { MessageList } from "../messages/list/message-list"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
 import { buildAttachmentUploadFormData } from "@/lib/community/media/attachment-upload"
 
@@ -46,19 +46,19 @@ vi.mock("@/components/community/channels/channel-shell", () => ({
     dialogs?: React.ReactNode
   }) => React.createElement(React.Fragment, null, header, body, panels, dialogs),
 }))
-vi.mock("@/components/community/messages/composer", () => ({
+vi.mock("@/components/community/messages/composer/composer", () => ({
   Composer: vi.fn(function ComposerProbe() {
     const active = React.useContext(ConversationActivityContext)
     return React.createElement("div", { "data-testid": "community-composer-input", "data-composer-active": String(active) })
   }),
 }))
-vi.mock("@/components/community/messages/conversation-footer-shell", () => ({
+vi.mock("@/components/community/messages/composer/conversation-footer-shell", () => ({
   ConversationFooterSlotProvider: ({ children }: { children: React.ReactNode }) => children,
   ConversationFooterShell: vi.fn(({ children, ...props }: {
     children: React.ReactNode
   }) => React.createElement("div", props, children)),
 }))
-vi.mock("@/components/community/messages/message-list", () => ({
+vi.mock("@/components/community/messages/list/message-list", () => ({
   MessageList: vi.fn(() => null),
 }))
 vi.mock("@/components/community/shell/community-panel", () => ({

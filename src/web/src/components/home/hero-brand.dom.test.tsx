@@ -4,7 +4,7 @@ import { fireEvent, render, screen } from "@/test/react-dom-harness";
 
 vi.mock("@gsap/react", () => ({ useGSAP: vi.fn() }));
 vi.mock("gsap", () => ({ default: { registerPlugin: vi.fn() } }));
-vi.mock("@/components/typewriter-visual", () => ({ TypewriterVisual: ({ onPaperSettled, frontFacing }: { onPaperSettled?: () => void; frontFacing?: boolean }) => <button data-front-facing={frontFacing} onClick={onPaperSettled}>Finish paper</button> }));
+vi.mock("@/components/brand/typewriter-visual", () => ({ TypewriterVisual: ({ onPaperSettled, frontFacing }: { onPaperSettled?: () => void; frontFacing?: boolean }) => <button data-front-facing={frontFacing} onClick={onPaperSettled}>Finish paper</button> }));
 
 import { HeroSection } from "./hero-section";
 

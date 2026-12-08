@@ -1,8 +1,8 @@
 "use client"
 
 import type { CSSProperties, ReactNode } from "react"
-import { ChannelSidebarSkeleton } from "@/components/community/channels/channel-sidebar"
-import { DmSidebarSkeleton } from "@/components/community/channels/dm-sidebar"
+import { ChannelSidebarSkeleton } from "@/components/community/channels/sidebar/channel-sidebar"
+import { DmSidebarSkeleton } from "@/components/community/channels/dm/dm-sidebar"
 import { AppSurface } from "@/components/ui/app-surface"
 import { useDocumentAttribute } from "@/hooks/use-document-attribute"
 import { useBreakpoint } from "@/hooks/use-mobile"
@@ -10,9 +10,9 @@ import { resolveCommunityModulePlan } from "@/lib/community/navigation/community
 import { tid } from "@/lib/community/testids"
 import { CommunityPendingFrame } from "./community-pending-frame"
 import { CommunityShellLayout } from "./community-shell-layout"
-import { ServerRailPending } from "./server-rail"
+import { ServerRailPending } from "./rail/server-rail"
 import { Shell } from "./shell"
-import { UserBarSkeleton } from "./user-bar"
+import { UserBarSkeleton } from "./user-bar/user-bar"
 
 export function CommunitySessionPendingFrame({ pathname, children }: { pathname: string; children?: ReactNode }) {
   const breakpoint = useBreakpoint()

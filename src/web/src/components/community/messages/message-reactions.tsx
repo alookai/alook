@@ -32,14 +32,14 @@ import {
 import { COMMUNITY_VIRTUALIZER_REACT_OPTIONS, measureCommunityVirtualizerElement, observeCommunityVirtualizerRect } from "@/hooks/community/virtualizer-react-options"
 import {
   useHorizontalOverflowRail,
-} from "@/components/horizontal-overflow-rail"
-import { Avatar } from "../avatar"
+} from "@/components/layout/horizontal-overflow-rail"
+import { Avatar } from "../community-avatar"
 import { MemberIdentityRow } from "../members/member-identity-row"
 import type { OpenProfile } from "../social/profile-types"
-import { AttachmentCard } from "./attachment-card"
-import { MessageBody } from "./message-body"
-import { MessageBlockActionsContext } from "./message-block-action-bar"
-import { MessageImageAttachment } from "./message-image-attachment"
+import { AttachmentCard } from "./media/attachment-card"
+import { MessageBody } from "./markdown/message-body"
+import { MessageBlockActionsContext } from "./markdown/message-block-action-bar"
+import { MessageImageAttachment } from "./media/message-image-attachment"
 import type { MessagePerspective } from "./message-presentation-types"
 
 const HOLD_MS = 450

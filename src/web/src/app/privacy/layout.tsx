@@ -1,5 +1,5 @@
-import { ThemeToggle } from "@/components/theme-toggle";
-import { PublicLayout } from "@/components/public-layout";
+import { ThemeToggle } from "@/components/theme/theme-toggle";
+import { PublicLayout } from "@/components/layout/public-layout";
 
 export default function PrivacyLayout({
   children,

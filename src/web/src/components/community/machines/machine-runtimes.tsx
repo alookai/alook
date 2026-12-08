@@ -3,7 +3,7 @@
 import { useState, type CSSProperties } from "react"
 import type { CommunityMachineRuntime } from "@alook/shared"
 import { Check, ChevronDown, CircleAlert, Copy } from "@/components/icons/lucide";
-import { ProviderLogo } from "@/components/provider-logo"
+import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { Button } from "@/components/ui/button"

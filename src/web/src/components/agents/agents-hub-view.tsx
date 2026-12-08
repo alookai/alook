@@ -12,7 +12,7 @@ import {
   serializeJsonLd,
 } from "@/components/marketing/directory-shell"
 import shared from "@/components/marketing/directory-pages.module.css"
-import { ProviderLogo } from "@/components/provider-logo"
+import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"

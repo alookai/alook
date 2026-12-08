@@ -49,7 +49,7 @@ function passthrough(name: string) {
 }
 vi.mock("./create-bot-sheet", () => ({ CreateBotSheet: passthrough("create-sheet") }))
 vi.mock("./edit-bot-sheet", () => ({ EditBotSheet: passthrough("edit-sheet") }))
-vi.mock("./bot-activity-modal", () => ({ BotActivityModal: passthrough("activity-modal") }))
+vi.mock("./bot-activity-dialog", () => ({ BotActivityModal: passthrough("activity-modal") }))
 vi.mock("./bug-report-dialog", () => ({
   BugReportDialog: (props: { bot: Pick<BotSummary, "id" | "name"> }) => {
     bugReportDialogMock(props)
@@ -57,7 +57,7 @@ vi.mock("./bug-report-dialog", () => ({
   },
 }))
 vi.mock("@/components/avatar", () => ({ AgentAvatar: () => React.createElement("span", {}) }))
-vi.mock("@/components/provider-logo", () => ({ ProviderLogo: () => React.createElement("span", {}) }))
+vi.mock("@/components/brand/provider-logo", () => ({ ProviderLogo: () => React.createElement("span", {}) }))
 vi.mock("@/components/ui/dropdown-menu", () => ({
   DropdownMenu: passthrough("dm"),
   DropdownMenuContent: passthrough("dmc"),

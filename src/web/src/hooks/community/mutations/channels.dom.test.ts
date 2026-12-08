@@ -10,7 +10,7 @@ import { captureCommunityLiveSnapshotToken, publishCommunityLiveSnapshot } from 
 import { communityKeys } from "@/lib/query-keys"
 import { UNCATEGORIZED_CATEGORY_ID } from "@alook/shared"
 import * as commands from "./channels"
-import { useChannelTree } from "@/components/community/channels/use-channel-tree"
+import { useChannelTree } from "@/components/community/channels/sidebar/use-channel-tree"
 import type { ServerDetail } from "../use-servers"
 
 const api = vi.fn()

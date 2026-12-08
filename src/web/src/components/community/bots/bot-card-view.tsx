@@ -1,7 +1,7 @@
 import type { MouseEvent, ReactNode } from "react"
 import { formatModelLabel } from "@alook/shared"
 import { AgentAvatar } from "@/components/avatar"
-import { ProviderLogo } from "@/components/provider-logo"
+import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Card } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
 import { formatAwakeDuration } from "@/lib/community/format-time"

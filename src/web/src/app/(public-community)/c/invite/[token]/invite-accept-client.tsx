@@ -17,7 +17,7 @@ import { requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
 import { isAbortError } from "@/lib/errors"
 import { CommunityResourceError, ApiError } from "@/lib/errors"
 import { ServerIcon } from "@/components/community/server-icon"
-import { Avatar } from "@/components/community/avatar"
+import { Avatar } from "@/components/community/community-avatar"
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { tid } from "@/lib/community/testids"
 

@@ -25,7 +25,7 @@ vi.mock("@/hooks/community/use-server-panels", async original => ({ ...await ori
 vi.mock("@/hooks/community/use-bots", async original => ({ ...await original<typeof import("@/hooks/community/use-bots")>(), useBots: () => ({ bots: [] }) }))
 vi.mock("@/hooks/community/use-billing", () => ({ useBilling: () => ({}) }))
 vi.mock("@/components/community/billing/billing-sheet", () => ({ BillingContent: () => null }))
-vi.mock("@/components/community/channels/channel-sidebar-tree-owner", () => ({ ChannelSidebarRevealBoundary: ({ onOpenSettings }: { onOpenSettings?: () => void }) => <button onClick={() => onOpenSettings?.()}>Open server settings</button> }))
+vi.mock("@/components/community/channels/sidebar/channel-sidebar-tree-owner", () => ({ ChannelSidebarRevealBoundary: ({ onOpenSettings }: { onOpenSettings?: () => void }) => <button onClick={() => onOpenSettings?.()}>Open server settings</button> }))
 
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (error: unknown) => void

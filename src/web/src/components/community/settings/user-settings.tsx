@@ -20,7 +20,7 @@ import {
   getPersistedCacheSizeBytes,
 } from "@/lib/query-persister"
 import { tid } from "@/lib/community/testids"
-import { Avatar } from "../avatar"
+import { Avatar } from "../community-avatar"
 import { StatusEditor, hasStatus } from "../social/status-editor"
 import {
   SETTINGS_LOGOUT_CLASS,

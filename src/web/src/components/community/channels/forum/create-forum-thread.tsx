@@ -1,0 +1,266 @@
+"use client"
+
+import { Input } from "@/components/ui/input"
+import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store";
+import { useCallback, useRef, useMemo, useEffect, useState } from "react"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
+import type { UploadFileArgs, UploadFileResult } from "@/lib/community/media/attachment-upload"
+import { PlusCircle, Upload, X } from "@/components/icons/lucide";
+import { Button } from "@/components/ui/button"
+import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
+import { IconButton } from "@/components/ui/icon-button"
+import { Kbd } from "@/components/ui/kbd"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
+import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { onEnterSubmit } from "@/lib/ime"
+import { toastApiError } from "@/lib/api/client"
+import { MAX_CHANNEL_NAME_LENGTH, type MentionType } from "@alook/shared"
+import {
+  Composer,
+  type ComposerHandle,
+  type ComposerProps,
+  type SendAttachment,
+} from "../../messages/composer/composer"
+import type { Member } from "@/lib/community/models/people"
+import { useUploadFile } from "@/hooks/community/mutations/uploads"
+import { zipUploadResultsWithDimensions } from "@/lib/community/media/attachment-upload"
+
+function ForumThreadAddMenu({ onUpload }: { onUpload: () => void }) {
+  const hoverCapable = useHoverCapable()
+  const triggerButton = (
+    <Button variant="ghost" size="icon"
+      type="button"
+      className="grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+      aria-label="Add"
+    />
+  )
+  return (
+    <DropdownMenu>
+      {hoverCapable ? (
+        <Tooltip>
+          <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
+            <PlusCircle className="size-5" />
+          </DropdownMenuTrigger>
+          <TooltipContent>Add attachment</TooltipContent>
+        </Tooltip>
+      ) : (
+        <DropdownMenuTrigger render={triggerButton}>
+          <PlusCircle className="size-5" />
+        </DropdownMenuTrigger>
+      )}
+      <DropdownMenuContent side="top" align="start" className="w-44">
+        <DropdownMenuItem onClick={onUpload}>
+          <Upload className="size-4" /> Upload a File
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+// A forum post's body IS the first message in its thread — content plus any
+// attachments and the audience-broadcast `mentionType` extracted from the body
+// text. Tags are added AFTER creation from the post card's tag dialog, not here.
+export type NewForumThread = {
+  assertActive?: (() => void) & { signal: AbortSignal }
+  nonce: string
+  name: string
+  content: string
+  attachments?: UploadFileResult[]
+  mentionType?: MentionType
+}
+
+function forumTitleDraftKey(forumChannelId: string): string {
+  return `c-forum-title:${forumChannelId}`
+}
+
+function readForumTitleDraft(forumChannelId: string): string {
+  if (typeof sessionStorage === "undefined") return ""
+  try {
+    return sessionStorage.getItem(forumTitleDraftKey(forumChannelId)) ?? ""
+  } catch {
+    return ""
+  }
+}
+
+function writeForumTitleDraft(forumChannelId: string, value: string): void {
+  if (typeof sessionStorage === "undefined") return
+  try {
+    const key = forumTitleDraftKey(forumChannelId)
+    if (value) sessionStorage.setItem(key, value)
+    else sessionStorage.removeItem(key)
+  } catch {
+    // Ignore storage quota / privacy mode failures.
+  }
+}
+
+export function CreateForumThread({
+  forumChannelId,
+  members,
+  mentionCandidates,
+  onCancel,
+  onCreatePost,
+}: {
+  // The parent forum channel's id — used as the upload target so R2 objects
+  // live under the same access-scope as the post.
+  forumChannelId: string
+  members: Member[]
+  mentionCandidates?: ComposerProps["mentionCandidates"]
+  onCancel: () => void
+  // Async — the page owns the mutation call + `enterThread` navigation. This
+  // handler either resolves (success — child clears its state) or rejects
+  // (failure — child toasts and preserves state for retry).
+  onCreatePost: (post: NewForumThread) => Promise<void>
+}) {
+  const [title, setTitleState] = useState(() => readForumTitleDraft(forumChannelId))
+  const setTitle = useCallback((next: string) => {
+    setTitleState(next)
+    writeForumTitleDraft(forumChannelId, next)
+  }, [forumChannelId, setTitleState])
+  const [bodyHasContent, setBodyHasContent] = useAtom(useCreateAtom(false))
+  const client = useQueryClient()
+  const scopeId = useMemo(() => crypto.randomUUID(), [])
+  const source = useCommunityViewSource(`forum-compose:${scopeId}`)
+  const nonce = useCreateStore({ value: crypto.randomUUID() })
+  const bodyComposerRef = useRef<ComposerHandle>(null)
+  const uploadFile = useUploadFile({ gcTime: Infinity })
+  const key = ["community", "forum-compose", scopeId]
+  const canSubmit = title.trim().length > 0 && bodyHasContent
+  const clearUploadReceipts = useCallback(() => {
+    for (const mutation of client.getMutationCache().findAll({ mutationKey: ["community", "file-upload"], predicate: (mutation) => (mutation.state.variables as UploadFileArgs | undefined)?.receiptScope === scopeId })) client.getMutationCache().remove(mutation)
+  }, [client, scopeId])
+  useEffect(() => () => clearUploadReceipts(), [clearUploadReceipts])
+  const command = useMutation({ mutationKey: key, gcTime: 0,
+    mutationFn: async ({ markdown, title, attachments, mentionType, nonce, original }: { markdown: string; title: string; attachments: SendAttachment[]; mentionType?: MentionType; nonce: string; original: ReturnType<typeof source.capture> }) => {
+      original()
+      const results = await Promise.all(attachments.map(async (attachment) => {
+        const cached = client.getMutationCache().findAll({ mutationKey: ["community", "file-upload"], status: "success", predicate: (mutation) => {
+          const input = mutation.state.variables as UploadFileArgs | undefined
+          return input?.receiptScope === scopeId && input.file === attachment.file && input.width === attachment.width && input.height === attachment.height && input.assertActive?.signal === original.signal
+        } }).at(-1)?.state.data as UploadFileResult | undefined
+        if (cached) return cached
+        return uploadFile.mutateAsync({ target: { channelId: forumChannelId }, receiptScope: scopeId, assertActive: original, ...attachment })
+      }))
+      original()
+      const uploaded = zipUploadResultsWithDimensions(results, attachments)
+      await onCreatePost({ nonce, name: title, content: markdown, attachments: uploaded.length ? uploaded : undefined, mentionType, assertActive: original })
+      return null
+    },
+    onSuccess: (_result, input) => {
+      try { input.original() } catch { return }
+      clearUploadReceipts()
+      nonce.setState(() => ({ value: crypto.randomUUID() }))
+      bodyComposerRef.current?.resetAfterSubmit()
+      setTitle("")
+    },
+    onError: (error, input) => toastApiError(error, "Failed to create post", input.original),
+  })
+  const isSubmitting = command.isPending
+  const dirty = title.trim().length > 0 || bodyHasContent
+  const closeGuard = useUnsavedCloseGuard({
+    dirty,
+    disabled: isSubmitting,
+    onClose: () => {
+      writeForumTitleDraft(forumChannelId, "")
+      bodyComposerRef.current?.resetAfterSubmit()
+      source.retire()
+      onCancel()
+    },
+  })
+  const onCancelGuarded = () => {
+    if (client.getMutationCache().findAll({ mutationKey: key, status: "pending" }).length) return
+    closeGuard.requestClose()
+  }
+  const focusBody = () => bodyComposerRef.current?.focusEditor()
+  const doSubmit = async (markdown: string, attachments: SendAttachment[] | undefined, mentionType: MentionType | undefined) => {
+    if (!canSubmit || client.getMutationCache().findAll({ mutationKey: key, status: "pending" }).length) return
+    const original = source.capture()
+    original()
+    try { await command.mutateAsync({ markdown, title: title.trim(), attachments: attachments ?? [], mentionType, nonce: nonce.get().value, original }) } catch {}
+  }
+
+  const handleBodySubmit = (markdown: string, attachments: SendAttachment[] | undefined, mentionType: MentionType | undefined) => {
+    void doSubmit(markdown, attachments, mentionType)
+  }
+
+  return (
+    <>
+      <div
+        role="region"
+        aria-label="Create post"
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && !e.defaultPrevented) {
+            e.stopPropagation()
+            onCancelGuarded()
+          }
+        }}
+        className="alook-tray-enter origin-top flex w-full min-w-0 shrink-0 flex-col border-b border-border px-4 py-3"
+      >
+        <div className="flex items-center gap-2 px-2">
+          <Input variant="frameless"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onKeyDown={(event) => onEnterSubmit(focusBody, { onEscape: onCancelGuarded })(event)}
+            placeholder="New post"
+            autoFocus
+            maxLength={MAX_CHANNEL_NAME_LENGTH}
+            className="w-full min-w-0 bg-transparent text-2xl font-semibold outline-none placeholder:text-muted-foreground"
+          />
+          <IconButton variant="ghost" size="icon-sm"
+            type="button"
+            onClick={onCancelGuarded}
+            className="grid size-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+            tooltip="Cancel post"
+          >
+            <X className="size-5" />
+          </IconButton>
+        </div>
+        <Composer
+          sendContract="deferred"
+          ref={bodyComposerRef}
+          mode="forumThreadBody"
+          hideEmoji
+          hideAttach
+          channel=""
+          context="channel"
+          members={members}
+          mentionCandidates={mentionCandidates}
+          channelRefCandidates={[]}
+          placeholder="What do you want to discuss?"
+          draftKey={`forum-post:${forumChannelId}`}
+          onDeferredSubmit={handleBodySubmit}
+          onDirty={setBodyHasContent}
+        />
+        <div className="mt-2 flex items-center gap-3">
+          <ForumThreadAddMenu onUpload={() => bodyComposerRef.current?.openFilePicker()} />
+          <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+            <Kbd>⌘/Ctrl</Kbd>
+            <span>+</span>
+            <Kbd>⏎</Kbd>
+          </span>
+          <Button
+            size="sm"
+            onClick={() => bodyComposerRef.current?.submitNow()}
+            disabled={!canSubmit || isSubmitting}
+          >
+            {isSubmitting ? "Creating…" : "Create post"}
+          </Button>
+        </div>
+      </div>
+      {dirty || closeGuard.confirmOpen ? (
+        <UnsavedChangesDialog
+          open={closeGuard.confirmOpen}
+          onKeepEditing={closeGuard.cancelDiscard}
+          onDiscard={closeGuard.confirmDiscard}
+        />
+      ) : null}
+    </>
+  )
+}

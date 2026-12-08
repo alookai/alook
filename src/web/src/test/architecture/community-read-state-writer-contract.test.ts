@@ -124,9 +124,9 @@ describe("human account read-state writer contract", () => {
   })
 
   it("adapts forum cards into generic message rows and leaves navigation write-free", () => {
-    const forumView = source("src/web/src/components/community/channels/forum-view.tsx")
-    const forumPostItem = source("src/web/src/components/community/channels/forum-post-item.tsx")
-    const forumSurface = source("src/web/src/components/community/channels/forum-surface.tsx")
+    const forumView = source("src/web/src/components/community/channels/forum/forum-view.tsx")
+    const forumPostItem = source("src/web/src/components/community/channels/forum/forum-post-item.tsx")
+    const forumSurface = source("src/web/src/components/community/channels/forum/forum-surface.tsx")
     expect(forumSurface).toContain("useTimelineReadObserver")
     expect(forumView).toContain("<ForumPostItem")
     expect(forumPostItem).toContain("data-msg-id={p.openerMessageId || undefined}")

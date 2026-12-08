@@ -1,19 +1,19 @@
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@/components/analytics-consent", () => ({
+vi.mock("@/components/runtime/analytics-consent", () => ({
   AnalyticsConsent: "analytics-consent",
 }));
 
-vi.mock("@/components/service-worker-registration", () => ({
+vi.mock("@/components/runtime/service-worker-registration", () => ({
   ServiceWorkerRegistration: "public-service-worker-registration",
 }));
 
-vi.mock("@/components/theme-color-sync", () => ({
+vi.mock("@/components/theme/theme-color-sync", () => ({
   ThemeColorSync: "theme-color-sync",
 }));
 
-vi.mock("@/components/theme-provider", () => ({
+vi.mock("@/components/theme/theme-provider", () => ({
   ThemeProvider: "theme-provider",
 }));
 

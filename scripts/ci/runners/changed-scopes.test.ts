@@ -351,14 +351,14 @@ describe("canonical execution plan", () => {
     expect(matrix.include.flatMap((entry) => entry.specs)).toEqual(expect.arrayContaining(
       consumers.map((spec) => `src/test/e2e-ui/${spec}`),
     ))
-    expect(plan(["src/web/src/components/community/shell/user-bar.tsx", path]).ui.specs).toEqual(["all"])
+    expect(plan(["src/web/src/components/community/shell/user-bar/user-bar.tsx", path]).ui.specs).toEqual(["all"])
     const main = plan([path], { mainSmoke: true })
     expect(main.execution_mode).toBe("main-smoke")
     expect(main.ui.specs).toEqual([...loadScopeManifest().ui.contracts.smoke].sort())
   })
 
   it.each([
-    ["src/web/src/components/authenticated-context-menu-boundary.tsx", "01-auth.spec.ts"],
+    ["src/web/src/components/runtime/authenticated-context-menu-boundary.tsx", "01-auth.spec.ts"],
     ["src/web/src/app/(auth)/sign-in/sign-in-client.tsx", "10-eject-nav-auth.spec.ts"],
     ["src/web/src/components/download/download-current-platform.tsx", "19-marketing-seo.spec.ts"],
     ["src/web/src/app/(home)/page.tsx", "19-marketing-seo.spec.ts"],
@@ -384,7 +384,7 @@ describe("canonical execution plan", () => {
   })
 
   it("selects the complete history continuity journey for ordinary message changes", () => {
-    const result = plan(["src/web/src/components/community/messages/composer-accessory-rail.tsx"])
+    const result = plan(["src/web/src/components/community/messages/composer/composer-accessory-rail.tsx"])
     expect(result.full).toBe(false)
     expect(result.ui.specs).not.toContain("all")
     expect(result.ui.specs).toContain("55-history-reading-continuity.spec.ts")
@@ -393,7 +393,7 @@ describe("canonical execution plan", () => {
   })
 
   it("unions localized UI features with key journeys without selecting unrelated browser groups", () => {
-    const source = "src/web/src/components/community/shell/user-bar.tsx"
+    const source = "src/web/src/components/community/shell/user-bar/user-bar.tsx"
     const result = plan([source])
     expect(result.full).toBe(false)
     expect(result.ui.specs).toEqual(expect.arrayContaining([
@@ -411,11 +411,11 @@ describe("canonical execution plan", () => {
   })
 
   it.each([
-    ["src/web/src/components/community/shell/server-rail.tsx", "37-server-rail-dnd.spec.ts"],
+    ["src/web/src/components/community/shell/rail/server-rail.tsx", "37-server-rail-dnd.spec.ts"],
     ["src/web/src/hooks/community/use-server-rail-active-tab.ts", "40-account-unread-and-rail.spec.ts"],
-    ["src/web/src/components/community/channels/create-forum-thread.tsx", "09-forum-thread.spec.ts"],
+    ["src/web/src/components/community/channels/forum/create-forum-thread.tsx", "09-forum-thread.spec.ts"],
     ["src/web/src/components/community/shell/community-shell-layout.tsx", "45-desktop-thread-split-view.spec.ts"],
-    ["src/web/src/components/community/channels/dm-view.tsx", "65-group-dm.spec.ts"],
+    ["src/web/src/components/community/channels/dm/dm-view.tsx", "65-group-dm.spec.ts"],
     ["src/web/src/components/community/bots/bot-list-card.tsx", "30-bot-lifecycle-audit-modal.spec.ts"],
     ["src/web/src/components/community/settings/create-server-dialog.tsx", "06-channel-member-admin.spec.ts"],
     ["src/web/src/app/discord-alternative/page.tsx", "19-marketing-seo.spec.ts"],
@@ -440,7 +440,7 @@ describe("canonical execution plan", () => {
     expect(api.jobs.db_query_check).toBe(true)
 
     const mixed = plan([
-      "src/web/src/components/community/shell/server-rail.tsx",
+      "src/web/src/components/community/shell/rail/server-rail.tsx",
       "src/web/src/app/api/community/billing/route.ts",
     ])
     expect(mixed.jobs.storybook_audit).toBe(true)
@@ -462,12 +462,12 @@ describe("canonical execution plan", () => {
     const nativeTasks = nativeFacts(modified(spec))
     const uiPlan = (changes) => createExecutionPlan(changes, { nativeTasks })
     expect(uiPlan(modified(spec)).ui.specs).toContain("12-friends.spec.ts")
-    expect(uiPlan(modified("src/web/src/components/community/shell/user-bar.test.ts")).ui.specs).toEqual([])
+    expect(uiPlan(modified("src/web/src/components/community/shell/user-bar/user-bar.test.ts")).ui.specs).toEqual([])
     for (const path of [
       "src/web/src/test/e2e-ui/_fixtures/actions.ts",
       "src/web/src/test/e2e-ui/community-cache-first-warm-reload.journey.ts",
       "src/web/src/lib/community/community-db/sync.ts",
-      "src/web/src/components/community/messages/message-list.tsx",
+      "src/web/src/components/community/messages/list/message-list.tsx",
       "src/web/src/app/api/community/channels/[id]/messages/route.ts",
       "src/web/src/app/globals.css",
       "src/shared/src/schema.ts",
@@ -492,7 +492,7 @@ describe("canonical execution plan", () => {
   })
 
   it("runs the complete small main smoke set without repeating full package or platform suites", () => {
-    const result = plan(["src/web/src/components/community/shell/user-bar.tsx"], { mainSmoke: true })
+    const result = plan(["src/web/src/components/community/shell/user-bar/user-bar.tsx"], { mainSmoke: true })
     const manifest = loadScopeManifest()
     expect(result.execution_mode).toBe("main-smoke")
     expect(result.suites.smoke).toEqual(manifest.smoke_tests)
@@ -507,7 +507,7 @@ describe("canonical execution plan", () => {
     expect(result.coverage.required_changed_files).toEqual([])
     expect(validateExecutionPlan(result)).toEqual(result)
     expect(projectPlan(result).smoke_test_files).toBe(JSON.stringify(manifest.smoke_tests))
-    expect(plan(["src/web/src/components/community/shell/user-bar.test.ts"], { mainSmoke: true }).ui.specs).toEqual([])
+    expect(plan(["src/web/src/components/community/shell/user-bar/user-bar.test.ts"], { mainSmoke: true }).ui.specs).toEqual([])
     expect(plan(["src/web/blog/src/content/example.mdx"], { mainSmoke: true }).ui.specs).toEqual(manifest.ui.contracts.blog)
   })
 
@@ -708,7 +708,7 @@ describe("canonical execution plan", () => {
     expect(webPageHtml.suites.linux).toEqual(["page-host"])
     expect(webPageHtml.jobs.test_linux).toBe(true)
 
-    const webPageSheet = plan(["src/web/src/components/community/messages/open-artifact-sheet.tsx"])
+    const webPageSheet = plan(["src/web/src/components/community/messages/media/open-artifact-sheet.tsx"])
     expect(webPageSheet.suites.linux).toEqual(["page-host"])
     expect(webPageSheet.jobs.test_linux).toBe(true)
 
@@ -1298,7 +1298,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
   describe("workflow scope events", () => {
     let fixture: ReturnType<typeof gitDiffFixture>
     beforeAll(() => {
-      fixture = gitDiffFixture("src/web/src/components/community/shell/user-bar.tsx")
+      fixture = gitDiffFixture("src/web/src/components/community/shell/user-bar/user-bar.tsx")
     })
     afterAll(() => { fixture?.cleanup() })
 

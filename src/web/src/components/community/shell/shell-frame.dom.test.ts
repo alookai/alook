@@ -11,12 +11,12 @@ import { useCommunityRuntime, getCommunityRuntime } from "@/stores/community/run
 import { communityKeys } from "@/lib/query-keys"
 import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"
 import { CommunityShellLayout } from "./community-shell-layout"
-import { UserBarExtensionSlot } from "./user-bar-extension-slot"
+import { UserBarExtensionSlot } from "./user-bar/user-bar-extension-slot"
 import { useCommunityRouteFrame } from "./community-route-context"
 import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
 import type { ShellFrameView } from "./shell-frame-view"
-import type { useShellInboxController } from "./use-shell-inbox-controller"
+import type { useShellInboxController } from "./inbox/use-shell-inbox-controller"
 
 const mocks = vi.hoisted(() => {
   const serverCache = new Set<string>()
@@ -140,16 +140,16 @@ vi.mock("@/lib/community-db/projections", async (importOriginal) => ({ ...await 
   useServerTreeProjection: () => mocks.projectedServer.current,
   useRouteChannelProjection: () => mocks.projectedChannel.current,
 }))
-vi.mock("./use-shell-rail-controller", () => ({
+vi.mock("./rail/use-shell-rail-controller", () => ({
   useShellRailController: (options: unknown) => {
     mocks.railOptions(options)
     return mocks.rail
   },
 }))
-vi.mock("./use-shell-profile-controller", () => ({
+vi.mock("./user-bar/use-shell-profile-controller", () => ({
   useShellProfileController: () => mocks.profile,
 }))
-vi.mock("./use-shell-inbox-controller", () => ({
+vi.mock("./inbox/use-shell-inbox-controller", () => ({
   useShellInboxController: (options: Parameters<typeof useShellInboxController>[0]) => {
     mocks.inboxOptions(options)
     const inbox = useInboxAutoCollapse(options)
@@ -161,7 +161,7 @@ vi.mock("./use-shell-inbox-controller", () => ({
     return mocks.lifecycle ? { ...inbox, onOpenChange } : mocks.inbox
   },
 }))
-vi.mock("./use-shell-daemon-update-controller", () => ({
+vi.mock("./user-bar/use-shell-daemon-update-controller", () => ({
   useShellDaemonUpdateController: () => mocks.daemonUpdate,
 }))
 vi.mock("./shell-frame-view", () => ({

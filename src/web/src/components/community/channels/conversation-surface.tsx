@@ -1,11 +1,11 @@
 "use client"
 
 import type { ComponentProps, HTMLAttributes, ReactNode } from "react"
-import { MessageList } from "@/components/community/messages/message-list"
+import { MessageList } from "@/components/community/messages/list/message-list"
 import {
   ConversationFooterShell,
   ConversationFooterSlotProvider,
-} from "@/components/community/messages/conversation-footer-shell"
+} from "@/components/community/messages/composer/conversation-footer-shell"
 import { ConversationActivityContext, useConversationPresentation } from "@/contexts/view-activity"
 import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { tid } from "@/lib/community/testids"

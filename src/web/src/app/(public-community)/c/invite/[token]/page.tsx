@@ -1,5 +1,5 @@
 import type { Metadata } from "next"
-import { SignupTracker } from "@/components/signup-tracker"
+import { SignupTracker } from "@/components/runtime/signup-tracker"
 import { InviteAcceptClient } from "./invite-accept-client"
 
 export const metadata: Metadata = {

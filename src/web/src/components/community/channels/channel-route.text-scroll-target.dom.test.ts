@@ -8,8 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ChannelRoute } from "./channel-route"
 import { ThreadSplitView } from "./thread-split-view"
 import { useChannelRouteModel } from "@/hooks/community/use-channel-route-model"
-import { ForumChannelSurface } from "./forum-channel-surface"
-import { MessageList } from "../messages/message-list"
+import { ForumChannelSurface } from "./forum/forum-channel-surface"
+import { MessageList } from "../messages/list/message-list"
 import { useChannelMemberViewModel } from "../members/channel-member-view-model"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
 import type { ConversationNavigationTarget } from "@/lib/community/navigation/conversation-navigation-warmup"
@@ -176,18 +176,18 @@ vi.mock("@/components/community/channels/channel-header", () => ({
   ChannelHeaderSkeleton: ({ kind = "text" }: { kind?: string }) =>
     React.createElement("div", { "data-testid": "channel-header-skeleton", "data-kind": kind }),
 }))
-vi.mock("@/components/community/messages/message-list", () => ({ MessageList: vi.fn(() => null) }))
-vi.mock("@/components/community/messages/message-list-view", () => ({
+vi.mock("@/components/community/messages/list/message-list", () => ({ MessageList: vi.fn(() => null) }))
+vi.mock("@/components/community/messages/list/message-list-view", () => ({
   MessageListSkeleton: () => React.createElement("div", { "data-message-list-skeleton": true }),
 }))
-vi.mock("@/components/community/messages/composer", () => ({
+vi.mock("@/components/community/messages/composer/composer", () => ({
   Composer: ({ draftKey }: { draftKey: string }) => React.createElement("textarea", { "data-draft-key": draftKey }),
   ComposerSkeleton: () => null,
 }))
-vi.mock("@/components/community/channels/forum-view", () => ({
+vi.mock("@/components/community/channels/forum/forum-view", () => ({
   ForumViewSkeleton: () => React.createElement("div", { "data-testid": "forum-view-skeleton" }),
 }))
-vi.mock("@/components/community/channels/forum-channel-surface", () => ({
+vi.mock("@/components/community/channels/forum/forum-channel-surface", () => ({
   ForumChannelSurface: vi.fn(() => null),
 }))
 vi.mock("@/components/community/members/channel-member-view-model", () => ({

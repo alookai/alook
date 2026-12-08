@@ -1,0 +1,160 @@
+import { Button } from "@/components/ui/button"
+import { DateDivider, NewDivider } from "../../dividers"
+import { EntityIcon } from "../../entity-icon"
+import { tid } from "@/lib/community/testids"
+import { BotErrorFoldRow } from "../bot-error-card"
+import { MessageRow } from "../message-row"
+import { MutedSystemEventFoldRow, MutedSystemEventRow } from "../muted-system-event"
+import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/messages/message-list-items"
+import type { MessageListController } from "./message-list-controller"
+import type { ResolvedMessageListProps } from "./message-list-types"
+
+export function renderMessageListHero(props: ResolvedMessageListProps) {
+  return props.hero ?? (
+    <>
+      <div data-slot="message-list-hero-icon" className="mt-4 mb-2 grid size-12 place-items-center rounded-full bg-muted/60">
+        <EntityIcon
+          kind={props.kind}
+          className={props.kind === "thread" ? "size-5 text-muted-foreground" : "text-xl text-muted-foreground"}
+        />
+      </div>
+      <h2 className="text-2xl font-semibold leading-tight">{props.channel}</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Beginning of the channel. Say hello, share what you&apos;re working on, or drop a link.
+      </p>
+    </>
+  )
+}
+
+export function renderMessageListRow(
+  item: FlatItem,
+  props: ResolvedMessageListProps,
+  controller: MessageListController,
+) {
+  if (item.kind === "leading") {
+    if (item.hidden) return null
+    return (
+      <div className="flow-root" data-message-row-key={item.key}>
+        <div className="flex flex-col gap-2 py-4">
+          {!props.historyStartKnown ? (
+            <div className="flex h-8 items-center justify-center text-xs text-muted-foreground">
+              {props.isFetchingOlder ? <span role="status">Loading older messages…</span> : props.olderLoadError ? (
+                <div role="alert" className="flex items-center gap-2">
+                  <span>Could not load older messages.</span>
+                  <Button variant="outline" size="sm" onClick={controller.retryOlder}>Retry</Button>
+                </div>
+              ) : null}
+            </div>
+          ) : renderMessageListHero(props)}
+        </div>
+      </div>
+    )
+  }
+  if (item.kind === "trailing") {
+    return (
+      <div className="flow-root py-4" data-message-row-key={item.key}>
+        <div className="flex h-8 items-center justify-center text-xs text-muted-foreground">
+          {props.isFetchingNewer ? <span role="status">Loading newer messages…</span> : props.newerLoadError ? (
+            <div role="alert" className="flex items-center gap-2">
+              <span>Could not load newer messages.</span>
+              <Button variant="outline" size="sm" onClick={controller.retryNewer}>Retry</Button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    )
+  }
+  if (item.kind === "divider") {
+    return (
+      <div className="flow-root py-2 *:my-0" data-message-row-key={item.key} data-message-divider-for={item.messageId}>
+        {item.newDivider ? <NewDivider dateLabel={item.dateLabel} /> : <DateDivider label={item.dateLabel!} />}
+      </div>
+    )
+  }
+  if (item.kind === "bot_error_fold") {
+    return (
+      <div
+        className="flow-root"
+        style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+        data-message-row-key={item.key}
+      >
+        <BotErrorFoldRow
+          count={item.count}
+          expanded={item.expanded}
+          collapseAll={item.collapseAll}
+          dateRangeLabel={item.dateRangeLabel}
+          groupId={item.groupId}
+          memberIds={item.memberIds}
+          onToggleGroup={controller.toggleBotErrorGroup}
+        />
+      </div>
+    )
+  }
+  if (item.kind === "private_event_fold") {
+    return (
+      <div
+        className="flow-root"
+        style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+        data-message-row-key={item.key}
+      >
+        <MutedSystemEventFoldRow
+          count={item.count}
+          expanded={item.expanded}
+          groupId={item.groupId}
+          onToggleGroup={controller.togglePrivateEventGroup}
+        />
+      </div>
+    )
+  }
+  if (item.kind === "private_event") {
+    return (
+      <div
+        className="flow-root"
+        style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }}
+        data-message-row-key={item.key}
+      >
+        <MutedSystemEventRow event={item.event} />
+      </div>
+    )
+  }
+  return (
+    <div className="flow-root" style={{ paddingBlock: `${item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px ${item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX}px` }} data-message-row-key={item.key}>
+        <div className="flow-root" data-msg-id={item.m.id} data-testid={tid.message(item.m.id)}>
+          <MessageRow
+            m={item.m}
+            bodyKey={item.key}
+            hoverCapable={props.hoverCapable}
+            viewerUserId={props.viewerUserId}
+            onSubmitDecisionCard={item.m.decisionCard ? props.onSubmitDecisionCard : undefined}
+            liveRespondedUserIds={item.m.decisionCard ? props.replierUserIdsByMessageId?.get(item.m.id) : undefined}
+            pinned={props.pinnedIds?.has(item.m.id)}
+            highlighted={controller.jumped === item.m.id}
+            onOpenThread={props.onOpenThread}
+            onOpenProfile={props.onOpenProfile}
+            onToggleReactionId={props.onToggleReaction}
+            onReactId={props.onReact}
+            onReplyId={props.onReply}
+            onQuoteBlockId={props.onQuoteBlock}
+            mentionText={item.m.authorId
+              ? props.resolveAuthorMentionText?.(item.m.authorId) ?? undefined
+              : undefined}
+            onInsertMentionText={props.onInsertMentionText}
+            onPinId={props.onPin}
+            onMarkId={props.onMark}
+            onCreateThreadId={props.onCreateThread}
+            onCopyId={props.onCopy}
+            onRetryId={props.onRetry}
+            onDismissId={props.onDismiss}
+            onJumpToId={controller.jumpTo}
+            onPreviewImage={props.onPreviewImage}
+            onPreviewAttachment={props.onPreviewAttachment}
+            resolveUserName={props.resolveUserName}
+            selectMode={controller.selectMode}
+            selected={controller.selectedIds.has(item.m.id)}
+            onToggleSelectId={controller.onToggleSelectId}
+            onEnterSelectId={controller.onEnterSelectId}
+          />
+        </div>
+    </div>
+  )
+}

@@ -8,7 +8,7 @@ import {
   type DailyQuotaHistoryEntry,
   type QuotaLimit,
 } from "@alook/shared"
-import { ProviderLogo } from "@/components/provider-logo"
+import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Badge } from "@/components/ui/badge"
 import {
   Popover,

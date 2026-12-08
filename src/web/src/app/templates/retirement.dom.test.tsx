@@ -6,7 +6,7 @@ import { TemplateDetailClient } from "./[id]/client"
 
 vi.mock("./_components/template-account-link", () => ({ TemplateAccountLink: () => <a href="/sign-in">Get Started</a> }))
 
-vi.mock("@/components/public-layout", () => ({ PublicLayout: ({ children, rightSlot }: { children: React.ReactNode; rightSlot: React.ReactNode }) => <main>{rightSlot}{children}</main> }))
+vi.mock("@/components/layout/public-layout", () => ({ PublicLayout: ({ children, rightSlot }: { children: React.ReactNode; rightSlot: React.ReactNode }) => <main>{rightSlot}{children}</main> }))
 vi.mock("next/link", () => ({ default: ({ children, href, ...props }: React.ComponentProps<"a">) => <a href={href} {...props}>{children}</a> }))
 
 it("keeps public template content and canonical detail navigation", () => {

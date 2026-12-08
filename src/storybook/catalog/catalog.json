@@ -1718,44 +1718,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/analytics-consent.tsx",
-      "application": "Web",
-      "candidates": [
-        "AnalyticsConsent",
-        "AnalyticsPreferenceControl",
-        "ConsentButtons"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-public-pages--privacy",
-          "region": "Analytics choices in the actual privacy content; consent-button states are shared. AnalyticsConsent itself is hidden GTM/iframe instrumentation and is deliberately not mounted."
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/authenticated-context-menu-boundary.tsx",
-      "application": "Web",
-      "candidates": [
-        "AuthenticatedContextMenuBoundary",
-        "AuthenticatedContextMenuPolicyContext"
-      ],
-      "kind": "nonvisual",
-      "examples": [],
-      "reason": "Document event policy/context provider has no independent visual output; product menus retain their real visible stories."
-    },
-    {
-      "source": "src/web/src/components/authenticated-native-oauth-cleanup.tsx",
-      "application": "Web",
-      "candidates": [
-        "AuthenticatedNativeOauthCleanup"
-      ],
-      "kind": "nonvisual",
-      "examples": [],
-      "reason": "Native OAuth callback cleanup is a lifecycle effect, not a component appearance; no native login session is started here."
-    },
-    {
       "source": "src/web/src/components/avatar/agent-avatar.tsx",
       "application": "Web",
       "candidates": [
@@ -1926,6 +1888,19 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/brand/gradient-background.tsx",
+      "application": "Web",
+      "candidates": [],
+      "kind": "nonvisual",
+      "examples": [
+        {
+          "story": "web-foundations-surface-and-loading--shell",
+          "region": "Re-export of the same actual AppBackground component"
+        }
+      ],
+      "reason": "Compatibility re-export of the original AppBackground, which the Surface and loading story mounts directly; the re-export adds no independent painted UI."
+    },
+    {
       "source": "src/web/src/components/brand/hand-accent.tsx",
       "application": "Web",
       "candidates": [
@@ -1941,6 +1916,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/brand/logo.tsx",
+      "application": "Web",
+      "candidates": [
+        "Logo"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-foundations-brand-artwork--objects-and-marks",
+          "region": "Actual Logo; toolbar owns the forced preview theme"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/brand/paper-sticker.tsx",
       "application": "Web",
       "candidates": [
@@ -1951,6 +1941,35 @@
         {
           "story": "web-foundations-brand-artwork--objects-and-marks",
           "region": "Original objects, handwritten accent and sticker"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/brand/provider-logo.tsx",
+      "application": "Web",
+      "candidates": [
+        "AntigravityLogo",
+        "ClaudeLogo",
+        "CodexLogo",
+        "CopilotLogo",
+        "CursorLogo",
+        "GeminiLogo",
+        "GrokLogo",
+        "HermesLogo",
+        "KimiLogo",
+        "OpenAILogo",
+        "OpenClawLogo",
+        "OpenCodeLogo",
+        "PiLogo",
+        "ProviderLogo",
+        "QoderLogo"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-foundations-brand-artwork--objects-and-marks",
+          "region": "Provider mark row with supported provider ids"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -1974,16 +1993,31 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/avatar.tsx",
+      "source": "src/web/src/components/brand/typewriter-visual.tsx",
       "application": "Web",
       "candidates": [
-        "Avatar"
+        "TypewriterVisual"
       ],
       "kind": "composition",
       "examples": [
         {
-          "story": "web-foundations-avatars--identities",
-          "region": "Community avatar with presence ring"
+          "story": "web-pages-public-pages--error",
+          "region": "Actual typewriter artwork and failure-page paper"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/brand/typewriter-workspace-art.tsx",
+      "application": "Web",
+      "candidates": [
+        "TypewriterWorkspaceArt"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--home",
+          "region": "Alook workspace illustration on the home typewriter paper"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -2035,7 +2069,7 @@
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
     },
     {
-      "source": "src/web/src/components/community/bots/bot-activity-modal.tsx",
+      "source": "src/web/src/components/community/bots/bot-activity-dialog.tsx",
       "application": "Web",
       "candidates": [
         "BotActivityModal",
@@ -2510,40 +2544,6 @@
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
     },
     {
-      "source": "src/web/src/components/community/channels/channel-dnd.tsx",
-      "application": "Web",
-      "candidates": [
-        "ChannelDndBinding",
-        "ChannelDndContext",
-        "ChannelDndScope",
-        "ChannelDragPreviewBridge",
-        "ChannelDropContainer"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-navigation--admin",
-          "region": "Original admin channel tree: collapse/select/context menu and drag; parent owns sortable/category/drag-preview composition"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/channels/channel-drag-preview.tsx",
-      "application": "Web",
-      "candidates": [
-        "ChannelDragPreview"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-navigation--admin",
-          "region": "Original admin channel tree: collapse/select/context menu and drag; parent owns sortable/category/drag-preview composition"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/channels/channel-following-bots.tsx",
       "application": "Web",
       "candidates": [
@@ -2645,56 +2645,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/channel-sidebar-tree-owner.tsx",
-      "application": "Web",
-      "candidates": [
-        "ChannelSidebarRevealBoundary",
-        "ChannelSidebarScope",
-        "ChannelSidebarTreeOwner"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-navigation--admin",
-          "region": "Original admin channel tree: collapse/select/context menu and drag; parent owns sortable/category/drag-preview composition"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/channels/channel-sidebar.tsx",
-      "application": "Web",
-      "candidates": [
-        "ChannelSidebar",
-        "ChannelSidebarContent",
-        "ChannelSidebarSkeleton",
-        "ForumSidebarThreadRow"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-navigation--admin",
-          "region": "Original admin channel tree: collapse/select/context menu and drag; parent owns sortable/category/drag-preview composition"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/channels/channel-unread-indicator.tsx",
-      "application": "Web",
-      "candidates": [
-        "ChannelUnreadIndicator"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-navigation--glyphs-and-indicators",
-          "region": "Unread insertion-point example"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/channels/conversation-resolution-error-frame.tsx",
       "application": "Web",
       "candidates": [
@@ -2749,23 +2699,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/create-forum-thread.tsx",
-      "application": "Web",
-      "candidates": [
-        "CreateForumThread",
-        "ForumThreadAddMenu"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-conversation-surfaces--forum",
-          "region": "New post: original forum title/composer view; create command remains an explicit fixture error"
-        }
-      ],
-      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
-    },
-    {
-      "source": "src/web/src/components/community/channels/create-group-dm-dialog.tsx",
+      "source": "src/web/src/components/community/channels/dm/create-group-dm-dialog.tsx",
       "application": "Web",
       "candidates": [
         "CreateGroupDmDialog",
@@ -2781,7 +2715,7 @@
       "reason": "The authored story mounts CreateGroupDmDialog and GroupDmInviteDialog inside AccountFixtures."
     },
     {
-      "source": "src/web/src/components/community/channels/dm-header.tsx",
+      "source": "src/web/src/components/community/channels/dm/dm-header.tsx",
       "application": "Web",
       "candidates": [
         "DmHeader",
@@ -2799,7 +2733,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/dm-hero.tsx",
+      "source": "src/web/src/components/community/channels/dm/dm-hero.tsx",
       "application": "Web",
       "candidates": [
         "DmHero"
@@ -2814,7 +2748,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/dm-loading-frame.tsx",
+      "source": "src/web/src/components/community/channels/dm/dm-loading-frame.tsx",
       "application": "Web",
       "candidates": [
         "DmLoadingFrame"
@@ -2829,7 +2763,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/dm-route-error-frame.tsx",
+      "source": "src/web/src/components/community/channels/dm/dm-route-error-frame.tsx",
       "application": "Web",
       "candidates": [
         "DmRouteErrorFrame"
@@ -2844,7 +2778,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/dm-route.tsx",
+      "source": "src/web/src/components/community/channels/dm/dm-route.tsx",
       "application": "Web",
       "candidates": [
         "DeferredGroupDmParent",
@@ -2861,7 +2795,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/dm-sidebar.tsx",
+      "source": "src/web/src/components/community/channels/dm/dm-sidebar.tsx",
       "application": "Web",
       "candidates": [
         "DmRowsSkeleton",
@@ -2879,7 +2813,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/dm-view.tsx",
+      "source": "src/web/src/components/community/channels/dm/dm-view.tsx",
       "application": "Web",
       "candidates": [
         "DmView"
@@ -2894,7 +2828,40 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/forum-channel-surface.tsx",
+      "source": "src/web/src/components/community/channels/dm/group-dm-chrome.tsx",
+      "application": "Web",
+      "candidates": [
+        "GroupDmHeader",
+        "GroupDmHero",
+        "GroupDmSidePanel"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-group-dm--sidebar-header-and-pill",
+          "region": "Group DM ChannelHeader, hero, and side panel composition"
+        }
+      ],
+      "reason": "Composes ChannelHeader, GroupDmAvatar, and CommunityPanel around useGroupDmView for temporary group chats; its header and avatar visuals render in the Group DM story."
+    },
+    {
+      "source": "src/web/src/components/community/channels/forum/create-forum-thread.tsx",
+      "application": "Web",
+      "candidates": [
+        "CreateForumThread",
+        "ForumThreadAddMenu"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-conversation-surfaces--forum",
+          "region": "New post: original forum title/composer view; create command remains an explicit fixture error"
+        }
+      ],
+      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+    },
+    {
+      "source": "src/web/src/components/community/channels/forum/forum-channel-surface.tsx",
       "application": "Web",
       "candidates": [
         "Body",
@@ -2910,7 +2877,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/forum-post-count.tsx",
+      "source": "src/web/src/components/community/channels/forum/forum-post-count.tsx",
       "application": "Web",
       "candidates": [
         "ForumPostCount",
@@ -2928,7 +2895,7 @@
       "reason": "The navigation composition renders ForumPostCount through real sidebar rows with illustrative counts. The asynchronous provider requires separate authenticated runtime QA."
     },
     {
-      "source": "src/web/src/components/community/channels/forum-post-item.tsx",
+      "source": "src/web/src/components/community/channels/forum/forum-post-item.tsx",
       "application": "Web",
       "candidates": [
         "ForumPostItem",
@@ -2945,7 +2912,7 @@
       "reason": "The populated forum story renders the shared Forum post item with its production layout."
     },
     {
-      "source": "src/web/src/components/community/channels/forum-post-list.tsx",
+      "source": "src/web/src/components/community/channels/forum/forum-post-list.tsx",
       "application": "Web",
       "candidates": [
         "ForumPostList",
@@ -2962,7 +2929,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/forum-surface.tsx",
+      "source": "src/web/src/components/community/channels/forum/forum-surface.tsx",
       "application": "Web",
       "candidates": [
         "ForumSurface",
@@ -2978,7 +2945,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/forum-view.tsx",
+      "source": "src/web/src/components/community/channels/forum/forum-view.tsx",
       "application": "Web",
       "candidates": [
         "ForumListSkeleton",
@@ -2997,21 +2964,20 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/group-dm-chrome.tsx",
+      "source": "src/web/src/components/community/channels/forum/post-tag-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "GroupDmHeader",
-        "GroupDmHero",
-        "GroupDmSidePanel"
+        "PostTagDialog",
+        "PostTagEditorBody"
       ],
       "kind": "composition",
       "examples": [
         {
-          "story": "web-business-group-dm--sidebar-header-and-pill",
-          "region": "Group DM ChannelHeader, hero, and side panel composition"
+          "story": "web-business-threads-and-panels--post-tags",
+          "region": "Open tag editor; select/create/archive tag states"
         }
       ],
-      "reason": "Composes ChannelHeader, GroupDmAvatar, and CommunityPanel around useGroupDmView for temporary group chats; its header and avatar visuals render in the Group DM story."
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/channels/message-header.tsx",
@@ -3026,22 +2992,6 @@
         {
           "story": "web-business-navigation--admin",
           "region": "Original admin channel tree: collapse/select/context menu and drag; parent owns sortable/category/drag-preview composition"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/channels/post-tag-dialog.tsx",
-      "application": "Web",
-      "candidates": [
-        "PostTagDialog",
-        "PostTagEditorBody"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-threads-and-panels--post-tags",
-          "region": "Open tag editor; select/create/archive tag states"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -3062,7 +3012,91 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/sortable-category.tsx",
+      "source": "src/web/src/components/community/channels/sidebar/channel-dnd.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChannelDndBinding",
+        "ChannelDndContext",
+        "ChannelDndScope",
+        "ChannelDragPreviewBridge",
+        "ChannelDropContainer"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-navigation--admin",
+          "region": "Original admin channel tree: collapse/select/context menu and drag; parent owns sortable/category/drag-preview composition"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/sidebar/channel-drag-preview.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChannelDragPreview"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-navigation--admin",
+          "region": "Original admin channel tree: collapse/select/context menu and drag; parent owns sortable/category/drag-preview composition"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/sidebar/channel-sidebar-tree-owner.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChannelSidebarRevealBoundary",
+        "ChannelSidebarScope",
+        "ChannelSidebarTreeOwner"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-navigation--admin",
+          "region": "Original admin channel tree: collapse/select/context menu and drag; parent owns sortable/category/drag-preview composition"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/sidebar/channel-sidebar.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChannelSidebar",
+        "ChannelSidebarContent",
+        "ChannelSidebarSkeleton",
+        "ForumSidebarThreadRow"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-navigation--admin",
+          "region": "Original admin channel tree: collapse/select/context menu and drag; parent owns sortable/category/drag-preview composition"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/sidebar/channel-unread-indicator.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChannelUnreadIndicator"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-navigation--glyphs-and-indicators",
+          "region": "Unread insertion-point example"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/sidebar/sortable-category.tsx",
       "application": "Web",
       "candidates": [
         "SortableCategory"
@@ -3077,7 +3111,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/channels/sortable-channel.tsx",
+      "source": "src/web/src/components/community/channels/sidebar/sortable-channel.tsx",
       "application": "Web",
       "candidates": [
         "PendingChannelRow",
@@ -3165,6 +3199,21 @@
         {
           "story": "web-business-threads-and-panels--parallel-threads",
           "region": "Resizable parent/thread surfaces; resolving-parent variant"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/community-avatar.tsx",
+      "application": "Web",
+      "candidates": [
+        "Avatar"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-foundations-avatars--identities",
+          "region": "Community avatar with presence ring"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -3562,60 +3611,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/attachment-card.tsx",
-      "application": "Web",
-      "candidates": [
-        "ActionIcon",
-        "AttachmentCard",
-        "FileAttachmentCard",
-        "Icon",
-        "LazyVideoAttachmentBlock",
-        "VideoAttachmentFallback"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-attachments-and-rich-content--pdf",
-          "region": "Original attachment card; audio/video/error cases are separate"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/attachment-context-menu.tsx",
-      "application": "Web",
-      "candidates": [
-        "AttachmentContextMenu"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-attachments-and-rich-content--pdf",
-          "region": "Right-click the PDF card to show Open and Download beside the message's independent menu."
-        }
-      ],
-      "reason": "The story mounts the product component with local fixture data."
-    },
-    {
-      "source": "src/web/src/components/community/messages/attachment-preview-sheet.tsx",
-      "application": "Web",
-      "candidates": [
-        "AttachmentPreviewDownload",
-        "AttachmentPreviewSheet",
-        "CodePreview",
-        "Icon",
-        "PdfPreview"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-attachments-and-rich-content--pdf",
-          "region": "Open local PDF; actual preview sheet owns file loading"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/messages/bot-error-card.tsx",
       "application": "Web",
       "candidates": [
@@ -3640,54 +3635,7 @@
       "reason": "Direct authored story mounting BotErrorCard in interactive, compact, read-only, and DM message states inside the shared Fixtures wrapper."
     },
     {
-      "source": "src/web/src/components/community/messages/channel-ref-pill.tsx",
-      "application": "Web",
-      "candidates": [
-        "ChannelRefPill"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-reference-links--channel",
-          "region": "Actual local channel target; Missing channel example supplies a real 404"
-        }
-      ],
-      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
-    },
-    {
-      "source": "src/web/src/components/community/messages/code-block-sheet.tsx",
-      "application": "Web",
-      "candidates": [
-        "CodeBlockSheet",
-        "CodeBlockSheetBody",
-        "CodeBlockSheetSurface"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-embedded-message-blocks--all-blocks",
-          "region": "Cohesive Markdown code fullscreen side sheet with default line wrapping, copy action, line numbers, and Shiki highlighting."
-        }
-      ],
-      "reason": "The story mounts CodeBlockSheet through the embedded code block's View fullscreen action; clipboard, wrap toggle, and resize interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/code-preview.tsx",
-      "application": "Web",
-      "candidates": [
-        "CodePreview"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-attachments-and-rich-content--code",
-          "region": "Original highlighted code viewer and wrapping control"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/composer-accessory-rail.tsx",
+      "source": "src/web/src/components/community/messages/composer/composer-accessory-rail.tsx",
       "application": "Web",
       "candidates": [
         "ComposerAccessoryRail",
@@ -3709,7 +3657,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/composer-preview.tsx",
+      "source": "src/web/src/components/community/messages/composer/composer-preview.tsx",
       "application": "Web",
       "candidates": [
         "ComposerPreview"
@@ -3724,7 +3672,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/composer-send-button.tsx",
+      "source": "src/web/src/components/community/messages/composer/composer-send-button.tsx",
       "application": "Web",
       "candidates": [
         "ComposerSendButton"
@@ -3739,7 +3687,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/composer-suggestion-popups.tsx",
+      "source": "src/web/src/components/community/messages/composer/composer-suggestion-popups.tsx",
       "application": "Web",
       "candidates": [
         "ChannelRefList",
@@ -3759,7 +3707,7 @@
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
     },
     {
-      "source": "src/web/src/components/community/messages/composer-view.tsx",
+      "source": "src/web/src/components/community/messages/composer/composer-view.tsx",
       "application": "Web",
       "candidates": [
         "ComposerSkeleton",
@@ -3776,7 +3724,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/composer.tsx",
+      "source": "src/web/src/components/community/messages/composer/composer.tsx",
       "application": "Web",
       "candidates": [
         "Composer"
@@ -3791,7 +3739,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/conversation-footer-shell.tsx",
+      "source": "src/web/src/components/community/messages/composer/conversation-footer-shell.tsx",
       "application": "Web",
       "candidates": [
         "ConversationFooterShell",
@@ -3860,41 +3808,99 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/html-attachment-preview.tsx",
+      "source": "src/web/src/components/community/messages/list/message-channel-controller.tsx",
       "application": "Web",
       "candidates": [
-        "HtmlAttachmentPreview",
-        "HtmlPreviewDocument",
-        "HtmlPreviewFullscreenFrame"
+        "MessageChannelController"
       ],
       "kind": "composition",
       "examples": [
         {
-          "story": "web-business-attachments-and-rich-content--html",
-          "region": "Local sandboxed HTML document"
+          "story": "web-business-conversation-surfaces--text-channel",
+          "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/image-lightbox.tsx",
+      "source": "src/web/src/components/community/messages/list/message-list-row.tsx",
       "application": "Web",
-      "candidates": [
-        "ImageLightbox",
-        "PreviewFrame",
-        "PreviewGallery"
-      ],
+      "candidates": [],
       "kind": "composition",
       "examples": [
         {
-          "story": "web-business-attachments-and-rich-content--image",
-          "region": "Open local image in the actual lightbox"
+          "story": "web-business-conversation-surfaces--text-channel",
+          "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/inline-marks.tsx",
+      "source": "src/web/src/components/community/messages/list/message-list-view.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageListSkeleton",
+        "MessageListSkeletonContent",
+        "MessageShareDialog"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-conversation-surfaces--text-channel",
+          "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/list/message-list.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageList",
+        "MessageListOwner",
+        "VirtualizedMessageRows"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-conversation-surfaces--text-channel",
+          "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/list/virtual-cursor-list.tsx",
+      "application": "Web",
+      "candidates": [
+        "VirtualRows"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-conversation-surfaces--text-channel",
+          "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/channel-ref-pill.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChannelRefPill"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-reference-links--channel",
+          "region": "Actual local channel target; Missing channel example supplies a real 404"
+        }
+      ],
+      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/inline-marks.tsx",
       "application": "Web",
       "candidates": [
         "ChannelPill",
@@ -3913,39 +3919,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/media-attachment-block.tsx",
-      "application": "Web",
-      "candidates": [
-        "DownloadIcon",
-        "MediaAttachmentBlock",
-        "MediaIcon"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-attachments-and-rich-content--audio",
-          "region": "Local audio through the original MediaAttachmentBlock"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/message-author-line.tsx",
-      "application": "Web",
-      "candidates": [
-        "MessageAuthorLine"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-conversation-surfaces--text-channel",
-          "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/message-block-action-bar.tsx",
+      "source": "src/web/src/components/community/messages/markdown/message-block-action-bar.tsx",
       "application": "Web",
       "candidates": [
         "MessageBlockActionBar",
@@ -3963,7 +3937,7 @@
       "reason": "The story mounts all four embedded message blocks with the unified action bar; clipboard and touch interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/message-block-fullscreen-modal.tsx",
+      "source": "src/web/src/components/community/messages/markdown/message-block-fullscreen-modal.tsx",
       "application": "Web",
       "candidates": [
         "MessageBlockFullscreenModal"
@@ -3978,7 +3952,7 @@
       "reason": "The story mounts the fullscreen modal through each embedded block's Fullscreen action; keyboard and zoom interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/message-body-full.tsx",
+      "source": "src/web/src/components/community/messages/markdown/message-body-full.tsx",
       "application": "Web",
       "candidates": [],
       "kind": "composition",
@@ -3991,7 +3965,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/message-body-view.tsx",
+      "source": "src/web/src/components/community/messages/markdown/message-body-view.tsx",
       "application": "Web",
       "candidates": [
         "HtmlPreviewAttachments",
@@ -4008,7 +3982,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/message-body.tsx",
+      "source": "src/web/src/components/community/messages/markdown/message-body.tsx",
       "application": "Web",
       "candidates": [
         "MessageBody",
@@ -4025,10 +3999,450 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/message-channel-controller.tsx",
+      "source": "src/web/src/components/community/messages/markdown/message-external-link.tsx",
       "application": "Web",
       "candidates": [
-        "MessageChannelController"
+        "MessageExternalLink"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-full-message-markdown--rich",
+          "region": "Original full Markdown link uses PlatformLinkBadge and MessageExternalLink; external navigation requires separate evidence"
+        }
+      ],
+      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/message-markdown-blocks.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChannelRefMarkdownBlockquote",
+        "MarkdownBlockquote",
+        "MarkdownBlockquoteView",
+        "MarkdownCodeBlock",
+        "MarkdownCodeOrMermaidBlock",
+        "MarkdownMermaidBlock",
+        "MarkdownTableBlock",
+        "MermaidFullscreenCanvas",
+        "MessageMarkdownContext",
+        "MessageMarkdownPluginsProvider"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-embedded-message-blocks--table",
+          "region": "Markdown table with one-click HTML+Markdown copy, overflow Expand, and fullscreen modal."
+        },
+        {
+          "story": "web-business-embedded-message-blocks--code",
+          "region": "Fenced code block with Copy, overflow Expand, and fullscreen modal."
+        },
+        {
+          "story": "web-business-embedded-message-blocks--mermaid",
+          "region": "Mermaid diagram with Copy, overflow Expand, and fullscreen modal with zoom bar."
+        }
+      ],
+      "reason": "The stories mount the custom Streamdown Table, Code, and Mermaid block wrappers inside MessageBody; clipboard and fullscreen zoom interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/message-markdown.tsx",
+      "application": "Web",
+      "candidates": [],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-full-message-markdown--rich",
+          "region": "Original markdown/CJK/table/math/diagram/image composition"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/platform-link-badge.tsx",
+      "application": "Web",
+      "candidates": [
+        "Icon",
+        "PlatformLinkBadge"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-full-message-markdown--rich",
+          "region": "GitHub link in actual markdown renderer"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/redacted-content.tsx",
+      "application": "Web",
+      "candidates": [
+        "RedactedCode",
+        "RedactedCodeBlock"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-full-message-markdown--rich",
+          "region": "Full markdown plugin/redacted code integration; no independent renderer outside message body"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/redacted-text.tsx",
+      "application": "Web",
+      "candidates": [
+        "RedactedBadge",
+        "RedactedText"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--inline-content",
+          "region": "Actual redaction token rendering"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/renderers/current-message-cell.tsx",
+      "application": "Web",
+      "candidates": [
+        "CurrentMessageCell"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-message--text",
+          "region": "Message row rendered through the canonical Current message cell"
+        }
+      ],
+      "reason": "The story mounts the original Message component, which delegates its visual cell to CurrentMessageCell. Runtime layout, scroll anchoring and server writes require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/renderers/message-cell-layout.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageCellLayout"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-message--text",
+          "region": "Canonical action, quote, avatar and body host inside CurrentMessageCell"
+        }
+      ],
+      "reason": "The story mounts the original Message component and its canonical MessageCellLayout host. Actual runtime geometry and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/renderers/message-cell.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageCell"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-message--text",
+          "region": "Message visual cell host inside the original Message row"
+        }
+      ],
+      "reason": "The story mounts the original Message component, which renders MessageCell directly through CurrentMessageCell. Runtime layout and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/server-ref-pill.tsx",
+      "application": "Web",
+      "candidates": [
+        "ServerRefPill"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-reference-links--server",
+          "region": "Actual local server-directory resolution; no application navigation is claimed"
+        }
+      ],
+      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/attachment-card.tsx",
+      "application": "Web",
+      "candidates": [
+        "ActionIcon",
+        "AttachmentCard",
+        "FileAttachmentCard",
+        "Icon",
+        "LazyVideoAttachmentBlock",
+        "VideoAttachmentFallback"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--pdf",
+          "region": "Original attachment card; audio/video/error cases are separate"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/attachment-context-menu.tsx",
+      "application": "Web",
+      "candidates": [
+        "AttachmentContextMenu"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--pdf",
+          "region": "Right-click the PDF card to show Open and Download beside the message's independent menu."
+        }
+      ],
+      "reason": "The story mounts the product component with local fixture data."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/attachment-preview-sheet.tsx",
+      "application": "Web",
+      "candidates": [
+        "AttachmentPreviewDownload",
+        "AttachmentPreviewSheet",
+        "CodePreview",
+        "Icon",
+        "PdfPreview"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--pdf",
+          "region": "Open local PDF; actual preview sheet owns file loading"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/code-block-sheet.tsx",
+      "application": "Web",
+      "candidates": [
+        "CodeBlockSheet",
+        "CodeBlockSheetBody",
+        "CodeBlockSheetSurface"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-embedded-message-blocks--all-blocks",
+          "region": "Cohesive Markdown code fullscreen side sheet with default line wrapping, copy action, line numbers, and Shiki highlighting."
+        }
+      ],
+      "reason": "The story mounts CodeBlockSheet through the embedded code block's View fullscreen action; clipboard, wrap toggle, and resize interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/code-preview.tsx",
+      "application": "Web",
+      "candidates": [
+        "CodePreview"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--code",
+          "region": "Original highlighted code viewer and wrapping control"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/html-attachment-preview.tsx",
+      "application": "Web",
+      "candidates": [
+        "HtmlAttachmentPreview",
+        "HtmlPreviewDocument",
+        "HtmlPreviewFullscreenFrame"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--html",
+          "region": "Local sandboxed HTML document"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/image-lightbox.tsx",
+      "application": "Web",
+      "candidates": [
+        "ImageLightbox",
+        "PreviewFrame",
+        "PreviewGallery"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--image",
+          "region": "Open local image in the actual lightbox"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/media-attachment-block.tsx",
+      "application": "Web",
+      "candidates": [
+        "DownloadIcon",
+        "MediaAttachmentBlock",
+        "MediaIcon"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--audio",
+          "region": "Local audio through the original MediaAttachmentBlock"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/message-image-attachment.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageImageAttachment"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--image",
+          "region": "The image attachment opens the original gallery and provides its own Open and Download menu."
+        }
+      ],
+      "reason": "The story mounts the product component with local fixture data."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/message-image-stack.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageImageStack",
+        "StackCard"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--image-stack-three",
+          "region": "Three consecutive images rendered as an angled stack that fans out on hover or focus and opens the gallery lightbox."
+        },
+        {
+          "story": "web-business-attachments-and-rich-content--image-stack-overflow",
+          "region": "Six consecutive images capped at four visible fanned cards with a +2 overflow badge and full lightbox gallery."
+        },
+        {
+          "story": "web-business-attachments-and-rich-content--image-stack-mixed-ratios",
+          "region": "Mixed aspect-ratio images clamped to a fixed 3:4 to 4:3 outer frame with object-cover."
+        },
+        {
+          "story": "web-business-attachments-and-rich-content--image-stack-touch-swipe",
+          "region": "Draggable touch-mode card stack supporting live horizontal drag-follow, spring-back, throw-to-back, and activeIndex/total pill."
+        }
+      ],
+      "reason": "The stories mount MessageImageStack with local image fixtures wired to ImageLightbox; touch swipe and download outcomes require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/open-artifact-card.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageOpenArtifactCard",
+        "OpenArtifactCard",
+        "PageFallbackSvg",
+        "PageKindIcon",
+        "RuntimeOpenArtifactCard"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--cards",
+          "region": "Document and Slides page cards rendered inside a message"
+        }
+      ],
+      "reason": "The authored story mounts the original OpenArtifactCard component inside a message; opening live cloud pages requires the OA host worker."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/open-artifact-sheet.tsx",
+      "application": "Web",
+      "candidates": [
+        "OpenArtifactSheet",
+        "OpenArtifactSheetSurface",
+        "PageHeaderIcon",
+        "PageSharePopover"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--side-container",
+          "region": "Resizable side panel and full-screen toggle container"
+        },
+        {
+          "story": "web-business-open-artifact--revoked-state",
+          "region": "Revoked 404 access-unavailable state"
+        }
+      ],
+      "reason": "The authored story mounts the original OpenArtifactSheet component in active and revoked states; cross-origin OA Shell handshakes require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/pdf-preview.tsx",
+      "application": "Web",
+      "candidates": [
+        "PdfPage",
+        "PdfPages",
+        "PdfPreview"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--pdf",
+          "region": "PDF viewer mounted by original attachment preview sheet"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/table-block-sheet.tsx",
+      "application": "Web",
+      "candidates": [
+        "TableBlockSheet",
+        "TableBlockSheetBody",
+        "TableBlockSheetSurface"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-embedded-message-blocks--all-blocks",
+          "region": "Cohesive Markdown table fullscreen side sheet with sticky header, pinned first column, cell wrap toggle, copy action, and scroll hints."
+        }
+      ],
+      "reason": "The story mounts TableBlockSheet through the embedded table block's View fullscreen action; clipboard, wrap toggle, horizontal scroll hints, and resize interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/media/video-attachment-block.tsx",
+      "application": "Web",
+      "candidates": [
+        "VideoAttachmentBlock",
+        "VideoAttachmentSession",
+        "VideoControls"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--unavailable-video",
+          "region": "AttachmentCard routes the unavailable local video to VideoAttachmentBlock for its error and retry state"
+        }
+      ],
+      "reason": "The existing story mounts the actual video component through AttachmentCard. It covers the unavailable-file example; successful frame decoding, playback and mask behavior require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/message-author-line.tsx",
+      "application": "Web",
+      "candidates": [
+        "MessageAuthorLine"
       ],
       "kind": "composition",
       "examples": [
@@ -4072,156 +4486,6 @@
         }
       ],
       "reason": "MessageEmbedList renders visible attachments, Alook page cards, and rich embeds inside the original Message component. Image preview, page open, and external link interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/message-external-link.tsx",
-      "application": "Web",
-      "candidates": [
-        "MessageExternalLink"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-full-message-markdown--rich",
-          "region": "Original full Markdown link uses PlatformLinkBadge and MessageExternalLink; external navigation requires separate evidence"
-        }
-      ],
-      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
-    },
-    {
-      "source": "src/web/src/components/community/messages/message-image-attachment.tsx",
-      "application": "Web",
-      "candidates": [
-        "MessageImageAttachment"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-attachments-and-rich-content--image",
-          "region": "The image attachment opens the original gallery and provides its own Open and Download menu."
-        }
-      ],
-      "reason": "The story mounts the product component with local fixture data."
-    },
-    {
-      "source": "src/web/src/components/community/messages/message-image-stack.tsx",
-      "application": "Web",
-      "candidates": [
-        "MessageImageStack",
-        "StackCard"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-attachments-and-rich-content--image-stack-three",
-          "region": "Three consecutive images rendered as an angled stack that fans out on hover or focus and opens the gallery lightbox."
-        },
-        {
-          "story": "web-business-attachments-and-rich-content--image-stack-overflow",
-          "region": "Six consecutive images capped at four visible fanned cards with a +2 overflow badge and full lightbox gallery."
-        },
-        {
-          "story": "web-business-attachments-and-rich-content--image-stack-mixed-ratios",
-          "region": "Mixed aspect-ratio images clamped to a fixed 3:4 to 4:3 outer frame with object-cover."
-        },
-        {
-          "story": "web-business-attachments-and-rich-content--image-stack-touch-swipe",
-          "region": "Draggable touch-mode card stack supporting live horizontal drag-follow, spring-back, throw-to-back, and activeIndex/total pill."
-        }
-      ],
-      "reason": "The stories mount MessageImageStack with local image fixtures wired to ImageLightbox; touch swipe and download outcomes require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/message-list-row.tsx",
-      "application": "Web",
-      "candidates": [],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-conversation-surfaces--text-channel",
-          "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/message-list-view.tsx",
-      "application": "Web",
-      "candidates": [
-        "MessageListSkeleton",
-        "MessageListSkeletonContent",
-        "MessageShareDialog"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-conversation-surfaces--text-channel",
-          "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/message-list.tsx",
-      "application": "Web",
-      "candidates": [
-        "MessageList",
-        "MessageListOwner",
-        "VirtualizedMessageRows"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-conversation-surfaces--text-channel",
-          "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/message-markdown-blocks.tsx",
-      "application": "Web",
-      "candidates": [
-        "ChannelRefMarkdownBlockquote",
-        "MarkdownBlockquote",
-        "MarkdownBlockquoteView",
-        "MarkdownCodeBlock",
-        "MarkdownCodeOrMermaidBlock",
-        "MarkdownMermaidBlock",
-        "MarkdownTableBlock",
-        "MermaidFullscreenCanvas",
-        "MessageMarkdownContext",
-        "MessageMarkdownPluginsProvider"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-embedded-message-blocks--table",
-          "region": "Markdown table with one-click HTML+Markdown copy, overflow Expand, and fullscreen modal."
-        },
-        {
-          "story": "web-business-embedded-message-blocks--code",
-          "region": "Fenced code block with Copy, overflow Expand, and fullscreen modal."
-        },
-        {
-          "story": "web-business-embedded-message-blocks--mermaid",
-          "region": "Mermaid diagram with Copy, overflow Expand, and fullscreen modal with zoom bar."
-        }
-      ],
-      "reason": "The stories mount the custom Streamdown Table, Code, and Mermaid block wrappers inside MessageBody; clipboard and fullscreen zoom interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/message-markdown.tsx",
-      "application": "Web",
-      "candidates": [],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-full-message-markdown--rich",
-          "region": "Original markdown/CJK/table/math/diagram/image composition"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/messages/message-menu.tsx",
@@ -4419,172 +4683,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/open-artifact-card.tsx",
-      "application": "Web",
-      "candidates": [
-        "MessageOpenArtifactCard",
-        "OpenArtifactCard",
-        "PageFallbackSvg",
-        "PageKindIcon",
-        "RuntimeOpenArtifactCard"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-open-artifact--cards",
-          "region": "Document and Slides page cards rendered inside a message"
-        }
-      ],
-      "reason": "The authored story mounts the original OpenArtifactCard component inside a message; opening live cloud pages requires the OA host worker."
-    },
-    {
-      "source": "src/web/src/components/community/messages/open-artifact-sheet.tsx",
-      "application": "Web",
-      "candidates": [
-        "OpenArtifactSheet",
-        "OpenArtifactSheetSurface",
-        "PageHeaderIcon",
-        "PageSharePopover"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-open-artifact--side-container",
-          "region": "Resizable side panel and full-screen toggle container"
-        },
-        {
-          "story": "web-business-open-artifact--revoked-state",
-          "region": "Revoked 404 access-unavailable state"
-        }
-      ],
-      "reason": "The authored story mounts the original OpenArtifactSheet component in active and revoked states; cross-origin OA Shell handshakes require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/pdf-preview.tsx",
-      "application": "Web",
-      "candidates": [
-        "PdfPage",
-        "PdfPages",
-        "PdfPreview"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-attachments-and-rich-content--pdf",
-          "region": "PDF viewer mounted by original attachment preview sheet"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/platform-link-badge.tsx",
-      "application": "Web",
-      "candidates": [
-        "Icon",
-        "PlatformLinkBadge"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-full-message-markdown--rich",
-          "region": "GitHub link in actual markdown renderer"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/redacted-content.tsx",
-      "application": "Web",
-      "candidates": [
-        "RedactedCode",
-        "RedactedCodeBlock"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-full-message-markdown--rich",
-          "region": "Full markdown plugin/redacted code integration; no independent renderer outside message body"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/redacted-text.tsx",
-      "application": "Web",
-      "candidates": [
-        "RedactedBadge",
-        "RedactedText"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-attachments-and-rich-content--inline-content",
-          "region": "Actual redaction token rendering"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/renderers/current-message-cell.tsx",
-      "application": "Web",
-      "candidates": [
-        "CurrentMessageCell"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-message--text",
-          "region": "Message row rendered through the canonical Current message cell"
-        }
-      ],
-      "reason": "The story mounts the original Message component, which delegates its visual cell to CurrentMessageCell. Runtime layout, scroll anchoring and server writes require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/renderers/message-cell-layout.tsx",
-      "application": "Web",
-      "candidates": [
-        "MessageCellLayout"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-message--text",
-          "region": "Canonical action, quote, avatar and body host inside CurrentMessageCell"
-        }
-      ],
-      "reason": "The story mounts the original Message component and its canonical MessageCellLayout host. Actual runtime geometry and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/renderers/message-cell.tsx",
-      "application": "Web",
-      "candidates": [
-        "MessageCell"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-message--text",
-          "region": "Message visual cell host inside the original Message row"
-        }
-      ],
-      "reason": "The story mounts the original Message component, which renders MessageCell directly through CurrentMessageCell. Runtime layout and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/server-ref-pill.tsx",
-      "application": "Web",
-      "candidates": [
-        "ServerRefPill"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-reference-links--server",
-          "region": "Actual local server-directory resolution; no application navigation is claimed"
-        }
-      ],
-      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
-    },
-    {
       "source": "src/web/src/components/community/messages/share-card.tsx",
       "application": "Web",
       "candidates": [
@@ -4635,23 +4733,6 @@
       "reason": "StandaloneMessageMenuShell coordinates standalone message hover, context-menu, and touch-menu shells when Message is mounted outside MessageOverlayHostProvider. Runtime pointer, selection, and keyboard flows require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/table-block-sheet.tsx",
-      "application": "Web",
-      "candidates": [
-        "TableBlockSheet",
-        "TableBlockSheetBody",
-        "TableBlockSheetSurface"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-embedded-message-blocks--all-blocks",
-          "region": "Cohesive Markdown table fullscreen side sheet with sticky header, pinned first column, cell wrap toggle, copy action, and scroll hints."
-        }
-      ],
-      "reason": "The story mounts TableBlockSheet through the embedded table block's View fullscreen action; clipboard, wrap toggle, horizontal scroll hints, and resize interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/messages/thread-opener.tsx",
       "application": "Web",
       "candidates": [
@@ -4678,38 +4759,6 @@
         {
           "story": "web-business-product-compositions--channels-messages-and-composer",
           "region": "Conversation specimen typing row"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/video-attachment-block.tsx",
-      "application": "Web",
-      "candidates": [
-        "VideoAttachmentBlock",
-        "VideoAttachmentSession",
-        "VideoControls"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-attachments-and-rich-content--unavailable-video",
-          "region": "AttachmentCard routes the unavailable local video to VideoAttachmentBlock for its error and retry state"
-        }
-      ],
-      "reason": "The existing story mounts the actual video component through AttachmentCard. It covers the unavailable-file example; successful frame decoding, playback and mask behavior require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/messages/virtual-cursor-list.tsx",
-      "application": "Web",
-      "candidates": [
-        "VirtualRows"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-conversation-surfaces--text-channel",
-          "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -5434,33 +5483,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/shell/community-inbox-popover.tsx",
-      "application": "Web",
-      "candidates": [
-        "AttentionLoadError",
-        "InboxDeckCountPill",
-        "InboxDmCardIdentity",
-        "InboxEmptyCard",
-        "InboxIconAction",
-        "InboxPopover",
-        "InboxServerCardIdentity",
-        "InboxUnreadMessagesSlot",
-        "InboxUnreadsSkeleton",
-        "MarkedDeckCard",
-        "MarkedTab",
-        "UnreadDeckCard",
-        "UnreadsTab"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-shell-details--user-bar-inbox-extension",
-          "region": "Actual empty inbox tabs in UserBar extension"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/shell/community-module-route.tsx",
       "application": "Web",
       "candidates": [
@@ -5661,7 +5683,34 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/shell/inbox-inline-reply.tsx",
+      "source": "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx",
+      "application": "Web",
+      "candidates": [
+        "AttentionLoadError",
+        "InboxDeckCountPill",
+        "InboxDmCardIdentity",
+        "InboxEmptyCard",
+        "InboxIconAction",
+        "InboxPopover",
+        "InboxServerCardIdentity",
+        "InboxUnreadMessagesSlot",
+        "InboxUnreadsSkeleton",
+        "MarkedDeckCard",
+        "MarkedTab",
+        "UnreadDeckCard",
+        "UnreadsTab"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-shell-details--user-bar-inbox-extension",
+          "region": "Actual empty inbox tabs in UserBar extension"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/inbox/inbox-inline-reply.tsx",
       "application": "Web",
       "candidates": [
         "InboxInlineReply"
@@ -5671,7 +5720,7 @@
       "reason": "Inline reply composer mounted inside expanded Unreads cards and Todo Question cards in the connected Inbox shell. Submitting mutates account-scoped channel messages and read/attention state and requires account-backed Web QA."
     },
     {
-      "source": "src/web/src/components/community/shell/inbox-message-preview.tsx",
+      "source": "src/web/src/components/community/shell/inbox/inbox-message-preview.tsx",
       "application": "Web",
       "candidates": [
         "InboxMessagePreview",
@@ -5682,7 +5731,7 @@
       "reason": "Expanded Inbox cards use the canonical conversation message renderer with stored message and profile data. The current Inbox story mounts an empty shell. Actual unread and saved rows require account-backed Web QA."
     },
     {
-      "source": "src/web/src/components/community/shell/inbox-reply-composer.tsx",
+      "source": "src/web/src/components/community/shell/inbox/inbox-reply-composer.tsx",
       "application": "Web",
       "candidates": [
         "EnsureQueryClient",
@@ -5699,7 +5748,7 @@
       "reason": "Wraps the canonical chat Composer inside InboxPopover Unreads cards with reply-to header, file attachments, and retry error handling."
     },
     {
-      "source": "src/web/src/components/community/shell/inbox-unread-card-deck.tsx",
+      "source": "src/web/src/components/community/shell/inbox/inbox-unread-card-deck.tsx",
       "application": "Web",
       "candidates": [
         "InboxUnreadCardDeck"
@@ -5714,7 +5763,7 @@
       "reason": "Horizontal swipeable card stack deck composed directly inside InboxPopover Unreads tab."
     },
     {
-      "source": "src/web/src/components/community/shell/inbox-unread-indicator.tsx",
+      "source": "src/web/src/components/community/shell/inbox/inbox-unread-indicator.tsx",
       "application": "Web",
       "candidates": [
         "InboxUnreadIndicator",
@@ -5730,7 +5779,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/shell/inbox-unread-messages.tsx",
+      "source": "src/web/src/components/community/shell/inbox/inbox-unread-messages.tsx",
       "application": "Web",
       "candidates": [
         "InboxUnreadMessages"
@@ -5765,16 +5814,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/shell/offline-machine-rail-alert.tsx",
-      "application": "Web",
-      "candidates": [
-        "OfflineMachineRailAlert"
-      ],
-      "kind": "environment",
-      "examples": [],
-      "reason": "Offline machine rail alert depends on authenticated live machine and bot queries plus a 3-minute offline grace timer, and intentionally returns null in isolated preview mode; its popover, badge, navigation, and live reconnect branches are verified by DOM tests, real-browser Playwright E2E, and the offline_machine_alert CDP probe."
-    },
-    {
       "source": "src/web/src/components/community/shell/owner-server-delete-route-guard.tsx",
       "application": "Web",
       "candidates": [
@@ -5806,7 +5845,17 @@
       "reason": "The authored story mounts QuickSwitcherPalette directly; QuickSwitcherDialog wires the global Cmd+K / Ctrl+K shortcut and communityDb projections in ShellFrameOverlays."
     },
     {
-      "source": "src/web/src/components/community/shell/rail-folder.tsx",
+      "source": "src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx",
+      "application": "Web",
+      "candidates": [
+        "OfflineMachineRailAlert"
+      ],
+      "kind": "environment",
+      "examples": [],
+      "reason": "Offline machine rail alert depends on authenticated live machine and bot queries plus a 3-minute offline grace timer, and intentionally returns null in isolated preview mode; its popover, badge, navigation, and live reconnect branches are verified by DOM tests, real-browser Playwright E2E, and the offline_machine_alert CDP probe."
+    },
+    {
+      "source": "src/web/src/components/community/shell/rail/rail-folder.tsx",
       "application": "Web",
       "candidates": [
         "RailFolder",
@@ -5823,7 +5872,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/shell/rail-icon.tsx",
+      "source": "src/web/src/components/community/shell/rail/rail-icon.tsx",
       "application": "Web",
       "candidates": [
         "RailIcon"
@@ -5838,7 +5887,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/shell/rail-indicator.tsx",
+      "source": "src/web/src/components/community/shell/rail/rail-indicator.tsx",
       "application": "Web",
       "candidates": [
         "RailIndicator"
@@ -5853,7 +5902,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/shell/rail-server-icon.tsx",
+      "source": "src/web/src/components/community/shell/rail/rail-server-icon.tsx",
       "application": "Web",
       "candidates": [
         "RailServerIcon"
@@ -5863,6 +5912,74 @@
         {
           "story": "web-business-navigation--folder",
           "region": "Actual server glyphs inside rail and folder"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/rail/server-rail-drag-preview.tsx",
+      "application": "Web",
+      "candidates": [
+        "ServerRailDragPreview"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-navigation--folder",
+          "region": "Drag a server/folder to mount the original floating preview"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/rail/server-rail.tsx",
+      "application": "Web",
+      "candidates": [
+        "ServerRail",
+        "ServerRailActiveTab",
+        "ServerRailContent",
+        "ServerRailFrame",
+        "ServerRailPending",
+        "ServerRailSkeleton"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-navigation--folder",
+          "region": "Original server rail, folder and local navigation selections"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/rail/sortable-server.tsx",
+      "application": "Web",
+      "candidates": [
+        "SortableServer",
+        "SortableServerImpl"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-navigation--folder",
+          "region": "Original sortable rail server row"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/shell/rail/use-server-rail-dnd.tsx",
+      "application": "Web",
+      "candidates": [
+        "RailDndBinding",
+        "RailEndDropTarget",
+        "RailFolderGapDropTarget"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-navigation--folder",
+          "region": "Native DnD owner/render integration; no standalone decorative copy"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -5891,41 +6008,6 @@
       "kind": "nonvisual",
       "examples": [],
       "reason": "Route resolution/redirect adapter adds no independent painted layout. Its actual pending/error leaf frames are open under Loading and errors; real document navigation is outside this isolated component catalog."
-    },
-    {
-      "source": "src/web/src/components/community/shell/server-rail-drag-preview.tsx",
-      "application": "Web",
-      "candidates": [
-        "ServerRailDragPreview"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-navigation--folder",
-          "region": "Drag a server/folder to mount the original floating preview"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/shell/server-rail.tsx",
-      "application": "Web",
-      "candidates": [
-        "ServerRail",
-        "ServerRailActiveTab",
-        "ServerRailContent",
-        "ServerRailFrame",
-        "ServerRailPending",
-        "ServerRailSkeleton"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-navigation--folder",
-          "region": "Original server rail, folder and local navigation selections"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/community/shell/server-settings-route.tsx",
@@ -6022,22 +6104,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/shell/sortable-server.tsx",
-      "application": "Web",
-      "candidates": [
-        "SortableServer",
-        "SortableServerImpl"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-navigation--folder",
-          "region": "Original sortable rail server row"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/shell/unresolved-main-skeleton.tsx",
       "application": "Web",
       "candidates": [
@@ -6053,24 +6119,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/shell/use-server-rail-dnd.tsx",
-      "application": "Web",
-      "candidates": [
-        "RailDndBinding",
-        "RailEndDropTarget",
-        "RailFolderGapDropTarget"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-navigation--folder",
-          "region": "Native DnD owner/render integration; no standalone decorative copy"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/shell/user-bar-extension-drawer.tsx",
+      "source": "src/web/src/components/community/shell/user-bar/user-bar-extension-drawer.tsx",
       "application": "Web",
       "candidates": [
         "UserBarExtensionDrawer"
@@ -6085,7 +6134,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/shell/user-bar-extension-slot.tsx",
+      "source": "src/web/src/components/community/shell/user-bar/user-bar-extension-slot.tsx",
       "application": "Web",
       "candidates": [
         "DaemonUpdateExtension",
@@ -6106,7 +6155,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/shell/user-bar-popover.tsx",
+      "source": "src/web/src/components/community/shell/user-bar/user-bar-popover.tsx",
       "application": "Web",
       "candidates": [
         "UserBarPopover"
@@ -6121,7 +6170,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/shell/user-bar.tsx",
+      "source": "src/web/src/components/community/shell/user-bar/user-bar.tsx",
       "application": "Web",
       "candidates": [
         "Inner",
@@ -6421,19 +6470,29 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/daemon-update-notice.tsx",
+      "source": "src/web/src/components/dev/mock-network-banner.tsx",
       "application": "Web",
       "candidates": [
-        "DaemonUpdateNotice"
+        "MockNetworkBanner"
+      ],
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Development build-flag gate returning null unless mock-network is enabled. Its actual visual leaf is mock-network-pill.tsx, exposed by the development diagnostic story without changing application networking flags."
+    },
+    {
+      "source": "src/web/src/components/dev/mock-network-pill.tsx",
+      "application": "Web",
+      "candidates": [
+        "MockNetworkPill"
       ],
       "kind": "direct",
       "examples": [
         {
-          "story": "web-business-machine-update-notice--open-notice",
-          "region": "Press Show update notice; callback is local"
+          "story": "web-business-development-diagnostic--draggable",
+          "region": "Actual MockNetworkPill view shared with MockNetworkBanner; no application-wide delay flag is enabled."
         }
       ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+      "reason": "The story mounts the original painted view imported by the production build-flag gate. Dragging is a separate runtime qualification."
     },
     {
       "source": "src/web/src/components/download/download-current-platform.tsx",
@@ -6465,65 +6524,6 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/error-content.tsx",
-      "application": "Web",
-      "candidates": [
-        "ErrorContent"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-pages-public-pages--error",
-          "region": "Real failure page with reset callback"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/file-download-button.tsx",
-      "application": "Web",
-      "candidates": [
-        "FileDownloadButton"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-attachments-and-rich-content--download",
-          "region": "Download the local fixture; OS outcome is not implied"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/github-outbound-link.tsx",
-      "application": "Web",
-      "candidates": [
-        "GithubOutboundBoundary",
-        "GithubOutboundLink"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-public-pages--home",
-          "region": "Actual public GitHub links; outbound analytics itself is not initialized"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/gradient-background.tsx",
-      "application": "Web",
-      "candidates": [],
-      "kind": "nonvisual",
-      "examples": [
-        {
-          "story": "web-foundations-surface-and-loading--shell",
-          "region": "Re-export of the same actual AppBackground component"
-        }
-      ],
-      "reason": "Compatibility re-export of the original AppBackground, which the Surface and loading story mounts directly; the re-export adds no independent painted UI."
     },
     {
       "source": "src/web/src/components/home/deferred-landing-media.tsx",
@@ -6986,19 +6986,6 @@
       "kind": "nonvisual",
       "examples": [],
       "reason": "Session-to-LandingPage adapter has no independent painted content. The actual LandingPage is mounted by Public pages/Home; real session/redirect acceptance is outside this component preview."
-    },
-    {
-      "source": "src/web/src/components/horizontal-overflow-rail.tsx",
-      "application": "Web",
-      "candidates": [],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "blog-recent-posts--published-posts",
-          "region": "Topic rail: overflow/scroll controls"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/icons/animated-icon.tsx",
@@ -8764,16 +8751,76 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/logo.tsx",
+      "source": "src/web/src/components/layout/error-content.tsx",
       "application": "Web",
       "candidates": [
-        "Logo"
+        "ErrorContent"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--error",
+          "region": "Real failure page with reset callback"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/layout/github-outbound-link.tsx",
+      "application": "Web",
+      "candidates": [
+        "GithubOutboundBoundary",
+        "GithubOutboundLink"
       ],
       "kind": "composition",
       "examples": [
         {
-          "story": "web-foundations-brand-artwork--objects-and-marks",
-          "region": "Actual Logo; toolbar owns the forced preview theme"
+          "story": "web-pages-public-pages--home",
+          "region": "Actual public GitHub links; outbound analytics itself is not initialized"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/layout/horizontal-overflow-rail.tsx",
+      "application": "Web",
+      "candidates": [],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "blog-recent-posts--published-posts",
+          "region": "Topic rail: overflow/scroll controls"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/layout/not-found-content.tsx",
+      "application": "Web",
+      "candidates": [
+        "NotFoundContent"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--not-found",
+          "region": "Real not-found content"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/layout/public-layout.tsx",
+      "application": "Web",
+      "candidates": [
+        "PublicLayout",
+        "ZoneLink"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-templates--directory",
+          "region": "Header/footer/navigation frame of actual Templates page"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -8799,46 +8846,6 @@
         }
       ],
       "reason": "Shared shell primitives composed directly by the /agents and /compare hub and detail views."
-    },
-    {
-      "source": "src/web/src/components/mock-network-banner.tsx",
-      "application": "Web",
-      "candidates": [
-        "MockNetworkBanner"
-      ],
-      "kind": "nonvisual",
-      "examples": [],
-      "reason": "Development build-flag gate returning null unless mock-network is enabled. Its actual visual leaf is mock-network-pill.tsx, exposed by the development diagnostic story without changing application networking flags."
-    },
-    {
-      "source": "src/web/src/components/mock-network-pill.tsx",
-      "application": "Web",
-      "candidates": [
-        "MockNetworkPill"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-development-diagnostic--draggable",
-          "region": "Actual MockNetworkPill view shared with MockNetworkBanner; no application-wide delay flag is enabled."
-        }
-      ],
-      "reason": "The story mounts the original painted view imported by the production build-flag gate. Dragging is a separate runtime qualification."
-    },
-    {
-      "source": "src/web/src/components/not-found-content.tsx",
-      "application": "Web",
-      "candidates": [
-        "NotFoundContent"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-pages-public-pages--not-found",
-          "region": "Real not-found content"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/perf/perf-trace-bootstrap.tsx",
@@ -8897,51 +8904,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/provider-logo.tsx",
-      "application": "Web",
-      "candidates": [
-        "AntigravityLogo",
-        "ClaudeLogo",
-        "CodexLogo",
-        "CopilotLogo",
-        "CursorLogo",
-        "GeminiLogo",
-        "GrokLogo",
-        "HermesLogo",
-        "KimiLogo",
-        "OpenAILogo",
-        "OpenClawLogo",
-        "OpenCodeLogo",
-        "PiLogo",
-        "ProviderLogo",
-        "QoderLogo"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-foundations-brand-artwork--objects-and-marks",
-          "region": "Provider mark row with supported provider ids"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/public-layout.tsx",
-      "application": "Web",
-      "candidates": [
-        "PublicLayout",
-        "ZoneLink"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-templates--directory",
-          "region": "Header/footer/navigation frame of actual Templates page"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/remote-image/remote-image.tsx",
       "application": "Web",
       "candidates": [
@@ -8980,7 +8942,75 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/service-worker-registration.tsx",
+      "source": "src/web/src/components/runtime/analytics-consent.tsx",
+      "application": "Web",
+      "candidates": [
+        "AnalyticsConsent",
+        "AnalyticsPreferenceControl",
+        "ConsentButtons"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--privacy",
+          "region": "Analytics choices in the actual privacy content; consent-button states are shared. AnalyticsConsent itself is hidden GTM/iframe instrumentation and is deliberately not mounted."
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/runtime/authenticated-context-menu-boundary.tsx",
+      "application": "Web",
+      "candidates": [
+        "AuthenticatedContextMenuBoundary",
+        "AuthenticatedContextMenuPolicyContext"
+      ],
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Document event policy/context provider has no independent visual output; product menus retain their real visible stories."
+    },
+    {
+      "source": "src/web/src/components/runtime/authenticated-native-oauth-cleanup.tsx",
+      "application": "Web",
+      "candidates": [
+        "AuthenticatedNativeOauthCleanup"
+      ],
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Native OAuth callback cleanup is a lifecycle effect, not a component appearance; no native login session is started here."
+    },
+    {
+      "source": "src/web/src/components/runtime/daemon-update-notice.tsx",
+      "application": "Web",
+      "candidates": [
+        "DaemonUpdateNotice"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-machine-update-notice--open-notice",
+          "region": "Press Show update notice; callback is local"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/runtime/file-download-button.tsx",
+      "application": "Web",
+      "candidates": [
+        "FileDownloadButton"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-attachments-and-rich-content--download",
+          "region": "Download the local fixture; OS outcome is not implied"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/runtime/service-worker-registration.tsx",
       "application": "Web",
       "candidates": [
         "ServiceWorkerRegistration"
@@ -8990,7 +9020,7 @@
       "reason": "Registers the application service worker; no visible UI. The workbench uses its own explicitly scoped MSW worker instead."
     },
     {
-      "source": "src/web/src/components/signup-tracker.tsx",
+      "source": "src/web/src/components/runtime/signup-tracker.tsx",
       "application": "Web",
       "candidates": [
         "SignupTracker"
@@ -9000,14 +9030,19 @@
       "reason": "Signup attribution/tracking effect has no independent visual content and is not initialized for component examples."
     },
     {
-      "source": "src/web/src/components/tauri-theme-sync.tsx",
+      "source": "src/web/src/components/runtime/toaster-provider.tsx",
       "application": "Web",
       "candidates": [
-        "TauriThemeSync"
+        "ToasterProvider"
       ],
-      "kind": "nonvisual",
-      "examples": [],
-      "reason": "Native window appearance synchronization is a platform effect; the actual product theme tokens remain applied by the preview."
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-foundations-notifications--trigger",
+          "region": "Actual Sonner provider and local notification trigger"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/terms/terms-content.tsx",
@@ -9025,7 +9060,17 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/theme-color-sync.tsx",
+      "source": "src/web/src/components/theme/tauri-theme-sync.tsx",
+      "application": "Web",
+      "candidates": [
+        "TauriThemeSync"
+      ],
+      "kind": "nonvisual",
+      "examples": [],
+      "reason": "Native window appearance synchronization is a platform effect; the actual product theme tokens remain applied by the preview."
+    },
+    {
+      "source": "src/web/src/components/theme/theme-color-sync.tsx",
       "application": "Web",
       "candidates": [
         "ThemeColorSync"
@@ -9035,7 +9080,7 @@
       "reason": "Browser/native theme-color synchronization is an effect with no standalone component appearance."
     },
     {
-      "source": "src/web/src/components/theme-provider.tsx",
+      "source": "src/web/src/components/theme/theme-provider.tsx",
       "application": "Web",
       "candidates": [
         "ThemeProvider"
@@ -9045,7 +9090,7 @@
       "reason": "Shared next-themes provider has no independent visual output; the preview mounts the actual provider around stories."
     },
     {
-      "source": "src/web/src/components/theme-toggle.tsx",
+      "source": "src/web/src/components/theme/theme-toggle.tsx",
       "application": "Web",
       "candidates": [
         "Icon",
@@ -9056,51 +9101,6 @@
         {
           "story": "web-pages-public-pages--privacy",
           "region": "Header control appearance; Storybook toolbar owns the forced preview theme"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/toaster-provider.tsx",
-      "application": "Web",
-      "candidates": [
-        "ToasterProvider"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-foundations-notifications--trigger",
-          "region": "Actual Sonner provider and local notification trigger"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/typewriter-visual.tsx",
-      "application": "Web",
-      "candidates": [
-        "TypewriterVisual"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-public-pages--error",
-          "region": "Actual typewriter artwork and failure-page paper"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/typewriter-workspace-art.tsx",
-      "application": "Web",
-      "candidates": [
-        "TypewriterWorkspaceArt"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-public-pages--home",
-          "region": "Alook workspace illustration on the home typewriter paper"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."

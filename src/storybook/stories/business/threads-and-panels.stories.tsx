@@ -6,7 +6,7 @@ import { ThreadSplitView } from "@/components/community/channels/thread-split-vi
 import { ThreadPanelActions } from "@/components/community/channels/thread-panel-actions"
 import { ConversationResolutionPendingFrame } from "@/components/community/channels/conversation-resolution-pending-frame"
 import { CommunityPanel } from "@/components/community/shell/community-panel"
-import { PostTagDialog } from "@/components/community/channels/post-tag-dialog"
+import { PostTagDialog } from "@/components/community/channels/forum/post-tag-dialog"
 import { Button } from "@/components/ui/button"
 
 function PanelExample({ kind = "members" }: { kind?: "members" | "pinned" | "threads" }) { const [open, setOpen] = useState(false); return <><Button onClick={() => setOpen(true)}>Open {kind}</Button><CommunityPanel open={open} onOpenChange={setOpen} kind={kind} members={[]} pinned={[]} threads={[]} onOpenProfile={fn()} onOpenThread={fn()} /></> }

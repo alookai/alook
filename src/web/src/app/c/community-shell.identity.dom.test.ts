@@ -25,9 +25,9 @@ vi.mock("@/lib/auth-session", () => ({
   currentSessionViewer: () => fixtures.sessionError && "status" in fixtures.sessionError && (fixtures.sessionError.status === 401 || fixtures.sessionError.status === 403) ? null : fixtures.pending || fixtures.sessionError ? undefined : fixtures.signedIn ? fixtures.user.id : null,
   authClient: { signOut: vi.fn(async () => ({ error: null })) },
 }))
-vi.mock("@/components/authenticated-context-menu-boundary", () => ({ AuthenticatedContextMenuBoundary: ({ children }: { children: React.ReactNode }) => children }))
-vi.mock("@/components/authenticated-native-oauth-cleanup", () => ({ AuthenticatedNativeOauthCleanup: () => null }))
-vi.mock("@/components/signup-tracker", () => ({ SignupTracker: () => null }))
+vi.mock("@/components/runtime/authenticated-context-menu-boundary", () => ({ AuthenticatedContextMenuBoundary: ({ children }: { children: React.ReactNode }) => children }))
+vi.mock("@/components/runtime/authenticated-native-oauth-cleanup", () => ({ AuthenticatedNativeOauthCleanup: () => null }))
+vi.mock("@/components/runtime/signup-tracker", () => ({ SignupTracker: () => null }))
 vi.mock("@/components/community/shell/community-route-frame", () => ({ CommunityRouteFrame: () => React.createElement(EntryProbe) }))
 vi.mock("next/navigation", () => ({ usePathname: () => "/c/me", useSearchParams: () => new URLSearchParams(), useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }) }))
 vi.mock("@tanstack/react-query-devtools", () => ({ ReactQueryDevtools: () => null }))

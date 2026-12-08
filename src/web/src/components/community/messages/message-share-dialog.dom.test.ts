@@ -63,7 +63,7 @@ vi.mock("@/components/brand/animated-alook-logo", () => ({
     React.createElement("path", { d: "M0 0h16v16H0z" }),
   ),
 }))
-vi.mock("../avatar", () => ({
+vi.mock("../community-avatar", () => ({
   Avatar: (props: Record<string, unknown>) => {
     componentMocks.avatarProps(props)
     return props.src
@@ -71,7 +71,7 @@ vi.mock("../avatar", () => ({
       : React.createElement("span", { "data-avatar-kind": "beam" })
   },
 }))
-vi.mock("./message-body", () => ({
+vi.mock("./markdown/message-body", () => ({
   MessageBody: (props: { text: string }) => {
     componentMocks.bodyProps(props)
     return React.createElement("div", { "data-mock-message-body": "" }, props.text)

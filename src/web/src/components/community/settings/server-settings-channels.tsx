@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { EntityIcon } from "../entity-icon"
 import { EmptyState } from "../empty-state"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
-import { MentionPill } from "../messages/inline-marks"
+import { MentionPill } from "../messages/markdown/inline-marks"
 import { useServerAdminChannels, type AdminChannel } from "@/hooks/community/use-server-admin-channels"
 import { tid } from "@/lib/community/testids"
 

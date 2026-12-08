@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest"
 import { act, fireEvent, screen, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity } from "@/test/community-owner-harness"
 import type { Msg } from "@/lib/community/models/message"
-import { MessageList } from "./message-list"
+import { MessageList } from "./list/message-list"
 import { tid } from "@/lib/community/testids"
 
 const markedHookCalls = vi.hoisted(() => vi.fn())

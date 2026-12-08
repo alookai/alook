@@ -3,18 +3,18 @@
 import { memo, useRef } from "react"
 import { Film } from "lucide-react"
 import { Code2Icon, FileText, Globe, Volume2 } from "@/components/icons/lucide"
-import { Avatar } from "../avatar"
+import { Avatar } from "../community-avatar"
 import {
   ShareImagePreparationContext,
   ShareImageRenderContext,
   ShareImageResolvedAssetsContext,
   lookupResolvedShareAsset,
 } from "@/components/remote-image/share-image-context"
-import { MessageBody } from "./message-body"
-import { MessageBlockActionsContext } from "./message-block-action-bar"
+import { MessageBody } from "./markdown/message-body"
+import { MessageBlockActionsContext } from "./markdown/message-block-action-bar"
 import { MessageAuthorLine } from "./message-author-line"
-import { attachmentAspectRatio } from "./attachment-layout"
-import { IMAGE_STACK_MAX_VISIBLE_CARDS } from "./message-image-stack-layout"
+import { attachmentAspectRatio } from "./media/attachment-layout"
+import { IMAGE_STACK_MAX_VISIBLE_CARDS } from "./media/message-image-stack-layout"
 import { ShareStickerFrame } from "./share-sticker-frame"
 import { selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
 import { tid } from "@/lib/community/testids"

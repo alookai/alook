@@ -11,7 +11,7 @@ import {
   resolveProfileBackdropSeed,
 } from "./profile-card"
 import { ProfileCard } from "./profile-card"
-import { ComposerSendButton } from "../messages/composer-send-button"
+import { ComposerSendButton } from "../messages/composer/composer-send-button"
 import { serializeBeamSeed } from "@/lib/avatar/seed-url"
 import type { Profile } from "@/components/community/social/profile-types"
 

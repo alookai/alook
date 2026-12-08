@@ -1,7 +1,7 @@
 import auditMigration from "../../../../migrations/0084_drop_community_audit_log.sql?raw"
 import communitySchema from "../../../../../shared/src/db/community-schema.ts?raw"
 import contractText0 from "../../../app/api/community/bots/[id]/audit-log/route.ts?raw"
-import contractText1 from "../channels/channel-sidebar.tsx?raw"
+import contractText1 from "../channels/sidebar/channel-sidebar.tsx?raw"
 import contractText2 from "./server-settings.tsx?raw"
 import contractText3 from "./settings-types.ts?raw"
 import contractText4 from "../../../hooks/community/use-server-panels.ts?raw"
@@ -17,7 +17,7 @@ const repositoryRoot = resolve(webRoot, "../..")
 
 const contractSources: Record<string, string> = {
   "src/app/api/community/bots/[id]/audit-log/route.ts": contractText0,
-  "src/components/community/channels/channel-sidebar.tsx": contractText1,
+  "src/components/community/channels/sidebar/channel-sidebar.tsx": contractText1,
   "src/components/community/settings/server-settings.tsx": contractText2,
   "src/components/community/settings/settings-types.ts": contractText3,
   "src/hooks/community/use-server-panels.ts": contractText4,
@@ -32,7 +32,7 @@ const readWeb = (path: string) => {
 describe("server audit removal contract", () => {
   it("removes the server settings surface and client query", () => {
     expect(readWeb("src/components/community/settings/server-settings.tsx")).not.toContain("Audit Log")
-    expect(readWeb("src/components/community/channels/channel-sidebar.tsx")).not.toContain("Audit Log")
+    expect(readWeb("src/components/community/channels/sidebar/channel-sidebar.tsx")).not.toContain("Audit Log")
     expect(readWeb("src/components/community/settings/settings-types.ts")).not.toContain('| "audit"')
     expect(readWeb("src/hooks/community/use-server-panels.ts")).not.toContain("useAuditLog")
     expect(readWeb("src/lib/query-keys.ts")).not.toContain("auditLog:")

@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/hooks/community/use-bot-marks", () => ({
   useBotMarks: () => mocks.result,
 }))
-vi.mock("../avatar", () => ({
+vi.mock("../community-avatar", () => ({
   Avatar: ({ label }: { label: string }) => React.createElement("div", {
     "data-avatar-label": label,
   }),

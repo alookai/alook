@@ -1,7 +1,7 @@
 "use client"
 
 import { ChannelHeader } from "@/components/community/channels/channel-header"
-import { ComposerPreview } from "@/components/community/messages/composer-preview"
+import { ComposerPreview } from "@/components/community/messages/composer/composer-preview"
 import { Message } from "@/components/community/messages/message"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"

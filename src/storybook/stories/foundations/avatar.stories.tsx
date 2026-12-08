@@ -5,7 +5,7 @@ import { AnimatedAvatar } from "@/components/avatar/animated-avatar"
 import { ProfileAvatar } from "@/components/avatar/profile-avatar"
 import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
 import { SeededBackdrop } from "@/components/avatar/seeded-backdrop"
-import { Avatar as CommunityAvatar } from "@/components/community/avatar"
+import { Avatar as CommunityAvatar } from "@/components/community/community-avatar"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 
 function AvatarExamples({ seed = "demo-alli", size = 48, working = false, hovered = false }: { seed?: string; size?: number; working?: boolean; hovered?: boolean }) { return <div className="flex flex-wrap items-center gap-6"><AgentAvatar seed={seed} name="Alli" size={size} /><GeneratedAvatar seed={seed} size={size} /><AnimatedAvatar seed={seed} size={size} isHovered={hovered} isWorking={working} /><ProfileAvatar label="Gus" src={LANDING_HUMAN_AVATARS.gus} size={size} /><CommunityAvatar label="Alli" seed={seed} size={size} presence="online" /><AvatarGroup><Avatar><AvatarImage src={LANDING_HUMAN_AVATARS.gus} alt="Gus" /><AvatarFallback>G</AvatarFallback><AvatarBadge /></Avatar><Avatar><AvatarFallback>S</AvatarFallback></Avatar><AvatarGroupCount>+3</AvatarGroupCount></AvatarGroup><div className="relative size-20 overflow-hidden rounded-lg"><SeededBackdrop seed={seed} /></div></div> }

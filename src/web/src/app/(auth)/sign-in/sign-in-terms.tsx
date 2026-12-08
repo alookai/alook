@@ -1,6 +1,6 @@
 "use client"
 
-import { handleMessageExternalLinkClick } from "@/components/community/messages/message-external-link"
+import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 
 export function SignInTermsNotice() {
   const linkClass =

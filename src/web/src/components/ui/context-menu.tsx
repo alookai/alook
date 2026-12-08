@@ -8,7 +8,7 @@ import { useSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 
 import { cn } from "@/lib/utils"
 import { ChevronRightIcon, CheckIcon } from "@/components/icons/lucide";
-import { useAuthenticatedContextMenuPolicy } from "@/components/authenticated-context-menu-boundary"
+import { useAuthenticatedContextMenuPolicy } from "@/components/runtime/authenticated-context-menu-boundary"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "./scroll-area"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"

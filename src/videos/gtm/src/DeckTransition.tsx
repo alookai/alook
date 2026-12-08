@@ -5,7 +5,7 @@ import { wideComputerCamera } from './computer-camera';
 import {interpolate, Easing, Img, staticFile} from 'remotion';
 import {PanelLeft, Plus, Play, Table2, ChartColumn, Type, Shapes, Image, MessageSquare, Paintbrush, Sparkles, File, ChevronDown, AlignLeft, AlignCenter, AlignRight, AlignJustify, Bold, Italic, Underline, List, Presentation, UsersRound, ZoomIn} from 'lucide-react';
 import {slideTyping} from './slide-typing';
-import {ProviderLogo} from '@/components/provider-logo';
+import {ProviderLogo} from '@/components/brand/provider-logo';
 import {providerQuestionAt} from './provider-question';
 import {Laptop} from 'lucide-react';
 import {providerSlideItems, providerEntrance} from './provider-slide';

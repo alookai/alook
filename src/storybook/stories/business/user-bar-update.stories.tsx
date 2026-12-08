@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
-import { UserBarExtensionSlot } from "@/components/community/shell/user-bar-extension-slot"
-import type { UserBarUpdateState } from "@/components/community/shell/user-bar-extension-state"
+import { UserBarExtensionSlot } from "@/components/community/shell/user-bar/user-bar-extension-slot"
+import type { UserBarUpdateState } from "@/components/community/shell/user-bar/user-bar-extension-state"
 import { fixtureMachine } from "../../preview/machine-fixture"
 
 const initialUpdate: UserBarUpdateState = {

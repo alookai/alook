@@ -1,6 +1,6 @@
 import {codexScrollAt} from './opening-cursor';
 import React from 'react';
-import {ProviderLogo} from '@/components/provider-logo';
+import {ProviderLogo} from '@/components/brand/provider-logo';
 import {playbackAge} from './message-motion';
 import { relayRequests } from './opening-relay';
 import { ArrowUp, Plus, ChevronDown, Folder, Search, SquarePen, Blocks, GitPullRequest, Clock, Settings, PanelLeft, Terminal, Mic, ShieldAlert, Laptop } from 'lucide-react';

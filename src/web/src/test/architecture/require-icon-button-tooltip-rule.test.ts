@@ -260,7 +260,7 @@ export function Sample() {
       [
         "avatar/media button",
         "src/components/sample.tsx",
-        `import { Avatar } from "@/components/community/avatar"
+        `import { Avatar } from "@/components/community/community-avatar"
 export function Sample() {
   return <button type="button"><Avatar label="A" /></button>
 }`,

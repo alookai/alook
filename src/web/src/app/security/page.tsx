@@ -1,7 +1,7 @@
 import Link from "next/link"
 import { ArrowUpRight, Check, Lock, Shield, Terminal, Users } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
-import { GithubOutboundLink } from "@/components/github-outbound-link"
+import { GithubOutboundLink } from "@/components/layout/github-outbound-link"
 import { LandingFooter } from "@/components/home/landing-footer"
 import { PublicSiteHeader } from "@/components/home/public-site-header"
 import landing from "@/components/home/landing-page.module.css"

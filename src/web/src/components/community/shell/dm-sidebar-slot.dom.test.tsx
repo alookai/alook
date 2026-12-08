@@ -49,7 +49,7 @@ vi.mock("@/hooks/community/use-inbox", () => ({
 vi.mock("@/hooks/community/use-channel-following-bots", () => ({
   useDmFollowingBots: () => ({}),
 }))
-vi.mock("@/components/community/channels/dm-sidebar", () => ({
+vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
   DmSidebar: ({ dms, activeDm }: { dms: Array<{ userId: string; avatar: string }>; activeDm?: string | null }) => <aside data-active-dm={activeDm ?? ""}>
     <input aria-label="Sidebar state" defaultValue="retained" />
     <RemoteIdentityImage src={dms[0].avatar} identityKey={dms[0].userId} alt="Peer" />

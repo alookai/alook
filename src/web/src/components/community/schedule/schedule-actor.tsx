@@ -1,7 +1,7 @@
 "use client"
 
 import { AgentAvatar } from "@/components/avatar"
-import { Avatar } from "@/components/community/avatar"
+import { Avatar } from "@/components/community/community-avatar"
 import { cn } from "@/lib/utils"
 import type { ScheduleActor } from "./schedule-types"
 

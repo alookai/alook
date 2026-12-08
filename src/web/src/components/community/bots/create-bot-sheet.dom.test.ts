@@ -180,7 +180,7 @@ vi.mock("./reasoning-effort-field", () => ({
   },
 }))
 
-vi.mock("@/components/provider-logo", () => ({
+vi.mock("@/components/brand/provider-logo", () => ({
   ProviderLogo: () => React.createElement("span", { "data-mock": "provider-logo" }),
 }))
 

@@ -1,8 +1,8 @@
-import migratedSource0 from "../bots/bot-activity-modal.tsx?raw"
+import migratedSource0 from "../bots/bot-activity-dialog.tsx?raw"
 import migratedSource1 from "../bots/create-bot-sheet.tsx?raw"
 import migratedSource2 from "../bots/edit-bot-sheet.tsx?raw"
 import migratedSource3 from "../machines/pair-machine-sheet.tsx?raw"
-import migratedSource4 from "../messages/attachment-preview-sheet.tsx?raw"
+import migratedSource4 from "../messages/media/attachment-preview-sheet.tsx?raw"
 import migratedSource5 from "../messages/message-context-sheet.tsx?raw"
 import migratedSource6 from "./community-panel.tsx?raw"
 const migratedSources: Record<string, string> = {
@@ -15,7 +15,7 @@ const migratedSources: Record<string, string> = {
   "./community-panel.tsx": migratedSource6,
 }
 import rawContractInput0 from "./community-panel.tsx?raw"
-import rawContractInput1 from "../messages/attachment-preview-sheet.tsx?raw"
+import rawContractInput1 from "../messages/media/attachment-preview-sheet.tsx?raw"
 import rawContractInput2 from "../machines/pair-machine-sheet.tsx?raw"
 import { existsSync, readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { useRef, useState } from "react"
 import { fn } from "storybook/test"
-import { CommunityMentionList, ChannelRefList } from "@/components/community/messages/composer-suggestion-popups"
+import { CommunityMentionList, ChannelRefList } from "@/components/community/messages/composer/composer-suggestion-popups"
 import { Button } from "@/components/ui/button"
 import type { MentionItem } from "@/lib/community/messages/mention-extension"
 import type { ChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"

@@ -42,7 +42,7 @@ const HEAVY_FILE_WEIGHTS = {
   "src/web/src/lib/query-persister.directory-owners.dom.test.tsx": 22,
   "scripts/ci/runners/e2e-shards.test.ts": 22,
   "src/web/src/hooks/community/conversation-cache-reveal.dom.test.tsx": 22,
-  "src/web/src/components/community/messages/message-list.retry-entry.dom.test.tsx": 20,
+  "src/web/src/components/community/messages/list/message-list.retry-entry.dom.test.tsx": 20,
   "src/web/src/lib/query-persister.display-owners.dom.test.tsx": 19,
   "src/web/src/lib/query-persister.bot-directories.dom.test.tsx": 16,
   "src/web/src/test/architecture/vitest-workspace-config.test.ts": 15,

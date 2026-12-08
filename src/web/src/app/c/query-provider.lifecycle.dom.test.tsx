@@ -18,7 +18,7 @@ import { captureCommunityLiveSnapshotToken, publishCommunityResourceBundle } fro
 import { businessSchemaLifecycle, registerBusinessSchemaOwner, requestBusinessSchemaUpdate, requestDocumentBuildUpdate } from "@/lib/business-schema-lifecycle"
 import { useAccountSignOut } from "@/hooks/community/use-account-sign-out"
 import { useApplicationOwner, type ApplicationOwner } from "@/lib/application-owner"
-import { FileDownloadButton } from "@/components/file-download-button"
+import { FileDownloadButton } from "@/components/runtime/file-download-button"
 const identity = vi.hoisted(() => ({ id: "A", signOut: vi.fn(), download: vi.fn(), success: vi.fn(), error: vi.fn() }))
 const storage = vi.hoisted(() => ({ writers: [] as QualifiedPersister[], saves: [] as Array<{ writer: number; messageIds: string[]; started: number; completed?: number; error?: string; promise: Promise<unknown> }> }))
 vi.mock("@/lib/query-persister", async original => {

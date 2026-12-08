@@ -12,8 +12,8 @@ import {
 } from "@/test/message-scroll-fixture"
 import { tid } from "@/lib/community/testids"
 import type { Msg } from "@/lib/community/models/message"
-import { clearMessageListHeightCache, getCachedItemSize } from "@/components/community/messages/message-list-height-cache"
-import { MessageList } from "@/components/community/messages/message-list"
+import { clearMessageListHeightCache, getCachedItemSize } from "@/components/community/messages/list/message-list-height-cache"
+import { MessageList } from "@/components/community/messages/list/message-list"
 
 const scrollState = vi.hoisted(() => ({
   current: null as ReturnType<typeof import("./use-conversation-scroll").useConversationScroll> | null,

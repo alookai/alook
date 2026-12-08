@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { useRef, useState } from "react"
 import { fn } from "storybook/test"
-import { ComposerView } from "@/components/community/messages/composer-view"
+import { ComposerView } from "@/components/community/messages/composer/composer-view"
 import { Button } from "@/components/ui/button"
 import type { PendingFile } from "@/hooks/use-file-attachments"
 import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/messages/channel-ref-extension"

@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
-import { ChannelRefPill } from "@/components/community/messages/channel-ref-pill"
-import { ServerRefPill } from "@/components/community/messages/server-ref-pill"
+import { ChannelRefPill } from "@/components/community/messages/markdown/channel-ref-pill"
+import { ServerRefPill } from "@/components/community/messages/markdown/server-ref-pill"
 import { AccountFixtures } from "../../preview/business-fixtures"
 
 const meta = { title: "Web/Business/Reference links", tags: ["ai-generated"], decorators: [(Story) => <AccountFixtures><div className="flex flex-wrap gap-4"><Story /></div></AccountFixtures>], parameters: { docs: { description: { component: "Original channel/server resolvers with a local read-only directory and target fixture. The missing channel uses an actual 404. Navigation requires an application shell and is not claimed by this isolated example." } } } } satisfies Meta

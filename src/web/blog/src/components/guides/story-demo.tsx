@@ -3,13 +3,13 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { MousePointer2 } from "lucide-react";
 import { ChannelHeader } from "@/components/community/channels/channel-header";
-import { ForumView } from "@/components/community/channels/forum-view";
+import { ForumView } from "@/components/community/channels/forum/forum-view";
 import { LandingShellMotion } from "@/components/home/landing-shell-motion";
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation";
 import { MachineCard } from "@/components/community/machines/machine-card";
 import type { CommunityMachineSummary } from "@alook/shared";
-import { MentionRow } from "@/components/community/messages/composer-suggestion-popups";
-import { ComposerPreview } from "@/components/community/messages/composer-preview";
+import { MentionRow } from "@/components/community/messages/composer/composer-suggestion-popups";
+import { ComposerPreview } from "@/components/community/messages/composer/composer-preview";
 import { Message } from "@/components/community/messages/message";
 import { TypingIndicator } from "@/components/community/messages/typing-indicator";
 import type { MentionItem } from "@/lib/community/messages/mention-extension";

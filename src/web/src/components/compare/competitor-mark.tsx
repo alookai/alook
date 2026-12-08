@@ -1,5 +1,5 @@
 import { Box, Hash, Link2, MessageSquare, Network } from "@/components/icons/lucide"
-import { ProviderLogo } from "@/components/provider-logo"
+import { ProviderLogo } from "@/components/brand/provider-logo"
 import type { ComparisonPage } from "@/lib/compare"
 
 export function CompetitorMark({

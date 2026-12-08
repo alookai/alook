@@ -13,7 +13,7 @@ import type { Category, NavigationServer } from "@/lib/community/models/navigati
 import type { DM } from "@/lib/community/models/people";
 import { defaultTutorialPair, type TutorialPair } from "@/lib/step-guides";
 import { BotListContent } from "./mock-scenes";
-import { ComposerPreview } from "@/components/community/messages/composer-preview";
+import { ComposerPreview } from "@/components/community/messages/composer/composer-preview";
 import { DeferredDemo } from "./deferred-demo";
 import styles from "./guide.module.css";
 

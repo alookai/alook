@@ -16,10 +16,10 @@ import {
   type QuotableMessageSnapshot,
   type QuoteChipJumpTarget,
 } from "@/lib/community/messages/message-selection-quote"
-import { ChannelPill, MentionPill, ServerPill } from "./inline-marks"
-import { ConversationFooterShell, ConversationFooterSlotProvider } from "./conversation-footer-shell"
-import { MessageList } from "./message-list"
-import { Composer, type ComposerHandle } from "./composer"
+import { ChannelPill, MentionPill, ServerPill } from "./markdown/inline-marks"
+import { ConversationFooterShell, ConversationFooterSlotProvider } from "./composer/conversation-footer-shell"
+import { MessageList } from "./list/message-list"
+import { Composer, type ComposerHandle } from "./composer/composer"
 
 vi.mock("@/lib/theme/embed-theme", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/theme/embed-theme")>()

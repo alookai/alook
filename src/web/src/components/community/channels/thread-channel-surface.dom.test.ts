@@ -6,14 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ThreadChannelSurface } from "./thread-channel-surface"
 import { ChannelHeader, ChannelHeaderSkeleton } from "./channel-header"
 import { CommunityPanel } from "../shell/community-panel"
-import { Composer } from "../messages/composer"
-import { ConversationFooterShell } from "../messages/conversation-footer-shell"
+import { Composer } from "../messages/composer/composer"
+import { ConversationFooterShell } from "../messages/composer/conversation-footer-shell"
 import { MessageContextSheet } from "../messages/message-context-sheet"
-import { MessageList } from "../messages/message-list"
+import { MessageList } from "../messages/list/message-list"
 import { ThreadOpener } from "../messages/thread-opener"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
 import { useClaimThreadOpenerReadHandoff } from "@/hooks/community/thread-opener-read-handoff"
-import type { MessageChannelControllerValue } from "../messages/message-channel-controller"
+import type { MessageChannelControllerValue } from "../messages/list/message-channel-controller"
 
 const mocks = vi.hoisted(() => ({
   router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() },
@@ -51,14 +51,14 @@ vi.mock("@/components/community/channels/channel-header", () => ({
 vi.mock("@/components/community/shell/community-panel", () => ({
   CommunityPanel: vi.fn(() => null),
 }))
-vi.mock("@/components/community/messages/composer", () => ({
+vi.mock("@/components/community/messages/composer/composer", () => ({
   Composer: vi.fn(function ComposerProbe() {
     const active = React.useContext(ConversationActivityContext)
     return React.createElement("div", { "data-testid": "community-composer-input", "data-composer-active": String(active) })
   }),
   ComposerSkeleton: vi.fn(() => null),
 }))
-vi.mock("@/components/community/messages/conversation-footer-shell", () => ({
+vi.mock("@/components/community/messages/composer/conversation-footer-shell", () => ({
   ConversationFooterSlotProvider: ({ children }: { children: React.ReactNode }) => children,
   ConversationFooterShell: vi.fn(({ children, ...props }: {
     children: React.ReactNode
@@ -67,13 +67,13 @@ vi.mock("@/components/community/messages/conversation-footer-shell", () => ({
 vi.mock("@/components/community/messages/message-context-sheet", () => ({
   MessageContextSheet: vi.fn(() => null),
 }))
-vi.mock("@/components/community/messages/message-list", () => ({
+vi.mock("@/components/community/messages/list/message-list", () => ({
   MessageList: vi.fn(() => null),
 }))
 vi.mock("@/components/community/messages/thread-opener", () => ({
   ThreadOpener: vi.fn(() => null),
 }))
-vi.mock("@/components/community/messages/message-channel-controller", () => ({
+vi.mock("@/components/community/messages/list/message-channel-controller", () => ({
   MessageChannelController: ({
     feed: messageFeed,
     children,

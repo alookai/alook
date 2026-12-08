@@ -25,13 +25,13 @@ vi.mock("../settings/user-settings", () => ({
 vi.mock("../social/profile-card", () => ({
   ProfileCard: host("profile-card"),
 }))
-vi.mock("../messages/image-lightbox", () => ({
+vi.mock("../messages/media/image-lightbox", () => ({
   ImageLightbox: host("image-lightbox"),
 }))
-vi.mock("../messages/attachment-preview-sheet", () => ({
+vi.mock("../messages/media/attachment-preview-sheet", () => ({
   AttachmentPreviewSheet: host("attachment-sheet"),
 }))
-vi.mock("../messages/open-artifact-sheet", () => ({
+vi.mock("../messages/media/open-artifact-sheet", () => ({
   OpenArtifactSheet: host("open-artifact-sheet"),
 }))
 vi.mock("../image-crop-dialog", () => ({

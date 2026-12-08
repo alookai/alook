@@ -8,7 +8,7 @@ vi.mock("@/components/avatar", () => ({
   AgentAvatar: ({ name }: { name: string }) => <span data-testid="avatar">{name[0]}</span>,
 }))
 
-vi.mock("@/components/provider-logo", () => ({
+vi.mock("@/components/brand/provider-logo", () => ({
   ProviderLogo: () => <span data-testid="provider-logo" />,
 }))
 

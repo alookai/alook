@@ -3,12 +3,12 @@ import { describe, expect, it, vi } from "vitest"
 import { render, screen, waitFor } from "@/test/react-dom-harness"
 import { ConversationActivityContext, ConversationPresentationContext } from "@/contexts/view-activity"
 import { ConversationSurface } from "./conversation-surface"
-import { MessageList } from "@/components/community/messages/message-list"
-import { ConversationFooterShell } from "@/components/community/messages/conversation-footer-shell"
+import { MessageList } from "@/components/community/messages/list/message-list"
+import { ConversationFooterShell } from "@/components/community/messages/composer/conversation-footer-shell"
 
 const mountSpy = vi.hoisted(() => ({ mounted: vi.fn(), unmounted: vi.fn() }))
 
-vi.mock("@/components/community/messages/message-list", () => ({
+vi.mock("@/components/community/messages/list/message-list", () => ({
   MessageList: vi.fn(function MessageListStub({ channelId }: { channelId?: string }) {
     React.useLayoutEffect(() => {
       mountSpy.mounted(channelId)
@@ -18,7 +18,7 @@ vi.mock("@/components/community/messages/message-list", () => ({
   }),
 }))
 
-vi.mock("@/components/community/messages/conversation-footer-shell", () => ({
+vi.mock("@/components/community/messages/composer/conversation-footer-shell", () => ({
   ConversationFooterSlotProvider: ({ children }: { children: React.ReactNode }) => children,
   ConversationFooterShell: vi.fn(({ children, ...props }: { children: React.ReactNode }) =>
     React.createElement("div", { "data-testid": "stub-footer-shell", ...props }, children)),

@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { BusinessFixtures } from "../../preview/business-fixtures"
-import { HtmlAttachmentPreview } from "@/components/community/messages/html-attachment-preview"
-import { ChannelPill, MentionPill, ServerPill } from "@/components/community/messages/inline-marks"
-import { MessageBody } from "@/components/community/messages/message-body"
-import { MessageBlockActionsContext } from "@/components/community/messages/message-block-action-bar"
+import { HtmlAttachmentPreview } from "@/components/community/messages/media/html-attachment-preview"
+import { ChannelPill, MentionPill, ServerPill } from "@/components/community/messages/markdown/inline-marks"
+import { MessageBody } from "@/components/community/messages/markdown/message-body"
+import { MessageBlockActionsContext } from "@/components/community/messages/markdown/message-block-action-bar"
 import { CommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
 import { ScrollArea } from "@/components/ui/scroll-area"
 

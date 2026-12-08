@@ -30,7 +30,7 @@ vi.mock("@/components/community/social/friends-page-skeleton", () => ({
     "data-reserve-back-slot": String(Boolean(reserveBackSlot)),
   }),
 }))
-vi.mock("@/components/community/channels/dm-loading-frame", () => ({
+vi.mock("@/components/community/channels/dm/dm-loading-frame", () => ({
   DmLoadingFrame: ({ reserveBackSlot }: { reserveBackSlot?: boolean }) => createElement("div", {
     "data-testid": "dm-skeleton",
     "data-reserve-back-slot": String(Boolean(reserveBackSlot)),

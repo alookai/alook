@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { renderHook } from "@/test/react-dom-harness"
 import { useAuthorMentionInsertion } from "./use-author-mention-insertion"
-import type { ComposerHandle } from "./composer"
+import type { ComposerHandle } from "./composer/composer"
 
 describe("author mention insertion", () => {
 

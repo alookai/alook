@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight } from "@/components/icons/lucide";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import technostalgia from "@/components/brand/technostalgia.module.css";
-import { ZoneLink } from "@/components/public-layout";
+import { ZoneLink } from "@/components/layout/public-layout";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
 import { cn } from "@/lib/utils";
 import { getUseCase, useCases } from "@/lib/usecases";

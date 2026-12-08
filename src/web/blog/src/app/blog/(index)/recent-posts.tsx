@@ -8,7 +8,7 @@ import Image from "next/image";
 import Link from "next/link";
 import {
   useHorizontalOverflowRail,
-} from "@/components/horizontal-overflow-rail";
+} from "@/components/layout/horizontal-overflow-rail";
 import { useHoverCapable } from "@/hooks/use-hover-capable";
 import { useBreakpoint } from "@/hooks/use-mobile";
 import type { BlogPostCard } from "@blog/lib/blog/post-cards";

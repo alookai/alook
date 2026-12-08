@@ -9,7 +9,7 @@ import {
   copyMessageExternalLink,
   openMessageExternalLink,
   type MessageExternalLinkTarget,
-} from "./message-external-link"
+} from "./markdown/message-external-link"
 import type { MessageMenuHandlers } from "./message-menu"
 import { MessageContextItemsWithMark, MessageDropdownItemsWithMark } from "./message-overlay-host"
 import type { MessageMenuPointAnchor, SwipeVisualState } from "./message-interaction-helpers"

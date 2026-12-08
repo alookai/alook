@@ -51,10 +51,10 @@ vi.mock("@/components/community/shell/shell-frame", () => ({
 vi.mock("@/components/community/shell/community-pending-frame", () => ({
   CommunityPendingFrame: (props: Record<string, unknown>) => createElement("pending-frame", props),
 }))
-vi.mock("@/components/community/channels/dm-route-error-frame", () => ({
+vi.mock("@/components/community/channels/dm/dm-route-error-frame", () => ({
   DmRouteErrorFrame: (props: Record<string, unknown>) => createElement("error-frame", props),
 }))
-vi.mock("@/components/community/channels/dm-sidebar", () => ({
+vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
   DmSidebar: ({ friendRequestCount }: { friendRequestCount?: number }) => createElement(
     "output",
     {
@@ -79,7 +79,7 @@ vi.mock("@/stores/community", async (importOriginal) => {
 vi.mock("@/hooks/community/use-dms", () => ({
   useDms: () => ({ dms: [], isLoading: false, isPending: false }),
 }))
-vi.mock("@/components/community/channels/dm-route", () => ({
+vi.mock("@/components/community/channels/dm/dm-route", () => ({
   DmRoute: ({ dmId }: { dmId: string }) => createElement("main", { "data-testid": "target-dm", "data-channel-id": dmId }, dmId),
 }))
 vi.mock("@/hooks/community/use-friends", () => ({

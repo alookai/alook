@@ -4,7 +4,7 @@ import { render, screen, setupUser } from "@/test/react-dom-harness";
 import BlogError from "./error";
 import BlogNotFound, { metadata } from "./not-found";
 
-vi.mock("@/components/typewriter-visual", () => ({
+vi.mock("@/components/brand/typewriter-visual", () => ({
   TypewriterVisual: ({ paper }: { paper: ReactNode }) => <div>{paper}</div>,
 }));
 vi.mock("next/link", () => ({

@@ -1,8 +1,8 @@
 import { UnresolvedMainSkeleton } from "../shell/unresolved-main-skeleton"
 import { ChannelHeaderSkeleton } from "./channel-header"
-import { MessageListSkeleton } from "@/components/community/messages/message-list-view"
-import { ForumViewSkeleton } from "./forum-view"
-import { ComposerSkeleton } from "../messages/composer"
+import { MessageListSkeleton } from "@/components/community/messages/list/message-list-view"
+import { ForumViewSkeleton } from "./forum/forum-view"
+import { ComposerSkeleton } from "../messages/composer/composer"
 import { tid } from "@/lib/community/testids"
 
 /** Inert main-area placeholder used until canonical route metadata proves the subtype. */

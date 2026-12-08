@@ -6,7 +6,7 @@ const externalLink = vi.hoisted(() => ({
   click: vi.fn(),
 }))
 
-vi.mock("@/components/community/messages/message-external-link", () => ({
+vi.mock("@/components/community/messages/markdown/message-external-link", () => ({
   handleMessageExternalLinkClick: externalLink.click,
 }))
 

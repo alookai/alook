@@ -11,7 +11,7 @@ describe("OnboardingSelectDialog contract", () => {
     expect(source).toContain('from "./onboarding-surface"')
     expect(source).toContain('from "@/components/ui/field"')
     expect(source).toContain('from "@/components/ui/radio-group"')
-    expect(source).toContain('from "@/components/provider-logo"')
+    expect(source).toContain('from "@/components/brand/provider-logo"')
   })
 
   it("keeps odd choices left aligned", () => {

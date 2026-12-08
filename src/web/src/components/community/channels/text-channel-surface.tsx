@@ -8,13 +8,13 @@ import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-fee
 import { ChannelHeader, type ChannelNotifLevel } from "@/components/community/channels/channel-header"
 import { CommunityPanel } from "@/components/community/shell/community-panel"
 import type { ChannelMemberPanelProps } from "@/components/community/members/channel-member-view-model"
-import { Composer } from "@/components/community/messages/composer"
+import { Composer } from "@/components/community/messages/composer/composer"
 import { MessageContextSheet } from "@/components/community/messages/message-context-sheet"
 import { MessagePaneNavigationProvider } from "@/components/community/messages/message-pane-navigation"
 import { useAuthorMentionInsertion } from "@/components/community/messages/use-author-mention-insertion"
 import {
   MessageChannelController,
-} from "@/components/community/messages/message-channel-controller"
+} from "@/components/community/messages/list/message-channel-controller"
 import type { ComposerQuoteInput } from "@/lib/community/messages/message-selection-quote"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"

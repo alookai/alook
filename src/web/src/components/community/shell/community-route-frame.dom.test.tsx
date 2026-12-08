@@ -32,19 +32,19 @@ vi.mock("@/contexts/community/current-user", () => ({
 }))
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false, useBreakpoint: () => mocks.breakpoint }))
 vi.mock("@/lib/community-onboarding", () => ({ useCommunityOnboarding: () => null }))
-vi.mock("./use-shell-rail-controller", () => ({
+vi.mock("./rail/use-shell-rail-controller", () => ({
   useShellRailController: () => ({ railProps: {}, navigate: vi.fn() }),
 }))
-vi.mock("./use-shell-profile-controller", () => ({
+vi.mock("./user-bar/use-shell-profile-controller", () => ({
   useShellProfileController: () => ({
     currentUser: { id: mocks.userId, name: mocks.userId, avatar: "V" },
     profile: null, closeProfile: vi.fn(), openProfile: vi.fn(),
   }),
 }))
-vi.mock("./use-shell-inbox-controller", () => ({
+vi.mock("./inbox/use-shell-inbox-controller", () => ({
   useShellInboxController: () => ({ open: false, popoverProps: {}, onOpenChange: vi.fn() }),
 }))
-vi.mock("./use-shell-daemon-update-controller", () => ({
+vi.mock("./user-bar/use-shell-daemon-update-controller", () => ({
   useShellDaemonUpdateController: () => ({ update: null, eligibleMachines: [], collapse: vi.fn() }),
 }))
 vi.mock("@/hooks/community/use-running-owned-bots", () => ({
@@ -57,13 +57,13 @@ vi.mock("@/components/ui/resizable", () => {
   const Panel = ({ children }: { children: ReactNode }) => createElement("div", null, children)
   return { ResizablePanelGroup: Panel, ResizablePanel: Panel, ResizableHandle: () => null }
 })
-vi.mock("./server-rail", () => ({ ServerRail: () => <div data-testid="rail"><button data-testid="home">Home</button><input data-testid="rail-state" /></div> }))
-vi.mock("./user-bar", () => ({ UserBar: () => <div data-testid="userbar">{mocks.userId}</div> }))
+vi.mock("./rail/server-rail", () => ({ ServerRail: () => <div data-testid="rail"><button data-testid="home">Home</button><input data-testid="rail-state" /></div> }))
+vi.mock("./user-bar/user-bar", () => ({ UserBar: () => <div data-testid="userbar">{mocks.userId}</div> }))
 vi.mock("@/components/community/social/friends-route", () => ({ default: () => <div data-testid="main">me/friends</div> }))
 vi.mock("@/components/brand/alook-loading/alook-loading", () => ({ AlookLoading: () => null }))
-vi.mock("./community-inbox-popover", () => ({ InboxPopover: () => null }))
+vi.mock("./inbox/community-inbox-popover", () => ({ InboxPopover: () => null }))
 vi.mock("./shell-frame-overlays", () => ({ ShellFrameOverlays: () => null }))
-vi.mock("@/components/community/channels/dm-route", () => ({ DmRoute: ({ dmId, routeCommitted }: { dmId: string; routeCommitted: boolean }) => createElement("main", { "data-dm-target": dmId, "data-committed": String(routeCommitted) }) }))
+vi.mock("@/components/community/channels/dm/dm-route", () => ({ DmRoute: ({ dmId, routeCommitted }: { dmId: string; routeCommitted: boolean }) => createElement("main", { "data-dm-target": dmId, "data-committed": String(routeCommitted) }) }))
 vi.mock("@/components/community/channels/channel-route", () => ({
   ChannelRoute: (props: { serverParam: string; channelId: string }) => {
     mocks.channel(props)

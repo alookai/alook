@@ -1,7 +1,7 @@
 import React from 'react';
 import { Img, staticFile, interpolate } from 'remotion';
 import { MachineCard } from '@/components/community/machines/machine-card';
-import { DmSidebar } from '@/components/community/channels/dm-sidebar';
+import { DmSidebar } from '@/components/community/channels/dm/dm-sidebar';
 import { Button } from '@/components/ui/button';
 import { avatarSource } from './Product';
 import { ProfileCard } from '@/components/community/social/profile-card';

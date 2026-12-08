@@ -11,7 +11,7 @@ import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import { Message } from "@/components/community/messages/message"
-import { Composer } from "@/components/community/messages/composer"
+import { Composer } from "@/components/community/messages/composer/composer"
 
 function FixtureProviders({ children, identity = false }: { children: ReactNode; identity?: boolean }) {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } } }))

@@ -19,6 +19,6 @@
     "**/.wrangler/**"
   ],
   "files": [
-    "src/components/community/messages/composer-accessory-rail.dom.test.tsx"
+    "src/components/community/messages/composer/composer-accessory-rail.dom.test.tsx"
   ]
 }
