@@ -139,6 +139,19 @@ describe("OnboardingMachineDialog", () => {
     expect(input.onChooseAnotherHarness).toHaveBeenCalledOnce()
   })
 
+  it("exposes mobile Explore demo first button", () => {
+    mocks.apiFetch.mockReturnValue(new Promise(() => undefined))
+    const onExploreDemo = vi.fn()
+    const view = render(React.createElement(OnboardingMachineDialog, {
+      ...props(),
+      onExploreDemo,
+      previewCommand: "npx --yes @alook/daemon@latest daemon start --machine-key preview-key",
+    }))
+
+    fireEvent.click(view.getByRole("button", { name: "Explore demo first", hidden: true }))
+    expect(onExploreDemo).toHaveBeenCalledOnce()
+  })
+
   it("offers one-click switch to healthy alternative AI agents and copies fix prompt", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } })

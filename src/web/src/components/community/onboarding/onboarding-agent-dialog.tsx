@@ -7,6 +7,7 @@ import { AUTOMATION_PERMISSION_LIMITS, isPresenceOnline, type AutomationAccessCo
 import { ArrowRight, Check, CircleHelp, Copy, Loader2, RefreshCw, Smartphone } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -50,10 +51,11 @@ function buildOnboardingAgentPrompt(input: { baseUrl: string; harness: string; c
   ].join("\n")
 }
 
-export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, onExit, onConnected, onPromptCopied, previewPrompt }: {
+export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, onExploreDemo, onExit, onConnected, onPromptCopied, previewPrompt }: {
   harness: string
   harnessLabel: string
   onChooseAgent: () => void
+  onExploreDemo?: () => void
   onExit: () => void
   onConnected: (result?: OnboardingAgentConnectedResult) => void
   onPromptCopied?: () => void
@@ -209,10 +211,22 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
               : `Paste into ${harnessLabel} — Alook opens your assistant automatically.`}
           </DialogDescription>
         </DialogHeader>
-        <p className="flex items-center gap-2 rounded-lg bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground sm:hidden">
-          <Smartphone aria-hidden="true" className="size-3.5 shrink-0 text-foreground" />
-          <span>On mobile? Open <span className="font-medium text-foreground">alook.ai</span> on your computer to connect.</span>
-        </p>
+        <Card size="sm" className="min-w-0 bg-muted/35 sm:hidden">
+          <CardContent className="flex min-w-0 flex-col gap-2.5 text-xs leading-relaxed text-muted-foreground">
+            <div className="flex items-center gap-2 text-foreground">
+              <Smartphone aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="font-medium">On mobile right now?</span>
+            </div>
+            <p>Open Alook on your computer to finish connecting your agent, or preview a live room first.</p>
+            {onExploreDemo ? (
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="secondary" size="sm" className="h-9 max-w-full" onClick={() => leave(onExploreDemo)}>
+                  Explore demo first
+                </Button>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
         {waiting && !codeExpired && !pairExpired ? <div ref={waitingStatus} tabIndex={-1} data-testid="onboarding-agent-waiting" role="status" className="flex flex-col gap-3 rounded-lg bg-muted/40 px-3.5 py-3 text-sm text-muted-foreground outline-none">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="flex items-center gap-2.5 text-foreground">
@@ -270,7 +284,27 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
                     <MachinePairMessageDiagram />
                     <div className="flex flex-col gap-2">
                       <h4 className="text-base font-semibold leading-tight">Your files stay on your computer</h4>
-                      <p className="text-sm leading-relaxed text-muted-foreground">Alook never automatically uploads your local files.</p>
+                      <p className="text-sm leading-relaxed text-muted-foreground">
+                        Alook never automatically uploads your local files. Powered by open-source{" "}
+                        <a
+                          href="https://github.com/alookai/alook"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-foreground underline underline-offset-3 hover:opacity-80"
+                        >
+                          @alook/daemon
+                        </a>
+                        {" with optional local PII filters ("}
+                        <a
+                          href="/security"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-foreground underline underline-offset-3 hover:opacity-80"
+                        >
+                          Security
+                        </a>
+                        {")."}
+                      </p>
                     </div>
                   </ScrollArea>
                 </PopoverContent>

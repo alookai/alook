@@ -35,9 +35,16 @@ const MachinePairMessageDiagram = dynamic(
 // the browser origin and local ws-do address so the command stays on the dev stack.
 // Only ever called once `pendingTokenId` is set, which happens from a
 // client-only effect — safe to touch `location` in the local branch.
-export function buildPairCommand(machineKey: string, machineId?: string): string {
+const SEMVER_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
+function resolveDaemonTag(daemonVersion?: string | null): string {
+  const trimmed = daemonVersion?.trim()
+  return trimmed && SEMVER_VERSION_RE.test(trimmed) ? trimmed : "latest"
+}
+
+export function buildPairCommand(machineKey: string, machineId?: string, daemonVersion?: string | null): string {
   const isLocal = isLocalServiceEnvironment()
-  const bin = "npx --yes @alook/daemon@latest daemon"
+  const bin = `npx --yes @alook/daemon@${resolveDaemonTag(daemonVersion)} daemon`
   const action = machineId
     ? `reconnect --id ${machineId} --machine-key ${machineKey}`
     : `start --machine-key ${machineKey}`
@@ -77,6 +84,7 @@ export function PairMachineSheet({
   setPendingTokenId,
   connectedHostname,
   mode = { kind: "pair" },
+  daemonVersion = null,
   onLimitReached,
 }: {
   open: boolean
@@ -85,6 +93,7 @@ export function PairMachineSheet({
   setPendingTokenId: (tokenId: string | null) => void
   connectedHostname: string | null
   mode?: PairMachineSheetMode
+  daemonVersion?: string | null
   onLimitReached?: () => void
 }) {
   const isReconnect = mode.kind === "reconnect"
@@ -178,7 +187,7 @@ export function PairMachineSheet({
   const connectTimedOutActive = connectTimedOut && started && !connectedHostname
   const launchError = currentLaunch && launch.error && !(launch.error instanceof DOMException && launch.error.name === "AbortError")
     ? nativeErrorMessage(launch.error, "Couldn't start the local connector. Run the command below in a terminal instead.") : null
-  const command = pendingTokenId ? buildPairCommand(pendingTokenId, mode.kind === "reconnect" ? mode.machineId : undefined) : ""
+  const command = pendingTokenId ? buildPairCommand(pendingTokenId, mode.kind === "reconnect" ? mode.machineId : undefined, daemonVersion) : ""
   const copyCommand = async () => {
     if (!command) return
     const assert = source.capture()
@@ -466,7 +475,27 @@ function MachinePairHelpPopover({
           <MachinePairMessageDiagram />
           <div className="flex flex-col gap-2">
             <h4 className="text-base font-semibold leading-tight">Your files stay on your computer</h4>
-            <p className="text-sm leading-relaxed text-muted-foreground">Alook does not automatically upload any of your local file contents.</p>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              Alook does not automatically upload any of your local file contents. Powered by open-source{" "}
+              <a
+                href="https://github.com/alookai/alook"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-foreground underline underline-offset-3 hover:opacity-80"
+              >
+                @alook/daemon
+              </a>
+              {" with optional local PII filters ("}
+              <a
+                href="/security"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-foreground underline underline-offset-3 hover:opacity-80"
+              >
+                Security
+              </a>
+              {")."}
+            </p>
           </div>
         </ScrollArea>
       </PopoverContent>

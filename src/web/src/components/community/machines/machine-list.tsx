@@ -436,6 +436,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
           pendingTokenId={pendingTokenId}
           setPendingTokenId={handleSetPendingTokenId}
           connectedHostname={connectedHostname}
+          daemonVersion={latestVersion}
           mode={pairMode}
         />
       </div>
@@ -493,6 +494,7 @@ export function MachineList({ onBack }: { onBack?: () => void } = {}) {
         pendingTokenId={pendingTokenId}
         setPendingTokenId={handleSetPendingTokenId}
         connectedHostname={connectedHostname}
+        daemonVersion={latestVersion}
         mode={pairMode}
       />
       <MachineRefreshDialog

@@ -6,7 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { isPresenceOnline, isTauri } from "@alook/shared"
-import { Check, ChevronDown, CircleAlert, Copy } from "@/components/icons/lucide";
+import { Check, ChevronDown, CircleAlert, Copy, Smartphone } from "@/components/icons/lucide";
 import { toast } from "sonner"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
@@ -16,6 +16,7 @@ import {
 } from "@/components/community/machines/pair-machine-sheet"
 import { ProviderLogo } from "@/components/provider-logo"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Dialog,
@@ -41,6 +42,7 @@ export function OnboardingMachineDialog({
   onChooseAnotherHarness,
   onSwitchHarness,
   onManageMachines,
+  onExploreDemo,
   onExit,
   onAgentSetup,
   previewConnectedMachine,
@@ -54,6 +56,7 @@ export function OnboardingMachineDialog({
   onChooseAnotherHarness: () => void
   onSwitchHarness?: (harnessId: string) => void
   onManageMachines: () => void
+  onExploreDemo?: () => void
   onExit?: () => void
   onAgentSetup?: () => void
   previewConnectedMachine?: { id: string; hostname: string }
@@ -247,9 +250,22 @@ export function OnboardingMachineDialog({
 
         <div className="flex min-w-0 flex-col gap-4 px-4 pb-4 sm:px-6 sm:pb-6">
           {!unavailableMachine && !machineLimitReached ? (
-            <p className="rounded-lg bg-muted/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground sm:hidden">
-              On your phone? Open <span className="font-medium text-foreground">alook.ai</span> on your computer to run this command in Terminal.
-            </p>
+            <Card size="sm" className="min-w-0 bg-muted/35 sm:hidden">
+              <CardContent className="flex min-w-0 flex-col gap-2.5 text-xs leading-relaxed text-muted-foreground">
+                <div className="flex items-center gap-2 text-foreground">
+                  <Smartphone aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span className="font-medium">On your phone?</span>
+                </div>
+                <p>Open Alook on your computer to finish connecting your agent, or explore a live room first.</p>
+                {onExploreDemo ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="secondary" size="sm" className="h-9 max-w-full" onClick={onExploreDemo}>
+                      Explore demo first
+                    </Button>
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
           ) : null}
           {unavailableMachine ? (
             <section data-testid={tid.onboardingRuntimeUnavailable} className="flex flex-col gap-4" role="status">

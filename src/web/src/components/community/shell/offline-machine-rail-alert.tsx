@@ -129,6 +129,18 @@ export function OfflineMachineRailAlert({
           </div>
         </ScrollArea>
 
+        <div className="border-t border-border/70 bg-muted/25 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+          Bots pause when your laptop sleeps and messages stay queued until it wakes. Need 24/7 bots?{" "}
+          <a
+            href="/security#self-host-heading"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-foreground underline underline-offset-3 hover:opacity-80"
+          >
+            Always-on setup
+          </a>
+        </div>
+
         <div className="border-t border-border/70 p-2">
           <Button
             type="button"

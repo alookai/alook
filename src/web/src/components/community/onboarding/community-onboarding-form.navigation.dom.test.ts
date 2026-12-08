@@ -78,16 +78,18 @@ vi.mock("./onboarding-agent-dialog", () => ({
     createElement("button", { onClick: onExit }, "Exit agent")),
 }))
 vi.mock("./onboarding-select-dialog", () => ({
-  OnboardingSelectDialog: ({ value, onValueChange, onSubmit, advanceOnSelect }: {
+  OnboardingSelectDialog: ({ value, onValueChange, onSubmit, advanceOnSelect, secondaryLabel, onSecondaryAction }: {
     advanceOnSelect?: boolean
     value: string
     onValueChange: (value: string) => void
     onSubmit: (value: string) => void
+    secondaryLabel?: string
+    onSecondaryAction?: () => void
   }) => createElement("div", {}, createElement("button", {
     "data-testid": "select-harness",
     "data-value": value,
     onClick: () => { onValueChange(mocks.selectedHarness); if (advanceOnSelect) onSubmit(mocks.selectedHarness) },
-  }), advanceOnSelect ? null : createElement("button", { onClick: () => onSubmit("developer") }, "Finish setup")),
+  }), secondaryLabel && onSecondaryAction ? createElement("button", { onClick: onSecondaryAction }, secondaryLabel) : null, advanceOnSelect ? null : createElement("button", { onClick: () => onSubmit("developer") }, "Finish setup")),
 }))
 vi.mock("@/hooks/community/use-machines", () => ({ useMachines: () => ({ machines: [] }) }))
 vi.mock("../bots/model-field", () => ({ ModelField: ({ value, onChange }: { value: string | null; onChange: (value: string | null) => void }) => createElement("input", { "aria-label": "Model", value: value ?? "", onChange: (event: React.ChangeEvent<HTMLInputElement>) => onChange(event.target.value || null) }) }))
@@ -342,6 +344,22 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(mocks.capture.mock.calls.filter(([input]) => input.event === "community_onboarding_completed")).toHaveLength(0)
     expect(mocks.enter).not.toHaveBeenCalled()
     expect(owner.runtime.ui.get().onboardingState).toBeNull()
+  })
+
+  it("lets Step 1 users explore an inline /demo preview and return to connecting a computer", () => {
+    mocks.state = { status: "active", stage: "harness" }
+    render(createElement(CommunityOnboardingForm))
+
+    fireEvent.click(screen.getByRole("button", { name: "On mobile? Explore demo first" }))
+    const preview = screen.getByTestId("onboarding-explore-preview")
+    expect(preview).toBeInTheDocument()
+    const iframe = preview.querySelector("iframe")
+    expect(iframe).toHaveAttribute("src", "/demo")
+    expect(screen.getByRole("button", { name: "Enter Alook" })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Connect my computer" }))
+    expect(screen.queryByTestId("onboarding-explore-preview")).not.toBeInTheDocument()
+    expect(screen.getByTestId("select-harness")).toBeInTheDocument()
   })
 
 })
