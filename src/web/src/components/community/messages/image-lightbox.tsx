@@ -134,6 +134,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
   }
 
   function handleRootPointerEnd(event: PointerEvent<HTMLDivElement>) {
+    if (event.type === "lostpointercapture" && event.target !== frameRef.current) return
     activePointersRef.current.delete(event.pointerId)
     const gesture = gestureRef.current
     if (event.type !== "pointerup" || !gesture?.swipe || gesture.pointerId !== event.pointerId) return

@@ -357,9 +357,31 @@ test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gest
     ])
     expect(downloadEvent.suggestedFilename()).toBe("frame-one.png")
 
-    // Zoom in and reset via toolbar controls
+    // Zoom in, verify continuous real-touch pan on zoomed <img> (surviving child lostpointercapture), then reset
     await page.getByRole("button", { name: "Zoom in" }).click()
     await expect.poll(async () => Number(await lightbox.getAttribute("data-zoom-scale"))).toBeGreaterThan(1)
+    const imgBox = await originalImg.boundingBox()
+    expect(imgBox).not.toBeNull()
+    const cdp = await page.context().newCDPSession(page)
+    try {
+      const startX = imgBox!.x + imgBox!.width / 2
+      const startY = imgBox!.y + imgBox!.height / 2
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: startX, y: startY, id: 1 }] })
+      for (let step = 1; step <= 8; step += 1) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: startX + step * 12, y: startY + step * 6, id: 1 }],
+        })
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    } finally {
+      await cdp.detach()
+    }
+    const pannedTransform = await originalImg.evaluate((el) => el.style.transform)
+    const translateMatch = pannedTransform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/)
+    expect(translateMatch).not.toBeNull()
+    expect(Number(translateMatch![1])).toBeGreaterThan(60)
+    expect(Number(translateMatch![2])).toBeGreaterThan(30)
     await page.getByRole("button", { name: "Fit image" }).click()
     await expect(lightbox).toHaveAttribute("data-zoom-scale", "1")
 

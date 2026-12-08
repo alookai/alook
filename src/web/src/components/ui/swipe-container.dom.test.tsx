@@ -2,7 +2,7 @@ import { useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { fireEvent, mockElementGeometry, render, screen, waitFor } from "@/test/react-dom-harness"
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup, SwipeTitle } from "./swipe-container"
-import { canStartSwipe, isSystemSwipeStart } from "./swipe-gesture-policy"
+import { canStartSwipe, hasHorizontalScrollableAncestor, isSystemSwipeStart } from "./swipe-gesture-policy"
 import { Dialog, DialogContent, DialogTitle } from "./dialog"
 import { ConversationActivityContext } from "@/contexts/view-activity"
 import { requestNativeBack } from "./native-back-layer"
@@ -534,6 +534,43 @@ describe("shared Drawer interaction", () => {
       expect(canStartSwipe({ ...verticalOverlay, target: tab })).toBe(false)
     } finally {
       root.remove()
+    }
+  })
+
+  it("detects horizontally scrollable ancestors from Element, SVGElement, and Text targets while respecting boundary", () => {
+    const boundary = document.createElement("div")
+    const scroller = document.createElement("div")
+    scroller.style.overflowX = "auto"
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path")
+    svg.appendChild(path)
+    const span = document.createElement("span")
+    const textNode = document.createTextNode("wide cell")
+    span.appendChild(textNode)
+    scroller.appendChild(svg)
+    scroller.appendChild(span)
+    boundary.appendChild(scroller)
+    document.body.appendChild(boundary)
+    const restoreScroller = mockElementGeometry(scroller, { clientWidth: 200, scrollWidth: 640 })
+    const restoreBoundary = mockElementGeometry(boundary, { clientWidth: 200, scrollWidth: 640 })
+    try {
+      expect(hasHorizontalScrollableAncestor(span, boundary)).toBe(true)
+      expect(hasHorizontalScrollableAncestor(path, boundary)).toBe(true)
+      expect(hasHorizontalScrollableAncestor(textNode, boundary)).toBe(true)
+
+      scroller.style.overflowX = "overlay"
+      expect(hasHorizontalScrollableAncestor(span, boundary)).toBe(true)
+
+      scroller.style.overflowX = "visible"
+      expect(hasHorizontalScrollableAncestor(span, boundary)).toBe(false)
+
+      boundary.style.overflowX = "auto"
+      expect(hasHorizontalScrollableAncestor(span, boundary)).toBe(false)
+      expect(hasHorizontalScrollableAncestor(span, boundary, { includeBoundary: true })).toBe(true)
+    } finally {
+      restoreScroller()
+      restoreBoundary()
+      boundary.remove()
     }
   })
 })

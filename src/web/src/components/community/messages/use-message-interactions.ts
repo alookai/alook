@@ -31,6 +31,7 @@ import {
   selectionBelongsToRow,
   shouldActivateMessageOverlays,
   shouldAdoptDesktopMenuInput,
+  shouldIgnoreMessageSwipeReplyTarget,
   shouldSuppressTouchMenuOpen,
   type MessageMenuPointAnchor,
   type SwipeVisualState,
@@ -81,12 +82,12 @@ export function useMessageInteractions({
   const touchStartedAt = useRef<number | null>(null)
   const suppressLongPressClick = useRef(false)
   const swipeGestureRef = useRef<{ pointerId: number; gesture: MobileReplyGesture } | null>(null)
-  const pageSwipeStartRef = useRef<{ x: number; y: number } | null>(null)
+  const ignoredSwipeStartRef = useRef<{ pointerId: number; x: number; y: number } | null>(null)
   const [swipeVisual, setSwipeVisual] = useAtom(useCreateAtom<SwipeVisualState>({ offset: 0, active: false, crossed: false }))
 
   const cancelReplySwipe = () => {
     swipeGestureRef.current = null
-    pageSwipeStartRef.current = null
+    ignoredSwipeStartRef.current = null
     suppressLongPressClick.current = true
     setSwipeVisual({ offset: 0, active: false, crossed: false })
   }
@@ -267,15 +268,20 @@ export function useMessageInteractions({
     ? (event: React.PointerEvent<HTMLElement>) => {
         if (!messageEventBelongsToRow(event.target, event.currentTarget)) return
         if (event.pointerType !== "touch") return
-        pageSwipeStartRef.current = null
+        ignoredSwipeStartRef.current = null
         if (pageSwipe.reservesReply(event)) {
-          pageSwipeStartRef.current = { x: event.clientX, y: event.clientY }
+          ignoredSwipeStartRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
           suppressLongPressClick.current = false
           return
         }
         if (!swipeReplyEnabled) return
         if (!shouldActivateMessageOverlays(event.target)
           || selectionBelongsToRow(window.getSelection(), event.currentTarget)) return
+        if (shouldIgnoreMessageSwipeReplyTarget(event.target, event.currentTarget)) {
+          ignoredSwipeStartRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+          suppressLongPressClick.current = false
+          return
+        }
         const gesture = beginMobileReplyGesture(event.clientX, event.clientY)
         if (!gesture) return
         swipeGestureRef.current = { pointerId: event.pointerId, gesture }
@@ -287,9 +293,16 @@ export function useMessageInteractions({
     ? (event: React.PointerEvent<HTMLElement>) => {
         if (!messageEventBelongsToRow(event.target, event.currentTarget)) return
         if (event.pointerType !== "touch") return
-        const pageStart = pageSwipeStartRef.current
-        if (pageStart) {
-          suppressLongPressClick.current ||= movedBeyondLongPressTolerance(pageStart.x, pageStart.y, event.clientX, event.clientY)
+        const ignoredStart = ignoredSwipeStartRef.current
+        if (ignoredStart) {
+          if (ignoredStart.pointerId === event.pointerId) {
+            suppressLongPressClick.current ||= movedBeyondLongPressTolerance(
+              ignoredStart.x,
+              ignoredStart.y,
+              event.clientX,
+              event.clientY,
+            )
+          }
           return
         }
         const swipe = swipeGestureRef.current
@@ -320,7 +333,9 @@ export function useMessageInteractions({
     ? (event: React.PointerEvent<HTMLElement>) => {
         if (!messageEventBelongsToRow(event.target, event.currentTarget)) return
         if (event.pointerType !== "touch") return
-        pageSwipeStartRef.current = null
+        if (ignoredSwipeStartRef.current?.pointerId === event.pointerId) {
+          ignoredSwipeStartRef.current = null
+        }
         const swipe = swipeGestureRef.current
         if (!swipe || swipe.pointerId !== event.pointerId) return
         const { gesture } = swipe
@@ -338,6 +353,15 @@ export function useMessageInteractions({
         if (!messageEventBelongsToRow(event.target, event.currentTarget)) return
         const swipe = swipeGestureRef.current
         if (swipe && swipe.pointerId !== event.pointerId) return
+        if (ignoredSwipeStartRef.current?.pointerId === event.pointerId) {
+          ignoredSwipeStartRef.current = null
+          suppressLongPressClick.current = true
+          return
+        }
+        if (!swipe) {
+          suppressLongPressClick.current = true
+          return
+        }
         cancelReplySwipe()
       }
     : undefined

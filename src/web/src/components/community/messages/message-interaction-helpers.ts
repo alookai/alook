@@ -1,3 +1,4 @@
+import { hasHorizontalScrollableAncestor } from "@/components/ui/swipe-gesture-policy"
 import type { RenderMsg } from "@/lib/community/models/message"
 
 export const MESSAGE_CONTROL_SELECTOR = "button, a, input, textarea, select, [role=button], [data-message-controls]"
@@ -29,6 +30,25 @@ export function messageCanShare(m: RenderMsg, compact?: boolean): boolean {
 export function shouldActivateMessageOverlays(target: EventTarget | null): boolean {
   const element = target as { closest?: (selector: string) => unknown } | null
   return !element?.closest?.(MESSAGE_CONTROL_SELECTOR)
+}
+
+export function shouldIgnoreMessageSwipeReplyTarget(
+  target: EventTarget | null,
+  row: HTMLElement,
+): boolean {
+  if (hasHorizontalScrollableAncestor(target, row)) return true
+  const start = target instanceof Element
+    ? target
+    : target instanceof Node
+      ? target.parentElement
+      : null
+  if (!start || !row.contains(start)) return false
+  for (let element: Element | null = start; element && element !== row; element = element.parentElement) {
+    if (element.hasAttribute("data-swipe-ignore")) return true
+    const baseUiIgnore = element.getAttribute("data-base-ui-swipe-ignore")
+    if (baseUiIgnore === "" || baseUiIgnore === "x") return true
+  }
+  return false
 }
 
 export function isMessageReactionStripTarget(target: EventTarget | null): boolean {

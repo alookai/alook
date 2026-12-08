@@ -101,6 +101,18 @@ test("Message row recovers after a swipe loses pointer capture before finger-up"
   const serverId = await seedServer("alice", "Interrupted touch")
   await seedJoinServer("alice", "bob", serverId)
   const channelId = await seedChannel("alice", serverId, "interrupted-touch")
+  const wideTableBody = [
+    "| Service | Primary Endpoint | Region Cluster | Health Status | Deployment Version |",
+    "| --- | --- | --- | --- | --- |",
+    "| gateway-edge | https://gateway-edge.internal.alook.example/v2/health | us-west-2-primary | healthy | v2026.12.08-rc1 |",
+  ].join("\n")
+  const wideCodeBody = [
+    "```ts",
+    "export const horizontallyScrollablePayload = 'alpha_beta_gamma_delta_epsilon_zeta_eta_theta_iota_kappa_lambda_mu_nu_xi_omicron'",
+    "```",
+  ].join("\n")
+  const tableMessageId = await seedMessage("bob", channelId, wideTableBody)
+  const codeMessageId = await seedMessage("bob", channelId, wideCodeBody)
   const body = "Check this draft."
   const messageId = await seedMessage("bob", channelId, body)
   const { context, page } = await actors.asUser("alice", { hasTouch: true, viewport: { width: 390, height: 844 } })
@@ -108,64 +120,144 @@ test("Message row recovers after a swipe loses pointer capture before finger-up"
   await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
 
   const row = page.getByTestId(tid.message(messageId)).locator("[data-page-swipe-reply-row]")
+  const tableRow = page.getByTestId(tid.message(tableMessageId)).locator("[data-page-swipe-reply-row]")
+  const codeRow = page.getByTestId(tid.message(codeMessageId)).locator("[data-page-swipe-reply-row]")
   const list = page.getByTestId(tid.messageScroller).locator("[data-message-list-content]")
   await expect(list).toHaveAttribute("data-read-position-ready", "true")
   await expect(row.locator('[data-message-renderer="current"]')).toBeVisible()
   await expect(row.getByText(body)).toBeInViewport()
   await expect(row).toHaveCSS("transform", "none")
-  const [box, text] = await Promise.all([row.boundingBox(), row.getByText(body).boundingBox()])
-  if (!box || !text) throw new Error("The swipe target has no layout box")
-  const start = { x: box.x + box.width * 0.75, y: text.y + text.height / 2, id: 1 }
-  expect(await row.evaluate((element, point) => element.contains(document.elementFromPoint(point.x, point.y)), start)).toBe(true)
-  const end = { ...start, x: start.x - 76 }
-  const captures = await row.evaluateHandle(element => {
-    // Let the capture-loss probe run without native scroll cancelling the touch.
-    element.addEventListener("touchmove", event => { event.preventDefault() }, { passive: false })
-    const events = { got: [] as number[], lost: [] as number[] }
-    element.addEventListener("gotpointercapture", (event) => {
-      if (event.target === element) events.got.push((event as PointerEvent).pointerId)
-    })
-    element.addEventListener("lostpointercapture", (event) => {
-      if (event.target === element) events.lost.push((event as PointerEvent).pointerId)
-    })
-    return events
-  })
-  const reply = page.locator('[data-slot="composer-reply-preview"]')
-  const input = await context.newCDPSession(page)
-  const beginSwipe = async () => {
-    await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] })
-    await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...start, x: start.x - 12 }] })
-    await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [end] })
-    await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...end, x: end.x - 2 }] })
-    await expect.poll(() => row.evaluate(element => (element as HTMLElement).style.transform)).toMatch(/^translate3d\(-/)
-  }
-  try {
-    await beginSwipe()
-    await expect.poll(() => captures.evaluate(events => events.got.length)).toBe(1)
-    const pointerId = await captures.evaluate(events => events.got[0])
-    await row.evaluate((element, id) => {
-      if (!element.hasPointerCapture(id)) throw new Error("The row did not capture the swipe pointer")
-      element.releasePointerCapture(id)
-    }, pointerId)
-    await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...end, x: end.x - 4 }] })
-    await expect.poll(() => captures.evaluate(events => events.lost)).toEqual([pointerId])
-    await expect(row).toHaveCSS("transform", "none")
-    await expect(reply).toHaveCount(0)
-    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
-    await expect(reply).toHaveCount(0)
 
-    await beginSwipe()
-    await expect.poll(() => captures.evaluate(events => events.got.length)).toBe(2)
-    await expect(reply).toHaveCount(0)
-    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
-    await expect.poll(() => captures.evaluate(events => events.lost.length)).toBe(2)
-    await expect(row).toHaveCSS("transform", "none")
-    await expect(reply).toHaveCount(1)
-    await expect(reply).toContainText(body)
-    await expect(composerEditable(page).locator(`[data-type="mention"][data-id="${actors.userId("bob")}"]`)).toHaveCount(1)
+  const reply = page.locator('[data-slot="composer-reply-preview"]')
+  const touchMenu = page.locator('[data-message-touch-menu][data-open]')
+  const input = await context.newCDPSession(page)
+
+  const verifyHorizontalBlockYieldsSwipeReply = async (
+    targetRow: ReturnType<typeof page.locator>,
+    scroller: ReturnType<typeof page.locator>,
+  ) => {
+    await scroller.scrollIntoViewIfNeeded()
+    await expect(scroller).toBeVisible()
+    await expect.poll(() => scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBeGreaterThan(40)
+    const box = await scroller.boundingBox()
+    if (!box) throw new Error("Horizontal scroller has no layout box")
+    const drag = async () => {
+      const startX = box.x + box.width * 0.78
+      const startY = box.y + box.height / 2
+      await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: startX, y: startY, id: 9 }] })
+      for (let step = 1; step <= 8; step += 1) {
+        await input.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: startX - step * 16, y: startY, id: 9 }],
+        })
+      }
+      await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+    }
+    const rowProbe = await targetRow.evaluateHandle((el) => {
+      const state = { sawTransform: false, sawCapture: false }
+      const observer = new MutationObserver(() => {
+        if ((el as HTMLElement).style.transform) state.sawTransform = true
+      })
+      observer.observe(el, { attributes: true, attributeFilter: ["style"] })
+      const onCapture = (event: Event) => {
+        if (event.target === el) state.sawCapture = true
+      }
+      el.addEventListener("gotpointercapture", onCapture)
+      return {
+        state,
+        dispose: () => {
+          observer.disconnect()
+          el.removeEventListener("gotpointercapture", onCapture)
+        },
+      }
+    })
+    try {
+      await drag()
+      await expect.poll(() => scroller.evaluate(el => el.scrollLeft)).toBeGreaterThan(20)
+      await expect(targetRow).toHaveCSS("transform", "none")
+      await expect(reply).toHaveCount(0)
+      await expect(touchMenu).toHaveCount(0)
+
+      // Dragging further at the right scroll boundary must still yield swipe-to-reply and avoid opening the touch menu.
+      await scroller.evaluate(el => { el.scrollLeft = el.scrollWidth })
+      await drag()
+      await expect(targetRow).toHaveCSS("transform", "none")
+      await expect(reply).toHaveCount(0)
+      await expect(touchMenu).toHaveCount(0)
+
+      const probeResult = await rowProbe.evaluate(probe => probe.state)
+      expect(probeResult).toEqual({ sawTransform: false, sawCapture: false })
+    } finally {
+      await rowProbe.evaluate(probe => probe.dispose())
+      await rowProbe.dispose()
+    }
+  }
+
+  try {
+    await verifyHorizontalBlockYieldsSwipeReply(
+      tableRow,
+      tableRow.locator('[data-streamdown="table-wrapper"] [data-slot="scroll-area-viewport"]'),
+    )
+    await verifyHorizontalBlockYieldsSwipeReply(
+      codeRow,
+      codeRow.locator('[data-streamdown="code-block-body"]'),
+    )
+
+    await row.scrollIntoViewIfNeeded()
+    await expect(row.getByText(body)).toBeInViewport()
+    const [box, text] = await Promise.all([row.boundingBox(), row.getByText(body).boundingBox()])
+    if (!box || !text) throw new Error("The swipe target has no layout box")
+    const start = { x: box.x + box.width * 0.75, y: text.y + text.height / 2, id: 1 }
+    expect(await row.evaluate((element, point) => element.contains(document.elementFromPoint(point.x, point.y)), start)).toBe(true)
+    const end = { ...start, x: start.x - 76 }
+    const captures = await row.evaluateHandle(element => {
+      // Let the capture-loss probe run without native scroll cancelling the touch.
+      element.addEventListener("touchmove", event => { event.preventDefault() }, { passive: false })
+      const events = { got: [] as number[], lost: [] as number[] }
+      element.addEventListener("gotpointercapture", (event) => {
+        if (event.target === element) events.got.push((event as PointerEvent).pointerId)
+      })
+      element.addEventListener("lostpointercapture", (event) => {
+        if (event.target === element) events.lost.push((event as PointerEvent).pointerId)
+      })
+      return events
+    })
+    const beginSwipe = async () => {
+      await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] })
+      await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...start, x: start.x - 12 }] })
+      await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [end] })
+      await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...end, x: end.x - 2 }] })
+      await expect.poll(() => row.evaluate(element => (element as HTMLElement).style.transform)).toMatch(/^translate3d\(-/)
+    }
+    try {
+      await beginSwipe()
+      await expect.poll(() => captures.evaluate(events => events.got.length)).toBe(1)
+      const pointerId = await captures.evaluate(events => events.got[0])
+      await row.evaluate((element, id) => {
+        if (!element.hasPointerCapture(id)) throw new Error("The row did not capture the swipe pointer")
+        element.releasePointerCapture(id)
+      }, pointerId)
+      await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ ...end, x: end.x - 4 }] })
+      await expect.poll(() => captures.evaluate(events => events.lost)).toEqual([pointerId])
+      await expect(row).toHaveCSS("transform", "none")
+      await expect(reply).toHaveCount(0)
+      await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      await expect(reply).toHaveCount(0)
+
+      await beginSwipe()
+      await expect.poll(() => captures.evaluate(events => events.got.length)).toBe(2)
+      await expect(reply).toHaveCount(0)
+      await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      await expect.poll(() => captures.evaluate(events => events.lost.length)).toBe(2)
+      await expect(row).toHaveCSS("transform", "none")
+      await expect(reply).toHaveCount(1)
+      await expect(reply).toContainText(body)
+      await expect(composerEditable(page).locator(`[data-type="mention"][data-id="${actors.userId("bob")}"]`)).toHaveCount(1)
+    } finally {
+      await captures.dispose()
+    }
   } finally {
     await input.detach()
-    await captures.dispose()
   }
 })
 

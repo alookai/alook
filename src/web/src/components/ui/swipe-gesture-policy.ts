@@ -1,5 +1,37 @@
 export type SwipeDirection = "left" | "right" | "up" | "down"
 
+function resolveElementTarget(target: EventTarget | null): Element | null {
+  if (target instanceof Element) return target
+  if (target instanceof Node) return target.parentElement
+  return null
+}
+
+export function isHorizontallyScrollableElement(element: Element, view: Window): boolean {
+  if (!(element instanceof HTMLElement)) return false
+  if (element.scrollWidth <= element.clientWidth + 1) return false
+  const overflowX = view.getComputedStyle(element).overflowX
+  return overflowX === "auto" || overflowX === "scroll" || overflowX === "overlay"
+}
+
+export function hasHorizontalScrollableAncestor(
+  target: EventTarget | null,
+  boundary: HTMLElement | null,
+  options?: { includeBoundary?: boolean },
+): boolean {
+  if (!boundary) return false
+  const view = boundary.ownerDocument.defaultView
+  if (!view) return false
+  const includeBoundary = options?.includeBoundary ?? false
+  const start = resolveElementTarget(target)
+  if (!start || !boundary.contains(start)) return false
+  for (let element: Element | null = start; element; element = element.parentElement) {
+    if (element === boundary && !includeBoundary) break
+    if (isHorizontallyScrollableElement(element, view)) return true
+    if (element === boundary) break
+  }
+  return false
+}
+
 const INTERACTIVE_START = "button,a,[role='button'],[role='link']"
 const OVERLAY_DISMISS_CHROME_START = "button,a,[role='button'],[role='link'],[role='tab']"
 const PROTECTED_START = [
@@ -62,10 +94,7 @@ export function canStartSwipe({
       )
       if (!allowedCrossAxis) return false
     }
-    if (element instanceof HTMLElement && element.scrollWidth > element.clientWidth + 1) {
-      const overflow = view.getComputedStyle(element).overflowX
-      if (overflow === "auto" || overflow === "scroll") return false
-    }
+    if (isHorizontallyScrollableElement(element, view)) return false
     if (element === root) break
   }
   return true

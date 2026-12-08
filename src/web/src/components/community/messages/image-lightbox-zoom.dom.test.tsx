@@ -145,4 +145,50 @@ describe("useImageLightboxZoom", () => {
     expect(frame.dataset.x).toBe("0")
     expect(frame.dataset.y).toBe("0")
   })
+
+  it("ignores bubbled lostpointercapture from child img during capture transfer so zoomed touch pan stays continuous", () => {
+    const { getByTestId } = render(<ZoomHarness />)
+    const frame = getByTestId("frame")
+    const img = document.createElement("img")
+    frame.appendChild(img)
+    mockFrameBounds(frame, 400, 300)
+    const captures = new Set<number>()
+    frame.setPointerCapture = vi.fn((id: number) => {
+      captures.add(id)
+      // Simulate real mobile browser releasing implicit capture on the touched child img when frame takes capture
+      const childLost = new MouseEvent("lostpointercapture", { bubbles: true })
+      Object.defineProperties(childLost, {
+        pointerId: { value: id },
+        pointerType: { value: "touch" },
+      })
+      fireEvent(img, childLost)
+    })
+    frame.hasPointerCapture = vi.fn((id: number) => captures.has(id))
+    frame.releasePointerCapture = vi.fn((id: number) => { captures.delete(id) })
+
+    fireEvent.doubleClick(frame, { clientX: 200, clientY: 150 })
+    expect(frame.dataset.scale).toBe("2")
+
+    firePointer(img, "pointerdown", 2, "touch", 200, 150)
+    firePointer(img, "pointermove", 2, "touch", 215, 160)
+    expect(frame.setPointerCapture).toHaveBeenCalledWith(2)
+    expect(frame.dataset.x).toBe("15")
+    expect(frame.dataset.y).toBe("10")
+
+    // Subsequent moves after child lostpointercapture must keep panning smoothly
+    firePointer(frame, "pointermove", 2, "touch", 265, 190)
+    expect(frame.dataset.x).toBe("65")
+    expect(frame.dataset.y).toBe("40")
+
+    // Genuine lostpointercapture on frame itself still ends the active drag
+    const frameLost = new MouseEvent("lostpointercapture", { bubbles: true })
+    Object.defineProperties(frameLost, {
+      pointerId: { value: 2 },
+      pointerType: { value: "touch" },
+    })
+    fireEvent(frame, frameLost)
+    firePointer(frame, "pointermove", 2, "touch", 320, 240)
+    expect(frame.dataset.x).toBe("65")
+    expect(frame.dataset.y).toBe("40")
+  })
 })

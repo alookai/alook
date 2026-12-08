@@ -931,6 +931,102 @@ describe("Message touch action menu", () => {
     expect(row(view).style.transform).toBe("")
   })
 
+  it("yields mobile swipe-to-reply to overflowing horizontal tables, code blocks, SVG scrollers, and swipe-ignore descendants without breaking taps or non-overflowing blocks", async () => {
+    const vibrate = vi.fn()
+    replaceProperty(navigator, "vibrate", vibrate)
+    const onReply = vi.fn()
+    const markdown = [
+      "| Column Alpha | Column Beta | Column Gamma | Column Delta |",
+      "| --- | --- | --- | --- |",
+      "| value-alpha-1 | value-beta-2 | value-gamma-3 | value-delta-4 |",
+      "",
+      "```ts",
+      "const longLine = 'abcdefghijklmnopqrstuvwxyz0123456789_abcdefghijklmnopqrstuvwxyz'",
+      "```",
+    ].join("\n")
+    const view = mount({ hoverCapable: false, onReply, m: baseMsg({ content: markdown }) })
+    const capture = vi.fn()
+    Object.defineProperty(row(view), "setPointerCapture", { configurable: true, value: capture })
+
+    const getTableViewport = () => view.container.querySelector<HTMLElement>('[data-streamdown="table-wrapper"] [data-slot="scroll-area-viewport"]')!
+    const getTableCell = () => view.container.querySelector<HTMLElement>('[data-streamdown="table-cell"]')!
+    const getCodeBody = () => view.container.querySelector<HTMLElement>('[data-streamdown="code-block-body"]')!
+    const getCodeTarget = () => {
+      const currentCodeBody = getCodeBody()
+      return currentCodeBody.querySelector<HTMLElement>("code") ?? currentCodeBody
+    }
+    expect(getTableViewport()).toBeTruthy()
+    expect(getTableCell()).toBeTruthy()
+    expect(getCodeBody()).toBeTruthy()
+
+    const mockOverflow = (el: HTMLElement, clientWidth: number, scrollWidth: number) => {
+      el.style.overflowX = "auto"
+      Object.defineProperty(el, "clientWidth", { configurable: true, value: clientWidth })
+      Object.defineProperty(el, "scrollWidth", { configurable: true, value: scrollWidth })
+    }
+
+    const swipeTarget = (target: Element, delta = { x: -72, y: 2 }) => {
+      expect(row(view).contains(target)).toBe(true)
+      fireEvent.pointerDown(target, { pointerType: "touch", pointerId: 7, clientX: 160, clientY: 120 })
+      fireEvent.pointerMove(target, { pointerType: "touch", pointerId: 7, clientX: 160 + delta.x, clientY: 120 + delta.y })
+      fireEvent.pointerUp(target, { pointerType: "touch", pointerId: 7, clientX: 160 + delta.x, clientY: 120 + delta.y })
+    }
+
+    // 1. Overflowing table yields swipe-to-reply and suppresses trailing click after drag
+    mockOverflow(getTableViewport(), 280, 720)
+    swipeTarget(getTableCell())
+    fireEvent.click(getTableCell(), { button: 0, clientX: 88, clientY: 122 })
+    expect(onReply).not.toHaveBeenCalled()
+    expect(vibrate).not.toHaveBeenCalled()
+    expect(capture).not.toHaveBeenCalled()
+    expect(row(view).style.transform).toBe("")
+    expect(screen.queryByRole("menu")).toBeNull()
+
+    // 2. Normal tap inside overflowing table still opens touch menu
+    await touchMenu(view, getTableCell())
+    await closeMenu()
+
+    // 3. Overflowing code block yields swipe-to-reply and suppresses trailing click after drag
+    mockOverflow(getCodeBody(), 280, 680)
+    const liveCodeTarget = getCodeTarget()
+    swipeTarget(liveCodeTarget)
+    fireEvent.click(liveCodeTarget, { button: 0, clientX: 88, clientY: 122 })
+    expect(onReply).not.toHaveBeenCalled()
+    expect(vibrate).not.toHaveBeenCalled()
+    expect(capture).not.toHaveBeenCalled()
+    expect(row(view).style.transform).toBe("")
+    expect(screen.queryByRole("menu")).toBeNull()
+
+    // 4. SVG inside an overflowing horizontal scroller and explicit data-swipe-ignore descendants also yield
+    const svgScroller = document.createElement("div")
+    mockOverflow(svgScroller, 240, 600)
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
+    const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect")
+    svg.appendChild(rect)
+    svgScroller.appendChild(svg)
+    const ignoreBox = document.createElement("div")
+    ignoreBox.setAttribute("data-swipe-ignore", "")
+    const ignoreSpan = document.createElement("span")
+    ignoreBox.appendChild(ignoreSpan)
+    body(view).appendChild(svgScroller)
+    body(view).appendChild(ignoreBox)
+
+    swipeTarget(rect)
+    swipeTarget(ignoreSpan)
+    expect(onReply).not.toHaveBeenCalled()
+    expect(capture).not.toHaveBeenCalled()
+
+    // 5. Non-overflowing table/code block still permits swipe-to-reply
+    mockOverflow(getTableViewport(), 320, 320)
+    swipeTarget(getTableCell())
+    expect(onReply).toHaveBeenCalledOnce()
+    expect(capture).toHaveBeenCalledWith(7)
+
+    mockOverflow(getCodeBody(), 320, 320)
+    swipeTarget(getCodeTarget())
+    expect(onReply).toHaveBeenCalledTimes(2)
+  })
+
 
   it("long-presses an avatar once, suppresses profile click, and cancels on movement", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
