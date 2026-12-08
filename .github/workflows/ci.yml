@@ -647,18 +647,17 @@ jobs:
         if: matrix.shard == 'unit-1'
         run: pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=minimal src/daemon/createDaemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"
       - name: Run daemon tests in isolation
-        shell: bash
         env:
           VITEST_MAX_WORKERS: 1
           WINDOWS_DAEMON_SHARD: ${{ matrix.shard }}
         run: |
-          set -euo pipefail
-          case "$WINDOWS_DAEMON_SHARD" in
-            unit-1) pnpm --filter @alook/daemon test:unit --shard=1/2 ;;
-            unit-2) pnpm --filter @alook/daemon test:unit --shard=2/2 ;;
-            packed) pnpm --filter @alook/daemon test:packed ;;
-            *) echo "Unknown Windows daemon shard: $WINDOWS_DAEMON_SHARD" >&2; exit 1 ;;
-          esac
+          switch ($env:WINDOWS_DAEMON_SHARD) {
+            "unit-1" { pnpm --filter @alook/daemon test:unit --shard=1/2 }
+            "unit-2" { pnpm --filter @alook/daemon test:unit --shard=2/2 }
+            "packed" { pnpm --filter @alook/daemon test:packed }
+            default { throw "Unknown Windows daemon shard: $env:WINDOWS_DAEMON_SHARD" }
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   test-windows:
     name: Windows Tests (App)
