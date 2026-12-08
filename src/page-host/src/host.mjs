@@ -107,7 +107,7 @@ export function embedOrigins(value) {
   }))];
 }
 
-export function allowContentEmbedding(response, appOrigin, origins) {
+export function allowContentEmbedding(response, appOrigin, origins, hostname = "") {
   const csp = response.headers.get("content-security-policy");
   if (!csp) return response;
   let changed = false;
@@ -120,7 +120,8 @@ export function allowContentEmbedding(response, appOrigin, origins) {
     changed = true;
     return `frame-ancestors ${[...new Set([...tokens, ...origins])].join(" ")}`;
   });
-  if (!hasFrameAncestors && response.headers.get("content-type")?.includes("text/html") && directives.some((d) => /^frame-src\s+/i.test(d))) {
+  const isOpaquePageHost = typeof hostname === "string" && hostname.split(".")[0].includes("--");
+  if (!hasFrameAncestors && !isOpaquePageHost && response.headers.get("content-type")?.includes("text/html") && directives.some((d) => /^frame-src\s+/i.test(d))) {
     directives.push(`frame-ancestors ${[...new Set([appOrigin, ...origins])].join(" ")}`);
     changed = true;
   }
@@ -269,7 +270,7 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
     if (url.origin !== site.config.appOrigin) {
       const preflight = edgeCorsPreflight(request, site.config.appOrigin);
       if (preflight) return preflight;
-      return allowContentEmbedding(await site.fetch(request, ctx), site.config.appOrigin, origins);
+      return allowContentEmbedding(await site.fetch(request, ctx), site.config.appOrigin, origins, url.hostname);
     }
     const directOpen = /^\/alook\/direct-open\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
     if (directOpen && request.method === "POST") {

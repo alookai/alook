@@ -576,6 +576,17 @@ try {
     assert.equal(pageInnerHtml.includes("comments.css"), false, "type:page shell.html must strip dead comments.css");
     assert.ok(pageInnerHtml.includes("window.__FRAME_SESSION="), "type:page shell.html must inline FrameSession");
     assert.match(pageInnerHtml, /\/_open-artifact\/frame\/[0-9a-f]+\/shell\.js/);
+    const pageFrameSession = JSON.parse(/window\.__FRAME_SESSION=(.*?);<\/script>/.exec(pageInnerHtml)[1]);
+    assert.ok(pageFrameSession.contentOrigin, "type:page FrameSession must include opaque contentOrigin");
+    const opaquePageRes = await mf.dispatchFetch(`${pageFrameSession.contentOrigin}/_f/1/`, {
+      headers: { referer: `${new URL(pageDirectMinted.directUrl).origin}/`, "sec-fetch-dest": "iframe", "sec-fetch-site": "same-site" },
+    });
+    assert.equal(opaquePageRes.status, 200, await opaquePageRes.clone().text());
+    assert.equal(
+      opaquePageRes.headers.get("content-security-policy")?.includes("frame-ancestors") ?? false,
+      false,
+      "type:page opaque sandbox frame must not inject frame-ancestors that blocks its parent art-xxx shell",
+    );
     console.log("Real Worker zero-Shell POST /alook/direct-open, zero-fetch local-provider preload, edge OPTIONS 204, shared editor assets, and fast type:page shell: PASS");
   }
   if (process.env.KEEP_NATIVE_PAGE_HOST !== "1") {

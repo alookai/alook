@@ -574,6 +574,20 @@ test("POST /alook/direct-open/:id requires service auth, warms DO, and mints a d
     }),
     app,
     [parent],
+    "art-1234567890.alook.page",
   );
   assert.match(pageShell.headers.get("content-security-policy"), new RegExp(`frame-ancestors ${app.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ${parent.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+
+  const opaqueSandbox = allowContentEmbedding(
+    new Response("<html>page</html>", {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; frame-src 'self'",
+      },
+    }),
+    app,
+    [parent],
+    "art-1234567890--opaque999.alook.page",
+  );
+  assert.equal(opaqueSandbox.headers.get("content-security-policy"), "default-src 'self'; frame-src 'self'");
 });
