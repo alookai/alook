@@ -59,6 +59,10 @@
   "ignore": [
     "src/components/ui/**"
   ],
+  "paths": {
+    "#open-next-worker": ["./open-next-worker.d.ts"],
+    "#blog-open-next-worker": ["./blog/open-next-worker.d.ts"]
+  },
   "vitest": {
     "entry": [
       "src/**/*.test.{ts,tsx}",

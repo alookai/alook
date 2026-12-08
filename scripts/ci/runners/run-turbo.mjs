@@ -58,6 +58,7 @@ export function queryTurboTasks(tasks, { root = ROOT, nodeVersion } = {}) {
 
 export function filterPlanGroupTasks(tasks, extraArgs) {
   const excludedPackages = new Set()
+  const excludedTasks = new Set()
   for (let index = 0; index < extraArgs.length; index++) {
     const arg = extraArgs[index]
     if (arg.startsWith("--filter=!")) {
@@ -65,14 +66,34 @@ export function filterPlanGroupTasks(tasks, extraArgs) {
     } else if (arg === "--filter" && index + 1 < extraArgs.length && extraArgs[index + 1].startsWith("!")) {
       excludedPackages.add(extraArgs[index + 1].slice(1))
       index++
+    } else if (arg.startsWith("--exclude-task=")) {
+      excludedTasks.add(arg.slice("--exclude-task=".length))
+    } else if (arg === "--exclude-task" && index + 1 < extraArgs.length) {
+      excludedTasks.add(extraArgs[index + 1])
+      index++
     }
   }
-  if (!excludedPackages.size) return tasks
+  if (!excludedPackages.size && !excludedTasks.size) return tasks
   return tasks.filter((task) => {
+    if (excludedTasks.has(task)) return false
     const hash = task.indexOf("#")
     if (hash === -1) return true
     return !excludedPackages.has(task.slice(0, hash))
   })
+}
+
+export function stripPlanGroupArgs(extraArgs) {
+  const turboArgs = []
+  for (let index = 0; index < extraArgs.length; index++) {
+    const arg = extraArgs[index]
+    if (arg.startsWith("--exclude-task=")) continue
+    if (arg === "--exclude-task") {
+      index++
+      continue
+    }
+    turboArgs.push(arg)
+  }
+  return turboArgs
 }
 
 export function runCli(argv = process.argv.slice(2)) {
@@ -85,7 +106,7 @@ export function runCli(argv = process.argv.slice(2)) {
     const extraArgs = args.slice(2)
     const selectedTasks = filterPlanGroupTasks(plan.suites[group], extraArgs)
     if (!selectedTasks.length) return
-    args = ["run", ...selectedTasks, ...extraArgs]
+    args = ["run", ...selectedTasks, ...stripPlanGroupArgs(extraArgs)]
   }
   const result = executeTurbo(args)
   if (result.error) throw result.error

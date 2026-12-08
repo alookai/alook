@@ -641,9 +641,7 @@ describe("canonical execution plan", () => {
   it("routes the standalone auth Worker through Web checks and its own dry-run only", () => {
     const result = plan(["src/web/auth/index.ts"])
 
-    expect(result.native_tasks.affected.find(task => task.fullName === "@alook/web#build:blog").reason).toEqual({
-      __typename: "TaskAllChanged", description: "required by an affected task",
-    })
+    expect(result.native_tasks.affected.find(task => task.fullName === "@alook/web#build:blog")).toBeUndefined()
     expect(result.change_class).toBe("auth")
     expect(result.auth_only).toBe(true)
     expect(result.packages.direct).toEqual(["@alook/web"])
@@ -1135,7 +1133,7 @@ describe("scope manifest", () => {
 })
 
 describe("compatibility and CLI fail-closed behavior", () => {
-  it("orders Web Knip after Blog generation and keeps non-Web Knip independent", () => {
+  it("keeps Web Knip independent of Blog builds while mapping worker declarations", () => {
     const fixture = gitDiffFixture()
     const previous = process.env.WORKERS_CI_COMMIT_SHA
     const dry = (task: string) => JSON.parse(execFileSync(process.execPath, [realpathSync(join(fixture.root, "scripts/ci/runners/run-turbo.mjs")), "run", task, "--dry=json"], { cwd: fixture.root, env: cleanGitEnvironment(), encoding: "utf8" })).tasks
@@ -1144,12 +1142,12 @@ describe("compatibility and CLI fail-closed behavior", () => {
       const web = dry("@alook/web#knip")
       const unrelated = dry("@alook/agent-driver#knip")
       const knip = web.find(task => task.taskId === "@alook/web#knip")
-      expect(web.map(task => task.taskId)).toContain("@alook/web#build:blog")
-      expect(knip.dependencies).toContain("@alook/web#build:blog")
+      expect(web.map(task => task.taskId)).not.toContain("@alook/web#build:blog")
+      expect(knip.dependencies).not.toContain("@alook/web#build:blog")
       expect(unrelated.map(task => task.taskId)).not.toContain("@alook/web#build:blog")
       expect(unrelated.map(task => task.taskId)).not.toContain("@alook/web#knip")
       process.env.WORKERS_CI_COMMIT_SHA = "b".repeat(40)
-      expect(dry("@alook/web#knip").find(task => task.taskId === "@alook/web#knip").hash).not.toBe(knip.hash)
+      expect(dry("@alook/web#knip").find(task => task.taskId === "@alook/web#knip").hash).toBe(knip.hash)
       expect(dry("@alook/agent-driver#knip").find(task => task.taskId === "@alook/agent-driver#knip").hash).toBe(unrelated.find(task => task.taskId === "@alook/agent-driver#knip").hash)
     } finally {
       if (previous === undefined) delete process.env.WORKERS_CI_COMMIT_SHA

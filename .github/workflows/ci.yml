@@ -326,7 +326,7 @@ jobs:
           CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).static_tasks }}
         run: node scripts/ci/runners/validate-execution-plan.mjs
       - name: Check selected application tasks
-        run: node scripts/ci/runners/run-turbo.mjs --plan-group static_tasks
+        run: node scripts/ci/runners/run-turbo.mjs --plan-group static_tasks --exclude-task=@alook/web#lint
       - run: pnpm typegrep:ws
       - run: pnpm typegrep:agent-driver
       - name: Build selected non-Web tasks
@@ -336,6 +336,45 @@ jobs:
         if: needs.scope.outputs.knip_tasks != '[]'
         continue-on-error: true
         run: node scripts/ci/runners/run-turbo.mjs --plan-group knip_tasks
+
+  static-checks-web-lint:
+    name: Static checks Web Lint (${{ matrix.shard }}/${{ matrix.total }})
+    needs: scope
+    if: needs.scope.outputs.run_static_checks == 'true' && contains(fromJSON(needs.scope.outputs.static_tasks || '[]'), '@alook/web#lint')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+        total: [4]
+    env:
+      CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+      CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Download execution plan
+        if: needs.scope.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.scope.outputs.plan_artifact_name }}
+          path: .ci
+      - name: Validate execution plan
+        if: needs.scope.result == 'success'
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: static_tasks
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).static_tasks }}
+        run: node scripts/ci/runners/validate-execution-plan.mjs
+      - name: Lint @alook/web shard
+        run: node scripts/ci/runners/run-web-lint.mjs --shard "${{ matrix.shard }}/${{ matrix.total }}"
 
   test-linux-unit:
     name: Tests & Coverage Unit (${{ matrix.shard }}/${{ matrix.total }})
@@ -1530,6 +1569,7 @@ jobs:
       - auth-build
       - blog-build
       - static-checks
+      - static-checks-web-lint
       - storybook-audit
       - test-linux-unit
       - test-linux-native
@@ -1553,6 +1593,7 @@ jobs:
           {"name":"auth-build","expected":${{ needs.scope.outputs.run_auth_build == 'true' }},"result":"${{ needs.auth-build.result }}"},
           {"name":"blog-build","expected":${{ needs.scope.outputs.run_blog_build == 'true' }},"result":"${{ needs.blog-build.result }}"},
           {"name":"static-checks","expected":${{ needs.scope.outputs.run_static_checks == 'true' }},"result":"${{ needs.static-checks.result }}"},
+          {"name":"static-checks-web-lint","expected":${{ needs.scope.outputs.run_static_checks == 'true' && contains(fromJSON(needs.scope.outputs.static_tasks || '[]'), '@alook/web#lint') }},"result":"${{ needs.static-checks-web-lint.result }}"},
           {"name":"storybook-audit","expected":${{ needs.scope.outputs.run_storybook_audit == 'true' }},"result":"${{ needs.storybook-audit.result }}"},
           {"name":"test-linux-unit","expected":${{ needs.scope.outputs.run_linux == 'true' }},"result":"${{ needs.test-linux-unit.result }}"},
           {"name":"test-linux-native","expected":${{ needs.scope.outputs.run_linux_native == 'true' }},"result":"${{ needs.test-linux-native.result }}"},
