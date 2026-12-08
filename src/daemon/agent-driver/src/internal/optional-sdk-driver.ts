@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { BuiltinBackendId, BuiltinBackendSpecs } from "../contract.js";
 import type { AdapterLaunchContext, BackendAdapter, ProbeResult } from "./adapter.js";
 import type { SdkWorkerFactory } from "./sdk-worker-api.js";
-import { prepareCliTransport } from "./cliTransport.js";
+import { prepareCliTransport } from "./cli-transport.js";
 import { resolveLaunchFieldsOrDefault } from "./config.js";
 import { resolveOptionalPackage } from "./optional-package.js";
 import { SdkWorkerLane } from "./sdk-worker-lane.js";

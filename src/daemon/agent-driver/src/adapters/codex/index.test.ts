@@ -4,7 +4,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { CodexDriver } from "./index.js";
-import { RUNTIME_MODEL_CATALOG_MAX } from "../../internal/modelCatalog.js";
+import { RUNTIME_MODEL_CATALOG_MAX } from "../../internal/model-catalog.js";
 import type { AdapterLaunchContext } from "../../internal/adapter.js";
 import { fakeLaunchContext } from "../../testing/adapter-fixture.js";
 
@@ -20,8 +20,8 @@ const runtimeMocks = vi.hoisted(() => ({
 
 vi.mock("./command.js", () => ({ resolveCodexCommand: runtimeMocks.resolveCodexCommand }));
 
-vi.mock("../../internal/killTree.js", async () => {
-  const actual = await vi.importActual<typeof import("../../internal/killTree.js")>("../../internal/killTree.js");
+vi.mock("../../internal/kill-tree.js", async () => {
+  const actual = await vi.importActual<typeof import("../../internal/kill-tree.js")>("../../internal/kill-tree.js");
   return {
     ...actual,
     spawnAgentProcess: runtimeMocks.spawnAgentProcess,

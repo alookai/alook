@@ -5,8 +5,8 @@ import type { AdapterEvent } from "../../internal/adapter.js";
 import { fakeLaunchContext } from "../../testing/adapter-fixture.js";
 import { OpenCodeV2ServiceLane } from "./v2-service-lane.js";
 
-vi.mock("../../internal/killTree.js", async () => ({
-  ...(await vi.importActual<typeof import("../../internal/killTree.js")>("../../internal/killTree.js")),
+vi.mock("../../internal/kill-tree.js", async () => ({
+  ...(await vi.importActual<typeof import("../../internal/kill-tree.js")>("../../internal/kill-tree.js")),
   killProcessTree: vi.fn(async () => {}),
 }));
 

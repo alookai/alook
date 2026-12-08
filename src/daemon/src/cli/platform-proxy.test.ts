@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createProxyServerApi } from "./proxyServerApi"
+import { createProxyServerApi } from "./proxy-server-api"
 
 afterEach(() => vi.useRealTimers())
 describe("platform proxy transport", () => {

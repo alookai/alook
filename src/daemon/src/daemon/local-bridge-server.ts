@@ -1,0 +1,412 @@
+import * as fs from "node:fs";
+import * as http from "node:http";
+import * as net from "node:net";
+import * as os from "node:os";
+import * as path from "node:path";
+import {
+  AgentWakeCommandSchema,
+  MAX_LOCAL_BRIDGE_BODY_BYTES,
+  MAX_LOCAL_BRIDGE_WAKE_FRAMES,
+} from "@alook/shared";
+import type { Logger } from "../logger.js";
+import type { DaemonLocalServices, LocalWakeCounters } from "./local-services.js";
+
+export const LOCAL_BRIDGE_PROTOCOL_VERSION = 1;
+const DEFAULT_SOCKET_TIMEOUT_MS = 1_000;
+const STALE_PROBE_TIMEOUT_MS = 150;
+
+export interface LocalBridgeServerOptions {
+  socketPath: string;
+  localServices: Pick<
+    DaemonLocalServices,
+    "machineId" | "wakeIngress" | "getWakeCounters" | "recordLocalWakeError"
+  >;
+  logger?: Pick<Logger, "info" | "warn" | "debug">;
+  socketTimeoutMs?: number;
+  maxBodyBytes?: number;
+}
+
+export interface RunningLocalBridge {
+  socketPath: string;
+  close(): Promise<void>;
+}
+
+function isWindowsNamedPipe(socketPath: string): boolean {
+  return socketPath.startsWith("\\\\.\\pipe\\");
+}
+
+function isSharedSystemTempDir(dirPath: string): boolean {
+  const resolved = path.resolve(dirPath);
+  const tmpResolved = path.resolve(os.tmpdir());
+  return resolved === tmpResolved || resolved === "/tmp" || resolved === "/private/tmp";
+}
+
+function writeJson(res: http.ServerResponse, status: number, body: unknown): void {
+  if (res.destroyed || res.writableEnded) return;
+  const payload = Buffer.from(JSON.stringify(body), "utf8");
+  res.writeHead(status, {
+    "content-type": "application/json",
+    "content-length": String(payload.byteLength),
+    connection: "close",
+  });
+  res.end(payload);
+}
+
+function readCounters(
+  localServices: Pick<DaemonLocalServices, "getWakeCounters">,
+): LocalWakeCounters {
+  return localServices.getWakeCounters?.() ?? { localWin: 0, wsWin: 0, localErr: 0 };
+}
+
+function probeUnixSocketAlive(socketPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (alive: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(alive);
+    };
+    const socket = net.createConnection(socketPath);
+    const timer = setTimeout(() => {
+      socket.destroy();
+      finish(false);
+    }, STALE_PROBE_TIMEOUT_MS);
+    timer.unref?.();
+
+    socket.once("connect", () => {
+      clearTimeout(timer);
+      socket.destroy();
+      finish(true);
+    });
+    socket.once("error", () => {
+      clearTimeout(timer);
+      socket.destroy();
+      finish(false);
+    });
+  });
+}
+
+async function prepareUnixSocketPath(
+  socketPath: string,
+  logger?: Pick<Logger, "warn">,
+): Promise<boolean> {
+  const parentDir = path.dirname(socketPath);
+  fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
+  if (!isSharedSystemTempDir(parentDir)) {
+    try {
+      fs.chmodSync(parentDir, 0o700);
+    } catch (err) {
+      logger?.warn("local bridge parent dir chmod failed", {
+        err: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  let stat: fs.Stats | null = null;
+  try {
+    stat = fs.lstatSync(socketPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+  }
+
+  if (!stat) return true;
+  if (!stat.isSocket()) {
+    logger?.warn("local bridge path exists and is not a socket; skipping bind", {
+      socketPath,
+    });
+    return false;
+  }
+
+  const alive = await probeUnixSocketAlive(socketPath);
+  if (alive) {
+    logger?.warn("local bridge socket already served by a live listener; skipping bind", {
+      socketPath,
+    });
+    return false;
+  }
+
+  try {
+    fs.unlinkSync(socketPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw err;
+    }
+  }
+  return true;
+}
+
+class PayloadTooLargeError extends Error {}
+
+const MAX_OVERSIZE_DRAIN_BYTES = 256 * 1024;
+const OVERSIZE_DRAIN_TIMEOUT_MS = 100;
+
+function readBoundedBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    let oversized = false;
+    let drainTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const finishError = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      if (drainTimer) clearTimeout(drainTimer);
+      reject(err);
+    };
+
+    const startOversizeDrain = () => {
+      if (oversized) return;
+      oversized = true;
+      chunks.length = 0;
+      drainTimer = setTimeout(() => {
+        finishError(new PayloadTooLargeError("payload too large"));
+      }, OVERSIZE_DRAIN_TIMEOUT_MS);
+      drainTimer.unref?.();
+    };
+
+    const declared = Number(req.headers["content-length"] ?? "");
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      startOversizeDrain();
+    }
+
+    req.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      total += chunk.byteLength;
+      if (oversized) {
+        if (total > MAX_OVERSIZE_DRAIN_BYTES) {
+          finishError(new PayloadTooLargeError("payload too large"));
+        }
+        return;
+      }
+      if (total > maxBytes) {
+        startOversizeDrain();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("error", (err) => {
+      finishError(err);
+    });
+    req.on("end", () => {
+      if (settled) return;
+      if (oversized) {
+        finishError(new PayloadTooLargeError("payload too large"));
+        return;
+      }
+      settled = true;
+      if (drainTimer) clearTimeout(drainTimer);
+      resolve(Buffer.concat(chunks, total));
+    });
+  });
+}
+
+function isRemoteCallerDisallowed(req: http.IncomingMessage): boolean {
+  const remote = req.socket.remoteAddress;
+  if (!remote) return false;
+  return remote !== "127.0.0.1" && remote !== "::1" && remote !== "::ffff:127.0.0.1";
+}
+
+export async function startLocalBridgeServer(
+  options: LocalBridgeServerOptions,
+): Promise<RunningLocalBridge | null> {
+  const { socketPath, localServices, logger } = options;
+  const socketTimeoutMs = options.socketTimeoutMs ?? DEFAULT_SOCKET_TIMEOUT_MS;
+  const maxBodyBytes = options.maxBodyBytes ?? MAX_LOCAL_BRIDGE_BODY_BYTES;
+  const isPipe = isWindowsNamedPipe(socketPath);
+
+  try {
+    if (!isPipe) {
+      const ready = await prepareUnixSocketPath(socketPath, logger);
+      if (!ready) return null;
+    }
+  } catch (err) {
+    logger?.warn("local bridge path preparation failed; degrading without local bridge", {
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+
+  const server = http.createServer((req, res) => {
+    req.socket.setTimeout(socketTimeoutMs, () => {
+      req.socket.destroy();
+    });
+
+    void (async () => {
+      if (isRemoteCallerDisallowed(req)) {
+        localServices.recordLocalWakeError?.();
+        writeJson(res, 403, { error: "local callers only" });
+        req.resume();
+        return;
+      }
+
+      const method = (req.method ?? "GET").toUpperCase();
+      const pathname = (req.url ?? "/").split("?")[0] ?? "/";
+
+      if (method === "GET" && pathname === "/v1/health") {
+        req.resume();
+        writeJson(res, 200, {
+          ok: true,
+          protocolVersion: LOCAL_BRIDGE_PROTOCOL_VERSION,
+          machineId: localServices.machineId ?? null,
+          counters: readCounters(localServices),
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/v1/wake") {
+        let rawBody: Buffer;
+        try {
+          rawBody = await readBoundedBody(req, maxBodyBytes);
+        } catch (err) {
+          localServices.recordLocalWakeError?.();
+          if (err instanceof PayloadTooLargeError) {
+            writeJson(res, 413, { error: "payload too large" });
+          } else {
+            writeJson(res, 400, { error: "failed to read body" });
+          }
+          return;
+        }
+
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(rawBody.toString("utf8"));
+        } catch {
+          localServices.recordLocalWakeError?.();
+          writeJson(res, 400, { error: "invalid JSON body" });
+          return;
+        }
+
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          localServices.recordLocalWakeError?.();
+          writeJson(res, 400, { error: "invalid request body" });
+          return;
+        }
+
+        const record = parsed as { machineId?: unknown; frames?: unknown };
+        if (
+          !localServices.machineId
+          || typeof record.machineId !== "string"
+          || record.machineId !== localServices.machineId
+        ) {
+          localServices.recordLocalWakeError?.();
+          writeJson(res, 409, { error: "machineId mismatch" });
+          return;
+        }
+
+        if (!Array.isArray(record.frames) || record.frames.length > MAX_LOCAL_BRIDGE_WAKE_FRAMES) {
+          localServices.recordLocalWakeError?.();
+          writeJson(res, 400, { error: "invalid frames array" });
+          return;
+        }
+
+        let accepted = 0;
+        let suppressed = 0;
+        let rejected = 0;
+
+        for (const frame of record.frames) {
+          if (
+            !frame
+            || typeof frame !== "object"
+            || Array.isArray(frame)
+            || (frame as { type?: unknown }).type !== "agent:wake"
+            || !AgentWakeCommandSchema.safeParse(frame).success
+          ) {
+            rejected += 1;
+            localServices.recordLocalWakeError?.();
+            continue;
+          }
+          try {
+            const outcome = await localServices.wakeIngress(frame);
+            if (outcome === "accepted") accepted += 1;
+            else if (outcome === "suppressed") suppressed += 1;
+            else rejected += 1;
+          } catch {
+            rejected += 1;
+            localServices.recordLocalWakeError?.();
+          }
+        }
+
+        writeJson(res, 200, { accepted, suppressed, rejected });
+        return;
+      }
+
+      req.resume();
+      writeJson(res, 404, { error: "not found" });
+    })().catch((err) => {
+      localServices.recordLocalWakeError?.();
+      logger?.warn("local bridge request failed", {
+        err: err instanceof Error ? err.message : String(err),
+      });
+      writeJson(res, 500, { error: "internal error" });
+    });
+  });
+
+  server.requestTimeout = socketTimeoutMs;
+  server.headersTimeout = socketTimeoutMs;
+  server.keepAliveTimeout = 0;
+
+  let bound = false;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const onError = (err: Error) => {
+        server.off("listening", onListening);
+        reject(err);
+      };
+      const onListening = () => {
+        server.off("error", onError);
+        resolve();
+      };
+      server.once("error", onError);
+      server.once("listening", onListening);
+      server.listen(socketPath);
+    });
+    bound = true;
+    if (!isPipe) {
+      fs.chmodSync(socketPath, 0o600);
+    }
+  } catch (err) {
+    if (bound && !isPipe) {
+      try {
+        fs.unlinkSync(socketPath);
+      } catch {
+        // Best-effort cleanup after partial bind failure.
+      }
+    }
+    try {
+      server.close();
+    } catch {
+      // Ignore close error on failed bind.
+    }
+    logger?.warn("local bridge bind failed; degrading without local bridge", {
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+
+  let closed = false;
+  return {
+    socketPath,
+    close: async () => {
+      if (closed) return;
+      closed = true;
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections?.();
+      });
+      if (bound && !isPipe) {
+        try {
+          fs.unlinkSync(socketPath);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+            logger?.warn("local bridge socket unlink failed", {
+              err: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+      }
+    },
+  };
+}

@@ -4,14 +4,14 @@ import type {
 } from "../../internal/adapter.js";
 import { randomUUID } from "node:crypto";
 import { createProcessLane } from "../../controller/process-host.js";
-import { prepareCliTransport } from "../../internal/cliTransport.js";
-import { buildClaudeProviderIsolationEnv } from "./providerIsolation.js";
+import { prepareCliTransport } from "../../internal/cli-transport.js";
+import { buildClaudeProviderIsolationEnv } from "./provider-isolation.js";
 import { buildClaudeArgs } from "./launch.js";
 import { ClaudeEventNormalizer } from "./normalizer.js";
 import { probeClaude, probeCommandVersion, resolveSpawnSpec, resolveClaudeCommand } from "../../internal/probe.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
-import { spawnAgentProcess } from "../../internal/killTree.js";
-import { ClaudeTurnProtocol } from "./turnProtocol.js";
+import { spawnAgentProcess } from "../../internal/kill-tree.js";
+import { ClaudeTurnProtocol } from "./turn-protocol.js";
 import { discoverClaudeRecentContext } from "./recent-context.js";
 
 const CLAUDE_MODEL_CATALOG = {

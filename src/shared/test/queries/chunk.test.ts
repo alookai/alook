@@ -5,7 +5,7 @@ import {
   maxInParams,
   D1_MAX_BIND_PARAMS,
   D1_MAX_IN_PARAMS,
-} from "../../src/db/queries/_chunk";
+} from "../../src/db/queries/chunk";
 
 describe("chunk", () => {
   it("returns [] for an empty array", () => {

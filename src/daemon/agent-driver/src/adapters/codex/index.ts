@@ -11,18 +11,18 @@ import type {
   InputReference,
 } from "../../contract.js";
 import { createProcessLane } from "../../controller/process-host.js";
-import { prepareCliTransport } from "../../internal/cliTransport.js";
+import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { CodexEventNormalizer } from "./normalizer.js";
 import { probeCliRuntime, resolveSpawnSpec } from "../../internal/probe.js";
 import { resolveCodexHomeRootFromEnv } from "./home.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
-import { spawnAgentProcess } from "../../internal/killTree.js";
+import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import { jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
 import { scrubDriverErrorMessage } from "../../internal/errors.js";
 import {
   normalizeRuntimeModelId,
   RUNTIME_MODEL_CATALOG_MAX,
-} from "../../internal/modelCatalog.js";
+} from "../../internal/model-catalog.js";
 import { resolveCodexCommand, type CodexBackendId } from "./command.js";
 import { discoverCodexRecentContext } from "./recent-context.js";
 

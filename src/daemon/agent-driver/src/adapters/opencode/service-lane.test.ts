@@ -15,8 +15,8 @@ import {
 } from "./service-lane.js";
 
 const killProcessTree = vi.hoisted(() => vi.fn());
-vi.mock("../../internal/killTree.js", async () => ({
-  ...(await vi.importActual<typeof import("../../internal/killTree.js")>("../../internal/killTree.js")),
+vi.mock("../../internal/kill-tree.js", async () => ({
+  ...(await vi.importActual<typeof import("../../internal/kill-tree.js")>("../../internal/kill-tree.js")),
   killProcessTree,
 }));
 

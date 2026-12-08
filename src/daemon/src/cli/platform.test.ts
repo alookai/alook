@@ -8,7 +8,7 @@ import {
 } from "@alook/shared"
 import { registerPlatformCommands } from "./platform"
 import { registerUseCommands } from "./use"
-import { createProxyServerApi } from "./proxyServerApi"
+import { createProxyServerApi } from "./proxy-server-api"
 
 async function run(args: string[], fetchImpl = vi.fn(async () => Response.json({ machines: [] })), text?: string) {
   const output = vi.fn()

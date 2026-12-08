@@ -167,7 +167,7 @@ jobs:
         run: |
           $evidenceDir = Join-Path $env:RUNNER_TEMP 'Alook runtime evidence'
           New-Item -ItemType Directory -Force $evidenceDir | Out-Null
-          pnpm --filter @alook/agent-driver exec vitest run src/internal/probe.test.ts src/internal/probe.windows.test.ts src/internal/killTree.windows-errors.test.ts --no-file-parallelism 2>&1 | Tee-Object -FilePath (Join-Path $evidenceDir 'native-suite.log')
+          pnpm --filter @alook/agent-driver exec vitest run src/internal/probe.test.ts src/internal/probe.windows.test.ts src/internal/kill-tree.windows-errors.test.ts --no-file-parallelism 2>&1 | Tee-Object -FilePath (Join-Path $evidenceDir 'native-suite.log')
           $suiteExit = $LASTEXITCODE
           @{ exitCode = $suiteExit; checkout = $env:GITHUB_SHA; runId = $env:GITHUB_RUN_ID; attempt = $env:GITHUB_RUN_ATTEMPT } | ConvertTo-Json | Set-Content -Path (Join-Path $evidenceDir 'native-suite-terminal.json') -Encoding utf8
           exit $suiteExit

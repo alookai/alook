@@ -10,26 +10,26 @@ const mockSavedDaemonMachineIds = vi.hoisted(() => vi.fn(() => ["cm_saved_machin
 const mockDaemonList = vi.hoisted(() => vi.fn(() => [{ id: "cm_saved_machine", pid: 42, alive: true, agents: 1, running: 0, lastActiveMs: 1 }]));
 const mockDaemonRunFromIpc = vi.hoisted(() => vi.fn(async () => new Promise<never>(() => {})));
 const mockDaemonRefreshFromIpc = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("./daemonStart", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./daemonStart")>(),
+vi.mock("./daemon-start", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./daemon-start")>(),
   daemonStart: mockDaemonStart,
   daemonStartById: mockDaemonStartById,
   daemonReconnect: mockDaemonReconnect,
   daemonList: mockDaemonList,
   daemonRunFromIpc: mockDaemonRunFromIpc,
 }));
-vi.mock("./daemonState.js", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./daemonState.js")>(),
+vi.mock("./daemon-state.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./daemon-state.js")>(),
   savedDaemonMachineIds: mockSavedDaemonMachineIds,
 }));
-vi.mock("./daemonRefresh.js", async (importOriginal) => ({
-  ...await importOriginal<typeof import("./daemonRefresh.js")>(),
+vi.mock("./daemon-refresh.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./daemon-refresh.js")>(),
   daemonRefreshFromIpc: mockDaemonRefreshFromIpc,
 }));
 import { main, setApiForTesting, setLocalPageCoverCapturerForTesting, decodeTextEscapes, type CliInputStream } from "./index";
 import type { ServerApi } from "../server/contract";
 import { MAX_ICON_SOURCE_FILE_SIZE_BYTES } from "@alook/shared/constants/community";
-import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/systemPrompt";
+import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/system-prompt";
 
 /** Capture exactly the JSON object the CLI prints to stdout. */
 function captureStdout(): { lines: () => string[]; restore: () => void } {
@@ -1814,7 +1814,7 @@ describe("message attachment upload", () => {
     const fs = await import("node:fs")
     const os = await import("node:os")
     const path = await import("node:path")
-    const { encodeRasterPng } = await import("./rasterImage.js")
+    const { encodeRasterPng } = await import("./raster-image.js")
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-thumbnail-upload-"))
     const file = path.join(dir, "source.png")
     const pixels = new Uint8ClampedArray(640 * 480 * 4)
@@ -1846,7 +1846,7 @@ describe("message attachment upload", () => {
     const fs = await import("node:fs")
     const os = await import("node:os")
     const path = await import("node:path")
-    const { encodeRasterJpeg, encodeRasterWebp } = await import("./rasterImage.js")
+    const { encodeRasterJpeg, encodeRasterWebp } = await import("./raster-image.js")
     const { GifWriter } = await import("omggif")
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-raster-matrix-"))
     const file = path.join(dir, `source.${extension}`)
@@ -1886,7 +1886,7 @@ describe("message attachment upload", () => {
     const os = await import("node:os")
     const path = await import("node:path")
     const { randomBytes } = await import("node:crypto")
-    const { encodeRasterPng } = await import("./rasterImage.js")
+    const { encodeRasterPng } = await import("./raster-image.js")
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "alook-byte-thumbnail-"))
     const file = path.join(dir, "source.png")
     const noise = randomBytes(640 * 480 * 4)
@@ -2210,7 +2210,7 @@ describe("setting profile", () => {
     const fs = await import("fs");
     const os = await import("os");
     const path = await import("path");
-    const { encodeRasterWebp } = await import("./rasterImage.js");
+    const { encodeRasterWebp } = await import("./raster-image.js");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "profile-"));
     const file = path.join(dir, "avatar.webp");
     const pixels = new Uint8ClampedArray(64 * 64 * 4);
@@ -2243,7 +2243,7 @@ describe("setting profile", () => {
     const fs = await import("fs");
     const os = await import("os");
     const path = await import("path");
-    const { encodeRasterPng, readRasterMetadata } = await import("./rasterImage.js");
+    const { encodeRasterPng, readRasterMetadata } = await import("./raster-image.js");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "profile-"));
     const file = path.join(dir, "avatar.png");
     const pixels = new Uint8ClampedArray(512 * 512 * 4);

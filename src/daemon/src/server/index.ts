@@ -1,4 +1,4 @@
 
 export * from "./contract.js";
-export * from "./wsControlChannel.js";
-export * from "./wsControlServer.js";
+export * from "./ws-control-channel.js";
+export * from "./ws-control-server.js";

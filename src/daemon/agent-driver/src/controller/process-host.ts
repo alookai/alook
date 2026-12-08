@@ -20,7 +20,7 @@ import type {
   RuntimeSettingsUpdate,
   RuntimeSettingsUpdateResult,
 } from "../contract.js";
-import { killProcessTree, SESSION_STOP_GRACE_MS } from "../internal/killTree.js";
+import { killProcessTree, SESSION_STOP_GRACE_MS } from "../internal/kill-tree.js";
 
 const DEFAULT_PROMPT_ADMISSION_TIMEOUT_MS = 60_000;
 

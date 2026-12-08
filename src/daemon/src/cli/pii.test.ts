@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PII_SOURCE_MAX_BYTES } from "@alook/shared";
-import { CredentialBroker, startCredentialProxy } from "../credentials/credentialProxy.js";
+import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
 import { PiiStore } from "../pii/store.js";
 import { registerPiiCommands } from "./pii.js";
 

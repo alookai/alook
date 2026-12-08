@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { randomUUID } from "node:crypto";
-import { LOCAL_MEMORY_COMMIT_PATH } from "../credentials/localPaths.js";
+import { LOCAL_MEMORY_COMMIT_PATH } from "../credentials/local-paths.js";
 
 export const MEMORY_COMMIT_MAX_BYTES = 10 * 1024;
 export const MEMORY_COMMITS_FILE_MAX_BYTES = 1024 * 1024;

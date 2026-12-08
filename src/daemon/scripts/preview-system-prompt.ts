@@ -5,8 +5,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildCliSystemPrompt } from "../src/drivers/systemPrompt.js";
-import type { HostLaunchConfig } from "../src/manager/hostContext.js";
+import { buildCliSystemPrompt } from "../src/drivers/system-prompt.js";
+import type { HostLaunchConfig } from "../src/manager/host-context.js";
 
 const mockConfig: HostLaunchConfig = {
   agentName: "Gus",

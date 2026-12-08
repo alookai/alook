@@ -9,8 +9,8 @@ import { resolveOpenCodeCompatibility } from "./compatibility.js";
 const projectPath = (...segments: string[]) => path.join(path.parse(process.cwd()).root, "projects", ...segments);
 const killTreeMocks = vi.hoisted(() => ({ killProcessTree: vi.fn(async () => {}) }));
 
-vi.mock("../../internal/killTree.js", async () => {
-  const actual = await vi.importActual<typeof import("../../internal/killTree.js")>("../../internal/killTree.js");
+vi.mock("../../internal/kill-tree.js", async () => {
+  const actual = await vi.importActual<typeof import("../../internal/kill-tree.js")>("../../internal/kill-tree.js");
   return { ...actual, killProcessTree: killTreeMocks.killProcessTree };
 });
 

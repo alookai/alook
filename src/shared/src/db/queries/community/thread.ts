@@ -3,8 +3,8 @@ import { communityChannel, communityChannelMember, communityForumPostCount, comm
 import { user } from "../../schema";
 import type { Database } from "../../index";
 import { CHANNEL_COLUMNS } from "./channel";
-import { chunk, D1_MAX_IN_PARAMS, queryInChunks } from "../_chunk";
-import { jsonTextSet } from "../_json-set";
+import { chunk, D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
+import { jsonTextSet } from "../json-set";
 import { FORUM_ARCHIVE_TAG, type ParticipantSource } from "../../../constants/community";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
 import { escapeLikePattern } from "../../../utils/sql-like";

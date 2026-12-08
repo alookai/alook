@@ -37,8 +37,8 @@ function fakeProcess(): FakeProcess {
   return proc;
 }
 
-vi.mock("../../internal/killTree.js", async () => {
-  const actual = await vi.importActual<typeof import("../../internal/killTree.js")>("../../internal/killTree.js");
+vi.mock("../../internal/kill-tree.js", async () => {
+  const actual = await vi.importActual<typeof import("../../internal/kill-tree.js")>("../../internal/kill-tree.js");
   return {
     ...actual,
     killProcessTree,

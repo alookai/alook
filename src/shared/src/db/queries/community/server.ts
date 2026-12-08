@@ -12,8 +12,8 @@ import {
 import { user } from "../../schema";
 import type { Database } from "../../index";
 import { nanoid } from "nanoid";
-import { D1_MAX_IN_PARAMS, queryInChunks } from "../_chunk";
-import { jsonTextSet } from "../_json-set";
+import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
+import { jsonTextSet } from "../json-set";
 import { MENTION_KIND } from "../../../constants/community";
 import { withUniqueDiscriminator } from "../user";
 import { parseNameAndTag } from "../../../lib/discriminator";

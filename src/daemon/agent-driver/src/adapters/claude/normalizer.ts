@@ -18,7 +18,7 @@ import type { TokenUsageModelDelta } from "../../contract.js";
 import type { AdapterEvent } from "../../internal/adapter.js";
 import { SettledUsageProjector } from "../../internal/token-usage.js";
 import { tryParseJsonLine } from "../../internal/utils.js";
-import type { ClaudeTurnProtocol } from "./turnProtocol.js";
+import type { ClaudeTurnProtocol } from "./turn-protocol.js";
 
 const API_ERROR_RE = /API Error:.*(?:Connection error|\b[45]\d{2}\b)/i;
 const CLAUDE_RESULT_ERROR_CODES = new Map([

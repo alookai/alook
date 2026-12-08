@@ -23,7 +23,7 @@ const eslintConfig = defineConfig([
   },
   globalIgnores(["dist/**", "coverage/**", "agent-driver/**"]),
   {
-    files: ["src/drivers/**/*.ts", "src/cli/proxyServerApi.ts", "src/server/contract.ts", "src/server/wsControlServer.ts"],
+    files: ["src/drivers/**/*.ts", "src/cli/proxy-server-api.ts", "src/server/contract.ts", "src/server/ws-control-server.ts"],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
       "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],

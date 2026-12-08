@@ -19,8 +19,8 @@ import { GrokDriver } from "./index.js";
 
 const killProcessTree = vi.hoisted(() => vi.fn(async () => {}));
 
-vi.mock("../../internal/killTree.js", async () => {
-  const actual = await vi.importActual<typeof import("../../internal/killTree.js")>("../../internal/killTree.js");
+vi.mock("../../internal/kill-tree.js", async () => {
+  const actual = await vi.importActual<typeof import("../../internal/kill-tree.js")>("../../internal/kill-tree.js");
   return { ...actual, killProcessTree };
 });
 

@@ -1,2 +1,2 @@
 
-export * from "./credentialProxy.js";
+export * from "./credential-proxy.js";

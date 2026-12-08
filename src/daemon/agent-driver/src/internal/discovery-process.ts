@@ -1,6 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import type { SpawnedProcessHandle } from "./adapter.js";
-import { killProcessTree } from "./killTree.js";
+import { killProcessTree } from "./kill-tree.js";
 
 export type DiscoverySpawn = (
   command: string,

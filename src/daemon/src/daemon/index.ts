@@ -1,2 +1,2 @@
 
-export * from "./createDaemon.js";
+export * from "./create-daemon.js";

@@ -301,6 +301,7 @@
           "src/web/src/components/community/shell/rail-",
           "src/web/src/components/community/shell/sortable-server",
           "src/web/src/hooks/community/use-offline-machines-with-active-bots",
+          "src/web/src/hooks/community/use-server-rail-active-tab",
           "src/web/src/hooks/use-server-rail-active-tab"
         ],
         "specs": [
@@ -608,6 +609,12 @@
         "src/daemon/tsconfig.eslint.json",
         "src/daemon/agent-driver/eslint.config.ts",
         "src/daemon/agent-driver/tsconfig.eslint.json"
+      ]
+    },
+    {
+      "file": "scripts/ci/exported-type-uniqueness-contract.test.ts",
+      "prefixes": [
+        "src/"
       ]
     },
     {

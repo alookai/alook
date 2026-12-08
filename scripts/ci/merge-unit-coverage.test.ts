@@ -56,7 +56,7 @@ function shardReceipt({
     shard: { index, total },
     total_selected_files: totalSelected,
     discovered_files: totalSelected + 7,
-    delegated_files: [{ project: "daemon-node", file: "src/daemon/src/cli/daemonStop.test.ts" }],
+    delegated_files: [{ project: "daemon-node", file: "src/daemon/src/cli/daemon-stop.test.ts" }],
     selected_files: files.length,
     projects: [...new Set(files.map((entry) => entry.project))].sort(),
     files,

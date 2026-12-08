@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "policy": "exact_standalone_mirrors_only",
+  "allowedMirrors": {
+    "ProviderQuotaObservation": {
+      "files": [
+        "src/daemon/agent-driver/src/contract.ts",
+        "src/shared/src/provider-telemetry.ts"
+      ],
+      "reason": "Standalone @alook/agent-driver has zero workspace dependencies and mirrors the @alook/shared provider telemetry Zod schema"
+    },
+    "QuotaLimit": {
+      "files": [
+        "src/daemon/agent-driver/src/contract.ts",
+        "src/shared/src/provider-telemetry.ts"
+      ],
+      "reason": "Standalone @alook/agent-driver has zero workspace dependencies and mirrors the @alook/shared provider telemetry Zod schema"
+    },
+    "QuotaModelIdentity": {
+      "files": [
+        "src/daemon/agent-driver/src/contract.ts",
+        "src/shared/src/provider-telemetry.ts"
+      ],
+      "reason": "Standalone @alook/agent-driver has zero workspace dependencies and mirrors the @alook/shared provider telemetry Zod schema"
+    },
+    "QuotaProductIdentity": {
+      "files": [
+        "src/daemon/agent-driver/src/contract.ts",
+        "src/shared/src/provider-telemetry.ts"
+      ],
+      "reason": "Standalone @alook/agent-driver has zero workspace dependencies and mirrors the @alook/shared provider telemetry Zod schema"
+    },
+    "QuotaWindowIdentity": {
+      "files": [
+        "src/daemon/agent-driver/src/contract.ts",
+        "src/shared/src/provider-telemetry.ts"
+      ],
+      "reason": "Standalone @alook/agent-driver has zero workspace dependencies and mirrors the @alook/shared provider telemetry Zod schema"
+    },
+    "ReasoningEffort": {
+      "files": [
+        "src/daemon/agent-driver/src/contract.ts",
+        "src/shared/src/runtime-config.ts"
+      ],
+      "reason": "Standalone @alook/agent-driver has zero workspace dependencies and mirrors the @alook/shared runtime configuration contract"
+    },
+    "RuntimeReasoningCatalog": {
+      "files": [
+        "src/daemon/agent-driver/src/contract.ts",
+        "src/shared/src/runtime-config.ts"
+      ],
+      "reason": "Standalone @alook/agent-driver has zero workspace dependencies and mirrors the @alook/shared runtime configuration contract"
+    },
+    "StoryCardLines": {
+      "files": [
+        "src/videos/gtm/src/OpeningQuestion.tsx",
+        "src/videos/new-bot/src/OpeningQuestion.tsx"
+      ],
+      "reason": "Standalone Remotion video packages have zero workspace dependencies"
+    }
+  }
+}

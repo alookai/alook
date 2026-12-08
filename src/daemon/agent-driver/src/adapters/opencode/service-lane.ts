@@ -18,7 +18,7 @@ import type {
 } from "../../internal/adapter.js";
 import { SettledUsageProjector } from "../../internal/token-usage.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
-import { killProcessTree, SESSION_STOP_GRACE_MS } from "../../internal/killTree.js";
+import { killProcessTree, SESSION_STOP_GRACE_MS } from "../../internal/kill-tree.js";
 import { scrubDriverErrorMessage } from "../../internal/errors.js";
 
 const HOST = "127.0.0.1";

@@ -1,4 +1,4 @@
-import { spawnAgentProcess } from "./killTree.js";
+import { spawnAgentProcess } from "./kill-tree.js";
 import { runBoundedDiscoveryProcess } from "./discovery-process.js";
 
 export async function readLocalCommand(command: string, args: string[], limit = 256 * 1024): Promise<string> {

@@ -4,7 +4,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 
 const processAuthority = vi.hoisted(() => ({ spawn: vi.fn(), stop: vi.fn() }));
-vi.mock("./killTree.js", () => ({
+vi.mock("./kill-tree.js", () => ({
   spawnAgentProcess: processAuthority.spawn,
   killProcessTree: processAuthority.stop,
   SESSION_STOP_GRACE_MS: 2_000,

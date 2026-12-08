@@ -7,8 +7,8 @@ import {
   communityMediaCleanupPending,
   communityQueueDlqRecord,
 } from "../../reliability-schema"
-import { chunk, maxRowsPerInsert } from "../_chunk"
-import { jsonTextSet } from "../_json-set"
+import { chunk, maxRowsPerInsert } from "../chunk"
+import { jsonTextSet } from "../json-set"
 
 export const MEDIA_CLEANUP_RETRY_BASE_MS = 5 * 60_000
 export const MEDIA_CLEANUP_RETRY_MAX_MS = 24 * 60 * 60_000

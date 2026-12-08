@@ -30,7 +30,7 @@ import {
   type SeededCommunityBot,
 } from "@alook/test-utils"
 import { parseSeq } from "@alook/shared"
-import { WsControlChannel } from "../../../src/daemon/src/server/wsControlChannel"
+import { WsControlChannel } from "../../../src/daemon/src/server/ws-control-channel"
 import type { HostCommand } from "../../../src/daemon/src/server/contract"
 import { nanoid, seedPairedBot, cleanupPairedBot, type DaemonItFixture } from "./seed-helpers"
 

@@ -13,8 +13,8 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest"
 import { seedTestData, cleanupTestData, signIn, fetchWithRetry, type TestSeed } from "@alook/test-utils"
-import { CredentialBroker, startCredentialProxy, type RunningProxy } from "../../../src/daemon/src/credentials/credentialProxy"
-import { createProxyServerApi } from "../../../src/daemon/src/cli/proxyServerApi"
+import { CredentialBroker, startCredentialProxy, type RunningProxy } from "../../../src/daemon/src/credentials/credential-proxy"
+import { createProxyServerApi } from "../../../src/daemon/src/cli/proxy-server-api"
 import { seedPairedBot, cleanupPairedBot, type DaemonItFixture } from "./seed-helpers"
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000"

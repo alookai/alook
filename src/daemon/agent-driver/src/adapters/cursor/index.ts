@@ -14,9 +14,9 @@ import type {
   RuntimeLaneOpenOptions,
   SpawnedProcess,
 } from "../../internal/adapter.js";
-import { prepareCliTransport } from "../../internal/cliTransport.js";
+import { prepareCliTransport } from "../../internal/cli-transport.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
-import { spawnAgentProcess } from "../../internal/killTree.js";
+import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import {
   probeCliRuntime,
   resolveSpawnSpec,

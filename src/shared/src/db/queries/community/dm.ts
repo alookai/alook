@@ -7,7 +7,7 @@ import { PARTICIPANT_SOURCE } from "../../../constants/community";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
 import type { Database } from "../../index";
 import type { SQLWrapper } from "drizzle-orm";
-import { jsonTextSet } from "../_json-set";
+import { jsonTextSet } from "../json-set";
 
 function dmChannelQuery(
   db: Database,

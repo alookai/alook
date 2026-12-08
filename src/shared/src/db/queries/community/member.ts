@@ -18,8 +18,8 @@ import { escapeLikePattern } from "../../../utils/sql-like";
 import { canSeePrivateChannel, reachIsParticipantSet } from "../../../utils/community-roles";
 import { buildCreatorHandoffStatement, resolveChannelAccessContext } from "./channel";
 import { isThreadParticipant } from "./thread";
-import { chunk, maxInParams } from "../_chunk";
-import { jsonTextSet } from "../_json-set";
+import { chunk, maxInParams } from "../chunk";
+import { jsonTextSet } from "../json-set";
 
 export async function addMember(
   db: Database,

@@ -15,8 +15,8 @@ import {
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
 import { isUniqueConstraintError } from "../../../utils/db-errors";
 import type { Database } from "../../index";
-import { jsonTextSet } from "../_json-set";
-import { chunk, maxRowsPerInsert } from "../_chunk";
+import { jsonTextSet } from "../json-set";
+import { chunk, maxRowsPerInsert } from "../chunk";
 import { listChannelMemberUserIds } from "./channel";
 
 export function generateGroupDmId(): string {

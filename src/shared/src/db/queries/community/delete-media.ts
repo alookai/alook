@@ -8,7 +8,7 @@ import {
   communityServer,
 } from "../../community-schema"
 import type { Database } from "../../index"
-import { jsonTextSet } from "../_json-set"
+import { jsonTextSet } from "../json-set"
 import {
   type AccountReadStateRevisionByUser,
 } from "./read-state"

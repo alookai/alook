@@ -42,7 +42,7 @@ import {
   DEFAULT_RECOVERY_GRACE_MS,
 } from "../internal/adapter.js";
 import { BufferedEventQueue } from "./event-queue.js";
-import { writeAgentFile } from "../internal/agentFile.js";
+import { writeAgentFile } from "../internal/agent-file.js";
 import { scrubDriverErrorMessage, stableErrorCode } from "../internal/errors.js";
 import { mkdirSync } from "node:fs";
 import { modelObservation } from "../internal/model-observation.js";

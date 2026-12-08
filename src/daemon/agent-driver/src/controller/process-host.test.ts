@@ -8,8 +8,8 @@ import { fakeLaunchContext } from "../testing/adapter-fixture.js";
 
 const killProcessTree = vi.hoisted(() => vi.fn(async () => {}));
 
-vi.mock("../internal/killTree.js", async (importOriginal) => ({
-  ...await importOriginal<typeof import("../internal/killTree.js")>(),
+vi.mock("../internal/kill-tree.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../internal/kill-tree.js")>(),
   killProcessTree,
 }));
 

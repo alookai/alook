@@ -31,12 +31,12 @@ describe("native unit selection boundary", () => {
   it("delegates the seven process and package cases only in CI", async () => {
     const files = [
       "src/daemon/agent-driver/src/pack.test.ts",
-      "src/daemon/src/cli/daemonLifecycle.real.test.ts",
-      "src/daemon/src/cli/diagnosticsLifecycle.real.test.ts",
-      "src/daemon/src/cli/daemonStop.test.ts",
+      "src/daemon/src/cli/daemon-lifecycle.real.test.ts",
+      "src/daemon/src/cli/diagnostics-lifecycle.real.test.ts",
+      "src/daemon/src/cli/daemon-stop.test.ts",
       "src/daemon/src/version.packed.test.ts",
       "src/daemon/src/agent-driver-bundle.packed.test.ts",
-      "src/daemon/src/cli/daemonSelfUpdate.real.test.ts",
+      "src/daemon/src/cli/daemon-self-update.real.test.ts",
     ]
     const ordinary = spec("daemon-node", "src/daemon/src/config.test.ts")
     const all = [...files.map(file => spec(file.includes("agent-driver/src") ? "@alook/agent-driver" : "daemon-node", file)), ordinary]
@@ -213,7 +213,7 @@ describe("native unit selection boundary", () => {
       mode: "native_related",
       discovered_files: 1600,
       selected_files: 12,
-      delegated_files: [{ project: "daemon-node", file: "src/daemon/src/cli/daemonStop.test.ts" }],
+      delegated_files: [{ project: "daemon-node", file: "src/daemon/src/cli/daemon-stop.test.ts" }],
       projects: ["web-node", "web-dom"],
       files: [{ project: "web-node", file: "src/web/src/a.test.ts" }],
     }

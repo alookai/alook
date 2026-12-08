@@ -3,7 +3,7 @@ import {
   type DiscoveryProcessDependencies,
   runBoundedDiscoveryProcess,
 } from "../../internal/discovery-process.js";
-import { spawnAgentProcess } from "../../internal/killTree.js";
+import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import { resolveSpawnSpec } from "../../internal/probe.js";
 import { RecentContextCollector } from "../../internal/recent-context.js";
 import { asRecord } from "../../internal/utils.js";

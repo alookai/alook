@@ -1,7 +1,7 @@
 import { eq, and, inArray, asc, sql } from "drizzle-orm";
 import { communityMessage, communityMessageTag } from "../../community-schema";
 import type { Database } from "../../index";
-import { chunk, D1_MAX_IN_PARAMS } from "../_chunk";
+import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 
 function resolvedTagChannelId(messageId: string, channelId?: string) {
   return channelId ?? sql<string>`(SELECT ${communityMessage.channelId} FROM ${communityMessage} WHERE ${communityMessage.id} = ${messageId})`;

@@ -6,7 +6,7 @@ import * as http from "node:http";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { CredentialBroker, startCredentialProxy } from "../credentials/credentialProxy.js";
+import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
 import { appendMemoryCommit, LOCAL_MEMORY_COMMIT_PATH } from "./commit.js";
 import type { LocalCommitResult } from "./proxy.js";
 

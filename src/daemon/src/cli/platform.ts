@@ -1,7 +1,7 @@
 import type { Command } from "commander"
 import { randomUUID } from "node:crypto"
 import type { ServerApi } from "../server/contract.js"
-import { silentCommand } from "./commandHelpers.js"
+import { silentCommand } from "./command-helpers.js"
 
 const failure = (message: string, code: string, details?: Record<string, unknown>) => Object.assign(new Error(message), { code, platformDetails: details })
 
