@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 387,
+    "composition": 388,
     "environment": 15,
     "direct": 172,
     "nonvisual": 33
@@ -2392,19 +2392,40 @@
       "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
     },
     {
+      "source": "src/web/src/components/community/bots/bot-trigger-shared.tsx",
+      "application": "Web",
+      "candidates": [
+        "CopyableWellField",
+        "DisclosureToggle",
+        "ExternalSecretSaveForm",
+        "ImPairingCodeWell",
+        "MonoInputField",
+        "SetupStepsList",
+        "WeChatQrStage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--bots-models-and-privacy",
+          "region": "Activity and memberships > Triggers"
+        },
+        {
+          "story": "web-business-product-compositions--friends-profiles-and-approvals",
+          "region": "Bot trigger request specimens"
+        }
+      ],
+      "reason": "Shared Trigger UI primitives reused by both BotWebhooksSheet and BotTriggerRequestCard."
+    },
+    {
       "source": "src/web/src/components/community/bots/bot-webhooks-sheet.tsx",
       "application": "Web",
       "candidates": [
         "BotWebhooksSheet",
         "BotWebhooksSheetContent",
-        "CopyableWellField",
         "CredentialsReveal",
-        "DisclosureToggle",
         "ImPairingPanel",
         "ImPairingSection",
-        "MonoInputField",
         "ProviderChooser",
-        "SetupStepsList",
         "StatusDotLabel",
         "TriggerForm",
         "TriggerHistoryPanel",
@@ -6261,13 +6282,7 @@
       "application": "Web",
       "candidates": [
         "BotTriggerRequestCard",
-        "CopyableWellField",
-        "DisclosureToggle",
-        "InlinePairingPanel",
-        "InlineWeChatQrPanel",
-        "MonoSecretField",
-        "ProposalDetails",
-        "SetupStepsList"
+        "ProposalDetails"
       ],
       "kind": "composition",
       "examples": [
