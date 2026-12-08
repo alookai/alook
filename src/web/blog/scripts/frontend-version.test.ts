@@ -1,12 +1,7 @@
 import { readFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
-import { afterEach, expect, it, vi } from "vitest"
-
-vi.mock("@next/mdx", () => ({ default: () => (config: unknown) => config }))
-vi.mock("@opennextjs/cloudflare", () => ({ initOpenNextCloudflareForDev: vi.fn() }))
-
-afterEach(() => { vi.unstubAllEnvs(); vi.resetModules() })
+import { expect, it } from "vitest"
 
 function loadBuildConfigs(mode: string) {
   const output = execFileSync(process.execPath, ["-e", `
@@ -32,7 +27,7 @@ function loadBuildConfigs(mode: string) {
   return JSON.parse(encoded.slice("FRONTEND_BUILD_CONFIG=".length)) as Array<{ env: Record<string, string>; assetPrefix?: string }>
 }
 
-it("injects the same shared frontend package version into the Blog build", () => {
+it("injects the same shared frontend package version into the Web and Blog builds", () => {
   const pkg = JSON.parse(readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8"))
   const [webConfig, blogConfig] = loadBuildConfigs("production")
   expect(webConfig.env?.NEXT_PUBLIC_APP_VERSION).toBe(pkg.version)
@@ -40,14 +35,4 @@ it("injects the same shared frontend package version into the Blog build", () =>
   expect(blogConfig.assetPrefix).toBe("/blog-static")
   expect(webConfig.env).not.toHaveProperty("NEXT_PUBLIC_FARO_RELEASE")
   expect(blogConfig.env).not.toHaveProperty("NEXT_PUBLIC_FARO_RELEASE")
-})
-
-it("executes the real Blog configuration with the shared package version", async () => {
-  vi.stubEnv("NODE_ENV", "production")
-  const { default: loadConfig } = await import("../next.config")
-  const config = await loadConfig()
-  const pkg = JSON.parse(readFileSync(fileURLToPath(new URL("../../package.json", import.meta.url)), "utf8"))
-  expect(config.env).toMatchObject({ NEXT_PUBLIC_APP_VERSION: pkg.version })
-  expect(config.env).not.toHaveProperty("NEXT_PUBLIC_FARO_RELEASE")
-  expect(config.assetPrefix).toBe("/blog-static")
 })

@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest"
 import {
   buildUnitVitestOptions,
   formatReceiptOutput,
+  parseUnitShard,
+  partitionUnitSpecifications,
   projectFullReason,
   selectUnitSpecifications,
   unitProjects,
@@ -228,5 +230,54 @@ describe("native unit selection boundary", () => {
 
     const withoutReceipt = formatReceiptOutput(receipt, { list: false })
     expect(JSON.parse(withoutReceipt)).toEqual(receipt)
+
+    const shardedSummary = formatReceiptOutput({ ...receipt, shard: { index: 2, total: 5 }, total_selected_files: 1600 }, { list: false, receiptFile: ".ci/unit-execution-shard-2.json" })
+    expect(shardedSummary).toContain("shard 2/5 of 1600")
+  })
+
+  it("parses --shard flags and partitions specs into a complete disjoint cover keeping runtime and daemon groups intact", () => {
+    expect(parseUnitShard("2/5")).toEqual({ index: 2, total: 5 })
+    expect(parseUnitShard(null)).toBeNull()
+    expect(() => parseUnitShard("0/4")).toThrow("invalid --shard")
+    expect(() => parseUnitShard("5/4")).toThrow("invalid --shard")
+    expect(() => parseUnitShard("abc")).toThrow("invalid --shard")
+
+    const specs = [
+      ...Array.from({ length: 12 }, (_, i) => spec("web-dom", `src/web/src/c${i}.dom.test.tsx`)),
+      ...Array.from({ length: 12 }, (_, i) => spec("web-node", `src/web/src/n${i}.test.ts`)),
+      ...Array.from({ length: 4 }, (_, i) => spec("daemon-node", `src/daemon/src/d${i}.test.ts`)),
+      ...Array.from({ length: 3 }, (_, i) => spec("web-runtime", `src/web/test-runtime/r${i}.runtime.test.ts`)),
+      spec("ci-scripts", "scripts/ci/changed-scopes.test.ts"),
+    ]
+
+    const seen = new Set<string>()
+    const daemonShards = new Set<number>()
+    const runtimeShards = new Set<number>()
+    for (let index = 1; index <= 5; index += 1) {
+      const part = partitionUnitSpecifications(specs, { index, total: 5 })
+      expect(part.totalSelected).toBe(specs.length)
+      for (const item of part.specs) {
+        const key = `${item.project.name}:${item.moduleId}`
+        expect(seen.has(key)).toBe(false)
+        seen.add(key)
+        if (item.project.name === "daemon-node") daemonShards.add(index)
+        if (item.project.name === "web-runtime") runtimeShards.add(index)
+      }
+    }
+    expect(seen.size).toBe(specs.length)
+    expect(daemonShards.size).toBe(1)
+    expect(runtimeShards.size).toBe(1)
+
+    const emptyShard = partitionUnitSpecifications([specs[0]!], { index: 2, total: 2 })
+    expect(emptyShard.specs).toEqual([])
+    expect(emptyShard.totalSelected).toBe(1)
+
+    const fixture = { ...plan("source.ts"), coverage: { include_roots: ["src/web/src/**"] } }
+    const shardedOpts = buildUnitVitestOptions(fixture, { projects: ["web-node"], fullProjects: [], smoke: [] }, {
+      ci: true,
+      coverage: true,
+      shard: { index: 3, total: 5 },
+    })
+    expect(shardedOpts.outputFile).toEqual({ blob: resolve(".vitest-reports/unit-shard-3.blob") })
   })
 })

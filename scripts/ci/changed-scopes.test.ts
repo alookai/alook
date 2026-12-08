@@ -6,12 +6,14 @@ import { dirname, join, resolve } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import {
   buildExecutionPlan as createExecutionPlan,
+  createUnitMatrix,
   queryNativeTasks,
   loadScopeManifest,
   packageDependencyVersionChanged,
   parseNameStatus,
   projectPlan,
   stablePlanJson,
+  unitShardCount,
   validateExecutionPlan,
   validateScopeManifest,
 } from "./changed-scopes.mjs"
@@ -1592,5 +1594,37 @@ describe("compatibility and CLI fail-closed behavior", () => {
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
+  })
+
+  it("scales unit_matrix dynamically from 1 shard on small/smoke runs to 5 shards on full and web-project-full runs", () => {
+    const base = {
+      jobs: { test_linux: true },
+      full: false,
+      paths: ["src/web/src/lib/a.ts"],
+      changes: [{ status: "M", path: "src/web/src/lib/a.ts" }],
+      suites: { smoke: [], unit_tasks: ["@alook/web#test"], linux: [] },
+    }
+    expect(unitShardCount({ ...base, jobs: { test_linux: false } })).toBe(0)
+    expect(createUnitMatrix({ ...base, jobs: { test_linux: false } })).toEqual({ include: [] })
+    expect(unitShardCount({ ...base, suites: { ...base.suites, smoke: ["src/shared/src/refs.test.ts"] } })).toBe(1)
+    expect(unitShardCount(base)).toBe(1)
+    expect(unitShardCount({ ...base, changes: [{ status: "A", path: "src/web/src/lib/new.ts" }] })).toBe(5)
+    expect(unitShardCount({ ...base, paths: ["src/web/vitest.dom.config.mts"], changes: [{ status: "M", path: "src/web/vitest.dom.config.mts" }] })).toBe(5)
+    expect(unitShardCount({ ...base, full: true })).toBe(5)
+    expect(createUnitMatrix({ ...base, full: true })).toEqual({
+      include: [
+        { shard: 1, total: 5 },
+        { shard: 2, total: 5 },
+        { shard: 3, total: 5 },
+        { shard: 4, total: 5 },
+        { shard: 5, total: 5 },
+      ],
+    })
+    const manyWebPaths = Array.from({ length: 25 }, (_, i) => `src/web/src/lib/f${i}.ts`)
+    expect(unitShardCount({
+      ...base,
+      paths: manyWebPaths,
+      changes: manyWebPaths.map((path) => ({ status: "M", path })),
+    })).toBe(2)
   })
 })

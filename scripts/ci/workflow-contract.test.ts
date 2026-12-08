@@ -523,7 +523,7 @@ describe("Bun workflow setup", () => {
   it("installs pinned Bun in every CI job that builds a daemon package fixture", () => {
     const selectedBun = ciJob("static-checks").match(/bun-version: (\d+\.\d+\.\d+)$/m)?.[1]
     expect(selectedBun).toMatch(/^\d+\.\d+\.\d+$/)
-    const bunJobs = ["static-checks", "test-linux", ...windowsTestJobs, "app-packed-artifact"]
+    const bunJobs = ["static-checks", "test-linux-unit", "test-linux-native", ...windowsTestJobs, "app-packed-artifact"]
     expect(ciWorkflow.match(/oven-sh\/setup-bun/g)).toHaveLength(bunJobs.length)
     for (const job of bunJobs) {
       expect(ciJob(job)).toContain("oven-sh/setup-bun")
@@ -604,7 +604,7 @@ describe("CI workflow graph", () => {
     expect(scope).toContain("--plan-file .ci/execution-plan.json")
     expect(scope).toContain("name: execution-plan-${{ github.run_id }}-${{ github.run_attempt }}")
     for (const job of [
-      "auth-build", "blog-build", "static-checks", "storybook-audit", "test-linux", ...windowsTestJobs,
+      "auth-build", "blog-build", "static-checks", "storybook-audit", "test-linux-unit", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
       "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "ui-perf-budget", "merge-reports",
       "ci-gate", "ui-e2e-gate",
@@ -678,7 +678,7 @@ describe("CI workflow graph", () => {
 
   it("gates the consolidated jobs under the stable CI Gate", () => {
     const gate = ciJob("ci-gate")
-    for (const job of ["auth-build", "static-checks", "storybook-audit", "test-linux", "app-packed-artifact"]) {
+    for (const job of ["auth-build", "static-checks", "storybook-audit", "test-linux-unit", "test-linux-native", "test-linux", "app-packed-artifact"]) {
       expect(gate).toContain(`- ${job}\n`)
       expect(gate).toContain(`"name":"${job}"`)
     }
@@ -1078,7 +1078,7 @@ describe("Native message external-link opener", () => {
 })
 
 describe("Turbo CI execution", () => {
-  const cachedJobs = ["auth-build", "blog-build", "static-checks", "test-linux", "test-windows"]
+  const cachedJobs = ["auth-build", "blog-build", "static-checks", "test-linux-unit", "test-linux-native", "test-windows"]
 
   it("persists a task cache isolated by operating system, architecture, and job", () => {
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
@@ -1120,9 +1120,12 @@ describe("Turbo CI execution", () => {
     const staticChecks = ciJob("static-checks")
     for (const group of ["static_tasks", "build_tasks", "knip_tasks"]) expect(staticChecks).toContain("--plan-group " + group)
     expect(staticChecks.match(/pnpm install --frozen-lockfile/g)).toHaveLength(1)
+    const linuxUnit = ciJob("test-linux-unit")
+    expect(linuxUnit).toContain("node scripts/ci/run-unit-tests.mjs")
+    expect(linuxUnit).toContain('--shard "${{ matrix.shard }}/${{ matrix.total }}"')
+    expect(linuxUnit).toContain('--receipt ".ci/unit-execution-shard-${{ matrix.shard }}.json"')
     const linux = ciJob("test-linux")
-    expect(linux).toContain("node scripts/ci/run-unit-tests.mjs")
-    expect(linux).toContain("--ci --receipt .ci/unit-execution.json")
+    expect(linux).toContain("node scripts/ci/merge-unit-coverage.mjs")
     const windowsDaemon = ciJob("test-windows-daemon")
     expect(windowsDaemon).toContain("run: pnpm --filter @alook/daemon test")
     expect(windowsDaemon.match(/VITEST_MAX_WORKERS: 1/g)).toHaveLength(1)
@@ -1135,13 +1138,19 @@ describe("Turbo CI execution", () => {
     expect(daemonVitestConfig).toContain("sequence: { groupOrder: 2 }")
   })
 
-  it("builds native unit prerequisites before serial process and packed phases", () => {
-    const linux = ciJob("test-linux")
-    const buildStart = linux.indexOf("- name: Build native unit prerequisites")
-    expect(buildStart).toBeGreaterThan(-1)
-    expect(linux).toContain("run: node scripts/ci/run-turbo.mjs --plan-group unit_build_tasks")
-    for (const phase of ["Run selected unit files", "Run selected daemon real-process tests", "Run selected package artifact tests"]) {
-      expect(linux.indexOf("- name: " + phase)).toBeGreaterThan(buildStart)
+  it("builds native unit prerequisites before unit shards and serial native/packed phases", () => {
+    const linuxUnit = ciJob("test-linux-unit")
+    const unitBuildStart = linuxUnit.indexOf("- name: Build native unit prerequisites")
+    expect(unitBuildStart).toBeGreaterThan(-1)
+    expect(linuxUnit).toContain("run: node scripts/ci/run-turbo.mjs --plan-group unit_build_tasks")
+    expect(linuxUnit.indexOf("- name: Run selected unit files")).toBeGreaterThan(unitBuildStart)
+
+    const linuxNative = ciJob("test-linux-native")
+    const nativeBuildStart = linuxNative.indexOf("- name: Build native unit prerequisites")
+    expect(nativeBuildStart).toBeGreaterThan(-1)
+    expect(linuxNative).toContain("run: node scripts/ci/run-turbo.mjs --plan-group unit_build_tasks")
+    for (const phase of ["Run selected Page Worker native tests", "Run selected daemon real-process tests", "Run selected package artifact tests"]) {
+      expect(linuxNative.indexOf("- name: " + phase)).toBeGreaterThan(nativeBuildStart)
     }
   })
 
@@ -1176,7 +1185,7 @@ describe("Turbo CI execution", () => {
       projectNames.push(nodeProject, runtimeProject)
     }
     expect(new Set(projectNames).size).toBe(projectNames.length)
-    expect(ciJob("test-linux")).toContain("node scripts/ci/run-unit-tests.mjs")
+    expect(ciJob("test-linux-unit")).toContain("node scripts/ci/run-unit-tests.mjs")
   })
 
 
@@ -1234,36 +1243,55 @@ describe("Turbo CI execution", () => {
     )
   })
 
-  it("keeps a unit execution receipt and rejects invalid coverage before upload", () => {
+  it("keeps sharded unit execution receipts and rejects invalid merged coverage before upload", () => {
+    const linuxUnit = ciJob("test-linux-unit")
+    expect(linuxUnit).toContain('--shard "${{ matrix.shard }}/${{ matrix.total }}"')
+    expect(linuxUnit).toContain('--receipt ".ci/unit-execution-shard-${{ matrix.shard }}.json"')
+    expect(linuxUnit).toContain('args+=(--coverage)')
+    const shardUpload = linuxUnit.match(/      - name: Upload unit shard evidence\n[\s\S]*?(?=\n      - name:|$)/)?.[0] || ""
+    expect(shardUpload).toContain(".ci/unit-execution-shard-${{ matrix.shard }}.json")
+    expect(shardUpload).toContain(".vitest-reports/unit-shard-${{ matrix.shard }}.blob")
+    expect(shardUpload).toContain("coverage/coverage-final.json")
+    expect(shardUpload).toContain("if: ${{ !cancelled() }}")
+    expect(shardUpload).toContain("if-no-files-found: error")
+
     const linux = ciJob("test-linux")
-    expect(linux).toContain("--ci --receipt .ci/unit-execution.json")
-    expect(linux).toContain('args+=(--coverage)')
+    expect(linux).toContain("needs: [scope, test-linux-unit, test-linux-native]")
+    expect(linux).toContain("node scripts/ci/merge-unit-coverage.mjs")
     expect(linux).toContain("if: ${{ !cancelled() && env.RUN_COVERAGE == 'true' }}")
     expect(linux).toContain("verify-coverage-plan.mjs")
     expect(linux).toContain("coverage/coverage-final.json")
     const upload = linux.match(/      - name: Upload unit execution evidence\n[\s\S]*?(?=\n      - name:|$)/)?.[0] || ""
     const reports = upload.match(/          path: \|\n((?:            [^\n]+\n)+)/)?.[1]
       ?.trim().split("\n").map(path => path.trim())
-    expect(reports).toEqual([".ci/unit-execution.json", ".vitest-reports/unit.blob"])
+    expect(reports).toEqual([".ci/unit-execution.json", ".vitest-reports/"])
     expect(upload).not.toMatch(/include-hidden-files:\s*true/i)
     expect(upload).toContain("if: ${{ !cancelled() }}")
     expect(upload).toContain("if-no-files-found: error")
   })
 
-  it("keeps real-process and packed tests serial after the unit report", () => {
+  it("runs real-process and packed tests in parallel with unit shards before final coverage upload", () => {
+    const linuxUnit = ciJob("test-linux-unit")
+    expect(linuxUnit).toContain("timeout-minutes: 20")
+    expect(linuxUnit).toContain("RUN_COVERAGE: ${{ needs.scope.outputs.execution_mode != 'main-smoke' }}")
+
+    const linuxNative = ciJob("test-linux-native")
+    expect(linuxNative).toContain("timeout-minutes: 15")
+    expect(linuxNative).toContain("if: needs.scope.outputs.run_linux_native == 'true'")
+    expect(linuxNative).toContain("pnpm --filter @alook/daemon exec vitest run --no-file-parallelism")
+    for (const path of ["src/cli/daemonLifecycle.real.test.ts", "src/cli/diagnosticsLifecycle.real.test.ts", "src/cli/daemonStop.test.ts"]) {
+      expect(linuxNative.slice(linuxNative.indexOf("- name: Run selected daemon real-process tests"))).toContain(path)
+    }
+    expect(linuxNative).toContain("pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts")
+    expect(linuxNative).toContain("pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemonSelfUpdate.real.test.ts")
+
     const linux = ciJob("test-linux")
-    expect(linux).toContain("timeout-minutes: 45")
+    expect(linux).toContain("timeout-minutes: 10")
     expect(linux).toContain("RUN_COVERAGE: ${{ needs.scope.outputs.execution_mode != 'main-smoke' }}")
     expect(linux.match(/codecov\/codecov-action/g)).toHaveLength(1)
     expect(linux).toContain("files: ./coverage/coverage-final.json")
     expect(linux).toContain("fail_ci_if_error: true")
-    expect(linux).toContain("pnpm --filter @alook/daemon exec vitest run --no-file-parallelism")
-    for (const path of ["src/cli/daemonLifecycle.real.test.ts", "src/cli/diagnosticsLifecycle.real.test.ts", "src/cli/daemonStop.test.ts"]) {
-      expect(linux.slice(linux.indexOf("- name: Run selected daemon real-process tests"))).toContain(path)
-    }
-    expect(linux).toContain("pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts")
-    expect(linux).toContain("pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemonSelfUpdate.real.test.ts")
-    const phases = ["Run selected unit files", "Verify selected coverage", "Run selected daemon real-process tests", "Run selected package artifact tests", "Upload coverage"].map(phase => linux.indexOf("- name: " + phase))
+    const phases = ["Download unit shard artifacts", "Merge unit shard receipts and coverage", "Verify selected coverage", "Upload unit execution evidence", "Upload coverage"].map(phase => linux.indexOf("- name: " + phase))
     expect(phases.every((position, index) => position >= 0 && (!index || position > phases[index - 1]!))).toBe(true)
     expect(ciWorkflow).not.toMatch(/^  coverage:/m)
     expect(rootPackageJson.scripts).not.toHaveProperty("coverage:workers")

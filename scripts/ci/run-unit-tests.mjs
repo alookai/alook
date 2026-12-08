@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createVitest } from "vitest/node"
@@ -6,6 +6,104 @@ import { loadScopeManifest, matchedCiContractTests, validateExecutionPlan } from
 import { validatePlanEnvelope } from "./validate-execution-plan.mjs"
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)))
+const PROJECT_FILE_WEIGHTS = {
+  "web-runtime": 11.5,
+  "ws-do-runtime": 5.0,
+  "queue-worker-runtime": 10.0,
+  "email-worker-runtime": 10.0,
+  "ci-scripts": 4.4,
+  "daemon-node": 3.85,
+  "web-dom": 3.7,
+  "blog-dom": 3.3,
+  "web-contracts": 2.9,
+  "web-tooling": 1.8,
+  "@alook/agent-driver": 1.5,
+  "ws-do-node": 1.45,
+  "blog-node": 1.2,
+  "web-node": 1.08,
+  "@alook/shared": 0.63,
+}
+const HEAVY_FILE_WEIGHTS = {
+  "scripts/ci/changed-scopes.test.ts": 64,
+  "scripts/ci/eslint-deprecation.test.ts": 33,
+  "src/web/src/hooks/community/use-conversation-entry.dom.test.tsx": 26,
+  "src/web/blog/src/components/guides/scenes/scenes.dom.test.tsx": 26,
+  "src/web/src/test/e2e-history-profile.test.ts": 25,
+  "src/web/src/hooks/community/use-conversation-entry.position.dom.test.tsx": 23,
+  "scripts/ci/open-next-composable-cache.test.ts": 22,
+  "src/web/src/lib/query-persister.directory-owners.dom.test.tsx": 22,
+  "scripts/ci/e2e-shards.test.ts": 22,
+  "src/web/src/hooks/community/conversation-cache-reveal.dom.test.tsx": 22,
+  "src/web/src/components/community/messages/message-list.retry-entry.dom.test.tsx": 20,
+  "src/web/src/lib/query-persister.display-owners.dom.test.tsx": 19,
+  "src/web/src/lib/query-persister.bot-directories.dom.test.tsx": 16,
+  "src/web/src/test/architecture/vitest-workspace-config.test.ts": 15,
+}
+const INTACT_SHARD_PROJECTS = new Set([
+  "daemon-node",
+  "web-runtime",
+  "ws-do-runtime",
+  "queue-worker-runtime",
+  "email-worker-runtime",
+  "auth-runtime",
+])
+
+export function parseUnitShard(value) {
+  if (!value) return null
+  const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(String(value).trim())
+  if (!match) throw new Error(`invalid --shard value (expected <index>/<total>): ${value}`)
+  const index = Number(match[1])
+  const total = Number(match[2])
+  if (index > total) throw new Error(`invalid --shard index ${index} > total ${total}`)
+  return { index, total }
+}
+
+function specRelativeFile(spec, root = ROOT) {
+  return relative(root, spec.moduleId).replaceAll("\\", "/")
+}
+
+function specWeight(spec, root = ROOT) {
+  const file = specRelativeFile(spec, root)
+  return HEAVY_FILE_WEIGHTS[file] ?? PROJECT_FILE_WEIGHTS[spec.project.name] ?? 1.0
+}
+
+export function partitionUnitSpecifications(specs, shard, { root = ROOT } = {}) {
+  if (!shard || shard.total <= 1) {
+    return { specs, totalSelected: specs.length, shard: shard ?? null }
+  }
+  const intactGroups = new Map()
+  const units = []
+  for (const spec of specs) {
+    const project = spec.project.name
+    const file = specRelativeFile(spec, root)
+    const weight = specWeight(spec, root)
+    if (INTACT_SHARD_PROJECTS.has(project)) {
+      const group = intactGroups.get(project) || { key: `${project}\0`, weight: 0, specs: [] }
+      group.weight += weight
+      group.specs.push(spec)
+      intactGroups.set(project, group)
+    } else {
+      units.push({ key: `${project}\0${file}`, weight, specs: [spec] })
+    }
+  }
+  units.push(...intactGroups.values())
+  units.sort((left, right) => (right.weight - left.weight) || left.key.localeCompare(right.key))
+
+  const buckets = Array.from({ length: shard.total }, () => ({ load: 0, specs: [] }))
+  for (const unit of units) {
+    let target = 0
+    for (let i = 1; i < buckets.length; i += 1) {
+      if (buckets[i].load < buckets[target].load) target = i
+    }
+    buckets[target].load += unit.weight
+    buckets[target].specs.push(...unit.specs)
+  }
+
+  const identity = (spec) => JSON.stringify([spec.project.name, spec.moduleId])
+  const assigned = buckets[shard.index - 1].specs
+    .sort((left, right) => identity(left).localeCompare(identity(right)))
+  return { specs: assigned, totalSelected: specs.length, shard }
+}
 export const CI_DEDICATED_TEST_FILES = [
   "src/daemon/agent-driver/src/pack.test.ts",
   "src/daemon/src/cli/daemonLifecycle.real.test.ts",
@@ -107,12 +205,13 @@ export async function selectUnitSpecifications(ctx, plan, scope, { ci = false } 
   }
 }
 
-export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = false } = {}) {
+export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = false, shard = null, blobFile, coverageDir } = {}) {
+  const defaultBlob = shard ? `.vitest-reports/unit-shard-${shard.index}.blob` : ".vitest-reports/unit.blob"
   return {
     root: ROOT,
     watch: false,
     project: coverage ? undefined : scope.projects,
-    passWithNoTests: coverage,
+    passWithNoTests: coverage || Boolean(shard),
     related: plan.full || scope.smoke.length ? undefined : plan.paths.map((path) => resolve(ROOT, path)),
     ...(ci ? { silent: "passed-only" } : {}),
     ...(coverage ? {
@@ -122,9 +221,10 @@ export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = fal
         include: plan.coverage.include_roots,
         reporter: ["json", ci ? "text-summary" : "text"],
         reportOnFailure: true,
+        ...(coverageDir ? { reportsDirectory: resolve(ROOT, coverageDir) } : {}),
       },
       reporters: [ci ? "minimal" : "default", "blob"],
-      outputFile: { blob: resolve(ROOT, ".vitest-reports/unit.blob") },
+      outputFile: { blob: resolve(ROOT, blobFile || defaultBlob) },
     } : ci ? {
       reporters: ["minimal"],
     } : {}),
@@ -133,30 +233,47 @@ export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = fal
 
 export function formatReceiptOutput(receipt, { list = false, receiptFile } = {}) {
   if (list || !receiptFile) return JSON.stringify(receipt, null, 2) + "\n"
-  const { plan_hash, mode, discovered_files, selected_files, delegated_files, projects } = receipt
-  return `Unit selection (${mode}): ${selected_files}/${discovered_files} files across ${projects.length} project(s), ${delegated_files.length} delegated, plan ${String(plan_hash).slice(0, 12)} -> ${receiptFile}\n`
+  const { plan_hash, mode, discovered_files, selected_files, delegated_files, projects, shard, total_selected_files } = receipt
+  const shardText = shard ? `, shard ${shard.index}/${shard.total} of ${total_selected_files}` : ""
+  return `Unit selection (${mode}${shardText}): ${selected_files}/${discovered_files} files across ${projects.length} project(s), ${delegated_files.length} delegated, plan ${String(plan_hash).slice(0, 12)} -> ${receiptFile}\n`
 }
 
-export async function runUnitTests(plan, { ci = false, list = false, receiptFile, coverage = false } = {}) {
+export async function runUnitTests(plan, { ci = false, list = false, receiptFile, coverage = false, shard = null, blobFile, coverageDir } = {}) {
   validateExecutionPlan(plan)
   const scope = unitProjects(plan)
   if (scope.projects?.length === 0 && !scope.smoke.length) return null
   process.env.TEST = "true"
   process.env.VITEST = "true"
   process.env.NODE_ENV ??= "test"
-  const opts = buildUnitVitestOptions(plan, scope, { ci, coverage })
+  const opts = buildUnitVitestOptions(plan, scope, { ci, coverage, shard, blobFile, coverageDir })
   const ctx = await createVitest(opts)
   try {
     if (coverage && !list) await ctx.standalone()
     const selected = await selectUnitSpecifications(ctx, plan, scope, { ci })
+    const partitioned = partitionUnitSpecifications(selected.specs, shard)
+    const activeSpecs = partitioned.specs
+    if (shard) {
+      selected.receipt.shard = { index: shard.index, total: shard.total }
+      selected.receipt.total_selected_files = partitioned.totalSelected
+      selected.receipt.selected_files = activeSpecs.length
+      selected.receipt.files = activeSpecs.map((spec) => ({
+        project: spec.project.name,
+        file: relative(ROOT, spec.moduleId).replaceAll("\\", "/"),
+      }))
+    }
     if (receiptFile) {
       mkdirSync(dirname(resolve(receiptFile)), { recursive: true })
       writeFileSync(receiptFile, JSON.stringify(selected.receipt, null, 2) + "\n")
     }
     process.stdout.write(formatReceiptOutput(selected.receipt, { list, receiptFile }))
-    if (list || (selected.specs.length === 0 && !coverage)) return selected.receipt
+    if (list) return selected.receipt
+    if (activeSpecs.length === 0 && !coverage) {
+      selected.receipt.execution = { unhandled_errors: 0, files: [] }
+      if (receiptFile) writeFileSync(receiptFile, JSON.stringify(selected.receipt, null, 2) + "\n")
+      return selected.receipt
+    }
     if (!coverage) await ctx.standalone()
-    const result = await ctx.runTestSpecifications(selected.specs, true)
+    const result = await ctx.runTestSpecifications(activeSpecs, true)
     selected.receipt.execution = {
       unhandled_errors: result.unhandledErrors.length,
       files: result.testModules.map((module) => ({
@@ -167,11 +284,18 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
       })),
     }
     if (receiptFile) writeFileSync(receiptFile, JSON.stringify(selected.receipt, null, 2) + "\n")
+    if (coverage && activeSpecs.length === 0) {
+      const reportPath = resolve(ROOT, coverageDir || "coverage", "coverage-final.json")
+      if (!existsSync(reportPath)) {
+        mkdirSync(dirname(reportPath), { recursive: true })
+        writeFileSync(reportPath, "{}")
+      }
+    }
     if (result.unhandledErrors.length || result.testModules.some((module) => !module.ok())) {
       throw new Error("selected unit tests failed")
     }
     const actual = new Set(result.testModules.map((module) => JSON.stringify([module.project.name, module.moduleId])))
-    if (selected.specs.some((spec) => !actual.has(JSON.stringify([spec.project.name, spec.moduleId])))) {
+    if (activeSpecs.some((spec) => !actual.has(JSON.stringify([spec.project.name, spec.moduleId])))) {
       throw new Error("selected unit test did not execute")
     }
     return selected.receipt
@@ -190,6 +314,9 @@ export async function runCli(argv = process.argv.slice(2), env = process.env) {
     else if (flag === "--coverage") args.coverage = true
     else if (flag === "--receipt") args.receiptFile = argv[++index]
     else if (flag === "--plan") planFile = argv[++index]
+    else if (flag === "--shard") args.shard = parseUnitShard(argv[++index])
+    else if (flag === "--blob") args.blobFile = argv[++index]
+    else if (flag === "--coverage-dir") args.coverageDir = argv[++index]
     else throw new Error("unknown or incomplete unit option: " + flag)
   }
   const plan = planFile ? validateExecutionPlan(JSON.parse(readFileSync(planFile, "utf8")))

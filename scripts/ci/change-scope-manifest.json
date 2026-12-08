@@ -487,6 +487,7 @@
     "scripts/ci/e2e-shard-artifacts.mjs",
     "scripts/ci/e2e-shards.mjs",
     "scripts/ci/write-ui-fixture-env.mjs",
+    "scripts/ci/merge-unit-coverage.mjs",
     "scripts/ci/verify-coverage-plan.mjs",
     "scripts/ci/validate-execution-plan.mjs",
     "src/app/package.json",

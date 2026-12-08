@@ -837,10 +837,40 @@ export function hashProjectionValue(value) {
   return createHash("sha256").update(String(value)).digest("hex")
 }
 
+function moduleUnitInput(path) {
+  return /\.[cm]?[jt]sx?$/.test(path)
+    && !/(?:^|\/)(?:vitest[^/]*|tsconfig[^/]*|eslint[^/]*|next\.config|open-next\.config|.*setup[^/]*|.*env[^/]*)\.[^/]+$/.test(path)
+}
+
+export function unitShardCount(plan) {
+  if (!plan.jobs.test_linux) return 0
+  if (plan.suites.smoke.length > 0) return 1
+  if (plan.full) return 5
+  const webSelected = plan.suites.unit_tasks.includes("@alook/web#test")
+  const webFull = webSelected && (
+    plan.changes.some((change) => !change.status.startsWith("M"))
+    || plan.paths.some((path) => !moduleUnitInput(path))
+  )
+  if (webFull) return 5
+  if (webSelected && plan.paths.length >= 25) return 2
+  return 1
+}
+
+export function createUnitMatrix(plan) {
+  const total = unitShardCount(plan)
+  return {
+    include: Array.from({ length: total }, (_, index) => ({
+      shard: index + 1,
+      total,
+    })),
+  }
+}
+
 export function projectPlan(plan) {
   validateExecutionPlan(plan)
   if (plan.jobs.ui_e2e && !plan.ui.native) throw new Error("UI execution requires native partitions")
   const e2eMatrix = plan.ui.native ? createE2eMatrix(plan.ui.native) : { include: [] }
+  const unitMatrix = createUnitMatrix(plan)
   const manifest = loadScopeManifest()
   e2eMatrix.include = e2eMatrix.include.map(entry => ({ ...entry, zones: browserZonesForSpecs(entry.specs, manifest) }))
   const projections = {
@@ -862,6 +892,7 @@ export function projectPlan(plan) {
     run_static_checks: String(plan.jobs.static_checks),
     run_storybook_audit: String(plan.jobs.storybook_audit),
     run_linux: String(plan.jobs.test_linux),
+    run_linux_native: String(plan.jobs.test_linux && plan.suites.linux.length > 0),
     run_db_query_check: String(plan.jobs.db_query_check),
     run_windows: String(plan.jobs.test_windows),
     run_e2e: String(plan.jobs.e2e),
@@ -879,6 +910,8 @@ export function projectPlan(plan) {
     build_packages: JSON.stringify(plan.suites.build),
     knip_packages: JSON.stringify(plan.suites.knip),
     unit_test_roots: JSON.stringify(plan.suites.unit),
+    unit_shard_count: String(unitMatrix.include.length),
+    unit_matrix: JSON.stringify(unitMatrix),
     ci_contract_tests: JSON.stringify(plan.suites.ci_contracts),
     smoke_test_files: JSON.stringify(plan.suites.smoke),
     windows_suites: JSON.stringify(plan.suites.windows),

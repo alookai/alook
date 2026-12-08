@@ -1,0 +1,384 @@
+import React, { createElement } from "react"
+import { describe, expect, it, vi } from "vitest"
+import { act, fireEvent, render, screen, setupUser, waitFor } from "@/test/react-dom-harness"
+import { ConversationActivityContext } from "@/contexts/view-activity"
+import { tid } from "@/lib/community/testids"
+import { ChannelHeader } from "./channel-header"
+
+function renderHeader(overrides: Record<string, unknown> = {}) {
+  return render(createElement(ChannelHeader, {
+    channel: "general",
+    rightPanel: null,
+    onToggle: vi.fn(),
+    tools: { members: false, threads: false, pinned: false },
+    ...overrides,
+  }))
+}
+
+function renderRenameHeader(onRename?: (name: string) => void | Promise<void>) {
+  return render(React.createElement(ChannelHeader, {
+    channel: "Original title",
+    kind: "thread",
+    rightPanel: null,
+    onToggle: () => {},
+    tools: { threads: false, pinned: false, members: false },
+    onRename,
+  }))
+}
+
+describe("ChannelHeader — overflow Leave action", () => {
+  it("exposes Leave only when provided and keeps compact split headers clean", async () => {
+    const user = setupUser()
+    const publicForum = render(React.createElement(ChannelHeader, {
+      channel: "ideas", kind: "forum", rightPanel: null, onToggle: vi.fn(),
+      tools: { threads: false, pinned: false },
+    }))
+    expect(screen.queryByRole("button", { name: "More channel options" })).toBeNull()
+    publicForum.unmount()
+
+    const splitThread = render(React.createElement(ChannelHeader, {
+      channel: "Thread", kind: "thread", rightPanel: null, onToggle: vi.fn(),
+      compactActions: true, showLeave: true, onLeave: vi.fn(),
+    }))
+    expect(screen.queryByRole("button", { name: "More channel options" })).toBeNull()
+    splitThread.unmount()
+
+    const privateForum = render(React.createElement(ChannelHeader, {
+      channel: "secret-forum", kind: "forum", rightPanel: null, onToggle: vi.fn(),
+      tools: { threads: false, pinned: false }, onLeave: vi.fn(),
+    }))
+    await user.click(screen.getByRole("button", { name: "More channel options" }))
+    const leaveItem = await screen.findByRole("menuitem", { name: "Leave" })
+    expect(leaveItem).toHaveAttribute("data-variant", "destructive")
+    expect(document.querySelector('[data-slot="dropdown-menu-separator"]')).toBeNull()
+    privateForum.unmount()
+  })
+
+  it("confirms Leave with unit-specific copy, blocks duplicate submits, and retains retry on failure", async () => {
+    const user = setupUser()
+    let resolveLeave!: () => void
+    let rejectLeave!: (err: unknown) => void
+    const onLeave = vi.fn(() => new Promise<void>((resolve, reject) => {
+      resolveLeave = resolve
+      rejectLeave = reject
+    }))
+    const view = render(React.createElement(ChannelHeader, {
+      channel: "design-review", kind: "thread", rightPanel: null, onToggle: vi.fn(),
+      tools: { threads: false }, onLeave,
+    }))
+    expect(screen.queryByRole("dialog")).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: "More channel options" }))
+    const leaveItem = await screen.findByRole("menuitem", { name: "Leave" })
+    expect(document.querySelector('[data-slot="dropdown-menu-separator"]')).not.toBeNull()
+    await user.click(leaveItem)
+
+    expect(await screen.findByText("Leave /design-review?")).toBeVisible()
+    expect(screen.getByText("You'll stop receiving notifications for new replies.")).toBeVisible()
+    const confirmBtn = screen.getByRole("button", { name: "Leave" })
+    fireEvent.click(confirmBtn)
+    fireEvent.click(confirmBtn)
+    expect(onLeave).toHaveBeenCalledTimes(1)
+    expect(screen.getByRole("button", { name: "Leaving…" })).toBeDisabled()
+
+    await act(async () => { rejectLeave(new Error("leave failed")) })
+    await waitFor(() => expect(screen.getByRole("button", { name: "Leave" })).toBeEnabled())
+
+    fireEvent.click(screen.getByRole("button", { name: "Leave" }))
+    expect(onLeave).toHaveBeenCalledTimes(2)
+    await act(async () => { resolveLeave() })
+    await waitFor(() => expect(screen.queryByText("Leave /design-review?")).toBeNull())
+    view.unmount()
+  })
+
+  it.each(["text", "forum"] as const)("keeps the opened %s intent without granting an old callback authority", async kind => {
+    const user = setupUser(), oldLeave = vi.fn(), currentLeave = vi.fn(() => Promise.resolve())
+    const props = { channel: "secret", kind, rightPanel: null, onToggle: vi.fn(),
+      tools: kind === "forum" ? { threads: false, pinned: false } : undefined }
+    const view = render(React.createElement(ChannelHeader, { ...props, onLeave: oldLeave }))
+    await user.click(screen.getByRole("button", { name: "More channel options" }))
+    await user.click(await screen.findByRole("menuitem", { name: "Leave" }))
+    view.rerender(React.createElement(ChannelHeader, props))
+    expect(screen.getByText("Leave /secret?")).toBeVisible()
+    const confirm = screen.getByRole("button", { name: "Leave" })
+    expect(confirm).toBeDisabled()
+    fireEvent.click(confirm)
+    expect(oldLeave).not.toHaveBeenCalled()
+    view.rerender(React.createElement(ChannelHeader, { ...props, onLeave: currentLeave }))
+    await user.click(screen.getByRole("button", { name: "Leave" }))
+    await waitFor(() => expect(screen.queryByText("Leave /secret?")).toBeNull())
+    expect(currentLeave).toHaveBeenCalledOnce()
+    expect(oldLeave).not.toHaveBeenCalled()
+  })
+
+  it("allows cancellation while qualification is absent and does not reopen on requalification", async () => {
+    const user = setupUser(), onLeave = vi.fn()
+    const props = { channel: "secret", kind: "forum" as const, rightPanel: null, onToggle: vi.fn(), tools: { threads: false, pinned: false } }
+    const view = render(React.createElement(ChannelHeader, { ...props, onLeave }))
+    await user.click(screen.getByRole("button", { name: "More channel options" }))
+    await user.click(await screen.findByRole("menuitem", { name: "Leave" }))
+    view.rerender(React.createElement(ChannelHeader, props))
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled()
+    await user.click(screen.getByRole("button", { name: "Cancel" }))
+    view.rerender(React.createElement(ChannelHeader, { ...props, onLeave }))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(onLeave).not.toHaveBeenCalled()
+  })
+
+  it.each(["channel", "activity"] as const)("retires the opened intent across %s changes without reopening it on return", async boundary => {
+    const user = setupUser(), onLeave = vi.fn()
+    const node = (channel: string, active: boolean) => React.createElement(ConversationActivityContext, { value: active },
+      React.createElement(ChannelHeader, { channel, kind: "forum", rightPanel: null, onToggle: vi.fn(), tools: { threads: false, pinned: false }, onLeave }))
+    const view = render(node("secret", true))
+    await user.click(screen.getByRole("button", { name: "More channel options" }))
+    await user.click(await screen.findByRole("menuitem", { name: "Leave" }))
+    view.rerender(node(boundary === "channel" ? "other" : "secret", boundary !== "activity"))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    view.rerender(node("secret", true))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(onLeave).not.toHaveBeenCalled()
+  })
+
+  it("shows Leave from cached showLeave on a private forum with confirmation disabled until live onLeave resolves", async () => {
+    const user = setupUser()
+    const onLeave = vi.fn(() => Promise.resolve())
+    const baseProps = {
+      channel: "secret-forum",
+      kind: "forum" as const,
+      rightPanel: null,
+      onToggle: vi.fn(),
+      tools: { threads: false, pinned: false },
+      showLeave: true,
+    }
+    const view = render(React.createElement(ChannelHeader, baseProps))
+
+    await user.click(screen.getByRole("button", { name: "More channel options" }))
+    const leaveItem = await screen.findByRole("menuitem", { name: "Leave" })
+    expect(leaveItem).toHaveAttribute("data-variant", "destructive")
+    expect(document.querySelector('[data-slot="dropdown-menu-separator"]')).toBeNull()
+    await user.click(leaveItem)
+
+    expect(await screen.findByText("Leave /secret-forum?")).toBeVisible()
+    expect(screen.getByRole("button", { name: "Leave" })).toBeDisabled()
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled()
+
+    view.rerender(React.createElement(ChannelHeader, { ...baseProps, onLeave }))
+    const confirmBtn = screen.getByRole("button", { name: "Leave" })
+    expect(confirmBtn).toBeEnabled()
+    await user.click(confirmBtn)
+    await waitFor(() => expect(screen.queryByText("Leave /secret-forum?")).toBeNull())
+    expect(onLeave).toHaveBeenCalledOnce()
+    view.unmount()
+  })
+})
+
+describe("ChannelHeader hierarchy navigation", () => {
+  it.each([
+    ["thread", "Post"], ["text", "channel"], ["forum", "Forum title"],
+  ] as const)("replaces only the unresolved %s title and accepts the real name %s", (kind, channel) => {
+    const back = vi.fn()
+    const node = (titleState: "ready" | "pending" | "unavailable") => createElement(ChannelHeader, {
+      channel, kind, titleState, rightPanel: null, onToggle: vi.fn(), mobileBack: back,
+      tools: { members: false, threads: false, pinned: false },
+    })
+    const view = render(node("pending"))
+    const header = screen.getByRole("banner")
+    const identity = header.querySelector('[data-slot="message-header-identity"]')
+    const actions = header.querySelector('[data-slot="message-header-actions"]')
+    const button = screen.getByRole("button", { name: "Back" })
+    expect(screen.getByTestId(tid.messageHeaderTitleLoading)).toHaveClass("h-4", "w-32")
+    expect(screen.queryByTitle(channel)).toBeNull()
+    view.rerender(node("ready"))
+    expect(screen.queryByTestId(tid.messageHeaderTitleLoading)).toBeNull()
+    expect(screen.getByTitle(channel)).toHaveTextContent(channel)
+    expect(screen.getByRole("banner")).toBe(header)
+    expect(header.querySelector('[data-slot="message-header-identity"]')).toBe(identity)
+    expect(header.querySelector('[data-slot="message-header-actions"]')).toBe(actions)
+    expect(screen.getByRole("button", { name: "Back" })).toBe(button)
+    fireEvent.click(button)
+    expect(back).toHaveBeenCalledOnce()
+    view.unmount()
+  })
+
+  it("keeps an unavailable title static and retries only its resource while Back remains usable", () => {
+    const back = vi.fn(), retry = vi.fn()
+    const node = (retryingTitle = false) => createElement(ChannelHeader, {
+      channel: "Post", titleState: "unavailable", retryingTitle, onRetryTitle: retry,
+      rightPanel: null, onToggle: vi.fn(), mobileBack: back,
+      tools: { members: false, threads: false, pinned: false },
+    } as const)
+    const view = render(node())
+    const title = screen.getByRole("img", { name: "Title unavailable" })
+    expect(title).toHaveAttribute("data-title-state", "unavailable")
+    expect(title).not.toHaveClass("animate-pulse")
+    expect(screen.queryByTitle("Post")).toBeNull()
+    const button = screen.getByRole("button", { name: "Retry title" })
+    fireEvent.click(button)
+    expect(retry).toHaveBeenCalledOnce()
+    view.rerender(node(true))
+    expect(screen.getByRole("button", { name: "Retry title" })).toBe(button)
+    expect(button).toBeDisabled()
+    fireEvent.click(screen.getByRole("button", { name: "Back" }))
+    expect(back).toHaveBeenCalledOnce()
+    view.unmount()
+  })
+
+  it("uses one mobile-only 44px Back control for a top-level channel", () => {
+    const onNavigate = vi.fn()
+    renderHeader({
+      mobileBack: onNavigate,
+    })
+
+    const back = screen.getByRole("button", { name: "Back" })
+    expect(back).toHaveClass("size-11", "sm:hidden")
+    fireEvent.click(back)
+    expect(onNavigate).toHaveBeenCalledOnce()
+  })
+
+  it("uses the same mobile Back control for a direct child parent", () => {
+    const onNavigateParent = vi.fn()
+    renderHeader({
+      mobileBack: onNavigateParent,
+      channel: "Thread title",
+      kind: "thread",
+      onRename: vi.fn(),
+    })
+
+    const back = screen.getByRole("button", { name: "Back" })
+    expect(back).toHaveClass("size-11", "sm:hidden")
+    expect(screen.getByRole("button", { name: "Rename" })).toHaveClass("hidden", "sm:inline-flex")
+    fireEvent.click(back)
+    expect(onNavigateParent).toHaveBeenCalledOnce()
+  })
+
+  it("shows only the current child identity and keeps parent navigation in Back", () => {
+    const onNavigateParent = vi.fn()
+    const rendered = renderHeader({
+      mobileBack: onNavigateParent,
+      kind: "thread",
+      channel: "Thread title",
+    })
+
+    const current = screen.getByTitle("Thread title")
+    expect(current.tagName).toBe("SPAN")
+    expect(current).toHaveClass("min-w-0")
+    expect(rendered.container.querySelector(".lucide-hash")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Back" }))
+    expect(onNavigateParent).toHaveBeenCalledOnce()
+  })
+
+  it("renders an explicit private lock badge only when isPrivate is true", () => {
+    const publicView = renderHeader({ channel: "general" })
+    expect(publicView.container.querySelector('[data-slot="channel-header-private"]')).toBeNull()
+    publicView.unmount()
+
+    const privateView = renderHeader({ channel: "secret-ops", isPrivate: true })
+    const badge = privateView.container.querySelector('[data-slot="channel-header-private"]')
+    expect(badge).not.toBeNull()
+    expect(badge).toHaveAttribute("aria-label", "Private channel")
+    privateView.unmount()
+  })
+
+  it("renders only supplied panel actions in compact split mode", () => {
+    renderHeader({
+      compactActions: true,
+      tools: undefined,
+      notifLevel: "all",
+      onSetNotifLevel: vi.fn(),
+      endActions: createElement("button", { "aria-label": "Open thread full screen" }),
+    })
+
+    expect(screen.queryByRole("button", { name: "Member list" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Channel notifications" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "More channel options" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Open thread full screen" })).toBeInTheDocument()
+  })
+
+  it("keeps transient typing presence out of the header footprint", () => {
+    const renderer = renderHeader()
+    expect(renderer.queryByTestId(tid.typingIndicator)).not.toBeInTheDocument()
+    expect(renderer.getByRole("banner")).toHaveClass("h-12", "shrink-0")
+  })
+
+  it.each([
+    ["text", "general"],
+    ["forum", "ideas"],
+    ["thread", "post-title"],
+  ] as const)("keeps Back enabled and the current %s label non-interactive", (kind, channel) => {
+    const mobileBack = vi.fn()
+    const rendered = renderHeader({ kind, channel, mobileBack })
+    const back = screen.getByRole("button", { name: "Back" })
+    expect(back).toBeEnabled()
+    const label = screen.getByTitle(channel)
+    expect(label.tagName).toBe("SPAN")
+    expect(label.closest("a, button")).toBeNull()
+    fireEvent.click(label)
+    expect(mobileBack).not.toHaveBeenCalled()
+    fireEvent.click(back)
+    expect(mobileBack).toHaveBeenCalledOnce()
+    rendered.unmount()
+  })
+})
+
+describe("ChannelHeader — ordinary thread rename dialog", () => {
+  it("shows Rename only when an ordinary thread provides the action", () => {
+    const view = renderRenameHeader()
+    expect(screen.queryByRole("button", { name: "Rename" })).not.toBeInTheDocument()
+    view.unmount()
+    renderRenameHeader(vi.fn())
+    expect(screen.getByRole("button", { name: "Rename" })).toBeInTheDocument()
+  })
+
+  it("disables Save until the trimmed thread name differs from the current label", () => {
+    const onRename = vi.fn()
+    const renderer = renderRenameHeader(onRename)
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }))
+
+    const input = screen.getByRole("textbox", { name: "Thread name" })
+    const save = screen.getByRole("button", { name: "Save" })
+    expect(save).toBeDisabled()
+
+    fireEvent.change(input, { target: { value: "  Original title  " } })
+    expect(save).toBeDisabled()
+    fireEvent.keyDown(input, { key: "Enter" })
+    expect(onRename).not.toHaveBeenCalled()
+
+    fireEvent.change(input, { target: { value: "Updated title" } })
+    expect(save).toBeEnabled()
+
+    fireEvent.change(input, { target: { value: "Original title" } })
+    expect(save).toBeDisabled()
+    renderer.unmount()
+  })
+
+  it("prevents duplicate saves and keeps a failed thread-name draft open", async () => {
+    let rejectRename!: (reason?: unknown) => void
+    let resolveRename!: () => void
+    const onRename = vi.fn(() => new Promise<void>((resolve, reject) => {
+      resolveRename = resolve
+      rejectRename = reject
+    }))
+    const renderer = renderRenameHeader(onRename)
+    fireEvent.click(screen.getByRole("button", { name: "Rename" }))
+    fireEvent.change(screen.getByRole("textbox", { name: "Thread name" }), {
+      target: { value: "New title" },
+    })
+
+    const save = screen.getByRole("button", { name: "Save" })
+    fireEvent.click(save)
+    fireEvent.click(save)
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Thread name" }), { key: "Enter" })
+    expect(onRename).toHaveBeenCalledOnce()
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled()
+
+    await act(async () => { rejectRename(new Error("save failed")) })
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled())
+    expect(screen.getByRole("textbox", { name: "Thread name" })).toHaveValue("New title")
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }))
+    expect(onRename).toHaveBeenCalledTimes(2)
+    await act(async () => { resolveRename() })
+
+    renderer.unmount()
+  })
+})
