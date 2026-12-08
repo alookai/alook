@@ -1303,6 +1303,14 @@
   transform: translateY(-2px);
 }
 
+.closingAction:hover::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -3px;
+  height: 4px;
+}
+
 .closingAction:focus-visible {
   outline: 3px solid var(--landing-text);
   outline-offset: 4px;
@@ -1459,6 +1467,7 @@ main.page > .footer {
 }
 
 .footerSocials a {
+  position: relative;
   display: inline-flex;
   min-width: 44px;
   min-height: 44px;
@@ -1472,6 +1481,14 @@ main.page > .footer {
 .footerSocials a:hover {
   color: var(--landing-accent-dim);
   transform: translateY(-2px);
+}
+
+.footerSocials a:hover::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -3px;
+  height: 4px;
 }
 
 .footerSocials a:focus-visible {

@@ -131,8 +131,15 @@
 }
 
 .freePlan {
-  min-height: 368px;
   display: flex;
+  min-height: 368px;
+}
+
+.freeCard {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: flex-end;
   isolation: isolate;
   overflow: hidden;
@@ -144,13 +151,13 @@
   transition: transform 240ms var(--ease-out), box-shadow 240ms var(--ease-out);
 }
 
-:global(.dark) .freePlan,
-[data-tn-mode="dark"] .freePlan {
+:global(.dark) .freeCard,
+[data-tn-mode="dark"] .freeCard {
   background: #141416;
 }
 
-.freePlan:hover,
-.freePlan:focus-within {
+.freePlan:hover .freeCard,
+.freePlan:focus-within .freeCard {
   transform: translateY(-4px);
   box-shadow: var(--e2);
 }
@@ -443,6 +450,7 @@
 
 .housePlan {
   --ticket-stub-width: 25%;
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(120px, 1fr);
   min-height: 352px;
@@ -455,6 +463,14 @@
 .housePlan:hover,
 .housePlan:focus-within {
   transform: translateY(-4px);
+}
+
+.housePlan:hover::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -5px;
+  height: 6px;
 }
 
 .ticketMain {
@@ -922,6 +938,9 @@
 
   .freePlan {
     min-height: 320px;
+  }
+
+  .freeCard {
     padding-inline: 24px;
   }
 
@@ -1068,7 +1087,7 @@
   }
 
   .ghostMark,
-  .freePlan,
+  .freeCard,
   .hangingTag,
   .paperTag,
   .housePlan,

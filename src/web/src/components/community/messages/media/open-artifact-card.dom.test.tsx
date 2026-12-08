@@ -101,4 +101,16 @@ describe("OpenArtifactCard", () => {
     fireEvent.click(button)
     expect(onOpen).not.toHaveBeenCalled()
   })
+
+  it("keeps the button hit-box stationary by nesting the visual frame inside an inner surface wrapper", () => {
+    const docPage = { kind: "alook_page" as const, id: "pg_surface", type: "doc", title: "Hover Target" }
+    render(<OpenArtifactCard page={docPage} />)
+
+    const button = screen.getByTestId(tid.openArtifactCard("pg_surface"))
+    expect(button.tagName).toBe("BUTTON")
+    expect(button.children).toHaveLength(1)
+    const surface = button.firstElementChild as HTMLElement
+    expect(surface.tagName).toBe("SPAN")
+    expect(surface.className).toMatch(/surface/)
+  })
 })

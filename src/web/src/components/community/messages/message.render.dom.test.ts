@@ -1638,4 +1638,54 @@ describe("Message selected-text menu focus", () => {
     expect(onCopy).toHaveBeenCalledOnce()
   })
 
+  it("locks thread pill width across hover with a stacked opacity grid and preserves truncation", () => {
+    const onOpenThread = vi.fn()
+    const view = mount({
+      m: baseMsg({
+        content: "Thread opener",
+        thread: { id: "th1", messageCount: 3, lastReplyAt: "2026-06-01T12:05:00Z" },
+      }),
+      onOpenThread,
+    })
+    const pill = view.getByTestId(tid.threadIndicator("m1"))
+    const lastReply = pill.querySelector<HTMLElement>("[data-thread-pill-last-reply]")
+    const cta = pill.querySelector<HTMLElement>("[data-thread-pill-cta]")
+    expect(lastReply).not.toBeNull()
+    expect(cta).not.toBeNull()
+    expect(lastReply?.parentElement).toBe(cta?.parentElement)
+    expect(lastReply?.parentElement?.className).toContain("inline-grid")
+    expect(lastReply?.parentElement?.className).toContain("min-w-0")
+    expect(lastReply?.className).toContain("col-start-1")
+    expect(lastReply?.className).toContain("row-start-1")
+    expect(lastReply?.className).toContain("truncate")
+    expect(lastReply?.className).toContain("group-hover/thread:opacity-0")
+    expect(lastReply?.className).not.toContain("group-hover/thread:hidden")
+    expect(cta?.className).toContain("col-start-1")
+    expect(cta?.className).toContain("row-start-1")
+    expect(cta?.className).toContain("truncate")
+    expect(cta?.className).toContain("opacity-0")
+    expect(cta?.className).toContain("group-hover/thread:opacity-100")
+    expect(cta?.className).not.toContain("group-hover/thread:inline")
+    expect(cta).toHaveAttribute("aria-hidden", "true")
+    expect(cta?.textContent?.trim()).toBe("· View thread")
+    fireEvent.click(pill)
+    expect(onOpenThread).toHaveBeenCalledWith("th1")
+  })
+
+  it("renders a static View thread label without hover width swap when lastReplyAt is absent", () => {
+    const view = mount({
+      m: baseMsg({
+        content: "Thread opener without timestamp",
+        thread: { id: "th2", messageCount: 1, lastReplyAt: null },
+      }),
+    })
+    const pill = view.getByTestId(tid.threadIndicator("m1"))
+    expect(pill.querySelector("[data-thread-pill-last-reply]")).toBeNull()
+    const cta = pill.querySelector<HTMLElement>("[data-thread-pill-cta]")
+    expect(cta).not.toBeNull()
+    expect(cta?.className).not.toContain("opacity-0")
+    expect(cta?.className).toContain("truncate")
+    expect(cta?.textContent?.trim()).toBe("· View thread")
+  })
+
 })
