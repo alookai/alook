@@ -588,6 +588,36 @@ test("landing gallery preserves order, responsive geometry, and keyboard selecti
           expect(geometry!.paintedHeight).toBeCloseTo(geometry!.height, 0)
           expect(geometry!.left).toBeCloseTo(0, 0)
           expect(geometry!.top).toBeCloseTo(0, 0)
+
+          const railTab = await motion.evaluate((stageEl, homeButtonTestId) => {
+            const nav = stageEl.querySelector<HTMLElement>('[data-alook="server-rail"]')
+            const tab = nav?.querySelector<HTMLElement>('[data-slot="community-server-rail-active-tab"]')
+            const target = nav?.querySelector<HTMLElement>("[data-rail-active-tab-target]")
+            const iconBox = target?.querySelector<HTMLElement>("[data-rail-active-tab-box]") ?? target
+            const homeBtn = nav?.querySelector<HTMLElement>(`[data-testid="${homeButtonTestId}"]`)
+            if (!nav || !tab || !target || !iconBox || !homeBtn) return null
+            const navRect = nav.getBoundingClientRect()
+            const tabRect = tab.getBoundingClientRect()
+            const iconRect = iconBox.getBoundingClientRect()
+            const homeRect = homeBtn.getBoundingClientRect()
+            const scaleY = nav.offsetHeight > 0 ? navRect.height / nav.offsetHeight : 1
+            return {
+              kind: target.dataset.railActiveTabTarget ?? "server",
+              isolation: getComputedStyle(nav).isolation,
+              tabTopLocal: (tabRect.top - navRect.top) / scaleY,
+              tabHeightLocal: tabRect.height / scaleY,
+              iconTopLocal: (iconRect.top - navRect.top) / scaleY,
+              iconHeightLocal: iconRect.height / scaleY,
+              homeBottomLocal: (homeRect.bottom - navRect.top) / scaleY,
+            }
+          }, tid.homeButton)
+          expect(railTab).not.toBeNull()
+          expect(railTab!.isolation).toBe("isolate")
+          expect(railTab!.tabHeightLocal).toBeCloseTo(railTab!.iconHeightLocal + 8, 0)
+          expect(railTab!.tabTopLocal).toBeCloseTo(railTab!.iconTopLocal - 4, 0)
+          if (railTab!.kind !== "home") {
+            expect(railTab!.tabTopLocal).toBeGreaterThanOrEqual(railTab!.homeBottomLocal - 1)
+          }
         }).toPass({ timeout: 10_000 })
         // every deferred media slot of a motion tab must hold live media (main #1168)
         const liveMedia = `[data-testid="${tid.landingMotionStage}"]:visible, [data-testid="${tid.landingMobileMotionStage}"]:visible`
