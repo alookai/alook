@@ -1,6 +1,6 @@
 import type { ManagerFsmTraceEvent } from "../manager/managerRuntime.js";
 import type { ManagerEffect } from "../manager/managerPolicy.js";
-import type { LogLevel } from "../logger.js";
+import type { DaemonLogLevel } from "../logger.js";
 import { scrubAgentDriverDiagnosticText } from "@alook/agent-driver/host";
 
 type FieldRule =
@@ -142,7 +142,7 @@ function projectRule(value: unknown, rule: FieldRule): { ok: true; value: unknow
 
 export function projectDaemonLogRow(value: unknown, targetAgentId: string): Record<string, unknown> | null {
   const row = object(value);
-  if (!row || !canonicalTime(row.time) || !["debug", "info", "warn", "error"].includes(row.level as LogLevel)) return null;
+  if (!row || !canonicalTime(row.time) || !["debug", "info", "warn", "error"].includes(row.level as DaemonLogLevel)) return null;
   if (typeof row.header !== "string" || typeof row.message !== "string") return null;
   const policy = DAEMON_LOG_DIAGNOSTIC_POLICY.find((entry) => entry.header === row.header && entry.message === row.message);
   const fields = object(row.fields);

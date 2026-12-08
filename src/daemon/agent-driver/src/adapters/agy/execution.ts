@@ -4,8 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 type Row = { idx: number; data: string; has_children: number };
-type Database = { prepare(sql: string): { all(...params: unknown[]): unknown[] }; close(): void };
-type Sqlite = { DatabaseSync: new(path: string, options: { readOnly: boolean }) => Database };
+type SqliteStatementDb = { prepare(sql: string): { all(...params: unknown[]): unknown[] }; close(): void };
+type Sqlite = { DatabaseSync: new(path: string, options: { readOnly: boolean }) => SqliteStatementDb };
 type Checkpoint = { index: number; executionId: string | null; lastStepIndex: number };
 type NativeExecutionOutcome = "success" | "interrupted" | "failed";
 type NativeExecutionTerminal = { readonly outcome: NativeExecutionOutcome; readonly errorMessage?: string };
@@ -94,7 +94,7 @@ export function resolveAgyUsageProfile(version: string): AgyUsageProfile | undef
   return undefined;
 }
 
-function readConversationSummaryColumns(db: Database): Set<string> {
+function readConversationSummaryColumns(db: SqliteStatementDb): Set<string> {
   const rows = db.prepare("PRAGMA table_info(conversation_summaries)").all() as Array<{ name?: unknown }>;
   const columns = new Set<string>();
   for (const row of rows) {
@@ -251,7 +251,7 @@ export class NativeExecutionReader {
   }
 }
 
-export async function openNativeExecutionDatabase(path: string, loadBuiltin: () => Promise<Sqlite> = async () => { const module = "node:sqlite"; return await import(module) as Sqlite; }): Promise<Database> {
+export async function openNativeExecutionDatabase(path: string, loadBuiltin: () => Promise<Sqlite> = async () => { const module = "node:sqlite"; return await import(module) as Sqlite; }): Promise<SqliteStatementDb> {
   let sqlite: Sqlite;
   try { sqlite = await loadBuiltin(); }
   catch (cause) {
@@ -292,7 +292,7 @@ export class NativeSessionActivityReader {
 
   async childProgress(): Promise<readonly NativeChildConversationProgress[] | null> {
     if (!isAgyVersionAtLeast(this.version, [1, 5, 16], 2)) return null;
-    let db: Database;
+    let db: SqliteStatementDb;
     try { db = await this.openDatabase(this.path); }
     catch { return null; }
     try {

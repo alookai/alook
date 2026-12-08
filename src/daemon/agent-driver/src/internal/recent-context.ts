@@ -25,6 +25,13 @@ export interface JsonlScanOptions {
   readonly statPath?: typeof stat;
 }
 
+export interface JsonlRecentContextDependencies {
+  readonly sessionsRoot?: string;
+  readonly readHeader?: (filePath: string) => Promise<string | null>;
+  readonly readDirectory?: JsonlScanOptions["readDirectory"];
+  readonly statPath?: JsonlScanOptions["statPath"];
+}
+
 function normalizeAbsolutePath(value: unknown): string | null {
   if (typeof value !== "string" || !path.isAbsolute(value)) return null;
   return path.normalize(value);

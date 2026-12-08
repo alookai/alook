@@ -22,10 +22,10 @@ declare module "mdast" {
   interface RootContentMap { htmlPreview: HtmlPreviewNode }
 }
 
-type Options<T extends HtmlPreviewAttachment = HtmlPreviewAttachment> = { text: string; attachments?: readonly T[] }
+type HtmlPreviewOptions<T extends HtmlPreviewAttachment = HtmlPreviewAttachment> = { text: string; attachments?: readonly T[] }
 const parser = unified().use(remarkParse).use(CHAT_REMARK_PLUGINS).freeze()
 
-export function replaceHtmlPreviewMarkers<T extends HtmlPreviewAttachment>(tree: Root, { text, attachments }: Options<T>): Map<string, T> {
+export function replaceHtmlPreviewMarkers<T extends HtmlPreviewAttachment>(tree: Root, { text, attachments }: HtmlPreviewOptions<T>): Map<string, T> {
   const files = new Map((attachments ?? []).flatMap((attachment) => attachment.id
     && isHtmlPreviewFile(attachment.name, attachment.contentType)
     && (attachment.sizeBytes == null || attachment.sizeBytes <= MAX_HTML_PREVIEW_BYTES)

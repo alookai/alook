@@ -21,9 +21,9 @@
  * Deliberately dependency-free and minimal — not a logging framework.
  */
 
-export type LogLevel = "debug" | "info" | "warn" | "error";
+export type DaemonLogLevel = "debug" | "info" | "warn" | "error";
 
-const LEVEL_RANK: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
+const LEVEL_RANK: Record<DaemonLogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
 export interface Logger {
   debug(message: string, ...data: unknown[]): void;
@@ -34,11 +34,11 @@ export interface Logger {
   child(tag: string): Logger;
 }
 
-export interface LoggerOptions {
+export interface DaemonLoggerOptions {
 
   header?: string;
 
-  level?: LogLevel;
+  level?: DaemonLogLevel;
   /** Injectable clock (ISO string). Defaults to the real wall clock. */
   now?: () => string;
 
@@ -51,17 +51,17 @@ export interface LoggerOptions {
 export interface LogRecord {
   time: string;
   header: string;
-  level: LogLevel;
+  level: DaemonLogLevel;
   message: string;
   fields: Record<string, unknown>;
 }
 
 const DEFAULT_HEADER = "@alook/daemon";
-const VALID_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
+const VALID_LEVELS: readonly DaemonLogLevel[] = ["debug", "info", "warn", "error"];
 
-function envLevel(): LogLevel | undefined {
+function envLevel(): DaemonLogLevel | undefined {
   const raw = process.env.ALOOK_LOG_LEVEL?.toLowerCase();
-  return VALID_LEVELS.includes(raw as LogLevel) ? (raw as LogLevel) : undefined;
+  return VALID_LEVELS.includes(raw as DaemonLogLevel) ? (raw as DaemonLogLevel) : undefined;
 }
 
 function formatData(data: unknown[]): string {
@@ -101,7 +101,7 @@ function recordFields(data: unknown[]): Record<string, unknown> {
   return fields;
 }
 
-export function createLogger(options: LoggerOptions = {}): Logger {
+export function createLogger(options: DaemonLoggerOptions = {}): Logger {
   const header = options.header ?? DEFAULT_HEADER;
   const minRank = LEVEL_RANK[options.level ?? envLevel() ?? "info"];
   const now = options.now ?? (() => new Date().toISOString());
@@ -118,7 +118,7 @@ export function createLogger(options: LoggerOptions = {}): Logger {
       : (line: string) => process.stderr.write(line + "\n"));
   const record = options.record;
 
-  const emit = (level: LogLevel, message: string, data: unknown[]): void => {
+  const emit = (level: DaemonLogLevel, message: string, data: unknown[]): void => {
     if (LEVEL_RANK[level] < minRank) return;
     const time = now();
     const line = `${time} ${header} ${level.toUpperCase().padEnd(5)} ${message}${formatData(data)}`;

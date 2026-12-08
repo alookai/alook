@@ -8,6 +8,8 @@ import {
   calendarDayKeyDaysAgo,
   dayKeyInTimeZone,
   type DailyUsageBreakdownEntry,
+  type DailyUsageMetric,
+  type DailyUsageSnapshot,
 } from "@alook/shared";
 
 const TOKEN_USAGE_WINDOW_DAYS = 30;
@@ -18,19 +20,7 @@ const MODEL_ID_MAX_LENGTH = 256;
 const MODEL_ID_RE = /^[^\s\u0000-\u001f\u007f]+$/;
 const MAX_LOCAL_DAY_SPAN_MS = 26 * 60 * 60 * 1000;
 
-export type DailyUsageMetric = number | null;
-
-export interface DailyUsageSnapshot {
-  botId: string;
-  day: string;
-  metrics: {
-    input: DailyUsageMetric;
-    output: DailyUsageMetric;
-    cache: DailyUsageMetric;
-    activeMs?: DailyUsageMetric;
-  };
-  breakdowns?: DailyUsageBreakdownEntry[];
-}
+export type { DailyUsageMetric, DailyUsageSnapshot } from "@alook/shared";
 
 export interface ActiveRuntimeAttribution {
   backendId?: string | null;

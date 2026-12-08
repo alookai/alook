@@ -2,19 +2,12 @@ import path from "node:path";
 import type { RecentContextDiscoveryData, RecentContextDiscoveryRequest } from "../../contract.js";
 import {
   collectJsonlFileCandidates,
-  type JsonlScanOptions,
+  type JsonlRecentContextDependencies,
   readFirstLine,
   RecentContextCollector,
 } from "../../internal/recent-context.js";
 import { asRecord, tryParseJsonRecord } from "../../internal/utils.js";
 import { resolveCodexHomeRootFromEnv } from "./home.js";
-
-interface CodexRecentContextDependencies {
-  readonly sessionsRoot?: string;
-  readonly readHeader?: (filePath: string) => Promise<string | null>;
-  readonly readDirectory?: JsonlScanOptions["readDirectory"];
-  readonly statPath?: JsonlScanOptions["statPath"];
-}
 
 function isChildSession(payload: Record<string, unknown>): boolean {
   if (payload.parentThreadId != null || payload.parent_thread_id != null) return true;
@@ -26,7 +19,7 @@ function isChildSession(payload: Record<string, unknown>): boolean {
 
 export async function discoverCodexRecentContext(
   request: RecentContextDiscoveryRequest,
-  dependencies: CodexRecentContextDependencies = {},
+  dependencies: JsonlRecentContextDependencies = {},
 ): Promise<RecentContextDiscoveryData> {
   const collector = new RecentContextCollector(request, "supported");
   if (collector.satisfied) return collector.result();

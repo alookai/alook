@@ -14,10 +14,10 @@
  * saw (its inbox-pull payload), so it reuses that contract type verbatim.
  */
 import type { Message } from "../server/contract.js";
-import type { AgentMessage } from "../util/agentMessage.js";
+import type { FormattedAgentMessage } from "../util/agentMessage.js";
 
-/** Messages persisted on timeline turns (current `AgentMessage` plus legacy `Message` rows). */
-export type TimelineMessage = AgentMessage | Message;
+/** Messages persisted on timeline turns (current `FormattedAgentMessage` plus legacy `Message` rows). */
+export type TimelineMessage = FormattedAgentMessage | Message;
 
 /**
  * A timeline row. Two shapes share the file, discriminated by `system`:

@@ -10,7 +10,7 @@ export type AgentMessageContent = Omit<MessageContent, "replyTo"> & {
   replyTo?: AgentReplyRef;
 };
 
-export type AgentMessage<T extends Message = Message> = Omit<T, "seq" | "channel" | "content"> & {
+export type FormattedAgentMessage<T extends Message = Message> = Omit<T, "seq" | "channel" | "content"> & {
   msg_ref: string;
   content: AgentMessageContent;
 };
@@ -23,7 +23,7 @@ export function formatMessageRef(channel: string, seq: string): string {
   return `${channel}${normalizeSeqToken(seq)}`;
 }
 
-export function formatAgentMessage<T extends Message>(message: T): AgentMessage<T> {
+export function formatAgentMessage<T extends Message>(message: T): FormattedAgentMessage<T> {
   const { seq, channel, sender, content, time, ...rest } = message;
   const formattedContent: AgentMessageContent = content?.replyTo
     ? {
@@ -41,9 +41,9 @@ export function formatAgentMessage<T extends Message>(message: T): AgentMessage<
     ...(formattedContent !== undefined ? { content: formattedContent } : {}),
     ...rest,
     ...(time !== undefined ? { time: toLocalISO(time) } : {}),
-  } as AgentMessage<T>;
+  } as FormattedAgentMessage<T>;
 }
 
-export function formatAgentMessages<T extends Message>(messages: readonly T[]): AgentMessage<T>[] {
+export function formatAgentMessages<T extends Message>(messages: readonly T[]): FormattedAgentMessage<T>[] {
   return messages.map(formatAgentMessage);
 }

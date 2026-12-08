@@ -1,4 +1,5 @@
 import { messageModelObservation } from "../../internal/model-observation.js";
+import type { JsonRecord } from "../../internal/acp-lane-base.js";
 import type {
   AdapterEvent,
   LaneAdmission,
@@ -16,8 +17,6 @@ import {
   OpenCodeServiceLane,
   record,
 } from "./service-lane.js";
-
-type JsonRecord = Record<string, unknown>;
 
 interface Root {
   readonly receipt: string;

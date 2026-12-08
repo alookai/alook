@@ -230,7 +230,7 @@ import {
 } from "../../../constants";
 export { SELF_BOT_FRIENDSHIP_PREFIX, isSelfBotFriendship };
 
-type FriendshipRow = typeof communityFriendship.$inferSelect;
+type CommunityFriendshipRow = typeof communityFriendship.$inferSelect;
 
 /**
  * Look up any ACTIVE (pending | accepted | blocked) friendship row between two
@@ -244,7 +244,7 @@ export async function findActive(
   db: Database,
   userA: string,
   userB: string,
-): Promise<FriendshipRow | null> {
+): Promise<CommunityFriendshipRow | null> {
   const rows = await db
     .select()
     .from(communityFriendship)
@@ -289,10 +289,10 @@ async function loadBotFlags(
 }
 
 export type SendRequestOutcome =
-  | { kind: "auto_accepted"; friendship: FriendshipRow; broadcasts: FriendshipBroadcast[]; supersededIds: string[] }
+  | { kind: "auto_accepted"; friendship: CommunityFriendshipRow; broadcasts: FriendshipBroadcast[]; supersededIds: string[] }
   | {
       kind: "created";
-      friendship: FriendshipRow;
+      friendship: CommunityFriendshipRow;
       cardMessage?: { id: string; authorId: string; content: string; createdAt: string; approval: FriendApprovalPayload };
       broadcasts: FriendshipBroadcast[];
       /** Ids of rows this request superseded — the route logs
@@ -410,10 +410,10 @@ export async function sendRequest(
     })
     .returning();
 
-  let inserted: FriendshipRow;
+  let inserted: CommunityFriendshipRow;
   try {
     const results = (await db.batch([supersedeStmt, insertStmt] as any)) as any[];
-    const rows = results[results.length - 1] as FriendshipRow[];
+    const rows = results[results.length - 1] as CommunityFriendshipRow[];
     inserted = rows[0]!;
   } catch (err) {
     // Step 6: UNIQUE-conflict loser — re-SELECT the surviving row and branch.
@@ -510,7 +510,7 @@ export async function sendRequest(
 
 export type AcceptRequestResult =
   | { ok: false; reason: "not_pending" | "gated" }
-  | { ok: true; friendship: FriendshipRow; broadcasts: FriendshipBroadcast[] };
+  | { ok: true; friendship: CommunityFriendshipRow; broadcasts: FriendshipBroadcast[] };
 
 /**
  * Accept a pending request. Permitted only for the addressee on an ungated row
@@ -564,7 +564,7 @@ export async function acceptRequest(
 export async function rejectRequest(
   db: Database,
   friendshipId: string
-): Promise<{ row: FriendshipRow | null; broadcasts: FriendshipBroadcast[] }> {
+): Promise<{ row: CommunityFriendshipRow | null; broadcasts: FriendshipBroadcast[] }> {
   assertValidFriendshipTransition("pending", "denied");
   const rows = await db
     .update(communityFriendship)
@@ -1106,7 +1106,7 @@ export async function listActionableIncomingRequests(db: Database, userId: strin
 
 export type OwnerDecisionResult =
   | { ok: false; reason: "forbidden" | "already_resolved" }
-  | { ok: true; friendship: FriendshipRow; broadcasts: FriendshipBroadcast[] };
+  | { ok: true; friendship: CommunityFriendshipRow; broadcasts: FriendshipBroadcast[] };
 
 /**
  * The bot owner approves or denies a gated friendship row via a DM card.
@@ -1259,7 +1259,7 @@ async function casTransition(
     resolvedAt: string;
     needsOwnerApproval: string | null;
   }>
-): Promise<FriendshipRow | null> {
+): Promise<CommunityFriendshipRow | null> {
   if (set.status !== undefined) {
     assertValidFriendshipTransition("pending", set.status);
   }
@@ -1288,7 +1288,7 @@ async function casTransition(
 export async function cancelPendingRequest(
   db: Database,
   friendshipId: string
-): Promise<{ row: FriendshipRow | null; broadcasts: FriendshipBroadcast[] }> {
+): Promise<{ row: CommunityFriendshipRow | null; broadcasts: FriendshipBroadcast[] }> {
   assertValidFriendshipTransition("pending", "cancelled");
   const rows = await db
     .update(communityFriendship)

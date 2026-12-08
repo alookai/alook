@@ -34,6 +34,7 @@ import {
   writePiiError,
   type PiiProxy,
 } from "../pii/proxy.js";
+import type { ChannelFollowMutation } from "../daemon/channelFollowWatchdog.js";
 import type { DaemonLocalServices } from "../daemon/localServices.js";
 import type { CachedSelfUploadAttachment } from "../daemon/localSelfUploadCache.js";
 
@@ -47,12 +48,7 @@ const DEFAULT_UPSTREAM_MAX_FREE_SOCKETS = 8;
 
 export type LocalExternalSendAttachment = CachedSelfUploadAttachment;
 
-export interface LocalChannelFollowMutationInput {
-  agentId: string;
-  state: "following" | "unfollowed";
-  channel: string;
-  channelId?: string;
-}
+export type { ChannelFollowMutation as LocalChannelFollowMutationInput } from "../daemon/channelFollowWatchdog.js";
 
 /** A capability token gating which actions a voucher may perform. */
 export type Capability = string;
@@ -230,7 +226,7 @@ export interface CredentialProxyOptions {
     operation?: string | null,
     sendTarget?: ProxySendTarget,
   ) => void;
-  onChannelFollowMutation?: (input: LocalChannelFollowMutationInput) => void;
+  onChannelFollowMutation?: (input: ChannelFollowMutation) => void;
   onLocalExternalSend?: (input: {
     agentId: string;
     externalRef: string;
