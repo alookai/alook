@@ -317,6 +317,46 @@ test.describe("Slice 2: navigation, Spotlight, overlay primitives, Lightbox gest
     await expect(originalImg).toHaveAttribute("data-remote-image-state", "ready", { timeout: 15_000 })
     await expect(page.getByRole("status", { name: "Image 1 of 2" })).toBeVisible()
 
+    // Native long-press/contextmenu contract on opened image + stationary hold
+    const longPressCheck = await originalImg.evaluate((img) => {
+      const style = window.getComputedStyle(img)
+      const rect = img.getBoundingClientRect()
+      const cx = rect.left + rect.width / 2
+      const cy = rect.top + rect.height / 2
+      img.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerId: 7, pointerType: "touch", button: 0, clientX: cx, clientY: cy }))
+      img.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, cancelable: true, pointerId: 7, pointerType: "touch", button: 0, clientX: cx + 3, clientY: cy + 2 }))
+      const transformDuringHold = img.style.transform
+      const ctx = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: cx + 3, clientY: cy + 2 })
+      img.dispatchEvent(ctx)
+      img.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, cancelable: true, pointerId: 7, pointerType: "touch", button: 0, clientX: cx + 3, clientY: cy + 2 }))
+      return {
+        userSelect: style.userSelect,
+        hasTouchCalloutOptIn: img.classList.contains("[-webkit-touch-callout:default]"),
+        webkitTouchCallout: CSS.supports("-webkit-touch-callout", "default")
+          ? style.getPropertyValue("-webkit-touch-callout")
+          : "unsupported-in-engine",
+        contextMenuDefaultPrevented: ctx.defaultPrevented,
+        transformDuringHold,
+      }
+    })
+    expect(longPressCheck.userSelect).toBe("auto")
+    expect(longPressCheck.hasTouchCalloutOptIn).toBe(true)
+    if (longPressCheck.webkitTouchCallout !== "unsupported-in-engine") {
+      expect(longPressCheck.webkitTouchCallout).toBe("default")
+    }
+    expect(longPressCheck.contextMenuDefaultPrevented).toBe(false)
+    expect(longPressCheck.transformDuringHold).toBe("translate(0px, 0px) scale(1)")
+    await expect(lightbox).toBeVisible()
+
+    // Toolbar Download button triggers an authenticated original attachment download
+    const downloadBtn = page.getByRole("button", { name: "Download frame-one.png" })
+    await expect(downloadBtn).toBeVisible()
+    const [downloadEvent] = await Promise.all([
+      page.waitForEvent("download", { timeout: 15_000 }),
+      downloadBtn.click(),
+    ])
+    expect(downloadEvent.suggestedFilename()).toBe("frame-one.png")
+
     // Zoom in and reset via toolbar controls
     await page.getByRole("button", { name: "Zoom in" }).click()
     await expect.poll(async () => Number(await lightbox.getAttribute("data-zoom-scale"))).toBeGreaterThan(1)

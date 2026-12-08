@@ -7,6 +7,7 @@ import { useLatestRef } from "@/hooks/community/use-latest-ref"
 export type ImageView = { scale: number; x: number; y: number }
 type Point = { x: number; y: number }
 const FIT_VIEW: ImageView = { scale: 1, x: 0, y: 0 }
+const TOUCH_DRAG_DEADZONE_PX = 6
 
 function zoomAt(view: ImageView, scale: number, point: Point): ImageView {
   if (!Number.isFinite(scale) || scale <= 0) return view
@@ -38,6 +39,7 @@ export function useImageLightboxZoom(
 ) {
   const frameRef = useRef<HTMLDivElement>(null)
   const pointers = useRef(new Map<number, Point>())
+  const pendingTouchOrigin = useRef<{ id: number; x: number; y: number } | null>(null)
   const onInteractionResetRef = useLatestRef(options?.onInteractionReset)
   const disableFitTouchPan = Boolean(options?.disableFitTouchPan)
   const [view, setView] = useAtom(useCreateAtom<ImageView>(FIT_VIEW))
@@ -51,6 +53,7 @@ export function useImageLightboxZoom(
 
   const reset = useCallback(() => {
     pointers.current.clear()
+    pendingTouchOrigin.current = null
     apply(FIT_VIEW)
   }, [apply])
 
@@ -81,6 +84,7 @@ export function useImageLightboxZoom(
     }
     const clearTransientPointers = () => {
       pointers.current.clear()
+      pendingTouchOrigin.current = null
       onInteractionResetRef.current?.()
     }
     const onVisibilityChange = () => {
@@ -92,6 +96,7 @@ export function useImageLightboxZoom(
     document.addEventListener("visibilitychange", onVisibilityChange)
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(() => {
       pointers.current.clear()
+      pendingTouchOrigin.current = null
     }) : undefined
     observer?.observe(frame)
     return () => {
@@ -100,6 +105,7 @@ export function useImageLightboxZoom(
       document.removeEventListener("visibilitychange", onVisibilityChange)
       observer?.disconnect()
       activePointers.clear()
+      pendingTouchOrigin.current = null
     }
   }, [enabled, onInteractionResetRef, reset, zoomTo])
 
@@ -107,20 +113,39 @@ export function useImageLightboxZoom(
     disableFitTouchPan && pointerType === "touch" && pointerCount === 1 && currentView.current.scale === 1
   )
 
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (!enabled || event.button !== 0 || pointers.current.size >= 2) return
-    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
-    if (!shouldDeferToGallerySwipe(event.pointerType, pointers.current.size)) {
-      for (const pointerId of pointers.current.keys()) {
-        if (!event.currentTarget.hasPointerCapture?.(pointerId)) {
-          try { event.currentTarget.setPointerCapture?.(pointerId) } catch {}
-        }
+  const capturePointers = (target: HTMLDivElement) => {
+    for (const pointerId of pointers.current.keys()) {
+      if (!target.hasPointerCapture?.(pointerId)) {
+        try { target.setPointerCapture?.(pointerId) } catch {}
       }
     }
   }
 
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (!enabled || event.button !== 0 || pointers.current.size >= 2) return
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (shouldDeferToGallerySwipe(event.pointerType, pointers.current.size)) {
+      pendingTouchOrigin.current = null
+      return
+    }
+    if (event.pointerType === "touch" && pointers.current.size === 1) {
+      pendingTouchOrigin.current = { id: event.pointerId, x: event.clientX, y: event.clientY }
+      return
+    }
+    pendingTouchOrigin.current = null
+    capturePointers(event.currentTarget)
+  }
+
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!pointers.current.has(event.pointerId)) return
+    const pending = pendingTouchOrigin.current
+    if (pending && pending.id === event.pointerId && pointers.current.size === 1) {
+      if (Math.hypot(event.clientX - pending.x, event.clientY - pending.y) <= TOUCH_DRAG_DEADZONE_PX) {
+        return
+      }
+      pendingTouchOrigin.current = null
+      capturePointers(event.currentTarget)
+    }
     const before = [...pointers.current.values()]
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (shouldDeferToGallerySwipe(event.pointerType, before.length)) return
@@ -139,9 +164,22 @@ export function useImageLightboxZoom(
 
   const onPointerEnd = (event: PointerEvent<HTMLDivElement>) => {
     pointers.current.delete(event.pointerId)
+    if (pendingTouchOrigin.current?.id === event.pointerId) {
+      pendingTouchOrigin.current = null
+    }
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
+  }
+
+  const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    for (const pointerId of pointers.current.keys()) {
+      if (event.currentTarget.hasPointerCapture?.(pointerId)) {
+        try { event.currentTarget.releasePointerCapture(pointerId) } catch {}
+      }
+    }
+    pointers.current.clear()
+    pendingTouchOrigin.current = null
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -172,6 +210,7 @@ export function useImageLightboxZoom(
       onPointerUp: onPointerEnd,
       onPointerCancel: onPointerEnd,
       onLostPointerCapture: onPointerEnd,
+      onContextMenu,
       onKeyDown,
       onDoubleClick: (event: MouseEvent<HTMLDivElement>) => {
         if (!enabled) return

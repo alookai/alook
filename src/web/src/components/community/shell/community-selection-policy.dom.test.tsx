@@ -304,7 +304,7 @@ beforeAll(async () => {
     base: appDir,
     onDependency: () => {},
   })
-  const cssText = optimize(compiled.build(["select-text", "select-none"]), { minify: false }).code
+  const cssText = optimize(compiled.build(["select-text", "select-none", "select-auto", "[-webkit-touch-callout:default]"]), { minify: false }).code
   const counter = { value: 0 }
   compiledRules = parseCssRules(cssText, null, counter)
   const stickerRules = scopeModuleRules(
@@ -413,6 +413,22 @@ describe("Community /c/* text-selection policy", () => {
       expect(resolveInheritedProperty(communityView.getByTestId("onboarding-label"), "user-select", compiledRules)).toBe("none")
       expect(resolveInheritedProperty(communityView.getByTestId("onboarding-input"), "user-select", compiledRules)).toBe("text")
       expect(resolveInheritedProperty(communityView.getByTestId("onboarding-opt-in"), "user-select", compiledRules)).toBe("text")
+
+      const lightboxView = render(
+        <div data-slot="dialog-content" data-alook="lightbox-dialog">
+          <div data-testid="lightbox-frame" className="select-none">
+            <img
+              data-testid="lightbox-img"
+              alt="preview"
+              className="select-auto [-webkit-touch-callout:default]"
+            />
+          </div>
+        </div>,
+      )
+      expect(resolveInheritedProperty(lightboxView.getByTestId("lightbox-frame"), "user-select", compiledRules)).toBe("none")
+      expect(resolveInheritedProperty(lightboxView.getByTestId("lightbox-img"), "user-select", compiledRules)).toBe("auto")
+      expect(resolveInheritedProperty(lightboxView.getByTestId("lightbox-img"), "-webkit-touch-callout", compiledRules)).toBe("default")
+      lightboxView.unmount()
     } finally {
       document.documentElement.removeAttribute("data-community-shell-active")
     }
