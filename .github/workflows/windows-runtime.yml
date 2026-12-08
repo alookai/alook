@@ -108,7 +108,7 @@ jobs:
           @{ exitCode = $runtimeExit; checkout = $env:GITHUB_SHA; node = (node -p 'process.versions.node') } | ConvertTo-Json -Depth 4 | Set-Content (Join-Path $evidenceDir 'agy-node24-terminal.json') -Encoding utf8
           exit $runtimeExit
       - name: Exercise the native agent callback CLI
-        run: pnpm --filter @alook/agent-driver exec vitest run src/internal/cliLink.windows.test.ts --no-file-parallelism
+        run: pnpm --filter @alook/agent-driver exec vitest run src/internal/cli-link.windows.test.ts --no-file-parallelism
       - name: Install isolated native providers in a space-containing prefix
         shell: pwsh
         run: |
