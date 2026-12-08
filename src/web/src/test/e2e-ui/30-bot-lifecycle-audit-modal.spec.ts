@@ -157,6 +157,30 @@ let caseJourneyFailure2Present = false
       expect(Math.abs(stickerBox!.width - profileBox!.width)).toBeLessThanOrEqual(1)
       expect(Math.abs(stickerBox!.height - profileBox!.height)).toBeLessThanOrEqual(1)
     }).toPass()
+    // Small (14px) generated beam avatars in Bot log rows must align 1:1 with their frame (0px inline-strut offset).
+    const smallBeamAvatars = sticker.locator('[data-avatar-kind="beam"]')
+    await expect(smallBeamAvatars.first()).toBeVisible()
+    await expect(async () => {
+      const boxes = await smallBeamAvatars.evaluateAll((nodes) => nodes.map((frame) => {
+        const svg = frame.querySelector("svg")
+        const frameRect = frame.getBoundingClientRect()
+        const svgRect = svg?.getBoundingClientRect()
+        return {
+          frame: { top: frameRect.top, left: frameRect.left, width: frameRect.width, height: frameRect.height },
+          svg: svgRect ? { top: svgRect.top, left: svgRect.left, width: svgRect.width, height: svgRect.height } : null,
+        }
+      }))
+      expect(boxes.length).toBeGreaterThan(0)
+      for (const { frame, svg } of boxes) {
+        expect(frame.width).toBe(14)
+        expect(frame.height).toBe(14)
+        expect(svg).not.toBeNull()
+        expect(Math.abs(svg!.top - frame.top)).toBeLessThanOrEqual(0.5)
+        expect(Math.abs(svg!.left - frame.left)).toBeLessThanOrEqual(0.5)
+        expect(Math.abs(svg!.width - frame.width)).toBeLessThanOrEqual(0.5)
+        expect(Math.abs(svg!.height - frame.height)).toBeLessThanOrEqual(0.5)
+      }
+    }).toPass()
     await expect(sticker.getByTitle(`${server!.name} · #${channelName}`).first()).toBeVisible()
     await expect(sticker).toContainText(botName)
     await expect(sticker).toContainText(`Long marked task ${suffix}`)

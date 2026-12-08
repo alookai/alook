@@ -836,3 +836,28 @@ it("applies a 150ms reduced-motion-safe opacity fade on RemoteContentImage while
   expect(identityImg.className).toContain("transition-none")
   identityView.unmount()
 })
+
+it("renders RemoteIdentityImage beamFallback as a block-level flex wrapper without inline-strut clipping", () => {
+  const resolved = new Map<string, string | null>([["identity:/avatar/missing.png", null]])
+  const view = renderCommunity(React.createElement(
+    ShareImageResolvedAssetsContext,
+    { value: resolved },
+    React.createElement(RemoteIdentityImage, {
+      src: "/avatar/missing.png",
+      identityKey: "profile:user_small",
+      alt: "Small User",
+      className: "rounded-full",
+      profilePhoto: true,
+    }),
+  ))
+  const fallback = view.container.querySelector<HTMLElement>('[data-share-identity-fallback="beam"]')!
+  const tokens = fallback.className.split(/\s+/)
+  expect(tokens).toContain("flex")
+  expect(tokens).not.toContain("inline-flex")
+  expect(tokens).toContain("size-full")
+  expect(tokens).toContain("overflow-hidden")
+  expect(tokens).toContain("[&>svg]:block")
+  expect(tokens).toContain("[&>svg]:size-full")
+  expect(fallback.querySelector("svg")).not.toBeNull()
+  view.unmount()
+})

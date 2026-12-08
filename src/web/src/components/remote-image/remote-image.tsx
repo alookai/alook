@@ -53,7 +53,7 @@ function IdentityImageAttempt({
       <span
         data-share-identity-fallback="beam"
         aria-hidden="true"
-        className={cn("inline-flex size-full overflow-hidden", className)}
+        className={cn("flex size-full overflow-hidden [&>svg]:block [&>svg]:size-full", className)}
         dangerouslySetInnerHTML={{ __html: renderFaceSvg(seed) }}
       />
     )
