@@ -366,7 +366,9 @@ test.describe("mobile Inbox deck and navigation", () => {
       const unreadCard = document.querySelector<HTMLElement>(`[data-testid="${ids.unreadCard}"]`)
       const cs = (node: Element | null) => (node ? getComputedStyle(node) : null)
       return {
+        deckEntering: deckViewport?.getAttribute("data-deck-entering") ?? null,
         keyboardExpanded: slot.getAttribute("data-inbox-keyboard-expanded"),
+        keyboardTransitioning: slot.getAttribute("data-inbox-keyboard-transitioning"),
         kbDuration: document.documentElement.style.getPropertyValue("--alook-kb-duration"),
         slotTransition: cs(slot)?.transitionProperty ?? "",
         slotDuration: cs(slot)?.transitionDuration ?? "",
@@ -374,6 +376,7 @@ test.describe("mobile Inbox deck and navigation", () => {
         viewportTransition: cs(deckViewport)?.transitionProperty ?? "",
         viewportDuration: cs(deckViewport)?.transitionDuration ?? "",
         rearSlotTransition: cs(rearSlot)?.transitionProperty ?? "",
+        rearSlotDuration: cs(rearSlot)?.transitionDuration ?? "",
         rearSlotOpacity: rearSlot ? Number.parseFloat(cs(rearSlot)!.opacity) : null,
         dotsTransition: cs(dotsRow)?.transitionProperty ?? "",
         slot: box(slot),
@@ -384,14 +387,13 @@ test.describe("mobile Inbox deck and navigation", () => {
       unreadCard: tid.inboxUnreadCard(activeId),
     })
 
-    // Wait for initial entrance animation to clear data-deck-entering before asserting idle rear-slot transitions.
-    await expect.poll(async () => {
-      const s = await readMotionState()
-      return s.rearSlotTransition.includes("transform") && s.rearSlotTransition.includes("opacity")
-    }).toBe(true)
+    // Wait for initial entrance animation to clear data-deck-entering before asserting resting idle state.
+    await expect.poll(async () => (await readMotionState()).deckEntering).toBeNull()
 
     const rest = await readMotionState()
     expect(rest.keyboardExpanded).toBeNull()
+    expect(rest.keyboardTransitioning).toBeNull()
+    expect(rest.rearSlotDuration).toBe("0s")
     expect(rest.slotTransition).toContain("max-height")
     expect(rest.containerTransition).toContain("padding-top")
     expect(rest.viewportTransition).toContain("height")
@@ -421,12 +423,18 @@ test.describe("mobile Inbox deck and navigation", () => {
     })
     const openStart = await readMotionState()
     expect(openStart.keyboardExpanded).toBe("true")
+    expect(openStart.keyboardTransitioning).toBe("true")
     expect(openStart.kbDuration).toBe("250ms")
     expect(openStart.viewportDuration).toBe("0.25s")
     expect(openStart.slotDuration).toBe("0.25s")
+    expect(openStart.rearSlotTransition).toContain("transform")
+    expect(openStart.rearSlotTransition).toContain("opacity")
+    expect(openStart.rearSlotDuration).toContain("0.25s")
 
     await bob.page.waitForTimeout(320)
     const openAnimatingEnd = await readMotionState()
+    expect(openAnimatingEnd.keyboardTransitioning).toBeNull()
+    expect(openAnimatingEnd.rearSlotDuration).toBe("0s")
     expect(openAnimatingEnd.rearSlotOpacity).toBe(0)
     expect(openAnimatingEnd.unreadCard!.top).toBeGreaterThanOrEqual(59 - GEOMETRY_EPSILON)
     expect(openAnimatingEnd.unreadCard!.top).toBeLessThanOrEqual(59 + 16)
@@ -467,8 +475,12 @@ test.describe("mobile Inbox deck and navigation", () => {
     })
     const closeStart = await readMotionState()
     expect(closeStart.keyboardExpanded).toBeNull()
+    expect(closeStart.keyboardTransitioning).toBe("true")
     expect(closeStart.kbDuration).toBe("220ms")
     expect(closeStart.viewportDuration).toBe("0.22s")
+    expect(closeStart.rearSlotTransition).toContain("transform")
+    expect(closeStart.rearSlotTransition).toContain("opacity")
+    expect(closeStart.rearSlotDuration).toContain("0.22s")
 
     await bob.page.waitForTimeout(80)
     const closeMid = await readMotionState()
@@ -476,6 +488,8 @@ test.describe("mobile Inbox deck and navigation", () => {
 
     await bob.page.waitForTimeout(240)
     const closeAnimatingEnd = await readMotionState()
+    expect(closeAnimatingEnd.keyboardTransitioning).toBeNull()
+    expect(closeAnimatingEnd.rearSlotDuration).toBe("0s")
     expect(closeAnimatingEnd.rearSlotOpacity).toBe(1)
 
     // 4) Keyboard close settled -> zero jump and exact restore to resting geometry
