@@ -37,6 +37,7 @@ export type ScrollBridgeControl = {
   notifyTotalSizeChanged: () => void
   shouldAdjustScrollPositionOnItemSizeChange: (item: VirtualizerItemBounds, delta: number) => boolean
   getPrependPinKey: (visible: boolean, currentFirstKey: string | null) => string | null
+  isInitialTailPending?: () => boolean
 }
 
 function leadingHiddenOf(items: FlatItem[]): boolean | null {
@@ -386,6 +387,7 @@ function createScrollEngine(
       ) {
         const hasMsgs = props.items.some((item) => item.kind === "message")
         if ((props.initialScrollReady || props.dataState !== "pending") && hasMsgs) {
+          props.virtualizerBridge?.syncObservedRect?.(root.clientWidth, root.clientHeight)
           resolveInitialTailEntry(root, prevFirstKey, prevTailKey)
           return
         }
@@ -755,6 +757,12 @@ function createScrollEngine(
       if (!visible || state.mode !== "detached" || !state.anchor) return null
       if (prevFirstKey === null || currentFirstKey === null || prevFirstKey === currentFirstKey) return null
       return state.anchor.anchorKey ?? state.anchor.anchorId
+    },
+    isInitialTailPending() {
+      return !entryResolved
+        && pendingInitialResizeSync
+        && !props.initialPositionMessageId
+        && !props.scrollToMessageId
     },
   }
 
@@ -1237,6 +1245,13 @@ function createScrollEngine(
         if (!props.visible || root.clientHeight <= 0) return
         attachFooter()
         if (pendingInitialResizeSync && !entryResolved && !props.initialPositionMessageId && !props.scrollToMessageId) {
+          const rootEntry = entries.find((entry) => entry.target === root)
+          const box = rootEntry?.contentRect
+          const observedWidth = box && box.width > 0 ? box.width : root.clientWidth
+          const observedHeight = box && box.height > 0 ? box.height : root.clientHeight
+          if (observedWidth > 0 && observedHeight > 0) {
+            props.virtualizerBridge?.syncObservedRect?.(observedWidth, observedHeight)
+          }
           const hasMsgs = props.items.some((item) => item.kind === "message")
           if ((props.initialScrollReady || props.dataState !== "pending") && hasMsgs) {
             resolveInitialTailEntry(root, prevFirstKey, prevTailKey)

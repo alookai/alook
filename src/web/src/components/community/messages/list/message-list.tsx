@@ -80,13 +80,23 @@ function useImageGalleryPreview(messages: MessageListProps["messages"], onPrevie
   }, [])
 }
 
-const MESSAGE_LIST_HEIGHT_CACHE = {
+const MESSAGE_LIST_HEIGHT_CACHE_FALLBACK_ELIGIBLE = {
   normalizeViewportWidthBucket,
   recordMeasuredItemSize,
   resolveItemSize,
   getCachedItemSize,
   getInitialObservedScrollRect,
   recordObservedScrollRect,
+}
+
+const MESSAGE_LIST_HEIGHT_CACHE_SCOPED_ONLY = {
+  normalizeViewportWidthBucket,
+  recordMeasuredItemSize,
+  resolveItemSize,
+  getCachedItemSize,
+  getInitialObservedScrollRect,
+  recordObservedScrollRect: (scopeKey: string, width: number, height: number) =>
+    recordObservedScrollRect(scopeKey, width, height, { updateFallback: false }),
 }
 
 function VirtualizedMessageRows({
@@ -123,12 +133,15 @@ function VirtualizedMessageRows({
   const heightCacheScopeKey = resolvedProps.embedded
     ? `${controller.scopeKey}:embedded`
     : controller.scopeKey
+  const heightCache = resolvedProps.embedded || resolvedProps.kind === "thread"
+    ? MESSAGE_LIST_HEIGHT_CACHE_SCOPED_ONLY
+    : MESSAGE_LIST_HEIGHT_CACHE_FALLBACK_ELIGIBLE
   const { virtualizer, measureRowElement: measureVirtualizerRowElement } = useMessageListVirtualizer({
     getScrollElement,
     items: controller.items,
     scopeKey: heightCacheScopeKey,
     tailPaddingEnd: controller.tailPaddingEnd,
-    heightCache: MESSAGE_LIST_HEIGHT_CACHE,
+    heightCache,
     scrollBridgeControl: controller.scrollBridgeControl,
     bridgeProxy,
     pinnedMessageIds,

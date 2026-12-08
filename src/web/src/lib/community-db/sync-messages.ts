@@ -12,12 +12,26 @@ import { readCommunityCollectionRow, afterCommunityCollectionWrites } from "./wr
 import { canonicalMessageResources } from "./resources"
 import { type CommunityFreshQueryProof, type CommunityLiveSnapshotToken, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, canonicalWriteContexts, collectionRows, ingestResourceProfiles, patchRows, publishConfirmedFields, recordEventPatches, upsertRows, withCanonicalWriteContext, withCommunityQueryProof, writeCanonicalProfilePatches } from "./sync-internal"
 
+const retainedThreadResources = new WeakSet<CommunityMessageResource>()
+
 function effectiveMessageResource(registry: CommunityDbRegistry, resource: CommunityMessageResource) {
   const previous = readCommunityCollectionRow(registry, "messages", resource.id)
-  const retainReply = previous?.channelId === resource.channelId
-    && previous.authorId === resource.authorId && previous.clientNonce === resource.clientNonce
+  const sameMessage = previous?.channelId === resource.channelId && previous.authorId === resource.authorId
+  const retainReply = sameMessage
+    && previous.clientNonce === resource.clientNonce
     && previous.replyToId === resource.replyToId && resource.replyToId !== null && !("replyTo" in resource)
-  return retainReply && previous.replyTo ? messageSchema.parse({ ...resource, replyTo: previous.replyTo }) : resource
+  const retainThread = sameMessage
+    && previous.thread !== undefined
+    && resource.thread === undefined
+    && !registry.runtime.ws.actions.isChannelAccessRevoked(previous.thread.id)
+  if (!retainReply && !retainThread) return resource
+  const effective = messageSchema.parse({
+    ...resource,
+    ...(retainReply && previous.replyTo ? { replyTo: previous.replyTo } : {}),
+    ...(retainThread ? { thread: previous.thread } : {}),
+  })
+  if (retainThread) retainedThreadResources.add(effective)
+  return effective
 }
 
 export function getCanonicalCommunityMessageResources(queryClient: QueryClient, messages: readonly unknown[], window?: object, additionalProfiles?: readonly string[]) {
@@ -46,11 +60,15 @@ export function ingestMessages(
 ) {
   const verifiedProfiles = profiles.map(profile => CommunityResourceProfileSchema.parse(profile))
   const resources = messages.map(message => {
+      const incomingThreadRetained = typeof message === "object" && message !== null
+        && retainedThreadResources.has(message as CommunityMessageResource)
       const resource = CommunityMessageResourceSchema.parse(message)
       if (resource.channelId !== channelId) throw new Error("Message channel mismatch")
-      return resource
+      const effective = effectiveMessageResource(registry, resource)
+      if (incomingThreadRetained) retainedThreadResources.add(effective)
+      return effective
     })
-  return ingestMessageResources(registry, resources.map(resource => effectiveMessageResource(registry, resource)), verifiedProfiles)
+  return ingestMessageResources(registry, resources, verifiedProfiles)
 }
 
 function ingestMessageResources(registry: CommunityDbRegistry, resources: readonly CommunityMessageResource[], profiles: readonly CommunityResourceProfile[]) {
@@ -103,6 +121,7 @@ function ingestMessageResources(registry: CommunityDbRegistry, resources: readon
   void afterCanonicalWrites(registry, () => {
   const threads = new Map<string, CommunityCollectionRows["channels"]>()
   for (const resource of resources) {
+    if (retainedThreadResources.has(resource)) continue
     const thread = resource.thread
     const previous = thread && (threads.get(thread.id) ?? readCommunityCollectionRow(registry, "channels", thread.id))
     if (!thread || !previous || !CommunityChannelResourceSchema.strip().safeParse(previous).success) continue

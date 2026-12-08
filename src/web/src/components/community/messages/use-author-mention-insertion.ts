@@ -20,14 +20,23 @@ function buildMentionIdentityKey(
   return key
 }
 
+type FallbackAuthorProfile = {
+  name?: string | null
+  discriminator?: string | null
+}
+
 export function useAuthorMentionInsertion({
   members,
   viewerUserId,
+  resolveFallbackProfile,
 }: {
   members: MentionIdentity[]
   viewerUserId: string
+  resolveFallbackProfile?: (authorId: string) => FallbackAuthorProfile | null | undefined
 }) {
   const composerRef = useRef<ComposerHandle>(null)
+  const fallbackByTextRef = useRef(new Map<string, ComposerMention>())
+  const resolveFallbackProfileRef = useLatestRef(resolveFallbackProfile)
   const identityKey = buildMentionIdentityKey(members, viewerUserId)
   const mentionMaps = useMemo(() => {
     const byUserId = new Map<string, ComposerMention>()
@@ -60,13 +69,25 @@ export function useAuthorMentionInsertion({
 
   const resolveAuthorMentionText = useCallback(
     (authorId: string) => {
+      if (authorId === viewerUserId) return null
       const mention = mentionMaps.byUserId.get(authorId)
-      return mention ? `@${mention.label}` : null
+      if (mention) return `@${mention.label}`
+      const fallback = resolveFallbackProfileRef.current?.(authorId)
+      const name = fallback?.name?.trim()
+      if (!name) return null
+      const discriminator = fallback?.discriminator?.trim() || undefined
+      const fallbackMention: ComposerMention = {
+        id: authorId,
+        label: discriminator ? formatHandle(name, discriminator) : name,
+      }
+      const text = `@${fallbackMention.label}`
+      fallbackByTextRef.current.set(text, fallbackMention)
+      return text
     },
-    [mentionMaps],
+    [mentionMaps, resolveFallbackProfileRef, viewerUserId],
   )
   const insertMentionText = useCallback((text: string) => {
-    const mention = mentionMapsRef.current.byText.get(text)
+    const mention = mentionMapsRef.current.byText.get(text) ?? fallbackByTextRef.current.get(text)
     if (mention) composerRef.current?.insertMentionAtCaret(mention)
   }, [mentionMapsRef])
 

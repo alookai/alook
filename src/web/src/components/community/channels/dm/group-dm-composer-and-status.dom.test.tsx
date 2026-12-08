@@ -15,7 +15,12 @@ import type { MentionType } from "@alook/shared"
 const mocks = vi.hoisted(() => ({
   api: vi.fn(),
   composerProps: null as Record<string, unknown> | null,
+  messageListProps: null as Record<string, unknown> | null,
+  footerShellProps: null as Record<string, unknown> | null,
+  insertMentionAtCaret: vi.fn(),
+  onUserTakeover: vi.fn(),
   metadataType: "group_dm" as "dm" | "group_dm",
+  navigationBlocked: false,
 }))
 
 vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: vi.fn() }))
@@ -54,7 +59,8 @@ vi.mock("@/hooks/community/use-messages", () => ({
     isPending: false,
     isError: false,
     latestSeq: 0,
-    navigationBlocked: false,
+    navigationBlocked: mocks.navigationBlocked,
+    onUserTakeover: mocks.onUserTakeover,
   }),
 }))
 vi.mock("@/hooks/community/use-channel-metadata", () => ({
@@ -77,6 +83,8 @@ vi.mock("@/hooks/community/use-notification-settings", () => ({ useNotificationS
 vi.mock("@/hooks/community/use-community-ws", () => ({
   communityWsSubscribe: vi.fn(),
   communityWsUnsubscribe: vi.fn(),
+  communityWsClaimSecondaryChannel: vi.fn(),
+  communityWsReleaseSecondaryChannel: vi.fn(),
   communityWsSendTyping: vi.fn(),
   communityWsEndTyping: vi.fn(),
 }))
@@ -95,26 +103,43 @@ vi.mock("@/components/community/community-avatar", () => ({ Avatar: () => null }
 vi.mock("@/components/community/messages/message-context-sheet", () => ({ MessageContextSheet: () => null }))
 vi.mock("@/components/community/messages/composer/conversation-footer-shell", () => ({
   ConversationFooterSlotProvider: ({ children }: PropsWithChildren) => children,
-  ConversationFooterShell: ({ children }: PropsWithChildren) => children,
+  ConversationFooterShell: ({ children, ...props }: PropsWithChildren<Record<string, unknown>>) => {
+    mocks.footerShellProps = props
+    return children
+  },
 }))
-vi.mock("@/components/community/messages/list/message-list", () => ({ MessageList: () => null }))
+vi.mock("@/components/community/messages/list/message-list", () => ({
+  MessageList: (props: Record<string, unknown>) => {
+    mocks.messageListProps = props
+    return null
+  },
+}))
 vi.mock("@/components/community/messages/composer/composer", () => ({
   ComposerSkeleton: () => null,
-  Composer: (props: Record<string, unknown>) => {
+  Composer: React.forwardRef(function MockComposer(props: Record<string, unknown>, ref: React.ForwardedRef<unknown>) {
     mocks.composerProps = props
+    React.useImperativeHandle(ref, () => ({
+      insertMentionAtCaret: mocks.insertMentionAtCaret,
+      focus: vi.fn(),
+    }))
     const onAcceptSend = props.onAcceptSend as (text: string, attachments?: unknown, mentionType?: MentionType) => boolean
     return React.createElement(
       "button",
       { type: "button", onClick: () => onAcceptSend("@everyone hello", undefined, "everyone") },
       "SendEveryone",
     )
-  },
+  }),
 }))
 
 beforeEach(() => {
   mocks.api.mockReset()
   mocks.composerProps = null
+  mocks.messageListProps = null
+  mocks.footerShellProps = null
+  mocks.insertMentionAtCaret.mockReset()
+  mocks.onUserTakeover.mockReset()
   mocks.metadataType = "group_dm"
+  mocks.navigationBlocked = false
 })
 
 describe("group_dm MemberList custom status, self exclusion, mentionCandidates, and @everyone send", () => {
@@ -274,6 +299,86 @@ describe("group_dm MemberList custom status, self exclusion, mentionCandidates, 
       expect(postCall).toBeDefined()
       expect(JSON.parse(postCall![1].body as string).mentionType).toBeUndefined()
     })
+    dmView.unmount()
+  })
+
+  it("wires Group DM message-area parity props with canonical mention fallback and inert footer while keeping Pin off", async () => {
+    const owner = await createCommunityQueryOwner("u_me", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    const entry = dmConversationEntryFixture()
+    entry.viewerId = "u_me"
+    entry.channelId = "grp_1"
+    entry.channel = { ...entry.channel, id: "grp_1", type: "group_dm", name: "Squad", creatorId: "u_me" }
+    entry.peer = null
+    entry.access = { ...entry.access, channelId: "grp_1" }
+    entry.readState = { ...entry.readState, channelId: "grp_1", lastReadMessageId: null, lastReadAt: null, lastReadSeq: 0 }
+    entry.surfaceReceipt = { channelId: "grp_1", surfaceKind: "group_dm" }
+    entry.messages = []
+    entry.selection = { reason: "tail", anchorMessageId: null }
+    entry.newBoundary = { afterSeq: 0, target: null }
+    entry.page = { ...entry.page, olderCursor: null, hasMoreOlder: false, latestSeq: 0 }
+    await seedConversationEntry(owner.client, entry)
+    await writeCommunityCollectionRows(owner.registry, "profiles", [
+      profileSchema.parse({ id: "u_me", name: "Me", discriminator: "0001", avatar: "M", avatarVersion: 1 }),
+      profileSchema.parse({ id: "u_alice", name: "Alice", discriminator: "0002", avatar: "A", avatarVersion: 1 }),
+    ], (row) => row.id)
+
+    mocks.api.mockImplementation(async (url: string) => {
+      if (url.includes("/presence")) return { online: [] }
+      if (url.includes("/members")) throw new Error("roster unavailable")
+      return {}
+    })
+
+    const wrapper = ({ children }: PropsWithChildren) =>
+      createElement(CommunityTestProvider, { client: owner.client, registry: owner.registry, userId: "u_me", retainOwner: true }, children)
+
+    const view = render(<DmView dmId="grp_1" embedded />, { wrapper })
+
+    expect(mocks.messageListProps?.embedded).toBe(true)
+    expect(mocks.messageListProps?.onUserTakeover).toBe(mocks.onUserTakeover)
+    expect(mocks.messageListProps?.onPin).toBeUndefined()
+    expect(mocks.messageListProps?.pinnedIds).toBeUndefined()
+    expect(mocks.footerShellProps?.inert).toBe(false)
+
+    const resolveAuthorMentionText = mocks.messageListProps?.resolveAuthorMentionText as ((authorId: string) => string | null) | undefined
+    const onInsertMentionText = mocks.messageListProps?.onInsertMentionText as ((mentionText: string) => void) | undefined
+    expect(resolveAuthorMentionText?.("u_alice")).toBe("@Alice#0002")
+    expect(resolveAuthorMentionText?.("u_me")).toBeNull()
+    onInsertMentionText?.("@Alice#0002")
+    expect(mocks.insertMentionAtCaret).toHaveBeenCalledWith({ id: "u_alice", label: "Alice#0002" })
+
+    mocks.navigationBlocked = true
+    view.rerender(<DmView dmId="grp_1" embedded />)
+    expect(mocks.footerShellProps?.inert).toBe(true)
+    mocks.navigationBlocked = false
+    view.unmount()
+
+    // 1:1 DM omits mention insertion callbacks and keeps Pin off.
+    mocks.metadataType = "dm"
+    const dmOwner = await createCommunityQueryOwner("u_me", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    })
+    const dmEntry = dmConversationEntryFixture()
+    dmEntry.viewerId = "u_me"
+    dmEntry.channelId = "grp_1"
+    dmEntry.channel = { ...dmEntry.channel, id: "grp_1", type: "dm" }
+    dmEntry.access = { ...dmEntry.access, channelId: "grp_1" }
+    dmEntry.readState = { ...dmEntry.readState, channelId: "grp_1", lastReadMessageId: null, lastReadAt: null, lastReadSeq: 0 }
+    dmEntry.surfaceReceipt = { channelId: "grp_1", surfaceKind: "dm" }
+    dmEntry.messages = []
+    dmEntry.selection = { reason: "tail", anchorMessageId: null }
+    dmEntry.newBoundary = { afterSeq: 0, target: null }
+    dmEntry.page = { ...dmEntry.page, olderCursor: null, hasMoreOlder: false, latestSeq: 0 }
+    await seedConversationEntry(dmOwner.client, dmEntry)
+    const dmWrapper = ({ children }: PropsWithChildren) =>
+      createElement(CommunityTestProvider, { client: dmOwner.client, registry: dmOwner.registry, userId: "u_me", retainOwner: true }, children)
+
+    const dmView = render(<DmView dmId="grp_1" />, { wrapper: dmWrapper })
+    expect(mocks.messageListProps?.resolveAuthorMentionText).toBeUndefined()
+    expect(mocks.messageListProps?.onInsertMentionText).toBeUndefined()
+    expect(mocks.messageListProps?.onPin).toBeUndefined()
+    expect(mocks.messageListProps?.pinnedIds).toBeUndefined()
     dmView.unmount()
   })
 })

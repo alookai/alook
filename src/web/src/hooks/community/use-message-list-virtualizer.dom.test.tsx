@@ -11,7 +11,7 @@ import {
   recordObservedScrollRect,
   resolveItemSize,
 } from "@/components/community/messages/list/message-list-height-cache"
-import { useMessageListVirtualizer } from "./use-message-list-virtualizer"
+import { createVirtualizerBridgeProxy, useMessageListVirtualizer } from "./use-message-list-virtualizer"
 import type { ScrollBridgeControl } from "./use-conversation-scroll"
 
 const HEIGHT_CACHE = {
@@ -974,5 +974,193 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     expect(offsetHeightReadsByIndex.get(1) ?? 0).toBeGreaterThan(0)
     expect(HEIGHT_CACHE.getCachedItemSize?.(scopeKey, items[1]!.key, 480)).toBe(118)
     view.unmount()
+  })
+
+  it("does not drop warm tail rows on deferred scroll attach while initial tail entry is still pending", () => {
+    const scopeKey = "test:warm-tail-pending-guard"
+    const manyItems: FlatItem[] = Array.from({ length: 40 }, (_, i) => makeMessageItem(`guard-${i}`, i + 1, false))
+    for (const item of manyItems) {
+      rowHeightByKey.set(item.key, 100)
+      recordMeasuredItemSize(scopeKey, item.key, 100, 446)
+    }
+    recordObservedScrollRect(scopeKey, 446, 700)
+
+    let pendingTail = true
+    const control: ScrollBridgeControl = {
+      ...createMockScrollBridgeControl(),
+      isInitialTailPending: vi.fn(() => pendingTail),
+    }
+
+    const rafCallbacks = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++
+      rafCallbacks.set(id, cb)
+      return id
+    })
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id)
+    })
+
+    function GuardHarness() {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) installScrollerMetrics(node)
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
+        getScrollElement,
+        items: manyItems,
+        scopeKey,
+        tailPaddingEnd: 0,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+      })
+      const bindContainer = useCallback((node: HTMLDivElement | null) => {
+        virtualizer.containerRef(node)
+      }, [virtualizer])
+      const rows = virtualizer.getVirtualItems()
+      return (
+        <div ref={bindScroller} data-testid="scroller" style={{ overflow: "auto", height: 700, width: 446 }}>
+          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+            {rows.map((virtualRow) => {
+              const item = manyItems[virtualRow.index]
+              if (!item) return null
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  data-row-key={item.key}
+                  ref={measureRowElement}
+                  className="absolute left-0 w-full"
+                >
+                  {item.key}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )
+    }
+
+    try {
+      const view = render(<GuardHarness />)
+      expect(view.container.querySelector('[data-index="39"]')).not.toBeNull()
+      expect(view.container.querySelector('[data-index="0"]')).toBeNull()
+
+      // Flush deferred rAF while scroller.scrollTop is still 0 and initial tail entry is pending.
+      act(() => {
+        const queued = [...rafCallbacks.values()]
+        rafCallbacks.clear()
+        for (const cb of queued) cb(performance.now())
+      })
+
+      // Tail rows must stay mounted instead of flashing back to index 0.
+      expect(view.container.querySelector('[data-index="39"]')).not.toBeNull()
+      expect(view.container.querySelector('[data-index="0"]')).toBeNull()
+
+      // Once initial tail entry finishes, real scroll-to-top events sync normally.
+      pendingTail = false
+      const scroller = view.getByTestId("scroller")
+      act(() => {
+        scroller.scrollTop = 0
+        scroller.dispatchEvent(new Event("scroll"))
+      })
+      expect(view.container.querySelector('[data-index="0"]')).not.toBeNull()
+      view.unmount()
+    } finally {
+      rafSpy.mockRestore()
+      cancelRafSpy.mockRestore()
+    }
+  })
+
+  it("attaches immediately on non-exact fallback rect and switches width bucket via bridgeProxy.syncObservedRect", () => {
+    recordObservedScrollRect("test:other-full-scope", 900, 700)
+    const fallbackScope = "test:fallback-unseen-scope"
+    const items = makeInitialItems(false)
+    const control = createMockScrollBridgeControl()
+
+    const rafCallbacks = new Map<number, FrameRequestCallback>()
+    let nextRafId = 1
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextRafId++
+      rafCallbacks.set(id, cb)
+      return id
+    })
+    const cancelRafSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      rafCallbacks.delete(id)
+    })
+
+    const bridgeProxy = createVirtualizerBridgeProxy()
+    function ScopeHarness({ scopeKey }: { scopeKey: string }) {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) installScrollerMetrics(node)
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
+        getScrollElement,
+        items,
+        scopeKey,
+        tailPaddingEnd: 0,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+        bridgeProxy,
+      })
+      const bindContainer = useCallback((node: HTMLDivElement | null) => {
+        virtualizer.containerRef(node)
+      }, [virtualizer])
+      const rows = virtualizer.getVirtualItems()
+      return (
+        <div ref={bindScroller} data-testid="scroller">
+          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+            {rows.map((virtualRow) => {
+              const item = items[virtualRow.index]
+              if (!item) return null
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  data-row-key={item.key}
+                  ref={measureRowElement}
+                  className="absolute left-0 w-full"
+                >
+                  {item.key}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )
+    }
+
+    try {
+      // Non-exact fallback rect attaches scrollElement immediately on Frame 1 (ResizeObserver present before rAF).
+      const fallbackView = render(<ScopeHarness scopeKey={fallbackScope} />)
+      const fallbackScroller = fallbackView.getByTestId("scroller")
+      expect(roInstances.find((inst) => inst.targets.has(fallbackScroller))).toBeDefined()
+      fallbackView.unmount()
+
+      // Exact warm scope defers attach on Frame 1, and syncObservedRect switches width bucket & attaches immediately.
+      const warmScope = "test:exact-warm-sync-rect"
+      recordObservedScrollRect(warmScope, 446, 700)
+      recordMeasuredItemSize(warmScope, items[items.length - 1]!.key, 93, 446)
+      const warmView = render(<ScopeHarness scopeKey={warmScope} />)
+      const warmScroller = warmView.getByTestId("scroller")
+      expect(roInstances.find((inst) => inst.targets.has(warmScroller))).toBeUndefined()
+
+      scrollerSize = { width: 920, height: 700 }
+      act(() => {
+        bridgeProxy.syncObservedRect?.(920, 700)
+      })
+      expect(roInstances.find((inst) => inst.targets.has(warmScroller))).toBeDefined()
+      expect(getInitialObservedScrollRect(warmScope)).toMatchObject({ width: 920, height: 700, exact: true })
+      warmView.unmount()
+    } finally {
+      rafSpy.mockRestore()
+      cancelRafSpy.mockRestore()
+    }
   })
 })

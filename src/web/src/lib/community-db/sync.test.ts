@@ -3672,4 +3672,131 @@ describe("revision tracking and typing membership lookup", () => {
       memberPreviewIds: ["viewer", "u2", "u3"],
     })
   })
+
+  it("retains confirmed thread summary when a single-message read omits thread", async () => {
+    const db = await registry()
+    const thread = {
+      id: "th-1",
+      name: "Follow up",
+      messageCount: 2,
+      lastReplyAt: "2026-10-08T00:05:00.000Z",
+      participants: [{ id: "peer", name: "Peer", avatar: null, avatarVersion: 0 }],
+    }
+    const base = {
+      id: "opener-1",
+      channelId: "c1",
+      type: "chat" as const,
+      authorId: "peer",
+      clientNonce: "nonce-1",
+      seq: 5,
+      content: "Thread opener",
+    }
+
+    ingestMessages(db, "c1", messageSeedFixture("c1", [{ ...base, thread }]))
+    expect(db.collections.messages.get("opener-1")?.thread).toEqual(thread)
+
+    // Single-message read (e.g. ThreadOpener GET /messages/:id) omits `thread`.
+    ingestMessages(db, "c1", messageSeedFixture("c1", [base]))
+    expect(db.collections.messages.get("opener-1")?.thread).toEqual(thread)
+
+    // Revoked/deleted thread must not be resurrected by an incomplete read.
+    db.runtime.ws.actions.revokeChannelAccess(null, thread.id)
+    ingestMessages(db, "c1", messageSeedFixture("c1", [base]))
+    expect(db.collections.messages.get("opener-1")?.thread).toBeUndefined()
+
+    // Re-seed and verify a different author does not inherit the previous thread summary.
+    db.runtime.ws.actions.rememberChannelAccess(null, thread.id, "c1")
+    ingestMessages(db, "c1", messageSeedFixture("c1", [{ ...base, thread }]))
+    ingestMessages(db, "c1", messageSeedFixture("c1", [{ ...base, authorId: "other" }]))
+    expect(db.collections.messages.get("opener-1")?.thread).toBeUndefined()
+  })
+
+  it("does not mirror retained previous.thread back into channels and roll back a fresher lastMessageAt", async () => {
+    const db = await registry()
+    const staleAt = "2026-10-08T00:05:00.000Z"
+    const freshAt = "2026-10-08T00:10:00.000Z"
+    const newerIncomingAt = "2026-10-08T00:12:00.000Z"
+
+    await writeCommunityCollectionRows(db, "channels", [
+      canonicalChannelRow({
+        id: "c1",
+        serverId: "s1",
+        name: "general",
+        type: "text",
+        topic: "",
+        position: 0,
+        creatorId: "viewer",
+        parentChannelId: null,
+        parentMessageId: null,
+        categoryId: null,
+        archived: false,
+        messageCount: 1,
+        createdAt: "2026-10-08T00:00:00.000Z",
+        lastMessageAt: staleAt,
+      }),
+      canonicalChannelRow({
+        id: "th-1",
+        serverId: "s1",
+        name: "fallback-0",
+        type: "thread",
+        topic: "",
+        position: 0,
+        creatorId: "peer",
+        parentChannelId: "c1",
+        parentMessageId: "opener-1",
+        categoryId: null,
+        archived: false,
+        messageCount: 1,
+        createdAt: "2026-10-08T00:01:00.000Z",
+        lastMessageAt: staleAt,
+      }),
+    ], (row) => row.id)
+
+    const staleThread = {
+      id: "th-1",
+      name: "fallback-0",
+      messageCount: 1,
+      lastReplyAt: staleAt,
+      participants: [{ id: "peer", name: "Peer", avatar: null, avatarVersion: 0 }],
+    }
+    const base = {
+      id: "opener-1",
+      channelId: "c1",
+      type: "chat" as const,
+      authorId: "peer",
+      clientNonce: "nonce-1",
+      seq: 5,
+      content: "Thread opener",
+    }
+
+    ingestMessages(db, "c1", messageSeedFixture("c1", [{ ...base, thread: staleThread }]))
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // Simulate a sidebar refresh writing a fresher channel row, followed by ingesting the opener omitting `thread`.
+    await writeCommunityCollectionRows(db, "channels", [
+      canonicalChannelRow({
+        ...db.collections.channels.get("th-1")!,
+        messageCount: 2,
+        lastMessageAt: freshAt,
+      }),
+    ], (row) => row.id)
+
+    ingestMessages(db, "c1", messageSeedFixture("c1", [base]))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(db.collections.messages.get("opener-1")?.thread).toEqual(staleThread)
+    expect(db.collections.channels.get("th-1")?.lastMessageAt).toBe(freshAt)
+    expect(db.collections.channels.get("th-1")?.messageCount).toBe(2)
+
+    // Genuine incoming thread payloads still mirror forward into `channels`.
+    ingestMessages(db, "c1", messageSeedFixture("c1", [{
+      ...base,
+      thread: { ...staleThread, messageCount: 3, lastReplyAt: newerIncomingAt },
+    }]))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(db.collections.channels.get("th-1")?.lastMessageAt).toBe(newerIncomingAt)
+    expect(db.collections.channels.get("th-1")?.messageCount).toBe(3)
+  })
 })
