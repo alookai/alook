@@ -36,6 +36,7 @@ describe("Bot notification display and actual mutation admission", () => {
     const view = render(<SettingsNotifications serverId="server" />, { wrapper })
     await user.click(view.getByRole("button", { name: "Bot A" }))
     const all = view.getByRole("radio", { name: /Respond to all messages/ }), mentions = view.getByRole("radio", { name: /Only when @mentioned/ })
+    expect(view.queryByText(/marks older unread/i)).toBeNull()
     expect(mentions).toHaveAttribute("aria-checked", "true")
     expect(all).toHaveAttribute("aria-disabled", "true")
     await user.click(all)

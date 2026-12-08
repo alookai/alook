@@ -382,3 +382,59 @@ describe("ChannelHeader — ordinary thread rename dialog", () => {
     renderer.unmount()
   })
 })
+
+describe("ChannelHeader — notification bell state and mentions copy", () => {
+  it("distinguishes Mentions only on the header bell and clarifies replies in the dropdown", async () => {
+    const view = render(React.createElement(ChannelHeader, {
+      channel: "general",
+      kind: "text",
+      rightPanel: null,
+      onToggle: vi.fn(),
+      notifLevel: "Only @mentions",
+      onSetNotifLevel: vi.fn(),
+    }))
+
+    const trigger = screen.getByRole("button", { name: "Channel notifications" })
+    expect(trigger).toHaveAttribute("data-notif-state", "mentions")
+    expect(trigger.querySelector('[data-notif-indicator="mentions"]')).not.toBeNull()
+
+    fireEvent.click(trigger)
+    const mentionsItem = await screen.findByRole("menuitemradio", { name: /Mentions only/ })
+    expect(mentionsItem).toHaveAttribute("aria-checked", "true")
+    expect(mentionsItem).toHaveTextContent("Notify on @mentions and replies")
+
+    view.rerender(React.createElement(ChannelHeader, {
+      channel: "general",
+      kind: "text",
+      rightPanel: null,
+      onToggle: vi.fn(),
+      notifLevel: "Use Server Default",
+      inheritedNotifLevel: "Only @mentions",
+      onSetNotifLevel: vi.fn(),
+    }))
+    expect(screen.getByRole("button", { name: "Channel notifications" })).toHaveAttribute("data-notif-state", "mentions")
+    expect(screen.getByRole("button", { name: "Channel notifications" }).querySelector('[data-notif-indicator="mentions"]')).not.toBeNull()
+
+    view.rerender(React.createElement(ChannelHeader, {
+      channel: "general",
+      kind: "text",
+      rightPanel: null,
+      onToggle: vi.fn(),
+      notifLevel: "All Messages",
+      onSetNotifLevel: vi.fn(),
+    }))
+    expect(screen.getByRole("button", { name: "Channel notifications" })).toHaveAttribute("data-notif-state", "all")
+    expect(screen.getByRole("button", { name: "Channel notifications" }).querySelector('[data-notif-indicator="mentions"]')).toBeNull()
+
+    view.rerender(React.createElement(ChannelHeader, {
+      channel: "general",
+      kind: "text",
+      rightPanel: null,
+      onToggle: vi.fn(),
+      notifLevel: "Nothing",
+      onSetNotifLevel: vi.fn(),
+    }))
+    expect(screen.getByRole("button", { name: "Channel notifications" })).toHaveAttribute("data-notif-state", "muted")
+    view.unmount()
+  })
+})

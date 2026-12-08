@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { Bell, BellOff, RotateCcw } from "@/components/icons/lucide";
+import { AtSign, Bell, BellOff, RotateCcw } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import {
@@ -58,13 +58,44 @@ function RetryRecipient({ onRetry, retrying }: { onRetry: () => void; retrying?:
     onClick={onRetry}><RotateCcw className="size-4" /></IconButton>
 }
 
+const DM_NOTIF_OPTIONS = NOTIF_LEVELS.filter((option) => option.value !== "mentions")
+const DM_LEGACY_MENTIONS_LEVEL: NotifLevel = NOTIF_LEVELS.find((option) => option.value === "mentions")!.display
+
 function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?: (level: NotifLevel) => void }) {
   const hoverCapable = useHoverCapable()
   const muted = level === "Nothing"
+  const legacyMentions = level === DM_LEGACY_MENTIONS_LEVEL
+  const notifState = muted ? "muted" : legacyMentions ? "mentions" : "all"
+  const tooltipLabel = muted
+    ? "Direct message notifications · Muted"
+    : legacyMentions
+      ? "Direct message notifications · Replies only (legacy)"
+      : "Direct message notifications · Every message"
   const triggerButton = (
-    <Button variant="ghost" size="icon-sm" className={muted ? "text-destructive" : "text-muted-foreground"} aria-label="Direct message notifications" />
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      data-notif-state={notifState}
+      className={muted ? "text-destructive" : legacyMentions ? "text-foreground" : "text-muted-foreground hover:text-foreground"}
+      aria-label="Direct message notifications"
+    />
   )
-  const triggerIcon = muted ? <BellOff className="size-4" /> : <Bell className="size-4" />
+  const triggerIcon = muted ? (
+    <BellOff className="size-4" />
+  ) : legacyMentions ? (
+    <span className="relative inline-flex items-center justify-center">
+      <Bell className="size-4" />
+      <span
+        aria-hidden="true"
+        data-notif-indicator="mentions"
+        className="pointer-events-none absolute -right-1.5 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-background text-primary ring-1 ring-border/80"
+      >
+        <AtSign className="size-2.5" />
+      </span>
+    </span>
+  ) : (
+    <Bell className="size-4" />
+  )
   return (
     <DropdownMenu>
       {hoverCapable ? (
@@ -72,7 +103,7 @@ function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?
           <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
             {triggerIcon}
           </DropdownMenuTrigger>
-          <TooltipContent>Direct message notifications</TooltipContent>
+          <TooltipContent>{tooltipLabel}</TooltipContent>
         </Tooltip>
       ) : (
         <DropdownMenuTrigger render={triggerButton}>
@@ -80,17 +111,24 @@ function DmNotifDropdown({ level, onSetLevel }: { level: NotifLevel; onSetLevel?
         </DropdownMenuTrigger>
       )}
       <DropdownMenuContent align="end" className="w-60">
+        {legacyMentions && (
+          <div className="px-2 py-1.5 text-xs text-muted-foreground">
+            Currently set to replies only. Choose Every message or Muted to update.
+          </div>
+        )}
         <DropdownMenuRadioGroup
           value={level}
           onValueChange={(next) => onSetLevel?.(next as NotifLevel)}
         >
-          {NOTIF_LEVELS.map((option) => (
+          {DM_NOTIF_OPTIONS.map((option) => (
             <DropdownMenuRadioItem key={option.value} value={option.display} closeOnClick>
-              <span className="min-w-0 flex-1">{option.label}</span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-sm">{option.label}</span>
+                <span className="text-xs text-muted-foreground">{option.hint}</span>
+              </span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
-        <div className="px-2 py-1.5 text-xs text-muted-foreground">Changes clear existing unread in this conversation.</div>
       </DropdownMenuContent>
     </DropdownMenu>
   )

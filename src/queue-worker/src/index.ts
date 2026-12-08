@@ -16,6 +16,11 @@ const QUEUE_BATCH_CONCURRENCY = 6
 const DLQ_QUEUE_NAME = "alook-queue-dlq"
 const DLQ_MAX_PAYLOAD_CHARS = 16 * 1024
 
+function createPrimaryDb(d1: D1Database): Database {
+  const session = d1.withSession("first-primary")
+  return createDb(session as unknown as Parameters<typeof createDb>[0])
+}
+
 function serializeDlqPayload(body: unknown): string {
   let raw: string
   try {
@@ -67,7 +72,7 @@ function extractDlqFields(msg: Message<unknown>): {
 
 async function consumeDeadLetterBatch(batch: MessageBatch<unknown>, env: Env): Promise<void> {
   if (batch.messages.length === 0) return
-  const db = createDb(env.DB)
+  const db = createPrimaryDb(env.DB)
   for (const msg of batch.messages) {
     const fields = extractDlqFields(msg)
     let persisted = false
@@ -195,7 +200,7 @@ export default {
     const prioritized = [...botWakeEntries, ...otherEntries]
     if (prioritized.length === 0) return
 
-    const db = createDb(env.DB)
+    const db = createPrimaryDb(env.DB)
     await mapWithConcurrency(prioritized, QUEUE_BATCH_CONCURRENCY, async ({ msg, task }) => {
       try {
         if (waitUntil) {
@@ -248,7 +253,7 @@ export default {
     if (!parsed.ok) return new Response("invalid queue payload", { status: 400 })
     if (parsed.tasks.length === 0) return new Response(null, { status: 202 })
 
-    const db = createDb(env.DB)
+    const db = createPrimaryDb(env.DB)
     const uniqueTasks = dedupeQueueTasks(parsed.tasks)
     const waitUntil = ctx ? (promise: Promise<unknown>) => ctx.waitUntil(promise) : undefined
     const results = await mapWithConcurrency(

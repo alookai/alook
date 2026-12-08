@@ -5,7 +5,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, type ComponentProps, type ReactNode } from "react"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useQueryClient } from "@tanstack/react-query"
-import { formatHandle } from "@alook/shared"
+import { formatHandle, type NotifLevel } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityRouter } from "@/contexts/community/module-route"
 import { toastApiError } from "@/lib/api/client"
@@ -69,6 +69,7 @@ export function ThreadChannelSurface({
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
+  inheritedNotificationLevel,
   onSetNotificationLevel,
   composerMembers,
   composerMentionCandidates,
@@ -104,6 +105,7 @@ export function ThreadChannelSurface({
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
+  inheritedNotificationLevel?: NotifLevel
   onSetNotificationLevel: (level: ChannelNotifLevel) => void
   composerMembers: ComponentProps<typeof Composer>["members"]
   composerMentionCandidates: ComponentProps<typeof Composer>["mentionCandidates"]
@@ -286,8 +288,10 @@ export function ThreadChannelSurface({
               rightPanel={rightPanel}
               onToggle={togglePanel}
               extraActions={followingBots.toggle}
-              noServerDefaultNotif={serverId === null}
+              noServerDefaultNotif={serverId === null && parentChannelId === null}
+              defaultNotifLabel={serverId === null && parentChannelId !== null ? "Use group default" : undefined}
               notifLevel={notificationLevel}
+              inheritedNotifLevel={inheritedNotificationLevel}
               onSetNotifLevel={onSetNotificationLevel}
               mobileBack={compactActions ? undefined : onNavigateParent}
               mobileBackDisplay="always"
