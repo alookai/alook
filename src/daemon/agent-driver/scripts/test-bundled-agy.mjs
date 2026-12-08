@@ -55,7 +55,7 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
     }
     result(message.id, { sessionId: "native-pack", configOptions: [] });
   } else if (message.method === "session/list") {
-    result(message.id, { sessions: [{ sessionId: "native-pack", cwd: process.cwd() }] });
+    throw new Error("unexpected session/list on agy resume");
   } else if (message.method === "session/prompt") {
     pending.push(message.id);
     const text = message.params.prompt[0].text;

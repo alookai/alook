@@ -30,10 +30,12 @@ import { SettledUsageProjector } from "../../internal/token-usage.js";
 import { asRecord } from "../../internal/utils.js";
 import {
   agyStateHome,
+  hasNativeSessionDatabase,
   isAgyVersionAtLeast,
   MIN_AGY_VERSION,
   NativeExecutionReader,
   NativeSessionActivityReader,
+  readNativeSessionWorkspaces,
   resolveAgyUsageProfile,
   resolveAlookClientInfo,
   type NativeChildConversationProgress,
@@ -55,6 +57,8 @@ type AgyActivityReader = Pick<NativeSessionActivityReader, "activity"> & Partial
 interface AgyAcpLaneOptions extends AcpLaneBaseOptions {
   readonly executionReader?: Pick<NativeExecutionReader, "checkpoint" | "terminal">;
   readonly activityReader?: AgyActivityReader;
+  readonly readSessionWorkspaces?: (sessionId: string) => Promise<readonly string[] | null>;
+  readonly hasSessionDatabase?: (sessionId: string) => boolean;
   readonly activityPollMs?: number;
   readonly postTurnActivitySettleMs?: number;
   readonly sessionProgressMinIntervalMs?: number;
@@ -260,7 +264,8 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
 
     const session = await this.openOrResumeSession(ctx, {
       resumeMethod: "session/resume",
-      beforeResume: (sessionId) => this.confirmResumeCwd(sessionId, ctx.workingDirectory, initialize),
+      beforeResume: (sessionId) => this.confirmResumeCwd(sessionId, ctx.workingDirectory),
+      isMissingSessionError: (error, sessionId) => this.isAgyMissingSessionError(error, sessionId),
       missingSessionMessage:
         "Agy session cannot be loaded through ACP; reset this agent to start a new ACP session",
     });
@@ -269,35 +274,35 @@ export class AgyAcpLane extends AcpLaneBase<AgyPromptRequest, AgySpawnedProcess,
     await this.configureModel(session, ctx);
   }
 
-  private async confirmResumeCwd(sessionId: string, cwd: string, initialized: JsonRecord): Promise<void> {
-    const capabilities = asRecord(asRecord(initialized.agentCapabilities)?.sessionCapabilities);
-    if (!asRecord(capabilities?.list)) throw new AcpResetRequiredError("Antigravity CLI cannot confirm the saved session directory");
-    let cursor: string | undefined;
-    const seen = new Set<string>();
-    for (let page = 0; page < 32; page++) {
-      const response = asRecord(await this.call("session/list", { ...(cursor ? { cursor } : {}) }));
-      const sessions = response?.sessions;
-      if (!Array.isArray(sessions)) break;
-      const saved = sessions.map(asRecord).find((value) => value?.sessionId === sessionId);
-      if (saved) {
-        if (typeof saved.cwd !== "string" || !saved.cwd.trim()) break;
-        let actual: string = saved.cwd;
-        if (actual.startsWith("file:")) {
-          try { actual = fileURLToPath(actual); } catch { break; }
-        }
-        if (process.platform === "win32" && /^\/[a-z]:[\/]/i.test(actual)) actual = actual.slice(1);
-        if (resolve(actual) !== resolve(cwd)) {
-          let sameDirectory = false;
-          try { const paths = await Promise.all([realpath(actual), realpath(cwd)]); sameDirectory = paths[0] === paths[1]; } catch {}
-          if (!sameDirectory) throw new AcpResetRequiredError("Antigravity CLI saved session directory differs; reset explicitly before starting elsewhere");
-        }
-        return;
+  private isAgyMissingSessionError(error: unknown, sessionId: string): boolean {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/\bfailed to read session\b/i.test(message)) return false;
+    const exists = this.options.hasSessionDatabase
+      ? this.options.hasSessionDatabase(sessionId)
+      : hasNativeSessionDatabase(this.stateHome, sessionId);
+    return !exists;
+  }
+
+  private async confirmResumeCwd(sessionId: string, cwd: string): Promise<void> {
+    const workspaces = await (this.options.readSessionWorkspaces
+      ? this.options.readSessionWorkspaces(sessionId)
+      : readNativeSessionWorkspaces(this.stateHome, sessionId));
+    if (!workspaces || workspaces.length === 0) return;
+    const resolvedTarget = resolve(cwd);
+    let realTarget: string | undefined;
+    for (const recorded of workspaces) {
+      let actual = recorded;
+      if (actual.startsWith("file:")) {
+        try { actual = fileURLToPath(actual); } catch { continue; }
       }
-      if (typeof response?.nextCursor !== "string" || !response.nextCursor || seen.has(response.nextCursor)) break;
-      cursor = response.nextCursor;
-      seen.add(cursor);
+      if (process.platform === "win32" && /^\/[a-z]:[\/]/i.test(actual)) actual = actual.slice(1);
+      if (resolve(actual) === resolvedTarget) return;
+      try {
+        realTarget ??= await realpath(cwd);
+        if (await realpath(actual) === realTarget) return;
+      } catch {}
     }
-    throw new AcpResetRequiredError("Antigravity CLI could not verify the saved session directory; reset explicitly");
+    throw new AcpResetRequiredError("Antigravity CLI saved session directory differs; reset explicitly before starting elsewhere");
   }
 
   private rememberConfig(value: unknown, observed = false): void {

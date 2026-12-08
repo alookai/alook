@@ -278,6 +278,7 @@ export abstract class AcpLaneBase<
       readonly missingSessionMessage: string;
       readonly invalidResumeSessionIdMessage?: string;
       readonly beforeResume?: (sessionId: string) => Promise<void>;
+      readonly isMissingSessionError?: (error: unknown, sessionId: string) => boolean;
     },
   ): Promise<JsonRecord> {
     const requestedSessionId = ctx.config.sessionId;
@@ -291,7 +292,7 @@ export abstract class AcpLaneBase<
           mcpServers: [],
         }));
       } catch (error) {
-        if (isAcpMissingSessionError(error)) {
+        if (isAcpMissingSessionError(error) || options.isMissingSessionError?.(error, requestedSessionId)) {
           throw new AcpResetRequiredError(options.missingSessionMessage);
         }
         throw error;
