@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { NextRequest, NextResponse } from "next/server"
 const mocks = vi.hoisted(() => ({ actor: { kind: "bot", userId: "bot" }, published: vi.fn(), communicate: vi.fn(), fetch: vi.fn(), env: { DB: {}, ALOOK_PAGE_ORIGIN: "https://pages.invalid", ALOOK_PAGE_SERVICE_KEY: "test-secret-at-least-32-characters", ALOOK_PAGE_HOST: {} } }))
-vi.mock("@/lib/community/page-access.server", () => ({ pageAccessRole: (...args: unknown[]) => mocks.communicate(...args) }))
+vi.mock("@/lib/community/server/page-access.server", () => ({ pageAccessRole: (...args: unknown[]) => mocks.communicate(...args) }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
 vi.mock("@/lib/middleware/community-actor", () => ({
   communityActorPolicy: () => ({ resolve: async () => ({ context: { actor: mocks.actor, env: mocks.env } }) }),

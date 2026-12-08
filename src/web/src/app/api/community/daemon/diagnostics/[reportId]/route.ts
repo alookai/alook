@@ -10,7 +10,7 @@ import {
   createDiagnosticUploadQueryPort,
   createDiagnosticUploadService,
   type DiagnosticUploadResult,
-} from "@/lib/community/diagnostic-upload";
+} from "@/lib/community/server/diagnostic-upload.server";
 
 const DAEMON_FAILURE_CODES = new Set<DiagnosticReportFailureCode>([
   "diagnostics_unavailable",

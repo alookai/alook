@@ -22,17 +22,17 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityReadState: { getReadState: (...args: unknown[]) => mockGetReadState(...args) },
   communityBotFollow: { hasBotChannelFollow: (...args: unknown[]) => mockHasBotChannelFollow(...args), buildSetBotChannelFollowStatement: (...args: unknown[]) => mockBuildSetBotChannelFollowStatement(...args), buildClearBotChannelFollowStatement: (...args: unknown[]) => mockBuildClearBotChannelFollowStatement(...args), getFollowingBotPublicProfile: (...args: unknown[]) => mockGetFollowingBotPublicProfile(...args) },
 }))
-vi.mock("@/lib/community/resolve-ref", () => ({ resolveTargetForMember: (...args: unknown[]) => mockResolveTargetForMember(...args) }))
-vi.mock("@/lib/community/permissions", () => ({
+vi.mock("@/lib/community/server/resolve-ref.server", () => ({ resolveTargetForMember: (...args: unknown[]) => mockResolveTargetForMember(...args) }))
+vi.mock("@/lib/community/server/permissions.server", () => ({
   requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args),
   requireMessageSurfaceCommunicationAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args),
 }))
-vi.mock("@/lib/community/create-channels", () => ({ createMessageWithThread: (...args: unknown[]) => mockCreateMessageWithThread(...args) }))
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/create-channels.server", () => ({ createMessageWithThread: (...args: unknown[]) => mockCreateMessageWithThread(...args) }))
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToChannel: (...args: unknown[]) => mockFanOutToChannel(...args),
   fanOutToUsers: vi.fn(async () => {}),
 }))
-vi.mock("@/lib/community/message-handler", () => ({
+vi.mock("@/lib/community/server/message-handler.server", () => ({
   createCommunityMessage: (...args: unknown[]) => mockCreateCommunityMessage(...args),
   getCommunityMessageReplay: (...args: unknown[]) => mockGetCommunityMessageReplay(...args),
 }))

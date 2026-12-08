@@ -12,9 +12,9 @@ import { getDb, getPrimaryDb } from "@/lib/db"
 import { getAuth } from "@/lib/auth"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { fanOutProfileUpdate, fanOutStatusUpdate } from "@/lib/community/fanout"
+import { fanOutProfileUpdate, fanOutStatusUpdate } from "@/lib/community/server/fanout.server"
 import { canonicalUserImage } from "@/lib/community/storage"
-import { readCommunitySelfProfile } from "@/lib/community/self-profile.server"
+import { readCommunitySelfProfile } from "@/lib/community/server/self-profile.server"
 
 export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {
   const db = getDb(ctx.env.DB)

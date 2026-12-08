@@ -27,11 +27,11 @@ vi.mock("@alook/shared", async () => {
   }
 })
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastToUserSafe: (...a: unknown[]) => mockBroadcastToUserSafe(...a),
 }))
 
-vi.mock("@/lib/community/resolve-ref", () => ({
+vi.mock("@/lib/community/server/resolve-ref.server", () => ({
   resolveTargetForMember: (...a: unknown[]) => mockResolveTargetForMember(...a),
 }))
 

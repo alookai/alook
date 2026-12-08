@@ -29,7 +29,7 @@ import {
 } from "../../test/community-ws/test-harness"
 import {
   COMMUNITY_WS_FAILED_AFTER_MS,
-} from "./community-ws/connection-status"
+} from "@/lib/community/ws/connection-status"
 import { BUSINESS_SCHEMA_VERSION, communityBrowserEventBatchType, deriveCommunityDeliveryOperationId, encodeCommunityBrowserEventBatch, prepareCommunityDeliveryEvents } from "@alook/shared"
 import * as schemaLifecycle from "@/lib/business-schema-lifecycle"
 import { currentCommunityEventFixture, machineResourceFixture } from "@/test/community-resource-fixtures"

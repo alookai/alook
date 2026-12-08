@@ -1,7 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { BUSINESS_SCHEMA_VERSION, CommunityInvitesReadSchema } from "@alook/shared"
-import { readCommunityResourceBundle } from "@/lib/community/attention-resources.server"
-import { writeCommunityContractJSON } from "@/lib/community/read-contract"
+import { readCommunityResourceBundle } from "@/lib/community/server/attention-resources.server"
+import { writeCommunityContractJSON } from "@/lib/community/server/read-contract.server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { withIdempotency } from "@/lib/middleware/idempotency"
@@ -15,8 +15,8 @@ import {
   WS_EVENTS,
 } from "@alook/shared"
 import type { CommunityInviteCreate } from "@alook/shared"
-import { fanOutToServerMembers } from "@/lib/community/fanout"
-import { requireServerMember } from "@/lib/community/permissions"
+import { fanOutToServerMembers } from "@/lib/community/server/fanout.server"
+import { requireServerMember } from "@/lib/community/server/permissions.server"
 
 export const GET = withAuth(humanAuthPolicy, async (_req, ctx) => {
   const serverId = ctx.params?.id

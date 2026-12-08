@@ -16,7 +16,7 @@ import {
   PERSIST_THROTTLE_MS,
   shouldDehydrateCommunityQuery,
 } from "@/lib/query-persister"
-import { disposeAccountReadStateReconciliation } from "@/hooks/community/community-ws/read-state-reconciliation"
+import { disposeAccountReadStateReconciliation } from "@/lib/community/ws/read-state-reconciliation"
 import { disposeReadCoordinator } from "@/hooks/community/read-coordinator"
 
 import {

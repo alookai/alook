@@ -24,7 +24,7 @@ const mockFetchOnlineUserIds = vi.fn()
 const mockListGroupDmMembersWithMeta = vi.fn()
 const mockGetProfilesByUserIds = vi.fn()
 
-vi.mock("@/lib/community/resolve-ref", () => ({
+vi.mock("@/lib/community/server/resolve-ref.server", () => ({
   resolveTargetForMember: (...a: unknown[]) => mockResolveTargetForMember(...a),
 }))
 
@@ -53,7 +53,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   user: { getUsersByIds: (...a: unknown[]) => mockGetUsersByIds(...a) },
 }))
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastToUserSafe: (...a: unknown[]) => mockBroadcastToUserSafe(...a),
   fanOutToUsers: (...a: unknown[]) => mockFanOutToUsers(...a),
 }))

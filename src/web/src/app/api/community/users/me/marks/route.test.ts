@@ -26,7 +26,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityServer: { listUserServers: vi.fn(async () => [{ ...serverResourceFixture({ id: "s1", ownerId: "u1" }), role: "owner", memberId: "server-member" }]), getServersByIds: (...args: unknown[]) => mockGetServersByIds(...args) },
 }, { replace: true }))
 
-vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceAccess: async (_db: unknown, id: string) => ({ ok: true, value: { channel: channelResourceFixture({ id, serverId: "s1", type: id === "c1" ? "thread" : "text", name: id === "c1" ? "general" : "Parent", parentChannelId: id === "c1" ? "parent1" : null, parentMessageId: id === "c1" ? "opener" : null }) } }) }))
+vi.mock("@/lib/community/server/permissions.server", () => ({ requireMessageSurfaceAccess: async (_db: unknown, id: string) => ({ ok: true, value: { channel: channelResourceFixture({ id, serverId: "s1", type: id === "c1" ? "thread" : "text", name: id === "c1" ? "general" : "Parent", parentChannelId: id === "c1" ? "parent1" : null, parentMessageId: id === "c1" ? "opener" : null }) } }) }))
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
 
 vi.mock("@/lib/middleware/community-actor", () => ({

@@ -3,8 +3,8 @@ import { NextResponse, type NextRequest } from "next/server"
 import { z } from "zod"
 import { readBoundedJsonRequest } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
-import { pageServiceAuthorized } from "@/lib/community/page-viewer.server"
-import { pageAccessRole } from "@/lib/community/page-access.server"
+import { pageServiceAuthorized } from "@/lib/community/server/page-viewer.server"
+import { pageAccessRole } from "@/lib/community/server/page-access.server"
 
 const bodySchema = z.strictObject({ subject: z.string().min(1).max(128), artifactId: z.string().min(1).max(128) })
 

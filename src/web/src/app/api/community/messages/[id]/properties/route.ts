@@ -8,9 +8,9 @@ import {
   type MessagePropertyMutation,
 } from "@alook/shared"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { listForumTagsForActor, mutateForumTagsForActor } from "@/lib/community/forum-tag-operations"
-import { listReactionsForActor, removeReactionForActor, setReactionForActor } from "@/lib/community/reaction-operations"
-import { resolveMessageRefForBot } from "@/lib/community/resolve-message-ref"
+import { listForumTagsForActor, mutateForumTagsForActor } from "@/lib/community/server/forum-tag-operations.server"
+import { listReactionsForActor, removeReactionForActor, setReactionForActor } from "@/lib/community/server/reaction-operations.server"
+import { resolveMessageRefForBot } from "@/lib/community/server/resolve-message-ref.server"
 import { requireBot, communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { queries } from "@alook/shared"

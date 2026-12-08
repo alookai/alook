@@ -3,7 +3,7 @@ import { queries, PRESENCE_MEMBER_CAP, readOrStale } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { requireServerMember } from "@/lib/community/permissions"
+import { requireServerMember } from "@/lib/community/server/permissions.server"
 import { fetchUserPresence } from "@/lib/community/member-presence"
 
 export const GET = withAuth(humanAuthPolicy, async (_req, ctx) => {

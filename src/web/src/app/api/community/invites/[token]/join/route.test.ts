@@ -5,7 +5,7 @@ const mockUseInvite = vi.fn()
 const mockFanOut = vi.fn().mockResolvedValue(undefined)
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToServerMembers: (...a: unknown[]) => mockFanOut(...a),
 }))
 

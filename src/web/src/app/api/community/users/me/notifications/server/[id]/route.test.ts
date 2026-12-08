@@ -6,10 +6,10 @@ const setServerLevel = vi.fn()
 const broadcastToUserSafe = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastToUserSafe: (...args: unknown[]) => broadcastToUserSafe(...args),
 }))
-vi.mock("@/lib/community/permissions", () => ({
+vi.mock("@/lib/community/server/permissions.server", () => ({
   requireServerMember: (...args: unknown[]) => requireServerMember(...args),
 }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({

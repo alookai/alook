@@ -17,7 +17,7 @@ import { join, relative, sep } from "path"
  */
 const ALLOWLIST = [
   // Shared canonical sender used by the normal and Automation message doors.
-  "src/lib/community/message-send.server.ts",
+  "src/lib/community/server/message-send.server.ts",
   // First-run onboarding placeholder. Role events start the bots first, then
   // this invokes the deferred canonical dispatcher so normal mention, wake,
   // broadcast, and typing behavior all remain intact.
@@ -25,10 +25,10 @@ const ALLOWLIST = [
   // phase2 forum≡thread step 1: the atomic-by-compensation "message+thread"
   // primitive — shared by the send-fold (step 4) and the existing-data
   // migration (step 5) to open a message with its own auto-created thread.
-  "src/lib/community/create-channels.ts",
-  "src/lib/community/automation-invite.server.ts",
+  "src/lib/community/server/create-channels.server.ts",
+  "src/lib/community/server/automation-invite.server.ts",
   // Group DM lifecycle system messages (created, invited, renamed, left/kicked/handoff).
-  "src/lib/community/group-dm.ts",
+  "src/lib/community/server/group-dm.server.ts",
 ].sort()
 
 function walk(dir: string, acc: string[] = []): string[] {
@@ -53,7 +53,7 @@ describe("createCommunityMessage caller allowlist (③ shrink-gate)", () => {
     const callers: string[] = []
     for (const file of files) {
       const repoRelativePath = `src/${relative(srcRoot, file).split(sep).join("/")}`
-      if (repoRelativePath === "src/lib/community/message-handler.ts") continue // defines it
+      if (repoRelativePath === "src/lib/community/server/message-handler.server.ts") continue // defines it
       // Strip `//` line comments and `/* */` block comments so a doc mention of
       // the funnel (e.g. "the MessageTarget for createCommunityMessage") is not
       // counted as a caller — only a real invocation `createCommunityMessage(`.

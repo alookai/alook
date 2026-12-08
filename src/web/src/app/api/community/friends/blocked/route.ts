@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { readCommunityResourceBundle } from "@/lib/community/attention-resources.server"
+import { readCommunityResourceBundle } from "@/lib/community/server/attention-resources.server"
 import { NextResponse, type NextRequest } from "next/server"
 import { BUSINESS_SCHEMA_VERSION, CommunityBlockedFriendsReadSchema, type CommunityBlockedFriendsRead, queries, readOrStale } from "@alook/shared"
 import { getDb } from "@/lib/db"

@@ -38,7 +38,7 @@ import {
   userBarExtensionReducer,
 } from "./user-bar-extension-state"
 import { useShellDaemonUpdateController } from "./use-shell-daemon-update-controller"
-import { flushOwnerServerDeleteRouteCommit } from "@/hooks/community/community-ws/scope-eviction"
+import { flushOwnerServerDeleteRouteCommit } from "@/lib/community/ws/scope-eviction"
 import {
   observeOwnerServerDeleteRouteCommit,
   registerOwnerServerDeleteRoute,

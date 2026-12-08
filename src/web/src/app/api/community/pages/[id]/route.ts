@@ -3,8 +3,8 @@ import { queries } from "@alook/shared"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { getPrimaryDb } from "@/lib/db"
-import { pageCoverKey } from "@/lib/community/page-cover.server"
-import { fetchPageHost, pageHostOrigin } from "@/lib/community/page-viewer.server"
+import { pageCoverKey } from "@/lib/community/server/page-cover.server"
+import { fetchPageHost, pageHostOrigin } from "@/lib/community/server/page-viewer.server"
 
 export const DELETE = withAuth(communityActorPolicy(), async (_req, ctx) => {
   const ownerUserId = ctx.actor.kind === "bot" ? ctx.actor.ownerUserId : ctx.actor.userId

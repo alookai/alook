@@ -21,18 +21,18 @@ vi.mock("@/lib/db", () => ({
   getDb: (...args: unknown[]) => mockGetDb(...args),
   getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
 }))
-vi.mock("@/lib/community/resolve-message-ref", () => ({
+vi.mock("@/lib/community/server/resolve-message-ref.server", () => ({
   resolveMessageRefForBot: (...args: unknown[]) => mockResolve(...args),
 }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityChannel: { getChannelType: (...args: unknown[]) => mockGetChannelType(...args) },
   communityMessageMark: { listOtherBotMarks: (...args: unknown[]) => mockOtherBotMarks(...args), getMessageMark: (...args: unknown[]) => mockGetMessageMark(...args), markMessage: (...args: unknown[]) => mockMarkMessage(...args), unmarkMessage: (...args: unknown[]) => mockUnmarkMessage(...args) },
 }))
-vi.mock("@/lib/community/forum-tag-operations", () => ({
+vi.mock("@/lib/community/server/forum-tag-operations.server", () => ({
   listForumTagsForActor: (...args: unknown[]) => mockListTags(...args),
   mutateForumTagsForActor: (...args: unknown[]) => mockMutateTags(...args),
 }))
-vi.mock("@/lib/community/reaction-operations", () => ({
+vi.mock("@/lib/community/server/reaction-operations.server", () => ({
   listReactionsForActor: (...args: unknown[]) => mockListReactions(...args),
   setReactionForActor: (...args: unknown[]) => mockSetReaction(...args),
   removeReactionForActor: (...args: unknown[]) => mockRemoveReaction(...args),

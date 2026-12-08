@@ -5,8 +5,8 @@ import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { useChannelRefTarget } from "./use-channel-ref-target"
-import { runCommunityWsProjectionTransaction } from "./community-ws/projection-transaction"
-import { invalidateChannelRefTargets } from "./community-ws/invalidation-projections"
+import { runCommunityWsProjectionTransaction } from "@/lib/community/ws/projection-transaction"
+import { invalidateChannelRefTargets } from "@/lib/community/ws/invalidation-projections"
 
 const load = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import("@/lib/api/client")>(), apiFetch: (...args: unknown[]) => load(...args) }))

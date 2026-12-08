@@ -11,7 +11,7 @@ vi.mock("@alook/shared", async () => ({
     communityChannel: { getServerRootChannelsByIds: mocks.roots, reorderChannels: mocks.reorder },
   },
 }))
-vi.mock("@/lib/community/fanout", () => ({ fanOutToServerMembers: mocks.fanout }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ fanOutToServerMembers: mocks.fanout }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: async (req: any) => ({ context: { env: { DB: "binding" }, userId: "u1" } }) } }))
 import { PATCH } from "./route"
 const ctx = { params: { id: "s1" } } as never

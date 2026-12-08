@@ -5,7 +5,7 @@ import { MAX_SERVER_RAIL_REQUEST_BYTES } from "@alook/shared"
 const mockReadSnapshot = vi.fn()
 const mockApplyProjection = vi.fn()
 const mockBroadcast = vi.fn()
-vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: (...args: unknown[]) => mockBroadcast(...args) }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ broadcastToUserSafe: (...args: unknown[]) => mockBroadcast(...args) }))
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({ id: "db" })), getPrimaryDb: vi.fn(() => ({ id: "db" })) }))
 vi.mock("nanoid", async () => {

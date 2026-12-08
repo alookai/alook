@@ -81,7 +81,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("@/hooks/community/use-native-system-notifications", () => ({useNativeSystemNotifications: (...args: unknown[]) => mocks.nativeNotifications(...args)}))
 
-vi.mock("@/hooks/community/community-ws/scope-eviction", () => ({
+vi.mock("@/lib/community/ws/scope-eviction", () => ({
   flushOwnerServerDeleteRouteCommit: (...args: unknown[]) => mocks.flushOwnerDelete(...args),
 }))
 vi.mock("@/lib/community/eject-server", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community/eject-server")>(),

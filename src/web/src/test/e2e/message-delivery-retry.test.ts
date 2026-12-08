@@ -12,7 +12,7 @@ vi.mock("@opennextjs/cloudflare", () => ({
   }),
 }))
 
-import { sendMessageDeliveryBatch } from "../../lib/community/message-delivery-transport"
+import { sendMessageDeliveryBatch } from "../../lib/community/server/message-delivery-transport.server"
 
 const requests: MessageDeliveryBatch[] = []
 let server: Server

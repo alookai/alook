@@ -13,7 +13,7 @@ import type { AutomationAccessCode, BillingSummary, CommunityReactionDetailsRead
 import { useMessageMarked } from "@/hooks/community/use-inbox"
 import { useUnmarkMessage } from "@/hooks/community/mutations/message-memberships"
 import { useReactionDetails } from "@/hooks/community/use-reaction-details"
-import { removeDmReactionDetails } from "@/hooks/community/community-ws/reaction-details-invalidation"
+import { removeDmReactionDetails } from "@/lib/community/ws/reaction-details-invalidation"
 import PricingClient from "@/app/pricing/pricing-client"
 import { createCommunityDbRegistry, type CommunityDbRegistry } from "./community-db/collections"
 import { captureCommunityLiveSnapshotToken, discardCommunityRestoreReplacements, publishCommunityResourceBundle, purgeCommunityForumPost, restoreCommunityCollections, retireCommunityChannelReading } from "./community-db/sync"

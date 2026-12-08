@@ -3,8 +3,8 @@ import { queries, BotCreationSubmitSchema, BOT_CREATION_BODY_MAX_BYTES, readBoun
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { writeJSON } from "@/lib/middleware/helpers"
-import { botCreationFailure } from "@/lib/community/bot-creation.server"
-import { dispatchCommittedMessage } from "@/lib/community/message-dispatcher"
+import { botCreationFailure } from "@/lib/community/server/bot-creation.server"
+import { dispatchCommittedMessage } from "@/lib/community/server/message-dispatcher.server"
 
 export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
   const gate = requireBot(ctx.actor)

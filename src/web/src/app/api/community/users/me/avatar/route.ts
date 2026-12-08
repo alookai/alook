@@ -5,15 +5,15 @@ import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
 import { getAuth } from "@/lib/auth"
-import { handleBotAvatarUpload, handleUserAvatarUpload } from "@/lib/community/upload"
+import { handleBotAvatarUpload, handleUserAvatarUpload } from "@/lib/community/server/upload.server"
 import { botAvatarUrl, userAvatarUrl } from "@/lib/community/storage"
-import { persistUploadedBotAvatar } from "@/lib/community/bot-avatar-persistence"
+import { persistUploadedBotAvatar } from "@/lib/community/server/bot-avatar-persistence.server"
 import {
   cleanupAvatarCandidate,
   ensureAvatarAliasPresent,
   scheduleAvatarMediaReconciliation,
-} from "@/lib/community/avatar-media-reconciliation"
-import { fanOutIdentityUpdate } from "@/lib/community/fanout"
+} from "@/lib/community/server/avatar-media-reconciliation.server"
+import { fanOutIdentityUpdate } from "@/lib/community/server/fanout.server"
 
 const log = createLogger({ service: "community-self-avatar" })
 

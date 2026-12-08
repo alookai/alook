@@ -12,7 +12,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { captureCommunityLiveSnapshotToken, publishCommunityLiveSnapshot } from "@/lib/community-db/sync"
 import { serversProjectedQueryFn, useServer } from "@/hooks/community/use-servers"
 import { beginOwnerServerDelete, commitOwnerServerDelete, createOwnerServerDeleteRouteToken, observeOwnerServerDeleteRouteCommit } from "@/lib/community/eject-server"
-import { flushOwnerServerDeleteRouteCommit } from "@/hooks/community/community-ws/scope-eviction"
+import { flushOwnerServerDeleteRouteCommit } from "@/lib/community/ws/scope-eviction"
 import { useCommunityNavigationController } from "./use-community-navigation-controller"
 import ServerLandingRoute from "./server-landing-route"
 

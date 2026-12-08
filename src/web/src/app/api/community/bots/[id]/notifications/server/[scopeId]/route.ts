@@ -1,7 +1,7 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { queries } from "@alook/shared"
-import { requireServerMember } from "@/lib/community/permissions"
+import { requireServerMember } from "@/lib/community/server/permissions.server"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy, type AuthContext } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"

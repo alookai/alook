@@ -21,7 +21,7 @@ vi.mock("@/lib/auth", () => ({
   })),
 }))
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutStatusUpdate: (...a: unknown[]) => fanOutStatusUpdate(...a),
   fanOutProfileUpdate: (...a: unknown[]) => fanOutProfileUpdate(...a),
 }))

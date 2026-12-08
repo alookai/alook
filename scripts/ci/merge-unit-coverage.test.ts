@@ -131,7 +131,7 @@ describe("mergeIstanbulCoverageReports", () => {
   })
 
   it("clamps V8 negative branch-arm sentinels to 0 while still rejecting corrupt counters", () => {
-    const path = "/repo/src/web/src/lib/community/automation-message.server.ts"
+    const path = "/repo/src/web/src/lib/community/server/automation-message.server.ts"
     const v8Report = {
       [path]: istanbulFile(path, { "0": 2 }, { "0": 1 }, { "0": [1, -1], "1": [0, 3] }),
     }

@@ -33,7 +33,7 @@ vi.mock("@alook/shared", () => ({
 }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({ primary: true }) }))
 vi.mock("@/lib/resend-contacts", () => ({ unsubscribeResendContact: mocks.unsubscribe }))
-vi.mock("@/lib/community/community-media-cleanup", () => ({ deleteCommunityMediaObjects: vi.fn() }))
+vi.mock("@/lib/community/server/community-media-cleanup.server", () => ({ deleteCommunityMediaObjects: vi.fn() }))
 vi.mock("@/lib/billing/service", () => ({ closeAccountBilling: mocks.closeBilling }))
 vi.mock("./storage", () => ({ deleteAccountStorage: mocks.deleteStorage }))
 vi.mock("./provider-revocation", () => ({ revokeProviderAccount: mocks.revokeProvider }))
@@ -41,7 +41,7 @@ vi.mock("@/lib/community/machine-disconnect", () => ({
   forceCloseCommunityMachinesByDoNames: mocks.forceClose,
 }))
 vi.mock("@/lib/community/bot-push", () => ({ pushBotEventToMachine: mocks.pushBot }))
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToUsers: mocks.fanOut,
   broadcastToUserSafe: mocks.broadcastUser,
 }))

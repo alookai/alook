@@ -5,8 +5,8 @@ import { writeError } from "@/lib/middleware/helpers"
 import { resolveChannelLeaveTarget } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS, isThread } from "@alook/shared"
-import { broadcastToUserSafe } from "@/lib/community/fanout"
-import { requireChannelAccess } from "@/lib/community/permissions"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
+import { requireChannelAccess } from "@/lib/community/server/permissions.server"
 
 /**
  * Leave a thread (remove a participant row). The viewer may remove

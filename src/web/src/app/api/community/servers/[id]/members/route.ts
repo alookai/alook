@@ -11,8 +11,8 @@ import {
   MAX_MEMBERS_PAGE_SIZE,
 } from "@alook/shared"
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
-import { requireChannelAccess, requireServerMember } from "@/lib/community/permissions"
-import { addOwnedBotToServer } from "@/lib/community/server-bot-join.server"
+import { requireChannelAccess, requireServerMember } from "@/lib/community/server/permissions.server"
+import { addOwnedBotToServer } from "@/lib/community/server/server-bot-join.server"
 import { parseBoundedInt, parseMemberCursor, buildMemberPaginatedResponse } from "@/lib/community/messages"
 import { encodeMemberSearchCursor, parseMemberSearchCursor } from "@/lib/community/member-search-cursor"
 import { mapMemberForApi } from "@/lib/community/member-payload"

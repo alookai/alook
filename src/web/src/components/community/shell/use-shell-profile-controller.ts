@@ -38,7 +38,7 @@ import { useAccountSignOut } from "@/hooks/community/use-account-sign-out"
 import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { SIGN_OUT_ENTRY_PATH } from "@/lib/sign-out-navigation"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
-import { disposeAccountReadStateReconciliation } from "@/hooks/community/community-ws/read-state-reconciliation"
+import { disposeAccountReadStateReconciliation } from "@/lib/community/ws/read-state-reconciliation"
 import { disposeReadCoordinator } from "@/hooks/community/read-coordinator"
 
 

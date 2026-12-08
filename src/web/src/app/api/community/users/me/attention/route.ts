@@ -8,7 +8,7 @@ import {
   readOrStale,
 } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
-import { hydrateAttentionResources } from "@/lib/community/attention-resources.server"
+import { hydrateAttentionResources } from "@/lib/community/server/attention-resources.server"
 import { parseBoundedInt } from "@/lib/community/messages"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON } from "@/lib/middleware/helpers"

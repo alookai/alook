@@ -22,7 +22,7 @@ import {
   newBotWebhookToken,
   toBotWebhookSummary,
   type BotTriggerMachineContext,
-} from "@/lib/community/bot-webhook.server"
+} from "@/lib/community/server/bot-webhook.server"
 import {
   encryptOutboundImCreds,
   newImPairingCode,
@@ -30,7 +30,7 @@ import {
   pushImConfigSyncToMachine,
   registerTelegramWebhook,
   type OutboundImCreds,
-} from "@/lib/community/bot-im.server"
+} from "@/lib/community/server/bot-im.server"
 
 async function getBotMachineContext(
   db: ReturnType<typeof getPrimaryDb>,

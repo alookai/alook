@@ -22,7 +22,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   user: { getUserInternal: vi.fn().mockResolvedValue({ id: "u_target", isBot: false, ownerUserId: null, deletedAt: null, }) },
 }))
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   publishServerMemberLeaves: (...args: unknown[]) => mockPublishLeaves(...args),
   fanOutToServerMembers: (...a: unknown[]) => mockFanOut(...a),
   broadcastToUserSafe: (...a: unknown[]) => mockBroadcastToUserSafe(...a),

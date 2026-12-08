@@ -5,10 +5,10 @@ import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query"
 import { RuntimeModelDiscoveryResultSchema } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
-import { handleRuntimeModels, type RuntimeModelsState } from "./community-ws/presence-machine-events"
+import { handleRuntimeModels, type RuntimeModelsState } from "@/lib/community/ws/presence-machine-events"
 import { useCommunityMutationOrigin } from "./community-origin"
 
-export type { RuntimeModelsState } from "./community-ws/presence-machine-events"
+export type { RuntimeModelsState } from "@/lib/community/ws/presence-machine-events"
 
 export function useRuntimeModels(machineId: string, runtimeId: string) {
   const queryClient = useQueryClient()

@@ -5,9 +5,9 @@ import { writeError } from "@/lib/middleware/helpers"
 import { resolveChannelLeaveTarget } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS, isGroupDm, isThread } from "@alook/shared"
-import { broadcastToUserSafe } from "@/lib/community/fanout"
-import { requireChannelAccess } from "@/lib/community/permissions"
-import { postGroupDmSystemMessage } from "@/lib/community/group-dm"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
+import { requireChannelAccess } from "@/lib/community/server/permissions.server"
+import { postGroupDmSystemMessage } from "@/lib/community/server/group-dm.server"
 
 /**
  * Remove a member from a private access unit (channel).

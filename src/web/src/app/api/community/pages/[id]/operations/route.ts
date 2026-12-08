@@ -3,8 +3,8 @@ import { AlookPageOperationSchema, queries, readBoundedJsonRequest } from "@aloo
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { getPrimaryDb } from "@/lib/db"
-import { pageAccessRole } from "@/lib/community/page-access.server"
-import { fetchPageHost, pageHostOrigin } from "@/lib/community/page-viewer.server"
+import { pageAccessRole } from "@/lib/community/server/page-access.server"
+import { fetchPageHost, pageHostOrigin } from "@/lib/community/server/page-viewer.server"
 
 export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
   const bot = requireBot(ctx.actor)

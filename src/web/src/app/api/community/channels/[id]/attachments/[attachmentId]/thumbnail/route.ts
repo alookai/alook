@@ -4,7 +4,7 @@ import { createLogger } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
-import { authorizeAttachment } from "@/lib/community/attachment-authorization"
+import { authorizeAttachment } from "@/lib/community/server/attachment-authorization.server"
 import { ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "@/lib/community/storage"
 import { withR2Retry } from "@/lib/community/r2-retry"
 

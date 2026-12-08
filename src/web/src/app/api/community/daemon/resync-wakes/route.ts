@@ -4,7 +4,7 @@ import { queries, dispatchOneUnreadWake, withD1Retry } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { wsDoFetch } from "@/lib/broadcast"
 import { log } from "@/lib/logger"
-import { resyncSystemPrivateInboxForBots } from "@/lib/community/bot-webhook.server"
+import { resyncSystemPrivateInboxForBots } from "@/lib/community/server/bot-webhook.server"
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"
 
 /**

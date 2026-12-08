@@ -10,7 +10,7 @@ import { clearAllPersistedCaches } from "@/lib/query-persister"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCanonicalChannelsById, useCanonicalMessagesById } from "@/lib/community-db/projections"
 import { captureCommunityLiveSnapshotToken, projectCommunityWsEventToDb, publishCommunityForumSidebar } from "@/lib/community-db/sync"
-import { dispatchCommunityWsEvent } from "../community-ws/registry"
+import { dispatchCommunityWsEvent } from "@/lib/community/ws/registry"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import { useDeleteForumThread } from "./forum"
 const api = vi.hoisted(() => vi.fn())

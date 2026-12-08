@@ -30,7 +30,7 @@ vi.mock("@/lib/middleware/community-actor", () => ({
   } }),
 }))
 
-vi.mock("@/lib/community/create-channels", () => ({
+vi.mock("@/lib/community/server/create-channels.server", () => ({
   createServerChannelForUser: (...a: unknown[]) => mockCreateServerChannel(...a),
   createDmForUser: (...a: unknown[]) => mockCreateDm(...a),
   createThreadForUser: (...a: unknown[]) => mockCreateThread(...a),

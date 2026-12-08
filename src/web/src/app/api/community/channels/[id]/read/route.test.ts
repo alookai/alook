@@ -34,7 +34,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
 
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastToUserSafe: (...args: unknown[]) => mockBroadcastToUserSafe(...args),
 }))
 

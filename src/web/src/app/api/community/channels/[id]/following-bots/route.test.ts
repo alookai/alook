@@ -7,7 +7,7 @@ vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-har
 const mockRequireMessageSurfaceAccess = vi.fn()
 const mockListFollowingBotsForChannel = vi.fn()
 
-vi.mock("@/lib/community/permissions", () => ({
+vi.mock("@/lib/community/server/permissions.server", () => ({
   requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args),
 }))
 

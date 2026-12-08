@@ -11,7 +11,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityChannel: { getDirectChildThreadsByIds: (...args: unknown[]) => mockGetDirectChildThreadsByIds(...args) },
   communityThread: { listParticipantsForChannels: (...args: unknown[]) => mockListParticipantsForChannels(...args) },
 }))
-vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args) }))
+vi.mock("@/lib/community/server/permissions.server", () => ({ requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args) }))
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "user_1" }))
 
 import { POST } from "./route"

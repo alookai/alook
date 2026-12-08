@@ -40,7 +40,7 @@ import {
   verifyStandardWebhookSignature,
   verifyStripeWebhookSignature,
   verifyVercelWebhookSignature,
-} from "@/lib/community/bot-webhook.server"
+} from "@/lib/community/server/bot-webhook.server"
 import {
   decryptFeishuPayload,
   decryptOutboundImCreds,
@@ -59,8 +59,8 @@ import {
   verifyFeishuSignature,
   verifyTelegramSecretToken,
   type ParsedInboundImMessage,
-} from "@/lib/community/bot-im.server"
-import { storeBotInboundAttachment } from "@/lib/community/upload"
+} from "@/lib/community/server/bot-im.server"
+import { storeBotInboundAttachment } from "@/lib/community/server/upload.server"
 
 function parseJsonBody(text: string): { ok: true; value: unknown } | { ok: false } {
   try {

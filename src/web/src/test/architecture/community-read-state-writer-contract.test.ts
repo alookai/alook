@@ -141,7 +141,7 @@ describe("human account read-state writer contract", () => {
     const route = source("src/web/src/app/api/community/channels/[id]/messages/route.ts")
     expect(route).toContain("return handleBotSend(db, ctx.actor.userId, ctx.env, raw)")
     expect(route).toContain("return handleHumanSend(db, ctx.actor.userId, ctx.env, { id: pathId }, raw,")
-    const sender = source("src/web/src/lib/community/message-send.server.ts")
+    const sender = source("src/web/src/lib/community/server/message-send.server.ts")
     expect(sender.match(/authorKind: "human"/g)).toHaveLength(2)
     expect(sender.match(/authorKind: "bot"/g)).toHaveLength(2)
 

@@ -6,7 +6,7 @@ import { reconcileBilling } from "./billing/reconcile"
 import {
   communityMediaCleanupErrorCategory,
   deleteCommunityMediaObjects,
-} from "./community/community-media-cleanup"
+} from "./community/server/community-media-cleanup.server"
 
 const log = createLogger({ service: "account-maintenance" })
 const billingCursorKey = "account-maintenance:billing-cursor"

@@ -36,7 +36,7 @@ vi.mock("@/lib/community/last-community-route", () => ({
 import { useChannelRouteModel } from "./use-channel-route-model"
 import { channelMetadataOptions } from "@/lib/community/channel-metadata"
 import { retireCommunityChannelReading } from "@/lib/community-db/sync"
-import { reconcileCommunityWsReconnect } from "./community-ws/reconnect"
+import { reconcileCommunityWsReconnect } from "@/lib/community/ws/reconnect"
 
 let current!: ReturnType<typeof useChannelRouteModel>
 let renderer: ReturnType<typeof render> | undefined

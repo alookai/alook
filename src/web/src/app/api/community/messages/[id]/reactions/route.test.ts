@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/db", () => ({ getDb: () => ({}) }))
-vi.mock("@/lib/community/reaction-access", () => ({
+vi.mock("@/lib/community/server/reaction-access.server", () => ({
   authorizeReaction: (...args: unknown[]) => mocks.authorize(...args),
 }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({

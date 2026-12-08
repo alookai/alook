@@ -10,7 +10,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { ingestServers, ingestServerDetail, captureCommunityLiveSnapshotToken, publishCommunityCreatedChannel } from "@/lib/community-db/sync"
 import { useServer, useServers } from "../use-servers"
 import { createOwnerServerDeleteRouteToken, observeOwnerServerDeleteRouteCommit, claimOwnerServerDeleteNavigation, claimOwnerServerDeleteScopeFlush, isOwnerServerDeleteRouteProtected } from "@/lib/community/eject-server"
-import { flushOwnerServerDeleteRouteCommit } from "../community-ws/scope-eviction"
+import { flushOwnerServerDeleteRouteCommit } from "@/lib/community/ws/scope-eviction"
 import { useLeaveServer, useDeleteServer, useUpdateServer, useCreateServer, useUploadServerIcon } from "./servers"
 
 const api = vi.hoisted(() => vi.fn())

@@ -20,8 +20,8 @@ vi.mock("@/lib/middleware/auth", () => ({
   resolveHumanAuth: async () => NextResponse.json({ error: "unauthorized" }, { status: 401 }),
   humanAuthPolicy: {},
 }))
-vi.mock("@/lib/community/create-bot.server", () => ({ createBotForUser: vi.fn() }))
-vi.mock("@/lib/community/bots.server", () => ({ readCommunityBots: vi.fn(), tokenUsageDayWindow: vi.fn() }))
+vi.mock("@/lib/community/server/create-bot.server", () => ({ createBotForUser: vi.fn() }))
+vi.mock("@/lib/community/server/bots.server", () => ({ readCommunityBots: vi.fn(), tokenUsageDayWindow: vi.fn() }))
 
 import { GET } from "./route"
 

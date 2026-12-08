@@ -3,7 +3,7 @@ vi.mock("@/lib/broadcast", () => ({ broadcastToUser: vi.fn(async () => {}) }))
 import { describe, expect, it, vi } from "vitest"
 import type Stripe from "stripe"
 vi.mock("@/lib/community/bot-push", () => ({ pushBotEventToMachine: vi.fn() }))
-vi.mock("@/lib/community/fanout", () => ({ fanOutPresenceUpdate: vi.fn() }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ fanOutPresenceUpdate: vi.fn() }))
 import { projectSubscription } from "./reconcile"
 
 const catalog = [

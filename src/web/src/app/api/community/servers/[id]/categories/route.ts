@@ -11,9 +11,9 @@ import {
   MAX_CATEGORY_NAME_LENGTH,
   WS_EVENTS,
 } from "@alook/shared"
-import { fanOutToServerMembers } from "@/lib/community/fanout"
-import { requireServerAdmin, requireServerMember } from "@/lib/community/permissions"
-import { readCommunityServerCategoryRows } from "@/lib/community/server-directory.server"
+import { fanOutToServerMembers } from "@/lib/community/server/fanout.server"
+import { requireServerAdmin, requireServerMember } from "@/lib/community/server/permissions.server"
+import { readCommunityServerCategoryRows } from "@/lib/community/server/server-directory.server"
 
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const serverId = ctx.params?.id

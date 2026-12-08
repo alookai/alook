@@ -3,7 +3,7 @@ import { queries, WS_EVENTS } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON } from "@/lib/middleware/helpers"
-import { broadcastToUserSafe } from "@/lib/community/fanout"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 
 export const POST = withAuth(humanAuthPolicy, async (_req, ctx) => {
   const db = getPrimaryDb(ctx.env.DB)

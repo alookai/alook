@@ -28,8 +28,8 @@ vi.mock("@/lib/middleware/auth", () => ({
   } },
 }))
 
-vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: vi.fn() }))
-vi.mock("@/lib/community/permissions", () => ({ requireNotBlocked: vi.fn(async () => ({ ok: true })) }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ broadcastToUserSafe: vi.fn() }))
+vi.mock("@/lib/community/server/permissions.server", () => ({ requireNotBlocked: vi.fn(async () => ({ ok: true })) }))
 
 import { POST as requestPost } from "./request/route"
 import { POST as acceptPost } from "./[id]/accept/route"

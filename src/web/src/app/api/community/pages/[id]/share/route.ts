@@ -4,7 +4,7 @@ import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { getPrimaryDb } from "@/lib/db"
-import { buildPublicShareUrl, invalidatePageHostAccess } from "@/lib/community/page-viewer.server"
+import { buildPublicShareUrl, invalidatePageHostAccess } from "@/lib/community/server/page-viewer.server"
 
 const headers = { "Cache-Control": "private, no-store" }
 

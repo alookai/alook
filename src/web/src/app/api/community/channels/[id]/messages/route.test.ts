@@ -175,13 +175,13 @@ vi.mock("@alook/shared", async () => {
   }
 })
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToChannel: (...a: unknown[]) => mockFanOutToChannel(...a),
   fanOutToUsers: (...a: unknown[]) => mockFanOutToUsers(...a),
   broadcastToUserSafe: (...a: unknown[]) => mockBroadcastToUserSafe(...a),
 }))
 
-vi.mock("@/lib/community/message-dispatcher", () => ({
+vi.mock("@/lib/community/server/message-dispatcher.server", () => ({
   dispatchCommittedMessage: (...a: unknown[]) => mockDispatchCommittedMessage(...a),
 }))
 

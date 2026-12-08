@@ -6,19 +6,19 @@ import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { getConditionalMediaResponse } from "@/lib/community/r2-conditional-media"
-import { handleBotAvatarUpload } from "@/lib/community/upload"
+import { handleBotAvatarUpload } from "@/lib/community/server/upload.server"
 import {
   ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
   buildBotAvatarKey,
   botAvatarUrl,
   isOwnedBotAvatarObjectKey,
 } from "@/lib/community/storage"
-import { persistUploadedBotAvatar } from "@/lib/community/bot-avatar-persistence"
+import { persistUploadedBotAvatar } from "@/lib/community/server/bot-avatar-persistence.server"
 import {
   ensureAvatarAliasPresent,
   scheduleAvatarMediaReconciliation,
-} from "@/lib/community/avatar-media-reconciliation"
-import { fanOutIdentityUpdate } from "@/lib/community/fanout"
+} from "@/lib/community/server/avatar-media-reconciliation.server"
+import { fanOutIdentityUpdate } from "@/lib/community/server/fanout.server"
 
 const log = createLogger({ service: "community-bot-avatar-route" })
 const PRIVATE_NO_STORE = "private, no-store"

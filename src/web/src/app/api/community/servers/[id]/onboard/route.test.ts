@@ -53,11 +53,11 @@ vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-har
 vi.mock("@/lib/community/bot-push", () => ({
   pushBotEventToMachine: (...args: unknown[]) => mocks.push(...args),
 }))
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToServerMembers: (...args: unknown[]) => mocks.fanOutServer(...args),
   broadcastToUserSafe: (...args: unknown[]) => mocks.broadcastToUser(...args),
 }))
-vi.mock("@/lib/community/message-handler", () => ({
+vi.mock("@/lib/community/server/message-handler.server", () => ({
   createCommunityMessage: (...args: unknown[]) => mocks.createMessage(...args),
 }))
 vi.mock("@/lib/community/storage", () => ({ canonicalUserImage: () => null }))

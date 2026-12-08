@@ -5,8 +5,8 @@ import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS, isThread, PARTICIPANT_SOURCE } from "@alook/shared"
-import { fanOutToUsers } from "@/lib/community/fanout"
-import { requireChannelAccess } from "@/lib/community/permissions"
+import { fanOutToUsers } from "@/lib/community/server/fanout.server"
+import { requireChannelAccess } from "@/lib/community/server/permissions.server"
 
 // GET (the participant-list READ) was retired: the unified `/members` endpoint
 // now serves the notify set in the canonical `MappedMember` shape, and the

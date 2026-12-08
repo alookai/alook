@@ -3,8 +3,8 @@ import { queries, ServerSetupDecisionSchema, WS_EVENTS } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError, parseBody } from "@/lib/middleware/helpers"
-import { completeServerSetupApproval, serverSetupFailure } from "@/lib/community/server-setup.server"
-import { broadcastToUserSafe } from "@/lib/community/fanout"
+import { completeServerSetupApproval, serverSetupFailure } from "@/lib/community/server/server-setup.server"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 
 export const PATCH = withAuth(communityActorPolicy(), async (req, ctx) => {
   if (ctx.actor.kind !== "human" || ctx.actor.isBot) return writeError("Only the human owner can decide", 403)

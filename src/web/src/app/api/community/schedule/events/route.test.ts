@@ -22,10 +22,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 vi.mock("@/lib/broadcast", () => ({ wsDoFetch: (...args: unknown[]) => mocks.wsDoFetch(...args) }))
-vi.mock("@/lib/community/resolve-message-ref", () => ({
+vi.mock("@/lib/community/server/resolve-message-ref.server", () => ({
   resolveMessageRefForBot: (...args: unknown[]) => mocks.resolveMessageRefForBot(...args),
 }))
-vi.mock("@/lib/community/permissions", () => ({
+vi.mock("@/lib/community/server/permissions.server", () => ({
   requireDMAccess: (...args: unknown[]) => mocks.requireDMAccess(...args),
   requireChannelMember: (...args: unknown[]) => mocks.requireChannelMember(...args),
   requireMessageSurfaceAccess: (...args: unknown[]) => mocks.requireMessageSurfaceAccess(...args),

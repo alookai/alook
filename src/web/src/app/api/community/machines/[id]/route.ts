@@ -7,9 +7,9 @@ import { projectMachineBackends, queries, WS_EVENTS } from "@alook/shared"
 import type { CommunityWsEvent } from "@alook/shared"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
-import { broadcastToUserSafe, fanOutToServerMembers } from "@/lib/community/fanout"
+import { broadcastToUserSafe, fanOutToServerMembers } from "@/lib/community/server/fanout.server"
 import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/machine-disconnect"
-import { scheduleCommunityMediaCleanup } from "@/lib/community/community-media-cleanup"
+import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
 import { buildBotAvatarKey, isOwnedBotAvatarObjectKey } from "@/lib/community/storage"
 
 export const DELETE = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {

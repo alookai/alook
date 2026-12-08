@@ -219,7 +219,7 @@ describe("useSendMessage — happy path", () => {
       const pending = startMutation({ serverId: scope.serverId, channelId: scope.id,
         content: "hi", nonce: "n1", replyToId: replyTo.id, attachments: [attachment] })
       await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1))
-      const { dispatchCommunityWsEvent } = await import("@/hooks/community/community-ws/registry")
+      const { dispatchCommunityWsEvent } = await import("@/lib/community/ws/registry")
       const { getMessageStreamState } = await import("@/test/community-query-owner")
       const { materializeMessageStream } = await import("@/lib/community/message-stream")
       const older = messageResourceFixture({ id: "older", channelId: scope.id, seq: 1, content: "anchor", authorId: "peer", createdAt: "2026-08-07T09:00:00.000Z" })
@@ -1256,7 +1256,7 @@ describe("confirmed send failures", () => {
     canonicalRegistry.runtime.ui.actions.subscribe({ channelId: scope.id })
     apiFetchMock.mockImplementationOnce(async () => {
       if (stage === "ws") {
-        const { dispatchCommunityWsEvent } = await import("@/hooks/community/community-ws/registry")
+        const { dispatchCommunityWsEvent } = await import("@/lib/community/ws/registry")
         dispatchCommunityWsEvent({ profiles: messageProfilesFixture([{ ...confirmed, authorName: "Me", authorAvatar: "M", authorAvatarVersion: 0, createdAt: "2026-08-07T10:00:00.000Z" }]), type: "community:message.create", serverId: scope.serverId, channelId: scope.id,
           message: { ...confirmed, authorName: "Me", authorAvatar: "M", authorAvatarVersion: 0, createdAt: "2026-08-07T10:00:00.000Z" } }, {
           deliveryMode: "single", queryClient: capturedQc, communityStore: canonicalRegistry.runtime.ui, wsStore: canonicalRegistry.runtime.ws,

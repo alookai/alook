@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
-import { handleScheduleChanged } from "@/hooks/community/community-ws/schedule-events"
+import { handleScheduleChanged } from "@/lib/community/ws/schedule-events"
 import { communityKeys } from "@/lib/query-keys"
 import { messageResourceFixture, singleMessageReadFixture } from "@/test/community-resource-fixtures"
 import {

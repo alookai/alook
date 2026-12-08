@@ -30,7 +30,7 @@ const { state, fanOut } = vi.hoisted(() => ({
 vi.mock("@/lib/middleware/auth", () => ({
   humanAuthPolicy: { resolve: async (request: NextRequest) => ({ context: { userId: state.userId, email: "pin-access@example.test", env: { DB: state.binding } as Env } }) },
 }))
-vi.mock("@/lib/community/fanout", () => ({ fanOutToChannel: fanOut }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ fanOutToChannel: fanOut }))
 
 import { GET, POST } from "./route"
 import { DELETE } from "./[messageId]/route"

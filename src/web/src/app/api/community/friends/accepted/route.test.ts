@@ -3,7 +3,7 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/share
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
-vi.mock("@/lib/community/attention-resources.server", () => ({ readCommunityResourceBundle: async (_db: unknown, viewerId: string, { profileIds }: { profileIds: string[] }) => resourceBundleFixture({ viewerId, profiles: profileIds.map(id => ({ id, name: id === "u2" ? "Gus" : "Lindsay", discriminator: id === "u2" ? "1337" : "0007", avatar: null, avatarVersion: 0, statusEmoji: id === "u2" ? "🎧" : null, statusText: id === "u2" ? "Vibing" : null })) }) }))
+vi.mock("@/lib/community/server/attention-resources.server", () => ({ readCommunityResourceBundle: async (_db: unknown, viewerId: string, { profileIds }: { profileIds: string[] }) => resourceBundleFixture({ viewerId, profiles: profileIds.map(id => ({ id, name: id === "u2" ? "Gus" : "Lindsay", discriminator: id === "u2" ? "1337" : "0007", avatar: null, avatarVersion: 0, statusEmoji: id === "u2" ? "🎧" : null, statusText: id === "u2" ? "Vibing" : null })) }) }))
 
 const listFriends = vi.fn()
 const getMember = vi.fn()

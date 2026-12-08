@@ -24,15 +24,15 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityDeleteMedia: { deleteServerWithMedia: (...a: unknown[]) => mockDeleteServerWithMedia(...a) },
 }))
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToServerMembers: (...a: unknown[]) => mockFanOut(...a),
   fanOutToUsers: (...a: unknown[]) => mockFanOutToUsers(...a),
   broadcastDeliveriesSafe: (...a: unknown[]) => mockBroadcastDeliveriesSafe(...a),
 }))
 
-vi.mock("@/lib/community/community-media-cleanup", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/community/community-media-cleanup")>(
-    "@/lib/community/community-media-cleanup",
+vi.mock("@/lib/community/server/community-media-cleanup.server", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/community/server/community-media-cleanup.server")>(
+    "@/lib/community/server/community-media-cleanup.server",
   )
   return {
     ...actual,

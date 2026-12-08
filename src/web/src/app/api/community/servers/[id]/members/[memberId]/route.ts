@@ -1,4 +1,4 @@
-import { publishServerMemberLeaves } from "@/lib/community/fanout"
+import { publishServerMemberLeaves } from "@/lib/community/server/fanout.server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
@@ -13,8 +13,8 @@ import {
   ASSIGNABLE_ROLES,
   WS_EVENTS,
 } from "@alook/shared"
-import { fanOutToServerMembers } from "@/lib/community/fanout"
-import { requireServerAdmin } from "@/lib/community/permissions"
+import { fanOutToServerMembers } from "@/lib/community/server/fanout.server"
+import { requireServerAdmin } from "@/lib/community/server/permissions.server"
 
 export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const serverId = ctx.params?.id

@@ -5,7 +5,7 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError } from "@/lib/middleware/helpers"
 import { writeFollowingBotsByChannel } from "@/lib/middleware/route-guards"
 import { getDb } from "@/lib/db"
-import { requireServerMember } from "@/lib/community/permissions"
+import { requireServerMember } from "@/lib/community/server/permissions.server"
 
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const serverId = ctx.params?.id

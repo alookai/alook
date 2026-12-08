@@ -4,7 +4,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { machineAuthPolicy } from "@/lib/middleware/community-daemon-auth"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"
-import { broadcastBotAuditEvent } from "@/lib/community/bot-webhook.server"
+import { broadcastBotAuditEvent } from "@/lib/community/server/bot-webhook.server"
 
 export const POST = withAuth(machineAuthPolicy, async (req: NextRequest, ctx) => {
   const [body, parseErr] = await parseBody(req, DaemonImDeliveryReportSchema)

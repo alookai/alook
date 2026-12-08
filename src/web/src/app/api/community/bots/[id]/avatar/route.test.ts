@@ -20,20 +20,20 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityBot: { getBotOwnedBy: (...a: unknown[]) => mockGetBotOwnedBy(...a), getLiveBotAvatar: (...a: unknown[]) => mockGetLiveBotAvatar(...a) },
 }))
 
-vi.mock("@/lib/community/upload", () => ({
+vi.mock("@/lib/community/server/upload.server", () => ({
   handleBotAvatarUpload: (...a: unknown[]) => mockHandleBotAvatarUpload(...a),
 }))
 
-vi.mock("@/lib/community/bot-avatar-persistence", () => ({
+vi.mock("@/lib/community/server/bot-avatar-persistence.server", () => ({
   persistUploadedBotAvatar: (...a: unknown[]) => mockPersistUploadedBotAvatar(...a),
 }))
 
-vi.mock("@/lib/community/avatar-media-reconciliation", () => ({
+vi.mock("@/lib/community/server/avatar-media-reconciliation.server", () => ({
   ensureAvatarAliasPresent: (...a: unknown[]) => mockEnsureAvatarAliasPresent(...a),
   scheduleAvatarMediaReconciliation: (...a: unknown[]) => mockScheduleAvatarMediaReconciliation(...a),
 }))
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutIdentityUpdate: (...a: unknown[]) => mockFanOutIdentityUpdate(...a),
 }))
 

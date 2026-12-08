@@ -1,15 +1,15 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityChannelResourceFromStorage } from "@alook/shared"
 import { FORUM_SIDEBAR_MAX_PER_PARENT, FORUM_SIDEBAR_ACTIVE_WITHIN, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS, BUSINESS_SCHEMA_VERSION, CommunityForumSidebarChannelSummarySchema, CommunityForumSidebarEnvelopeSchema } from "@alook/shared"
-import { readCommunityResourceBundle } from "@/lib/community/attention-resources.server"
+import { readCommunityResourceBundle } from "@/lib/community/server/attention-resources.server"
 import { NextResponse, NextRequest } from "next/server"
 import { supportsSidebarThreads } from "@/lib/community/forum-sidebar"
 import { getDb } from "@/lib/db"
 import { compareAsciiSqliteBinary, GROUP_SERVER, parseNameAndTag, queries } from "@alook/shared"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
-import { buildGroupDmChannelGroups, buildServerChannelGroups } from "@/lib/community/list-channels"
-import { requireServerMember } from "@/lib/community/permissions"
-import { readCommunityServerChannelRows } from "@/lib/community/server-directory.server"
+import { buildGroupDmChannelGroups, buildServerChannelGroups } from "@/lib/community/server/list-channels.server"
+import { requireServerMember } from "@/lib/community/server/permissions.server"
+import { readCommunityServerChannelRows } from "@/lib/community/server/server-directory.server"
 
 /**
  * Member-scoped bot resolution masks inaccessible servers as404. Channel

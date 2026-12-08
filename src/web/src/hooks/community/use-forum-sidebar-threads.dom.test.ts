@@ -451,7 +451,7 @@ describe("forum sidebar canonical projection", () => {
     apiFetchMock.mockImplementation((path: string) => path.includes("/messages?entry=1&window=tail")
       ? new Promise(resolve => { resolveMetadata = resolve })
       : refresh === "failed" ? Promise.reject(new Error("Sidebar unavailable")) : new Promise(() => {}))
-    const { dispatchCommunityWsEvent } = await import("./community-ws/registry")
+    const { dispatchCommunityWsEvent } = await import("@/lib/community/ws/registry")
     await act(async () => {
       dispatchCommunityWsEvent({ type: "community:channel.child_update", channelId: "post-1", parentChannelId: "forum-1", changes: { tags: ["bug"] } }, {
         contract: BUSINESS_SCHEMA_VERSION, deliveryMode: "single", queryClient, communityStore: registry.runtime.ui, wsStore: registry.runtime.ws,

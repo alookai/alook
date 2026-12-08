@@ -16,7 +16,7 @@ import { publishCommunityServerFields, publishCommunityServerMembershipRemoval, 
 import {
   evictServerChannelScopes,
   flushOwnerServerDeleteAfterSuccess,
-} from "@/hooks/community/community-ws/scope-eviction"
+} from "@/lib/community/ws/scope-eviction"
 import { beginOwnerServerDelete, cancelOwnerServerDelete, commitOwnerServerDelete } from "@/lib/community/eject-server"
 
 export type CreateServerArgs = { name: string }

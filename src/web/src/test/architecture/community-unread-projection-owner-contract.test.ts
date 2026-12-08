@@ -26,7 +26,7 @@ describe("community unread projection owner contract", () => {
     const schema = source("src/web/src/lib/community-db/schema.ts")
     expect(schema).not.toMatch(/(?:unread|baseUnread|lastUnreadSeq|mentions): z\./)
     expect(source("src/web/src/hooks/community/read-coordinator.ts")).toContain("publishCommunityConversationReadState")
-    expect(source("src/web/src/hooks/community/community-ws/read-state-reconciliation.ts")).not.toContain("setTimeout")
+    expect(source("src/web/src/lib/community/ws/read-state-reconciliation.ts")).not.toContain("setTimeout")
   })
 
   it("keeps dot components presentation-only", () => {

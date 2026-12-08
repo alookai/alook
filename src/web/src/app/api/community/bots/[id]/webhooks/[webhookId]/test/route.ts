@@ -8,7 +8,7 @@ import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import {
   dispatchBotWebhookDelivery,
   toBotWebhookDelivery,
-} from "@/lib/community/bot-webhook.server"
+} from "@/lib/community/server/bot-webhook.server"
 
 export const POST = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const botId = ctx.params?.id as string

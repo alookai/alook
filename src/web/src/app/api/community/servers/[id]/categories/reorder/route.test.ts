@@ -10,7 +10,7 @@ const { getMember, getCategoriesByIds, reorderCategories, fanOut } = vi.hoisted(
 
 vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ env: {} }))
-vi.mock("@/lib/community/fanout", () => ({ fanOutToServerMembers: fanOut }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ fanOutToServerMembers: fanOut }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMember: { getMember },
   communityCategory: { getCategoriesByIds, reorderCategories },

@@ -4,7 +4,7 @@ import { parseNameAndTag, queries, WS_EVENTS } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, type BotActor, type CommunityActor } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
-import { broadcastToUserSafe } from "@/lib/community/fanout"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 
 const REF_PLACEHOLDER_ID = "resolve"
 

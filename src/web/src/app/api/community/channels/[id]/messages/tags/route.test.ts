@@ -5,7 +5,7 @@ vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 const mockRequireChannelAccess = vi.fn()
 const mockListDistinctTagsForChannel = vi.fn()
 
-vi.mock("@/lib/community/permissions", () => ({
+vi.mock("@/lib/community/server/permissions.server", () => ({
   requireChannelAccess: (...args: unknown[]) => mockRequireChannelAccess(...args),
 }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({

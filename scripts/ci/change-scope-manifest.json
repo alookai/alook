@@ -243,7 +243,7 @@
       ]
     },
     {
-      "root": "src/web/src/lib/community/public-page-html.server.ts",
+      "root": "src/web/src/lib/community/server/public-page-html.server.ts",
       "linux_suites": [
         "page-host"
       ]
@@ -255,7 +255,7 @@
       ]
     },
     {
-      "root": "src/web/src/lib/community/page-viewer.server.ts",
+      "root": "src/web/src/lib/community/server/page-viewer.server.ts",
       "linux_suites": [
         "page-host"
       ]
@@ -447,7 +447,8 @@
           "src/web/src/components/community/channels/create-forum-thread",
           "src/web/src/components/community/channels/forum-",
           "src/web/src/hooks/community/use-forum-",
-          "src/web/src/lib/community/forum-"
+          "src/web/src/lib/community/forum-",
+          "src/web/src/lib/community/server/forum-"
         ],
         "specs": [
           "09-forum-thread.spec.ts",

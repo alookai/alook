@@ -37,7 +37,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityServer: { getServer: (...a: unknown[]) => mockGetServer(...a) },
 }))
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToServerMembers: (...a: unknown[]) => mockFanOutToServerMembers(...a),
   broadcastToUserSafe: (...a: unknown[]) => mockBroadcastToUserSafe(...a),
 }))

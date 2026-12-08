@@ -6,7 +6,7 @@ const queryPort = { diagnosticQueries: true };
 const createQueryPort = vi.fn(() => queryPort);
 const createService = vi.fn(() => ({ upload: vi.fn(), fail }));
 
-vi.mock("@/lib/community/diagnostic-upload", () => ({
+vi.mock("@/lib/community/server/diagnostic-upload.server", () => ({
   createDiagnosticUploadQueryPort: (...args: unknown[]) => createQueryPort(...args),
   createDiagnosticUploadService: (...args: unknown[]) => createService(...args),
 }));

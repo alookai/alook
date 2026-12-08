@@ -75,7 +75,7 @@ vi.mock("@/lib/community/bot-push", () => ({
 vi.mock("@/lib/broadcast", () => ({
   broadcastToUser: vi.fn(),
 }))
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToServerMembers: (...a: unknown[]) => mockFanOutToServerMembers(...a),
   fanOutProfileUpdate: (...a: unknown[]) => mockFanOutProfileUpdate(...a),
 }))

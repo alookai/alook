@@ -4,7 +4,7 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { queries } from "@alook/shared"
-import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
+import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 
 export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   let body: { channelId?: unknown; ids?: unknown; firstInChannelIds?: unknown }

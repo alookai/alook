@@ -5,10 +5,10 @@ const mockRequireMessageSurfaceAccess = vi.fn()
 const mockRequireMessageSurfaceCommunicationAccess = vi.fn()
 const mockRequireMessageBearingSurface = vi.fn()
 
-vi.mock("./resolve-ref", () => ({
+vi.mock("./server/resolve-ref.server", () => ({
   resolveTargetForMember: (...a: unknown[]) => mockResolveTargetForMember(...a),
 }))
-vi.mock("./permissions", () => ({
+vi.mock("./server/permissions.server", () => ({
   requireMessageSurfaceAccess: (...a: unknown[]) => mockRequireMessageSurfaceAccess(...a),
   requireMessageSurfaceCommunicationAccess: (...a: unknown[]) =>
     mockRequireMessageSurfaceCommunicationAccess(...a),

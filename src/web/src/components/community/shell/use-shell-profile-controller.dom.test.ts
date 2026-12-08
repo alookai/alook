@@ -89,7 +89,7 @@ vi.mock("@/components/community/social/profile-lookup", async (original) => ({
   resolveProfileContextLabel: () => "Server member",
 }))
 vi.mock("@/lib/query-persister", () => ({ clearPersistedCache: mocks.clearCache }))
-vi.mock("@/hooks/community/community-ws/read-state-reconciliation", () => ({
+vi.mock("@/lib/community/ws/read-state-reconciliation", () => ({
   disposeAccountReadStateReconciliation: mocks.disposeReconciliation,
 }))
 vi.mock("@/hooks/community/read-coordinator", () => ({

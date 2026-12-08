@@ -16,10 +16,10 @@ import {
   WS_EVENTS,
   slugify,
 } from "@alook/shared"
-import { broadcastDeliveriesSafe, fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/fanout"
-import { requireChannelAccess, requireMessageSurfaceAccess } from "@/lib/community/permissions"
-import { writeCommunityChannelRead } from "@/lib/community/read-contract"
-import { parseGroupDmName, postGroupDmSystemMessage } from "@/lib/community/group-dm"
+import { broadcastDeliveriesSafe, fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
+import { requireChannelAccess, requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
+import { writeCommunityChannelRead } from "@/lib/community/server/read-contract.server"
+import { parseGroupDmName, postGroupDmSystemMessage } from "@/lib/community/server/group-dm.server"
 
 export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const channelId = ctx.params?.id

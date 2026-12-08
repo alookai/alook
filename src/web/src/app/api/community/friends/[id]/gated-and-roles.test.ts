@@ -56,7 +56,7 @@ vi.mock("@/lib/middleware/community-actor", () => ({
   }),
 }))
 
-vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: (...a: unknown[]) => broadcastToUserSafe(...a) }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ broadcastToUserSafe: (...a: unknown[]) => broadcastToUserSafe(...a) }))
 
 import { POST as acceptPost } from "./accept/route"
 import { POST as rejectPost } from "./reject/route"

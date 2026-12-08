@@ -20,7 +20,7 @@ import { captureCommunityLiveSnapshotToken, ingestReadStateSnapshot, publishAcco
 import { currentConversationReadState } from "@/lib/community/conversation-entry"
 import { disposeReadCoordinator, getLocalReadingPosition, getReadCoordinator, READ_COORDINATOR_DEBOUNCE_MS } from "./read-coordinator"
 import type { queries } from "@alook/shared"
-import { disposeAccountReadStateReconciliation } from "./community-ws/read-state-reconciliation"
+import { disposeAccountReadStateReconciliation } from "@/lib/community/ws/read-state-reconciliation"
 import { PERSIST_BUSTER, readCommunityRestoredCollections } from "@/lib/query-persister"
 import { restoreConversationDisplayWindows } from "@/lib/community/restored-conversation-window"
 import { communityKeys } from "@/lib/query-keys"

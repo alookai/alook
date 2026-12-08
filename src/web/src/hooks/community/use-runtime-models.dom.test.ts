@@ -5,7 +5,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityRuntime } from "@/stores/community/runtime"
-import { handleRuntimeModels } from "./community-ws/presence-machine-events"
+import { handleRuntimeModels } from "@/lib/community/ws/presence-machine-events"
 import { useRuntimeModels, type RuntimeModelsState } from "./use-runtime-models"
 import type { MachinesResponse } from "./use-machines"
 

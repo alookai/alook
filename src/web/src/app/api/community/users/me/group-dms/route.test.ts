@@ -38,7 +38,7 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     actor.kind === "bot" ? Response.json({ error: "bots cannot perform this action" }, { status: 403 }) : null,
 }))
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastDeliveriesSafe: vi.fn(async () => {}),
   broadcastToUserSafe: vi.fn(async (userId: string, event: unknown) => {
     state.userEvents.push({ userId, event })
@@ -50,7 +50,7 @@ vi.mock("@/lib/community/fanout", () => ({
   }),
 }))
 
-vi.mock("@/lib/community/message-dispatcher", () => ({
+vi.mock("@/lib/community/server/message-dispatcher.server", () => ({
   dispatchCommittedMessage: vi.fn(async () => {}),
 }))
 
@@ -63,8 +63,8 @@ import { POST as createGroupDm } from "./route"
 import { GET as getChannel, PATCH as patchChannel, DELETE as deleteChannel } from "@/app/api/community/channels/[id]/route"
 import { GET as getMembers, POST as addMembers } from "@/app/api/community/channels/[id]/members/route"
 import { DELETE as removeMember } from "@/app/api/community/channels/[id]/members/[userId]/route"
-import { resolveTargetForMember } from "@/lib/community/resolve-ref"
-import { resolveChannelRefTarget, resolveChannelRefTargetsBatch } from "@/lib/community/channel-ref-target"
+import { resolveTargetForMember } from "@/lib/community/server/resolve-ref.server"
+import { resolveChannelRefTarget, resolveChannelRefTargetsBatch } from "@/lib/community/server/channel-ref-target.server"
 
 const NOW = "2026-12-02T14:00:00.000Z"
 

@@ -28,7 +28,7 @@ import { FORUM_ARCHIVE_TAG } from "@alook/shared"
 import {
   applyForumPostUnitClientEffects,
   type ForumPostUnitIdentity,
-} from "@/hooks/community/community-ws/channel-scope-projection"
+} from "@/lib/community/ws/channel-scope-projection"
 import { collectChannelScopeIds, beginCommunityCommandRevision, publishCommunityCreatedChannel, publishCommunityForumTags, publishCommunityMessages } from "@/lib/community-db/sync"
 import { projectPostedMessage } from "@/lib/community/message-wire"
 import { reconcileForumSidebarArchiveTag } from "../use-forum-sidebar-threads"

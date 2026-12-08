@@ -12,7 +12,7 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityReadState: { markAllDmsRead: (...args: unknown[]) => mocks.markAll(...args) },
 }))
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastToUserSafe: (...args: unknown[]) => mocks.broadcast(...args),
 }))
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ email: "u@example.com" }))

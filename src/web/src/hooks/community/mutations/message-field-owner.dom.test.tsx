@@ -12,7 +12,7 @@ import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import * as projections from "@/lib/community-db/projections"
 import { communityKeys } from "@/lib/query-keys"
 import { useMessage } from "../use-message"
-import { dispatchCommunityWsEvent } from "../community-ws/registry"
+import { dispatchCommunityWsEvent } from "@/lib/community/ws/registry"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 const api = vi.hoisted(() => vi.fn())
 const sdk = vi.hoisted(() => ({ id: "A" }))

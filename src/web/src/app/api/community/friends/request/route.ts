@@ -12,8 +12,8 @@ import type { BotActor, CommunityActor } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { withIdempotency } from "@/lib/middleware/idempotency"
-import { broadcastToUserSafe } from "@/lib/community/fanout"
-import { requireNotBlocked } from "@/lib/community/permissions"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
+import { requireNotBlocked } from "@/lib/community/server/permissions.server"
 
 /**
  * Human requests can auto-accept without owner approval; their handler must
