@@ -845,13 +845,13 @@ function moduleUnitInput(path) {
 export function unitShardCount(plan) {
   if (!plan.jobs.test_linux) return 0
   if (plan.suites.smoke.length > 0) return 1
-  if (plan.full) return 4
+  if (plan.full) return 5
   const webSelected = plan.suites.unit_tasks.includes("@alook/web#test")
   const webFull = webSelected && (
     plan.changes.some((change) => !change.status.startsWith("M"))
     || plan.paths.some((path) => !moduleUnitInput(path))
   )
-  if (webFull) return 4
+  if (webFull) return 5
   if (webSelected && plan.paths.length >= 25) return 2
   return 1
 }

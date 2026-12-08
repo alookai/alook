@@ -20,7 +20,7 @@ const PROJECT_FILE_WEIGHTS = {
   "queue-worker-runtime": 10.0,
   "email-worker-runtime": 10.0,
   "ci-scripts": 4.4,
-  "daemon-node": 5.5,
+  "daemon-node": 3.2,
   "web-dom": 3.7,
   "blog-dom": 3.3,
   "web-contracts": 2.9,
