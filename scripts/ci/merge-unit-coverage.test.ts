@@ -90,11 +90,43 @@ describe("mergeIstanbulCoverageReports", () => {
     expect(merged[onlyShard2].b).toEqual({ "0": [2, 1] })
   })
 
-  it("rejects mismatched instrumentation maps across shards", () => {
-    const path = "/repo/src/shared/src/a.ts"
-    const report1 = { [path]: istanbulFile(path, { "0": 1 }, { "0": 1 }, {}) }
-    const report2 = { [path]: istanbulFile(path, { "0": 1, "1": 1 }, { "0": 1 }, {}) }
-    expect(() => mergeIstanbulCoverageReports([report1, report2], { root: "/repo" })).toThrow("mismatched Istanbul statementMap")
+  it("merges location-aligned statements and branches when shards differ in branch IDs or environment-specific branches", () => {
+    const path = "/repo/src/web/src/lib/community/desktop-system-notification.ts"
+    const locA = { start: { line: 10, column: 2 }, end: { line: 10, column: 20 } }
+    const locB = { start: { line: 15, column: 2 }, end: { line: 15, column: 25 } }
+    const locC = { start: { line: 20, column: 2 }, end: { line: 20, column: 30 } }
+    const report1 = {
+      [path]: {
+        path,
+        statementMap: { "0": locA, "1": locB },
+        fnMap: { "0": { name: "f0", decl: locA, loc: locA } },
+        branchMap: {
+          "0": { type: "if", loc: locA, locations: [locA, locB] },
+          "1": { type: "cond-expr", loc: locC, locations: [locB, locC] },
+        },
+        s: { "0": 2, "1": 0 },
+        f: { "0": 1 },
+        b: { "0": [1, 0], "1": [3, 0] },
+      },
+    }
+    const report2 = {
+      [path]: {
+        path,
+        statementMap: { "0": locB, "1": locA },
+        fnMap: { "0": { name: "f0", decl: locA, loc: locA } },
+        branchMap: {
+          "0": { type: "if", loc: locA, locations: [locA, locB] },
+        },
+        s: { "0": 4, "1": 1 },
+        f: { "0": 2 },
+        b: { "0": [0, 5] },
+      },
+    }
+    const merged = mergeIstanbulCoverageReports([report1, report2], { root: "/repo" })
+    expect(merged[path].s).toEqual({ "0": 3, "1": 4 })
+    expect(merged[path].f).toEqual({ "0": 3 })
+    expect(merged[path].b).toEqual({ "0": [1, 5], "1": [3, 0] })
+    expect(() => mergeIstanbulCoverageReports([{ [path]: { path, s: {} } }], { root: "/repo" })).toThrow("invalid Istanbul")
   })
 })
 

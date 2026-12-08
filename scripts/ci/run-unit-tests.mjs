@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createVitest } from "vitest/node"
@@ -7,12 +7,12 @@ import { validatePlanEnvelope } from "./validate-execution-plan.mjs"
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)))
 const PROJECT_FILE_WEIGHTS = {
-  "web-runtime": 11.5,
+  "web-runtime": 7.5,
   "ws-do-runtime": 5.0,
   "queue-worker-runtime": 10.0,
   "email-worker-runtime": 10.0,
   "ci-scripts": 4.4,
-  "daemon-node": 3.85,
+  "daemon-node": 5.5,
   "web-dom": 3.7,
   "blog-dom": 3.3,
   "web-contracts": 2.9,
@@ -64,7 +64,15 @@ function specRelativeFile(spec, root = ROOT) {
 
 function specWeight(spec, root = ROOT) {
   const file = specRelativeFile(spec, root)
-  return HEAVY_FILE_WEIGHTS[file] ?? PROJECT_FILE_WEIGHTS[spec.project.name] ?? 1.0
+  if (Object.hasOwn(HEAVY_FILE_WEIGHTS, file)) return HEAVY_FILE_WEIGHTS[file]
+  const base = PROJECT_FILE_WEIGHTS[spec.project.name] ?? 1.0
+  if (INTACT_SHARD_PROJECTS.has(spec.project.name)) return base
+  try {
+    const bytes = statSync(spec.moduleId).size
+    return base * (0.7 + 0.3 * Math.min(3, bytes / 8192))
+  } catch {
+    return base
+  }
 }
 
 export function partitionUnitSpecifications(specs, shard, { root = ROOT } = {}) {

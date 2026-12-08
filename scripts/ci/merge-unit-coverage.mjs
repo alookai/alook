@@ -18,15 +18,129 @@ function sortedKeys(record) {
 }
 
 function cloneFileCoverage(entry) {
-  const cloned = {
+  return {
     ...entry,
+    statementMap: { ...entry.statementMap },
+    fnMap: { ...entry.fnMap },
+    branchMap: Object.fromEntries(
+      Object.entries(entry.branchMap).map(([key, branch]) => [key, { ...branch, locations: [...(branch.locations || [])] }]),
+    ),
     s: { ...entry.s },
     f: { ...entry.f },
     b: Object.fromEntries(
       Object.entries(entry.b).map(([key, counts]) => [key, [...counts]]),
     ),
   }
-  return cloned
+}
+
+function locKey(loc) {
+  if (!loc || typeof loc !== "object") return ""
+  return `${loc.start?.line ?? ""}:${loc.start?.column ?? ""}-${loc.end?.line ?? ""}:${loc.end?.column ?? ""}`
+}
+
+function nextNumericKey(record) {
+  let max = -1
+  for (const key of Object.keys(record)) {
+    const parsed = Number(key)
+    if (Number.isInteger(parsed) && parsed > max) max = parsed
+  }
+  return max + 1
+}
+
+function sameKeySet(left, right) {
+  const leftKeys = sortedKeys(left)
+  const rightKeys = sortedKeys(right)
+  if (leftKeys.length !== rightKeys.length) return false
+  for (let i = 0; i < leftKeys.length; i += 1) {
+    if (leftKeys[i] !== rightKeys[i]) return false
+  }
+  return true
+}
+
+function mergeSimpleMap(existingMap, existingCounts, incomingMap, incomingCounts, keyFn) {
+  if (sameKeySet(existingMap, incomingMap)) {
+    let allAligned = true
+    for (const id of Object.keys(incomingMap)) {
+      if (keyFn(existingMap[id]) !== keyFn(incomingMap[id])) {
+        allAligned = false
+        break
+      }
+    }
+    if (allAligned) {
+      for (const [id, count] of Object.entries(incomingCounts)) {
+        existingCounts[id] += count
+      }
+      return
+    }
+  }
+  const idBySignature = new Map()
+  for (const [id, meta] of Object.entries(existingMap)) {
+    const sig = keyFn(meta)
+    if (!idBySignature.has(sig)) idBySignature.set(sig, id)
+  }
+  let nextId = nextNumericKey(existingMap)
+  for (const [id, meta] of Object.entries(incomingMap)) {
+    const sig = keyFn(meta)
+    const targetId = idBySignature.get(sig)
+    if (targetId !== undefined) {
+      existingCounts[targetId] += incomingCounts[id]
+    } else {
+      const assigned = String(nextId++)
+      existingMap[assigned] = meta
+      existingCounts[assigned] = incomingCounts[id]
+      idBySignature.set(sig, assigned)
+    }
+  }
+}
+
+function branchSignature(branch) {
+  const arms = (branch.locations || []).map(locKey).join("|")
+  return `${branch.type || ""}:${locKey(branch.loc)}:${arms}`
+}
+
+function mergeBranchMap(existingMap, existingCounts, incomingMap, incomingCounts) {
+  if (sameKeySet(existingMap, incomingMap)) {
+    let allAligned = true
+    for (const id of Object.keys(incomingMap)) {
+      if (
+        existingCounts[id].length !== incomingCounts[id].length
+        || branchSignature(existingMap[id]) !== branchSignature(incomingMap[id])
+      ) {
+        allAligned = false
+        break
+      }
+    }
+    if (allAligned) {
+      for (const [id, armCounts] of Object.entries(incomingCounts)) {
+        const targetArms = existingCounts[id]
+        for (let index = 0; index < armCounts.length; index += 1) {
+          targetArms[index] += armCounts[index]
+        }
+      }
+      return
+    }
+  }
+  const idBySignature = new Map()
+  for (const [id, branch] of Object.entries(existingMap)) {
+    const sig = branchSignature(branch)
+    if (!idBySignature.has(sig)) idBySignature.set(sig, id)
+  }
+  let nextId = nextNumericKey(existingMap)
+  for (const [id, branch] of Object.entries(incomingMap)) {
+    const sig = branchSignature(branch)
+    const armCounts = incomingCounts[id]
+    const targetId = idBySignature.get(sig)
+    if (targetId !== undefined && existingCounts[targetId].length === armCounts.length) {
+      for (let index = 0; index < armCounts.length; index += 1) {
+        existingCounts[targetId][index] += armCounts[index]
+      }
+    } else {
+      const assigned = String(nextId++)
+      existingMap[assigned] = { ...branch, locations: [...(branch.locations || [])] }
+      existingCounts[assigned] = [...armCounts]
+      idBySignature.set(sig, assigned)
+    }
+  }
 }
 
 export function mergeIstanbulCoverageReports(reports, { root = ROOT } = {}) {
@@ -46,26 +160,9 @@ export function mergeIstanbulCoverageReports(reports, { root = ROOT } = {}) {
         keyByNormalized.set(normalized, key)
         continue
       }
-      for (const [mapName, countsName] of [["statementMap", "s"], ["fnMap", "f"], ["branchMap", "b"]]) {
-        if (JSON.stringify(sortedKeys(existing[mapName])) !== JSON.stringify(sortedKeys(entry[mapName]))) {
-          throw new Error(`mismatched Istanbul ${mapName} keys while merging ${normalized}`)
-        }
-        if (countsName === "b") {
-          for (const [branchId, armCounts] of Object.entries(entry.b)) {
-            const targetArms = existing.b[branchId]
-            if (!Array.isArray(targetArms) || targetArms.length !== armCounts.length) {
-              throw new Error(`mismatched Istanbul branch arm count for ${normalized}#${branchId}`)
-            }
-            for (let index = 0; index < armCounts.length; index += 1) {
-              targetArms[index] += armCounts[index]
-            }
-          }
-        } else {
-          for (const [id, count] of Object.entries(entry[countsName])) {
-            existing[countsName][id] += count
-          }
-        }
-      }
+      mergeSimpleMap(existing.statementMap, existing.s, entry.statementMap, entry.s, locKey)
+      mergeSimpleMap(existing.fnMap, existing.f, entry.fnMap, entry.f, (fn) => locKey(fn.loc || fn.decl))
+      mergeBranchMap(existing.branchMap, existing.b, entry.branchMap, entry.b)
     }
   }
 
