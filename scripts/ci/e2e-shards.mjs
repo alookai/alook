@@ -6,38 +6,43 @@ import { fileURLToPath } from "node:url"
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url))
 export const E2E_SPEC_ROOT = "src/web/src/test/e2e-ui"
-export const E2E_TARGET_SHARDS = 24
-export const E2E_SUBSET_SHARD_WEIGHT = 16
-export const E2E_TARGET_SECONDS = 240
+export const E2E_TARGET_SHARDS = 30
+export const E2E_SUBSET_SHARD_WEIGHT = 15
+export const E2E_TARGET_SECONDS = 180
 export const E2E_DEFAULT_CASE_TIMEOUT_MS = 60_000
 export const E2E_TIMEOUT_WEIGHT_FACTOR = 0.75
 // Calibrated from hosted CI Playwright shard durations (1 weight unit ≈ 10s).
 // Unknown/new specs fall back to static case+timeout heuristic below.
 export const E2E_CALIBRATED_WEIGHTS = {
-  "53-mobile-inbox-surface.spec.ts": 22.0,
-  "55-history-reading-continuity.spec.ts": 21.1,
-  "16-scroll-pagination-and-jump.spec.ts": 19.5,
-  "30-bot-lifecycle-audit-modal.spec.ts": 19.5,
-  "08-mobile.spec.ts": 17.4,
-  "39-mobile-message-interactions.spec.ts": 17.4,
-  "25-community-warm-reload-history.spec.ts": 16.8,
-  "25-community-cache-first-warm-reload.spec.ts": 16.6,
-  "25-cold-boot-and-lists.spec.ts": 15.9,
-  "63-mobile-notification-routing.spec.ts": 15.9,
-  "13-mention-scope.spec.ts": 14.9,
-  "18-new-divider-and-live-follow.spec.ts": 13.6,
-  "02-server-channel-message.spec.ts": 13.3,
-  "25-community-warm-reload-machines-and-account.spec.ts": 13.1,
-  "29-multi-device-read-state.spec.ts": 12.9,
+  "63-mobile-notification-routing.spec.ts": 18.0,
+  "18-new-divider-and-live-follow.spec.ts": 17.9,
+  "55-history-reading-continuity.spec.ts": 17.4,
+  "25-community-warm-reload-history.spec.ts": 16.0,
+  "25-community-cache-first-warm-reload.spec.ts": 15.8,
+  "29-multi-device-read-state.spec.ts": 15.6,
+  "25-cold-boot-and-lists.spec.ts": 15.5,
+  "55-mobile-keyboard-viewport.spec.ts": 13.3,
+  "40-account-unread-and-rail.spec.ts": 13.2,
+  "53-mobile-inbox-deck-and-navigation.spec.ts": 13.1,
   "55-composer-viewport-anchors.spec.ts": 12.8,
-  "40-account-unread-and-rail.spec.ts": 12.5,
-  "55-mobile-keyboard-viewport.spec.ts": 12.4,
-  "22-committed-message-delivery.spec.ts": 10.4,
-  "36-navigation-checkpoints-and-delete-races.spec.ts": 10.3,
+  "13-mention-scope.spec.ts": 12.3,
+  "02-server-channel-message.spec.ts": 11.9,
+  "39-mobile-composer-and-returns.spec.ts": 11.8,
+  "16-scroll-anchor-and-warm-cache.spec.ts": 11.5,
+  "30-bot-activity-and-memberships.spec.ts": 11.3,
+  "08-mobile.spec.ts": 11.2,
+  "53-mobile-inbox-surface.spec.ts": 11.2,
+  "25-community-warm-reload-machines-and-account.spec.ts": 11.0,
+  "22-committed-message-delivery.spec.ts": 10.7,
+  "39-mobile-message-interactions.spec.ts": 10.3,
+  "08-mobile-navigation-and-returns.spec.ts": 10.3,
+  "36-navigation-checkpoints-and-delete-races.spec.ts": 9.7,
+  "70-ui-filters-html-quote-continuity.spec.ts": 9.6,
+  "34-inbox-read-race.spec.ts": 9.3,
   "13-mentions.spec.ts": 9.1,
   "56-inbox-friend-requests.spec.ts": 9.1,
-  "70-ui-filters-html-quote-continuity.spec.ts": 9.1,
-  "34-inbox-read-race.spec.ts": 9.0,
+  "30-bot-lifecycle-audit-modal.spec.ts": 8.9,
+  "16-scroll-pagination-and-jump.spec.ts": 8.7,
   "45-desktop-thread-split-view.spec.ts": 8.6,
   "68-navigation-spotlight-overlays.spec.ts": 8.2,
   "04-dm.spec.ts": 7.1,

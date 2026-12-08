@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
+import { filterPlanGroupTasks } from "./run-turbo.mjs"
 
 const workflowRoot = resolve(import.meta.dirname, "../../.github/workflows")
 const repositoryRoot = resolve(import.meta.dirname, "../..")
@@ -862,10 +863,14 @@ describe("CI test budgets", () => {
     const focusedAdmission = daemon.indexOf(
       "pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=minimal src/daemon/createDaemon.test.ts",
     )
-    const daemonTests = daemon.indexOf("pnpm --filter @alook/daemon test")
+    const daemonUnitShard1 = daemon.indexOf("pnpm --filter @alook/daemon test:unit --shard=1/2")
+    const daemonUnitShard2 = daemon.indexOf("pnpm --filter @alook/daemon test:unit --shard=2/2")
+    const daemonPacked = daemon.indexOf("pnpm --filter @alook/daemon test:packed")
     expect(driverBuild).toBeGreaterThan(0)
     expect(focusedAdmission).toBeGreaterThan(driverBuild)
-    expect(daemonTests).toBeGreaterThan(focusedAdmission)
+    expect(daemonUnitShard1).toBeGreaterThan(focusedAdmission)
+    expect(daemonUnitShard2).toBeGreaterThan(daemonUnitShard1)
+    expect(daemonPacked).toBeGreaterThan(daemonUnitShard2)
   })
 
   it("uploads the Windows driver report without accidentally discovering unrelated files", () => {
@@ -1139,9 +1144,33 @@ describe("Turbo CI execution", () => {
     const linux = ciJob("test-linux")
     expect(linux).toContain("node scripts/ci/merge-unit-coverage.mjs")
     const windowsDaemon = ciJob("test-windows-daemon")
-    expect(windowsDaemon).toContain("run: pnpm --filter @alook/daemon test")
+    expect(windowsDaemon).toContain('shard: ["unit-1", "unit-2", "packed"]')
+    expect(windowsDaemon).toContain("pnpm --filter @alook/daemon test:unit --shard=1/2")
+    expect(windowsDaemon).toContain("pnpm --filter @alook/daemon test:unit --shard=2/2")
+    expect(windowsDaemon).toContain("pnpm --filter @alook/daemon test:packed")
     expect(windowsDaemon.match(/VITEST_MAX_WORKERS: 1/g)).toHaveLength(1)
     expect(ciJob("test-windows")).toContain('node scripts/ci/run-turbo.mjs run test "${filters[@]}"')
+  })
+
+  it("strips excluded package tasks when --plan-group is combined with --filter=!<pkg>", () => {
+    expect(
+      filterPlanGroupTasks(
+        ["@alook/app#build", "@alook/web#build", "@alook/web#build:blog", "@alook/ws-do#build"],
+        ["--filter=!@alook/web"],
+      ),
+    ).toEqual(["@alook/app#build", "@alook/ws-do#build"])
+    expect(
+      filterPlanGroupTasks(
+        ["@alook/web#build", "@alook/web#build:auth"],
+        ["--filter", "!@alook/web"],
+      ),
+    ).toEqual([])
+    expect(
+      filterPlanGroupTasks(
+        ["@alook/app#build", "@alook/web#build"],
+        ["--concurrency=2"],
+      ),
+    ).toEqual(["@alook/app#build", "@alook/web#build"])
   })
 
   it("isolates daemon process-authority tests in root workspace runs", () => {

@@ -607,11 +607,15 @@ jobs:
           name: windows-agent-driver
 
   test-windows-daemon:
-    name: Windows Tests (Daemon)
+    name: Windows Tests (Daemon / ${{ matrix.shard }})
     needs: scope
     if: needs.scope.outputs.run_windows_daemon == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["unit-1", "unit-2", "packed"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -637,14 +641,24 @@ jobs:
           CI_PROJECTION_NAME: windows_suites
           CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).windows_suites }}
         run: node scripts/ci/validate-execution-plan.mjs
+      - name: Build daemon prerequisites
+        run: pnpm --filter @alook/agent-driver build
       - name: Run Windows daemon admission fixture
-        run: |
-          pnpm --filter @alook/agent-driver build
-          pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=minimal src/daemon/createDaemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"
+        if: matrix.shard == 'unit-1'
+        run: pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=minimal src/daemon/createDaemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"
       - name: Run daemon tests in isolation
+        shell: bash
         env:
           VITEST_MAX_WORKERS: 1
-        run: pnpm --filter @alook/daemon test
+          WINDOWS_DAEMON_SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          case "$WINDOWS_DAEMON_SHARD" in
+            unit-1) pnpm --filter @alook/daemon test:unit --shard=1/2 ;;
+            unit-2) pnpm --filter @alook/daemon test:unit --shard=2/2 ;;
+            packed) pnpm --filter @alook/daemon test:packed ;;
+            *) echo "Unknown Windows daemon shard: $WINDOWS_DAEMON_SHARD" >&2; exit 1 ;;
+          esac
 
   test-windows:
     name: Windows Tests (App)

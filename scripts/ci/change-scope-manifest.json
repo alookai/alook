@@ -305,6 +305,7 @@
         ],
         "specs": [
           "02-server-channel-message.spec.ts",
+          "08-mobile-navigation-and-returns.spec.ts",
           "08-mobile.spec.ts",
           "37-server-rail-dnd.spec.ts",
           "40-account-unread-and-rail.spec.ts",
@@ -323,10 +324,12 @@
         ],
         "specs": [
           "02-server-channel-message.spec.ts",
+          "08-mobile-navigation-and-returns.spec.ts",
           "08-mobile.spec.ts",
           "34-inbox-read-race.spec.ts",
           "36-navigation-checkpoints-and-delete-races.spec.ts",
           "45-desktop-thread-split-view.spec.ts",
+          "53-mobile-inbox-deck-and-navigation.spec.ts",
           "53-mobile-inbox-surface.spec.ts",
           "56-inbox-friend-requests.spec.ts",
           "70-ui-filters-html-quote-continuity.spec.ts"
@@ -344,7 +347,9 @@
         "specs": [
           "02-server-channel-message.spec.ts",
           "04-dm.spec.ts",
+          "08-mobile-navigation-and-returns.spec.ts",
           "08-mobile.spec.ts",
+          "16-scroll-anchor-and-warm-cache.spec.ts",
           "16-scroll-pagination-and-jump.spec.ts",
           "18-new-divider-and-live-follow.spec.ts",
           "45-desktop-thread-split-view.spec.ts",
@@ -361,6 +366,7 @@
           "src/web/src/components/community/schedule/"
         ],
         "specs": [
+          "30-bot-activity-and-memberships.spec.ts",
           "30-bot-lifecycle-audit-modal.spec.ts",
           "64-bot-webhooks.spec.ts",
           "66-channel-following-bots.spec.ts",
@@ -378,6 +384,7 @@
           "02-server-channel-message.spec.ts",
           "06-channel-member-admin.spec.ts",
           "07-invite.spec.ts",
+          "30-bot-activity-and-memberships.spec.ts",
           "30-bot-lifecycle-audit-modal.spec.ts",
           "68-navigation-spotlight-overlays.spec.ts"
         ]
@@ -390,6 +397,7 @@
         ],
         "specs": [
           "34-inbox-read-race.spec.ts",
+          "53-mobile-inbox-deck-and-navigation.spec.ts",
           "53-mobile-inbox-surface.spec.ts",
           "56-inbox-friend-requests.spec.ts"
         ]
@@ -403,6 +411,7 @@
         "specs": [
           "07-invite.spec.ts",
           "12-friends.spec.ts",
+          "30-bot-activity-and-memberships.spec.ts",
           "30-bot-lifecycle-audit-modal.spec.ts",
           "56-inbox-friend-requests.spec.ts",
           "68-navigation-spotlight-overlays.spec.ts"
@@ -434,12 +443,15 @@
           "02-server-channel-message.spec.ts",
           "03-realtime-multiuser.spec.ts",
           "04-dm.spec.ts",
+          "08-mobile-navigation-and-returns.spec.ts",
           "08-mobile.spec.ts",
           "13-mention-scope.spec.ts",
           "13-mentions.spec.ts",
+          "16-scroll-anchor-and-warm-cache.spec.ts",
           "16-scroll-pagination-and-jump.spec.ts",
           "18-new-divider-and-live-follow.spec.ts",
           "22-committed-message-delivery.spec.ts",
+          "39-mobile-composer-and-returns.spec.ts",
           "39-mobile-message-interactions.spec.ts",
           "45-desktop-thread-split-view.spec.ts",
           "55-composer-viewport-anchors.spec.ts",
