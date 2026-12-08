@@ -417,10 +417,12 @@ confirmed by both the response and a matching notification. Existing native
 catalog slugs with effort suffixes are resolved against the advertised family
 and options.
 
-Resume verifies the exact saved session and working directory through
-`session/list` before `session/resume`. Missing, substituted or mismatched
-sessions require an explicit reset. Requested model and effort are applied again
-because native resume does not retain all launch settings.
+Resume checks any locally indexed session workspace directory in O(1) from
+`conversation_summaries.db` (`workspace_uris`) before calling `session/resume`
+directly, without issuing ACP `session/list` (which scans all historical
+sessions on disk). Missing, substituted or mismatched sessions require an
+explicit reset. Requested model and effort are applied again because native
+resume does not retain all launch settings.
 
 Token usage comes from settled native ACP prompt responses, once per shared
 loop, including when only an earlier prompt reports it. CLI 1.5.1 through

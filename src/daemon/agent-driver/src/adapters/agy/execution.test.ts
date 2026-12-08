@@ -1,9 +1,10 @@
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   agyStateHome,
+  hasNativeSessionDatabase,
   isAgyVersionAtLeast,
   MIN_AGY_VERSION,
   NativeExecutionReader,
@@ -12,6 +13,7 @@ import {
   parseAgyVersion,
   parseNativeExecution,
   queryExecutionRows,
+  readNativeSessionWorkspaces,
   resolveAgyUsageProfile,
   resolveAlookClientInfo,
 } from "./execution.js";
@@ -245,5 +247,35 @@ describe("agy native session activity", () => {
       expect(await degraded.activity()).toBe("unknown");
       expect(await degraded.childProgress()).toBeNull();
     } finally { minimalDb.close(); }
+  });
+
+  it.skipIf(Number(process.versions.node.split(".")[0]) < 22)("reads workspace_uris by primary key and checks session database presence in O(1)", async () => {
+    const module = "node:sqlite";
+    const { DatabaseSync } = await import(module);
+    const root = mkdtempSync(join(tmpdir(), "agy-workspaces-")); roots.push(root);
+    const agyDir = join(root, "antigravity-cli");
+    const convDir = join(agyDir, "conversations");
+    mkdirSync(convDir, { recursive: true });
+    writeFileSync(join(convDir, "saved-1.db"), "");
+
+    expect(hasNativeSessionDatabase(root, "saved-1")).toBe(true);
+    expect(hasNativeSessionDatabase(root, "missing-1")).toBe(false);
+    expect(hasNativeSessionDatabase(root, "../bad")).toBe(false);
+
+    expect(await readNativeSessionWorkspaces(root, "saved-1")).toBeNull();
+    await expect(readNativeSessionWorkspaces(root, "../bad")).rejects.toThrow("Invalid native session identity");
+
+    const db = new DatabaseSync(join(agyDir, "conversation_summaries.db"));
+    try {
+      db.exec("CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,workspace_uris TEXT NOT NULL)");
+      db.prepare("INSERT INTO conversation_summaries VALUES(?,?)").run("saved-1", JSON.stringify(["file:///tmp/workspace-a"]));
+      db.prepare("INSERT INTO conversation_summaries VALUES(?,?)").run("empty-1", "[]");
+      db.prepare("INSERT INTO conversation_summaries VALUES(?,?)").run("broken-1", "{bad-json");
+
+      expect(await readNativeSessionWorkspaces(root, "saved-1")).toEqual(["file:///tmp/workspace-a"]);
+      expect(await readNativeSessionWorkspaces(root, "missing-1")).toBeNull();
+      expect(await readNativeSessionWorkspaces(root, "empty-1")).toBeNull();
+      expect(await readNativeSessionWorkspaces(root, "broken-1")).toBeNull();
+    } finally { db.close(); }
   });
 });
