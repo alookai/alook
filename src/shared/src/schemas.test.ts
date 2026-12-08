@@ -131,9 +131,9 @@ describe("BotImageUrlSchema (via CommunityBotCreateRequestSchema)", () => {
     expect(res.success).toBe(true)
   })
 
-  it("accepts a leading-/ routable path (bot-avatar upload route shape)", () => {
+  it("rejects the internal bot-avatar upload route (owned exclusively by upload endpoints)", () => {
     const res = CommunityBotCreateRequestSchema.safeParse(validCreatePayload("/api/community/bots/b1/avatar"))
-    expect(res.success).toBe(true)
+    expect(res.success).toBe(false)
   })
 
   it("rejects a bare (non-routable, non-https, non-avatar:) string", () => {
@@ -170,14 +170,19 @@ describe("BotImageUrlSchema (via CommunityBotCreateRequestSchema)", () => {
 })
 
 describe("BotImageUrlSchema (via CommunityBotPatchRequestSchema)", () => {
-  it("accepts a leading-/ routable path", () => {
+  it("rejects the internal bot-avatar upload route to prevent avatar triplet spoofing", () => {
     const res = CommunityBotPatchRequestSchema.safeParse({ image: "/api/community/bots/b1/avatar" })
-    expect(res.success).toBe(true)
+    expect(res.success).toBe(false)
   })
 
   it("still accepts null to clear the image", () => {
     const res = CommunityBotPatchRequestSchema.safeParse({ image: null })
     expect(res.success).toBe(true)
+  })
+
+  it("accepts avatar: presets and https:// URLs", () => {
+    expect(CommunityBotPatchRequestSchema.safeParse({ image: "avatar:sunset" }).success).toBe(true)
+    expect(CommunityBotPatchRequestSchema.safeParse({ image: "https://cdn.example.com/a.png" }).success).toBe(true)
   })
 
   it("rejects an invalid image string", () => {

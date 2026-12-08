@@ -783,4 +783,76 @@ describe("native model observations", () => {
       expect((await q.getBotOwnedBy(db, botId, "owner_1"))?.description).toBe("")
     } finally { sqlite.close() }
   })
+
+  it("atomically bumps avatarVersion, clears avatarObjectKey, and returns previous avatar metadata on updateBot image edits", async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      const { botId } = await q.createBot(db, {
+        ownerId: "owner_1",
+        name: "avatar-bot",
+        description: "initial bio",
+        machineId: "machine_1",
+        runtime: "codex-cli",
+      })
+      const published = await q.publishOwnedBotAvatar(db, botId, "owner_1", {
+        objectKey: `bot-avatar/${botId}/objects/obj-1`,
+        stableUrl: `/api/community/bots/${botId}/avatar`,
+      })
+      expect(published?.current).toMatchObject({
+        image: `/api/community/bots/${botId}/avatar`,
+        avatarVersion: 1,
+        avatarObjectKey: `bot-avatar/${botId}/objects/obj-1`,
+      })
+
+      // Name-only update leaves avatarVersion and avatarObjectKey untouched.
+      const renamed = await q.updateBot(db, botId, "owner_1", { name: "renamed-bot" })
+      expect(renamed).toMatchObject({
+        name: "renamed-bot",
+        image: `/api/community/bots/${botId}/avatar`,
+        avatarVersion: 1,
+        previousImage: null,
+        previousAvatarObjectKey: null,
+      })
+      expect(sqlite.prepare("SELECT avatarVersion, avatarObjectKey FROM user WHERE id = ?").get(botId)).toEqual({
+        avatarVersion: 1,
+        avatarObjectKey: `bot-avatar/${botId}/objects/obj-1`,
+      })
+
+      // Switching from uploaded R2 avatar to preset bumps avatarVersion, clears avatarObjectKey, and reports previous R2 key.
+      const preset = await q.updateBot(db, botId, "owner_1", { image: "avatar:sunset" })
+      expect(preset).toMatchObject({
+        image: "avatar:sunset",
+        avatarVersion: 2,
+        previousImage: `/api/community/bots/${botId}/avatar`,
+        previousAvatarObjectKey: `bot-avatar/${botId}/objects/obj-1`,
+      })
+      expect(sqlite.prepare("SELECT image, avatarVersion, avatarObjectKey FROM user WHERE id = ?").get(botId)).toEqual({
+        image: "avatar:sunset",
+        avatarVersion: 2,
+        avatarObjectKey: null,
+      })
+
+      // Clearing to null alongside a bio update also bumps avatarVersion and clears image to null.
+      const cleared = await q.updateBot(db, botId, "owner_1", { description: "updated bio", image: null })
+      expect(cleared).toMatchObject({
+        description: "updated bio",
+        image: null,
+        avatarVersion: 3,
+        previousImage: "avatar:sunset",
+        previousAvatarObjectKey: null,
+      })
+      expect(sqlite.prepare("SELECT image, avatarVersion, avatarObjectKey FROM user WHERE id = ?").get(botId)).toEqual({
+        image: null,
+        avatarVersion: 3,
+        avatarObjectKey: null,
+      })
+
+      // Cross-owner image update is a no-op.
+      expect(await q.updateBot(db, botId, "owner_2", { image: "avatar:stolen" })).toBeNull()
+      expect(sqlite.prepare("SELECT image, avatarVersion FROM user WHERE id = ?").get(botId)).toEqual({
+        image: null,
+        avatarVersion: 3,
+      })
+    } finally { sqlite.close() }
+  })
 })

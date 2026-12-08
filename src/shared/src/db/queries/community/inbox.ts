@@ -138,30 +138,15 @@ export async function listParticipatingUnreadCandidateThreads(
       archived: communityChannel.archived,
     })
     .from(communityChannelMember)
-    .leftJoin(
-      communityReadState,
-      and(
-        eq(communityReadState.userId, userId),
-        eq(communityReadState.channelId, communityChannelMember.channelId),
-      ),
-    )
-    .leftJoin(
-      communityMessageSeq,
-      eq(communityMessageSeq.channelId, communityChannelMember.channelId),
-    )
     .crossJoin(communityChannel)
     .where(
       and(
         eq(communityChannelMember.userId, userId),
         // Explicit SQL literals so Cloudflare D1 (no STAT4) matches partial
-        // covering index `idx_channel_member_user_notify_unread`.
+        // covering index `idx_channel_member_user_notify_unread`. Migration
+        // 0144 maintains `has_unread` directly against surviving messages.
         sql`${communityChannelMember.relation} = 'notify'`,
         sql`${communityChannelMember.hasUnread} = 1`,
-        or(
-          isNull(communityReadState.lastReadSeq),
-          isNull(communityMessageSeq.nextSeq),
-          gt(communityMessageSeq.nextSeq, sql<number>`COALESCE(${communityReadState.lastReadSeq}, 0)`),
-        ),
         eq(communityChannel.id, communityChannelMember.channelId),
         inArray(communityChannel.parentChannelId, jsonTextSet(db, uniqueParentIds)),
         ...(opts?.unarchivedOnly ? [eq(communityChannel.archived, 0)] : []),

@@ -132,7 +132,7 @@ async function getProfileAudience(
 
 export function fanOutIdentityUpdate(
   userId: string,
-  avatar: string,
+  avatar: string | null,
   avatarVersion: number,
   ownerUserId?: string | null,
 ): Promise<void> {

@@ -1027,14 +1027,54 @@ export async function updateBot(
   botId: string,
   ownerId: string,
   data: { name?: string; description?: string; image?: string | null }
-): Promise<{ botId: string; name: string; discriminator: string; description: string; image: string | null; avatarVersion: number } | null> {
-  const set: { name?: string; image?: string | null; updatedAt: string } = {
+): Promise<{
+  botId: string;
+  name: string;
+  discriminator: string;
+  description: string;
+  image: string | null;
+  avatarVersion: number;
+  previousImage: string | null;
+  previousAvatarObjectKey: string | null;
+} | null> {
+  const imageUpdating = data.image !== undefined;
+  const set: {
+    name?: string;
+    image?: string | null;
+    avatarVersion?: SQL<number>;
+    avatarObjectKey?: null;
+    updatedAt: string;
+  } = {
     updatedAt: new Date().toISOString(),
   };
   if (data.name !== undefined) set.name = data.name;
-  if (data.image !== undefined) set.image = data.image;
+  if (imageUpdating) {
+    set.image = data.image;
+    set.avatarVersion = sql<number>`${user.avatarVersion} + 1`;
+    set.avatarObjectKey = null;
+  }
+
+  const beforeAvatarQuery = imageUpdating
+    ? db
+        .select({
+          image: user.image,
+          avatarObjectKey: user.avatarObjectKey,
+        })
+        .from(user)
+        .where(
+          and(
+            eq(user.id, botId),
+            sql`+${user.ownerUserId} = ${ownerId}`,
+            eq(user.isBot, true),
+            isNull(user.deletedAt)
+          )
+        )
+        .limit(1)
+    : null;
 
   let rows: Array<{ id: string; name: string; discriminator: string; image: string | null; avatarVersion: number }>;
+  let previousImage: string | null = null;
+  let previousAvatarObjectKey: string | null = null;
   if (data.description !== undefined) {
     const ownerScopedIds = db
       .select({ id: user.id })
@@ -1092,10 +1132,43 @@ export async function updateBot(
         target: communityUserProfile.userId,
         set: { aboutMe: sql`excluded.about_me` },
       });
-    const results = (await db.batch([s1, s2, s3] as any)) as any[];
-    const bindingRows = Array.isArray(results?.[0]) ? results[0] : [];
-    rows = Array.isArray(results?.[1]) ? results[1] : [];
+    const statements = beforeAvatarQuery ? [beforeAvatarQuery, s1, s2, s3] : [s1, s2, s3];
+    const results = (await db.batch(statements as any)) as any[];
+    const offset = beforeAvatarQuery ? 1 : 0;
+    const beforeRow = beforeAvatarQuery && Array.isArray(results?.[0])
+      ? (results[0][0] as { image: string | null; avatarObjectKey: string | null } | undefined)
+      : undefined;
+    previousImage = beforeRow?.image ?? null;
+    previousAvatarObjectKey = beforeRow?.avatarObjectKey ?? null;
+    const bindingRows = Array.isArray(results?.[offset]) ? results[offset] : [];
+    rows = Array.isArray(results?.[offset + 1]) ? results[offset + 1] : [];
     if (bindingRows.length === 0) rows = [];
+  } else if (beforeAvatarQuery) {
+    const updateUser = db
+      .update(user)
+      .set(set)
+      .where(
+        and(
+          eq(user.id, botId),
+          eq(user.ownerUserId, ownerId),
+          eq(user.isBot, true),
+          isNull(user.deletedAt)
+        )
+      )
+      .returning({
+        id: user.id,
+        name: user.name,
+        discriminator: user.discriminator,
+        image: user.image,
+        avatarVersion: user.avatarVersion,
+      });
+    const results = (await db.batch([beforeAvatarQuery, updateUser] as any)) as any[];
+    const beforeRow = Array.isArray(results?.[0])
+      ? (results[0][0] as { image: string | null; avatarObjectKey: string | null } | undefined)
+      : undefined;
+    previousImage = beforeRow?.image ?? null;
+    previousAvatarObjectKey = beforeRow?.avatarObjectKey ?? null;
+    rows = Array.isArray(results?.[1]) ? results[1] : [];
   } else {
     rows = await db
       .update(user)
@@ -1136,6 +1209,8 @@ export async function updateBot(
     description,
     image: rows[0]!.image,
     avatarVersion: rows[0]!.avatarVersion,
+    previousImage,
+    previousAvatarObjectKey,
   };
 }
 

@@ -3,6 +3,7 @@ import { NextRequest } from "next/server"
 import { NextResponse } from "next/server"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import {
+  botAvatarUrl,
   buildBotAvatarKey,
   canonicalUserImage,
   isOwnedBotAvatarObjectKey,
@@ -28,7 +29,11 @@ import {
   pushAgentProviderSwitchToMachine,
   pushAgentRuntimeConfigUpdateToMachine,
 } from "@/lib/community/bots/bot-push"
-import { fanOutProfileUpdate, fanOutToServerMembers } from "@/lib/community/server/fanout.server"
+import {
+  fanOutIdentityUpdate,
+  fanOutProfileUpdate,
+  fanOutToServerMembers,
+} from "@/lib/community/server/fanout.server"
 import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
 
 const log = createLogger({ service: "community-bot-update" })
@@ -45,6 +50,8 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   const nameChanged = body.name !== undefined && body.name !== before.name
   const descriptionChanged =
     body.description !== undefined && body.description !== before.description
+  const imageProvided = "image" in body && body.image !== undefined
+  const imageChanged = imageProvided && body.image !== (before.image ?? null)
   const runtimeChanged = body.runtime !== undefined && body.runtime !== before.runtime
   const targetRuntime = body.runtime ?? before.runtime
   if (runtimeChanged && targetRuntime === "codex") return writeError("Choose Codex App or Codex CLI", 400)
@@ -106,12 +113,59 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     ? await queries.communityUserProfile.getProfile(db, id)
     : null
 
+  const needsPrecheckAvatarCleanup =
+    imageChanged && (before.avatarObjectKey != null || before.image === botAvatarUrl(id))
+  let executionContext: ExecutionContext | null = null
+  if (needsPrecheckAvatarCleanup) {
+    try {
+      ({ ctx: executionContext } = await getCloudflareContext({ async: true }))
+    } catch {
+      return writeError("internal error", 500)
+    }
+  }
+
   const updated = await queries.communityBot.updateBot(db, id, ctx.userId, {
     name: body.name,
     description: body.description,
-    image: body.image ?? undefined,
+    ...(imageChanged ? { image: body.image } : {}),
   })
   if (!updated) return writeError("bot not found", 404)
+
+  if (imageChanged) {
+    const cleanupKeys: string[] = []
+    const previousObjectKey = updated.previousAvatarObjectKey ?? before.avatarObjectKey ?? null
+    const previousImage = updated.previousImage ?? before.image ?? null
+    if (previousObjectKey && isOwnedBotAvatarObjectKey(previousObjectKey, id)) {
+      cleanupKeys.push(previousObjectKey)
+    }
+    if (previousObjectKey || previousImage === botAvatarUrl(id)) {
+      cleanupKeys.push(buildBotAvatarKey(id))
+    }
+    if (cleanupKeys.length > 0) {
+      if (!executionContext) {
+        try {
+          ({ ctx: executionContext } = await getCloudflareContext({ async: true }))
+        } catch {
+          log.warn("community_bot_avatar_cleanup_context_unavailable", {
+            botId: id,
+            phase: "bot_patch",
+          })
+        }
+      }
+      if (executionContext) {
+        scheduleCommunityMediaCleanup(ctx.env.COMMUNITY_MEDIA, executionContext, {
+          db,
+          keys: cleanupKeys,
+          warning: {
+            event: "community_bot_avatar_cleanup_failed",
+            fields: { botId: id, phase: "bot_patch" },
+          },
+        })
+      }
+    }
+    const nextAvatar = canonicalUserImage(id, updated.image, updated.avatarVersion)
+    void fanOutIdentityUpdate(id, nextAvatar, updated.avatarVersion, before.ownerUserId)
+  }
 
   if (nameChanged || descriptionChanged) {
     await fanOutProfileUpdate({

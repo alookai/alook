@@ -19,6 +19,7 @@ const mockListBotServerMemberships = vi.fn()
 const mockSoftDeleteBot = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
 const mockFanOutProfileUpdate = vi.fn()
+const mockFanOutIdentityUpdate = vi.fn()
 const mockGetCloudflareContext = vi.fn()
 const mockWaitUntil = vi.fn()
 const mockMediaDelete = vi.fn()
@@ -78,6 +79,7 @@ vi.mock("@/lib/broadcast", () => ({
 vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToServerMembers: (...a: unknown[]) => mockFanOutToServerMembers(...a),
   fanOutProfileUpdate: (...a: unknown[]) => mockFanOutProfileUpdate(...a),
+  fanOutIdentityUpdate: (...a: unknown[]) => mockFanOutIdentityUpdate(...a),
 }))
 
 vi.mock("@/lib/middleware/auth", () => ({
@@ -122,6 +124,9 @@ describe("PATCH /api/community/bots/[id]", () => {
     mockGetUserPublic.mockResolvedValue({ id: "u1", name: "Owner", discriminator: "9999" })
     mockGetProfile.mockResolvedValue({ aboutMe: "bot bio", bannerColor: null })
     mockFanOutProfileUpdate.mockResolvedValue(undefined)
+    mockFanOutIdentityUpdate.mockResolvedValue(undefined)
+    mockGetCloudflareContext.mockResolvedValue({ ctx: { waitUntil: mockWaitUntil } })
+    mockMediaDelete.mockResolvedValue(undefined)
     mockIsBotOnline.mockResolvedValue(true)
     mockGetMachineForOwner.mockResolvedValue({
       id: "mac1",
@@ -284,13 +289,73 @@ describe("PATCH /api/community/bots/[id]", () => {
     expect(mockPushBotEventToMachine).not.toHaveBeenCalled()
   })
 
-  it("image-only change does not resolve the owner or push (display-only)", async () => {
-    mockUpdateBot.mockResolvedValue({ id: "b1", name: "Old", discriminator: "0001", description: "old desc", image: "avatar:sunset" })
+  it("image-only change does not resolve the owner or push, but fans out IDENTITY_UPDATE", async () => {
+    mockUpdateBot.mockResolvedValue({
+      id: "b1", name: "Old", discriminator: "0001", description: "old desc",
+      image: "avatar:sunset", avatarVersion: 1, previousImage: null, previousAvatarObjectKey: null,
+    })
     const res = await PATCH(patchReq({ image: "avatar:sunset" }), ctx)
     expect(res.status).toBe(200)
     expect(mockGetUserPublic).not.toHaveBeenCalled()
     expect(mockPushBotEventToMachine).not.toHaveBeenCalled()
-    expect(mockUpdateBot).toHaveBeenCalled()
+    expect(mockUpdateBot).toHaveBeenCalledWith(expect.anything(), "b1", "u1", {
+      name: undefined,
+      description: undefined,
+      image: "avatar:sunset",
+    })
+    expect(mockFanOutIdentityUpdate).toHaveBeenCalledWith("b1", "avatar:sunset", 1, "u1")
+    expect(mockMediaDelete).not.toHaveBeenCalled()
+  })
+
+  it("clears an uploaded R2 bot avatar when image: null is passed, schedules R2 cleanup, and fans out IDENTITY_UPDATE", async () => {
+    mockGetBotOwnedBy.mockResolvedValue({
+      id: "b1", name: "Old", description: "old desc", machineId: "mac1", ownerUserId: "u1",
+      runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0,
+      image: "/api/community/bots/b1/avatar", avatarVersion: 2, avatarObjectKey: "bot-avatar/b1/objects/obj-2",
+    })
+    mockUpdateBot.mockResolvedValue({
+      botId: "b1", name: "Old", discriminator: "0001", description: "old desc",
+      image: null, avatarVersion: 3,
+      previousImage: "/api/community/bots/b1/avatar",
+      previousAvatarObjectKey: "bot-avatar/b1/objects/obj-2",
+    })
+
+    const res = await PATCH(patchReq({ image: null }), ctx)
+
+    expect(res.status).toBe(200)
+    expect(mockUpdateBot).toHaveBeenCalledWith(expect.anything(), "b1", "u1", {
+      name: undefined,
+      description: undefined,
+      image: null,
+    })
+    expect(mockMediaDelete).toHaveBeenCalledWith(["bot-avatar/b1/objects/obj-2", "bot-avatar/b1"])
+    expect(mockWaitUntil).toHaveBeenCalledOnce()
+    expect(mockFanOutIdentityUpdate).toHaveBeenCalledWith("b1", null, 3, "u1")
+    await expect(res.json()).resolves.toMatchObject({
+      bot: { id: "b1", image: null, avatarVersion: 3 },
+    })
+  })
+
+  it("fails 500 before mutating when clearing an R2 bot avatar without ExecutionContext", async () => {
+    mockGetBotOwnedBy.mockResolvedValue({
+      id: "b1", name: "Old", description: "old desc", machineId: "mac1", ownerUserId: "u1",
+      runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0,
+      image: "/api/community/bots/b1/avatar", avatarVersion: 2, avatarObjectKey: "bot-avatar/b1/objects/obj-2",
+    })
+    mockGetCloudflareContext.mockRejectedValue(new Error("no context"))
+
+    const res = await PATCH(patchReq({ image: null }), ctx)
+
+    expect(res.status).toBe(500)
+    expect(mockUpdateBot).not.toHaveBeenCalled()
+    expect(mockFanOutIdentityUpdate).not.toHaveBeenCalled()
+  })
+
+  it("rejects internal /api/community/bots/{id}/avatar spoofing on PATCH", async () => {
+    const res = await PATCH(patchReq({ image: "/api/community/bots/b1/avatar" }), ctx)
+    expect(res.status).toBe(400)
+    expect(mockUpdateBot).not.toHaveBeenCalled()
+    expect(mockFanOutIdentityUpdate).not.toHaveBeenCalled()
   })
 
   it("changed model online: persists desired config before the best-effort push", async () => {

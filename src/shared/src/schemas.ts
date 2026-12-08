@@ -334,24 +334,21 @@ import { validateCommunityName } from "./lib/community-name";
 const isMentionSafeName = (name: string): boolean => validateCommunityName(name).ok;
 const MENTION_SAFE_NAME_MSG = "name cannot contain #, @, or line breaks";
 
-// Accepts an https URL, the exact bot-avatar route shape
-// (`/api/community/bots/{id}/avatar`), or
-// the in-house `avatar:` serialized config produced by `serializeAvatarConfig`
-// in the web avatar picker. This gates client-supplied input on the plain
-// create/patch endpoints, so it must NOT accept an arbitrary leading-`/`
-// path: that would let a bot owner point every viewer's browser at a
-// protocol-relative URL (`//evil.com/...`) or an arbitrary same-origin path.
-const BOT_AVATAR_ROUTE_PATTERN = /^\/api\/community\/bots\/[A-Za-z0-9_-]+\/avatar$/;
+// Accepts an https URL or the in-house `avatar:` serialized config produced by
+// `serializeAvatarConfig` in the web avatar picker. Internal uploaded bot
+// avatar routes (`/api/community/bots/{id}/avatar`) are owned exclusively by
+// the upload endpoints (`POST /api/community/bots/[id]/avatar` and
+// `POST /api/community/users/me/avatar`) so `(image, avatarVersion, avatarObjectKey)`
+// stays atomic and cannot be spoofed into an invalid_pair 404 state.
 const BotImageUrlSchema = z
   .string()
   .max(COMMUNITY_BOT_IMAGE_URL_MAX)
   .refine(
     (v) =>
       v.startsWith("https://") ||
-      v.startsWith("avatar:") ||
-      BOT_AVATAR_ROUTE_PATTERN.test(v),
+      v.startsWith("avatar:"),
     {
-      error: "image must be an https URL, the bot avatar route, or an avatar: config",
+      error: "image must be an https URL or an avatar: config",
     },
   );
 
