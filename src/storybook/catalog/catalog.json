@@ -1787,7 +1787,8 @@
       "source": "src/web/src/components/avatar/bot-avatar-picker-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "BotAvatarPickerDialog"
+        "BotAvatarPickerDialog",
+        "ImageCropDialog"
       ],
       "kind": "composition",
       "examples": [
@@ -2084,7 +2085,9 @@
     {
       "source": "src/web/src/components/community/bots/bot-list-overlays.tsx",
       "application": "Web",
-      "candidates": [],
+      "candidates": [
+        "AgentHelpGallery"
+      ],
       "kind": "composition",
       "examples": [
         {
@@ -2099,7 +2102,10 @@
       "application": "Web",
       "candidates": [
         "BotCardSkeleton",
-        "BotListSkeleton"
+        "BotListSkeleton",
+        "BotTokenUsagePanel",
+        "BotTokenUsageSkeleton",
+        "CreateTile"
       ],
       "kind": "composition",
       "examples": [
@@ -2192,6 +2198,7 @@
         "BotPiiPanel",
         "BotPiiSkeleton",
         "BotPiiWorkspace",
+        "CreateTile",
         "PiiLocalInfoPopover"
       ],
       "kind": "composition",
@@ -3308,6 +3315,7 @@
       "source": "src/web/src/components/community/machines/machine-list.tsx",
       "application": "Web",
       "candidates": [
+        "ConnectTile",
         "MachineCardSkeleton",
         "MachineList",
         "MachineListContent",
@@ -3380,7 +3388,8 @@
       "source": "src/web/src/components/community/machines/me-machines-route.tsx",
       "application": "Web",
       "candidates": [
-        "MeMachinesPage"
+        "MeMachinesPage",
+        "OnboardingSelectDialogPreview"
       ],
       "kind": "composition",
       "examples": [
@@ -3396,6 +3405,7 @@
       "application": "Web",
       "candidates": [
         "MachinePairHelpPopover",
+        "MachinePairMessageDiagram",
         "Marker",
         "PairMachineSheet",
         "PairMachineSteps",
@@ -4003,7 +4013,8 @@
         "ContextRows",
         "ContextSkeleton",
         "MessageContextSheet",
-        "MessageContextSheetContent"
+        "MessageContextSheetContent",
+        "MessageShareDialog"
       ],
       "kind": "composition",
       "examples": [
@@ -4826,6 +4837,7 @@
       "source": "src/web/src/components/community/onboarding/onboarding-agent-dialog.tsx",
       "application": "Web",
       "candidates": [
+        "MachinePairMessageDiagram",
         "OnboardingAgentDialog"
       ],
       "kind": "composition",
@@ -5290,7 +5302,8 @@
       "source": "src/web/src/components/community/settings/create-server-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "CreateServerDialog"
+        "CreateServerDialog",
+        "ImageCropDialog"
       ],
       "kind": "composition",
       "examples": [
@@ -5957,6 +5970,8 @@
       "source": "src/web/src/components/community/shell/server-sidebar-slot.tsx",
       "application": "Web",
       "candidates": [
+        "ImageCropDialog",
+        "ServerSettings",
         "ServerSidebar",
         "ServerSidebarSlot"
       ],
@@ -5973,7 +5988,13 @@
       "source": "src/web/src/components/community/shell/shell-frame-overlays.tsx",
       "application": "Web",
       "candidates": [
-        "ShellFrameOverlays"
+        "AttachmentPreviewSheet",
+        "ImageCropDialog",
+        "ImageLightbox",
+        "OpenArtifactSheet",
+        "ProfileCard",
+        "ShellFrameOverlays",
+        "UserSettings"
       ],
       "kind": "composition",
       "examples": [

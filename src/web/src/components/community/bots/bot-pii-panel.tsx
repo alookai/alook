@@ -2,8 +2,13 @@
 
 import type { ReactNode } from "react"
 import { ArrowRight, Bot, MessageSquare, Shield } from "@/components/icons/lucide"
+import dynamic from "next/dynamic"
 import { AgentAvatar } from "@/components/avatar"
-import { CreateTile } from "@/components/community/onboarding-tiles/create-tile"
+
+const CreateTile = dynamic(
+  () => import("@/components/community/onboarding-tiles/create-tile").then((m) => m.CreateTile),
+  { loading: () => null },
+)
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"

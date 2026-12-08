@@ -29,8 +29,13 @@ import { getAppMode } from "@/lib/utils"
 import { machineName } from "@/lib/community/machine-name"
 import { MachineCard, MachineCardFrame } from "./machine-card"
 import { MachineRefreshDialog } from "./machine-refresh-dialog"
+import dynamic from "next/dynamic"
 import { PairMachineSheet, type PairMachineSheetMode } from "./pair-machine-sheet"
-import { ConnectTile } from "@/components/community/onboarding-tiles/connect-tile"
+
+const ConnectTile = dynamic(
+  () => import("@/components/community/onboarding-tiles/connect-tile").then((m) => m.ConnectTile),
+  { loading: () => null },
+)
 import { replaceMachines } from "@/lib/community/machines"
 import { useMachines, machinesQueryFn } from "@/hooks/community/use-machines"
 import { captureMachinesPublication, publishMachines } from "@/lib/community/machines"

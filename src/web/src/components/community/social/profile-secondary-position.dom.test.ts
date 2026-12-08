@@ -338,4 +338,33 @@ describe("useProfileSecondaryPosition", () => {
     expect(fakeAnimation.removeEventListener).toHaveBeenCalledWith("finish", expect.any(Function))
     expect(fakeAnimation.removeEventListener).toHaveBeenCalledWith("cancel", expect.any(Function))
   })
+
+  it("attaches ResizeObserver lazily when portal refs mount after the initial layout effect and resyncs height", () => {
+    const rendered = renderHook(() => useProfileSecondaryPosition(true, "bot-portal", 12, 24))
+    expect(resizeObservers).toHaveLength(1)
+    expect(resizeObservers[0]?.observe).not.toHaveBeenCalled()
+
+    const card = document.createElement("div")
+    const preview = document.createElement("div")
+    mockElementGeometry(card, { left: 100, top: 100, offsetWidth: 300, offsetHeight: 240 })
+    mockElementGeometry(preview, { offsetWidth: 300, offsetHeight: 160 })
+    rendered.result.current.cardRef.current = card
+    rendered.result.current.previewRef.current = preview
+
+    act(() => {
+      animationFrames.get(1)?.(0)
+    })
+    expect(resizeObservers[0]?.observe).toHaveBeenCalledWith(card)
+    expect(resizeObservers[0]?.observe).toHaveBeenCalledWith(preview)
+    expect(rendered.result.current.position).toMatchObject({ height: 240 })
+
+    // Card later grows by 52px when async relationship/message input resolves.
+    mockElementGeometry(card, { left: 100, top: 100, offsetWidth: 300, offsetHeight: 292 })
+    act(() => {
+      resizeObservers[0]?.callback([], resizeObservers[0] as unknown as ResizeObserver)
+    })
+    expect(rendered.result.current.position).toMatchObject({ height: 292 })
+    expect(resizeObservers[0]?.observe).toHaveBeenCalledTimes(2)
+    rendered.unmount()
+  })
 })

@@ -8,7 +8,7 @@ import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { accountAttentionMatchesReadState, scheduleAccountAttentionReconcile, useAccountAttention, useAccountAttentionProjection } from "./use-account-attention"
-import { reconcileAccountReadState } from "./community-ws/read-state-reconciliation"
+import { reconcileAccountReadState, useAccountReadState } from "./community-ws/read-state-reconciliation"
 import { communityKeys } from "@/lib/query-keys"
 
 const apiFetchMock = vi.fn()
@@ -262,5 +262,87 @@ describe("closed-Inbox account attention message hydration", () => {
     }
     expect(apiFetchMock.mock.calls.filter(([path]) => path.includes("/messages"))).toHaveLength(0)
     owner.hook.unmount()
+  })
+
+  it("fires /users/me/attention only once on cold boot when gated behind initial read-state settlement", async () => {
+    const owner = await createCommunityQueryOwner()
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith("/read-state")) return { revision: 3, readStates: [] }
+      if (path.endsWith("/attention")) return snapshot()
+      throw new Error(`Unexpected path ${path}`)
+    })
+    function Wrapper({ children }: PropsWithChildren) {
+      return createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
+    }
+    const hook = renderHook(() => {
+      const readState = useAccountReadState()
+      const attention = useAccountAttention({ enabled: !readState.isPending })
+      return { readState, attention }
+    }, { wrapper: Wrapper })
+    try {
+      await waitFor(() => expect(hook.result.current.attention.isSuccess).toBe(true))
+      expect(hook.result.current.attention.data).toEqual({ loaded: true, readRevision: 3, todosTruncated: false })
+      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(1)
+      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/attention")).toHaveLength(1)
+    } finally {
+      hook.unmount()
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
+  })
+
+  it("does not refetch /users/me/attention when initial read-state settles at empty revision 0", async () => {
+    const owner = await createCommunityQueryOwner()
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith("/read-state")) return { revision: 0, readStates: [] }
+      if (path.endsWith("/attention")) return snapshot()
+      throw new Error(`Unexpected path ${path}`)
+    })
+    try {
+      await reconcileAccountReadState(owner.client)
+      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(1)
+      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/attention")).toHaveLength(1)
+      expect(accountAttentionMatchesReadState(owner.registry)).toBe(true)
+    } finally {
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
+  })
+
+  it("does not refetch /users/me/attention when enabling after reconcileAccountReadState already settled matching revision", async () => {
+    const owner = await createCommunityQueryOwner()
+    let releaseReadState!: (value: { revision: number; readStates: [] }) => void
+    apiFetchMock.mockImplementation(async (path: string) => {
+      if (path.endsWith("/read-state")) return new Promise((resolve) => { releaseReadState = resolve })
+      if (path.endsWith("/attention")) return snapshot()
+      throw new Error(`Unexpected path ${path}`)
+    })
+    function Wrapper({ children }: PropsWithChildren) {
+      return createElement(QueryClientProvider, { client: owner.client }, createElement(CommunityDbProvider, { registry: owner.registry }, children))
+    }
+    const hook = renderHook(() => {
+      const readState = useAccountReadState()
+      const attention = useAccountAttention({ enabled: !readState.isPending })
+      return { readState, attention }
+    }, { wrapper: Wrapper })
+    try {
+      await waitFor(() => expect(releaseReadState).toBeTypeOf("function"))
+      const reconcile = reconcileAccountReadState(owner.client)
+      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/attention")).toHaveLength(0)
+      await act(async () => {
+        releaseReadState({ revision: 5, readStates: [] })
+        await reconcile
+      })
+      await waitFor(() => expect(hook.result.current.attention.isSuccess).toBe(true))
+      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/read-state")).toHaveLength(1)
+      expect(apiFetchMock.mock.calls.filter(([path]) => path === "/api/community/users/me/attention")).toHaveLength(1)
+    } finally {
+      hook.unmount()
+      await owner.client.cancelQueries()
+      await owner.registry.cleanup()
+      owner.client.clear()
+    }
   })
 })

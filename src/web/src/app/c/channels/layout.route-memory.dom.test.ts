@@ -2,7 +2,7 @@ import type { OwnerServerDeleteRouteToken } from "@/stores/community/server-ejec
 import { serverRailResponseFixture } from "@/test/community-resource-fixtures"
 import { createElement, useLayoutEffect } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { act } from "@/test/react-dom-harness"
+import { act, waitFor } from "@/test/react-dom-harness"
 import { render as renderDom } from "@/test/react-dom-harness"
 import { QueryClient } from "@tanstack/react-query"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
@@ -25,6 +25,8 @@ const mocks = vi.hoisted(() => ({
   toastApiError: vi.fn(),
   runEject: vi.fn(),
   deleteServer: vi.fn(),
+  canManageServer: { current: false },
+  openSettingsAction: { current: null as null | (() => void) },
   deleteServerAction: { current: null as null | (() => Promise<void>) },
   claimNavigation: vi.fn(),
   registerRoute: vi.fn(),
@@ -98,7 +100,13 @@ vi.mock("@/lib/community/community-route", async (importOriginal) => ({
   serverRootHref: (serverId: string) => `/c/channels/${serverId}`,
 }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop" }))
-vi.mock("@/components/community/channels/channel-sidebar", () => ({ ChannelSidebar: () => null, ChannelSidebarSkeleton: () => null }))
+vi.mock("@/components/community/channels/channel-sidebar", () => ({
+  ChannelSidebar: ({ onOpenSettings }: { onOpenSettings?: () => void }) => {
+    mocks.openSettingsAction.current = onOpenSettings ?? null
+    return null
+  },
+  ChannelSidebarSkeleton: () => null,
+}))
 vi.mock("@/components/community/channels/channel-route", () => ({ ChannelRoute: (props: unknown) => { mocks.channelRoute(props); return null } }))
 vi.mock("@/components/community/shell/community-pending-frame", () => ({
   CommunityPendingFrame: ({ href }: { href: string }) => createElement("div", {
@@ -115,7 +123,7 @@ vi.mock("@/components/community/settings/server-settings", () => ({
 vi.mock("@/components/community/image-crop-dialog", () => ({ ImageCropDialog: () => null }))
 vi.mock("@/lib/community/image-crop", () => ({ validateIconSourceFile: () => ({ ok: true }) }))
 vi.mock("@alook/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@alook/shared")>(),
-  canManageServer: () => false,
+  canManageServer: () => mocks.canManageServer.current,
   isForum: () => false,
   notifLevelDisplay: (value: string) => value,
  }))
@@ -143,7 +151,8 @@ vi.mock("@/hooks/community/use-servers", () => ({
   useViewerServerRole: () => undefined,
   useServer: (serverId: string | null) => {
     mocks.useServer(serverId)
-    return { server: serverId ? mocks.serverSnapshot.current ?? undefined : undefined }
+    const server = serverId ? mocks.serverSnapshot.current ?? undefined : undefined
+    return { server, data: mocks.canManageServer.current ? server : undefined }
   },
   useServers: () => ({
     servers: mocks.servers.current,
@@ -310,7 +319,10 @@ describe("ServerLayout deletion routing", () => {
     mocks.communityServerId.mockImplementation((pathname: string) => (
       pathname.match(/^\/c\/channels\/([^/?#]+)/)?.[1] ?? null
     ))
+    mocks.canManageServer.current = true
+    mocks.openSettingsAction.current = null
     mocks.deleteServerAction.current = null
+    mocks.serverSnapshot.current = { categories: [] }
     mocks.useServer.mockClear()
     mocks.servers.current = []
     mocks.serverDetails.clear()
@@ -345,6 +357,7 @@ describe("ServerLayout deletion routing", () => {
       return () => mocks.cancelPendingNavigation.mock.calls.length === cancellations
     })
 
+    await waitFor(() => expect(mocks.deleteServerAction.current).toBeTypeOf("function"))
     await act(async () => { await mocks.deleteServerAction.current!() })
     expect(getCommunityDbRegistry(mocks.queryClient)!.runtime.serverEject.get()
       .transactions.get("missing-server")?.request).toBe("pending")
@@ -456,6 +469,8 @@ describe("ServerLayout deletion routing", () => {
       && !args.servers.some((server) => server.id === "missing-server"))
     const rendered = render(createElement(ServerLayout, null, createElement("div")))
 
+    act(() => { mocks.openSettingsAction.current?.() })
+    await waitFor(() => expect(mocks.deleteServerAction.current).toBeTypeOf("function"))
     await act(async () => mocks.deleteServerAction.current?.())
     const callbacks = mocks.deleteServer.mock.calls[0]![1] as {
       onSuccess: (needsNavigation?: boolean) => void
@@ -488,6 +503,8 @@ describe("ServerLayout deletion routing", () => {
     mocks.servers.current = [{ id: "missing-server" }]
     render(createElement(ServerLayout, null, createElement("div")))
 
+    act(() => { mocks.openSettingsAction.current?.() })
+    await waitFor(() => expect(mocks.deleteServerAction.current).toBeTypeOf("function"))
     await act(async () => mocks.deleteServerAction.current?.())
     const callbacks = mocks.deleteServer.mock.calls[0]![1] as {
       onSuccess: (needsNavigation?: boolean) => void
@@ -512,6 +529,8 @@ describe("ServerLayout deletion routing", () => {
     ]
     render(createElement(ServerLayout, null, createElement("div")))
 
+    act(() => { mocks.openSettingsAction.current?.() })
+    await waitFor(() => expect(mocks.deleteServerAction.current).toBeTypeOf("function"))
     await act(async () => mocks.deleteServerAction.current?.())
     const callbacks = mocks.deleteServer.mock.calls[0]![1] as {
       onSuccess: (needsNavigation?: boolean) => void
@@ -535,6 +554,8 @@ describe("ServerLayout deletion routing", () => {
     mocks.claimNavigation.mockReturnValue(false)
     render(createElement(ServerLayout, null, createElement("div")))
 
+    act(() => { mocks.openSettingsAction.current?.() })
+    await waitFor(() => expect(mocks.deleteServerAction.current).toBeTypeOf("function"))
     await act(async () => mocks.deleteServerAction.current?.())
     const callbacks = mocks.deleteServer.mock.calls[0]![1] as {
       onSuccess: (needsNavigation?: boolean) => void
@@ -589,6 +610,8 @@ describe("ServerLayout deletion routing", () => {
     })
     const rendered = render(createElement(ServerLayout, null, createElement("div")))
 
+    act(() => { mocks.openSettingsAction.current?.() })
+    await waitFor(() => expect(mocks.deleteServerAction.current).toBeTypeOf("function"))
     await act(async () => mocks.deleteServerAction.current?.())
     const callbacks = mocks.deleteServer.mock.calls[0]![1] as {
       onError: (error: Error) => void

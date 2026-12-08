@@ -145,6 +145,16 @@ test('fails run and renders AST surface inventory and /c boot JS bundle sections
         budget: { maxJsChunkCount: 75, maxJsDecodedBytes: 7000 * 1024, maxSingleJsChunkDecodedBytes: 1150 * 1024 },
         hazards: [],
       },
+      communityBootApis: {
+        route: '/c/channels/*',
+        totalRequests: 8,
+        uniqueRequests: 8,
+        requestCounts: [{ key: 'GET /api/community/servers', count: 1 }],
+        duplicates: [],
+        forbidden: [],
+        budget: { maxApiRequests: 16, maxDuplicateRequestCount: 1, forbiddenCount: 1 },
+        hazards: [],
+      },
       scalingProbes: [],
       leakProbes: [],
       resizeGeometry: { sidebarBounceMaxPx: 0, shellTopDriftPx: 0, userBarDesyncMaxPx: 0, hazards: [] },
@@ -162,5 +172,6 @@ test('fails run and renders AST surface inventory and /c boot JS bundle sections
   const md = markdownReport(report)
   assert.match(md, /AST Interactive Surface Auto-Discovery/)
   assert.match(md, /Community \(`\/c`\) Authenticated Boot JS Bundle/)
+  assert.match(md, /Community \(`\/c\/channels\/\*`\) Authenticated Boot API Requests/)
   assert.match(md, /ts-uncovered-interactive-surface/)
 })

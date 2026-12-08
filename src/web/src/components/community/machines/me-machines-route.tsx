@@ -1,9 +1,14 @@
 "use client"
 
+import dynamic from "next/dynamic"
 import { MachineList } from "@/components/community/machines/machine-list"
-import { OnboardingSelectDialogPreview } from "@/components/community/onboarding/onboarding-select-dialog.preview"
 import { useUiHandlers } from "@/stores/community"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
+
+const OnboardingSelectDialogPreview = dynamic(
+  () => import("@/components/community/onboarding/onboarding-select-dialog.preview").then((m) => m.OnboardingSelectDialogPreview),
+  { loading: () => null },
+)
 
 export default function MeMachinesPage() {
   const uiHandlers = useUiHandlers()

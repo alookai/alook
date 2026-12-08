@@ -105,10 +105,19 @@ beforeEach(async () => {
 })
 
 describe("profile message visibility from the existing relationship owner", () => {
+  it("defers /friends reads on server channel boot until a profile opens or the user enters dm view", async () => {
+    const hook = await mountController("server")
+    expect(mocks.api).not.toHaveBeenCalled()
+    expect(hook.client.getQueryData(communityKeys.friends())).toBeUndefined()
+    hook.open("peer")
+    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
+    await waitFor(() => expect(hook.current.canMessage).toBe(true))
+  })
+
   it("matches accepted userId rather than friendship id or a same-name member and resets on target changes", async () => {
     const hook = await mountController()
-    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     hook.open("peer")
+    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     await waitFor(() => expect(hook.current.canMessage).toBe(true))
     hook.open("other")
     expect(hook.current.profile?.data.userId).toBe("other")
@@ -126,16 +135,16 @@ describe("profile message visibility from the existing relationship owner", () =
     const bot = { ...peer, id: "self-bot:bot", userId: "bot" }
     mocks.api.mockImplementation((path: string) => Promise.resolve(response(path, { ...empty, friends: [bot], blocked: blocked ? [bot] : [] })))
     const hook = await mountController()
-    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     hook.open("bot")
+    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     await waitFor(() => expect(hook.current.canMessage).toBe(!blocked))
   })
 
   it("keeps canonical accepted rows closed until the first query is confirmed and does not label a first failed read as friendship", async () => {
     const held = holdFriends(), hook = await mountController()
-    await waitFor(() => expect(held).toHaveLength(3))
     await act(async () => getCommunityDbRegistry(hook.client)!.collections.friendships.utils.writeUpsert({ id: peer.id, userId: peer.userId, kind: "accepted" }))
     hook.open("peer")
+    await waitFor(() => expect(held).toHaveLength(3))
     expect(hook.current.canMessage).toBe(false)
     await act(async () => { for (const request of held) request.resolve(response(request.path, empty, request.viewer)) })
     await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
@@ -152,8 +161,8 @@ describe("profile message visibility from the existing relationship owner", () =
   it.each(["incoming", "outgoing"] as const)("follows accepted and removed WS facts for a %s request in the same cache", async (kind) => {
     mocks.api.mockImplementation((path: string) => Promise.resolve(response(path, { ...empty, pending: [{ ...peer, kind }] })))
     const hook = await mountController()
-    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     hook.open("peer")
+    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     expect(hook.current.canMessage).toBe(false)
     act(() => projectCommunityWsEventToDb(hook.client, { type: "community:friend.accept", friendshipId: peer.id }))
     await waitFor(() => expect(hook.current.canMessage).toBe(true))
@@ -163,8 +172,8 @@ describe("profile message visibility from the existing relationship owner", () =
 
   it.each(["error", "stale"] as const)("preserves a previous good query and accepted projection after a refresh %s", async (mode) => {
     const hook = await mountController()
-    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     hook.open("peer")
+    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     await waitFor(() => expect(hook.current.canMessage).toBe(true))
     mocks.api.mockImplementation((path: string) => !path.includes("/friends/") ? Promise.resolve(response(path)) : mode === "error" ? Promise.reject(new Error("refresh failed")) : Promise.resolve(staleFriendBucketFixture(path.endsWith("/accepted") ? "friends" : path.endsWith("/pending") ? "pending" : "blocked")))
     await act(async () => { await hook.client.refetchQueries({ queryKey: communityKeys.friends(), exact: true }) })
@@ -175,8 +184,8 @@ describe("profile message visibility from the existing relationship owner", () =
 
   it("does not let a late accepted snapshot restore permission after a known block", async () => {
     const hook = await mountController()
-    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     hook.open("peer")
+    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     await waitFor(() => expect(hook.current.canMessage).toBe(true))
     const held = holdFriends()
     let refresh!: Promise<void>
@@ -191,16 +200,16 @@ describe("profile message visibility from the existing relationship owner", () =
 
   it("retires account A and its late reads before account B can acquire any permission", async () => {
     const hook = await mountController()
-    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     hook.open("peer")
+    await waitFor(() => expect(hook.client.getQueryData(communityKeys.friends())).toBeDefined())
     await waitFor(() => expect(hook.current.canMessage).toBe(true))
     const original = hook.client, held = holdFriends()
     act(() => { void original.refetchQueries({ queryKey: communityKeys.friends(), exact: true }) })
     await waitFor(() => expect(held.filter((request) => request.viewer === "A")).toHaveLength(3))
     hook.switchAccount("B")
-    await waitFor(() => expect(held.filter((request) => request.viewer === "B")).toHaveLength(3))
     expect(hook.client).not.toBe(original)
     hook.open("peer")
+    await waitFor(() => expect(held.filter((request) => request.viewer === "B")).toHaveLength(3))
     expect(hook.current.canMessage).toBe(false)
     const fromA = held.filter((request) => request.viewer === "A")
     await waitFor(() => expect(fromA.every((request) => request.signal.aborted)).toBe(true))

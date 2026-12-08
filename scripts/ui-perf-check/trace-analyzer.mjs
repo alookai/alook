@@ -661,12 +661,12 @@ export function analyzeSidebarDragGeometry({
   }
 }
 
-// Calibrated to the live authenticated `/c` boot baseline (~15-20% headroom):
-//   62 chunks, 6,072.5 KiB decoded (1,588.1 KiB transferred), max single chunk 991.0 KiB decoded.
+// Calibrated to the live authenticated `/c` boot baseline (~10-15% headroom):
+//   61 chunks, 5,528.3 KiB decoded (1,703.8 KiB transferred), max single chunk 990.8 KiB decoded.
 export const COMMUNITY_BOOT_JS_BUDGET = {
-  maxJsChunkCount: 75,
-  maxJsDecodedBytes: 7000 * 1024,
-  maxSingleJsChunkDecodedBytes: 1150 * 1024,
+  maxJsChunkCount: 70,
+  maxJsDecodedBytes: 6050 * 1024,
+  maxSingleJsChunkDecodedBytes: 1100 * 1024,
 }
 
 /**
@@ -692,10 +692,8 @@ export function analyzeCommunityBootBundle({
   const items = [...unique.values()]
   const totalDecodedBytes = items.reduce((sum, item) => sum + item.decodedBytes, 0)
   const totalTransferBytes = items.reduce((sum, item) => sum + item.transferBytes, 0)
-  let largestChunk = null
-  for (const item of items) {
-    if (!largestChunk || item.decodedBytes > largestChunk.decodedBytes) largestChunk = item
-  }
+  const topChunks = [...items].sort((a, b) => b.decodedBytes - a.decodedBytes).slice(0, 10)
+  const largestChunk = topChunks[0] ?? null
 
   const hazards = []
   if (items.length > budget.maxJsChunkCount) {
@@ -732,7 +730,102 @@ export function analyzeCommunityBootBundle({
     totalDecodedBytes,
     totalTransferBytes,
     largestChunk,
+    topChunks,
     budget,
+    hazards,
+  }
+}
+
+// Calibrated to the live authenticated `/c/channels/*` cold-boot baseline:
+//   19 /api/community/* JSON requests, 0 duplicates, 0 eager /friends/* calls.
+export const COMMUNITY_BOOT_API_BUDGET = {
+  maxApiRequests: 21,
+  maxDuplicateRequestCount: 1,
+  forbiddenBootApiPatterns: [
+    {
+      pattern: /^\/api\/community\/friends\/(?:accepted|blocked|pending)$/,
+      label: 'eager /api/community/friends/* fetch on server channel boot',
+    },
+  ],
+}
+
+/**
+ * Inspect live `/api/community/*` JSON requests fired during authenticated
+ * `/c/channels/*` cold boot to prevent unnecessary API fan-out, duplicate
+ * identical requests, and non-channel eager fetches.
+ */
+export function analyzeCommunityBootApis({
+  route = '/c/channels/*',
+  requests = [],
+  budget = COMMUNITY_BOOT_API_BUDGET,
+}) {
+  const normalized = []
+  const byKey = new Map()
+  for (const r of requests) {
+    if (!r || !r.pathname) continue
+    const method = String(r.method ?? 'GET').toUpperCase()
+    const pathname = String(r.pathname)
+    const search = String(r.search ?? '')
+    const key = `${method} ${pathname}${search}`
+    normalized.push({ method, pathname, search, key })
+    byKey.set(key, (byKey.get(key) ?? 0) + 1)
+  }
+
+  const duplicates = [...byKey.entries()]
+    .filter(([, count]) => count > budget.maxDuplicateRequestCount)
+    .map(([key, count]) => ({ key, count }))
+
+  const forbidden = []
+  const patterns = budget.forbiddenBootApiPatterns ?? []
+  for (const req of normalized) {
+    for (const rule of patterns) {
+      if (rule.pattern.test(req.pathname)) {
+        forbidden.push({ key: req.key, label: rule.label })
+      }
+    }
+  }
+
+  const hazards = []
+  if (normalized.length > budget.maxApiRequests) {
+    hazards.push({
+      ruleId: 'runtime-community-boot-api-budget',
+      category: 'network-fanout',
+      severity: 'error',
+      route,
+      reason: `Authenticated "${route}" cold boot fired ${normalized.length} /api/community/* requests (budget: ≤ ${budget.maxApiRequests}).`,
+    })
+  }
+  for (const dup of duplicates) {
+    hazards.push({
+      ruleId: 'runtime-community-boot-api-duplicate',
+      category: 'network-fanout',
+      severity: 'error',
+      route,
+      reason: `Authenticated "${route}" cold boot fired "${dup.key}" ${dup.count} times (budget: ≤ ${budget.maxDuplicateRequestCount}).`,
+    })
+  }
+  for (const hit of forbidden) {
+    hazards.push({
+      ruleId: 'runtime-community-boot-api-forbidden',
+      category: 'network-fanout',
+      severity: 'error',
+      route,
+      reason: `Authenticated "${route}" cold boot fired forbidden request "${hit.key}" (${hit.label}).`,
+    })
+  }
+
+  return {
+    route,
+    totalRequests: normalized.length,
+    uniqueRequests: byKey.size,
+    requestCounts: [...byKey.entries()].map(([key, count]) => ({ key, count })),
+    duplicates,
+    forbidden,
+    budget: {
+      maxApiRequests: budget.maxApiRequests,
+      maxDuplicateRequestCount: budget.maxDuplicateRequestCount,
+      forbiddenCount: patterns.length,
+    },
     hazards,
   }
 }

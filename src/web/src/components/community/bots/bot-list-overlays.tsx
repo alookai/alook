@@ -1,5 +1,11 @@
+import dynamic from "next/dynamic"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { AgentHelpGallery } from "@/components/community/onboarding-tiles/agent-help-gallery"
+
+const AgentHelpGallery = dynamic(
+  () => import("@/components/community/onboarding-tiles/agent-help-gallery").then((m) => m.AgentHelpGallery),
+  { loading: () => null },
+)
+AgentHelpGallery.displayName = "AgentHelpGallery"
 import { BotMembershipsSheet } from "./bot-memberships-sheet"
 import { BotWebhooksSheet } from "./bot-webhooks-sheet"
 import { BotActivityModal } from "./bot-activity-modal"

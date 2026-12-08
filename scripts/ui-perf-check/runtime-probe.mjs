@@ -8,6 +8,7 @@ import {
   analyzeSidebarDragGeometry,
   analyzeLiveCssom,
   analyzeCommunityBootBundle,
+  analyzeCommunityBootApis,
   isTimingOnlyFailure,
   selectMedianTimingAnalysis,
 } from './trace-analyzer.mjs'
@@ -818,6 +819,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
   const leakProbes = []
   let cssomAnalysis = null
   let communityBootBundle = null
+  let communityBootApis = null
   let resizeGeometry = null
   let sidebarDragGeometry = null
   const runtimeErrors = []
@@ -860,12 +862,32 @@ export async function runRuntimeProbe({ root, webUrl }) {
 
     // 1. Navigate to small channel (25 messages — fills viewport) -> measure DOM & mounted rows
     const smallUrl = `${baseUrl}/c/channels/${dataset.serverA.id}/${dataset.serverA.smallCh}`
-
-    await page.goto(smallUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
-    await waitForPainted(page, dataset.serverA.smallCh, 5)
-    await settleFrames(page, 4)
+    const bootApiRequests = []
+    const baseOrigin = new URL(baseUrl).origin
+    const onBootRequest = req => {
+      try {
+        const parsed = new URL(req.url())
+        if (parsed.origin !== baseOrigin) return
+        if (!parsed.pathname.startsWith('/api/community/')) return
+        if (/\/(?:avatar|icon|attachments)(?:\/|$)/.test(parsed.pathname)) return
+        bootApiRequests.push({
+          method: req.method(),
+          pathname: parsed.pathname,
+          search: parsed.search,
+        })
+      } catch {}
+    }
+    page.on('request', onBootRequest)
+    try {
+      await page.goto(smallUrl, { waitUntil: 'domcontentloaded', timeout: 60000 })
+      await waitForPainted(page, dataset.serverA.smallCh, 5)
+      await settleFrames(page, 4)
+    } finally {
+      page.off('request', onBootRequest)
+    }
     const bootChunks = await collectCommunityBootJsChunks(page)
     communityBootBundle = analyzeCommunityBootBundle({ route: '/c', chunks: bootChunks })
+    communityBootApis = analyzeCommunityBootApis({ route: '/c/channels/*', requests: bootApiRequests })
     const smallSnap = await page.evaluate(() => ({
       domNodes: document.getElementsByTagName('*').length,
       mountedRows: document.querySelectorAll('[data-testid="community-message-scroller"] [data-msg-id]').length,
@@ -1483,6 +1505,7 @@ export async function runRuntimeProbe({ root, webUrl }) {
     runtimeErrors,
     cssomAnalysis,
     communityBootBundle,
+    communityBootApis,
     scalingProbes,
     leakProbes,
     resizeGeometry,

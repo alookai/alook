@@ -101,7 +101,8 @@ export function useShellProfileController({
     onClose: closeSettings,
   })
   const currentUser = useCurrentUser()
-  const friendsQuery = useFriends({ includePresence: false })
+  const friendsEnabled = Boolean(profileTarget) || view === "dm"
+  const friendsQuery = useFriends({ enabled: friendsEnabled, includePresence: false })
   const { friends, blocked } = friendsQuery
   const profileServerId = resolveProfileServerId(view, activeServerId)
   const { members } = useServerMembers(profileTarget ? profileServerId : null)

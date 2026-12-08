@@ -18,9 +18,14 @@ type MessageBodyProps = {
 }
 
 const PLAIN_TEXT_DISALLOWED = /[*_`~[\]<>\\|@$#/&:]|\r|\n\n|(?:^|\n)(?:[ \t]|[+\-=](?:\s|[+\-=]|$)|\d+[.)]\s)|\bwww\./i
+const FULL_PLUGINS_REQUIRED = /\$\$|\\\(|\\\[|(?<![\\$])\$(?!\s)[^$\n]+?(?<!\s)\$|(?:`{3,}|~{3,})[ \t]*mermaid\b/i
 
 export function isPlainTextMessageBody(text: string): boolean {
   return text.length > 0 && !PLAIN_TEXT_DISALLOWED.test(text)
+}
+
+export function needsFullMessageBodyPlugins(text: string): boolean {
+  return FULL_PLUGINS_REQUIRED.test(text)
 }
 
 type FullPlugins = typeof import("./message-body-full")["default"]
@@ -33,11 +38,6 @@ function loadFullPlugins() {
     fullPlugins = module.default
     return fullPlugins
   })
-}
-
-export function preloadMessageBodyPlugins(): void {
-  if (fullPlugins) return
-  void loadFullPlugins().catch(() => undefined)
 }
 
 function PlainTextMessageBody({ text }: { text: string }) {
@@ -66,23 +66,24 @@ function PlainTextMessageBody({ text }: { text: string }) {
 
 function RichMessageBody(props: MessageBodyProps) {
   const preview = useCommunityPreviewNavigation()
+  const needsFull = !preview && needsFullMessageBodyPlugins(props.text)
   const [plugins, setPlugins] = useState(() => fullPlugins)
   const [loadError, setLoadError] = useState<unknown>(null)
   useEffect(() => {
-    if (preview || plugins) return
+    if (!needsFull || plugins) return
     let active = true
     void loadFullPlugins().then(
       (loaded) => { if (active) setPlugins(loaded) },
       (error: unknown) => { if (active) setLoadError(error) },
     )
     return () => { active = false }
-  }, [preview, plugins])
+  }, [needsFull, plugins])
   if (loadError) throw loadError
   return (
     <MessageBodyView
       {...props}
-      plugins={preview ? previewPlugins : plugins ?? previewPlugins}
-      pendingPlugins={!preview && !plugins}
+      plugins={needsFull ? plugins ?? previewPlugins : previewPlugins}
+      pendingPlugins={needsFull && !plugins}
     />
   )
 }
