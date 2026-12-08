@@ -7,13 +7,12 @@ import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
-import { ChevronDown, CircleHelp, Copy, Loader2, RefreshCw, Shield, TerminalIcon } from "@/components/icons/lucide";
+import { ChevronDown, CircleHelp, Copy, Loader2, RefreshCw, TerminalIcon } from "@/components/icons/lucide";
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { ProviderLogo } from "@/components/provider-logo"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent } from "@/components/ui/card"
 import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
@@ -53,37 +52,6 @@ export function buildPairCommand(machineKey: string, machineId?: string, daemonV
   if (!isLocal) return command
   const { serverUrl, wsUrl } = pairEndpoints()
   return `${command} --server-url ${serverUrl} --ws-url ${wsUrl}`
-}
-
-function renderSecurityBoundaryStrip() {
-  return (
-    <Card size="sm" data-slot="machine-security-boundary" className="min-w-0 bg-muted/25 py-2.5">
-      <CardContent className="flex min-w-0 items-start gap-2 text-xs leading-relaxed text-muted-foreground">
-        <Shield aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground/75" />
-        <span className="min-w-0">
-          Open-source{" "}
-          <a
-            href="https://github.com/alookai/alook"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-foreground underline underline-offset-3 hover:opacity-80"
-          >
-            @alook/daemon
-          </a>
-          {" · No automatic local file sync · Optional local PII filters ("}
-          <a
-            href="/security"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-foreground underline underline-offset-3 hover:opacity-80"
-          >
-            Security
-          </a>
-          {")."}
-        </span>
-      </CardContent>
-    </Card>
-  )
 }
 
 function pairEndpoints(): { serverUrl: string; wsUrl: string } {
@@ -363,7 +331,6 @@ export function PairMachineSheet({
                 onManualCopy={() => setPromptCopied(true)}
               />
             )}
-            {renderSecurityBoundaryStrip()}
           </section>
           <Step2
             ready={Boolean(command)}
@@ -508,7 +475,27 @@ function MachinePairHelpPopover({
           <MachinePairMessageDiagram />
           <div className="flex flex-col gap-2">
             <h4 className="text-base font-semibold leading-tight">Your files stay on your computer</h4>
-            <p className="text-sm leading-relaxed text-muted-foreground">Alook does not automatically upload any of your local file contents.</p>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              Alook does not automatically upload any of your local file contents. Powered by open-source{" "}
+              <a
+                href="https://github.com/alookai/alook"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-foreground underline underline-offset-3 hover:opacity-80"
+              >
+                @alook/daemon
+              </a>
+              {" with optional local PII filters ("}
+              <a
+                href="/security"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-foreground underline underline-offset-3 hover:opacity-80"
+              >
+                Security
+              </a>
+              {")."}
+            </p>
           </div>
         </ScrollArea>
       </PopoverContent>
@@ -647,7 +634,6 @@ function Step1({
               <Copy className="size-3.5" />
             </IconButton>
           </div>
-          {renderSecurityBoundaryStrip()}
           <div className="flex flex-col gap-1.5">
             <Button
               type="button"

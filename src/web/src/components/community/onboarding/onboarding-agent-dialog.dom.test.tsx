@@ -251,13 +251,17 @@ describe("Agent Setup", () => {
     expect(input.onConnected).toHaveBeenCalledExactlyOnceWith({ earlyExit: true })
   })
 
-  it("renders mobile explore action and inline security boundary cues", async () => {
+  it("renders mobile explore action and places open-source daemon details inside the Is this safe? popover", async () => {
     const onExploreDemo = vi.fn()
     render(<OnboardingAgentDialog {...props()} onExploreDemo={onExploreDemo} />)
     await waitFor(() => expect(screen.getByRole("button", { name: "Copy prompt" })).toBeEnabled())
 
-    expect(screen.getByText(/No automatic local file sync/)).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "@alook/daemon" })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Is this safe?" }))
+    expect(await screen.findByRole("link", { name: "@alook/daemon" })).toHaveAttribute("href", "https://github.com/alookai/alook")
     expect(screen.getByRole("link", { name: "Security" })).toHaveAttribute("href", "/security")
+    expect(screen.getByText(/optional local PII filters/i)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole("button", { name: "Explore demo first" }))
     expect(onExploreDemo).toHaveBeenCalledOnce()

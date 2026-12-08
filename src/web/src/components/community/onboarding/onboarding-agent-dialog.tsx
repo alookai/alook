@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useMutation } from "@tanstack/react-query"
 import { AUTOMATION_PERMISSION_LIMITS, isPresenceOnline, type AutomationAccessCodeCreateResponse, type AutomationPermissionPolicy } from "@alook/shared"
-import { ArrowRight, Check, CircleHelp, Copy, Loader2, RefreshCw, Shield, Smartphone } from "@/components/icons/lucide"
+import { ArrowRight, Check, CircleHelp, Copy, Loader2, RefreshCw, Smartphone } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -284,38 +284,32 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
                     <MachinePairMessageDiagram />
                     <div className="flex flex-col gap-2">
                       <h4 className="text-base font-semibold leading-tight">Your files stay on your computer</h4>
-                      <p className="text-sm leading-relaxed text-muted-foreground">Alook never automatically uploads your local files.</p>
+                      <p className="text-sm leading-relaxed text-muted-foreground">
+                        Alook never automatically uploads your local files. Powered by open-source{" "}
+                        <a
+                          href="https://github.com/alookai/alook"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-foreground underline underline-offset-3 hover:opacity-80"
+                        >
+                          @alook/daemon
+                        </a>
+                        {" with optional local PII filters ("}
+                        <a
+                          href="/security"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-foreground underline underline-offset-3 hover:opacity-80"
+                        >
+                          Security
+                        </a>
+                        {")."}
+                      </p>
                     </div>
                   </ScrollArea>
                 </PopoverContent>
               </Popover>
             </div>
-            <Card size="sm" className="min-w-0 bg-muted/25 py-2.5">
-              <CardContent className="flex min-w-0 items-start gap-2 text-xs leading-relaxed text-muted-foreground">
-                <Shield aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground/75" />
-                <span className="min-w-0">
-                  Open-source{" "}
-                  <a
-                    href="https://github.com/alookai/alook"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-foreground underline underline-offset-3 hover:opacity-80"
-                  >
-                    @alook/daemon
-                  </a>
-                  {" · No automatic local file sync · Optional local PII filters ("}
-                  <a
-                    href="/security"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-foreground underline underline-offset-3 hover:opacity-80"
-                  >
-                    Security
-                  </a>
-                  {")."}
-                </span>
-              </CardContent>
-            </Card>
           </> : failed || isError || codeExpired || pairExpired || needsConnection ? <div className="space-y-3">
             <p role="alert" className="text-sm text-destructive">{codeExpired || pairExpired ? "This setup code expired. Refresh to get a new one." : needsConnection ? "Your computer went offline. Refresh to reconnect it." : "Couldn’t prepare the prompt. Try again, or switch to Manual."}</p>
             <Button type="button" variant="outline" size="lg" disabled={pending} onClick={() => { if (isError) void refetch(); else void generate() }}><RefreshCw aria-hidden className="size-4" />Try again</Button>

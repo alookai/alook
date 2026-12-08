@@ -74,7 +74,8 @@ test("mobile onboarding Step 1, Step 2, and Explore preview stay within dialog b
   })
   await page.getByRole("radio").first().click()
   await expect(page.getByRole("button", { name: "Explore demo first" })).toBeVisible({ timeout: 15_000 })
-  await expect(page.getByText(/No automatic local file sync/)).toBeVisible({ timeout: 15_000 })
+  const safeButton = page.getByRole("button", { name: "Is this safe?" })
+  await expect(safeButton).toBeVisible({ timeout: 15_000 })
   await assertNoSurfaceOverflow(page, "step-2-mobile-light")
 
   const captureDir = process.env.ALOOK_QA_SCREENSHOT_DIR?.trim()
@@ -84,5 +85,10 @@ test("mobile onboarding Step 1, Step 2, and Explore preview stay within dialog b
     await page.waitForTimeout(150)
     await assertNoSurfaceOverflow(page, "step-2-mobile-dark")
     await page.screenshot({ path: `${captureDir}/onboarding-step2-mobile-dark.png` })
+    await page.emulateMedia({ colorScheme: "light" })
   }
+
+  await safeButton.click()
+  await expect(page.getByRole("link", { name: "@alook/daemon" })).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByRole("link", { name: "Security" })).toBeVisible({ timeout: 10_000 })
 })

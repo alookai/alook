@@ -412,9 +412,10 @@ describe("portable pairing commands", () => {
     )
   })
 
-  it("renders inline security boundary cues and pins daemonVersion in PairMachineSheet", async () => {
+  it("places open-source daemon details inside the help popover and pins daemonVersion in PairMachineSheet", async () => {
     mocks.isTauri.mockReturnValue(false)
     mocks.isLocalServiceEnvironment.mockReturnValue(false)
+    const user = setupUser()
     const renderer = render(React.createElement(PairMachineSheet, {
       open: true,
       onOpenChange: vi.fn(),
@@ -426,11 +427,21 @@ describe("portable pairing commands", () => {
 
     const promptBox = await renderer.findByRole("textbox", { name: "Prompt for your AI agent" })
     expect(promptBox.textContent).toContain("@alook/daemon@0.1.86")
-    expect(renderer.getByText(/No automatic local file sync/)).toBeInTheDocument()
+    expect(renderer.queryByRole("link", { name: "@alook/daemon" })).not.toBeInTheDocument()
+
+    await user.click(renderer.getByRole("button", { name: "Is this safe?" }))
+    const agentHelp = await renderer.findByTestId(tid.machinePairHelpContent)
+    expect(agentHelp).toHaveTextContent("optional local PII filters")
+    expect(renderer.getByRole("link", { name: "@alook/daemon" })).toHaveAttribute("href", "https://github.com/alookai/alook")
     expect(renderer.getByRole("link", { name: "Security" })).toHaveAttribute("href", "/security")
+    await user.keyboard("{Escape}")
 
     fireEvent.click(renderer.getByRole("tab", { name: "Manual setup" }))
     expect((await renderer.findByTestId(tid.machinePairCommand)).textContent).toContain("@alook/daemon@0.1.86")
-    expect(renderer.getByText(/Optional local PII filters/)).toBeInTheDocument()
+    expect(renderer.queryByRole("link", { name: "@alook/daemon" })).not.toBeInTheDocument()
+
+    await user.click(renderer.getByRole("button", { name: "Why run this?" }))
+    const manualHelp = await renderer.findByTestId(tid.machinePairHelpContent)
+    expect(manualHelp).toHaveTextContent("optional local PII filters")
   })
 })
