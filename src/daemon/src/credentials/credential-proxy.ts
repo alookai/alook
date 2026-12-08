@@ -13,6 +13,12 @@ import {
   pipeJsonResponse,
   type JsonResponseTransform,
 } from "./json-response-pipeline.js";
+import {
+  PullSendAlignmentGuard,
+  SHELL_PPID_HEADER,
+  parseShellPpidHeader,
+  type PullSendAlignmentGuardOptions,
+} from "./pull-send-alignment-guard.js";
 import { LOCAL_MACHINE_ID_HEADER } from "@alook/shared";
 import * as crypto from "crypto";
 import * as fs from "fs";
@@ -239,6 +245,7 @@ export interface CredentialProxyOptions {
   upstreamTimeoutMs?: number;
   upstreamKeepAliveTimeoutMs?: number;
   beforeForwardRequest?: (agentId: string, method: string, pathname: string) => Promise<void> | void;
+  pullSendAlignment?: PullSendAlignmentGuardOptions;
 }
 
 export type InboxPullObservationFailureReason =
@@ -436,6 +443,29 @@ function normalizeContentEncoding(value: string | string[] | undefined): InboxPu
   return "other";
 }
 
+async function readBoundedRawBody(req: http.IncomingMessage, maxBytes: number): Promise<Buffer | null> {
+  const declaredLength = Number(req.headers["content-length"] ?? 0);
+  if (!Number.isFinite(declaredLength) || declaredLength > maxBytes) {
+    return null;
+  }
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  let tooLarge = false;
+  await new Promise<void>((resolve) => {
+    req.on("data", (chunk: Buffer) => {
+      bytes += chunk.byteLength;
+      if (bytes > maxBytes) {
+        tooLarge = true;
+      } else {
+        chunks.push(chunk);
+      }
+    });
+    req.on("end", resolve);
+    req.on("error", resolve);
+  });
+  return tooLarge ? null : Buffer.concat(chunks, bytes);
+}
+
 async function readBoundedJsonBody(req: http.IncomingMessage, maxBytes: number): Promise<unknown> {
   const declaredLength = Number(req.headers["content-length"] ?? 0);
   if (!Number.isFinite(declaredLength) || declaredLength > maxBytes) {
@@ -574,6 +604,7 @@ export async function startCredentialProxy(
   const onPull = options.onInboxPullResponse;
   const onAck = options.onInboxAckResponse;
   const onProxyRequest = options.onProxyRequest;
+  const pullSendAlignmentGuard = new PullSendAlignmentGuard(options.pullSendAlignment);
   const pendingPullObservations = new Map<ReturnType<typeof setImmediate>, () => void>();
   const reportInboxPullObservationError = (failure: InboxPullObservationFailure): void => {
     try {
@@ -719,6 +750,25 @@ export async function startCredentialProxy(
           return;
         }
         if (res.destroyed) return;
+      } else if (
+        matched?.spec.id === "channels.messages.send"
+        && pullSendAlignmentGuard.hasStateForAgent(reg.agentId)
+      ) {
+        const rawSendBody = await readBoundedRawBody(req, 256 * 1024);
+        if (res.destroyed) return;
+        if (rawSendBody !== null) {
+          filteredBody = rawSendBody;
+          if (rawSendBody.byteLength > 0) {
+            try {
+              const parsedSend = JSON.parse(rawSendBody.toString("utf8")) as { channel?: unknown };
+              if (typeof parsedSend?.channel === "string" && parsedSend.channel.trim()) {
+                filteredSendChannel = parsedSend.channel;
+              }
+            } catch {
+              // Preserve invalid JSON for upstream error handling.
+            }
+          }
+        }
       }
 
       // ── 5. Declarative `local_first` dispatch (self-machine / `ext_wx_*`) ─
@@ -834,6 +884,7 @@ export async function startCredentialProxy(
       const observer = matched?.spec.responseObserver;
       const isInboxPull = observer === "inboxPull";
       const isInboxAck = observer === "inboxAck";
+      const requestShellPpid = parseShellPpidHeader(req.headers[SHELL_PPID_HEADER]);
       const shouldObserveInboxPull = Boolean(isInboxPull && onPull);
       const shouldObserveInboxAck = Boolean(isInboxAck && onAck);
       let inboxPullObservationToken: unknown;
@@ -862,6 +913,24 @@ export async function startCredentialProxy(
       }
 
       emitProxyRequestObservation(reg.agentId, method, pathname, matched, sendTarget);
+
+      if (matched?.spec.id === "channels.messages.send") {
+        await pullSendAlignmentGuard.waitForInFlightPulls(reg.agentId);
+        if (res.destroyed) return;
+        const alignment = pullSendAlignmentGuard.checkSend(reg.agentId, {
+          channel: sendTarget?.channel,
+          channelId: sendTarget?.channelId,
+          ppid: requestShellPpid,
+        });
+        if (alignment.blocked) {
+          writeJson(res, 409, {
+            error: alignment.error,
+            code: "channel_not_aligned",
+            hint: alignment.hint,
+          });
+          return;
+        }
+      }
 
       if (matched?.spec.preForward?.includes("waitInFlightAcks") && waitInFlightAcks) {
         try {
@@ -928,6 +997,7 @@ export async function startCredentialProxy(
       delete outHeaders["connection"];
       delete outHeaders["keep-alive"];
       delete outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()];
+      delete outHeaders[SHELL_PPID_HEADER];
       outHeaders["authorization"] = `Bearer ${reg.runnerKey}`;
       outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
       outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
@@ -950,6 +1020,7 @@ export async function startCredentialProxy(
 
       let responded = false;
       let upstreamRes: http.IncomingMessage | undefined;
+      const releaseInFlightPull = isInboxPull ? pullSendAlignmentGuard.beginInboxPull(reg.agentId) : null;
 
       const upstreamReq = upstreamClient.request(
         {
@@ -965,13 +1036,14 @@ export async function startCredentialProxy(
           responded = true;
           upstreamRes = res_;
           const destroyResIfIncomplete = () => {
+            releaseInFlightPull?.();
             if (!res_.complete) res.destroy();
           };
           res_.on("error", destroyResIfIncomplete);
           res_.on("close", destroyResIfIncomplete);
 
           if (
-            (shouldObserveInboxPull || shouldObserveInboxAck)
+            (isInboxPull || isInboxAck)
             && res_.statusCode !== undefined
             && res_.statusCode >= 200
             && res_.statusCode < 300
@@ -981,8 +1053,60 @@ export async function startCredentialProxy(
             res_.on("end", () => {
               const body = Buffer.concat(chunks);
               const contentEncoding = normalizeContentEncoding(res_.headers["content-encoding"]);
+              let parsedJson: unknown;
+              let jsonValid = false;
+              if (contentEncoding === "identity") {
+                try {
+                  parsedJson = JSON.parse(body.toString("utf8"));
+                  jsonValid = true;
+                } catch {
+                  jsonValid = false;
+                }
+              }
+              if (jsonValid && parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)) {
+                if (isInboxPull && Array.isArray((parsedJson as { messages?: unknown }).messages)) {
+                  const messages = (parsedJson as { messages: Message[] }).messages;
+                  const rawAckCursors = (parsedJson as { ackCursors?: unknown }).ackCursors;
+                  const ackCursors = Array.isArray(rawAckCursors)
+                    ? rawAckCursors.filter((cursor): cursor is NonNullable<InboxPullResponse["ackCursors"]>[number] => (
+                        Boolean(cursor)
+                        && typeof cursor === "object"
+                        && !Array.isArray(cursor)
+                        && typeof (cursor as { channel?: unknown }).channel === "string"
+                        && (cursor as { channel: string }).channel.length > 0
+                        && typeof (cursor as { channelId?: unknown }).channelId === "string"
+                        && (cursor as { channelId: string }).channelId.length > 0
+                        && typeof (cursor as { seq?: unknown }).seq === "number"
+                        && Number.isSafeInteger((cursor as { seq: number }).seq)
+                        && (cursor as { seq: number }).seq > 0
+                      ))
+                    : undefined;
+                  pullSendAlignmentGuard.recordInboxPull(reg.agentId, {
+                    ppid: requestShellPpid,
+                    messages,
+                    ackCursors,
+                  });
+                } else if (isInboxAck && Array.isArray((parsedJson as { applied?: unknown }).applied)) {
+                  const applied = (parsedJson as { applied: unknown[] }).applied.filter((cursor): cursor is Cursor => (
+                    Boolean(cursor)
+                    && typeof cursor === "object"
+                    && !Array.isArray(cursor)
+                    && typeof (cursor as { channel?: unknown }).channel === "string"
+                    && (cursor as { channel: string }).channel.length > 0
+                    && typeof (cursor as { seq?: unknown }).seq === "number"
+                    && Number.isSafeInteger((cursor as { seq: number }).seq)
+                    && (cursor as { seq: number }).seq > 0
+                  ));
+                  pullSendAlignmentGuard.recordInboxAck(reg.agentId, {
+                    ppid: requestShellPpid,
+                    applied,
+                  });
+                }
+              }
+              releaseInFlightPull?.();
               res.writeHead(res_.statusCode!, res_.headers);
               res.end(body);
+              if (!shouldObserveInboxPull && !shouldObserveInboxAck) return;
               const runObservation = () => {
                 if (contentEncoding !== "identity") {
                   if (shouldObserveInboxPull) {
@@ -1000,10 +1124,7 @@ export async function startCredentialProxy(
                   }
                   return;
                 }
-                let parsed: unknown;
-                try {
-                  parsed = JSON.parse(body.toString("utf8"));
-                } catch {
+                if (!jsonValid) {
                   if (shouldObserveInboxPull) {
                     reportInboxPullObservationError({ agentId: reg.agentId, reason: "invalid_json", contentEncoding });
                   } else {
@@ -1011,6 +1132,7 @@ export async function startCredentialProxy(
                   }
                   return;
                 }
+                const parsed = parsedJson;
                 if (shouldObserveInboxPull) {
                   if (
                     !parsed
@@ -1104,6 +1226,7 @@ export async function startCredentialProxy(
             });
             return;
           }
+          releaseInFlightPull?.();
 
           if (
             captureSelfUpload
@@ -1157,6 +1280,7 @@ export async function startCredentialProxy(
       );
 
       upstreamReq.on("error", (err) => {
+        releaseInFlightPull?.();
         if (responded) return;
         responded = true;
         writeJson(res, 502, { error: `upstream error: ${err.message}`, code: "upstream_error" });
@@ -1164,6 +1288,7 @@ export async function startCredentialProxy(
 
       const upstreamTimeoutMs = resolveUpstreamTimeoutMs(matched, requestUrl, options.upstreamTimeoutMs);
       upstreamReq.setTimeout(upstreamTimeoutMs, () => {
+        releaseInFlightPull?.();
         upstreamReq.destroy();
         upstreamRes?.destroy();
         if (responded) {
@@ -1178,6 +1303,7 @@ export async function startCredentialProxy(
       });
 
       res.on("close", () => {
+        releaseInFlightPull?.();
         if (!res.writableEnded) {
           upstreamReq.destroy();
           upstreamRes?.destroy();
