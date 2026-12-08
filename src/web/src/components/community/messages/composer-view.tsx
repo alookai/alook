@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react"
 import { EditorContent, type Editor } from "@tiptap/react"
-import { Camera, Smile, FileIcon, ImageIcon, PlusCircle, X } from "@/components/icons/lucide";
+import { Camera, Smile, FileIcon, ImageIcon, LoaderCircle, PlusCircle, X } from "@/components/icons/lucide";
 import { isMobile } from "@alook/shared"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -71,7 +71,13 @@ function PendingAttachmentChip({
 
   const mediaAndName = (
     <>
-      {hasValidThumbnail ? (
+      {pendingFile.preparing ? (
+        <LoaderCircle
+          aria-hidden="true"
+          data-slot="composer-pending-spinner"
+          className="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none"
+        />
+      ) : hasValidThumbnail ? (
         <img
           src={thumbnailUrl}
           alt=""
@@ -95,7 +101,7 @@ function PendingAttachmentChip({
     <div
       data-slot="composer-pending-attachment-chip"
       aria-busy={pendingFile.preparing || undefined}
-      className="group relative flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs sm:gap-2 sm:px-3 sm:py-2"
+      className="group relative flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs sm:min-h-9.5 sm:gap-2 sm:px-3 sm:py-2"
     >
       {hasValidThumbnail && hoverCapable ? (
         <Popover>
@@ -131,10 +137,7 @@ function PendingAttachmentChip({
         mediaAndName
       )}
       {pendingFile.preparing && (
-        <span
-          role="status"
-          className="shrink-0 text-muted-foreground max-sm:order-last max-sm:basis-full"
-        >
+        <span role="status" className="sr-only">
           Preparing…
         </span>
       )}

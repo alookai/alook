@@ -23,6 +23,8 @@ vi.mock("@/components/icons/lucide", () => ({
   FileIcon: (props: Record<string, unknown>) => createElement("span", { ...props, "data-file-icon": "" }),
   ImageIcon: (props: Record<string, unknown>) =>
     createElement("span", { ...props, "data-image-icon": "" }),
+  LoaderCircle: (props: Record<string, unknown>) =>
+    createElement("span", { ...props, "data-loader-circle-icon": "" }),
   PlusCircle: (props: Record<string, unknown>) =>
     createElement("span", { ...props, "data-plus-icon": "" }),
   Smile: (props: Record<string, unknown>) => createElement("span", { ...props, "data-smile-icon": "" }),
@@ -290,11 +292,14 @@ describe("ComposerView", () => {
     const view = render(createElement(ComposerView, baseProps({ pendingFiles: [pending], removePendingFile })))
     const editor = view.getByTestId(tid.composerInput)
     expect(view.getByRole("status").textContent).toBe("Preparing…")
+    expect(view.getByRole("status")).toHaveClass("sr-only")
+    expect(view.container.querySelector('[data-slot="composer-pending-spinner"]')).toHaveClass("animate-spin", "motion-reduce:animate-none")
     expect(view.getByText(file.name).parentElement).toHaveAttribute("aria-busy", "true")
     fireEvent.click(view.getByRole("button", { name: "Remove file" }))
     expect(removePendingFile).toHaveBeenCalledExactlyOnceWith(0)
     view.rerender(createElement(ComposerView, baseProps({ pendingFiles: [{ ...pending, preparing: false }] })))
     expect(view.queryByRole("status")).toBeNull()
+    expect(view.container.querySelector('[data-slot="composer-pending-spinner"]')).toBeNull()
     expect(view.getByTestId(tid.composerInput)).toBe(editor)
   })
 
@@ -744,13 +749,15 @@ describe("ComposerView", () => {
     expect(thumbs).toHaveLength(1)
     expect(thumbs[0]).toHaveAttribute("src", "blob:ready")
     expect(thumbs[0]).toHaveClass("size-5", "rounded-xs", "object-cover", "shrink-0")
-    expect(view.container.querySelectorAll("[data-image-icon]")).toHaveLength(2)
+    expect(view.container.querySelectorAll("[data-loader-circle-icon]")).toHaveLength(1)
+    expect(view.container.querySelectorAll("[data-image-icon]")).toHaveLength(1)
     expect(view.container.querySelectorAll("[data-file-icon]")).toHaveLength(1)
 
     // Failing thumbnail falls back cleanly to ImageIcon
     fireEvent.error(thumbs[0]!)
     expect(view.container.querySelectorAll('img[data-slot="composer-pending-thumbnail"]')).toHaveLength(0)
-    expect(view.container.querySelectorAll("[data-image-icon]")).toHaveLength(3)
+    expect(view.container.querySelectorAll("[data-loader-circle-icon]")).toHaveLength(1)
+    expect(view.container.querySelectorAll("[data-image-icon]")).toHaveLength(2)
     expect(view.container.querySelectorAll("[data-file-icon]")).toHaveLength(1)
   })
 
@@ -1146,17 +1153,20 @@ describe("ComposerView", () => {
     const chips = view.container.querySelectorAll<HTMLElement>('[data-slot="composer-pending-attachment-chip"]')
     expect(chips).toHaveLength(3)
     for (const chip of chips) {
-      expect(chip).toHaveClass("min-w-0", "max-w-full")
+      expect(chip).toHaveClass("min-w-0", "max-w-full", "sm:min-h-9.5")
     }
 
     const firstLabel = view.getByText("very-long-mobile-screenshot-name-01.png")
     expect(firstLabel).toHaveClass("min-w-0", "flex-1", "truncate", "sm:max-w-30", "sm:flex-none")
     expect(view.container.querySelector("[data-file-icon]")).toHaveClass("shrink-0")
-    expect(view.container.querySelector("[data-image-icon]")).toHaveClass("shrink-0")
+
+    const spinner = view.container.querySelector('[data-slot="composer-pending-spinner"]')
+    expect(spinner).toHaveClass("shrink-0", "animate-spin", "motion-reduce:animate-none")
+    expect(spinner).toHaveAttribute("aria-hidden", "true")
 
     const status = view.getByRole("status")
     expect(status).toHaveTextContent("Preparing…")
-    expect(status).toHaveClass("max-sm:order-last", "max-sm:basis-full")
+    expect(status).toHaveClass("sr-only")
 
     const removeButtons = view.getAllByRole("button", { name: "Remove file" })
     expect(removeButtons).toHaveLength(3)
