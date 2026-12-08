@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import { createRequire } from "node:module"
 import { resolve } from "node:path"
-import { renderPublicPageResponse } from "../../web/src/lib/community/public-page-html.server"
+import { renderPublicPageResponse } from "../../web/src/lib/community/server/public-page-html.server"
 
 const webRequire = createRequire(resolve(import.meta.dirname, "../../web/package.json"))
 const { chromium } = webRequire("@playwright/test") as typeof import("@playwright/test")
