@@ -63,10 +63,9 @@ import {
   claimOwnerServerDeleteNavigation,
   consumeVoluntaryLeave,
   isOwnerServerDeleteRouteProtected,
-  markVoluntaryLeave,
-  pickPostEjectDestination,
   runAuthoritativeServerEject,
 } from "@/lib/community/channels/eject-server"
+import { useServerLeaveAction } from "@/hooks/community/use-server-leave-action"
 import {
   clearLastChannel,
   getLastChannel,
@@ -95,7 +94,6 @@ import {
   useReorderCategories,
   useReorderChannels,
   useDeleteServer,
-  useLeaveServer,
   useUpdateServer,
   useUploadServerIcon,
   useSetServerNotifLevel,
@@ -238,7 +236,6 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     onError: (error, { isUiCurrent }) => { if (isUiCurrent?.()) toastApiError(error, "Failed to delete server", () => { if (!isUiCurrent?.()) throw new DOMException("Retired delete navigation", "AbortError") }) },
   })
   const updateServerMut = useUpdateServer()
-  const leaveServerMut = useLeaveServer()
   const uploadServerIconMut = useUploadServerIcon()
   const setServerNotifMut = useSetServerNotifLevel()
   const setMemberRoleMut = useSetMemberRole()
@@ -422,22 +419,15 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     setNotificationsOpen(true)
   }, [setNotificationsOpen])
 
-  const onSidebarLeaveServer = useCallback(() => {
-    const isUiCurrent = navigation.captureIntent()
-    markVoluntaryLeave(queryClient, serverId)
-    leaveServerMut.mutate(
-      { serverId },
-      {
-        onSuccess: () => {
-          if (isUiCurrent()) toast("Left server")
-          const remaining = communityDb ? readCommunityServerRailServers(communityDb) : serversList.servers
-          cancelPendingNavigation()
-          router.replace(pickPostEjectDestination(remaining, serverId))
-        },
-        onError: (e) => toastApiError(e, "Failed to leave server"),
-      },
-    )
-  }, [cancelPendingNavigation, communityDb, leaveServerMut, navigation, queryClient, router, serverId, serversList.servers])
+  const onSidebarLeaveServer = useServerLeaveAction({
+    serverId,
+    navigation,
+    queryClient,
+    communityDb,
+    fallbackServers: serversList.servers,
+    cancelPendingNavigation,
+    replace: router.replace,
+  })
 
   const onBlockedCreate = useCallback(() => {
     toast("Only admins can create channels in a public category")
