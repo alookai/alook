@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, isAbsolute, relative, resolve } from "node:path"
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { validateCoverageReport } from "./report-changed-patch-coverage.mjs"
 import { validateExecutionPlan } from "./changed-scopes.mjs"
@@ -330,20 +330,73 @@ function collectFilesRecursive(dir, predicate, out = []) {
   return out.sort()
 }
 
+const UNIT_SHARD_ARTIFACT_RE = /^unit-shard-(\d+)-(\d+)-(\d+)$/
+
+export function selectUnitShardDirectories(shardsDir, { expectedShards, runId = null, maxAttempt = null } = {}) {
+  const rootDir = resolve(shardsDir)
+  if (!existsSync(rootDir)) return []
+  if (runId !== null && !/^\d+$/.test(String(runId))) {
+    throw new Error(`runId must be a numeric string: ${runId}`)
+  }
+  if (maxAttempt !== null && (!Number.isInteger(maxAttempt) || maxAttempt < 1)) {
+    throw new Error(`maxAttempt must be a positive integer: ${maxAttempt}`)
+  }
+
+  const entries = readdirSync(rootDir, { withFileTypes: true })
+  const versioned = []
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue
+    const match = UNIT_SHARD_ARTIFACT_RE.exec(entry.name)
+    if (!match) continue
+    versioned.push({
+      dirRunId: match[1],
+      attempt: Number(match[2]),
+      shard: Number(match[3]),
+      fullPath: resolve(rootDir, entry.name),
+    })
+  }
+
+  if (runId === null && versioned.length === 0) {
+    return [rootDir]
+  }
+
+  const selectedByShard = new Map()
+  for (const candidate of versioned) {
+    if (runId !== null && candidate.dirRunId !== String(runId)) continue
+    if (candidate.attempt < 1) continue
+    if (maxAttempt !== null && candidate.attempt > maxAttempt) continue
+    if (Number.isInteger(expectedShards) && (candidate.shard < 1 || candidate.shard > expectedShards)) {
+      throw new Error(`unexpected unit shard artifact directory: ${basename(candidate.fullPath)}`)
+    }
+    const existing = selectedByShard.get(candidate.shard)
+    if (!existing || candidate.attempt > existing.attempt) {
+      selectedByShard.set(candidate.shard, candidate)
+    }
+  }
+
+  return [...selectedByShard.entries()]
+    .sort((left, right) => left[0] - right[0])
+    .map(([, entry]) => entry.fullPath)
+}
+
 export function mergeUnitShardDirectory({
   shardsDir,
   expectedShards,
   plan,
   outputReceipt,
   outputCoverage,
+  outputBlobsDir = null,
+  runId = null,
+  maxAttempt = null,
   skipCoverage = false,
   root = ROOT,
 }) {
   validateExecutionPlan(plan)
-  const receiptPaths = collectFilesRecursive(
-    resolve(shardsDir),
+  const selectedDirs = selectUnitShardDirectories(shardsDir, { expectedShards, runId, maxAttempt })
+  const receiptPaths = selectedDirs.flatMap((dir) => collectFilesRecursive(
+    dir,
     (_full, name) => /^unit-execution(?:-shard-\d+)?\.json$/.test(name),
-  )
+  ))
   const receipts = receiptPaths.map((filePath) => JSON.parse(readFileSync(filePath, "utf8")))
   const mergedReceipt = mergeUnitExecutionReceipts(receipts, {
     expectedShards,
@@ -352,12 +405,24 @@ export function mergeUnitShardDirectory({
   mkdirSync(dirname(resolve(outputReceipt)), { recursive: true })
   writeFileSync(resolve(outputReceipt), `${JSON.stringify(mergedReceipt, null, 2)}\n`)
 
+  if (outputBlobsDir) {
+    const resolvedBlobsDir = resolve(outputBlobsDir)
+    mkdirSync(resolvedBlobsDir, { recursive: true })
+    const blobPaths = selectedDirs.flatMap((dir) => collectFilesRecursive(
+      dir,
+      (_full, name) => name.endsWith(".blob"),
+    ))
+    for (const blobPath of blobPaths) {
+      copyFileSync(blobPath, resolve(resolvedBlobsDir, basename(blobPath)))
+    }
+  }
+
   let mergedCoverageFiles = 0
   if (!skipCoverage) {
-    const coveragePaths = collectFilesRecursive(
-      resolve(shardsDir),
+    const coveragePaths = selectedDirs.flatMap((dir) => collectFilesRecursive(
+      dir,
       (_full, name) => name === "coverage-final.json",
-    )
+    ))
     if (coveragePaths.length !== expectedShards) {
       throw new Error(`expected ${expectedShards} shard coverage-final.json report(s), found ${coveragePaths.length}`)
     }
@@ -376,15 +441,18 @@ export function mergeUnitShardDirectory({
 }
 
 function parseArgs(argv) {
-  const args = { skipCoverage: false }
+  const args = { skipCoverage: false, runId: null, maxAttempt: null, outputBlobsDir: null }
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index]
     if (flag === "--skip-coverage") args.skipCoverage = true
     else if (flag === "--shards-dir") args.shardsDir = argv[++index]
     else if (flag === "--expected-shards") args.expectedShards = Number(argv[++index])
+    else if (flag === "--run-id") args.runId = argv[++index]
+    else if (flag === "--max-attempt") args.maxAttempt = Number(argv[++index])
     else if (flag === "--plan") args.planFile = argv[++index]
     else if (flag === "--output-receipt") args.outputReceipt = argv[++index]
     else if (flag === "--output-coverage") args.outputCoverage = argv[++index]
+    else if (flag === "--output-blobs-dir") args.outputBlobsDir = argv[++index]
     else throw new Error(`unknown or incomplete merge-unit-coverage option: ${flag}`)
   }
   return args
@@ -405,6 +473,9 @@ export function runCli(argv = process.argv.slice(2)) {
     plan,
     outputReceipt: args.outputReceipt,
     outputCoverage: args.outputCoverage,
+    outputBlobsDir: args.outputBlobsDir,
+    runId: args.runId,
+    maxAttempt: args.maxAttempt,
     skipCoverage: args.skipCoverage,
   })
   process.stdout.write(

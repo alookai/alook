@@ -508,7 +508,7 @@ jobs:
       - name: Download unit shard artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: unit-shard-${{ github.run_id }}-${{ github.run_attempt }}-*
+          pattern: unit-shard-${{ github.run_id }}-*
           path: downloaded-unit-shards
           merge-multiple: false
       - name: Merge unit shard receipts and coverage
@@ -516,14 +516,15 @@ jobs:
           args=(
             --shards-dir downloaded-unit-shards
             --expected-shards "${{ needs.scope.outputs.unit_shard_count }}"
+            --run-id "${{ github.run_id }}"
+            --max-attempt "${{ github.run_attempt }}"
             --plan "$CI_EXECUTION_PLAN_FILE"
             --output-receipt .ci/unit-execution.json
             --output-coverage coverage/coverage-final.json
+            --output-blobs-dir .vitest-reports
           )
           if [[ "$RUN_COVERAGE" != "true" ]]; then args+=(--skip-coverage); fi
           node scripts/ci/merge-unit-coverage.mjs "${args[@]}"
-          mkdir -p .vitest-reports
-          find downloaded-unit-shards -type f -name '*.blob' -exec cp {} .vitest-reports/ \;
       - name: Verify selected coverage
         if: ${{ !cancelled() && env.RUN_COVERAGE == 'true' }}
         env:

@@ -168,28 +168,31 @@ describe("mergeUnitExecutionReceipts", () => {
 })
 
 describe("mergeUnitShardDirectory", () => {
+  const emailWorkerChanged = "src/email-worker/src/index.ts"
+  const makeEmailWorkerPlan = () => buildExecutionPlan(
+    [{ status: "M", path: emailWorkerChanged }],
+    {
+      baseSha: "1111111111111111111111111111111111111111",
+      headSha: "2222222222222222222222222222222222222222",
+      nativeTasks: {
+        inventory: [
+          { fullName: "@alook/email-worker#typecheck", package: { name: "@alook/email-worker" }, name: "typecheck" },
+          { fullName: "@alook/email-worker#test", package: { name: "@alook/email-worker" }, name: "test" },
+        ],
+        affected: [
+          { fullName: "@alook/email-worker#typecheck", package: { name: "@alook/email-worker" }, name: "typecheck" },
+          { fullName: "@alook/email-worker#test", package: { name: "@alook/email-worker" }, name: "test" },
+        ],
+      },
+      uiDiscovery: null,
+    },
+  )
+
   it("merges shard receipts and coverage into a report accepted by verifyCoveragePlan", () => {
     const dir = mkdtempSync(join(tmpdir(), "alook-merge-shards-"))
     tempDirs.push(dir)
-    const changed = "src/email-worker/src/index.ts"
-    const plan = buildExecutionPlan(
-      [{ status: "M", path: changed }],
-      {
-        baseSha: "1111111111111111111111111111111111111111",
-        headSha: "2222222222222222222222222222222222222222",
-        nativeTasks: {
-          inventory: [
-            { fullName: "@alook/email-worker#typecheck", package: { name: "@alook/email-worker" }, name: "typecheck" },
-            { fullName: "@alook/email-worker#test", package: { name: "@alook/email-worker" }, name: "test" },
-          ],
-          affected: [
-            { fullName: "@alook/email-worker#typecheck", package: { name: "@alook/email-worker" }, name: "typecheck" },
-            { fullName: "@alook/email-worker#test", package: { name: "@alook/email-worker" }, name: "test" },
-          ],
-        },
-        uiDiscovery: null,
-      },
-    )
+    const changed = emailWorkerChanged
+    const plan = makeEmailWorkerPlan()
 
     const f1 = { project: "email-worker-node", file: "src/email-worker/src/index.test.ts" }
     const f2 = { project: "email-worker-runtime", file: "src/email-worker/test-runtime/worker.runtime.test.ts" }
@@ -227,5 +230,50 @@ describe("mergeUnitShardDirectory", () => {
     expect(mergedCoverage[changed].s).toEqual({ "0": 1, "1": 2 })
     const verified = verifyCoveragePlan(plan, mergedCoverage)
     expect(verified.required_changed_files).toEqual([changed])
+  })
+
+  it("selects the latest attempt <= maxAttempt per shard across --failed reruns and copies only selected blobs", () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-merge-shards-rerun-"))
+    tempDirs.push(dir)
+    const changed = emailWorkerChanged
+    const plan = makeEmailWorkerPlan()
+    const f1 = { project: "email-worker-node", file: "src/email-worker/src/index.test.ts" }
+    const f2 = { project: "email-worker-runtime", file: "src/email-worker/test-runtime/worker.runtime.test.ts" }
+    const writeShard = (name: string, shardIndex: number, receipt: ReturnType<typeof shardReceipt>, s: Record<string, number>, blob: string) => {
+      const shardDir = join(dir, name)
+      mkdirSync(join(shardDir, ".ci"), { recursive: true })
+      mkdirSync(join(shardDir, "coverage"), { recursive: true })
+      mkdirSync(join(shardDir, ".vitest-reports"), { recursive: true })
+      writeFileSync(join(shardDir, `.ci/unit-execution-shard-${shardIndex}.json`), JSON.stringify(receipt))
+      writeFileSync(join(shardDir, "coverage/coverage-final.json"), JSON.stringify({ [changed]: istanbulFile(changed, s, { "0": 1 }, {}) }))
+      writeFileSync(join(shardDir, `.vitest-reports/unit-shard-${shardIndex}.blob`), blob)
+    }
+
+    // Attempt 1: shard 1 passed, shard 2 failed; attempt 2 (--failed): only shard 2 reran and passed.
+    writeShard("unit-shard-48010893540-1-1", 1, shardReceipt({ index: 1, total: 2, planHash: plan.plan_hash, totalSelected: 2, files: [f1] }), { "0": 1, "1": 0 }, "s1-a1")
+    writeShard("unit-shard-48010893540-1-2", 2, shardReceipt({ index: 2, total: 2, planHash: plan.plan_hash, totalSelected: 2, files: [f2], executed: [{ ...f2, state: "failed", ok: false }] }), { "0": 0, "1": 0 }, "stale-s2-a1")
+    writeShard("unit-shard-48010893540-2-2", 2, shardReceipt({ index: 2, total: 2, planHash: plan.plan_hash, totalSelected: 2, files: [f2] }), { "0": 0, "1": 3 }, "fresh-s2-a2")
+    // Future attempt and unrelated run must be ignored.
+    writeShard("unit-shard-48010893540-3-2", 2, shardReceipt({ index: 2, total: 2, planHash: plan.plan_hash, totalSelected: 2, files: [f2], executed: [{ ...f2, state: "failed", ok: false }] }), { "0": 99, "1": 99 }, "future")
+    writeShard("unit-shard-99999999999-2-1", 1, shardReceipt({ index: 1, total: 2, planHash: plan.plan_hash, totalSelected: 2, files: [f1] }), { "0": 99, "1": 0 }, "other-run")
+
+    const outReceipt = join(dir, "out/unit-execution.json")
+    const outCoverage = join(dir, "out/coverage-final.json")
+    const outBlobsDir = join(dir, "out/blobs")
+    const summary = mergeUnitShardDirectory({
+      shardsDir: dir,
+      expectedShards: 2,
+      plan,
+      outputReceipt: outReceipt,
+      outputCoverage: outCoverage,
+      outputBlobsDir: outBlobsDir,
+      runId: "48010893540",
+      maxAttempt: 2,
+    })
+
+    expect(summary).toEqual({ shards: 2, selectedFiles: 2, coverageFiles: 1 })
+    expect(JSON.parse(readFileSync(outCoverage, "utf8"))[changed].s).toEqual({ "0": 1, "1": 3 })
+    expect(readFileSync(join(outBlobsDir, "unit-shard-1.blob"), "utf8")).toBe("s1-a1")
+    expect(readFileSync(join(outBlobsDir, "unit-shard-2.blob"), "utf8")).toBe("fresh-s2-a2")
   })
 })

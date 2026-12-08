@@ -1298,7 +1298,12 @@ describe("Turbo CI execution", () => {
 
     const linux = ciJob("test-linux")
     expect(linux).toContain("needs: [scope, test-linux-unit, test-linux-native]")
+    expect(linux).toContain("pattern: unit-shard-${{ github.run_id }}-*")
+    expect(linux).not.toContain("pattern: unit-shard-${{ github.run_id }}-${{ github.run_attempt }}-*")
     expect(linux).toContain("node scripts/ci/merge-unit-coverage.mjs")
+    expect(linux).toContain('--run-id "${{ github.run_id }}"')
+    expect(linux).toContain('--max-attempt "${{ github.run_attempt }}"')
+    expect(linux).toContain("--output-blobs-dir .vitest-reports")
     expect(linux).toContain("if: ${{ !cancelled() && env.RUN_COVERAGE == 'true' }}")
     expect(linux).toContain("verify-coverage-plan.mjs")
     expect(linux).toContain("coverage/coverage-final.json")
