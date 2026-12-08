@@ -611,6 +611,29 @@ describe("ServerRail one-in-flight structural guard", () => {
     expect(mocks.mutate).not.toHaveBeenCalled()
   })
 
+  it("locks rail items minHeight while dragging an expanded folder and clears it on cancel or drop", async () => {
+    const view = renderRail()
+    await act(async () => (latestFolderProps("one").onToggle as () => void)())
+    expect(latestFolderProps("one").open).toBe(true)
+
+    const items = view.container.querySelector('[data-slot="community-server-rail-items"]') as HTMLElement
+    expect(items).not.toBeNull()
+    Object.defineProperty(items, "offsetHeight", { configurable: true, value: 960 })
+
+    const options = mocks.captureDndOptions.mock.calls.at(-1)![0] as {
+      onDragStart: (source: { kind: "folder"; id: string }) => void
+      onCancel: () => void
+    }
+    await act(async () => options.onDragStart({ kind: "folder", id: "one" }))
+    expect(latestFolderProps("one").open).toBe(false)
+    expect(items.style.minHeight).toBe("960px")
+
+    await act(async () => options.onCancel())
+    expect(latestFolderProps("one").open).toBe(true)
+    expect(items.style.minHeight).toBe("")
+    view.unmount()
+  })
+
   it("aggregates child server mentions into collapsed folder unread and mention badge props", async () => {
     const view = render(createElement(ServerRail, {
       servers: [

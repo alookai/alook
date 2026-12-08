@@ -17,7 +17,7 @@ import styles from "./thread-split-view.module.css"
 const THREAD_SPLIT_PARENT_MIN_WIDTH = 320
 export const THREAD_SPLIT_PANEL_MIN_WIDTH = 360
 export const THREAD_SPLIT_PANEL_MAX_WIDTH = 800
-const THREAD_SPLIT_PANEL_STYLE: CSSProperties = { overflow: "hidden" }
+const THREAD_SPLIT_PANEL_STYLE: CSSProperties = { overflow: "hidden", contain: "layout style" }
 
 const threadSplitLayoutStorage = {
   getItem: (key: string) => typeof window === "undefined" ? null : window.localStorage.getItem(key),
@@ -139,7 +139,7 @@ function ThreadSplitPanelGroup({
   })
   const hydratedClient = useHydratedClient()
   const groupRef = useRef<GroupImperativeHandle | null>(null)
-  const hydratedLayoutAppliedRef = useRef(false)
+  const hydratedLayoutAppliedRef = useRef(hydratedClient)
   const restorePersistedLayout = useCallback(() => {
     if (!hydratedClient || !split || resolvingParent || hydratedLayoutAppliedRef.current
       || !defaultLayout || !groupRef.current) return

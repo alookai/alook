@@ -54,6 +54,7 @@ vi.mock("@/components/ui/resizable", () => ({
     "data-min-size": minSize,
     "data-max-size": maxSize,
     "data-overflow": (style as { overflow?: string } | undefined)?.overflow,
+    "data-contain": (style as { contain?: string } | undefined)?.contain,
   }, children),
   ResizableHandle: (props: Record<string, unknown>) => createElement("div", props),
 }))
@@ -71,6 +72,8 @@ describe("ThreadSplitView", () => {
     const thread = screen.getByTestId("pending-thread-draft")
     const handle = screen.getByLabelText("Resize thread panel")
     expect(screen.getByTestId("community-thread-split")).toHaveAttribute("data-layout-pending", "true")
+    expect(screen.getByTestId("panel-parent")).toHaveAttribute("data-contain", "layout style")
+    expect(screen.getByTestId("panel-thread")).toHaveAttribute("data-contain", "layout style")
     expect(group).toHaveAttribute("data-disabled", "true")
     expect(group).toHaveAttribute("data-persists-layout", "false")
     expect(parent.closest("section")).toHaveAttribute("inert")

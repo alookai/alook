@@ -202,7 +202,7 @@ export function TextChannelSurface({
               replyingTo={controller.replyTo ?? undefined}
               onCancelReply={() => controller.setReplyTo(null)}
               autoFocus={breakpoint === "desktop" && !embedded}
-              deferEditorMount={breakpoint === "mobile"}
+              deferEditorMount={breakpoint === "mobile" || embedded}
               draftKey={`${serverId}/${channelId}`}
             />
           )}
