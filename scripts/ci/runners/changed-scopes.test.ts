@@ -1424,6 +1424,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       [
         "scripts/ci/contracts/canonical-ref-contract.test.ts",
         "scripts/ci/contracts/community-architecture-contract.test.ts",
+        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
@@ -1441,6 +1442,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       "src/shared/src/db/queries/messages.ts",
       [
         "scripts/ci/contracts/canonical-ref-contract.test.ts",
+        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/d1-dynamic-bind-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
@@ -1449,6 +1451,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/web/src/app/api/community/channels/route.ts",
       [
+        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
@@ -1460,6 +1463,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       [
         "scripts/ci/contracts/canonical-ref-contract.test.ts",
         "scripts/ci/contracts/community-architecture-contract.test.ts",
+        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
@@ -1477,6 +1481,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     [
       "src/daemon/src/config.ts",
       [
+        "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
       ],
