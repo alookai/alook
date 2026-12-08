@@ -856,4 +856,188 @@ describe("POST /api/webhooks/bot/[token]", () => {
     // Only the 2 valid non-duplicate deliveries (Stripe + Clerk) woke the bot
     expect(mocks.pushBotEventToMachine).toHaveBeenCalledTimes(2)
   })
+
+  it("filters events by exact event.action and parent prefix across GitHub and Stripe webhooks", async () => {
+    async function hmacHex(secret: string, data: string): Promise<string> {
+      const key = await crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(secret),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"],
+      )
+      const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data)))
+      return Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("")
+    }
+
+    // 1. GitHub filtered to exact workflow_run.completed: rejects requested/in_progress, delivers completed
+    const ghToken = newBotWebhookToken()
+    const ghSecret = newBotWebhookSigningSecret()
+    const ghCreated = await queries.communityBotWebhook.createBotWebhook(mocks.db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      name: "GitHub Completed Only",
+      provider: "github",
+      tokenHash: await hashBotWebhookToken(ghToken),
+      signingSecretEnc: await encryptBotWebhookSecret(mocks.env, ghSecret),
+      eventFilter: ["workflow_run.completed"],
+      instruction: "",
+    })
+    expect(ghCreated.ok).toBe(true)
+    if (!ghCreated.ok) return
+
+    const makeWorkflowPayload = (action: string, status: string, conclusion: string | null) =>
+      JSON.stringify({
+        action,
+        repository: { full_name: "alookai/alook" },
+        workflow_run: { id: 777, name: "CI", status, conclusion, head_branch: "main", head_sha: "1234567890ab" },
+      })
+
+    for (const [action, deliveryId] of [
+      ["requested", "gh-req-1"],
+      ["in_progress", "gh-prog-1"],
+    ] as const) {
+      const body = makeWorkflowPayload(action, action, null)
+      const res = await POST(
+        new NextRequest(`https://alook.ai/api/webhooks/bot/${ghToken}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-github-event": "workflow_run",
+            "x-github-delivery": deliveryId,
+            "x-hub-signature-256": await signGitHub(body, ghSecret),
+          },
+          body,
+        }),
+        { params: Promise.resolve({ token: ghToken }) },
+      )
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ ok: true, ignored: "event_filtered" })
+    }
+    expect(mocks.pushBotEventToMachine).not.toHaveBeenCalled()
+
+    const completedBody = makeWorkflowPayload("completed", "completed", "failure")
+    const completedRes = await POST(
+      new NextRequest(`https://alook.ai/api/webhooks/bot/${ghToken}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "workflow_run",
+          "x-github-delivery": "gh-done-1",
+          "x-hub-signature-256": await signGitHub(completedBody, ghSecret),
+        },
+        body: completedBody,
+      }),
+      { params: Promise.resolve({ token: ghToken }) },
+    )
+    expect(completedRes.status).toBe(200)
+    expect(await completedRes.json()).toMatchObject({ ok: true, delivered: true })
+    expect(mocks.pushBotEventToMachine).toHaveBeenCalledTimes(1)
+
+    const ghDeliveries = await queries.communityBotWebhook.listBotWebhookDeliveries(
+      mocks.db,
+      "owner_1",
+      "bot_1",
+      ghCreated.webhook.id,
+      10,
+    )
+    expect(ghDeliveries.map((d) => [d.eventType, d.status, d.lastError])).toEqual(
+      expect.arrayContaining([
+        ["workflow_run.requested", "ignored", "event_filtered"],
+        ["workflow_run.in_progress", "ignored", "event_filtered"],
+        ["workflow_run.completed", "dispatched", null],
+      ]),
+    )
+
+    // 2. Partial word prefix ("workflow") must NOT match "workflow_run.completed"
+    const ghPartialToken = newBotWebhookToken()
+    const ghPartialSecret = newBotWebhookSigningSecret()
+    await queries.communityBotWebhook.createBotWebhook(mocks.db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      name: "GitHub Partial Prefix",
+      provider: "github",
+      tokenHash: await hashBotWebhookToken(ghPartialToken),
+      signingSecretEnc: await encryptBotWebhookSecret(mocks.env, ghPartialSecret),
+      eventFilter: ["workflow"],
+      instruction: "",
+    })
+    const partialRes = await POST(
+      new NextRequest(`https://alook.ai/api/webhooks/bot/${ghPartialToken}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "workflow_run",
+          "x-github-delivery": "gh-partial-1",
+          "x-hub-signature-256": await signGitHub(completedBody, ghPartialSecret),
+        },
+        body: completedBody,
+      }),
+      { params: Promise.resolve({ token: ghPartialToken }) },
+    )
+    expect(partialRes.status).toBe(200)
+    expect(await partialRes.json()).toEqual({ ok: true, ignored: "event_filtered" })
+    expect(mocks.pushBotEventToMachine).toHaveBeenCalledTimes(1)
+
+    // 3. Stripe parent prefix ("invoice") matches "invoice.payment_failed" and "invoice.paid" but filters "customer.updated"
+    const nowSec = Math.floor(Date.now() / 1000)
+    const stripeParentToken = newBotWebhookToken()
+    const stripeParentSecret = "whsec_stripe_parent_filter"
+    await queries.communityBotWebhook.createBotWebhook(mocks.db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      name: "Stripe Invoice Family",
+      provider: "stripe",
+      tokenHash: await hashBotWebhookToken(stripeParentToken),
+      signingSecretEnc: await encryptBotWebhookSecret(mocks.env, stripeParentSecret),
+      eventFilter: ["invoice"],
+      instruction: "",
+    })
+
+    const sendStripe = async (token: string, secret: string, id: string, type: string) => {
+      const body = JSON.stringify({ id, type, data: { object: { id: "obj_1" } } })
+      const sig = await hmacHex(secret, `${nowSec}.${body}`)
+      return POST(
+        new NextRequest(`https://alook.ai/api/webhooks/bot/${token}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "stripe-signature": `t=${nowSec},v1=${sig}` },
+          body,
+        }),
+        { params: Promise.resolve({ token }) },
+      )
+    }
+
+    const stripeInvoiceFailed = await sendStripe(stripeParentToken, stripeParentSecret, "evt_inv_1", "invoice.payment_failed")
+    expect(stripeInvoiceFailed.status).toBe(200)
+    expect(await stripeInvoiceFailed.json()).toMatchObject({ ok: true, delivered: true })
+
+    const stripeCustomer = await sendStripe(stripeParentToken, stripeParentSecret, "evt_cust_1", "customer.updated")
+    expect(stripeCustomer.status).toBe(200)
+    expect(await stripeCustomer.json()).toEqual({ ok: true, ignored: "event_filtered" })
+
+    // 4. Stripe exact sub-event ("invoice.payment_failed") allows payment_failed and rejects invoice.paid
+    const stripeExactToken = newBotWebhookToken()
+    const stripeExactSecret = "whsec_stripe_exact_filter"
+    await queries.communityBotWebhook.createBotWebhook(mocks.db, {
+      ownerUserId: "owner_1",
+      botUserId: "bot_1",
+      name: "Stripe Payment Failed Only",
+      provider: "stripe",
+      tokenHash: await hashBotWebhookToken(stripeExactToken),
+      signingSecretEnc: await encryptBotWebhookSecret(mocks.env, stripeExactSecret),
+      eventFilter: ["invoice.payment_failed"],
+      instruction: "",
+    })
+
+    const stripePaid = await sendStripe(stripeExactToken, stripeExactSecret, "evt_inv_paid", "invoice.paid")
+    expect(stripePaid.status).toBe(200)
+    expect(await stripePaid.json()).toEqual({ ok: true, ignored: "event_filtered" })
+
+    const stripeExactFailed = await sendStripe(stripeExactToken, stripeExactSecret, "evt_inv_fail_2", "invoice.payment_failed")
+    expect(stripeExactFailed.status).toBe(200)
+    expect(await stripeExactFailed.json()).toMatchObject({ ok: true, delivered: true })
+
+    // 3 delivered total: gh completed + stripe parent invoice.payment_failed + stripe exact invoice.payment_failed
+    expect(mocks.pushBotEventToMachine).toHaveBeenCalledTimes(3)
+  })
 })
