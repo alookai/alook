@@ -1900,4 +1900,141 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     ]);
     expect(pulledCursors).toEqual([[{ channel: "/.dm/alice#0001", channelId: "dm_alice", seq: 3 }]]);
   });
+
+  it("blocks same-shell and parallel-turn pull+send on the same channel while isolating sibling bots", async () => {
+    let now = 50_000;
+    let releasePull!: () => void;
+    let holdFirstPull = true;
+    const upstreamSeen: Array<{ path: string; agentId?: string; shellPpid?: string }> = [];
+
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        void (async () => {
+          upstreamSeen.push({
+            path: req.url ?? "",
+            agentId: typeof req.headers["x-agent-id"] === "string" ? req.headers["x-agent-id"] : undefined,
+            shellPpid: typeof req.headers["x-alook-shell-ppid"] === "string" ? req.headers["x-alook-shell-ppid"] : undefined,
+          });
+          if (req.url === "/api/community/users/me/inbox/pull") {
+            if (holdFirstPull) {
+              holdFirstPull = false;
+              await new Promise<void>((resolve) => { releasePull = resolve; });
+            }
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({
+              messages: [{ channel: "/Alook#5620/general", seq: "#830", text: "already replied" }],
+              ackCursors: [{ channel: "/Alook#5620/general", channelId: "ch_general", seq: 830 }],
+              hasMore: false,
+            }));
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ state: "sent", message: { seq: "#831" } }));
+        })();
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    proxy = await startCredentialProxy(broker, {
+      pullSendAlignment: { parallelWindowMs: 1_500, samePpidTtlMs: 60_000, now: () => now },
+    });
+
+    const botA = broker.mint("bot-a", "la", ["read", "send"], REAL_KEY);
+    const botB = broker.mint("bot-b", "lb", ["read", "send"], REAL_KEY);
+
+    // 1. Start in-flight inbox pull for Bot A; concurrently Bot B sends to the EXACT same channel.
+    const botAPullPromise = fetch(`${proxy.url}/api/community/users/me/inbox/pull`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${botA.voucher}`,
+        "content-type": "application/json",
+        "x-alook-shell-ppid": "42001",
+      },
+      body: JSON.stringify({}),
+    });
+
+    await vi.waitFor(() => expect(upstreamSeen.some((s) => s.path === "/api/community/users/me/inbox/pull")).toBe(true));
+
+    // Bot B must NOT wait on Bot A's in-flight pull and must succeed immediately.
+    const botBSend = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${botB.voucher}`,
+        "content-type": "application/json",
+        "x-alook-shell-ppid": "42001",
+      },
+      body: JSON.stringify({ channel: "/Alook#5620/general", content: { text: "from bot B" } }),
+    });
+    expect(botBSend.status).toBe(200);
+
+    // Concurrently, Bot A sends to the SAME channel while Bot A's own pull is still in flight.
+    const botAConcurrentSendPromise = fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${botA.voucher}`,
+        "content-type": "application/json",
+        "x-alook-shell-ppid": "42002",
+      },
+      body: JSON.stringify({ channel: "/Alook#5620/general", content: { text: "parallel from bot A" } }),
+    });
+
+    releasePull();
+    expect((await botAPullPromise).status).toBe(200);
+
+    const botAConcurrentSend = await botAConcurrentSendPromise;
+    expect(botAConcurrentSend.status).toBe(409);
+    const concurrentBody = await botAConcurrentSend.json() as { code?: string; error?: string; hint?: string };
+    expect(concurrentBody.code).toBe("channel_not_aligned");
+    expect(concurrentBody.error).toContain("/Alook#5620/general");
+    expect(concurrentBody.hint).toContain("inbox pull");
+
+    // 2. Same-shell `pull && send` (same ppid 42001), even 5 seconds later, is blocked.
+    now += 5_000;
+    const sameShellSend = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${botA.voucher}`,
+        "content-type": "application/json",
+        "x-alook-shell-ppid": "42001",
+      },
+      body: JSON.stringify({ channel: "/Alook#5620/general", content: { text: "chained send" } }),
+    });
+    expect(sameShellSend.status).toBe(409);
+
+    // 3. Same bot sending to a DIFFERENT channel succeeds immediately (zero false positives).
+    const otherChannelSend = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${botA.voucher}`,
+        "content-type": "application/json",
+        "x-alook-shell-ppid": "42001",
+      },
+      body: JSON.stringify({ channel: "/.dm/gus#1813", content: { text: "other channel" } }),
+    });
+    expect(otherChannelSend.status).toBe(200);
+
+    // 4. Legitimate next LLM turn (different ppid 42099, >=1.5s elapsed) succeeds.
+    const nextTurnSend = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${botA.voucher}`,
+        "content-type": "application/json",
+        "x-alook-shell-ppid": "42099",
+      },
+      body: JSON.stringify({ channel: "/Alook#5620/general", content: { text: "next turn" } }),
+    });
+    expect(nextTurnSend.status).toBe(200);
+
+    // 5. Verify local shell PPID header was NEVER leaked upstream.
+    expect(upstreamSeen.every((entry) => entry.shellPpid === undefined)).toBe(true);
+    // Blocked sends from Bot A never reached upstream.
+    const botAUpstreamSends = upstreamSeen.filter(
+      (entry) => entry.agentId === "bot-a" && entry.path === "/api/community/channels/resolve/messages",
+    );
+    expect(botAUpstreamSends).toHaveLength(2); // only otherChannelSend + nextTurnSend
+  });
 });

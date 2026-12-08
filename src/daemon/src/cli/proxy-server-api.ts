@@ -1,4 +1,5 @@
 import { LOCAL_MEMORY_COMMIT_PATH } from "../credentials/local-paths.js";
+import { SHELL_PPID_HEADER } from "../credentials/pull-send-alignment-guard.js";
 import { communityProxyRoutes } from "../credentials/route-policy.js";
 import { normalizeProxyBaseUrl, resolveProxyEnv } from "./proxy-env.js";
 import { withTransientMutationRetry } from "./transient-mutation-retry.js";
@@ -191,17 +192,24 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     return wire;
   }
 
+  function shellPpidHeaders(): Record<string, string> {
+    const ppid = process.ppid;
+    return Number.isSafeInteger(ppid) && ppid > 0 ? { [SHELL_PPID_HEADER]: String(ppid) } : {};
+  }
+
   async function requestJson<T>(
     endpointPath: string,
     method: string,
     label: string,
     body?: unknown,
+    extraHeaders?: Record<string, string>,
   ): Promise<T> {
     const res = await fetchImpl(`${base}${endpointPath}`, {
       method,
       headers: {
         authorization: `Bearer ${config.voucher}`,
         ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...extraHeaders,
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
@@ -214,6 +222,7 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       "POST",
       "send",
       omitAgentId(req),
+      shellPpidHeaders(),
     );
   }
 
@@ -344,7 +353,13 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
   }
 
   function callInboxPull(req: InboxPullRequest): Promise<InboxPullResponse> {
-    return requestJson<InboxPullResponse>(communityProxyRoutes.inboxPull, "POST", "inboxPull", omitAgentId(req));
+    return requestJson<InboxPullResponse>(
+      communityProxyRoutes.inboxPull,
+      "POST",
+      "inboxPull",
+      omitAgentId(req),
+      shellPpidHeaders(),
+    );
   }
 
   function callListMarks(): Promise<MessageMarkListResponse> {
@@ -352,7 +367,13 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
   }
 
   function callAck(req: AckRequest): Promise<AckResponse> {
-    return requestJson<AckResponse>(communityProxyRoutes.inboxAck, "POST", "ack", omitAgentId(req));
+    return requestJson<AckResponse>(
+      communityProxyRoutes.inboxAck,
+      "POST",
+      "ack",
+      omitAgentId(req),
+      shellPpidHeaders(),
+    );
   }
 
   function callFriendRequest(req: { agentId: AgentId; username: string }): Promise<FriendRequestResult> {

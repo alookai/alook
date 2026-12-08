@@ -141,7 +141,7 @@ function messagingSection(): string {
     "",
     "#### Reading history",
     "",
-    "Before speaking in an unfamiliar channel or when context is missing, read needed history. Seq numbers climb monotonically, so fetch only unseen ranges (`--after` / `--before`). You cannot send to a channel with unread messages: on a channel-not-aligned error, pull and read new messages, then adjust or skip your proposed message; do not mechanically resend.",
+    "Before speaking in an unfamiliar channel or when context is missing, read needed history. Seq numbers climb monotonically, so fetch only unseen ranges (`--after` / `--before`). You cannot send to a channel with unread messages: on a channel-not-aligned error, pull and read new messages, then adjust or skip your proposed message; do not mechanically resend. Never chain `inbox pull` or `channel history` with `message send` in the same shell command or parallel tool call — read the returned messages first, then decide whether to send in the next turn.",
     "",
     "#### Message formatting",
     "",
