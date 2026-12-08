@@ -321,4 +321,44 @@ describe("bot webhooks management API", () => {
     )
     expect(rejectDisableSecretStripe.status).toBe(400)
   })
+
+  it("persists and normalizes dotted eventFilter entries via create and patch endpoints", async () => {
+    const createRes = await createWebhook(
+      new NextRequest("https://alook.ai/api/community/bots/bot_1/webhooks", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "CI Completed",
+          provider: "github",
+          eventFilter: ["Workflow_Run.Completed", "pull_request.opened"],
+        }),
+      }),
+      { params: Promise.resolve({ id: "bot_1" }) } as any,
+    )
+    expect(createRes.status).toBe(201)
+    const created = BotWebhookCreateResponseSchema.parse(await createRes.json())
+    expect(created.webhook.eventFilter).toEqual(["workflow_run.completed", "pull_request.opened"])
+
+    const patchRes = await patchWebhook(
+      new NextRequest(`https://alook.ai/api/community/bots/bot_1/webhooks/${created.webhook.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ eventFilter: ["workflow_run", "invoice.payment_failed"] }),
+      }),
+      { params: Promise.resolve({ id: "bot_1", webhookId: created.webhook.id }) } as any,
+    )
+    expect(patchRes.status).toBe(200)
+    const updated = BotWebhookUpdateResponseSchema.parse(await patchRes.json())
+    expect(updated.webhook.eventFilter).toEqual(["workflow_run", "invoice.payment_failed"])
+
+    const badFilterRes = await patchWebhook(
+      new NextRequest(`https://alook.ai/api/community/bots/bot_1/webhooks/${created.webhook.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ eventFilter: ["workflow_run."] }),
+      }),
+      { params: Promise.resolve({ id: "bot_1", webhookId: created.webhook.id }) } as any,
+    )
+    expect(badFilterRes.status).toBe(400)
+  })
 })

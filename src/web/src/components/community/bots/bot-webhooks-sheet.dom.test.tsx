@@ -797,4 +797,107 @@ describe("BotWebhooksSheet", () => {
     expect(slackSteps).toHaveAttribute("aria-expanded", "true")
     expect(view.getByText("Connect in Slack")).toBeInTheDocument()
   })
+
+  it("supports creating, validating, displaying, editing, and clearing dotted eventFilter on app webhooks only", async () => {
+    const created = webhookItem({
+      id: "wh_filtered",
+      name: "GitHub CI",
+      provider: "github",
+      eventFilter: ["workflow_run.completed", "pull_request.opened"],
+    })
+    mocks.createWebhook.mockResolvedValue({
+      webhook: created,
+      webhookUrl: "https://alook.ai/api/webhooks/bot/tok_filtered_1",
+      signingSecret: "whsec_filtered_123",
+    })
+    mocks.updateWebhook.mockResolvedValue({
+      webhook: { ...created, eventFilter: null },
+    })
+
+    const view = render(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    // IM forms must not expose webhook eventFilter controls
+    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("telegram")))
+    expect(view.queryByTestId(tid.botWebhookEventFilterToggle)).not.toBeInTheDocument()
+    fireEvent.click(view.getByRole("button", { name: "Cancel" }))
+
+    // Switch to Apps -> New GitHub trigger: event filter starts folded on create
+    fireEvent.click(view.getByTestId(tid.botTriggersTab("webhook")))
+    fireEvent.click(view.getByTestId(tid.botWebhooksCreateOpen))
+    fireEvent.click(view.getByTestId(tid.botWebhookProviderSelect("github")))
+
+    const filterToggle = view.getByTestId(tid.botWebhookEventFilterToggle)
+    expect(filterToggle).toHaveAttribute("aria-expanded", "false")
+    expect(view.queryByTestId(tid.botWebhookEventFilterInput)).not.toBeInTheDocument()
+
+    fireEvent.click(filterToggle)
+    expect(filterToggle).toHaveAttribute("aria-expanded", "true")
+    const filterInput = view.getByTestId(tid.botWebhookEventFilterInput)
+    expect(filterInput).toHaveAttribute("placeholder", "workflow_run.completed, pull_request.opened")
+
+    // Invalid dotted segment is rejected client-side via shared schema
+    fireEvent.change(filterInput, { target: { value: "workflow_run." } })
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    expect(
+      view.getByRole("alert"),
+    ).toHaveTextContent("Event name must be dot-separated segments of letters, digits, _, and -")
+    expect(mocks.createWebhook).not.toHaveBeenCalled()
+
+    // Valid mixed-case comma/newline entries normalize & submit
+    fireEvent.change(filterInput, {
+      target: { value: "Workflow_Run.Completed,\npull_request.opened" },
+    })
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+    await waitFor(() => expect(view.getByTestId(tid.botWebhookCredentialsPanel)).toBeInTheDocument())
+    expect(mocks.createWebhook).toHaveBeenCalledWith({
+      name: "GitHub",
+      provider: "github",
+      instruction: "",
+      eventFilter: ["workflow_run.completed", "pull_request.opened"],
+    })
+
+    // Dismiss reveal and verify card displays configured filter badges (with +N overflow)
+    fireEvent.click(view.getByRole("button", { name: "Done" }))
+    fireEvent.click(view.getByRole("button", { name: "I've saved them" }))
+    mocks.webhooks = [
+      {
+        ...created,
+        eventFilter: [
+          "workflow_run.completed",
+          "pull_request.opened",
+          "issues.opened",
+          "release.published",
+        ],
+      },
+    ]
+    view.rerender(
+      <BotWebhooksSheet bot={{ id: "bot_1", name: "Evan", image: null }} open onOpenChange={() => {}} />,
+    )
+
+    const filterBadges = view.getByTestId(tid.botWebhookEventFilters("wh_filtered"))
+    expect(filterBadges).toHaveTextContent("workflow_run.completed")
+    expect(filterBadges).toHaveTextContent("pull_request.opened")
+    expect(filterBadges).toHaveTextContent("issues.opened")
+    expect(filterBadges).toHaveTextContent("+1 more")
+
+    // Edit auto-expands event filter with current values; clearing submits eventFilter: null
+    fireEvent.click(view.getByTestId(tid.botWebhookEdit("wh_filtered")))
+    const editInput = view.getByTestId(tid.botWebhookEventFilterInput)
+    expect(editInput).toHaveValue("workflow_run.completed, pull_request.opened, issues.opened, release.published")
+    expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
+
+    fireEvent.change(editInput, { target: { value: "" } })
+    expect(view.getByTestId(tid.botWebhookSubmit)).toBeEnabled()
+    fireEvent.click(view.getByTestId(tid.botWebhookSubmit))
+
+    await waitFor(() =>
+      expect(mocks.updateWebhook).toHaveBeenCalledWith("wh_filtered", {
+        name: "GitHub CI",
+        eventFilter: null,
+      }),
+    )
+  })
 })

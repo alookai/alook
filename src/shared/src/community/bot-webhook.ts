@@ -1,5 +1,11 @@
 import { z } from "zod"
 import {
+  BOT_WEBHOOK_EVENT_NAME_MAX_LENGTH,
+  BOT_WEBHOOK_MAX_EVENT_FILTERS,
+  BotWebhookEventFilterSchema,
+  matchesWebhookEventFilter,
+} from "./bot-webhook-event-filter"
+import {
   BOT_IM_ACCESS_POLICIES,
   BOT_IM_DAEMON_STATUSES,
   BOT_IM_MAX_ALLOWED_SENDERS,
@@ -85,8 +91,7 @@ export const BOT_WEBHOOK_INSTRUCTION_MAX_LENGTH = 500
 export const BOT_WEBHOOK_SECRET_MIN_LENGTH = 8
 export const BOT_WEBHOOK_SECRET_MAX_LENGTH = 256
 export const BOT_WEBHOOK_MAX_PER_BOT = 20
-export const BOT_WEBHOOK_MAX_EVENT_FILTERS = 32
-export const BOT_WEBHOOK_EVENT_NAME_MAX_LENGTH = 64
+export { BOT_WEBHOOK_MAX_EVENT_FILTERS, BOT_WEBHOOK_EVENT_NAME_MAX_LENGTH }
 export const BOT_WEBHOOK_MAX_BODY_BYTES = 262_144
 export const BOT_WEBHOOK_PROMPT_MAX_LENGTH = 8_192
 export const BOT_WEBHOOK_PAYLOAD_MAX_LENGTH = 6_144
@@ -475,17 +480,7 @@ export const BOT_WEBHOOK_PROVIDER_META: Record<BotWebhookProvider, BotWebhookPro
 export const BotWebhookDeliveryStatusSchema = z.enum(BOT_WEBHOOK_DELIVERY_STATUSES)
 export type BotWebhookDeliveryStatus = z.infer<typeof BotWebhookDeliveryStatusSchema>
 
-const EventFilterEntrySchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(BOT_WEBHOOK_EVENT_NAME_MAX_LENGTH)
-  .regex(/^[a-z0-9_.-]+$/i, "Event name may only contain letters, digits, _, ., and -")
-
-export const BotWebhookEventFilterSchema = z
-  .array(EventFilterEntrySchema)
-  .max(BOT_WEBHOOK_MAX_EVENT_FILTERS)
-  .transform((items) => [...new Set(items.map((item) => item.toLowerCase()))])
+export { BotWebhookEventFilterSchema, matchesWebhookEventFilter }
 
 const SigningSecretInputSchema = z
   .string()

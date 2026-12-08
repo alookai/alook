@@ -20,6 +20,7 @@ import {
   formatStandardWebhookEvent,
   formatStripeWebhookEvent,
   formatVercelWebhookEvent,
+  matchesWebhookEventFilter,
   parseImReplyRefPlatform,
 } from "./bot-webhook"
 import { ExternalSendRequestSchema } from "../contracts/im-contract"
@@ -353,6 +354,24 @@ describe("bot-webhook schemas and formatters", () => {
       ExternalSendRequestSchema.safeParse({
         externalRef: "ext_tg_1",
         attachments: ["a1", "a2", "a3", "a4", "a5"],
+      }).success,
+    ).toBe(false)
+  })
+
+  it("re-exports matchesWebhookEventFilter and validates dotted eventFilter entries on BotWebhookCreateSchema", () => {
+    const parsed = BotWebhookCreateSchema.parse({
+      name: "Fine-grained CI",
+      provider: "github",
+      eventFilter: ["Workflow_Run.Completed", "invoice.payment_failed", "workflow_run.completed"],
+    })
+    expect(parsed.eventFilter).toEqual(["workflow_run.completed", "invoice.payment_failed"])
+    expect(matchesWebhookEventFilter("workflow_run.completed", parsed.eventFilter)).toBe(true)
+    expect(matchesWebhookEventFilter("workflow_run.in_progress", parsed.eventFilter)).toBe(false)
+    expect(
+      BotWebhookCreateSchema.safeParse({
+        name: "Bad Filter",
+        provider: "github",
+        eventFilter: ["workflow_run."],
       }).success,
     ).toBe(false)
   })

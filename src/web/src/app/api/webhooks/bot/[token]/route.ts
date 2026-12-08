@@ -17,6 +17,7 @@ import {
   formatStandardWebhookEvent,
   formatStripeWebhookEvent,
   formatVercelWebhookEvent,
+  matchesWebhookEventFilter,
   queries,
   type BotImAttachmentRef,
   type FormattedWebhookEvent,
@@ -557,7 +558,6 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
 
   let formatted: FormattedWebhookEvent
   let externalDeliveryId: string | null = null
-  let filterEventKey: string | null = null
 
   switch (meta.protocol) {
     case "github": {
@@ -572,7 +572,6 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
       const ghEvent = (req.headers.get("x-github-event") ?? "").trim().toLowerCase()
       if (!ghEvent) return writeError("missing X-GitHub-Event header", 400)
       externalDeliveryId = req.headers.get("x-github-delivery")?.trim() || null
-      filterEventKey = ghEvent
 
       const contentType = req.headers.get("content-type")?.toLowerCase() ?? ""
       const jsonSource = contentType.includes("application/x-www-form-urlencoded")
@@ -612,7 +611,6 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
       if (!parsed.ok) return writeError("invalid JSON payload", 400)
       externalDeliveryId = req.headers.get("linear-delivery")?.trim() || null
       formatted = formatLinearWebhookEvent(req.headers.get("linear-event"), parsed.value)
-      filterEventKey = formatted.eventType
       break
     }
 
@@ -629,7 +627,6 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
       if (!parsed.ok) return writeError("invalid JSON payload", 400)
       externalDeliveryId = req.headers.get("request-id")?.trim() || null
       formatted = formatSentryWebhookEvent(req.headers.get("sentry-hook-resource"), parsed.value)
-      filterEventKey = formatted.eventType
       break
     }
 
@@ -646,7 +643,6 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
       if (!parsed.ok) return writeError("invalid JSON payload", 400)
       externalDeliveryId = getStringField(parsed.value, "id")
       formatted = formatStripeWebhookEvent(parsed.value)
-      filterEventKey = formatted.eventType
       break
     }
 
@@ -663,7 +659,6 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
       if (!parsed.ok) return writeError("invalid JSON payload", 400)
       externalDeliveryId = getStringField(parsed.value, "id")
       formatted = formatVercelWebhookEvent(parsed.value)
-      filterEventKey = formatted.eventType
       break
     }
 
@@ -679,7 +674,6 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
         req.headers.get("x-gitlab-delivery")?.trim() ||
         null
       formatted = formatGitLabWebhookEvent(req.headers.get("x-gitlab-event"), parsed.value)
-      filterEventKey = formatted.eventType
       break
     }
 
@@ -695,7 +689,6 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
       if (!parsed.ok) return writeError("invalid JSON payload", 400)
       externalDeliveryId = msgId?.trim() || null
       formatted = formatStandardWebhookEvent(meta.label, parsed.value)
-      filterEventKey = formatted.eventType
       break
     }
 
@@ -713,7 +706,6 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
         req.headers.get("x-webhook-event")?.trim() || null,
         webhook.provider === "generic" ? undefined : meta.label,
       )
-      filterEventKey = formatted.eventType
       break
     }
 
@@ -721,12 +713,7 @@ export const POST = withEnv(async (req: NextRequest, ctx) => {
       return writeError("unsupported webhook provider", 400)
   }
 
-  if (
-    filterEventKey &&
-    webhook.eventFilter &&
-    webhook.eventFilter.length > 0 &&
-    !webhook.eventFilter.includes(filterEventKey)
-  ) {
+  if (!matchesWebhookEventFilter(formatted.eventType, webhook.eventFilter)) {
     await queries.communityBotWebhook.createBotWebhookDelivery(db, {
       webhookId: webhook.id,
       ownerUserId: webhook.ownerUserId,

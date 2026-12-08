@@ -379,6 +379,13 @@ describe("Bot form close guard and edit Save disable", () => {
     fireEvent.change(nameInput, { target: { value: "alook CI" } })
     expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
 
+    // Editing eventFilter marks draft dirty, and reverting clears dirty.
+    const filterInput = view.getByTestId(tid.botWebhookEventFilterInput)
+    fireEvent.change(filterInput, { target: { value: "workflow_run.completed" } })
+    expect(view.getByTestId(tid.botWebhookSubmit)).toBeEnabled()
+    fireEvent.change(filterInput, { target: { value: "" } })
+    expect(view.getByTestId(tid.botWebhookSubmit)).toBeDisabled()
+
     // Re-dirty and test outer sheet swipe cancel + Keep editing + Cancel Discard.
     fireEvent.change(nameInput, { target: { value: "alook CI prod" } })
     const cancelSwipe = vi.fn()
