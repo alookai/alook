@@ -84,6 +84,7 @@ jobs:
       run_static_checks: ${{ steps.scope.outputs.run_static_checks }}
       run_storybook_audit: ${{ steps.scope.outputs.run_storybook_audit }}
       run_linux: ${{ steps.scope.outputs.run_linux }}
+      run_linux_native: ${{ steps.scope.outputs.run_linux_native }}
       run_db_query_check: ${{ steps.scope.outputs.run_db_query_check }}
       run_windows_agent_driver: >-
         ${{ steps.scope.outputs.run_windows == 'true' &&
@@ -109,6 +110,8 @@ jobs:
       build_packages: ${{ steps.scope.outputs.build_packages }}
       knip_packages: ${{ steps.scope.outputs.knip_packages }}
       unit_test_roots: ${{ steps.scope.outputs.unit_test_roots }}
+      unit_shard_count: ${{ steps.scope.outputs.unit_shard_count }}
+      unit_matrix: ${{ steps.scope.outputs.unit_matrix }}
       smoke_test_files: ${{ steps.scope.outputs.smoke_test_files }}
       windows_suites: ${{ steps.scope.outputs.windows_suites }}
       integration_suites: ${{ steps.scope.outputs.integration_suites }}
@@ -334,12 +337,15 @@ jobs:
         continue-on-error: true
         run: node scripts/ci/run-turbo.mjs --plan-group knip_tasks
 
-  test-linux:
-    name: Tests & Coverage (ubuntu-latest)
+  test-linux-unit:
+    name: Tests & Coverage Unit (${{ matrix.shard }}/${{ matrix.total }})
     needs: scope
     if: needs.scope.outputs.run_linux == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.scope.outputs.unit_matrix) }}
     env:
       CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
       CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
@@ -372,8 +378,8 @@ jobs:
         env:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
-          CI_PROJECTION_NAME: unit_test_roots
-          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).unit_test_roots }}
+          CI_PROJECTION_NAME: unit_matrix
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).unit_matrix }}
         run: node scripts/ci/validate-execution-plan.mjs
       - name: Build native unit prerequisites
         if: needs.scope.outputs.unit_build_tasks != '[]'
@@ -383,28 +389,69 @@ jobs:
           CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
           CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
         run: |
-          args=(--ci --receipt .ci/unit-execution.json)
+          args=(
+            --ci
+            --shard "${{ matrix.shard }}/${{ matrix.total }}"
+            --receipt ".ci/unit-execution-shard-${{ matrix.shard }}.json"
+            --blob ".vitest-reports/unit-shard-${{ matrix.shard }}.blob"
+          )
           if [[ "$RUN_COVERAGE" == "true" ]]; then args+=(--coverage); fi
           node scripts/ci/run-unit-tests.mjs "${args[@]}"
-      - name: Verify selected coverage
-        if: ${{ !cancelled() && env.RUN_COVERAGE == 'true' }}
-        env:
-          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
-        run: |
-          node scripts/ci/verify-coverage-plan.mjs \
-            --plan "$CI_EXECUTION_PLAN_FILE" \
-            --report coverage/coverage-final.json \
-            --output "$RUNNER_TEMP/coverage-target-manifest.json"
-      - name: Upload unit execution evidence
+      - name: Upload unit shard evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: unit-execution-${{ github.run_id }}-${{ github.run_attempt }}
+          name: unit-shard-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           path: |
-            .ci/unit-execution.json
-            .vitest-reports/unit.blob
+            .ci/unit-execution-shard-${{ matrix.shard }}.json
+            .vitest-reports/unit-shard-${{ matrix.shard }}.blob
+            coverage/coverage-final.json
           if-no-files-found: error
           retention-days: 14
+
+  test-linux-native:
+    name: Tests & Coverage Native (ubuntu-latest)
+    needs: scope
+    if: needs.scope.outputs.run_linux_native == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+      CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.11
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ github.sha }}
+          restore-keys: |
+            turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
+      - run: pnpm install --frozen-lockfile
+      - name: Download execution plan
+        if: needs.scope.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.scope.outputs.plan_artifact_name }}
+          path: .ci
+      - name: Validate execution plan
+        if: needs.scope.result == 'success'
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: linux_suites
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).linux_suites }}
+        run: node scripts/ci/validate-execution-plan.mjs
+      - name: Build native unit prerequisites
+        if: needs.scope.outputs.unit_build_tasks != '[]'
+        run: node scripts/ci/run-turbo.mjs --plan-group unit_build_tasks
       - name: Run selected Page Worker native tests
         if: contains(fromJSON(needs.scope.outputs.linux_suites), 'page-host')
         run: pnpm --filter @alook/page-host test:native
@@ -425,6 +472,77 @@ jobs:
           if node -e 'process.exit(JSON.parse(process.env.LINUX_SUITES).includes("daemon-packed") ? 0 : 1)'; then
             pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemonSelfUpdate.real.test.ts --silent=passed-only --reporter=minimal
           fi
+
+  test-linux:
+    name: Tests & Coverage (ubuntu-latest)
+    needs: [scope, test-linux-unit, test-linux-native]
+    if: ${{ !cancelled() && needs.scope.outputs.run_linux == 'true' && needs.test-linux-unit.result == 'success' && (needs.scope.outputs.run_linux_native != 'true' || needs.test-linux-native.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+      CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+      RUN_COVERAGE: ${{ needs.scope.outputs.execution_mode != 'main-smoke' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Download execution plan
+        if: needs.scope.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.scope.outputs.plan_artifact_name }}
+          path: .ci
+      - name: Validate execution plan
+        if: needs.scope.result == 'success'
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+          CI_PLAN_HASH: ${{ needs.scope.outputs.plan_hash }}
+          CI_PROJECTION_NAME: unit_test_roots
+          CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).unit_test_roots }}
+        run: node scripts/ci/validate-execution-plan.mjs
+      - name: Download unit shard artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: unit-shard-${{ github.run_id }}-${{ github.run_attempt }}-*
+          path: downloaded-unit-shards
+          merge-multiple: false
+      - name: Merge unit shard receipts and coverage
+        run: |
+          args=(
+            --shards-dir downloaded-unit-shards
+            --expected-shards "${{ needs.scope.outputs.unit_shard_count }}"
+            --plan "$CI_EXECUTION_PLAN_FILE"
+            --output-receipt .ci/unit-execution.json
+            --output-coverage coverage/coverage-final.json
+          )
+          if [[ "$RUN_COVERAGE" != "true" ]]; then args+=(--skip-coverage); fi
+          node scripts/ci/merge-unit-coverage.mjs "${args[@]}"
+          mkdir -p .vitest-reports
+          find downloaded-unit-shards -type f -name '*.blob' -exec cp {} .vitest-reports/ \;
+      - name: Verify selected coverage
+        if: ${{ !cancelled() && env.RUN_COVERAGE == 'true' }}
+        env:
+          CI_EXECUTION_PLAN_FILE: .ci/execution-plan.json
+        run: |
+          node scripts/ci/verify-coverage-plan.mjs \
+            --plan "$CI_EXECUTION_PLAN_FILE" \
+            --report coverage/coverage-final.json \
+            --output "$RUNNER_TEMP/coverage-target-manifest.json"
+      - name: Upload unit execution evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unit-execution-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .ci/unit-execution.json
+            .vitest-reports/
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload coverage
         if: env.RUN_COVERAGE == 'true'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
@@ -489,11 +607,15 @@ jobs:
           name: windows-agent-driver
 
   test-windows-daemon:
-    name: Windows Tests (Daemon)
+    name: Windows Tests (Daemon / ${{ matrix.shard }})
     needs: scope
     if: needs.scope.outputs.run_windows_daemon == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["unit-1", "unit-2", "packed"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -519,14 +641,23 @@ jobs:
           CI_PROJECTION_NAME: windows_suites
           CI_PROJECTION_HASH: ${{ fromJSON(needs.scope.outputs.projection_hashes).windows_suites }}
         run: node scripts/ci/validate-execution-plan.mjs
+      - name: Build daemon prerequisites
+        run: pnpm --filter @alook/agent-driver build
       - name: Run Windows daemon admission fixture
-        run: |
-          pnpm --filter @alook/agent-driver build
-          pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=minimal src/daemon/createDaemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"
+        if: matrix.shard == 'unit-1'
+        run: pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=minimal src/daemon/createDaemon.test.ts -t "starts the builtin Codex lane from a fresh nested daemon workspace"
       - name: Run daemon tests in isolation
         env:
           VITEST_MAX_WORKERS: 1
-        run: pnpm --filter @alook/daemon test
+          WINDOWS_DAEMON_SHARD: ${{ matrix.shard }}
+        run: |
+          switch ($env:WINDOWS_DAEMON_SHARD) {
+            "unit-1" { pnpm --filter @alook/daemon test:unit --shard=1/2 }
+            "unit-2" { pnpm --filter @alook/daemon test:unit --shard=2/2 }
+            "packed" { pnpm --filter @alook/daemon test:packed }
+            default { throw "Unknown Windows daemon shard: $env:WINDOWS_DAEMON_SHARD" }
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   test-windows:
     name: Windows Tests (App)
@@ -962,13 +1093,31 @@ jobs:
           printf 'artifact_name=ui-e2e-build-%s-%s\n' "${{ github.run_id }}" "${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
           printf 'artifact_attempt=%s\n' "${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - run: node scripts/ci/write-ui-fixture-env.mjs
+      - name: Restore Next.js build caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            src/web/.next/cache
+            src/web/blog/.next/cache
+          key: next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - name: Build selected OpenNext workers once
+        env:
+          ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}
         run: |
           mapfile -t zones < <(node -e 'for (const value of JSON.parse(process.env.WORKER_ZONES)) console.log(value)')
           tasks=(); for zone in "${zones[@]}"; do
             if [[ "$zone" == web ]]; then tasks+=("@alook/web#build"); else tasks+=("@alook/web#build:blog"); fi
           done
-          node scripts/ci/run-turbo.mjs run "${tasks[@]}" --concurrency=1
+          pnpm run db:reset > /dev/null &
+          db_reset_pid=$!
+          build_status=0
+          node scripts/ci/run-turbo.mjs run "${tasks[@]}" --concurrency=2 || build_status=$?
+          db_status=0
+          wait "$db_reset_pid" || db_status=$?
+          if [[ "$build_status" -ne 0 || "$db_status" -ne 0 ]]; then exit 1; fi
           if [[ "$WORKER_ZONES" == '["web","blog"]' ]]; then pnpm --filter @alook/web verify:zone-output; fi
       - name: Create exact-head build artifact
         run: |
@@ -978,12 +1127,16 @@ jobs:
             --run-id "${{ github.run_id }}" \
             --attempt "${{ steps.artifact_identity.outputs.artifact_attempt }}" \
             --head-sha "${{ github.sha }}" --zones "$zones"
+          tar -czf .ci/ui-e2e-build/ui-e2e-d1-state.tgz src/web/.wrangler/state
+          sha256sum .ci/ui-e2e-build/ui-e2e-d1-state.tgz > .ci/ui-e2e-build/ui-e2e-d1-state.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.artifact_identity.outputs.artifact_name }}
           path: |
             .ci/ui-e2e-build/ui-e2e-build.tgz
             .ci/ui-e2e-build/ui-e2e-build-manifest.json
+            .ci/ui-e2e-build/ui-e2e-d1-state.tgz
+            .ci/ui-e2e-build/ui-e2e-d1-state.sha256
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1054,11 +1207,15 @@ jobs:
             --run-id "${{ github.run_id }}" \
             --attempt "${{ needs.ui-e2e-build.outputs.artifact_attempt }}" \
             --head-sha "${{ github.sha }}" --zones "$zones"
+          sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256
+          rm -rf src/web/.wrangler/state
+          tar -xzpf .ci/ui-e2e-build/ui-e2e-d1-state.tgz
       - name: Run balanced Playwright partition
         id: playwright
         timeout-minutes: 14
         env:
           ALOOK_E2E_PREBUILT: "1"
+          ALOOK_E2E_PREBUILT_DB: "1"
           ALOOK_E2E_ZONES: ${{ toJSON(matrix.zones) }}
           E2E_SHARD_SPECS: ${{ toJSON(matrix.specs) }}
         run: |
@@ -1140,10 +1297,14 @@ jobs:
             --run-id "${{ github.run_id }}" \
             --attempt "${{ needs.ui-e2e-build.outputs.artifact_attempt }}" \
             --head-sha "${{ github.sha }}" --zones "$zones"
+          sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256
+          rm -rf src/web/.wrangler/state
+          tar -xzpf .ci/ui-e2e-build/ui-e2e-d1-state.tgz
       - name: Run responsive shell compatibility journeys
         id: playwright
         env:
           ALOOK_E2E_PREBUILT: "1"
+          ALOOK_E2E_PREBUILT_DB: "1"
           ALOOK_E2E_ZONES: '["web"]'
         run: |
           pnpm --filter @alook/web exec playwright test \
@@ -1215,10 +1376,14 @@ jobs:
             --run-id "${{ github.run_id }}" \
             --attempt "${{ needs.ui-e2e-build.outputs.artifact_attempt }}" \
             --head-sha "${{ github.sha }}" --zones "$zones"
+          sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256
+          rm -rf src/web/.wrangler/state
+          tar -xzpf .ci/ui-e2e-build/ui-e2e-d1-state.tgz
       - name: Run production UI performance budget gate
         id: ui-perf
         env:
           ALOOK_E2E_PREBUILT: "1"
+          ALOOK_E2E_PREBUILT_DB: "1"
           ALOOK_E2E_ZONES: '["web"]'
         run: pnpm --filter @alook/web perf:ui:ci
       - name: Restore browser services
@@ -1263,7 +1428,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: blob-report-${{ github.run_id }}-*
@@ -1355,6 +1520,8 @@ jobs:
       - blog-build
       - static-checks
       - storybook-audit
+      - test-linux-unit
+      - test-linux-native
       - test-linux
       - db-query-check
       - test-windows-agent-driver
@@ -1376,6 +1543,8 @@ jobs:
           {"name":"blog-build","expected":${{ needs.scope.outputs.run_blog_build == 'true' }},"result":"${{ needs.blog-build.result }}"},
           {"name":"static-checks","expected":${{ needs.scope.outputs.run_static_checks == 'true' }},"result":"${{ needs.static-checks.result }}"},
           {"name":"storybook-audit","expected":${{ needs.scope.outputs.run_storybook_audit == 'true' }},"result":"${{ needs.storybook-audit.result }}"},
+          {"name":"test-linux-unit","expected":${{ needs.scope.outputs.run_linux == 'true' }},"result":"${{ needs.test-linux-unit.result }}"},
+          {"name":"test-linux-native","expected":${{ needs.scope.outputs.run_linux_native == 'true' }},"result":"${{ needs.test-linux-native.result }}"},
           {"name":"test-linux","expected":${{ needs.scope.outputs.run_linux == 'true' }},"result":"${{ needs.test-linux.result }}"},
           {"name":"db-query-check","expected":${{ needs.scope.outputs.run_db_query_check != 'false' }},"result":"${{ needs.db-query-check.result }}"},
           {"name":"test-windows-agent-driver","expected":${{ needs.scope.outputs.run_windows_agent_driver == 'true' }},"result":"${{ needs.test-windows-agent-driver.result }}"},

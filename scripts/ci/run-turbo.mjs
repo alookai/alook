@@ -56,6 +56,25 @@ export function queryTurboTasks(tasks, { root = ROOT, nodeVersion } = {}) {
   })
 }
 
+export function filterPlanGroupTasks(tasks, extraArgs) {
+  const excludedPackages = new Set()
+  for (let index = 0; index < extraArgs.length; index++) {
+    const arg = extraArgs[index]
+    if (arg.startsWith("--filter=!")) {
+      excludedPackages.add(arg.slice("--filter=!".length))
+    } else if (arg === "--filter" && index + 1 < extraArgs.length && extraArgs[index + 1].startsWith("!")) {
+      excludedPackages.add(extraArgs[index + 1].slice(1))
+      index++
+    }
+  }
+  if (!excludedPackages.size) return tasks
+  return tasks.filter((task) => {
+    const hash = task.indexOf("#")
+    if (hash === -1) return true
+    return !excludedPackages.has(task.slice(0, hash))
+  })
+}
+
 export function runCli(argv = process.argv.slice(2)) {
   let args = argv
   if (args[0] === "--plan-group") {
@@ -63,8 +82,10 @@ export function runCli(argv = process.argv.slice(2)) {
     if (!["static_tasks", "build_tasks", "knip_tasks", "unit_build_tasks"].includes(group)) throw new Error("unknown native task group")
     const plan = validatePlanEnvelope({ planJson: process.env.CI_EXECUTION_PLAN, planFile: process.env.CI_EXECUTION_PLAN_FILE, planHash: process.env.CI_PLAN_HASH })
     if (!plan.native_tasks) throw new Error("native task inventory is required for execution")
-    if (!plan.suites[group].length) return
-    args = ["run", ...plan.suites[group], ...args.slice(2)]
+    const extraArgs = args.slice(2)
+    const selectedTasks = filterPlanGroupTasks(plan.suites[group], extraArgs)
+    if (!selectedTasks.length) return
+    args = ["run", ...selectedTasks, ...extraArgs]
   }
   const result = executeTurbo(args)
   if (result.error) throw result.error

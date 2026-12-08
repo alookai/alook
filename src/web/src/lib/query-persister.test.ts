@@ -895,7 +895,7 @@ describe("createIdbPersister — validation cache and throttle flush", () => {
   it("flushes a throttled persist immediately via flushPendingPersist without duplicate writes", async () => {
     const user = "u_flush_throttle"
     await clearPersistedCache(user)
-    const persister = createIdbPersister(user, "community", { throttleTime: PERSIST_THROTTLE_MS })
+    const persister = createIdbPersister(user, "community", { throttleTime: 25 })
     const makePayload = (timestamp: number): PersistedClient => ({
       timestamp,
       buster: PERSIST_BUSTER,
@@ -923,7 +923,7 @@ describe("createIdbPersister — validation cache and throttle flush", () => {
   it("clears queued throttled snapshots on removeClient and retireAccount so flushPendingPersist cannot resurrect them", async () => {
     const userRemove = "u_remove_flush_guard"
     await clearPersistedCache(userRemove)
-    const removable = createIdbPersister(userRemove, "community", { throttleTime: PERSIST_THROTTLE_MS })
+    const removable = createIdbPersister(userRemove, "community", { throttleTime: 25 })
     const makePayload = (timestamp: number): PersistedClient => ({
       timestamp,
       buster: PERSIST_BUSTER,
@@ -945,7 +945,7 @@ describe("createIdbPersister — validation cache and throttle flush", () => {
 
     const userRetire = "u_retire_flush_guard"
     await clearPersistedCache(userRetire)
-    const retirable = createIdbPersister(userRetire, "community", { throttleTime: PERSIST_THROTTLE_MS })
+    const retirable = createIdbPersister(userRetire, "community", { throttleTime: 25 })
     await retirable.persistClient(makePayload(400))
     const queuedBeforeRetire = retirable.persistClient(makePayload(500))
     await retirable.retireAccount()

@@ -1,1 +1,3 @@
-import "./community-cache-first-warm-reload.journey"
+import { registerCommunityColdCacheAndFriendTests } from "./community-cache-first-warm-reload.journey"
+
+registerCommunityColdCacheAndFriendTests()

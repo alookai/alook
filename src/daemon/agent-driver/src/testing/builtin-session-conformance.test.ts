@@ -962,9 +962,16 @@ describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "o
         1,
         opened.session.start({ id: "force", kind: "user", text: "force" }),
       );
-      expect(await opened.session.stop({ reason: "stalled", forceAfterMs: 1 })).toMatchObject({ status: "accepted" });
-      const closed = await opened.session.closed;
-      expect(closed).toMatchObject({ outcome: "forced", cleanup: { status: "timed_out", error: { code: "lane_stop_timeout" } } });
+      vi.useFakeTimers();
+      try {
+        const stopPromise = opened.session.stop({ reason: "stalled", forceAfterMs: 1 });
+        await vi.advanceTimersByTimeAsync(5_100);
+        expect(await stopPromise).toMatchObject({ status: "accepted" });
+        const closed = await opened.session.closed;
+        expect(closed).toMatchObject({ outcome: "forced", cleanup: { status: "timed_out", error: { code: "lane_stop_timeout" } } });
+      } finally {
+        vi.useRealTimers();
+      }
       expect(host.releases).toHaveLength(1);
       expect(host.releases[0]?.reason).toBe("requested_stop");
     });

@@ -374,6 +374,13 @@ export function prepareServices(): void {
 }
 
 function resetDb(): void {
+  if (process.env.ALOOK_E2E_PREBUILT_DB === "1") {
+    const d1Dir = resolve(STATE_DIR, "v3/d1")
+    if (!lstatSync(d1Dir, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error(`prebuilt E2E D1 state is missing: ${d1Dir}`)
+    }
+    return
+  }
   // `wrangler d1 migrations apply` prints the full migrations table (twice) on
   // every run — noise in CI when it succeeds. DROP stdout entirely (that table
   // is the noise) and capture only stderr so a real failure is still legible.

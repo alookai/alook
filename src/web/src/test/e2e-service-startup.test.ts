@@ -347,6 +347,27 @@ describe("normal UI service startup", () => {
     expect(resetCalls()).toHaveLength(1)
   })
 
+  it("reuses verified prebuilt D1 state when ALOOK_E2E_PREBUILT_DB=1 and fails closed if missing", async () => {
+    vi.stubEnv("CI", "true")
+    vi.stubEnv("ALOOK_E2E_PREBUILT_DB", "1")
+    try {
+      coldHealth()
+
+      const missing = startPreparedServices().then(() => null, (error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await missing).toMatchObject({ message: expect.stringContaining("prebuilt E2E D1 state is missing") })
+      expect(resetCalls()).toHaveLength(0)
+
+      mkdirSync(resolve(stateDir, "v3/d1"), { recursive: true })
+      const starting = startPreparedServices()
+      await vi.advanceTimersByTimeAsync(1_000)
+      await starting
+      expect(resetCalls()).toHaveLength(0)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it("starts an owned native graph even if prior services look healthy and restores local state", async () => {
     priorState()
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(health())))
