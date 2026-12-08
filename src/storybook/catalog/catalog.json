@@ -2248,7 +2248,8 @@
       "candidates": [
         "MachineQuotaCard",
         "MachineQuotaSummary",
-        "QuotaHistoryBarStrip"
+        "QuotaHistoryBarStrip",
+        "QuotaRing"
       ],
       "kind": "composition",
       "examples": [
