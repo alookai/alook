@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } f
 import { CircleAlert, Download, LoaderCircle } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import type { MachineSummary } from "@/hooks/community/use-machines"
-import { useNativeKeyboard, useNativeKeyboardOpen } from "@/hooks/use-native-keyboard"
+import { useKeyboardTransitionAttr, useNativeKeyboard, useNativeKeyboardOpen } from "@/hooks/use-native-keyboard"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
@@ -95,6 +95,8 @@ export function UserBarExtensionSlot({
   const unframedMobileProfile = presentation === "slot" && active === "profile"
   const unframedInbox = active === "inbox"
   const unframed = unframedMobileProfile || unframedInbox
+
+  useKeyboardTransitionAttr(ref, mobileKeyboardExpanded)
 
   const handleFocusCapture = (event: FocusEvent<HTMLDivElement>) => {
     if (!mobileInboxActive) return
