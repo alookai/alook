@@ -325,8 +325,7 @@
           "src/web/src/components/community/shell/rail-",
           "src/web/src/components/community/shell/sortable-server",
           "src/web/src/hooks/community/use-offline-machines-with-active-bots",
-          "src/web/src/hooks/community/use-server-rail-active-tab",
-          "src/web/src/hooks/use-server-rail-active-tab"
+          "src/web/src/hooks/community/use-server-rail-active-tab"
         ],
         "specs": [
           "02-server-channel-message.spec.ts",
@@ -445,6 +444,7 @@
       {
         "name": "forum",
         "prefixes": [
+          "src/web/src/components/community/channels/create-forum-thread",
           "src/web/src/components/community/channels/forum-",
           "src/web/src/hooks/community/use-forum-",
           "src/web/src/lib/community/forum-"
@@ -637,6 +637,12 @@
     },
     {
       "file": "scripts/ci/exported-type-uniqueness-contract.test.ts",
+      "prefixes": [
+        "src/"
+      ]
+    },
+    {
+      "file": "scripts/ci/filename-convention-contract.test.ts",
       "prefixes": [
         "src/"
       ]
