@@ -1,0 +1,194 @@
+export const metadata = {
+  "slug": "codex-vs-cursor",
+  "title": "Codex vs Cursor: Which Should You Use, and Can You Use Both?",
+  "date": "2026-12-08",
+  "author": "Alook Team",
+  "excerpt": "Compare Codex and Cursor (now Grok Build) by workspace, review, delegation, pricing and how they work together.",
+  "readingTime": "11 min read",
+  "image": "/blog/codex-vs-cursor/hero.png"
+};
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Is Codex better than Cursor?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Start with Cursor if you want Tab completion and an AI editor you'll use all day. Start with Codex if you want an agent you can use across tools. In-place review works in both, so the pick is the workspace you expect to live in."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Do I need a separate subscription to use Codex in Cursor?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "A supported ChatGPT Plus or higher plan gives you access to the Codex extension. An API key with separate billing works too. Cursor's own agent and models follow Cursor's plan and billing."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is Codex free, and how much does Cursor cost?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "OpenAI lists GPT-6 Luna in the ChatGPT desktop app on Free and Go, subject to rollout. Plus is $20 per month and lists web, CLI, IDE extension, and iOS access. Cursor has a Free tier, with Plus at $8 and Premium at $30 per month."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Do Codex and Cursor share rules and conversations?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Both support AGENTS.md, and Codex can import eligible recent Cursor chats and settings. The import section explains the limits and desktop update option."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do Codex, Cursor, and Claude Code compare?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Cursor is an editor with Tab completion and its own agent. Codex and Claude Code are coding agents available in the terminal and other tools. If you already use Claude Code, the question is whether Cursor's editor and Tab would help the way you work. The other option is adding Codex's agent through a ChatGPT plan or API account."
+        }
+      }
+    ]
+  }
+];
+
+![Codex and Cursor comparison; Cursor is now Grok Build](/blog/codex-vs-cursor/hero.png)
+
+If you spend most of your day in an editor and care about Tab completion, start with Cursor, now called Grok Build. Start with Codex if you want to hand work to an agent and reach it from the terminal, the web or an editor. In-place diff review works in both. We'd start with the setup you expect to live in most of the day: Cursor's editor, or Codex across your tools.
+
+Cursor became the Grok Build desktop app on November 30, 2026, and its companion terminal product is Grok Build TUI. The editor, Tab and agent sessions continue under the new name. We use Cursor throughout this comparison because readers and some Codex documentation still know it by that name.
+
+You don't have to pick only one. The [Codex extension works in Cursor](https://learn.chatgpt.com/docs/codex/ide), with its own sign-in and billing. Codex can import instructions and recent chats from Cursor. Those options make a switch easier, but they don't automatically give the next person or agent the context behind the work.
+
+## At a glance: how Codex and Cursor differ
+
+| | Codex | Cursor (Grok Build) |
+| --- | --- | --- |
+| What it is | OpenAI's coding agent | An AI code editor with its own agent |
+| Where you work | IDE extension, CLI, ChatGPT desktop, web and cloud, depending on your plan | Editor and CLI; Cloud Agents on eligible plans |
+| Paid entry | ChatGPT Plus is $20/month and lists the IDE extension and CLI | Cursor Plus is $8/month; Premium is $30/month |
+| Models and usage | A ChatGPT allowance or separate API billing | A weekly pool for Grok Build's own models; third-party models cost extra on Premium and above |
+| Use together | Install the Codex extension in Cursor | Keep Cursor's editor and choose which agent to use |
+
+The prices and limits below follow the [OpenAI](https://learn.chatgpt.com/docs/pricing) and [Cursor](https://docs.grok.com/build/agents-window/models-and-pricing) pricing pages as of December 7, 2026. Cursor also has legacy plans, so an existing subscription may work differently from a new one.
+
+## Which tool fits how you work?
+
+![Two paths: add the Codex extension to a supported editor, or try Cursor for Tab](/blog/codex-vs-cursor/choose-paths.svg)
+
+### Choose Cursor for an editor with AI built in
+
+If your current editor already feels right, the first question is what you'd actually gain by leaving it. We'd consider moving for Cursor's Tab completion and an editor built around its AI tools. Tab suggests edits as you type, and it can jump you to the next edit, including in another file.
+
+Reviewing a diff next to your code isn't unique to Cursor. The Codex extension supports in-place review, so that alone is no reason to switch editors. From the docs, we'd still treat Cursor as an editor first. For work you want to hand off, it has a CLI, plus Cloud Agents on eligible plans. The current Plus plan leaves Cloud Agents out, so that path depends on your plan. Even with Cloud Agents, the deciding question is whether Tab and this editor are worth leaving the workspace you already have.
+
+### Choose Codex for an agent across your tools
+
+If you're happy in your current editor and already have a supported ChatGPT plan, we'd start with [Codex in that editor](https://learn.chatgpt.com/docs/codex/ide). You can reach the same agent from the terminal or the cloud. Ask it for a local edit beside an open file, or hand off a bigger task and come back to review it.
+
+The difference is mainly when you look. You can watch the change take shape beside your code, or come back later to a pull request or test output from a task you delegated.
+
+### Already use one? Decide whether to switch or add the other
+
+The cost of switching isn't just the next monthly bill. Your editor, project instructions, review habits, and preferred models all come along. For someone already happy in Cursor, the Codex extension may be all you need. Already on Codex? We'd try Cursor's Tab and editor before paying for another agent plan. For us, adding a second tool feels like a smaller step than giving up an editor we already like.
+
+The same divide, between working close to the code and getting a result back later, runs through [Codegen's comparison](https://codegen.com/comparisons/codex-vs-cursor/). Its team says it spent four weeks on the same TypeScript and Python projects. It used Codex through its CLI and cloud sandbox, and Cursor through the editor, Tab and agent mode. Codegen favored Cursor for accepting suggestions during close editing and Codex for delegating work and reviewing the result later. Its comparison reflects the workflows and versions tested in June 2026.
+
+## Codex and Cursor models: what can you access?
+
+### Do Cursor Agent and Codex share models and billing?
+
+When you open Codex inside Cursor, which account pays? The Codex panel uses the ChatGPT plan or API account you signed in with. A request sent to Cursor's own Agent follows your Cursor plan. The Codex extension has its own model selection and doesn't change the model used by Cursor Chat, Agent, Tab, Auto, Cloud Agents, or its other services. We think the useful question isn't which model the editor uses. The answer changes with the agent that gets the request.
+
+On November 17, 2026, OpenAI announced [GPT-6.2 Astra and Sol](https://learn.chatgpt.com/docs/whats-new/gpt-62-astra-sol) for ChatGPT Work, Codex, and the API. Available models depend on your plan and client. Cursor's included models and paid third-party choices follow its own plan rules.
+
+### Can Cursor still use OpenAI models?
+
+Yes. OpenAI first planned to wind down model access, then extended it past November 12. On December 2, 2026, it announced a new agreement with SpaceX that keeps OpenAI models available in Grok Build, formerly Cursor.
+
+OpenAI's help page lists three ways to keep using OpenAI models in the Cursor app: the Codex extension, an OpenAI API key, or a compatible gateway. Those aren't three ways to pay the same bill. A personal API key is billed through the API account, and Cursor limits where that key works. Cursor Tab, Auto, Cloud Agents, Automations, Cursor CLI, and Cursor's API and SDK use Cursor-supplied or routed models rather than that key. Whether you can bring your own key depends on your Cursor plan.
+
+## Codex vs Cursor pricing and usage limits
+
+### Codex plans, usage windows, and API billing
+
+Codex is included in ChatGPT plans, with access varying by tier. The Free and Go cards list GPT-6 Luna in the ChatGPT desktop app, subject to rollout. ChatGPT Plus is $20 per month and lists Codex on the web, in the CLI, IDE extension, and iOS, along with cloud integrations. Pro plans start at $100 per month.
+
+For Plus, OpenAI estimates local messages in five-hour windows. Those numbers depend on the model and task, and weekly limits may also apply. Its pricing page says Pro plans currently have no five-hour limit. Local messages and cloud chats draw from the plan's shared allowance, with cloud tasks potentially using more of it.
+
+An API key is another route, with separate API billing. A ChatGPT subscription doesn't pay an OpenAI API bill, even when you use both accounts in the same editor.
+
+### Cursor plans, weekly usage, and third-party model costs
+
+Cursor has a Free tier, with paid plans starting at $8 per month for Plus and $30 for Premium. Plus includes Grok Build's own models at fixed settings. It doesn't include third-party models, Cloud Agents, or a personal API key. Premium adds those options, with third-party model use paid from prepaid credit at API list price.
+
+The included pool for Grok Build's own models refreshes weekly and is shared across Grok and Grok Build under the subscription. A heavy week in one surface leaves less of that pool for another. Older Pro, Pro+, and other legacy plans continue under their own rules, so compare your existing plan with its own terms rather than the new Plus and Premium tiers.
+
+### Is it worth paying for both Codex and Cursor?
+
+Reading the pricing pages, we'd start with the tools and plans you already have. A supported ChatGPT plan may give you the Codex extension, and Cursor has a free tier. A paid Cursor plan becomes worth considering when you need more included usage, or Premium's Cloud Agents and access to third-party models. Each subscription has its own allowance and reset schedule.
+
+One developer on X said they switch to whichever tool has usage available when the other hits its limit. If a usage limit is what makes you switch tools during the day, two list prices won't tell you what the pair is worth. Compare the models and features you need with each plan's allowance and reset time.
+
+## Can you use Codex in Cursor?
+
+### How the Codex extension works inside Cursor
+
+![Cursor Agent and Codex extension in one editor, with separate accounts and shared project instructions](/blog/codex-vs-cursor/use-together.svg)
+
+The [Codex extension](https://learn.chatgpt.com/docs/codex/ide) adds its own panel inside Cursor. Sign in with a supported ChatGPT plan or use an API key. Cursor's Agent stays on its own plan and settings, so you can keep the editor you know and pick the agent for the task.
+
+### Share AGENTS.md instructions between Codex and Cursor
+
+Both tools read `AGENTS.md`. Put project guidance in that file, and each agent has a common starting point. That doesn't merge the rest of the setup. Cursor adds its own [`.cursor/rules`](https://docs.grok.com/build/agents-window/rules), and [Codex has its own configuration](https://learn.chatgpt.com/docs/agent-configuration/agents-md). Check MCP connections, hooks, and permissions separately as you move between them. A rule checked into the repository travels with it. An account-level connection has its own setup and authorization.
+
+### Import Cursor settings and recent chats into Codex
+
+If the work is already in Cursor, Codex's [import](https://learn.chatgpt.com/docs/import) moves selected setup, project files, and recent chats into Codex without changing the original Cursor setup. In the CLI, `/import` covers up to 50 chats from the last 30 days.
+
+The ChatGPT desktop app has an Import section too. Its optional automatic updates keep imported work in sync with the original agent. We'd still ask what someone who joins the work can actually see. An import into one person's Codex is a different thing from giving a teammate access to the conversation.
+
+## How do you hand work between Codex, Cursor, and teammates?
+
+### What context does the next agent or teammate need?
+
+A shared repository gives both agents the code. It doesn't necessarily give them the same notes about the work. In a Reddit discussion, one user described having Cursor and Codex review separately, without changing files or seeing each other's notes. The user then checked their findings against the repository before asking Claude to make edits.
+
+### Share context in Cursor Projects or an Alook channel
+
+![Illustrative Alook desktop channel with sidebar, people, and bots](/blog/codex-vs-cursor/alook-demo.webp)
+
+Cursor has a team option for that coordination. [Multiplayer Projects](https://docs.grok.com/build/agents-window/agent/projects) gives members a shared task board and shared project context, while each person keeps a separate chat and coordinator. Projects run on Cloud Agents. Sharing requires a team account and Grok Build 3.26.13 or later. The project needs a plan with Cloud Agents too, which the current Plus plan doesn't include.
+
+For people bringing their own agents, Alook is a different path. The [multi agent collaboration workspace](https://alook.ai/blog/introducing-alook) is a shared place for people and agents. A **channel**, also called an agent room, is the shared conversation for the people and agents who have access. They can ask questions where the work is discussed, even when each person's agent runs on their own computer.
+
+Gus described a related handoff in an Alook article about coworkers using Codex and Claude Code. While building Alook with Gener, Gus ran into a question that the code alone hadn't answered. Gener had spent time improving the cache, yet the app still felt slow to Gus. So Gus asked Jarvis, Gener's development agent, where the cache helped, which requests a single action triggered, and what had been verified.
+
+Jarvis gave Gus background on the work. The app still felt slow, and Gus and Gener still had to decide what to fix and which tradeoffs to accept. But Gus could go back to Gener with specific questions instead of starting from a result he couldn't explain. Gus wrote about [how he asked Jarvis directly](https://alook.ai/blog/ask-coworker-codex-claude-code).
+
+## Frequently asked questions
+
+### Is Codex better than Cursor?
+
+Start with Cursor if you want Tab completion and an AI editor you'll use all day. Start with Codex if you want an agent you can use across tools. In-place review works in both, so the pick is the workspace you expect to live in.
+
+### Do I need a separate subscription to use Codex in Cursor?
+
+A supported ChatGPT Plus or higher plan gives you access to the Codex extension. An API key with separate billing works too. Cursor's own agent and models follow Cursor's plan and billing.
+
+### Is Codex free, and how much does Cursor cost?
+
+OpenAI lists GPT-6 Luna in the ChatGPT desktop app on Free and Go, subject to rollout. Plus is $20 per month and lists web, CLI, IDE extension, and iOS access. Cursor has a Free tier, with Plus at $8 and Premium at $30 per month.
+
+### Do Codex and Cursor share rules and conversations?
+
+Both support `AGENTS.md`, and Codex can import eligible recent Cursor chats and settings. The [import section](#import-cursor-settings-and-recent-chats-into-codex) explains the limits and desktop update option.
+
+### How do Codex, Cursor, and Claude Code compare?
+
+Cursor is an editor with Tab completion and its own agent. Codex and Claude Code are coding agents available in the terminal and other tools. If you already use Claude Code, the question is whether Cursor's editor and Tab would help the way you work. The other option is adding Codex's agent through a ChatGPT plan or API account.
