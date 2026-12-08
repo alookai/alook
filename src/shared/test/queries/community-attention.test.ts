@@ -36,6 +36,10 @@ vi.mock("../../src/db/queries/community/inbox", () => ({
   listEligibleUnreadGroupDmThreads: (...args: unknown[]) => mocks.groupDmThreads(...args),
   listPendingQuestionMessages: (...args: unknown[]) => mocks.questions(...args),
   listReadableDmChannelIds: (...args: unknown[]) => mocks.readableDmIds(...args),
+  listReadableDmAndGroupDmChannelIds: async (...args: unknown[]) => ({
+    dmChannelIds: await mocks.readableDmIds(...args),
+    groupDmChannelIds: await mocks.groupDmIds(...args),
+  }),
   listReadableDmSummariesByChannelIds: (...args: unknown[]) => mocks.readableDmSummaries(...args),
   listUnreadForumOpeners: (...args: unknown[]) => mocks.forumOpeners(...args),
   listThreadOpenersByChildIds: (...args: unknown[]) => mocks.threadOpeners(...args),

@@ -48,12 +48,19 @@ export async function getOwnedAttachmentById(db: Database, id: string, uploaderI
 }
 
 function messageAttachments(db: Database, ids: string[]) {
+  // Force SQLite to probe `community_message_attachment` first via CROSS JOIN so
+  // sparse-attachment message pages (e.g. 50 messages with 0-2 attachments) do
+  // not read all 50 full `community_message` rows before discovering zero hits.
   return db.select({ ...getTableColumns(communityAttachment), messageId: communityMessageAttachment.messageId,
     position: communityMessageAttachment.position, targetId: communityMessage.channelId })
     .from(communityMessageAttachment)
-    .innerJoin(communityAttachment, eq(communityAttachment.id, communityMessageAttachment.attachmentId))
-    .innerJoin(communityMessage, eq(communityMessage.id, communityMessageAttachment.messageId))
-    .where(inArray(communityMessageAttachment.messageId, ids))
+    .crossJoin(communityAttachment)
+    .crossJoin(communityMessage)
+    .where(and(
+      inArray(communityMessageAttachment.messageId, ids),
+      eq(communityAttachment.id, communityMessageAttachment.attachmentId),
+      eq(communityMessage.id, communityMessageAttachment.messageId),
+    ))
     .orderBy(asc(communityMessageAttachment.position), asc(communityAttachment.createdAt));
 }
 

@@ -45,7 +45,8 @@ export async function readCommunityResourceBundle(db: Database, viewerId: string
     : []
   const dmIds = input.includeDmPeers ? channels.filter(row => row.type === "dm").map(row => row.id) : []
   const requestedServerIds = [...new Set([...(input.serverIds ?? []), ...channels.flatMap(row => row.serverId ? [row.serverId] : [])])]
-  const [messageRows, serverRows, membershipRows, categories, dmPeerRows] = await Promise.all([
+  const initialProfileIds = [...new Set([viewerId, ...(input.profileIds ?? [])])]
+  const [messageRows, serverRows, membershipRows, categories, dmPeerRows, initialProfiles] = await Promise.all([
     queries.communityMessage.getMessagesByIdsInChannels(db, input.messageIds ?? [], allowedIds),
     requestedServerIds.length
       ? (typeof queries.communityServer.listUserServerSummariesByIds === "function"
@@ -55,15 +56,31 @@ export async function readCommunityResourceBundle(db: Database, viewerId: string
     queries.communityChannel.listChannelMembershipsForUserInChannels(db, viewerId, allowedIds),
     categoryIds.length ? queries.communityCategory.getCategoriesByIds(db, categoryIds) : Promise.resolve([]),
     dmIds.length ? queries.communityDm.listOtherDmAccessMembers(db, viewerId, dmIds) : Promise.resolve([]),
+    readCommunityResourceProfiles(db, initialProfileIds),
   ])
   if (input.messageIds?.some(id => !messageRows.some(row => row.id === id))) throw new Error("Requested message resource missing from scope")
-  const context = await loadApiMessageContext(db, viewerId, messageRows.map(row => row.id), () =>
-    queries.communityMessage.getMessagesByIdsInChannels(db, messageRows.flatMap(row => row.replyToId ? [row.replyToId] : []), allowedIds), { skipEmpty: true, rootMessages: messageRows })
-  const messages = messageRows.map(row => mapMessageForApi(row, context(row.channelId), COMMUNITY_RESOURCE_CONTRACT_VERSION, row.channelId))
-  messages.push(...[...new Map(messageRows.flatMap(row => context(row.channelId).relatedMessages ?? []).map(message => [message.id, message])).values()])
-  const profiles = await readCommunityResourceProfiles(db, [
-    viewerId, ...(input.profileIds ?? []), ...dmPeerRows.map(row => row.userId), ...communityMessageProfileIds(messages),
-  ])
+  const messages = messageRows.length > 0
+    ? (() => {
+        return loadApiMessageContext(db, viewerId, messageRows.map(row => row.id), () =>
+          queries.communityMessage.getMessagesByIdsInChannels(db, messageRows.flatMap(row => row.replyToId ? [row.replyToId] : []), allowedIds), { skipEmpty: true, rootMessages: messageRows }).then((context) => {
+          const mapped = messageRows.map(row => mapMessageForApi(row, context(row.channelId), COMMUNITY_RESOURCE_CONTRACT_VERSION, row.channelId))
+          mapped.push(...[...new Map(messageRows.flatMap(row => context(row.channelId).relatedMessages ?? []).map(message => [message.id, message])).values()])
+          return mapped
+        })
+      })()
+    : Promise.resolve([])
+  const resolvedMessages = await messages
+  const requestedProfileSet = new Set(initialProfileIds)
+  const extraProfileIds = [...new Set([
+    ...dmPeerRows.map(row => row.userId),
+    ...communityMessageProfileIds(resolvedMessages),
+  ])].filter(id => !requestedProfileSet.has(id))
+  const extraProfiles = extraProfileIds.length > 0
+    ? await readCommunityResourceProfiles(db, extraProfileIds)
+    : []
+  const profiles = extraProfiles.length > 0
+    ? [...new Map([...initialProfiles, ...extraProfiles].map(row => [row.id, row])).values()]
+    : initialProfiles
   const profileIds = new Set(profiles.map(row => row.id))
   const dmPeers = new Map(dmPeerRows.filter(row => profileIds.has(row.userId)).map(row => [row.channelId, row]))
   const serverIds = new Set([...(input.serverIds ?? []), ...channels.flatMap(row => row.serverId ? [row.serverId] : [])])
@@ -85,6 +102,6 @@ export async function readCommunityResourceBundle(db: Database, viewerId: string
       ...(input.includeDmPeers ? { dmPeers: [...dmPeers.values()] } : {}),
       memberships: [...channels.map(row => accessByChannel.get(row.id) ?? { channelId: row.id, userId: viewerId, relation: "access", source: "access-decision" }), ...relations.filter(row => row.relation === "notify")],
       profiles,
-      messages,
+      messages: resolvedMessages,
   })
 }

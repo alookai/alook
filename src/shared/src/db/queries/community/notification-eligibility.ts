@@ -52,6 +52,35 @@ export async function loadUserNotificationSettingLookup(
   return { byChannelId, byServerId };
 }
 
+export async function loadNotificationSettingLookupsForUsers(
+  db: Database,
+  userIds: readonly string[],
+): Promise<Map<string, NotificationSettingLookup>> {
+  const uniqueUserIds = [...new Set(userIds)];
+  const result = new Map<string, NotificationSettingLookup>();
+  for (const userId of uniqueUserIds) {
+    result.set(userId, { byChannelId: new Map(), byServerId: new Map() });
+  }
+  if (uniqueUserIds.length === 0) return result;
+  const rows = await db
+    .select({
+      userId: communityNotificationSetting.userId,
+      serverId: communityNotificationSetting.serverId,
+      channelId: communityNotificationSetting.channelId,
+      level: communityNotificationSetting.level,
+    })
+    .from(communityNotificationSetting)
+    .where(inArray(communityNotificationSetting.userId, jsonTextSet(db, uniqueUserIds)));
+  for (const row of rows) {
+    const lookup = result.get(row.userId);
+    if (!lookup) continue;
+    const level = row.level as NotificationLevelValue;
+    if (row.channelId) lookup.byChannelId.set(row.channelId, level);
+    else if (row.serverId) lookup.byServerId.set(row.serverId, level);
+  }
+  return result;
+}
+
 export function resolveEffectiveNotificationLevel(
   lookup: NotificationSettingLookup,
   channel: { id: string; serverId: string | null; parentChannelId: string | null },

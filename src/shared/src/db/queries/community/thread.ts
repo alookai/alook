@@ -345,37 +345,35 @@ export async function listParticipatingForumThreads(
     activityAt: activityAt.as("activity_at"),
   } as const;
 
-  const archiveTagQuery = db
-    .select({ messageId: communityMessageTag.messageId })
-    .from(communityMessageTag)
-    .where(and(
-      eq(communityMessageTag.messageId, communityChannel.parentMessageId),
-      eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG)
-    ));
-
   const batches = await Promise.all(
     chunk(parentChannelIds, D1_MAX_IN_PARAMS).map((parentIds) => {
+      // Probe `community_channel_member` (`uq_channel_member`) before checking
+      // `community_message_tag` so non-participating threads are discarded
+      // without extra archive-tag index lookups.
       const ranked = db
         .select({
           ...select,
           rank: sql<number>`row_number() over (partition by ${communityChannel.parentChannelId} order by ${activityAt} desc, ${communityChannel.id} desc)`.as("sidebar_rank"),
         })
         .from(communityChannel)
-        .innerJoin(
-          communityChannelMember,
+        .crossJoin(communityChannelMember)
+        .leftJoin(
+          communityMessageTag,
           and(
-            eq(communityChannelMember.channelId, communityChannel.id),
-            eq(communityChannelMember.userId, params.userId),
-            eq(communityChannelMember.relation, "notify"),
+            eq(communityMessageTag.messageId, communityChannel.parentMessageId),
+            eq(communityMessageTag.tag, FORUM_ARCHIVE_TAG),
           ),
         )
         .where(and(
+          eq(communityChannelMember.channelId, communityChannel.id),
+          eq(communityChannelMember.userId, params.userId),
+          eq(communityChannelMember.relation, "notify"),
           inArray(communityChannel.parentChannelId, parentIds),
           sql`${communityChannel.type} = 'thread'`,
           sql`${communityChannel.archived} = 0`,
           isNotNull(communityChannel.parentMessageId),
-          notExists(archiveTagQuery),
           gt(activityAt, params.activeAfter),
+          isNull(communityMessageTag.messageId),
         ))
         .as("ranked_sidebar_threads");
 

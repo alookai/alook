@@ -9,17 +9,14 @@ import {
 } from "../../../community-decision-card"
 import type { Database } from "../../index"
 import { getChannelsByIds, listVisibleTopLevelChannelsForUser } from "./channel"
-import {
-  listGroupDmChannelIdsForUser,
-  listGroupDmSummariesByChannelIds,
-} from "./group-dm"
+import { listGroupDmSummariesByChannelIds } from "./group-dm"
 import {
   listEligibleUnreadChannels,
   listEligibleUnreadDms,
   listEligibleUnreadGroupDms,
   listEligibleUnreadGroupDmThreads,
   listPendingQuestionMessages,
-  listReadableDmChannelIds,
+  listReadableDmAndGroupDmChannelIds,
   listReadableDmSummariesByChannelIds,
   listThreadOpenersByChildIds,
   listUnreadForumOpeners,
@@ -50,10 +47,9 @@ export async function getAccountAttentionProjection(
 ): Promise<AccountAttentionProjection> {
   const limit = Math.max(1, Math.min(requestedLimit, MAX_ATTENTION_ITEM_LIMIT))
   const todoLimit = Math.max(1, Math.min(limit, MAX_ATTENTION_TODO_LIMIT))
-  const [visibleTopLevelChannels, readableDmChannelIds, groupDmChannelIds, notificationSettings] = await Promise.all([
+  const [visibleTopLevelChannels, { dmChannelIds: readableDmChannelIds, groupDmChannelIds }, notificationSettings] = await Promise.all([
     listVisibleTopLevelChannelsForUser(db, userId),
-    listReadableDmChannelIds(db, userId),
-    listGroupDmChannelIdsForUser(db, userId),
+    listReadableDmAndGroupDmChannelIds(db, userId),
     loadUserNotificationSettingLookup(db, userId),
   ])
   const visibleTopLevelIds = visibleTopLevelChannels.map((channel) => channel.id)
@@ -194,12 +190,44 @@ export async function getAccountAttentionProjection(
           : []
     )),
   ])]
-  const [allForumOpeners, childThreadOpeners, extraQuestionDmRows, groupDmSummaries] = await Promise.all([
+  const visibleTopLevelServerById = new Map(
+    visibleTopLevelChannels.flatMap((ch) => (ch.serverId ? [[ch.id, ch.serverId] as const] : [])),
+  )
+  const preliminaryChannelOwnerIds = [...new Set([
+    ...preliminaryScopes.flatMap((scope) => (
+      scope.serverId || scope.parentChannelId ? [scope.channelId] : []
+    )),
+    ...preliminaryScopes.flatMap((scope) => (
+      scope.serverId && scope.parentChannelId ? [scope.parentChannelId] : []
+    )),
+    ...questionServerChannelIds,
+  ])]
+  const preliminaryServerOwnerIds = [...new Set([
+    ...preliminaryScopes.flatMap((scope) => (scope.serverId ? [scope.serverId] : [])),
+    ...questionServerChannelIds.flatMap((id) => {
+      const serverId = visibleTopLevelServerById.get(id)
+      return serverId ? [serverId] : []
+    }),
+  ])]
+  const [
+    allForumOpeners,
+    childThreadOpeners,
+    extraQuestionDmRows,
+    groupDmSummaries,
+    prefetchedChannelOwners,
+    prefetchedServerOwners,
+  ] = await Promise.all([
     listUnreadForumOpeners(db, userId, forumParentIds, { limit: limit + 1, settings: notificationSettings }),
     listThreadOpenersByChildIds(db, userId, unreadChildIds, { settings: notificationSettings }),
     listReadableDmSummariesByChannelIds(db, userId, missingQuestionDmIds),
     referencedGroupDmIds.length > 0
       ? listGroupDmSummariesByChannelIds(db, referencedGroupDmIds)
+      : Promise.resolve([]),
+    preliminaryChannelOwnerIds.length > 0
+      ? getChannelsByIds(db, preliminaryChannelOwnerIds)
+      : Promise.resolve([]),
+    preliminaryServerOwnerIds.length > 0
+      ? getServersByIds(db, preliminaryServerOwnerIds)
       : Promise.resolve([]),
   ])
   const forumOpenersTruncated = allForumOpeners.length > limit
@@ -210,19 +238,21 @@ export async function getAccountAttentionProjection(
   const displayedForumOpenerByChildId = new Map(
     displayedForumOpeners.map((opener) => [opener.childChannelId, opener]),
   )
-  const channelOwnerIds = [...new Set([
-    ...preliminaryScopes.flatMap((scope) => (
-      scope.serverId || scope.parentChannelId ? [scope.channelId] : []
-    )),
-    ...preliminaryScopes.flatMap((scope) => (
-      scope.serverId && scope.parentChannelId ? [scope.parentChannelId] : []
-    )),
+  const prefetchedChannelOwnerIds = new Set(prefetchedChannelOwners.map((channel) => channel.id))
+  const missingInitialChannelOwnerIds = [...new Set([
     ...displayedForumOpeners.map((opener) => opener.childChannelId),
-    ...questionServerChannelIds,
-  ])]
-  const initialChannelOwners = await getChannelsByIds(db, channelOwnerIds)
+    ...prefetchedChannelOwners.flatMap((channel) => (
+      channel.serverId && channel.parentChannelId && !prefetchedChannelOwnerIds.has(channel.parentChannelId)
+        ? [channel.parentChannelId]
+        : []
+    )),
+  ])].filter((id) => !prefetchedChannelOwnerIds.has(id))
+  const missingChannelOwners = missingInitialChannelOwnerIds.length > 0
+    ? await getChannelsByIds(db, missingInitialChannelOwnerIds)
+    : []
+  const initialChannelOwners = [...prefetchedChannelOwners, ...missingChannelOwners]
   const initialChannelOwnerIds = new Set(initialChannelOwners.map((channel) => channel.id))
-  const missingQuestionParentIds = [...new Set(initialChannelOwners.flatMap((channel) => (
+  const missingQuestionParentIds = [...new Set(missingChannelOwners.flatMap((channel) => (
     channel.serverId && channel.parentChannelId && !initialChannelOwnerIds.has(channel.parentChannelId)
       ? [channel.parentChannelId]
       : []
@@ -262,7 +292,15 @@ export async function getAccountAttentionProjection(
   const serverOwnerIds = [...new Set(includedChannels.flatMap((channel) => (
     channel.serverId ? [channel.serverId] : []
   )))]
-  const serverOwners = await getServersByIds(db, serverOwnerIds)
+  const prefetchedServerOwnerIds = new Set(prefetchedServerOwners.map((server) => server.id))
+  const missingServerOwnerIds = serverOwnerIds.filter((id) => !prefetchedServerOwnerIds.has(id))
+  const extraServerOwners = missingServerOwnerIds.length > 0
+    ? await getServersByIds(db, missingServerOwnerIds)
+    : []
+  const serverOwnerIdSet = new Set(serverOwnerIds)
+  const serverOwners = [...prefetchedServerOwners, ...extraServerOwners].filter((server) => (
+    serverOwnerIdSet.has(server.id)
+  ))
   const includedServers = serverOwners.map((server) => ({
     id: server.id,
     name: server.name,

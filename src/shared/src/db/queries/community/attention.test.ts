@@ -36,6 +36,10 @@ vi.mock("./inbox", () => ({
   listEligibleUnreadGroupDmThreads: mocks.listEligibleUnreadGroupDmThreads,
   listPendingQuestionMessages: mocks.listPendingQuestionMessages,
   listReadableDmChannelIds: mocks.listReadableDmChannelIds,
+  listReadableDmAndGroupDmChannelIds: async (...args: unknown[]) => ({
+    dmChannelIds: await mocks.listReadableDmChannelIds(...args),
+    groupDmChannelIds: await mocks.listGroupDmChannelIdsForUser(...args),
+  }),
   listReadableDmSummariesByChannelIds: mocks.listReadableDmSummariesByChannelIds,
   listUnreadForumOpeners: mocks.listUnreadForumOpeners,
   listThreadOpenersByChildIds: mocks.listThreadOpenersByChildIds,

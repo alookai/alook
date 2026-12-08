@@ -26,7 +26,11 @@ import {
   listEligibleUnreadGroupDms,
   listParticipatingUnreadCandidateThreads,
   listPendingQuestionMessages,
+  listReadableDmAndGroupDmChannelIds,
+  listReadableDmChannelIds,
 } from "../../src/db/queries/community/inbox";
+import { listGroupDmChannelIdsForUser } from "../../src/db/queries/community/group-dm";
+import { loadNotificationSettingLookupsForUsers } from "../../src/db/queries/community/notification-eligibility";
 import {
   getInboxSnapshotForAgent,
   getLatestUnreadMessageForAgent,
@@ -45,6 +49,7 @@ import {
 import {
   countMarksForUser,
   listMarksForUser,
+  listUserIdsWithAnyMarks,
 } from "../../src/db/queries/community/mark";
 import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../src/community-decision-card";
 import { createMigratedDb } from "../helpers/migrated-db";
@@ -303,11 +308,23 @@ describe("inbox historical thread fan-out pruning and anchor scoping", () => {
       expect(anchorTodos.map((r) => r.id)).toEqual(legacyTodos.map((r) => r.id));
       expect(anchorTodos.map((r) => r.id)).toEqual(["m_q_thread"]);
 
-      // 3. DM & group_dm unread with community_message_seq pruning
+      // 3. DM & group_dm unread with community_message_seq pruning + combined anchor parity
+      const combinedHome = await listReadableDmAndGroupDmChannelIds(db, "u_viewer");
+      expect(combinedHome.dmChannelIds.sort()).toEqual((await listReadableDmChannelIds(db, "u_viewer")).sort());
+      expect(combinedHome.groupDmChannelIds.sort()).toEqual((await listGroupDmChannelIdsForUser(db, "u_viewer")).sort());
+      expect(combinedHome.dmChannelIds).not.toContain("dm_blocked");
+
       const unreadDms = await listEligibleUnreadDms(db, "u_viewer", { dmChannelIds: ["dm_unread", "dm_read"] });
       expect(unreadDms.map((r) => r.channelId)).toEqual(["dm_unread"]);
       const unreadGroupDms = await listEligibleUnreadGroupDms(db, "u_viewer", { groupDmChannelIds: ["gdm_1"] });
       expect(unreadGroupDms).toEqual([]);
+
+      // Batched notification settings + mark prefilter parity
+      const batchedSettings = await loadNotificationSettingLookupsForUsers(db, ["u_viewer", "u_bot"]);
+      expect(batchedSettings.get("u_viewer")?.byChannelId.get("ch_muted_parent")).toBe("none");
+      expect(batchedSettings.get("u_viewer")?.byChannelId.get("th_override_muted_parent")).toBe("all");
+      const usersWithMarks = await listUserIdsWithAnyMarks(db, ["u_viewer", "u_bot", "u_author"]);
+      expect([...usersWithMarks]).toEqual(["u_bot"]);
 
       // 4. Bot inbox (pull, snapshot, latest unread) + marks parity
       const [legacyBotServerChannels, legacyBotDms] = await Promise.all([

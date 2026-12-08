@@ -26,6 +26,8 @@ const DEFAULT_ANCHOR_SCOPE = {
 };
 const mockGetLatestUnreadMessageForAgent = vi.fn();
 const mockCountMarksForUser = vi.fn();
+const mockListUserIdsWithAnyMarks = vi.fn();
+const mockLoadNotificationSettingLookupsForUsers = vi.fn();
 const mockDispatchOneUnreadWake = vi.fn();
 const mockResyncBotPrivateInboxForBots = vi.fn();
 
@@ -48,8 +50,13 @@ vi.mock("@alook/shared", async () => {
         getLatestUnreadMessageForAgent: (...a: unknown[]) =>
           mockGetLatestUnreadMessageForAgent(...a),
       },
+      communityNotificationEligibility: {
+        loadNotificationSettingLookupsForUsers: (...a: unknown[]) =>
+          mockLoadNotificationSettingLookupsForUsers(...a),
+      },
       communityMessageMark: {
         countMarksForUser: (...a: unknown[]) => mockCountMarksForUser(...a),
+        listUserIdsWithAnyMarks: (...a: unknown[]) => mockListUserIdsWithAnyMarks(...a),
       },
     },
   };
@@ -80,6 +87,10 @@ describe("POST /api/community/daemon/resync-wakes", () => {
     mockListAccessVisibleAnchorScopeForUser.mockResolvedValue(DEFAULT_ANCHOR_SCOPE);
     mockCountMarksForUser.mockReset();
     mockCountMarksForUser.mockResolvedValue(0);
+    mockListUserIdsWithAnyMarks.mockReset();
+    mockListUserIdsWithAnyMarks.mockImplementation(async (_db: unknown, ids: string[]) => new Set(ids));
+    mockLoadNotificationSettingLookupsForUsers.mockReset();
+    mockLoadNotificationSettingLookupsForUsers.mockResolvedValue(new Map());
     mockBindingFetch.mockReset();
     mockHttpFetch.mockReset();
     mockFindCred.mockResolvedValue({
@@ -259,6 +270,48 @@ describe("POST /api/community/daemon/resync-wakes", () => {
 
     expect(await res.json()).toEqual({ attempted: 0, markedBotIds: [] });
     expect(mockDispatchOneUnreadWake).not.toHaveBeenCalled();
+  });
+
+  it("batches notification settings and mark prefilter across bots, skipping countMarksForUser for zero-mark bots", async () => {
+    const bot1Settings = { byChannelId: new Map([["ch_1", "mentions"]]), byServerId: new Map() };
+    const bot2Settings = { byChannelId: new Map(), byServerId: new Map() };
+    mockListBotsForMachine.mockResolvedValue([
+      { id: "bot_1", name: "B1", description: "" },
+      { id: "bot_2", name: "B2", description: "" },
+      { id: "bot_3", name: "B3", description: "" },
+    ]);
+    mockLoadNotificationSettingLookupsForUsers.mockResolvedValue(new Map([
+      ["bot_1", bot1Settings],
+      ["bot_2", bot2Settings],
+    ]));
+    mockListUserIdsWithAnyMarks.mockResolvedValue(new Set(["bot_2"]));
+    mockGetLatestUnreadMessageForAgent.mockResolvedValue(null);
+    mockCountMarksForUser.mockResolvedValue(3);
+
+    const res = await POST(req({ Authorization: "Bearer cmk_ok" }));
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ attempted: 0, markedBotIds: ["bot_2"] });
+    expect(mockLoadNotificationSettingLookupsForUsers).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      ["bot_1", "bot_2", "bot_3"],
+    );
+    expect(mockListUserIdsWithAnyMarks).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      ["bot_1", "bot_2", "bot_3"],
+    );
+    expect(mockGetLatestUnreadMessageForAgent).toHaveBeenCalledWith(
+      expect.anything(),
+      "bot_1",
+      { anchorScope: DEFAULT_ANCHOR_SCOPE, settings: bot1Settings },
+    );
+    // Only bot_2 was returned by listUserIdsWithAnyMarks; bot_1 and bot_3 skipped countMarksForUser.
+    expect(mockCountMarksForUser).toHaveBeenCalledTimes(1);
+    expect(mockCountMarksForUser).toHaveBeenCalledWith(
+      expect.anything(),
+      "bot_2",
+      { visibleAnchorChannelIds: ["ch_1"] },
+    );
   });
 });
 

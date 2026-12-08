@@ -586,6 +586,44 @@ export async function listReadableDmChannelIds(
   return selfRows.map((row) => row.channelId);
 }
 
+/**
+ * Combined single-query fetch for readable 1:1 DM channels (with live, unblocked
+ * peer) and accessible temporary group chats (`group_dm`), saving one D1 read on
+ * `GET /users/me/attention`.
+ */
+export async function listReadableDmAndGroupDmChannelIds(
+  db: Database,
+  userId: string,
+): Promise<{ dmChannelIds: string[]; groupDmChannelIds: string[] }> {
+  const rows = await db
+    .select({
+      channelId: communityChannelMember.channelId,
+      type: communityChannel.type,
+    })
+    .from(communityChannelMember)
+    .innerJoin(communityChannel, eq(communityChannel.id, communityChannelMember.channelId))
+    .where(
+      and(
+        eq(communityChannelMember.userId, userId),
+        eq(communityChannelMember.relation, "access"),
+        or(
+          and(
+            eq(communityChannel.type, "dm"),
+            dmPeerReadableSql(db, userId, communityChannel.id),
+          ),
+          eq(communityChannel.type, "group_dm"),
+        ),
+      ),
+    );
+  const dmSet = new Set<string>();
+  const groupDmSet = new Set<string>();
+  for (const row of rows) {
+    if (row.type === "dm") dmSet.add(row.channelId);
+    else if (row.type === "group_dm") groupDmSet.add(row.channelId);
+  }
+  return { dmChannelIds: [...dmSet], groupDmChannelIds: [...groupDmSet] };
+}
+
 export async function listReadableDmSummariesByChannelIds(
   db: Database,
   userId: string,
