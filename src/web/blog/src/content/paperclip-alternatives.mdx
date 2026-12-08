@@ -3,6 +3,7 @@ export const metadata = {
   "title": "Paperclip Alternatives: Choose by the Work You Need to Do",
   "seoTitle": "8 Paperclip Alternatives for Agents and Teams",
   "date": "2026-11-11",
+  "dateModified": "2026-12-08",
   "author": "Alook Team",
   "excerpt": "Compare eight Paperclip alternatives for coding, recurring research, reusable knowledge, and collaboration between people and their agents.",
   "readingTime": "11 min read",
@@ -43,7 +44,7 @@ We compare eight Paperclip alternatives across four groups:
 - **Knowledge workspace:** Cabinet.
 - **People and agents together:** Alook.
 
-"Paperclip" here means [paperclipai/paperclip](https://github.com/paperclipai/paperclip), the open-source system that models agents as a company with roles, tasks, budgets, and approvals.
+"Paperclip" here means [paperclipai/paperclip](https://github.com/paperclipai/paperclip), the open-source system from Paperclip Labs that models agents as a company with roles, tasks, budgets, and approvals.
 
 Setting up a whole virtual company is overkill when a task still isn’t well defined. Start with the job itself: who owns it, what inputs they need, and what counts as done. Add org-style coordination only once recurring jobs actually need it.
 
@@ -103,7 +104,7 @@ For one developer in one repository, give your coding agent a clear task before 
 
 Hand [Claude Code](https://code.claude.com/docs/en/overview) or [Codex](https://github.com/openai/codex) a reproducible bug and the expected behavior. Let the agent read the code and propose a patch, then inspect the diff and test checks yourself. It’s a short, clean loop from bug report to reviewable code.
 
-Save delegation for work that cleanly splits into parallel tracks. Claude Code offers experimental [Agent teams](https://code.claude.com/docs/en/agent-teams) when separate contexts help, though sequential edits to the same files still stay cleaner in a single session.
+Save delegation for work that cleanly splits into parallel tracks. Claude Code offers experimental [Agent teams](https://code.claude.com/docs/en/agent-teams) when separate contexts help, though one agent making sequential edits is cleaner when the work touches the same files. Agent teams fit a coding task with parallel pieces, and each team is scoped to one session. Paperclip fits ongoing work where assigned roles, budgets, and approvals need to carry across tasks.
 
 Picking between the two comes down to your terminal and editor habits. Read our [Claude Code vs. Codex comparison](/blog/claude-code-vs-codex) for the day-to-day trade-offs, or [Claude Code and Codex on the same team](/blog/claude-code-and-codex-same-team) if teammates mix both.
 
@@ -123,15 +124,15 @@ A busy status board doesn’t tell you whether a patch is safe to merge. For cod
 
 Multica organizes agent coding runs around issues so a team can assign tickets, track progress and blockers, and review the output. Put it on your shortlist if your team’s day already runs through an issue queue.
 
-Good reviews often depend on seeing the original assignment and what blocked the agent along the way, not just the final diff. Pick an issue-first workspace like Multica when that trail helps your team; skip it if reviewing straight in your CLI and repo host already works well.
+Good reviews often depend on seeing the original assignment and what blocked the agent along the way, not just the final diff. Pick an issue-first workspace like Multica when that trail helps your team; skip it if reviewing straight in your CLI and repo host already works well. Paperclip also tracks tasks, with an org chart and spending limits for work across agents.
 
 ### herdr for managing agent terminal sessions
 
-Sometimes the agents themselves work fine, and the real problem is finding the right session across a dozen open terminal tabs.
+Sometimes the agents themselves work fine, and the real problem is finding the right session across a dozen open terminal tabs. herdr helps you find and manage those sessions. Paperclip organizes agents around assigned work and budgets.
 
-[herdr](https://github.com/herdrdev/herdr) manages agent terminal sessions and shows at a glance which ones are working, blocked, or idle. Its background terminal server keeps sessions alive on your dev machine even when a client detaches or SSH drops, making it easy to check parallel runs and jump in where a prompt is waiting on you.
+[herdr](https://github.com/herdrdev/herdr) manages agent terminal sessions and shows at a glance which ones are working, blocked, or idle. Its background terminal server keeps sessions alive on your dev machine even when a client detaches or SSH drops, making it easy to check parallel runs and jump in where a prompt is waiting on you. Pick herdr when keeping track of terminal sessions is your main problem.
 
-Pick herdr when terminal sprawl is your main headache. You keep your existing CLI workflow and gain a clean way to supervise it.
+When teammates need to ask each other’s Claude Code or Codex agents questions and work through the answers together, Alook gives them a shared channel.
 
 ### Paseo for worktrees and desktop-to-phone access
 
@@ -147,7 +148,7 @@ If every new task starts with “where did we put last week’s sources?”, add
 
 [Cabinet](https://github.com/cabinetai/cabinet) stores work as plain Markdown files on disk with Git history, wrapping agent tasks, skills, scheduled jobs, and chat around those files. Everything stays on disk for you to edit and reuse.
 
-Closing a research ticket shouldn’t bury the evidence behind it. Next week’s follow-up comparison needs those exact sources and notes, with room for people to edit the files directly. Cabinet’s file-first setup lets the next job start directly from accumulated research instead of a closed task log.
+Closing a research ticket shouldn’t bury the evidence behind it. Next week’s follow-up comparison needs those exact sources and notes, with room for people to edit the files directly. Cabinet’s file-first setup lets the next job start directly from accumulated research instead of a closed task log. Paperclip instead keeps the focus on who owns each task and how much agents spend.
 
 ## Alook for people and agents working together
 
