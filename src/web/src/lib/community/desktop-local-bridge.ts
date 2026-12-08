@@ -1,5 +1,6 @@
-import { isDesktop, isTauri, LOCAL_MACHINE_ID_HEADER, tauriInvoke } from "@alook/shared"
-import { isOutdatedNativeError } from "./share-image-export"
+import { isDesktop, isTauri, tauriInvoke } from "@alook/shared/mode"
+import { LOCAL_MACHINE_ID_HEADER } from "@alook/shared/community-cli-contract"
+import { isOutdatedNativeError } from "./native-error"
 
 const HEALTHY_TTL_MS = 15_000
 const UNAVAILABLE_TTL_MS = 5_000

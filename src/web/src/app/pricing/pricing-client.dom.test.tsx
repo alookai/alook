@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@/lib/auth-client", () => { const sessionSDK = { useSession: () => state.session }; return { ...sessionSDK, currentSessionViewer: () => { const value = sessionSDK.useSession(); return !value || value.isPending || value.error ? undefined : value.data?.user.id ?? null } } })
 vi.mock("next/navigation", () => ({ useSearchParams: () => { if (state.suspendSearch) throw new Promise(() => {}); return state.search } }))
 vi.mock("@/lib/api/client", () => ({ apiFetch: state.api }))
-vi.mock("@/hooks/community/use-billing", () => ({ useBilling: () => ({ ...state.billing, checkout: state.checkout, portal: state.portal, refresh: state.refresh }) }))
+vi.mock("@/hooks/billing/use-public-billing", () => ({ usePublicBilling: () => ({ ...state.billing, checkout: state.checkout, portal: state.portal, refresh: state.refresh }) }))
 vi.mock("@/lib/analytics", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/lib/analytics")>()
   return { ...original, trackLandingCtaClicked: state.landing, trackPricingView: state.pricingView, trackPricingCtaClick: state.pricingCta }

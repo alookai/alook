@@ -74,6 +74,7 @@
   grid-template-columns: auto auto 1fr;
   align-items: end;
   width: fit-content;
+  min-height: 51px;
   margin-top: 16px;
   color: var(--foreground);
   font-variant-numeric: tabular-nums;
@@ -666,6 +667,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+  min-height: 74px;
   gap: 1px;
   padding: 4px 2px 8px;
 }
@@ -898,6 +900,10 @@
     margin-top: 16px;
   }
 
+  .housePlan .price {
+    min-height: 41px;
+  }
+
   .ticketStub {
     padding: 24px 8px;
   }
@@ -926,6 +932,7 @@
   }
 
   .seatGrid {
+    min-height: 56px;
     gap: 0;
     padding: 2px 0 6px;
   }

@@ -1,4 +1,4 @@
-import { GeneratedAvatar } from "@/components/avatar"
+import { GeneratedAvatar } from "@/components/avatar/generated-avatar"
 
 const studioBotSeeds = ["studio-lantern", "studio-pocket", "studio-orbit"]
 

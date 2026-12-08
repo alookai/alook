@@ -7,6 +7,7 @@ import {
   LANDING_BUILD_BUDGET,
   assertLandingBuildBudget,
   measureLandingBuildOutput,
+  verifyLandingBudget,
 } from "./verify-landing-budget"
 
 const tempDirs: string[] = []
@@ -99,5 +100,34 @@ describe("verify-landing-budget", () => {
         maxCssRawBytes: 100,
       }),
     ).toThrow(/Initial JS raw size[\s\S]*Initial CSS raw size/)
+  })
+
+  it("enforces /pricing, /sign-in client-reference manifest, and optional /security budgets and blocks vendor leaks", () => {
+    const webRoot = mkdtempSync(join(tmpdir(), "public-routes-budget-"))
+    tempDirs.push(webRoot)
+    const nextDir = join(webRoot, ".next")
+    mkdirSync(join(nextDir, "server/app/(auth)/sign-in"), { recursive: true })
+    mkdirSync(join(nextDir, "static/chunks"), { recursive: true })
+    const homeHtml = `<!doctype html><html><head>
+      <link rel="preload" href="/landing/typewriter-workspace.webp" as="image" fetchPriority="high"/>
+      <link rel="stylesheet" href="/_next/static/chunks/app.css"/>
+    </head><body><script src="/_next/static/chunks/main.js"></script></body></html>`
+    writeFileSync(join(nextDir, "server/app/index.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/pricing.html"), homeHtml, "utf8")
+    writeFileSync(join(nextDir, "server/app/security.html"), homeHtml, "utf8")
+    writeFileSync(
+      join(nextDir, "server/app/(auth)/sign-in/page_client-reference-manifest.js"),
+      `globalThis.__RSC_MANIFEST={"/sign-in":["static/chunks/sign-in.js","static/chunks/app.css"]}`,
+      "utf8",
+    )
+    writeFileSync(join(nextDir, "static/chunks/app.css"), "body{margin:0}", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/main.js"), "console.log('ok')", "utf8")
+    writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('sign-in')", "utf8")
+
+    const metrics = verifyLandingBudget(webRoot)
+    expect(metrics.publicRoutes.map((route) => route.route)).toEqual(["/pricing", "/sign-in", "/security"])
+
+    writeFileSync(join(nextDir, "static/chunks/sign-in.js"), "console.log('drizzle-orm')", "utf8")
+    expect(() => verifyLandingBudget(webRoot)).toThrow(/\[\/sign-in\] Forbidden vendor marker "drizzle-orm"/)
   })
 })

@@ -1,0 +1,281 @@
+"use client"
+
+import { useEffect, useLayoutEffect, useCallback, useMemo } from "react"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { BillingSummarySchema, BillingRedirectResponseSchema } from "@alook/shared/billing"
+import { useCreateStore, useSelector } from "@tanstack/react-store"
+import { isAbortError } from "@/lib/errors"
+import type { ApiRequestOptions } from "@/lib/api/client"
+import { toAnalyticsPlanId, trackBeginCheckout, type BillingEntryPoint } from "@/lib/analytics"
+import { stripeAmountToMajorUnit } from "@/lib/billing/currency"
+import type { DisplayReadProof } from "@/lib/community/display-window-persistence"
+
+export type BillingReturn = "checkout" | "cancel" | "portal" | null
+
+type BillingAction =
+  | {
+      kind: "checkout"
+      priceId: string
+      founderAcknowledged: boolean
+      entryPoint: BillingEntryPoint
+    }
+  | { kind: "portal"; priceId?: string }
+
+export type BillingOriginCapture = {
+  assert: () => void
+  request: <T>(path: string, options?: ApiRequestOptions) => Promise<T>
+}
+
+export type BillingOriginAdapter = {
+  admitted: boolean
+  key: readonly unknown[]
+  canTryCapture: () => boolean
+  capture: () => BillingOriginCapture
+  invalidateDependents: () => void
+  readCachedBotProjection: () => string | null
+}
+
+export function readBillingReturn(value: string | null): BillingReturn {
+  return value === "checkout" || value === "cancel" || value === "portal" ? value : null
+}
+
+export function useBillingCore(
+  returnFrom: BillingReturn,
+  enabled: boolean,
+  adapter: BillingOriginAdapter,
+) {
+  const qc = useQueryClient()
+  const { admitted, key, canTryCapture, capture, invalidateDependents, readCachedBotProjection } = adapter
+  const viewActive = enabled && admitted
+  const tryCapture = useCallback(() => {
+    if (!admitted || !canTryCapture()) return
+    try {
+      const original = capture()
+      original.assert()
+      return original
+    } catch (error) {
+      if (!isAbortError(error)) throw error
+    }
+  }, [admitted, canTryCapture, capture])
+  const ui = useCreateStore({
+    active: viewActive, generation: 0, lock: null as symbol | null, redirecting: false,
+    actionError: null as string | null, polling: false, observedPlan: null as string | null,
+    handledReturn: null as BillingReturn, returnStartedAt: 0, returnComplete: false,
+  })
+  const state = useSelector(ui, (current) => current)
+  useLayoutEffect(() => {
+    ui.setState((current) => ({
+      ...current,
+      active: viewActive,
+      ...(!current.active && viewActive ? { lock: null, redirecting: false } : {}),
+    }))
+    return () => ui.setState((current) => ({ ...current, active: false, generation: current.generation + 1 }))
+  }, [ui, viewActive])
+  const captureView = useCallback(() => {
+    const original = capture()
+    const generation = ui.get().generation
+    return {
+      ...original,
+      assertView: () => {
+        original.assert()
+        const current = ui.get()
+        if (!current.active || current.generation !== generation) {
+          throw new DOMException("Retired billing view", "AbortError")
+        }
+      },
+    }
+  }, [capture, ui])
+  const query = useQuery({
+    queryKey: key,
+    enabled: enabled && admitted,
+    subscribed: enabled,
+    queryFn: async ({ signal }) => {
+      const original = capture()
+      const summary = BillingSummarySchema.parse(await original.request<unknown>("/api/community/billing", { signal }))
+      original.assert()
+      return { ...summary, ...({ observed: true } satisfies DisplayReadProof) }
+    },
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+    refetchInterval: state.polling ? 2_000 : false,
+    retry: false,
+  })
+  const queryData = query.data
+  const data = useMemo(() => (queryData ? BillingSummarySchema.parse(queryData) : undefined), [queryData])
+  const isCurrentRead = useCallback(() => {
+    const current = qc.getQueryState<typeof queryData>(key)
+    return enabled && admitted && current?.status === "success" && !current.isInvalidated && current.data === queryData && current.data?.observed === true
+  }, [enabled, admitted, key, qc, queryData])
+  useEffect(() => {
+    const restore = (event: PageTransitionEvent) => {
+      if (!event.persisted) return
+      ui.setState((current) => ({ ...current, lock: null, redirecting: false }))
+      if (enabled && tryCapture()) {
+        void qc.invalidateQueries({ queryKey: key, exact: true })
+        invalidateDependents()
+      }
+    }
+    window.addEventListener("pageshow", restore)
+    return () => window.removeEventListener("pageshow", restore)
+  }, [tryCapture, enabled, invalidateDependents, key, qc, ui])
+  useEffect(() => {
+    const current = ui.get()
+    if (!returnFrom || !enabled) {
+      ui.setState((prev) => ({ ...prev, polling: false, handledReturn: returnFrom ? prev.handledReturn : null }))
+      return
+    }
+    if (current.handledReturn === returnFrom) {
+      if (!current.returnComplete && returnFrom !== "cancel" && Date.now() - current.returnStartedAt < 30_000) {
+        ui.setState((prev) => ({ ...prev, polling: true }))
+      }
+      return
+    }
+    if (!tryCapture()) return
+    ui.setState((prev) => ({
+      ...prev,
+      handledReturn: returnFrom,
+      returnComplete: false,
+      returnStartedAt: Date.now(),
+      polling: returnFrom !== "cancel",
+    }))
+    void qc.invalidateQueries({ queryKey: key, exact: true })
+    invalidateDependents()
+  }, [enabled, returnFrom, qc, ui, tryCapture, key, invalidateDependents])
+  useEffect(() => {
+    if (!enabled || !state.polling || !tryCapture()) return
+    const original = captureView()
+    const timer = setTimeout(() => {
+      try { original.assertView() } catch { return }
+      ui.setState((prev) => ({ ...prev, returnComplete: true, polling: false }))
+    }, Math.max(0, 30_000 - (Date.now() - state.returnStartedAt)))
+    return () => clearTimeout(timer)
+  }, [captureView, tryCapture, enabled, state.polling, state.returnStartedAt, ui])
+  useEffect(() => {
+    if (!enabled || !query.data || !isCurrentRead()) return
+    if (!tryCapture()) return
+    const projection = `${query.data.plan.id}:${query.data.isFounder}`
+    const previous = ui.get().observedPlan ?? readCachedBotProjection()
+    if (previous !== null && previous !== projection) invalidateDependents()
+    const settled = returnFrom === "checkout" && !query.data.isFounder && query.dataUpdatedAt >= ui.get().returnStartedAt
+      && query.data.subscription?.status === "active" && query.data.subscription.plan.id === query.data.plan.id
+    ui.setState((prev) => ({ ...prev, observedPlan: projection, ...(settled ? { returnComplete: true, polling: false } : {}) }))
+  }, [enabled, returnFrom, query.data, query.dataUpdatedAt, ui, tryCapture, invalidateDependents, readCachedBotProjection, isCurrentRead])
+  type Original = ReturnType<typeof captureView>
+  const redirect = useMutation({
+    mutationKey: [...key, "redirect"],
+    retry: false,
+    mutationFn: async ({ action, original }: { action: BillingAction; original: Original }) => {
+      original.assertView()
+      const result = BillingRedirectResponseSchema.parse(await original.request<unknown>(`/api/community/billing/${action.kind}`, {
+        method: "POST",
+        assertActive: original.assertView,
+        ...(action.priceId
+          ? { body: JSON.stringify({ priceId: action.priceId, ...(action.kind === "checkout" && action.founderAcknowledged ? { founderAcknowledged: true } : {}) }) }
+          : {}),
+      }))
+      original.assertView()
+      const url = new URL(result.url)
+      if (url.protocol !== "https:") throw new Error("INVALID_BILLING_URL")
+      return url.href
+    },
+  })
+  const start = async (action: BillingAction) => {
+    if (ui.get().lock || !query.data || !isCurrentRead()) return
+    if (query.data.isFounder && (action.kind !== "checkout" || !action.founderAcknowledged)) return
+    const original = captureView()
+    const lock = Symbol("billing-action")
+    original.assertView()
+    const offer = action.kind === "checkout" ? query.data.offers.find((item) => item.priceId === action.priceId) : undefined
+    ui.setState((prev) => ({ ...prev, lock, actionError: null }))
+    try {
+      const url = await redirect.mutateAsync({ action, original })
+      original.assertView()
+      if (ui.get().lock !== lock) return
+      const planId = offer ? toAnalyticsPlanId(offer.plan.id) : null
+      if (offer && planId && planId !== "free" && action.kind === "checkout") {
+        const value = stripeAmountToMajorUnit(offer.unitAmount, offer.currency)
+        if (value !== null) {
+          void trackBeginCheckout({ plan_id: planId, currency: offer.currency, value, entry_point: action.entryPoint }, original.assertView)
+        }
+      }
+      ui.setState((prev) => ({ ...prev, redirecting: true }))
+      window.location.assign(url)
+    } catch (error) {
+      try { original.assertView() } catch { return }
+      if (isAbortError(error) || ui.get().lock !== lock) return
+      ui.setState((prev) => ({
+        ...prev,
+        lock: null,
+        redirecting: false,
+        actionError: action.kind === "checkout"
+          ? "Couldn't open checkout. Try again to resume your purchase."
+          : "Couldn't open billing management. Try again.",
+      }))
+      void query.refetch({ cancelRefetch: false })
+    }
+  }
+  const cancelMutation = useMutation({
+    mutationKey: [...key, "cancel-change"],
+    retry: false,
+    mutationFn: async (original: Original) => {
+      original.assertView()
+      await qc.cancelQueries({ queryKey: key, exact: true })
+      original.assertView()
+      const resource = qc.getQueryCache().find({ queryKey: key, exact: true })
+      const before = resource?.state.data
+      const summary = BillingSummarySchema.parse(await original.request<unknown>("/api/community/billing/cancel-change", { method: "POST", assertActive: original.assertView }))
+      original.assert()
+      if (resource && qc.getQueryCache().find({ queryKey: key, exact: true }) === resource) {
+        qc.setQueryData(key, (current: unknown) => (current === before ? { ...summary, observed: false } : current))
+      }
+      original.assert()
+      await qc.invalidateQueries({ queryKey: key, exact: true })
+      original.assert()
+      return summary
+    },
+  })
+  const cancelChange = async () => {
+    if (ui.get().lock || !query.data?.subscription?.scheduledChange || query.data.isFounder || !isCurrentRead()) return
+    const original = captureView()
+    const lock = Symbol("billing-cancel")
+    original.assertView()
+    ui.setState((prev) => ({ ...prev, lock, actionError: null }))
+    try {
+      await cancelMutation.mutateAsync(original)
+      original.assertView()
+    } catch (error) {
+      try { original.assertView() } catch { return }
+      if (!isAbortError(error) && ui.get().lock === lock) {
+        ui.setState((prev) => ({ ...prev, actionError: "Couldn't cancel the scheduled plan change. Refresh status and try again." }))
+        void query.refetch({ cancelRefetch: false })
+      }
+    } finally {
+      try {
+        original.assertView()
+        if (ui.get().lock === lock) ui.setState((prev) => ({ ...prev, lock: null }))
+      } catch {}
+    }
+  }
+  const refresh = () => {
+    captureView().assertView()
+    void query.refetch({ cancelRefetch: false })
+    invalidateDependents()
+  }
+  return {
+    ...query,
+    data,
+    isCurrentRead,
+    returnFrom,
+    polling: state.polling,
+    actionError: state.actionError,
+    isBusy: redirect.isPending || state.redirecting || cancelMutation.isPending,
+    isCancelingChange: cancelMutation.isPending,
+    cancelChange,
+    checkout: (priceId: string, founderAcknowledged: boolean, entryPoint: BillingEntryPoint) =>
+      start({ kind: "checkout", priceId, founderAcknowledged, entryPoint }),
+    portal: (priceId?: string) => start({ kind: "portal", priceId }),
+    refresh,
+  }
+}
+
+export type BillingController = ReturnType<typeof useBillingCore>

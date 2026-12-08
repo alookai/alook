@@ -3,7 +3,7 @@
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { takeLandingSignInCta } from "@/lib/landing-sign-in-cta"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { useCallback, useEffect, useRef } from "react"
+import { lazy, Suspense, useCallback, useEffect, useRef } from "react"
 import { useSearchParams } from "next/navigation"
 import { useCountdownSeconds } from "@/hooks/use-countdown-seconds"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -27,14 +27,15 @@ import { SignInTermsNotice } from "./sign-in-terms"
 import { SignInMobileTypewriter } from "./sign-in-mobile-typewriter"
 import { GradientBackground } from "@/components/gradient-background"
 import { Logo } from "@/components/logo"
-import { LandingShellMotion } from "@/components/home/landing-shell-motion"
-import {
-  sceneDurationMs,
-  type LandingScene,
-} from "@/components/home/landing-shell-motion-timeline"
-import galleryStyles from "@/components/home/landing-shell-motion.module.css"
-import { DEV_PASSWORD, isTauri } from "@alook/shared"
-import { ArrowLeft, CircleCheck, Mail } from "@/components/icons/lucide";
+import { DEV_PASSWORD } from "@alook/shared/constants"
+import { isTauri } from "@alook/shared/mode"
+import { ArrowLeft, CircleCheck, Mail } from "lucide-react"
+
+const LazySignInProductGallery = lazy(() =>
+  import("./sign-in-gallery").then((module) => ({
+    default: module.SignInProductGallery,
+  })),
+)
 import Image from "next/image"
 import { useNativeOauth } from "@/hooks/use-native-oauth"
 import { safeNativeAppRedirectPath, safeRedirectPath } from "@/lib/safe-redirect"
@@ -552,109 +553,23 @@ function SignInForm({
   )
 }
 
-const galleryScenes: { scene: LandingScene; label: string; description: string }[] = [
-  {
-    scene: "server",
-    label: "The best room for agents and humans",
-    description: "Bring your people and agents together in one shared home.",
-  },
-  {
-    scene: "spaces",
-    label: "A room for every part of life",
-    description: "Keep work, life, and play separate—invite the friends and bots who belong.",
-  },
-  {
-    scene: "machine",
-    label: "Bring your own agents",
-    description: "Use your own computer and existing agent subscriptions.",
-  },
-  {
-    scene: "provider",
-    label: "Persistent identity and memory",
-    description: "Your agents stay themselves, independent of provider.",
-  },
-]
-
 function ProductGallery() {
-  const [active, setActive] = useAtom(useCreateAtom(0))
   const [enabled, setEnabled] = useAtom(useCreateAtom(false))
-  const [autoAdvance, setAutoAdvance] = useAtom(useCreateAtom(true))
-  const activeScene = galleryScenes[active]
 
   useEffect(() => {
     const viewport = window.matchMedia("(min-width: 640px)")
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
-    const sync = () => {
-      setEnabled(viewport.matches)
-      setAutoAdvance(!reducedMotion.matches)
-    }
+    const sync = () => setEnabled(viewport.matches)
     sync()
     viewport.addEventListener("change", sync)
-    reducedMotion.addEventListener("change", sync)
-    return () => {
-      viewport.removeEventListener("change", sync)
-      reducedMotion.removeEventListener("change", sync)
-    }
-  }, [setAutoAdvance, setEnabled])
-
-  useEffect(() => {
-    if (!enabled || !autoAdvance) return
-    const timeout = window.setTimeout(() => {
-      setActive((index) => (index + 1) % galleryScenes.length)
-    }, sceneDurationMs(activeScene.scene))
-    return () => window.clearTimeout(timeout)
-  }, [activeScene.scene, autoAdvance, enabled, setActive])
+    return () => viewport.removeEventListener("change", sync)
+  }, [setEnabled])
 
   if (!enabled) return null
 
   return (
-    <div className={`${galleryStyles.galleryContainer} flex h-full min-h-0 flex-col items-center justify-center p-4 lg:p-8`}>
-      <div
-        className={`${galleryStyles.galleryFrame} w-full bg-background ring-1 ring-border/60 shadow-lg`}
-        role="img"
-        aria-label={activeScene.label}
-      >
-        <LandingShellMotion
-          key={activeScene.scene}
-          scene={activeScene.scene}
-        />
-      </div>
-      <div className={`${galleryStyles.galleryFooter} mt-4`}>
-        <div aria-live="polite">
-          <p className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-            {String(active + 1).padStart(2, "0")} / {String(galleryScenes.length).padStart(2, "0")}
-          </p>
-          <p className="mt-1 text-sm font-medium text-foreground">
-            {activeScene.label}
-          </p>
-          <p className="mt-0.5 max-w-lg text-xs leading-relaxed text-muted-foreground">
-            {activeScene.description}
-          </p>
-        </div>
-        <div className={galleryStyles.gallerySwitcher} aria-label="Product stories">
-          {galleryScenes.map((item, i) => (
-            <Button variant="ghost" size="icon"
-              key={item.scene}
-              onClick={() => setActive(i)}
-              className="grid size-8 place-items-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              aria-label={`Show ${item.label}`}
-              aria-pressed={i === active}
-            >
-              <span
-                className="h-1.5 rounded-full transition duration-300"
-                style={{
-                  width: i === active ? 16 : 6,
-                  backgroundColor: i === active
-                    ? "var(--foreground)"
-                    : "var(--muted-foreground)",
-                  opacity: i === active ? 1 : 0.3,
-                }}
-              />
-            </Button>
-          ))}
-        </div>
-      </div>
-    </div>
+    <Suspense fallback={null}>
+      <LazySignInProductGallery />
+    </Suspense>
   )
 }
 

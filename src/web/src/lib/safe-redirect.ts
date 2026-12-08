@@ -1,4 +1,4 @@
-import { isSafeRedirectPath, safeRedirectPath } from "@alook/shared"
+import { isSafeRedirectPath, safeRedirectPath } from "@alook/shared/safe-redirect"
 import { isCommunityRoutePath, NATIVE_APP_HOME_PATH } from "@/lib/native-app-routes"
 
 export { isSafeRedirectPath, safeRedirectPath }

@@ -2,6 +2,7 @@
   "name": "@alook/shared",
   "version": "0.1.86",
   "type": "module",
+  "sideEffects": false,
   "private": true,
   "exports": {
     ".": "./src/index.ts",
@@ -21,7 +22,10 @@
     "./chat-syntax": "./src/lib/chat-syntax-plugin.ts",
     "./spoiler-syntax": "./src/lib/spoiler-syntax.ts",
     "./html-preview": "./src/lib/html-preview.ts",
-    "./redaction": "./src/lib/redaction.ts"
+    "./redaction": "./src/lib/redaction.ts",
+    "./billing": "./src/billing.ts",
+    "./native-oauth": "./src/lib/native-oauth-contract.ts",
+    "./safe-redirect": "./src/lib/safe-redirect.ts"
   },
   "scripts": {
     "knip": "knip",
