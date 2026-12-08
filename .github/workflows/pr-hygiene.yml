@@ -26,4 +26,4 @@ jobs:
         with:
           node-version: 22
       - name: Check PR hygiene
-        run: node scripts/ci/check-pr-hygiene.mjs
+        run: node scripts/ci/runners/check-pr-hygiene.mjs

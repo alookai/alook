@@ -50,7 +50,7 @@ if (existsSync(bundledDir)) rmSync(bundledDir, { recursive: true });
 
 console.log("\n=== Building Web (opennextjs-cloudflare) ===\n");
 const webSrc = join(monoRoot, "src", "web");
-run("node ../../scripts/ci/run-turbo.mjs run @alook/web#build @alook/email-worker#build @alook/ws-do#build @alook/queue-worker#build", appRoot);
+run("node ../../scripts/ci/runners/run-turbo.mjs run @alook/web#build @alook/email-worker#build @alook/ws-do#build @alook/queue-worker#build", appRoot);
 
 const webDest = join(bundledDir, "web");
 mkdirSync(webDest, { recursive: true });

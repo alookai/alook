@@ -175,7 +175,7 @@ describe("normal UI service startup", () => {
     priorState()
     const previousSpawn = transport.spawnSync.getMockImplementation()!
     transport.spawnSync.mockImplementation((command, args, options) => {
-      if (command === "node" && args[0] === "scripts/ci/run-turbo.mjs") {
+      if (command === "node" && args[0] === "scripts/ci/runners/run-turbo.mjs") {
         mkdirSync(stateDir, { recursive: true })
         writeFileSync(priorFile, "build-created state")
       }
@@ -224,7 +224,7 @@ describe("normal UI service startup", () => {
   it("does not back up build-created state when no local state existed before preparation", async () => {
     const previousSpawn = transport.spawnSync.getMockImplementation()!
     transport.spawnSync.mockImplementation((command, args, options) => {
-      if (command === "node" && args[0] === "scripts/ci/run-turbo.mjs") {
+      if (command === "node" && args[0] === "scripts/ci/runners/run-turbo.mjs") {
         mkdirSync(stateDir, { recursive: true })
         writeFileSync(priorFile, "build-created state")
       }

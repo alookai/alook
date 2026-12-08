@@ -62,7 +62,7 @@ jobs:
 
       - name: Build daemon and its native prerequisites
         if: steps.check.outputs.skip == 'false'
-        run: node scripts/ci/run-turbo.mjs run @alook/daemon#build
+        run: node scripts/ci/runners/run-turbo.mjs run @alook/daemon#build
 
       - name: Publish to npm (OIDC)
         if: steps.check.outputs.skip == 'false'

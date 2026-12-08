@@ -138,7 +138,7 @@ Use `@/components/ui/scroll-area` (`ScrollArea` or `ScrollAreaRoot` + `ScrollAre
 
 ## Architectural Rules
 
-- **Canonical Alook Refs**: Never emit raw database IDs (`serverId`, `channelId`, `messageId`) in ref strings, user/agent-visible Markdown, clipboard text, or deep-link query params (`?msg=`), and never drop `#seq` when navigating from parsed refs or notifications. Format and parse refs exclusively through `@alook/shared` (`formatRef`, `formatCanonicalMessageRef`, `parseFullMessageRef`, `isDmRef`) and `@/lib/community/messages/channel-ref`, and anchor deep-links via `?seq=` + backend `anchorSeq`. Enforced by `alook/no-raw-message-id-in-ref-or-url`, `alook/no-dropped-ref-seq` (`src/web/eslint.config.mjs`), and `scripts/ci/canonical-ref-contract.test.ts`.
+- **Canonical Alook Refs**: Never emit raw database IDs (`serverId`, `channelId`, `messageId`) in ref strings, user/agent-visible Markdown, clipboard text, or deep-link query params (`?msg=`), and never drop `#seq` when navigating from parsed refs or notifications. Format and parse refs exclusively through `@alook/shared` (`formatRef`, `formatCanonicalMessageRef`, `parseFullMessageRef`, `isDmRef`) and `@/lib/community/messages/channel-ref`, and anchor deep-links via `?seq=` + backend `anchorSeq`. Enforced by `alook/no-raw-message-id-in-ref-or-url`, `alook/no-dropped-ref-seq` (`src/web/eslint.config.mjs`), and `scripts/ci/contracts/canonical-ref-contract.test.ts`.
 
 ## UIUX
 read @DESIGN.md

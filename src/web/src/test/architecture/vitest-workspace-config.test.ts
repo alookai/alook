@@ -50,7 +50,7 @@ describe("service test project ownership", () => {
     const env = { ...process.env }
     for (const key of ["TEST", "VITEST", "NODE_ENV"]) delete env[key]
     const source = [
-      'import { queryNativeTasks, buildExecutionPlan } from "./scripts/ci/changed-scopes.mjs"',
+      'import { queryNativeTasks, buildExecutionPlan } from "./scripts/ci/runners/changed-scopes.mjs"',
       'import { writeFileSync } from "node:fs"',
       'const {inventory}=queryNativeTasks(); const affected=inventory.filter(task=>["@alook/web#test:auth","@alook/web#test","@alook/daemon#test"].includes(task.fullName))',
       `const plan=buildExecutionPlan(${JSON.stringify(files)}.map(path=>({status:"M",path})),{nativeTasks:{inventory,affected}})`,
@@ -85,7 +85,7 @@ describe("service test project ownership", () => {
         + JSON.stringify(projects) + ',fsModuleCachePath:' + JSON.stringify(path.join(scratch, "native-cache")) + '}}\n')
       for (const file of files) expect(readFileSync(path.join(fixture, file)).equals(readFileSync(path.join(root, file)))).toBe(true)
       execFileSync(process.execPath, ["--input-type=module", "-e", source, planFile], { cwd: fixture, env, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 })
-      execFileSync(process.execPath, ["scripts/ci/run-unit-tests.mjs", "--ci", "--plan", planFile, "--receipt", receipt], { cwd: fixture, env, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 })
+      execFileSync(process.execPath, ["scripts/ci/runners/run-unit-tests.mjs", "--ci", "--plan", planFile, "--receipt", receipt], { cwd: fixture, env, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 })
       const result = JSON.parse(readFileSync(receipt, "utf8")) as {
         fallback: unknown
         execution: { unhandled_errors: number; files: { file: string; ok: boolean }[] }

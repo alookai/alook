@@ -7,7 +7,7 @@ import { productionFile } from './inventory.mjs'
 export const CACHE_SCHEMA_VERSION = 'v1'
 
 const EXTRA_CHECKER_FILES = [
-  'scripts/ci/changed-scopes.mjs',
+  'scripts/ci/runners/changed-scopes.mjs',
   'scripts/workspace-packages.mjs',
   'vitest.shared.mts',
   'src/shared/vitest.config.mts',

@@ -350,7 +350,7 @@ export function serviceBuildCommands(
   return zones.map(zone => ({
     name: zone === "web" ? "web worker" : "Blog worker",
     command: "node",
-    args: ["scripts/ci/run-turbo.mjs", "run", zone === "web" ? "@alook/web#build" : "@alook/web#build:blog"],
+    args: ["scripts/ci/runners/run-turbo.mjs", "run", zone === "web" ? "@alook/web#build" : "@alook/web#build:blog"],
   }))
 }
 

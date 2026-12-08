@@ -151,7 +151,7 @@ jobs:
           STAGE_TARGET: ${{ matrix.stage-target }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          node scripts/ci/notarize-desktop-dmg.mjs \
+          node scripts/ci/release/notarize-desktop-dmg.mjs \
             --target "$STAGE_TARGET" \
             --version "$VERSION" \
             --source "src/desktop/src-tauri/target/${TARGET}/release"
@@ -165,7 +165,7 @@ jobs:
         run: |
           set -euo pipefail
           stage="$RUNNER_TEMP/desktop-release-${STAGE_TARGET}"
-          node scripts/ci/desktop-release-artifacts.mjs collect \
+          node scripts/ci/release/desktop-release-artifacts.mjs collect \
             --target "$STAGE_TARGET" \
             --version "$VERSION" \
             --source "src/desktop/src-tauri/target/${TARGET}/release" \
@@ -181,7 +181,7 @@ jobs:
           EXPECTED_VERSION: ${{ steps.version.outputs.version }}
           EXPECTED_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           EXPECTED_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-        run: bash scripts/ci/verify-desktop-macos.sh
+        run: bash scripts/ci/release/verify-desktop-macos.sh
 
       - name: Verify staged Linux updater signatures
         if: runner.os == 'Linux'
@@ -190,13 +190,13 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          node scripts/ci/desktop-release-artifacts.mjs validate \
+          node scripts/ci/release/desktop-release-artifacts.mjs validate \
             --target linux-x86_64 --version "$VERSION" --stage "$DESKTOP_STAGE"
           for asset in \
             "Alook_${VERSION}_amd64.deb" \
             "Alook-${VERSION}-1.x86_64.rpm" \
             "Alook_${VERSION}_amd64.AppImage"; do
-            node scripts/ci/verify-minisign.mjs \
+            node scripts/ci/release/verify-minisign.mjs \
               --file "$DESKTOP_STAGE/files/$asset" \
               --signature "$DESKTOP_STAGE/files/$asset.sig" \
               --config src/desktop/src-tauri/tauri.conf.json \
@@ -287,7 +287,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $stage = Join-Path $env:RUNNER_TEMP "desktop-release-windows-x86_64"
-          node scripts/ci/desktop-release-artifacts.mjs collect --target windows-x86_64 --version $env:VERSION --source "src/desktop/src-tauri/target/x86_64-pc-windows-msvc/release" --stage $stage
+          node scripts/ci/release/desktop-release-artifacts.mjs collect --target windows-x86_64 --version $env:VERSION --source "src/desktop/src-tauri/target/x86_64-pc-windows-msvc/release" --stage $stage
           if ($LASTEXITCODE -ne 0) { throw "Windows release staging failed" }
           "DESKTOP_STAGE=$stage" | Out-File -LiteralPath $env:GITHUB_ENV -Append -Encoding utf8
 
@@ -296,7 +296,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          ./scripts/ci/verify-desktop-windows.ps1 -StageDirectory $env:DESKTOP_STAGE -ExpectedVersion $env:VERSION -TauriConfigPath "src/desktop/src-tauri/tauri.conf.json"
+          ./scripts/ci/release/verify-desktop-windows.ps1 -StageDirectory $env:DESKTOP_STAGE -ExpectedVersion $env:VERSION -TauriConfigPath "src/desktop/src-tauri/tauri.conf.json"
 
       - name: Upload private verified Windows stage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -334,7 +334,7 @@ jobs:
           version=$(tr -d '\n' < src/desktop/.deploy-version)
           pub_date=$(node -e 'process.stdout.write(new Date(process.argv[1]).toISOString())' "$(git show -s --format=%cI "$GITHUB_SHA")")
           publish_dir="$RUNNER_TEMP/desktop-release-publish"
-          node scripts/ci/desktop-release-artifacts.mjs aggregate \
+          node scripts/ci/release/desktop-release-artifacts.mjs aggregate \
             --root "$RUNNER_TEMP/desktop-release-stages" \
             --output "$publish_dir" \
             --version "$version" \
@@ -376,7 +376,7 @@ jobs:
           }
           release_json="$RUNNER_TEMP/desktop-release-before-upload.json"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$release_json"
-          node scripts/ci/desktop-release-artifacts.mjs assert-publishable \
+          node scripts/ci/release/desktop-release-artifacts.mjs assert-publishable \
             --release "$release_json" --tag "$TAG"
 
       - name: Upload verified binary and signature assets
@@ -389,7 +389,7 @@ jobs:
           set -euo pipefail
           gh release upload "$TAG" "$PUBLISH_DIR"/assets/*
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/desktop-release-after-assets.json"
-          node scripts/ci/desktop-release-artifacts.mjs verify-published \
+          node scripts/ci/release/desktop-release-artifacts.mjs verify-published \
             --manifest "$PUBLISH_DIR/release-manifest.json" \
             --release "$RUNNER_TEMP/desktop-release-after-assets.json" \
             --tag "$TAG"
@@ -404,7 +404,7 @@ jobs:
           set -euo pipefail
           gh release upload "$TAG" "$PUBLISH_DIR/latest.json"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/desktop-release-complete.json"
-          node scripts/ci/desktop-release-artifacts.mjs verify-published \
+          node scripts/ci/release/desktop-release-artifacts.mjs verify-published \
             --manifest "$PUBLISH_DIR/release-manifest.json" \
             --release "$RUNNER_TEMP/desktop-release-complete.json" \
             --latest "$PUBLISH_DIR/latest.json" \
