@@ -1,11 +1,19 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createVitest } from "vitest/node"
 import { loadScopeManifest, matchedCiContractTests, validateExecutionPlan } from "./changed-scopes.mjs"
+import { mergeIstanbulCoverageReports } from "./merge-unit-coverage.mjs"
 import { validatePlanEnvelope } from "./validate-execution-plan.mjs"
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)))
+export const WORKERD_RUNTIME_PROJECTS = new Set([
+  "web-runtime",
+  "ws-do-runtime",
+  "queue-worker-runtime",
+  "email-worker-runtime",
+  "auth-runtime",
+])
 const PROJECT_FILE_WEIGHTS = {
   "web-runtime": 7.5,
   "ws-do-runtime": 5.0,
@@ -213,7 +221,7 @@ export async function selectUnitSpecifications(ctx, plan, scope, { ci = false } 
   }
 }
 
-export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = false, shard = null, blobFile, coverageDir } = {}) {
+export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = false, coverageProvider = "v8", shard = null, blobFile, coverageDir } = {}) {
   const defaultBlob = shard ? `.vitest-reports/unit-shard-${shard.index}.blob` : ".vitest-reports/unit.blob"
   return {
     root: ROOT,
@@ -225,14 +233,14 @@ export function buildUnitVitestOptions(plan, scope, { ci = false, coverage = fal
     ...(coverage ? {
       coverage: {
         enabled: true,
-        provider: "istanbul",
+        provider: coverageProvider,
         include: plan.coverage.include_roots,
         reporter: ["json", ci ? "text-summary" : "text"],
         reportOnFailure: true,
         ...(coverageDir ? { reportsDirectory: resolve(ROOT, coverageDir) } : {}),
       },
-      reporters: [ci ? "minimal" : "default", "blob"],
-      outputFile: { blob: resolve(ROOT, blobFile || defaultBlob) },
+      reporters: [ci ? "minimal" : "default", ...(blobFile === null ? [] : ["blob"])],
+      ...(blobFile === null ? {} : { outputFile: { blob: resolve(ROOT, blobFile || defaultBlob) } }),
     } : ci ? {
       reporters: ["minimal"],
     } : {}),
@@ -253,8 +261,24 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
   process.env.TEST = "true"
   process.env.VITEST = "true"
   process.env.NODE_ENV ??= "test"
-  const opts = buildUnitVitestOptions(plan, scope, { ci, coverage, shard, blobFile, coverageDir })
+  const allRuntimeScope = Boolean(scope.projects?.length && scope.projects.every((name) => WORKERD_RUNTIME_PROJECTS.has(name)))
+  const primaryProvider = allRuntimeScope ? "istanbul" : "v8"
+  const opts = buildUnitVitestOptions(plan, scope, {
+    ci,
+    coverage,
+    coverageProvider: primaryProvider,
+    shard,
+    blobFile,
+    coverageDir,
+  })
   const ctx = await createVitest(opts)
+  let primaryClosed = false
+  const closePrimary = async () => {
+    if (!primaryClosed) {
+      primaryClosed = true
+      await ctx.close()
+    }
+  }
   try {
     if (coverage && !list) await ctx.standalone()
     const selected = await selectUnitSpecifications(ctx, plan, scope, { ci })
@@ -281,10 +305,67 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
       return selected.receipt
     }
     if (!coverage) await ctx.standalone()
-    const result = await ctx.runTestSpecifications(activeSpecs, true)
+
+    const runtimeSpecs = coverage && primaryProvider === "v8"
+      ? activeSpecs.filter((spec) => WORKERD_RUNTIME_PROJECTS.has(spec.project.name))
+      : []
+    const primarySpecs = runtimeSpecs.length > 0
+      ? activeSpecs.filter((spec) => !WORKERD_RUNTIME_PROJECTS.has(spec.project.name))
+      : activeSpecs
+
+    const testModules = []
+    let unhandledErrors = 0
+    const reportDir = resolve(ROOT, coverageDir || "coverage")
+    const reportPath = resolve(reportDir, "coverage-final.json")
+
+    if (primarySpecs.length > 0 || (coverage && runtimeSpecs.length === 0)) {
+      const result = await ctx.runTestSpecifications(primarySpecs, true)
+      unhandledErrors += result.unhandledErrors.length
+      testModules.push(...result.testModules)
+    }
+
+    if (runtimeSpecs.length > 0) {
+      const v8Report = primarySpecs.length > 0 && existsSync(reportPath)
+        ? JSON.parse(readFileSync(reportPath, "utf8"))
+        : null
+      await closePrimary()
+      const runtimeIds = new Set(runtimeSpecs.map((spec) => JSON.stringify([spec.project.name, spec.moduleId])))
+      const runtimeCoverageDir = resolve(reportDir, ".workerd-istanbul")
+      const runtimeCtx = await createVitest(buildUnitVitestOptions(plan, scope, {
+        ci,
+        coverage: true,
+        coverageProvider: "istanbul",
+        shard,
+        blobFile: primarySpecs.length > 0 ? null : blobFile,
+        coverageDir: runtimeCoverageDir,
+      }))
+      try {
+        await runtimeCtx.standalone()
+        const runtimeDiscovered = await runtimeCtx.globTestSpecifications(scope.smoke)
+        const runtimeMatched = runtimeDiscovered
+          .filter((spec) => runtimeIds.has(JSON.stringify([spec.project.name, spec.moduleId])))
+          .sort((left, right) => JSON.stringify([left.project.name, left.moduleId]).localeCompare(JSON.stringify([right.project.name, right.moduleId])))
+        const runtimeResult = await runtimeCtx.runTestSpecifications(runtimeMatched, true)
+        unhandledErrors += runtimeResult.unhandledErrors.length
+        testModules.push(...runtimeResult.testModules)
+      } finally {
+        await runtimeCtx.close()
+      }
+      const runtimeReportPath = resolve(runtimeCoverageDir, "coverage-final.json")
+      const runtimeReport = existsSync(runtimeReportPath)
+        ? JSON.parse(readFileSync(runtimeReportPath, "utf8"))
+        : {}
+      const combined = v8Report
+        ? mergeIstanbulCoverageReports([v8Report, runtimeReport], { root: ROOT })
+        : runtimeReport
+      mkdirSync(dirname(reportPath), { recursive: true })
+      writeFileSync(reportPath, JSON.stringify(combined))
+      rmSync(runtimeCoverageDir, { recursive: true, force: true })
+    }
+
     selected.receipt.execution = {
-      unhandled_errors: result.unhandledErrors.length,
-      files: result.testModules.map((module) => ({
+      unhandled_errors: unhandledErrors,
+      files: testModules.map((module) => ({
         project: module.project.name,
         file: relative(ROOT, module.moduleId).replaceAll("\\", "/"),
         state: module.state(),
@@ -292,23 +373,20 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
       })),
     }
     if (receiptFile) writeFileSync(receiptFile, JSON.stringify(selected.receipt, null, 2) + "\n")
-    if (coverage && activeSpecs.length === 0) {
-      const reportPath = resolve(ROOT, coverageDir || "coverage", "coverage-final.json")
-      if (!existsSync(reportPath)) {
-        mkdirSync(dirname(reportPath), { recursive: true })
-        writeFileSync(reportPath, "{}")
-      }
+    if (coverage && activeSpecs.length === 0 && !existsSync(reportPath)) {
+      mkdirSync(dirname(reportPath), { recursive: true })
+      writeFileSync(reportPath, "{}")
     }
-    if (result.unhandledErrors.length || result.testModules.some((module) => !module.ok())) {
+    if (unhandledErrors > 0 || testModules.some((module) => !module.ok())) {
       throw new Error("selected unit tests failed")
     }
-    const actual = new Set(result.testModules.map((module) => JSON.stringify([module.project.name, module.moduleId])))
+    const actual = new Set(testModules.map((module) => JSON.stringify([module.project.name, module.moduleId])))
     if (activeSpecs.some((spec) => !actual.has(JSON.stringify([spec.project.name, spec.moduleId])))) {
       throw new Error("selected unit test did not execute")
     }
     return selected.receipt
   } finally {
-    await ctx.close()
+    await closePrimary()
   }
 }
 

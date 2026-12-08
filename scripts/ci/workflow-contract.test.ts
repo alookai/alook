@@ -1198,10 +1198,10 @@ describe("Turbo CI execution", () => {
     expect(blog).not.toMatch(/exec (?:tsc|eslint|vitest)\b|run build:blog|opennextjs-cloudflare build/)
   })
 
-  it("collects Node and workerd projects in one Istanbul report", () => {
+  it("collects Node/jsdom via V8 and workerd via Istanbul into one canonical Istanbul report", () => {
     expect(rootPackageJson.devDependencies.vitest).toBeTypeOf("string")
     expect(rootPackageJson.devDependencies["@vitest/coverage-istanbul"]).toBe(rootPackageJson.devDependencies.vitest)
-    expect(rootPackageJson.devDependencies).not.toHaveProperty("@vitest/coverage-v8")
+    expect(rootPackageJson.devDependencies["@vitest/coverage-v8"]).toBe(rootPackageJson.devDependencies.vitest)
     expect(rootVitestConfig).toContain('provider: "istanbul"')
     expect(rootVitestConfig).toContain('"src/**/*.{ts,tsx,js,jsx}"')
     expect(rootVitestConfig).toContain('"**/test-runtime/**"')

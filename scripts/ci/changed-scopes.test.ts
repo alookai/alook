@@ -1596,7 +1596,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     }
   })
 
-  it("scales unit_matrix dynamically from 1 shard on small/smoke runs to 6 shards on full and web-project-full runs", () => {
+  it("scales unit_matrix dynamically from 1 shard on small/smoke runs to 4 shards on full and web-project-full runs", () => {
     const base = {
       jobs: { test_linux: true },
       full: false,
@@ -1608,17 +1608,15 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(createUnitMatrix({ ...base, jobs: { test_linux: false } })).toEqual({ include: [] })
     expect(unitShardCount({ ...base, suites: { ...base.suites, smoke: ["src/shared/src/refs.test.ts"] } })).toBe(1)
     expect(unitShardCount(base)).toBe(1)
-    expect(unitShardCount({ ...base, changes: [{ status: "A", path: "src/web/src/lib/new.ts" }] })).toBe(6)
-    expect(unitShardCount({ ...base, paths: ["src/web/vitest.dom.config.mts"], changes: [{ status: "M", path: "src/web/vitest.dom.config.mts" }] })).toBe(6)
-    expect(unitShardCount({ ...base, full: true })).toBe(6)
+    expect(unitShardCount({ ...base, changes: [{ status: "A", path: "src/web/src/lib/new.ts" }] })).toBe(4)
+    expect(unitShardCount({ ...base, paths: ["src/web/vitest.dom.config.mts"], changes: [{ status: "M", path: "src/web/vitest.dom.config.mts" }] })).toBe(4)
+    expect(unitShardCount({ ...base, full: true })).toBe(4)
     expect(createUnitMatrix({ ...base, full: true })).toEqual({
       include: [
-        { shard: 1, total: 6 },
-        { shard: 2, total: 6 },
-        { shard: 3, total: 6 },
-        { shard: 4, total: 6 },
-        { shard: 5, total: 6 },
-        { shard: 6, total: 6 },
+        { shard: 1, total: 4 },
+        { shard: 2, total: 4 },
+        { shard: 3, total: 4 },
+        { shard: 4, total: 4 },
       ],
     })
     const manyWebPaths = Array.from({ length: 25 }, (_, i) => `src/web/src/lib/f${i}.ts`)
