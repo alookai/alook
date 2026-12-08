@@ -229,9 +229,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
               return
             }
             void download.start((result) => {
-              const text = fileDownloadStatusText(result)
-              if (result.status === "error") toast.error(text)
-              else if (result.status === "saved" || result.status === "started") toast.success(text)
+              if (result.status === "error") toast.error(fileDownloadStatusText(result))
             })
           }}
         >
@@ -243,6 +241,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
                 ? <RefreshCw />
                 : <Download />}
         </IconButton>
+        <span role="status" className="sr-only">{downloadStatus}</span>
         <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Close image preview" tooltip="Close" onClick={onClose}><XIcon /></IconButton>
       </div>
       <div
