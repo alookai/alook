@@ -673,7 +673,7 @@ mod tests {
         let canonical = include_str!("../../../../assets/alook.svg");
         let web_motion = include_str!("../../../web/src/components/brand/alook-loading/motion.js");
         let web_frame =
-            include_str!("../../../web/src/components/brand/alook-loading/LoadingFrame.tsx");
+            include_str!("../../../web/src/components/brand/alook-loading/loading-frame.tsx");
 
         assert!(html.contains(canonical));
         assert!(html.contains("#stage{position:relative;width:192px;height:192px"));
