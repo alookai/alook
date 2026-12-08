@@ -46,13 +46,23 @@
   text-wrap: balance;
 }
 
+.subline {
+  max-width: 58ch;
+  margin: 16px auto 0;
+  color: var(--muted-foreground);
+  font-size: 16px;
+  line-height: 1.55;
+  text-align: center;
+  text-wrap: balance;
+}
+
 .plans {
   display: grid;
-  grid-template-columns: minmax(210px, 0.7fr) minmax(280px, 0.92fr) minmax(480px, 1.48fr);
-  gap: 32px;
+  grid-template-columns: minmax(250px, 0.88fr) minmax(280px, 0.96fr) minmax(440px, 1.38fr);
+  gap: 28px;
   align-items: end;
   max-width: 1260px;
-  margin: 64px auto 0;
+  margin: 56px auto 0;
 }
 
 .plan {
@@ -121,68 +131,78 @@
 }
 
 .freePlan {
-  min-height: 352px;
+  min-height: 368px;
   display: flex;
   align-items: flex-end;
   isolation: isolate;
-  padding: 0 16px 32px;
+  overflow: hidden;
+  padding: 32px;
+  border: 1px solid var(--tn-line, var(--border));
+  border-radius: var(--radius-xl);
+  background: var(--tn-paper-raised, var(--card));
+  box-shadow: var(--e1);
+  transition: transform 240ms var(--ease-out), box-shadow 240ms var(--ease-out);
+}
+
+:global(.dark) .freePlan,
+[data-tn-mode="dark"] .freePlan {
+  background: #141416;
+}
+
+.freePlan:hover,
+.freePlan:focus-within {
+  transform: translateY(-4px);
+  box-shadow: var(--e2);
 }
 
 .ghostMark {
   position: absolute;
-  left: -56px;
-  bottom: 48px;
+  right: -44px;
+  top: -28px;
   z-index: -1;
-  width: 240px;
-  height: 240px;
+  width: 210px;
+  height: 210px;
   filter: grayscale(1);
-  /* Visible enough to read as the Free plan's mark (Gus #2416). */
-  opacity: 0.09;
+  opacity: 0.08;
   transform: rotate(-8deg);
   transition: opacity 220ms var(--ease-out), transform 220ms var(--ease-out);
 }
 
 .freeContent {
   width: 100%;
-  padding-top: 32px;
-  border-top: 1px solid color-mix(in oklab, var(--border) 42%, transparent);
-}
-
-.freePlan .price,
-.freePlan h2,
-.ghostButton {
-  opacity: 0.82;
-  transition: opacity 220ms var(--ease-out);
-}
-
-.freePlan .limit {
-  opacity: 0.9;
-  transition: opacity 220ms var(--ease-out);
 }
 
 .freePlan:hover .ghostMark,
 .freePlan:focus-within .ghostMark {
-  opacity: 0.14;
+  opacity: 0.13;
   transform: rotate(-4deg) translateY(-4px);
 }
 
-.freePlan:hover .price,
-.freePlan:hover .limit,
-.freePlan:hover h2,
-.freePlan:hover .ghostButton,
-.freePlan:focus-within .price,
-.freePlan:focus-within .limit,
-.freePlan:focus-within h2,
-.freePlan:focus-within .ghostButton {
-  opacity: 1;
+.planHighlight {
+  margin: 16px 0 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.paperTag .planHighlight {
+  color: var(--tag-muted);
+}
+
+.houseHighlight {
+  margin: 16px 0 0;
+  color: var(--house-muted);
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 /* Plan actions are the shared keycap Button (ui/Button); only placement here. */
 .ghostButton,
 .studioButton,
 .houseButton {
+  width: 100%;
   min-height: 44px;
-  margin-top: 32px;
+  margin-top: 24px;
 }
 
 
@@ -747,17 +767,56 @@
   gap: 1px;
 }
 
-.sharedLine {
-  width: fit-content;
-  max-width: 100%;
+.includedSection {
+  max-width: 1040px;
   margin: 64px auto 0;
-  padding: 16px 0;
-  border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
-  border-bottom: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  padding: 28px 0;
+  border-top: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+}
+
+.page .includedEyebrow {
+  margin: 0 0 20px;
   color: var(--muted-foreground);
-  font-size: 15px;
-  line-height: 1.6;
+  font-family: var(--font-dm-mono), var(--font-mono), monospace;
+  font-size: 11px;
+  letter-spacing: 0.14em;
   text-align: center;
+  text-transform: uppercase;
+}
+
+.includedGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.includedItem {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.includedItem strong {
+  color: var(--foreground);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.includedItem span {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.includedLink {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .faq {
@@ -823,8 +882,12 @@
     grid-template-columns: minmax(0, 3fr) minmax(120px, 1fr);
   }
 
-  .sharedLine {
-    margin-top: 64px;
+  .includedSection {
+    margin-top: 56px;
+  }
+
+  .includedGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .faq {
@@ -978,6 +1041,11 @@
     border-radius: 1px 1px 2px 2px;
   }
 
+  .includedGrid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
   .faq {
     margin-top: 80px;
   }
@@ -1000,10 +1068,7 @@
   }
 
   .ghostMark,
-  .freePlan .price,
-  .freePlan .limit,
-  .freePlan h2,
-  .ghostButton,
+  .freePlan,
   .hangingTag,
   .paperTag,
   .housePlan,

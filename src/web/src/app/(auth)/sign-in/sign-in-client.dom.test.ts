@@ -621,4 +621,13 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
     expect(screen.getByTestId("social-sign-in-props")).toHaveAttribute("data-post-login-url", "/pricing")
   })
+
+  it("shows concise local-agent expectation below sign-in methods without prohibited aria-label on p", () => {
+    render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+    const note = screen.getByText(
+      "Free to start, no card required. Your AI agents and files stay on your computer.",
+    )
+    expect(note.tagName).toBe("P")
+    expect(note).not.toHaveAttribute("aria-label")
+  })
 })

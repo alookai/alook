@@ -6,6 +6,7 @@
 }
 
 .messageSurface :global([data-page-swipe-reply-row]) { padding-block: 4px; margin-block: -4px; }
+.messageSurface :global([data-slot="community-composer-accessory-slot"]) { position: static; bottom: auto; }
 
 .previewRoot { display: contents; }
 :global(html[data-preview-root]) { font-size: 14px; }

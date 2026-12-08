@@ -79,3 +79,11 @@ it.each([false, true])("turns the homepage machine toward a hovered primary CTA 
   fireEvent.mouseLeave(primary);
   expect(machine).toHaveAttribute("data-front-facing", "false");
 });
+
+it("renders the trust strip directly inside the hero CTA row when provided", () => {
+  const trustStrip = "Keep your existing Claude Code, Codex & Cursor · Runs locally on your machine · Free to start";
+  render(<HeroSection isLoggedIn={false} desktopSplit showCommunityLinks={false} ctaFootnote={trustStrip} />);
+  const note = screen.getByText(trustStrip);
+  expect(note).toBeVisible();
+  expect(note.closest(".hero-ctas")).not.toBeNull();
+});

@@ -103,6 +103,7 @@ export default async function StepGuidePage({ params }: { params: Promise<{ slug
           <p>{guide.serverLead} Use the <strong>+</strong> in the server sidebar to create a server. Give it a name, then choose <strong>Invite to server</strong>. In the invitation dialog, choose <strong>Invite</strong> next to each bot.</p>
           <ServerDemo agents={guide.agents} />
           <p><strong>Invited</strong> means the invitation was sent. Wait for your bots to join, then open the member list to check that both are there. Send the invites from your own account: you must be the bots’ owner.</p>
+          <p><strong>Starting with just one bot?</strong> You can message it right away in a 1:1 Direct Message from <ZoneLink href="/c/me/bots" zone="blog">My Bots</ZoneLink> — no server required.</p>
           <CompletionCriteria>check that the server’s member list shows you and both bots.</CompletionCriteria>
         </section>
         <section id="send-message" className={styles.step}>

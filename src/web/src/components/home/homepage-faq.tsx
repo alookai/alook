@@ -49,9 +49,11 @@ function FaqSectionFrame({
 }
 
 function FaqAnswerParagraphs({ answer, link }: Pick<LandingFaqItem, "answer" | "link">) {
+  const paragraphs = answer.split("\n\n")
+  const hasInlineLink = Boolean(link && paragraphs.some((paragraph) => paragraph.includes(link.label)))
   return (
     <div className={styles.faqAnswer}>
-      {answer.split("\n\n").map((paragraph) => (
+      {paragraphs.map((paragraph) => (
         <p key={paragraph}>
           {link && paragraph.includes(link.label) ? (
             <>
@@ -62,6 +64,11 @@ function FaqAnswerParagraphs({ answer, link }: Pick<LandingFaqItem, "answer" | "
           ) : paragraph}
         </p>
       ))}
+      {link && !hasInlineLink ? (
+        <p>
+          <a href={link.href}>{link.label}</a>
+        </p>
+      ) : null}
     </div>
   )
 }

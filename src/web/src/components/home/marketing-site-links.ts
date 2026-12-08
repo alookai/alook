@@ -12,6 +12,7 @@ export const MARKETING_FOOTER_LINKS = [
   { href: "/pricing", label: "Pricing", usesDocumentNavigation: false },
   { href: "/blog", label: "Blog", usesDocumentNavigation: true },
   { href: "/compare", label: "Compare", usesDocumentNavigation: false },
+  { href: "/security", label: "Security", usesDocumentNavigation: false },
   { href: "/contact", label: "Contact", usesDocumentNavigation: false },
 ] as const
 

@@ -52,7 +52,9 @@ beforeEach(async () => {
 
 it("sends guests to sign-in with a valid selected plan preserved", async () => {
   const view = render(<PricingClient />)
-  await setupUser().click(await view.findByRole("button", { name: "Choose Studio" }))
+  const button = view.getByRole("button", { name: "Choose Studio" })
+  await waitFor(() => expect(button).toBeEnabled())
+  await setupUser().click(button)
   const url = new URL(state.assign.mock.calls[0][0], "https://alook.ai")
   expect(url.pathname).toBe("/sign-in")
   expect(state.landing).toHaveBeenCalledWith({ cta_name: "pricing_get_started" }, url.pathname + url.search)
@@ -65,7 +67,9 @@ it("opens the free product with document navigation rather than leaving public t
   state.session.data = { user: { id: "buyer" } }
   state.billing.data = free
   const view = render(<PricingClient />)
-  await setupUser().click(await view.findByRole("button", { name: "Open Alook" }))
+  const button = view.getByRole("button", { name: "Open Alook" })
+  await waitFor(() => expect(button).toBeEnabled())
+  await setupUser().click(button)
   expect(state.assign).toHaveBeenCalledWith("/c/me/bots")
 })
 
@@ -86,7 +90,9 @@ it("uses the authenticated offer price and Portal for subscription changes", asy
   state.session.data = { user: { id: "subscriber" } }
   state.billing.data = { ...free, plan: offers[0].plan, subscription, offers: [offers[0], { ...offers[1], priceId: "price_current_house" }] }
   const view = render(<PricingClient />)
-  await setupUser().click(await view.findByRole("button", { name: "Choose House" }))
+  const houseButton = view.getByRole("button", { name: "Choose House" })
+  await waitFor(() => expect(houseButton).toBeEnabled())
+  await setupUser().click(houseButton)
   expect(state.portal).toHaveBeenCalledWith("price_current_house")
   expect(state.checkout).not.toHaveBeenCalled()
   expect(view.getByRole("button", { name: "Current plan" })).toBeDisabled()
@@ -136,13 +142,16 @@ it("retains the focused public Contact node when a pending anonymous session con
   state.api.mockRejectedValue(new Error("catalog unavailable"))
   const view = render(<PricingClient />)
   await view.findByRole("alert")
-  expect(view.getByTestId("pricing-choose-free")).toHaveTextContent("Loading…")
+  expect(view.getByTestId("pricing-choose-free")).toHaveTextContent("Start free")
+  expect(view.getByTestId("pricing-choose-free")).toHaveAttribute("aria-busy", "true")
+  expect(view.getByTestId("pricing-choose-free")).toBeDisabled()
   const contact = view.getByRole("link", { name: "Contact us" })
   contact.focus()
   expect(document.activeElement).toBe(contact)
   state.session = { data: null, isPending: false, error: null }
   view.rerender(<PricingClient />)
-  await waitFor(() => expect(view.getByTestId("pricing-choose-free")).toHaveTextContent("Start free"))
+  await waitFor(() => expect(view.getByTestId("pricing-choose-free")).not.toHaveAttribute("aria-busy"))
+  expect(view.getByTestId("pricing-choose-free")).toHaveTextContent("Start free")
   expect(view.getByRole("link", { name: "Contact us" })).toBe(contact)
   expect(contact.isConnected).toBe(true)
   expect(document.activeElement).toBe(contact)
@@ -200,23 +209,31 @@ it("emits one pricing view across rerenders and a session-key change", async () 
 
 it("uses fixed CTA actions instead of deriving analytics from button labels", async () => {
   const guest = render(<PricingClient />)
-  await setupUser().click(await guest.findByRole("button", { name: "Start free" }))
+  const startFree = guest.getByRole("button", { name: "Start free" })
+  await waitFor(() => expect(startFree).toBeEnabled())
+  await setupUser().click(startFree)
   expect(state.pricingCta).toHaveBeenLastCalledWith({ plan_id: "free", cta_action: "start_free", auth_state: "guest", current_plan: "none", entry_point: "pricing_page" })
   guest.unmount()
   vi.clearAllMocks()
   state.session.data = { user: { id: "buyer" } }
   state.billing.data = free
   const signed = render(<PricingClient />)
-  await setupUser().click(await signed.findByRole("button", { name: "Open Alook" }))
+  const openAlook = signed.getByRole("button", { name: "Open Alook" })
+  await waitFor(() => expect(openAlook).toBeEnabled())
+  await setupUser().click(openAlook)
   expect(state.pricingCta).toHaveBeenLastCalledWith({ plan_id: "free", cta_action: "open_app", auth_state: "signed_in", current_plan: "free", entry_point: "pricing_page" })
 })
 
 
-it("shows machine allowances supplied by the catalog", async () => {
+it("shows machine and bot allowances supplied by the catalog with plain-English FAQ and no-markup copy", async () => {
   state.api.mockResolvedValue({ ...catalog, offers: [{ ...offers[0], machineLimit: 7 }, offers[1]] })
   const ui = render(<PricingClient />)
-  expect(await ui.findByText((_text, el) => el?.tagName === "P" && el.textContent === "Up to 7 online machines")).toBeInTheDocument()
-  expect(ui.getByText((_text, el) => el?.tagName === "P" && el.textContent === "Up to 1 online machine")).toBeInTheDocument()
+  expect(await ui.findByText((_text, el) => el?.tagName === "P" && el.textContent === "Up to 7 machines")).toBeInTheDocument()
+  expect(ui.getByText((_text, el) => el?.tagName === "P" && el.textContent === "Up to 1 machine")).toBeInTheDocument()
+  expect(ui.getByText((_text, el) => el?.tagName === "P" && el.textContent === "Up to 3 bots")).toBeInTheDocument()
+  expect(ui.getByText("No model or token markup — bring your existing Claude Code, Codex, or Cursor subscriptions.")).toBeInTheDocument()
+  expect(ui.getByText("Slack, Telegram, Feishu/Lark & WeChat.")).toBeInTheDocument()
+  expect(ui.getByText(/Delete one anytime to free a slot/)).toBeInTheDocument()
 })
 
 

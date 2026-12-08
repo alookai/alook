@@ -27,6 +27,7 @@ export function HeroSection({
   showCommunityLinks = true,
   primaryCtaLabel,
   secondaryCta,
+  ctaFootnote,
   headlineClassName,
   headlineStyle,
   typewriterClassName,
@@ -50,6 +51,7 @@ export function HeroSection({
   showCommunityLinks?: boolean;
   primaryCtaLabel?: string;
   secondaryCta?: HeroSecondaryCta | null;
+  ctaFootnote?: ReactNode;
   headlineClassName?: string;
   headlineStyle?: CSSProperties;
   typewriterClassName?: string;
@@ -234,7 +236,7 @@ export function HeroSection({
         </div>}
 
         {/* CTA */}
-        <div className="hero-ctas mt-8 shrink-0 flex flex-nowrap items-center justify-center gap-3">
+        <div className="hero-ctas mt-8 shrink-0 flex flex-wrap items-center justify-center gap-3">
           {isLoggedIn ? (
             <a
               href="/c/me"
@@ -300,6 +302,14 @@ export function HeroSection({
                 {secondaryCta?.label ?? "Templates"}
               </Link>
             )
+          )}
+          {ctaFootnote && (
+            <div
+              className={`basis-full px-2 text-center text-xs leading-relaxed ${desktopSplit ? "lg:px-0 lg:text-left" : ""}`}
+              style={{ color: "var(--landing-text-muted)" }}
+            >
+              {ctaFootnote}
+            </div>
           )}
         </div>
 

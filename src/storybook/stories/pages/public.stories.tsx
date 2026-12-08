@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { fn } from "storybook/test"
 import ContactPage from "@/app/contact/page"
+import SecurityPage from "@/app/security/page"
 import HomePage from "@/app/(home)/page"
 import DemoPage from "@/app/demo/page"
 import PrivacyPage from "@/app/privacy/page"
@@ -17,6 +18,7 @@ type Story = StoryObj<typeof meta>
 export const Home: Story = { render: () => <HomePage /> }
 export const CommunityDemo: Story = { loaders: [async () => ({ page: await DemoPage({ searchParams: Promise.resolve({}) }) })], render: (_, context) => context.loaded.page }
 export const Contact: Story = { render: () => <ContactPage /> }
+export const Security: Story = { render: () => <SecurityPage /> }
 export const Privacy: Story = { render: () => <PrivacyLayout><PrivacyPage /></PrivacyLayout> }
 export const Terms: Story = { render: () => <TermsLayout><TermsPage /></TermsLayout> }
 export const DownloadsUnavailable: Story = { render: () => <DownloadPageView catalog={{ installers: [], unavailable: true }} /> }

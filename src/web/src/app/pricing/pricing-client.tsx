@@ -61,12 +61,17 @@ function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef
     trackPricingView({ auth_state: signedIn ? "signed_in" : "guest", current_plan: currentPlan })
   }, [catalog.data, currentPlan, sessionError, sessionPending, signedIn, summary, viewTrackedRef])
   const label = (plan: string) => {
-    if (busy) return "Loading…"
-    if (plan === "free") return summary?.subscription && !summary.isFounder ? "Manage cancellation" : signedIn ? "Open Alook" : "Start free"
+    if (billing.isBusy) return "Opening…"
+    if (plan === "free") {
+      if (signedIn && summary?.subscription && !summary.isFounder) return "Manage cancellation"
+      return signedIn && !sessionPending ? "Open Alook" : "Start free"
+    }
     if (summary?.subscription?.scheduledChange?.plan.id === plan) return "Scheduled"
     if (!summary?.isFounder && summary?.plan.id === plan) return "Current plan"
     const item = offer(plan)
-    return item ? `Choose ${item.plan.displayName}` : "Unavailable"
+    if (item) return `Choose ${item.plan.displayName}`
+    if (busy) return plan === "studio" ? "Choose Studio" : plan === "house" ? "Choose House" : "Choose plan"
+    return "Unavailable"
   }
   const choose = (plan: string) => {
     if (disabled(plan)) return
@@ -113,7 +118,7 @@ function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef
     if (signedIn) billing.refresh()
   }
   return <>
-    <PricingDetails controller={{ catalog: catalog.data, offer, disabled, label, choose, message, error, retry }} />
+    <PricingDetails controller={{ catalog: catalog.data, offer, disabled, busy, label, choose, message, error, retry }} />
     {founderOffer ? (
       <Suspense fallback={null}>
         <LazyFounderPlanChangeDialog offer={founderOffer} busy={billing.isBusy} confirmDisabled={disabled(founderOffer.plan.id)} onCancel={() => setFounderOffer(null)} onConfirm={() => {
@@ -132,6 +137,7 @@ export type PricingController = {
   catalog: PublicPricing | undefined
   offer: (plan: string) => BillingOffer | undefined
   disabled: (plan: string) => boolean
+  busy: boolean
   label: (plan: string) => string
   choose: (plan: string) => void
   message: ReactNode

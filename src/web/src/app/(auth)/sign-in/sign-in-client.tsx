@@ -441,6 +441,9 @@ function SignInForm({
                   </Button>
                   {isEmailLastUsed ? <span id="last-used-email-badge" data-testid="last-used-email" className="pointer-events-none absolute -top-2 right-3 rounded-md border border-border bg-background px-1.5 text-[10px] leading-4 font-medium text-muted-foreground">Last used</span> : null}
                 </div>
+                <p className="pt-1 text-center text-xs leading-relaxed text-muted-foreground">
+                  Free to start, no card required. Your AI agents and files stay on your computer.
+                </p>
                 <SignInTermsNotice />
               </FieldGroup>
             </div>
