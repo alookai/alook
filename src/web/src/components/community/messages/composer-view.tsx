@@ -81,11 +81,11 @@ function PendingAttachmentChip({
           className="size-5 shrink-0 rounded-xs object-cover"
         />
       ) : isImage ? (
-        <ImageIcon className="size-3.5 text-muted-foreground" />
+        <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
       ) : (
-        <FileIcon className="size-3.5 text-muted-foreground" />
+        <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
       )}
-      <span className="max-w-30 truncate text-foreground">
+      <span className="min-w-0 flex-1 truncate text-foreground sm:max-w-30 sm:flex-none">
         {pendingFile.file.name}
       </span>
     </>
@@ -93,8 +93,9 @@ function PendingAttachmentChip({
 
   return (
     <div
+      data-slot="composer-pending-attachment-chip"
       aria-busy={pendingFile.preparing || undefined}
-      className="group relative flex max-w-full flex-wrap items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-xs"
+      className="group relative flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs sm:gap-2 sm:px-3 sm:py-2"
     >
       {hasValidThumbnail && hoverCapable ? (
         <Popover>
@@ -103,7 +104,7 @@ function PendingAttachmentChip({
             delay={150}
             closeDelay={100}
             nativeButton={false}
-            render={<span className="flex min-w-0 items-center gap-2" />}
+            render={<span className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-2" />}
           >
             {mediaAndName}
           </PopoverTrigger>
@@ -129,7 +130,14 @@ function PendingAttachmentChip({
       ) : (
         mediaAndName
       )}
-      {pendingFile.preparing && <span role="status" className="text-muted-foreground">Preparing…</span>}
+      {pendingFile.preparing && (
+        <span
+          role="status"
+          className="shrink-0 text-muted-foreground max-sm:order-last max-sm:basis-full"
+        >
+          Preparing…
+        </span>
+      )}
       <IconButton
         variant="ghost"
         size="icon"
@@ -319,7 +327,8 @@ export function ComposerView({
 
       {pendingFiles.length > 0 && (
         <div
-          className={`alook-float-up-enter pointer-events-auto flex flex-wrap gap-2 border-x border-b border-border/40 bg-muted px-4 py-2 ${replyingTo ? "" : "rounded-t-xl border-t"}`}
+          data-slot="composer-pending-attachments"
+          className={`alook-float-up-enter pointer-events-auto grid grid-cols-2 items-start gap-2 border-x border-b border-border/40 bg-muted px-3 py-2 sm:flex sm:flex-wrap sm:px-4 ${replyingTo ? "" : "rounded-t-xl border-t"}`}
         >
           {pendingFiles.map((pendingFile, index) => (
             <PendingAttachmentChip
