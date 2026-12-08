@@ -622,11 +622,10 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     expect(screen.getByTestId("social-sign-in-props")).toHaveAttribute("data-post-login-url", "/pricing")
   })
 
-  it("shows concise local-agent and security expectation below sign-in methods", () => {
+  it("shows concise local-agent expectation below sign-in methods", () => {
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
     expect(screen.getByLabelText("What to expect")).toHaveTextContent(
-      "Free to start, no card required. Your AI agents and files stay on your computer. Security",
+      "Free to start, no card required. Your AI agents and files stay on your computer.",
     )
-    expect(screen.getByRole("link", { name: "Security" })).toHaveAttribute("href", "/security")
   })
 })

@@ -445,15 +445,7 @@ function SignInForm({
                   aria-label="What to expect"
                   className="pt-1 text-center text-xs leading-relaxed text-muted-foreground"
                 >
-                  Free to start, no card required. Your AI agents and files stay on your computer.{" "}
-                  <a
-                    href="/security"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="rounded-xs underline underline-offset-3 transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                  >
-                    Security
-                  </a>
+                  Free to start, no card required. Your AI agents and files stay on your computer.
                 </p>
                 <SignInTermsNotice />
               </FieldGroup>
