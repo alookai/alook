@@ -1,6 +1,6 @@
 import { aliasedTable, and, count, desc, eq, exists, gt, isNotNull, isNull, inArray, ne, notExists, or, sql } from "drizzle-orm";
-import { chunk } from "../_chunk";
-import { jsonTextSet } from "../_json-set";
+import { chunk } from "../chunk";
+import { jsonTextSet } from "../json-set";
 import {
   communityChannel,
   communityChannelMember,

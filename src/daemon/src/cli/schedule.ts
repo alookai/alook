@@ -5,8 +5,8 @@ import type {
   ScheduleRecurrence,
 } from "@alook/shared";
 import type { ServerApi } from "../server/contract.js";
-import { toLocalISO } from "../util/localTime.js";
-import { silentCommand } from "./commandHelpers.js";
+import { toLocalISO } from "../util/local-time.js";
+import { silentCommand } from "./command-helpers.js";
 
 const WEEKDAY_TOKENS: Record<string, number> = {
   "0": 0, sun: 0, sunday: 0,

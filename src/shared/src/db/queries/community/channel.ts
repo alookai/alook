@@ -17,8 +17,8 @@ import { PARTICIPANT_SOURCE, type ParticipantSource } from "../../../constants/c
 import { visibilityIsDmParticipant, visibilityIsGroupMember, ROLES } from "../../../utils/community-roles"
 import { formatHandle } from "../../../lib/discriminator";
 import { user } from "../../schema";
-import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../_chunk";
-import { jsonTextSet } from "../_json-set";
+import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chunk";
+import { jsonTextSet } from "../json-set";
 import { dmPeerReadableSql } from "./dm";
 import type { ChannelCategoryMove } from "../../../community-channel-order";
 

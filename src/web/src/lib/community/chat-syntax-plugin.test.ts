@@ -3,7 +3,7 @@ import { unified } from "unified"
 import remarkParse from "remark-parse"
 import type { Root, PhrasingContent } from "mdast"
 import { chatSyntaxPlugin } from "./chat-syntax-plugin"
-import { buildCliSystemPrompt } from "../../../../daemon/src/drivers/systemPrompt"
+import { buildCliSystemPrompt } from "../../../../daemon/src/drivers/system-prompt"
 import type { MentionNode, ChannelRefNode, ServerRefNode } from "./chat-syntax-plugin"
 
 function parse(md: string): Root {

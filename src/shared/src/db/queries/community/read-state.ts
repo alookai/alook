@@ -1,5 +1,5 @@
 import { eq, and, exists, gt, gte, notExists, or, sql, type SQL } from "drizzle-orm";
-import { chunk } from "../_chunk";
+import { chunk } from "../chunk";
 import {
   communityMessage,
   communityReadState,

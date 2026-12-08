@@ -127,12 +127,12 @@ export function partitionUnitSpecifications(specs, shard, { root = ROOT } = {}) 
 }
 export const CI_DEDICATED_TEST_FILES = [
   "src/daemon/agent-driver/src/pack.test.ts",
-  "src/daemon/src/cli/daemonLifecycle.real.test.ts",
-  "src/daemon/src/cli/diagnosticsLifecycle.real.test.ts",
-  "src/daemon/src/cli/daemonStop.test.ts",
+  "src/daemon/src/cli/daemon-lifecycle.real.test.ts",
+  "src/daemon/src/cli/diagnostics-lifecycle.real.test.ts",
+  "src/daemon/src/cli/daemon-stop.test.ts",
   "src/daemon/src/version.packed.test.ts",
   "src/daemon/src/agent-driver-bundle.packed.test.ts",
-  "src/daemon/src/cli/daemonSelfUpdate.real.test.ts",
+  "src/daemon/src/cli/daemon-self-update.real.test.ts",
 ]
 const dedicatedFiles = new Set(CI_DEDICATED_TEST_FILES.map(file => resolve(ROOT, file)))
 

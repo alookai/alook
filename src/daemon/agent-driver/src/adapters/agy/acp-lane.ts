@@ -24,7 +24,7 @@ import {
   type JsonRecord,
 } from "../../internal/acp-lane-base.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
-import { SESSION_STOP_GRACE_MS } from "../../internal/killTree.js";
+import { SESSION_STOP_GRACE_MS } from "../../internal/kill-tree.js";
 import { acpModelObservation } from "../../internal/model-observation.js";
 import { SettledUsageProjector } from "../../internal/token-usage.js";
 import { asRecord } from "../../internal/utils.js";

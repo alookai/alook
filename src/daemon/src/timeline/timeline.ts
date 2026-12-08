@@ -16,7 +16,7 @@ import { createHash, randomBytes, type Hash } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { acquireLock, releaseLock, lockPathFor } from "./filelock.js";
 import type { ContextTimelineEntry, SystemEntryType, TimelineMessage } from "./types.js";
-import { localISOString } from "../util/localTime.js";
+import { localISOString } from "../util/local-time.js";
 
 export { localISOString };
 

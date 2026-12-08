@@ -1,6 +1,6 @@
 import { CommunityResourceProfileSchema, canonicalCommunityUserImage } from "../../../community-resources"
 import { getUsersByIds } from "../user"
-import { D1_MAX_IN_PARAMS, queryInChunks } from "../_chunk";
+import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { and, inArray, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { communityBotBinding } from "../../community-machine-schema";

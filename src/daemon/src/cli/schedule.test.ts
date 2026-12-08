@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import { Command } from "commander";
 import { makeRuntimeConfig, type HostCommand, type ScheduleEvent } from "@alook/shared";
 import { registerScheduleCommands } from "./schedule.js";
-import { createProxyServerApi } from "./proxyServerApi.js";
-import { CredentialBroker, startCredentialProxy } from "../credentials/credentialProxy.js";
+import { createProxyServerApi } from "./proxy-server-api.js";
+import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
 import { resolveProxyAuditOperation, resolveProxyCapability } from "../credentials/route-policy.js";
-import { WsControlChannel } from "../server/wsControlChannel.js";
-import { AgentRouter } from "../manager/agentRouter.js";
+import { WsControlChannel } from "../server/ws-control-channel.js";
+import { AgentRouter } from "../manager/agent-router.js";
 
 const sampleEvent: ScheduleEvent = {
   id: "sch_test_1",

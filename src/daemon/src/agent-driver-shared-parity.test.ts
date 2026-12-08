@@ -18,7 +18,7 @@ import type {
   ReasoningEffort as SharedReasoningEffort,
   RuntimeReasoningCatalog as SharedRuntimeReasoningCatalog,
 } from "@alook/shared";
-import type { RuntimeContext } from "./manager/hostContext.js";
+import type { RuntimeContext } from "./manager/host-context.js";
 
 type DeepReadonly<T> = T extends (...args: never[]) => unknown
   ? T

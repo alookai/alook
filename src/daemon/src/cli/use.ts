@@ -1,5 +1,5 @@
-import { registerOnboardSetup } from "./use-onboard-setup.js"
-import { silentCommand } from "./commandHelpers.js"
+import { registerOnboardSetup } from "./onboard-setup.js"
+import { silentCommand } from "./command-helpers.js"
 import { randomUUID } from "node:crypto"
 import type { Command } from "commander"
 import { readFile, stat } from "node:fs/promises"

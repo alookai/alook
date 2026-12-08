@@ -15,7 +15,7 @@ import type { ChannelRef, DaemonFollowedChannelEntry } from "../../../community-
 import { formatCanonicalRef } from "../../../community-cli-contract";
 import { formatHandle } from "../../../lib/discriminator";
 import type { StoredChannelType } from "../../../utils/community-roles";
-import { chunk, D1_MAX_IN_PARAMS, maxInParams } from "../_chunk";
+import { chunk, D1_MAX_IN_PARAMS, maxInParams } from "../chunk";
 import { listBotsForMachine } from "./bot";
 import { channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";

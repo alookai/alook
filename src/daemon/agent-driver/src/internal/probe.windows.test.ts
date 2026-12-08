@@ -6,12 +6,12 @@ import { createInterface } from "node:readline";
 import { createServer } from "node:net";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadPiSdkModule } from "../adapters/pi/sessionDeps.js";
+import { loadPiSdkModule } from "../adapters/pi/session-deps.js";
 import { PiDriver } from "../adapters/pi/index.js";
 import { fakeLaunchContext } from "../testing/adapter-fixture.js";
 import { createAgentDriverSdk } from "../index.js";
 import { scrubDriverErrorMessage } from "./errors.js";
-import { isAlive, killProcessTree, spawnAgentProcess } from "./killTree.js";
+import { isAlive, killProcessTree, spawnAgentProcess } from "./kill-tree.js";
 import { probeCliRuntime, probeCommandOutput, probeCommandVersion, resolveClaudeCommand, resolveCommandOnPath, resolveSpawnSpec } from "./probe.js";
 
 const roots: string[] = [];

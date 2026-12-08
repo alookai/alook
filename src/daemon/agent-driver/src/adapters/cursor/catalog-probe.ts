@@ -2,11 +2,11 @@ import type { RuntimeReasoningCatalog } from "../../contract.js";
 import type { JsonRecord } from "../../internal/acp-lane-base.js";
 import type { SpawnedProcessHandle } from "../../internal/adapter.js";
 import { createLineStdoutHandler, runBoundedDiscoveryProcess, type DiscoveryProcessControl, type DiscoveryProcessDependencies } from "../../internal/discovery-process.js";
-import { spawnAgentProcess } from "../../internal/killTree.js";
+import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import {
   normalizeRuntimeModelId,
   RUNTIME_MODEL_CATALOG_MAX,
-} from "../../internal/modelCatalog.js";
+} from "../../internal/model-catalog.js";
 import { resolveSpawnSpec } from "../../internal/probe.js";
 import { asRecord, jsonRpcRequest, tryParseJsonLine } from "../../internal/utils.js";
 

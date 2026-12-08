@@ -7,8 +7,8 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../../index";
-import { maxInParams, queryInChunks } from "../_chunk";
-import { jsonTextSet } from "../_json-set";
+import { maxInParams, queryInChunks } from "../chunk";
+import { jsonTextSet } from "../json-set";
 
 export const DEFAULT_REACTION_ACTORS_LIMIT = 100;
 export const MAX_REACTION_ACTORS_LIMIT = 200;

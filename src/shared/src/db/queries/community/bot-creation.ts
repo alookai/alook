@@ -11,7 +11,7 @@ import { createOrGetDM } from "./dm"
 import { createMessage } from "./message"
 import { computeDiscriminator } from "../../../lib/discriminator"
 import { withUniqueDiscriminator } from "../user"
-import { jsonTextSet } from "../_json-set"
+import { jsonTextSet } from "../json-set"
 import { assertValidBotCreationTransition, canTransitionBotCreation } from "../../../community/state-machines"
 
 export { BotCreationError } from "../../../community-bot-creation"

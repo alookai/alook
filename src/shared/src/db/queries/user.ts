@@ -5,7 +5,7 @@ import type { Database } from "../index";
 import { escapeLikePattern } from "../../utils/sql-like";
 import { computeDiscriminator } from "../../lib/discriminator";
 import { isUniqueConstraintError } from "../../utils/db-errors";
-import { maxInParams, queryInChunks } from "./_chunk";
+import { maxInParams, queryInChunks } from "./chunk";
 
 const MAX_DISCRIMINATOR_ATTEMPTS = 5;
 

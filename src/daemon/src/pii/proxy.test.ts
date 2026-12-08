@@ -3,10 +3,10 @@ import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CredentialBroker, startCredentialProxy } from "../credentials/credentialProxy.js";
+import { CredentialBroker, startCredentialProxy } from "../credentials/credential-proxy.js";
 import { PiiStore } from "./store.js";
 import { LOCAL_PII_PATH } from "./proxy.js";
-import { createProxyServerApi } from "../cli/proxyServerApi.js";
+import { createProxyServerApi } from "../cli/proxy-server-api.js";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const close of cleanup.splice(0).reverse()) await close(); });

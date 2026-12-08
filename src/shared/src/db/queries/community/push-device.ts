@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, isNull, or } from "drizzle-orm";
 import { communityPushDevice } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../../index";
-import { jsonTextSet } from "../_json-set";
+import { jsonTextSet } from "../json-set";
 
 export type PushDevicePlatform = "ios" | "android";
 export type PushProviderEnvironment = "sandbox" | "production";

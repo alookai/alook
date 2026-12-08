@@ -7,7 +7,7 @@ import {
   runBoundedDiscoveryProcess,
   type DiscoveryProcessDependencies,
 } from "../../internal/discovery-process.js";
-import { spawnAgentProcess } from "../../internal/killTree.js";
+import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import {
   quotaDate,
   quotaLabel,

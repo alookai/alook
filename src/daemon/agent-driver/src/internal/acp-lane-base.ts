@@ -12,7 +12,7 @@ import type {
   SpawnedProcess,
   SpawnedProcessHandle,
 } from "./adapter.js";
-import { killProcessTree, SESSION_STOP_GRACE_MS } from "./killTree.js";
+import { killProcessTree, SESSION_STOP_GRACE_MS } from "./kill-tree.js";
 import { Utf8LineFramer, Utf8TextDecoder } from "./utf8-lines.js";
 import { asRecord } from "./utils.js";
 

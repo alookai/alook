@@ -548,7 +548,7 @@ describe("Local package test isolation", () => {
     const artifactTests = [
       "src/version.packed.test.ts",
       "src/agent-driver-bundle.packed.test.ts",
-      "src/cli/daemonSelfUpdate.real.test.ts",
+      "src/cli/daemon-self-update.real.test.ts",
     ]
     expect(daemonPackage.scripts.test).toBe("pnpm test:unit && pnpm test:packed")
     expect(daemonPackage.scripts["test:unit"]).not.toContain("--no-file-parallelism")
@@ -848,7 +848,7 @@ describe("CI test budgets", () => {
   it("runs the Windows process fixtures before their complete test suites", () => {
     const driver = ciJob("test-windows-agent-driver")
     const processAuthority = driver.indexOf(
-      "pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal src/internal/killTree.test.ts",
+      "pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal src/internal/kill-tree.test.ts",
     )
     const driverTests = driver.indexOf(
       "pnpm --filter @alook/agent-driver exec vitest run --silent=passed-only --reporter=minimal --no-file-parallelism --coverage --coverage.reporter=json --coverage.reporter=text-summary",
@@ -861,7 +861,7 @@ describe("CI test budgets", () => {
     const daemon = ciJob("test-windows-daemon")
     const driverBuild = daemon.indexOf("pnpm --filter @alook/agent-driver build")
     const focusedAdmission = daemon.indexOf(
-      "pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=minimal src/daemon/createDaemon.test.ts",
+      "pnpm --filter @alook/daemon exec vitest run --silent=passed-only --reporter=minimal src/daemon/create-daemon.test.ts",
     )
     const daemonUnitShard1 = daemon.indexOf("pnpm --filter @alook/daemon test:unit --shard=1/2")
     const daemonUnitShard2 = daemon.indexOf("pnpm --filter @alook/daemon test:unit --shard=2/2")
@@ -1325,11 +1325,11 @@ describe("Turbo CI execution", () => {
     expect(linuxNative).toContain("timeout-minutes: 15")
     expect(linuxNative).toContain("if: needs.scope.outputs.run_linux_native == 'true'")
     expect(linuxNative).toContain("pnpm --filter @alook/daemon exec vitest run --no-file-parallelism")
-    for (const path of ["src/cli/daemonLifecycle.real.test.ts", "src/cli/diagnosticsLifecycle.real.test.ts", "src/cli/daemonStop.test.ts"]) {
+    for (const path of ["src/cli/daemon-lifecycle.real.test.ts", "src/cli/diagnostics-lifecycle.real.test.ts", "src/cli/daemon-stop.test.ts"]) {
       expect(linuxNative.slice(linuxNative.indexOf("- name: Run selected daemon real-process tests"))).toContain(path)
     }
     expect(linuxNative).toContain("pnpm --filter @alook/agent-driver exec vitest run --no-file-parallelism src/pack.test.ts")
-    expect(linuxNative).toContain("pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemonSelfUpdate.real.test.ts")
+    expect(linuxNative).toContain("pnpm --filter @alook/daemon exec vitest run --no-file-parallelism src/version.packed.test.ts src/agent-driver-bundle.packed.test.ts src/cli/daemon-self-update.real.test.ts")
 
     const linux = ciJob("test-linux")
     expect(linux).toContain("timeout-minutes: 10")

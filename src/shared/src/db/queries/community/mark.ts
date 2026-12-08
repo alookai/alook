@@ -6,8 +6,8 @@ import { channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
 import { formatHandle } from "../../../lib/discriminator";
 import type { OtherBotMark } from "../../../community-cli-contract";
-import { chunk, D1_MAX_IN_PARAMS, maxInParams } from "../_chunk";
-import { jsonTextSet } from "../_json-set";
+import { chunk, D1_MAX_IN_PARAMS, maxInParams } from "../chunk";
+import { jsonTextSet } from "../json-set";
 
 export async function markMessage(
   db: Database,

@@ -1,3 +1,3 @@
 
 export * from "./projection.js";
-export * from "./stateMachine.js";
+export * from "./state-machine.js";

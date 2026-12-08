@@ -21,7 +21,7 @@ import { DECISION_CARD_MESSAGE_TYPE } from "../../../community-decision-card";
 import { attachmentReadableSql } from "./attachment";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "../../../constants/community";
 import { createLogger } from "../../../logger";
-import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../_chunk";
+import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chunk";
 
 // The canonical sender admits bursts of up to 30 requests per actor. Keep the
 // ordinary-send retry budget above a full admitted collision wave so a hot

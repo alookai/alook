@@ -1,10 +1,9 @@
 import { toAlookAddress } from "@alook/shared"
-import type { EmailEnv } from "./types"
 
 export { ImapPollerDO } from "./imap-poller-do"
 
 export default {
-  async fetch(request: Request, env: EmailEnv): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
     if (url.pathname === "/health" && request.method === "GET") {
       return Response.json({ status: "ok" })
@@ -18,7 +17,7 @@ export default {
     return Response.json({ error: "not found" }, { status: 404 })
   },
 
-  async handleSendOtp(request: Request, env: EmailEnv): Promise<Response> {
+  async handleSendOtp(request: Request, env: Env): Promise<Response> {
     let raw: unknown
     try {
       raw = await request.json()

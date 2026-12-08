@@ -35,7 +35,7 @@ import type {
   TimelineTrackedWriteResult,
 } from "./timeline.js";
 import type { Message } from "../server/contract.js";
-import { formatAgentMessages, type FormattedAgentMessage } from "../util/agentMessage.js";
+import { formatAgentMessages, type FormattedAgentMessage } from "../util/agent-message.js";
 import type { ContextTimelineEntry, SystemEntryType } from "./types.js";
 
 const MAX_AGENT_RESPONSE_BYTES = 65_536;

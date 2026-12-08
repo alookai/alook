@@ -46,7 +46,7 @@ describe("service test project ownership", () => {
     const fixture = path.join(scratch, "source")
     const receipt = path.join(scratch, "execution.json")
     const planFile = path.join(scratch, "plan.json")
-    const files = ["src/web/auth/index.test.ts", "src/daemon/src/logger.test.ts", "src/daemon/src/cli/daemonRefresh.test.ts", "src/web/src/lib/middleware/request-logger.test.ts", "src/web/src/lib/apple-oauth-hardening.test.ts"]
+    const files = ["src/web/auth/index.test.ts", "src/daemon/src/logger.test.ts", "src/daemon/src/cli/daemon-refresh.test.ts", "src/web/src/lib/middleware/request-logger.test.ts", "src/web/src/lib/apple-oauth-hardening.test.ts"]
     const env = { ...process.env }
     for (const key of ["TEST", "VITEST", "NODE_ENV"]) delete env[key]
     const source = [

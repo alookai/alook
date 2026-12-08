@@ -10,8 +10,8 @@ import { ClaudeDriver } from "./index.js";
 
 const spawnAgentProcess = vi.hoisted(() => vi.fn());
 const probeClaude = vi.hoisted(() => vi.fn<() => ProbeResult>());
-vi.mock("../../internal/killTree.js", async () => ({
-  ...(await vi.importActual<typeof import("../../internal/killTree.js")>("../../internal/killTree.js")),
+vi.mock("../../internal/kill-tree.js", async () => ({
+  ...(await vi.importActual<typeof import("../../internal/kill-tree.js")>("../../internal/kill-tree.js")),
   spawnAgentProcess,
 }));
 vi.mock("../../internal/probe.js", async () => ({

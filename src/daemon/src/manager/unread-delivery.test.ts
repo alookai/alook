@@ -1,0 +1,117 @@
+import { describe, it, expect } from "vitest";
+import {
+  buildAckCursorsForMessages,
+  formatInlinedUnreadWakePrompt,
+} from "./unread-delivery.js";
+import type { Message } from "../server/contract.js";
+
+function msg(seq: number, text: string, channel = "/Alook#5620/gus-infra"): Message {
+  return {
+    seq: `#${seq}`,
+    channel,
+    sender: "@gus#1813",
+    content: { text },
+    time: "2026-12-01T09:00:00.000Z",
+  };
+}
+
+describe("unreadDelivery", () => {
+  it("returns empty even when markedCount > 0 so idle marked bots do not spin on empty pulls", () => {
+    expect(formatInlinedUnreadWakePrompt({
+      messages: [],
+      hasMore: false,
+      markedCount: 3,
+    })).toEqual({ kind: "empty" });
+  });
+
+  it("formats a normal unread batch inline with msg_ref and carries channelId cursors", () => {
+    const m1: Message = {
+      ...msg(10, "first"),
+      content: { text: "first", replyTo: { seq: "#9", sender: "@Maia#6751" } },
+    };
+    const m2 = msg(11, "second", "/Alook#5620/gus-issues/#332");
+    const m3 = msg(2, "dm hi", "/.dm/gus#1813");
+    const result = formatInlinedUnreadWakePrompt({
+      messages: [m1, m2, m3],
+      hasMore: false,
+      markedCount: 0,
+      ackCursors: [
+        { channel: "/Alook#5620/gus-infra", channelId: "ch_infra", seq: 10 },
+        { channel: "/Alook#5620/gus-issues/#332", channelId: "ch_thread", seq: 11 },
+        { channel: "/.dm/gus#1813", channelId: "ch_dm", seq: 2 },
+      ],
+    });
+
+    expect(result.kind).toBe("inlined");
+    if (result.kind !== "inlined") return;
+    expect(result.includeWakeFooter).toBe(false);
+    expect(result.truncated).toBe(false);
+    expect(result.text).toContain("You have 3 new unread messages:");
+    expect(result.text).not.toContain("inbox pull");
+    const jsonLines = result.text.split("\n\n")[1]!.split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(jsonLines).toHaveLength(3);
+    expect(jsonLines[0]).toMatchObject({
+      msg_ref: "/Alook#5620/gus-infra#10",
+      sender: "@gus#1813",
+      content: {
+        text: "first",
+        replyTo: { msg_ref: "/Alook#5620/gus-infra#9", sender: "@Maia#6751" },
+      },
+    });
+    expect("seq" in jsonLines[0]!).toBe(false);
+    expect("channel" in jsonLines[0]!).toBe(false);
+    expect(jsonLines[1]).toMatchObject({ msg_ref: "/Alook#5620/gus-issues/#332#11" });
+    expect(jsonLines[2]).toMatchObject({ msg_ref: "/.dm/gus#1813#2" });
+    expect(result.inlinedMessages).toEqual([m1, m2, m3]);
+    expect(result.ackCursors).toEqual([
+      { channel: "/Alook#5620/gus-infra", channelId: "ch_infra", seq: 10 },
+      { channel: "/Alook#5620/gus-issues/#332", channelId: "ch_thread", seq: 11 },
+      { channel: "/.dm/gus#1813", channelId: "ch_dm", seq: 2 },
+    ]);
+  });
+
+  it("acks only the inlined prefix and appends an explicit inbox pull hint when count/byte budget or hasMore triggers", () => {
+    const m1 = msg(10, "a".repeat(80));
+    const m2 = msg(11, "b".repeat(80));
+    const m3 = msg(12, "c".repeat(80));
+    const result = formatInlinedUnreadWakePrompt(
+      {
+        messages: [m1, m2, m3],
+        hasMore: false,
+        markedCount: 2,
+        ackCursors: [{ channel: "/Alook#5620/gus-infra", channelId: "ch_infra", seq: 12 }],
+      },
+      { maxMessages: 2 },
+    );
+
+    expect(result.kind).toBe("inlined");
+    if (result.kind !== "inlined") return;
+    expect(result.truncated).toBe(true);
+    expect(result.inlinedMessages).toEqual([m1, m2]);
+    expect(result.ackCursors).toEqual([
+      { channel: "/Alook#5620/gus-infra", channelId: "ch_infra", seq: 11 },
+    ]);
+    expect(result.text).toContain("$ALOOK_CLI inbox pull");
+    expect(result.text).toContain("You have 2 marked messages. Resolve them before going dark unless blocked.");
+    expect(result.text).not.toContain("message mark list");
+  });
+
+  it("falls back to classic bodiless wake without acking when the very first message exceeds maxBytes", () => {
+    const huge = msg(99, "x".repeat(500));
+    const result = formatInlinedUnreadWakePrompt(
+      { messages: [huge], hasMore: false, markedCount: 0 },
+      { maxBytes: 128 },
+    );
+    expect(result).toEqual({
+      kind: "fallback",
+      text: "You have unread messages.",
+      includeWakeFooter: true,
+    });
+  });
+
+  it("buildAckCursorsForMessages degrades cleanly when server omits ackCursors", () => {
+    expect(buildAckCursorsForMessages([msg(4, "a"), msg(7, "b")])).toEqual([
+      { channel: "/Alook#5620/gus-infra", seq: 7 },
+    ]);
+  });
+});

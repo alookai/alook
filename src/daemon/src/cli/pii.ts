@@ -1,8 +1,8 @@
 import { readFileSync, statSync } from "node:fs";
 import { basename, extname } from "node:path";
 import type { Command } from "commander";
-import { LOCAL_PII_PATH } from "../credentials/localPaths.js";
-import { proxyAuthHeaders, resolveProxyEnv } from "./proxyEnv.js";
+import { LOCAL_PII_PATH } from "../credentials/local-paths.js";
+import { proxyAuthHeaders, resolveProxyEnv } from "./proxy-env.js";
 
 export function registerPiiCommands(program: Command, output: (value: { success: unknown }) => void) {
   const pii = program.command("pii").description("local outgoing message text filters (attachments and AI model calls are outside this pipeline; owner manages enable/delete in Privacy; filter errors block sending)").exitOverride();

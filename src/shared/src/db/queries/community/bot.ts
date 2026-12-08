@@ -20,7 +20,7 @@
 
 import { type SQL, aliasedTable, and, desc, eq, exists, gt, gte, inArray, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { user } from "../../schema";
-import { jsonTextSet } from "../_json-set";
+import { jsonTextSet } from "../json-set";
 import {
   communityBotBinding,
   communityAgentRunnerKey,

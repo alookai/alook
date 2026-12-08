@@ -10,7 +10,7 @@ import {
 import { user } from "../../schema";
 import type { Database } from "../../index";
 import type { NotificationLevelValue } from "../../../constants/community";
-import { jsonTextSet } from "../_json-set";
+import { jsonTextSet } from "../json-set";
 import { channelReadableSql } from "./channel";
 
 type SqlValue = string | number | SQLWrapper;

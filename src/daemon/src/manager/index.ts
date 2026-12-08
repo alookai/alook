@@ -1,5 +1,5 @@
 
-export * from "./managerPolicy.js";
-export * from "./managerRuntime.js";
-export * from "./agentRouter.js";
-export * from "./typingScopeTracker.js";
+export * from "./manager-policy.js";
+export * from "./manager-runtime.js";
+export * from "./agent-router.js";
+export * from "./typing-scope-tracker.js";

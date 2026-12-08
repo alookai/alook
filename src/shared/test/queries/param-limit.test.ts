@@ -18,7 +18,7 @@ import * as reactionQueries from "../../src/db/queries/community/reaction";
 import * as dmQueries from "../../src/db/queries/community/dm";
 import * as userQueries from "../../src/db/queries/user";
 import * as userProfileQueries from "../../src/db/queries/community/user-profile";
-import { D1_MAX_BIND_PARAMS } from "../../src/db/queries/_chunk";
+import { D1_MAX_BIND_PARAMS } from "../../src/db/queries/chunk";
 
 const fakeDb = drizzle({} as never);
 

@@ -1,7 +1,7 @@
 import {
   LOCAL_MEMORY_COMMIT_PATH,
   LOCAL_PII_PATH,
-} from "./localPaths.js";
+} from "./local-paths.js";
 
 export const communityProxyRoutes = {
   channelMessages: (channelId: string) => `/api/community/channels/${channelId}/messages`,

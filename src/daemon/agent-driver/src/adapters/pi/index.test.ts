@@ -12,14 +12,14 @@ import {
   resolvePiSdkPackageDir,
   findPiSessionFile,
 } from "./paths.js";
-import { CANONICAL_FILE } from "../../internal/agentFile.js";
+import { CANONICAL_FILE } from "../../internal/agent-file.js";
 import { capabilitiesFor, createAgentDriverRegistry } from "../../registry.js";
 import { createAgentDriverSdkWithRegistry } from "../../sdk.js";
 import { createFakeAgentDriverHost } from "../../testing/fake-host.js";
 import type { BuiltinBackendSpecs } from "../../contract.js";
 import type { AdapterLaunchContext } from "../../internal/adapter.js";
 import { fakeLaunchContext } from "../../testing/adapter-fixture.js";
-import type { PiSdkModule } from "./sessionDeps.js";
+import type { PiSdkModule } from "./session-deps.js";
 
 let tmpDir: string;
 

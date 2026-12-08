@@ -41,7 +41,7 @@ export default defineProject({
   test: {
     name: "queue-worker-runtime",
     include: ["test-runtime/**/*.runtime.test.ts"],
-    setupFiles: ["test-runtime/apply-migrations.ts"],
+    setupFiles: [path.resolve(import.meta.dirname, "../ws-do/test-runtime/apply-migrations.ts")],
     sequence: { groupOrder: 12 },
   },
 })

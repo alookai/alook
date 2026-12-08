@@ -25,7 +25,7 @@ import { createMessage } from "./message"
 import { formatHandle, parseNameAndTag } from "../../../lib/discriminator"
 import { slugify } from "../../../lib/slugify"
 import { withUniqueDiscriminator } from "../user"
-import { jsonTextSet } from "../_json-set"
+import { jsonTextSet } from "../json-set"
 import { assertValidServerSetupTransition, canTransitionServerSetup } from "../../../community/state-machines"
 
 export { ServerSetupError } from "../../../community-server-setup"

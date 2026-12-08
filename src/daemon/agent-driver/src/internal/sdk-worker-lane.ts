@@ -8,7 +8,7 @@ import type {
   LaneAdmission, LaneSendInput, LaneStartInput, LaneStopInput,
   RuntimeLane, RuntimeLaneEventMap, SpawnedProcessHandle,
 } from "./adapter.js";
-import { killProcessTree, spawnAgentProcess, SESSION_STOP_GRACE_MS } from "./killTree.js";
+import { killProcessTree, spawnAgentProcess, SESSION_STOP_GRACE_MS } from "./kill-tree.js";
 import { scrubDriverErrorMessage } from "./errors.js";
 import { sdkWorkerMain, type SdkWorkerFactory, type SdkWorkerInit, type SdkWorkerEvent } from "./sdk-worker-api.js";
 

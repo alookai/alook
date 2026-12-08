@@ -1,7 +1,7 @@
 import type { RecentContextDiscoveryData, RecentContextDiscoveryRequest } from "../../contract.js";
 import type { DiscoveryProcessDependencies } from "../../internal/discovery-process.js";
 import { discoverAcpRecentContext } from "../../internal/acp-recent-context.js";
-import { spawnAgentProcess } from "../../internal/killTree.js";
+import { spawnAgentProcess } from "../../internal/kill-tree.js";
 import { resolveSpawnSpec } from "../../internal/probe.js";
 
 export async function discoverGrokRecentContext(

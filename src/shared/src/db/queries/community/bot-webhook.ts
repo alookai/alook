@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, lt } from "drizzle-orm"
 import { nanoid } from "nanoid"
 import type { Database } from "../../index"
-import { chunk, D1_MAX_IN_PARAMS } from "../_chunk"
+import { chunk, D1_MAX_IN_PARAMS } from "../chunk"
 import {
   communityBotImReplyRef,
   communityBotWebhook,

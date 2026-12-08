@@ -7,13 +7,13 @@ import type {
 import { SdkLane } from "../../controller/sdk-host.js";
 import { resolveLaunchFieldsOrDefault } from "../../internal/config.js";
 import { SettledUsageProjector } from "../../internal/token-usage.js";
-import { parsePiModelCatalog } from "../../internal/modelCatalog.js";
+import { parsePiModelCatalog } from "../../internal/model-catalog.js";
 import {
   createPiSessionDependencies,
   loadPiSdkModule,
   type PiSdkLoader,
   type PiSessionDependencies,
-} from "./sessionDeps.js";
+} from "./session-deps.js";
 import { discoverPiRecentContext } from "./recent-context.js";
 
 const PI_MODEL_PROBE_TIMEOUT_MS = 5_000;

@@ -3,7 +3,7 @@ import { communityAttachment, communityChannel, communityMessage, communityMessa
 import { nanoid } from "nanoid";
 import { user } from "../../schema";
 import type { Database } from "../../index";
-import { D1_MAX_IN_PARAMS, queryInChunks } from "../_chunk";
+import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { messageChannelReadableSql } from "./channel";
 
 export async function createAttachment(db: Database, data: typeof communityAttachment.$inferInsert) {

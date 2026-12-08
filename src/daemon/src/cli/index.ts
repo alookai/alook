@@ -3,9 +3,9 @@ import { MEMORY_COMMIT_MAX_BYTES, validateMemoryCommit } from "../memory/commit.
 import type {
   LocalPagePreviewOptions,
   LocalPagePreviewResult,
-} from "./pageLocalPreview.js";
-import { withTransientMutationRetry } from "./transientMutationRetry.js";
-import { silentCommand } from "./commandHelpers.js";
+} from "./page-local-preview.js";
+import { withTransientMutationRetry } from "./transient-mutation-retry.js";
+import { silentCommand } from "./command-helpers.js";
 import { registerPlatformCommands } from "./platform.js";
 import { registerScheduleCommands } from "./schedule.js";
 import { registerUseCommands } from "./use.js";
@@ -31,13 +31,13 @@ import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import type { ServerApi, Cursor, AckFailure } from "../server/contract.js";
 import { DM_SERVER, formatCanonicalMessageRef, formatRef, parseFullMessageRef, parseRef } from "../server/contract.js";
-import { proxyServerApiFromEnv } from "./proxyServerApi.js";
-import type { DaemonInfo } from "./daemonStart.js";
+import { proxyServerApiFromEnv } from "./proxy-server-api.js";
+import type { DaemonInfo } from "./daemon-start.js";
 import { parseInviteToken } from "@alook/shared/lib/invite-link";
 import { MAX_PROFILE_ABOUT_LENGTH } from "@alook/shared/constants/community";
-import { nowLocalISO } from "../util/localTime.js";
-import { formatAgentMessages } from "../util/agentMessage.js";
-import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/systemPrompt.js";
+import { nowLocalISO } from "../util/local-time.js";
+import { formatAgentMessages } from "../util/agent-message.js";
+import { MESSAGE_SEND_STDIN_POLICY } from "../drivers/system-prompt.js";
 
 /** The mandatory output envelope. Null/undefined fields are stripped on print. */
 interface Envelope {
@@ -312,11 +312,11 @@ export function setLocalPageCoverCapturerForTesting(fn: LocalPageCoverCapturer |
 }
 
 async function uploadPageDirectory(api: ServerApi, agent: string, directory: string, coverFile?: string) {
-  const { preparePageDirectory } = await import("./pageDirectory.js");
+  const { preparePageDirectory } = await import("./page-directory.js");
   const prepared = await preparePageDirectory(directory);
   const cover = coverFile !== undefined
-    ? await (await import("./pageCover.js")).preparePageCover(coverFile)
-    : await (localPageCoverCapturerOverride ?? (await import("./pageLocalPreview.js")).captureLocalPagePreview)(directory);
+    ? await (await import("./page-cover.js")).preparePageCover(coverFile)
+    : await (localPageCoverCapturerOverride ?? (await import("./page-local-preview.js")).captureLocalPagePreview)(directory);
   const uploaded = await api.attachmentUpload({ agentId: agent, file: { data: prepared.bytes, filename: "page.zip", contentType: "application/zip" } });
   const page = await withTransientMutationRetry(() => api.pageCreate({ archiveAttachmentId: uploaded.id }));
   try {
@@ -573,7 +573,7 @@ async function cmdAttachmentUpload(opts: Record<string, unknown>): Promise<unkno
   let height: number | undefined;
   if (["image/png", "image/jpeg", "image/webp", "image/gif"].includes(contentType)) {
     try {
-      const { prepareCommunityImageUpload } = await import("./imageThumbnail.js");
+      const { prepareCommunityImageUpload } = await import("./image-thumbnail.js");
       const prepared = await prepareCommunityImageUpload(bytes, contentType);
       width = prepared.width;
       height = prepared.height;
@@ -658,7 +658,7 @@ async function cmdSettingProfile(opts: Record<string, unknown>): Promise<unknown
     const filename = pathMod.basename(avatarPath);
     const contentType = contentTypeFromFilename(filename);
     try {
-      const { prepareCliAvatarUpload } = await import("./avatarImage.js");
+      const { prepareCliAvatarUpload } = await import("./avatar-image.js");
       avatar = await prepareCliAvatarUpload(filename, bytes, contentType);
     } catch (err) {
       throw new CliError((err as Error).message);
@@ -893,7 +893,7 @@ async function executePageLocal(forwarded: string[], stdin: CliInputStream): Pro
   if (forwarded.length === 0) {
     throw new CliError("page local: pass a local Open Artifact subcommand and arguments (e.g. check <dir>)");
   }
-  const { ensurePageRuntime, runPageLocalCli } = await import("./pageRuntime.js");
+  const { ensurePageRuntime, runPageLocalCli } = await import("./page-runtime.js");
   const runtime = await ensurePageRuntime();
   const result = await runPageLocalCli(runtime, forwarded, {
     ...(stdin.isTTY ? {} : { stdinStream: stdin }),
@@ -994,7 +994,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .action(async function (this: Command) {
       const opts = this.opts();
       if (opts.ref && !opts.type) throw new CliError("page guide: --ref requires --type <type>");
-      const { ensurePageRuntime, readPageGuide } = await import("./pageRuntime.js");
+      const { ensurePageRuntime, readPageGuide } = await import("./page-runtime.js");
       const runtime = await ensurePageRuntime();
       printEnvelope({ success: await readPageGuide(runtime, opts.type as string | undefined, opts.ref as string | undefined) });
     });
@@ -1012,7 +1012,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .action(async function (this: Command) {
       const outPath = this.opts().out ?? pageCommand.opts().out;
       if (!outPath) throw new CliError("page preview: --out <path> is required");
-      const { writeLocalPagePreviewFile } = await import("./pageLocalPreview.js");
+      const { writeLocalPagePreviewFile } = await import("./page-local-preview.js");
       printEnvelope({ success: await writeLocalPagePreviewFile(String(this.opts().dir), String(outPath)) });
     });
 
@@ -1165,7 +1165,7 @@ function buildProgram(stdin: CliInputStream): Command {
       if ((!machineKey && !id) || (machineKey && id)) {
         throw new CliError("daemon start requires exactly one of --machine-key <key> or --id <machineId>");
       }
-      const { daemonStart, daemonStartById } = await import("./daemonStart.js");
+      const { daemonStart, daemonStartById } = await import("./daemon-start.js");
       if (id) {
         await daemonStartById({
           id,
@@ -1184,7 +1184,7 @@ function buildProgram(stdin: CliInputStream): Command {
     });
 
   silentCommand(daemon, "run", undefined, { hidden: true }).action(async () => {
-    const { daemonRunFromIpc } = await import("./daemonStart.js");
+    const { daemonRunFromIpc } = await import("./daemon-start.js");
     await daemonRunFromIpc();
   });
 
@@ -1196,7 +1196,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--base-dir <path>", "data directory for agent workspaces and pidfile")
     .action(async function (this: Command) {
       const localOpts = this.opts();
-      const { daemonReconnect } = await import("./daemonStart.js");
+      const { daemonReconnect } = await import("./daemon-start.js");
       await daemonReconnect({
         id: localOpts.id as string,
         machineKey: localOpts.machineKey as string,
@@ -1212,7 +1212,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .requiredOption("--request-id <id>")
     .action(async function (this: Command) {
       const localOpts = this.opts();
-      const { daemonResume } = await import("./daemonStart.js");
+      const { daemonResume } = await import("./daemon-start.js");
       await daemonResume({
         id: localOpts.id as string,
         baseDir: localOpts.baseDir as string,
@@ -1221,7 +1221,7 @@ function buildProgram(stdin: CliInputStream): Command {
     });
 
   silentCommand(daemon, "refresh-run", undefined, { hidden: true }).action(async () => {
-    const { daemonRefreshFromIpc } = await import("./daemonRefresh.js");
+    const { daemonRefreshFromIpc } = await import("./daemon-refresh.js");
     await daemonRefreshFromIpc();
   });
 
@@ -1231,7 +1231,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .requiredOption("--request-id <id>")
     .action(async function (this: Command) {
       const localOpts = this.opts();
-      const { daemonReplace } = await import("./daemonUpdate.js");
+      const { daemonReplace } = await import("./daemon-update.js");
       await daemonReplace({
         id: localOpts.id as string,
         baseDir: localOpts.baseDir as string,
@@ -1243,14 +1243,14 @@ function buildProgram(stdin: CliInputStream): Command {
     .argument("<id>", "daemon id from `alook daemon list` (the ID column)")
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
     .action(async function (this: Command, id: string) {
-      const { daemonStop } = await import("./daemonStart.js");
+      const { daemonStop } = await import("./daemon-start.js");
       await daemonStop({ id, baseDir: this.opts().baseDir as string | undefined });
     });
 
   silentCommand(daemon, "saved-machines", undefined, { hidden: true })
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
     .action(async function (this: Command) {
-      const { savedDaemonMachineIds } = await import("./daemonState.js");
+      const { savedDaemonMachineIds } = await import("./daemon-state.js");
       printEnvelope({ success: { machineIds: savedDaemonMachineIds({ baseDir: this.opts().baseDir as string | undefined }) } });
     });
 
@@ -1259,7 +1259,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--json", "print a machine-readable JSON envelope")
     .action(async function (this: Command) {
       const localOpts = this.opts();
-      const { daemonList } = await import("./daemonStart.js");
+      const { daemonList } = await import("./daemon-start.js");
       const daemons = daemonList({ baseDir: localOpts.baseDir as string | undefined });
       if (localOpts.json === true) {
         printEnvelope({ success: { daemons } });
@@ -1275,7 +1275,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .argument("[id]", "daemon id from `alook daemon list` (omit if only one daemon)")
     .option("--base-dir <path>", "data directory (or ALOOK_DATA_DIR env)")
     .action(async function (this: Command, id: string | undefined) {
-      const { daemonStatus } = await import("./daemonStart.js");
+      const { daemonStatus } = await import("./daemon-start.js");
       const status = daemonStatus({ id, baseDir: this.opts().baseDir as string | undefined });
 
       if (status.ambiguous) {
@@ -1293,7 +1293,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--current-env", "probe using the current process environment instead of loading the login shell environment")
     .action(async function (this: Command) {
       const localOpts = this.opts();
-      const { daemonProbe, UnknownBackendError } = await import("./daemonProbe.js");
+      const { daemonProbe, UnknownBackendError } = await import("./daemon-probe.js");
       try {
         const report = await daemonProbe({
           backend: localOpts.backend as string | undefined,

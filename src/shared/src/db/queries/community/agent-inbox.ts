@@ -44,8 +44,8 @@ import {
 import { listParticipatingThreadIds } from "./thread";
 import { getMessagesByIdsInScope, type MessageScope } from "./message";
 import { reachIsParticipantSet, type StoredChannelType } from "../../../utils/community-roles";
-import { chunk, D1_MAX_IN_PARAMS } from "../_chunk";
-import { jsonTextSet } from "../_json-set";
+import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
+import { jsonTextSet } from "../json-set";
 import { withD1Retry } from "../../resilience";
 import {
   hasAttentionSql,

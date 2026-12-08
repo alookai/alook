@@ -283,7 +283,7 @@ describe("canonical execution plan", () => {
     ["src/ws-do/wrangler.toml", false],
     ["src/web/eslint.config.mjs", false],
     ["src/web/blog/src/content/ai-agent-communication.mdx", false],
-    ["src/daemon/src/drivers/systemPrompt.ts", false],
+    ["src/daemon/src/drivers/system-prompt.ts", false],
     ["src/app/src/index.ts", false],
     ["src/page-host/src/index.mjs", false],
     ["src/web/src/app/discord-alternative/page.tsx", false],
@@ -1373,6 +1373,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(result.jobs.rust).toBe(true)
     expect(result.jobs.test_linux).toBe(true)
     expect(result.suites.ci_contracts).toEqual([
+      "scripts/ci/exported-type-uniqueness-contract.test.ts",
       "scripts/ci/native-oauth-desktop.test.ts",
       "scripts/ci/native-oauth-mobile.test.ts",
       "scripts/ci/workflow-contract.test.ts",
@@ -1395,6 +1396,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(cargoUpdate.jobs.auth_build).toBe(false)
     expect(cargoUpdate.jobs.blog_build).toBe(false)
     expect(cargoUpdate.suites.ci_contracts).toEqual([
+      "scripts/ci/exported-type-uniqueness-contract.test.ts",
       "scripts/ci/native-oauth-desktop.test.ts",
       "scripts/ci/native-oauth-mobile.test.ts",
       "scripts/ci/workflow-contract.test.ts",
@@ -1411,21 +1413,30 @@ describe("compatibility and CLI fail-closed behavior", () => {
       [
         "scripts/ci/canonical-ref-contract.test.ts",
         "scripts/ci/community-architecture-contract.test.ts",
+        "scripts/ci/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/web-view-effect-contract.test.ts",
       ],
     ],
-    ["src/web/blog/src/app/page.tsx", ["scripts/ci/web-view-effect-contract.test.ts"]],
+    [
+      "src/web/blog/src/app/page.tsx",
+      [
+        "scripts/ci/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/web-view-effect-contract.test.ts",
+      ],
+    ],
     [
       "src/shared/src/db/queries/messages.ts",
       [
         "scripts/ci/canonical-ref-contract.test.ts",
         "scripts/ci/d1-dynamic-bind-contract.test.ts",
+        "scripts/ci/exported-type-uniqueness-contract.test.ts",
       ],
     ],
     [
       "src/web/src/app/api/community/channels/route.ts",
       [
         "scripts/ci/d1-mutation-primary-session-contract.test.ts",
+        "scripts/ci/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/web-view-effect-contract.test.ts",
       ],
     ],
@@ -1435,6 +1446,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/canonical-ref-contract.test.ts",
         "scripts/ci/community-architecture-contract.test.ts",
         "scripts/ci/d1-mutation-primary-session-contract.test.ts",
+        "scripts/ci/exported-type-uniqueness-contract.test.ts",
       ],
     ],
     [
@@ -1442,9 +1454,10 @@ describe("compatibility and CLI fail-closed behavior", () => {
       [
         "scripts/ci/canonical-ref-contract.test.ts",
         "scripts/ci/eslint-deprecation.test.ts",
+        "scripts/ci/exported-type-uniqueness-contract.test.ts",
       ],
     ],
-    ["src/daemon/src/config.ts", []],
+    ["src/daemon/src/config.ts", ["scripts/ci/exported-type-uniqueness-contract.test.ts"]],
     ["README.md", []],
   ])("matches source-scanning CI contract tests incrementally for %s", (path, expectedContracts) => {
     const result = plan([path])

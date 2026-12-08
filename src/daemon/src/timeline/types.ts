@@ -14,7 +14,7 @@
  * saw (its inbox-pull payload), so it reuses that contract type verbatim.
  */
 import type { Message } from "../server/contract.js";
-import type { FormattedAgentMessage } from "../util/agentMessage.js";
+import type { FormattedAgentMessage } from "../util/agent-message.js";
 
 /** Messages persisted on timeline turns (current `FormattedAgentMessage` plus legacy `Message` rows). */
 export type TimelineMessage = FormattedAgentMessage | Message;

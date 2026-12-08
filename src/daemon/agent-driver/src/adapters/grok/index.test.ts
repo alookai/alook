@@ -1,4 +1,4 @@
-import { RUNTIME_MODEL_CATALOG_MAX } from "../../internal/modelCatalog.js";
+import { RUNTIME_MODEL_CATALOG_MAX } from "../../internal/model-catalog.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

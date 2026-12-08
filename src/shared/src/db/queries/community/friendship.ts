@@ -21,8 +21,8 @@ import { getResourceProfiles } from "./user-profile"
 import { createOrGetDM } from "./dm";
 import { createMessage, listMessagesReferencingFriendship } from "./message";
 import { nanoid } from "nanoid";
-import { jsonTextSet } from "../_json-set";
-import { chunk, maxRowsPerInsert } from "../_chunk";
+import { jsonTextSet } from "../json-set";
+import { chunk, maxRowsPerInsert } from "../chunk";
 
 function newFriendshipId(): string {
   return "fr_" + nanoid();

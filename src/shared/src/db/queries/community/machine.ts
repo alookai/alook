@@ -1,5 +1,5 @@
 import { and, eq, gt, lt, or, desc, inArray, isNull, exists, sql } from "drizzle-orm"
-import { jsonTextSet } from "../_json-set";
+import { jsonTextSet } from "../json-set";
 import {
   communityMachineToken,
   communityMachine,
