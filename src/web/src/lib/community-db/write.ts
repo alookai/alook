@@ -2,7 +2,7 @@ import { replaceEqualDeep } from "@tanstack/react-query"
 import { hasVirtualProps } from "@tanstack/react-db"
 import { communityKeys } from "@/lib/query-keys"
 import type { CommunityDbRegistry } from "./collections"
-import { communityCollectionSchemas, type CommunityCollectionName, type CommunityCollectionRows } from "@alook/shared"
+import { communityCollectionSchemas, type CommunityCollectionName, type CommunityCollectionRows } from "@alook/shared/community-cache"
 
 const acceptedViews = new WeakMap<CommunityDbRegistry, {
   indexes: WeakMap<readonly unknown[], Map<CommunityCollectionName, Map<string, unknown>>>

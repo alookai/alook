@@ -1,5 +1,7 @@
 import { z } from "zod"
-import { BUSINESS_SCHEMA_VERSION, parseNameAndTag, type CommunityCollectionRows } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
+import { parseNameAndTag } from "@alook/shared/lib/discriminator"
+import type { CommunityCollectionRows } from "@alook/shared/community-cache"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 import { readCommunityCollectionRow } from "@/lib/community-db/write"

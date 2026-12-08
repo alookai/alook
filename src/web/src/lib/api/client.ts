@@ -1,6 +1,8 @@
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
 import { BusinessSchemaMismatch, requestBusinessSchemaUpdate } from "@/lib/business-schema-lifecycle"
-import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, CommunityReadErrorSchema, LOCAL_MACHINE_ID_HEADER } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
+import { CommunityReadErrorSchema } from "@alook/shared/community-resources"
+import { LOCAL_MACHINE_ID_HEADER } from "@alook/shared/community-cli-contract"
 import { communityReadTarget, decodeCommunityReadResponse } from "@/lib/community/read-response"
 import { getLocalBridgeHeader, pushLocalWakesBestEffort } from "@/lib/community/desktop-local-bridge"
 import { createStore } from "@tanstack/store";
