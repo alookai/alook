@@ -85,7 +85,7 @@ export function UserBarExtensionSlot({
     ? mobileInboxSafeHeight
     : `min(calc(var(--app-native-window-height, 100lvh) * 0.75), ${mobileInboxSafeHeight})`
   const popupBoundedHeight = `min(28rem, max(0px, calc(var(--app-overlay-safe-height) - ${popupClearance} - 1rem)))`
-  const desktopInboxBoundedHeight = `min(40rem, max(0px, calc(var(--app-overlay-safe-height) - ${popupClearance} - 1rem)))`
+  const desktopInboxBoundedHeight = `min(48rem, max(0px, calc(var(--app-overlay-safe-height) - ${popupClearance} - 1rem)))`
   const boundedHeight = presentation === "popup" ? popupBoundedHeight : slotBoundedHeight
   const activeHeight = active === "inbox"
     ? presentation === "popup"

@@ -118,7 +118,7 @@ describe("UserBarExtensionSlot", () => {
       presentation: "popup",
     }))
     expect(slot.style.height).toBe("")
-    expect(slot.style.maxHeight).toContain("40rem")
+    expect(slot.style.maxHeight).toContain("48rem")
     expect(slot.style.maxHeight).toContain("--app-popup-user-bar-clearance")
     expect(slot.style.maxHeight).toContain("1rem")
   })
@@ -174,7 +174,7 @@ describe("UserBarExtensionSlot", () => {
       renderer.getByTestId("inbox-editor").focus()
     })
     expect(slot).not.toHaveAttribute("data-inbox-keyboard-expanded")
-    expect(slot.style.maxHeight).toContain("40rem")
+    expect(slot.style.maxHeight).toContain("48rem")
   })
 
   it("syncs mobile Inbox expansion and in-flight height compensation to overlay-gpu open/close animations", async () => {
