@@ -1216,11 +1216,18 @@ test.describe("mobile Inbox deck and navigation", () => {
     await mobileTrigger.tap()
     await expect(mobileSurface).toBeVisible()
     await waitForElementMotion(mobileSurface)
+    // Reopening Inbox always defaults back to Unreads (never remembering Marked), while preserving Marked scroll memory.
+    await expect(mobileBob.page.getByRole("tab", { name: "Unreads" })).toHaveAttribute("aria-selected", "true")
+    await expect(mobileUnreadCard).toBeVisible()
+    await mobileBob.page.getByRole("tab", { name: "Marked" }).click()
+    await expect(markedViewport).toBeVisible()
     await expect.poll(() => markedViewport.evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(savedMarkedTop - 4)
 
     // Switch back to Unreads for outside-link tap and swipe-down checks
     await mobileBob.page.getByRole("tab", { name: "Unreads" }).click()
-    await expect(mobileBob.page.getByTestId(tid.inboxUnreadDeck)).toBeVisible()
+    await expect(
+      mobileBob.page.getByTestId(tid.inboxTabScroll("unreads")).getByTestId(tid.inboxUnreadDeck),
+    ).toBeVisible()
 
     // Tapping a visible channel row behind mobile Inbox dismisses Inbox WITHOUT navigating into that channel
     const mobileOutsideChannel = mobileBob.page.getByTestId(tid.channelRow(homeId))

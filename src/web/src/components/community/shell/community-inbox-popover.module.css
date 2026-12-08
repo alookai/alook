@@ -258,8 +258,8 @@
     --fan-r3: 7.8deg;
     --fan-s3: 0.86;
     height: min(
-      34rem,
-      max(12rem, calc(var(--app-overlay-safe-height, 100dvh) - 16rem))
+      36rem,
+      max(12rem, calc(var(--app-overlay-safe-height, 100dvh) - 22.5rem))
     );
   }
 }

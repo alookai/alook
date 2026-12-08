@@ -1816,7 +1816,7 @@ export const InboxPopover = memo(function InboxPopover({
       }}
       className={cn(
         "pointer-events-none relative flex min-h-0 w-full flex-col justify-end gap-1",
-        surface === "desktop" && "max-h-192",
+        surface === "desktop" && "max-h-200",
       )}
     >
       {showBackdrop && (

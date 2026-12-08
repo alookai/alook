@@ -607,6 +607,11 @@ export function useShellInboxController({
     viewerId,
   ])
   const unreadCount = attention.exactAttentionCount
+  const inboxOnOpenChange = inbox.onOpenChange
+  const handleOpenChange = useCallback((open: boolean) => {
+    if (open) setActiveTab("unreads")
+    inboxOnOpenChange(open)
+  }, [inboxOnOpenChange, setActiveTab])
 
   return useMemo(() => ({
     popoverProps,
@@ -614,6 +619,6 @@ export function useShellInboxController({
     unreadCountPartial: attention.todosTruncated,
     hasUnread: unreadCount > 0,
     open: inbox.open,
-    onOpenChange: inbox.onOpenChange,
-  }), [attention.todosTruncated, inbox.onOpenChange, inbox.open, popoverProps, unreadCount])
+    onOpenChange: handleOpenChange,
+  }), [attention.todosTruncated, handleOpenChange, inbox.open, popoverProps, unreadCount])
 }
