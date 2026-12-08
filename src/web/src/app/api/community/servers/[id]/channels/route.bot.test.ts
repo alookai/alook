@@ -28,25 +28,15 @@ const mockListChannelsForMember = vi.fn()
 const mockListCategoriesByServer = vi.fn()
 const mockListGroupDMs = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
-      user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
-      communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
-      communityServer: {
-        listUserServers: (...a: unknown[]) => mockListUserServers(...a),
-        resolveServerByNameForMember: (...a: unknown[]) => mockResolveServerByNameForMember(...a),
-      },
-      communityChannel: { listChannelsForMember: (...a: unknown[]) => mockListChannelsForMember(...a) },
-      communityCategory: { listCategoriesByServer: (...a: unknown[]) => mockListCategoriesByServer(...a) },
-      communityGroupDm: { listGroupDMs: (...a: unknown[]) => mockListGroupDMs(...a) },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
+  user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
+  communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
+  communityServer: { listUserServers: (...a: unknown[]) => mockListUserServers(...a), resolveServerByNameForMember: (...a: unknown[]) => mockResolveServerByNameForMember(...a) },
+  communityChannel: { listChannelsForMember: (...a: unknown[]) => mockListChannelsForMember(...a) },
+  communityCategory: { listCategoriesByServer: (...a: unknown[]) => mockListCategoriesByServer(...a) },
+  communityGroupDm: { listGroupDMs: (...a: unknown[]) => mockListGroupDMs(...a) },
+}))
 
 import { GET } from "./route"
 

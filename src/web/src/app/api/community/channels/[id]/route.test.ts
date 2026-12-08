@@ -27,27 +27,11 @@ const mockScheduleMediaCleanup = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityChannel: {
-        resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a),
-        getChannel: (...a: unknown[]) => mockGetChannel(...a),
-        getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a),
-        getChannelType: (...a: unknown[]) => mockGetChannelType(...a),
-        isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a),
-        updateChannel: (...a: unknown[]) => mockUpdateChannel(...a),
-        getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a),
-      },
-      communityCategory: { getCategory: (...a: unknown[]) => mockGetCategory(...a) },
-      communityDeleteMedia: {
-        deleteChannelWithMedia: (...a: unknown[]) => mockDeleteChannelWithMedia(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityChannel: { resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a), getChannel: (...a: unknown[]) => mockGetChannel(...a), getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), getChannelType: (...a: unknown[]) => mockGetChannelType(...a), isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a), updateChannel: (...a: unknown[]) => mockUpdateChannel(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },
+  communityCategory: { getCategory: (...a: unknown[]) => mockGetCategory(...a) },
+  communityDeleteMedia: { deleteChannelWithMedia: (...a: unknown[]) => mockDeleteChannelWithMedia(...a) },
+}))
 
 vi.mock("@/lib/community/fanout", () => ({
   fanOutToServerMembers: (...a: unknown[]) => mockFanOutToServerMembers(...a),
@@ -81,14 +65,6 @@ vi.mock("@/lib/middleware/auth", () => ({
     } })
   } },
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { GET, PATCH, DELETE } from "./route"
 

@@ -212,14 +212,6 @@ vi.mock("@/lib/middleware/community-actor", () => ({
   } }),
 }))
 
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number, headers?: Record<string, string>) =>
-      NextResponse.json({ error: message }, { status, ...(headers ? { headers } : {}) }),
-  }
-})
 
 import { POST, GET } from "./route"
 import { MAX_MESSAGE_CONTENT_LENGTH, MAX_ATTACHMENTS_PER_MESSAGE, MAX_FORUM_TAG_LENGTH, WS_EVENTS, PARTICIPANT_SOURCE } from "@alook/shared"

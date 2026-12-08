@@ -407,7 +407,6 @@ describe("conversation entry canonical publication", () => {
     const { client, registry } = await createCommunityQueryOwner()
     await publishCommunityLiveSnapshot(client, { snapshot: { kind: "dms", data: { conversations: [dmListRowFixture({ id: "dm", userId: "peer", name: "Peer", discriminator: "0042", avatar: "P", avatarVersion: 0, status: "offline", preview: "" })] } }, proof: { kind: "structural", token: captureCommunityLiveSnapshotToken(client), signal: undefined } })
     expect(registry.collections.channels.has("dm")).toBe(true)
-    expect(client.getQueryData(communityKeys.channelMeta(null, "dm"))).toBeUndefined()
     expect(client.getQueryCache().findAll({ queryKey: communityKeys.conversationEntries("dm") })).toEqual([])
   })
 
@@ -489,7 +488,6 @@ describe("conversation entry canonical publication", () => {
     else if (reason === "delete") projectCommunityWsEventToDb(client, { type: "community:channel.delete", serverId: "s1", channelId: "c1" })
     else registry.runtime.ws.actions.revokeChannelAccess("s1", "c1")
     expect(() => publishConversationEntry(client, target, entry(), { token: original })).toThrow(expect.objectContaining({ name: "AbortError" }))
-    expect(client.getQueryData(communityKeys.channelMeta("s1", "c1"))).toBeUndefined()
     expect(registry.collections.messages.get("m1")).toBeUndefined()
   })
 

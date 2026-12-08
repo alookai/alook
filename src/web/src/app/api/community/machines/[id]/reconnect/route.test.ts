@@ -19,18 +19,7 @@ vi.mock("@alook/shared", async () => {
   },
 }})
 
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => ({ context: { env: { DB: {} }, userId: "u_1", email: "u@example.com" } }) },
-}))
-
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) =>
-      NextResponse.json({ error: message }, { status }),
-  }
-})
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "u_1", email: "u@example.com" }))
 
 import { POST } from "./route"
 import { queries } from "@alook/shared"

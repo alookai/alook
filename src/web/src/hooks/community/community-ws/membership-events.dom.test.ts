@@ -586,7 +586,6 @@ describe("useCommunityWs — channel.member_add/remove → invalidate rosters", 
     const baseKey = communityKeys.forumSidebarThreads("srv_1")
     const retainedKey = communityKeys.forumSidebarRetained("srv_1", "forum_post")
     const metaKey = entryKey("srv_1", "text_thread")
-    const hintKey = communityKeys.forumOpenerHint("srv_1", "forum_opener")
     await seedCanonicalThread("srv_1", "text_parent", "text", "text_thread")
     capturedQueryClient.setQueryData(communityKeys.server("srv_1"), {
       id: "srv_1",
@@ -597,12 +596,10 @@ describe("useCommunityWs — channel.member_add/remove → invalidate rosters", 
     })
     capturedQueryClient.setQueryData(baseKey, forumSidebarFixture())
     capturedQueryClient.setQueryData(retainedKey, { id: "forum_post" })
-    capturedQueryClient.setQueryData(hintKey, { id: "forum_opener", content: "Forum title" })
     const before = {
       base: capturedQueryClient.getQueryData(baseKey),
       retained: capturedQueryClient.getQueryData(retainedKey),
       meta: capturedQueryClient.getQueryData(metaKey),
-      hint: capturedQueryClient.getQueryData(hintKey),
     }
 
     await act(async () => { await capturedOnMessage!(currentCommunityEventFixture({
@@ -616,7 +613,6 @@ describe("useCommunityWs — channel.member_add/remove → invalidate rosters", 
     expect(capturedQueryClient.getQueryState(baseKey)?.isInvalidated).toBe(true)
     expect(capturedQueryClient.getQueryData(retainedKey)).toBe(before.retained)
     expect(capturedQueryClient.getQueryData(metaKey)).toBe(before.meta)
-    expect(capturedQueryClient.getQueryData(hintKey)).toBe(before.hint)
 
     getCapturedRuntime().ui.actions.setCurrentChannelId("text_thread")
     await seedCanonicalFocusedChannel({
@@ -634,7 +630,6 @@ describe("useCommunityWs — channel.member_add/remove → invalidate rosters", 
     expect(capturedQueryClient.getQueryState(baseKey)?.isInvalidated).toBe(true)
     expect(capturedQueryClient.getQueryData(retainedKey)).toBe(before.retained)
     expect(capturedQueryClient.getQueryData(metaKey)).toBe(before.meta)
-    expect(capturedQueryClient.getQueryData(hintKey)).toBe(before.hint)
     expect(readCurrentCommunityChannelMeta(capturedQueryClient)?.name).toBe("Private title")
     expect(hasCanonicalChannelAccess("text_thread", "u_me")).toBe(true)
     expect(hasCanonicalChannelNotify("text_thread", "u_me")).toBe(false)

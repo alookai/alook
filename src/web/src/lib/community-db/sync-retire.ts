@@ -16,38 +16,6 @@ function pruneInboxCaches(
   channelIds: ReadonlySet<string>,
   serverId: string | null,
 ) {
-  queryClient.setQueryData<{
-    friendRequests: unknown[]
-    servers: Array<{
-      serverId: string
-      channels: Array<{ channelId: string; children: Array<{ channelId: string }> }>
-    }>
-    dms: Array<{ channelId: string }>
-  } | undefined>(communityKeys.inboxUnreads(), (current) => {
-    if (!current) return current
-    const servers = current.servers.flatMap((server) => {
-      if (serverId && server.serverId === serverId) return []
-      const channels = server.channels.flatMap((channel) => {
-        if (channelIds.has(channel.channelId)) return []
-        const children = channel.children.filter((child) => !channelIds.has(child.channelId))
-        return [{ ...channel, children }]
-      })
-      return channels.length > 0 ? [{ ...server, channels }] : []
-    })
-    return {
-      ...current,
-      servers,
-      dms: current.dms.filter((dm) => !channelIds.has(dm.channelId)),
-    }
-  })
-  queryClient.setQueryData<{
-    mentions: Array<{ channelId?: string; serverId?: string }>
-  } | undefined>(communityKeys.inboxMentions(), (current) => current ? {
-    ...current,
-    mentions: current.mentions.filter((entry) => (
-      !entry.channelId || !channelIds.has(entry.channelId)
-    ) && (!serverId || entry.serverId !== serverId)),
-  } : current)
   const markedKey = communityKeys.inboxMarked()
   const markedQuery = queryClient.getQueryCache().find({ queryKey: markedKey, exact: true })
   const marked = markedQuery?.state.data as {
@@ -134,7 +102,7 @@ function clearChannelTransientState(
     if (key[0] !== "community" || key[1] === "db") return false
     if ((key[1] === "channel" || key[1] === "dm") && channelIds.has(String(key[2]))) return true
     if (key[1] === "message-context" && channelIds.has(String(key[3]))) return true
-    if (key[1] === "servers" && (!serverId || key[2] === serverId) && (key[3] === "channel-meta" || key[3] === "forum-sidebar-retained") && channelIds.has(String(key[4]))) return true
+    if (key[1] === "servers" && (!serverId || key[2] === serverId) && key[3] === "forum-sidebar-retained" && channelIds.has(String(key[4]))) return true
     const data = query.state.data as { channelId?: unknown; scope?: { channelId?: unknown } } | undefined
     return typeof data?.channelId === "string" && channelIds.has(data.channelId)
       || typeof data?.scope?.channelId === "string" && channelIds.has(data.scope.channelId)

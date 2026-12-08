@@ -37,9 +37,6 @@ vi.mock("@/lib/middleware/auth", () => ({
     userId: "u1",
   } }) },
 }))
-vi.mock("@/lib/middleware/helpers", () => ({
-  writeJSON: (data: unknown) => Response.json(data),
-}))
 
 import { GET } from "./route"
 

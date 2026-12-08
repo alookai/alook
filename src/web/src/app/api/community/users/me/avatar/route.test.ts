@@ -13,10 +13,6 @@ const mockEnsureAvatarAliasPresent = vi.fn()
 const mockScheduleAvatarMediaReconciliation = vi.fn()
 const mockFanOutIdentityUpdate = vi.fn()
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
 vi.mock("@/lib/auth", () => ({
@@ -25,24 +21,10 @@ vi.mock("@/lib/auth", () => ({
   })),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityBot: {
-        ...actual.queries.communityBot,
-        getBotOwnedBy: (...a: unknown[]) => mockGetBotOwnedBy(...a),
-      },
-      user: {
-        ...actual.queries.user,
-        publishHumanAvatar: (...a: unknown[]) => mockPublishHumanAvatar(...a),
-        getLiveHumanAvatarState: (...a: unknown[]) => mockGetLiveHumanAvatarState(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityBot: { getBotOwnedBy: (...a: unknown[]) => mockGetBotOwnedBy(...a) },
+  user: { publishHumanAvatar: (...a: unknown[]) => mockPublishHumanAvatar(...a), getLiveHumanAvatarState: (...a: unknown[]) => mockGetLiveHumanAvatarState(...a) },
+}))
 
 vi.mock("@/lib/community/upload", () => ({
   handleUserAvatarUpload: (...a: unknown[]) => mockHandleUserAvatarUpload(...a),
@@ -82,14 +64,6 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     } })
   } }),
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { POST } from "./route"
 

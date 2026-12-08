@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { useState } from "react"
 import { fn } from "storybook/test"
-import { Activity, Archive, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, AtSign, Ban, Bell, BellOff, Bookmark, Bot, Box, Brain, Bug, Calendar, CalendarDays, Camera, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUpIcon, CircleCheck, CircleDot, CircleAlert, PlusCircle, HelpCircle, CircleStop, Code2Icon, Copy, CreditCard, Database, Dices, DollarSign, Download, MoreHorizontal, MoreVertical, ExternalLink, Eye, File, FileImage, FileSpreadsheet, FileText, Folder, FolderLock, Gauge, Globe, Hash, Highlighter, HouseIcon, ImageIcon, ImageOff, ImagePlus, Inbox, InfoIcon, KeyRound, Link2, Link2Off, ListChevronsUpDown, ListFilter, Loader2, Lock, LockKeyhole, LogOut, Mail, MailWarning, Maximize, Maximize2, MessageSquare, MessageSquareLock, MessagesSquare, Minimize, MinusIcon, Monitor, MonitorDot, Moon, Network, Palette, Pause, Pencil, Pin, Play, Plus, Presentation, RefreshCw, Reply, RocketIcon, RotateCcw, Search, Settings, Share, Shield, Shuffle, Smartphone, Smile, SmilePlus, Square, Sun, Tag, Terminal, WrapText, Trash2, TriangleAlertIcon, Upload, User, UserMinus, UserPlus, UserRound, Users, UsersRound, Volume1, Volume2, VolumeX, WifiOff, X } from "@/components/icons/lucide"
+import { Activity, Archive, ArchiveRestore, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, AtSign, Ban, Bell, BellOff, Bookmark, Bot, Box, Brain, CalendarDays, Camera, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUpIcon, CircleCheck, CircleDot, CircleAlert, PlusCircle, HelpCircle, CircleStop, Code2Icon, Copy, CreditCard, Database, Dices, Download, MoreHorizontal, MoreVertical, ExternalLink, Eye, File, FileImage, FileSpreadsheet, FileText, Folder, FolderLock, Gauge, Globe, Hash, Highlighter, HouseIcon, ImageIcon, ImageOff, ImagePlus, Inbox, InfoIcon, KeyRound, Link2, Link2Off, ListChevronsUpDown, ListFilter, Loader2, Lock, LockKeyhole, LogOut, Mail, MailWarning, Maximize, Maximize2, MessageSquare, MessageSquareLock, MessagesSquare, Minimize, MinusIcon, Monitor, MonitorDot, Moon, Network, Palette, Pause, Pencil, Pin, Play, Plus, Presentation, RefreshCw, Reply, RocketIcon, RotateCcw, Search, Settings, Share, Shield, Shuffle, Smartphone, Smile, SmilePlus, Square, Sun, Tag, Terminal, WrapText, Trash2, TriangleAlertIcon, Upload, User, UserMinus, UserPlus, UserRound, Users, UsersRound, Volume1, Volume2, VolumeX, WifiOff, X } from "@/components/icons/lucide"
 import { BriefcaseBusinessIcon, FileCode2, FileWarning, FileAudio, FileVideo, MousePointer2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -27,8 +27,6 @@ const identities: { name: string; Icon: typeof Activity; animated: boolean; alia
   { name: "box", Icon: Box, animated: true, aliases: "Box" },
   { name: "brain", Icon: Brain, animated: true, aliases: "Brain" },
   { name: "briefcase-business", Icon: BriefcaseBusinessIcon, animated: false, aliases: "BriefcaseBusinessIcon" },
-  { name: "bug", Icon: Bug, animated: true, aliases: "Bug" },
-  { name: "calendar", Icon: Calendar, animated: true, aliases: "Calendar" },
   { name: "calendar-days", Icon: CalendarDays, animated: true, aliases: "CalendarDays" },
   { name: "camera", Icon: Camera, animated: true, aliases: "Camera" },
   { name: "chart-column", Icon: BarChart3, animated: true, aliases: "BarChart3" },
@@ -48,7 +46,6 @@ const identities: { name: string; Icon: typeof Activity; animated: boolean; alia
   { name: "credit-card", Icon: CreditCard, animated: true, aliases: "CreditCard" },
   { name: "database", Icon: Database, animated: true, aliases: "Database" },
   { name: "dices", Icon: Dices, animated: true, aliases: "Dices" },
-  { name: "dollar-sign", Icon: DollarSign, animated: true, aliases: "DollarSign" },
   { name: "download", Icon: Download, animated: true, aliases: "Download" },
   { name: "ellipsis", Icon: MoreHorizontal, animated: true, aliases: "MoreHorizontal" },
   { name: "ellipsis-vertical", Icon: MoreVertical, animated: true, aliases: "MoreVertical" },
@@ -70,7 +67,7 @@ const identities: { name: string; Icon: typeof Activity; animated: boolean; alia
   { name: "globe", Icon: Globe, animated: true, aliases: "Globe" },
   { name: "hash", Icon: Hash, animated: true, aliases: "Hash" },
   { name: "highlighter", Icon: Highlighter, animated: true, aliases: "Highlighter" },
-  { name: "house", Icon: HouseIcon, animated: true, aliases: "Home, HouseIcon" },
+  { name: "house", Icon: HouseIcon, animated: true, aliases: "HouseIcon" },
   { name: "image", Icon: ImageIcon, animated: true, aliases: "ImageIcon" },
   { name: "image-off", Icon: ImageOff, animated: true, aliases: "ImageOff" },
   { name: "image-plus", Icon: ImagePlus, animated: true, aliases: "ImagePlus" },

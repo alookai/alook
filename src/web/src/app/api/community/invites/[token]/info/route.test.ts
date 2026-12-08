@@ -13,27 +13,12 @@ const mockGetUsersByIds = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityInvite: {
-        getInviteByToken: (...a: unknown[]) => mockGetInviteByToken(...a),
-      },
-      communityServer: {
-        getServer: (...a: unknown[]) => mockGetServer(...a),
-      },
-      communityMember: {
-        countMembers: (...a: unknown[]) => mockCountMembers(...a),
-        listMembers: (...a: unknown[]) => mockListMembers(...a),
-      },
-      user: {
-        getUsersByIds: (...a: unknown[]) => mockGetUsersByIds(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityInvite: { getInviteByToken: (...a: unknown[]) => mockGetInviteByToken(...a) },
+  communityServer: { getServer: (...a: unknown[]) => mockGetServer(...a) },
+  communityMember: { countMembers: (...a: unknown[]) => mockCountMembers(...a), listMembers: (...a: unknown[]) => mockListMembers(...a) },
+  user: { getUsersByIds: (...a: unknown[]) => mockGetUsersByIds(...a) },
+}))
 
 // The route is `optionalAuthPolicy` (preview-first): it NEVER 401s on a missing
 // session — the handler runs either way, only `userId` differs. Two shapes:
@@ -51,14 +36,6 @@ vi.mock("@/lib/middleware/auth", () => ({
       : ({ context: { env: { DB: {} } } })
   } },
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { GET } from "./route"
 

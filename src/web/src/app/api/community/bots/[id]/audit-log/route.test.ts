@@ -3,23 +3,11 @@ import { NextRequest } from "next/server"
 
 const mockListOwnedBotActivityEvents = vi.fn()
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityBotAuditLog: {
-        listOwnedBotActivityEvents: (...a: unknown[]) => mockListOwnedBotActivityEvents(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityBotAuditLog: { listOwnedBotActivityEvents: (...a: unknown[]) => mockListOwnedBotActivityEvents(...a) },
+}))
 
 let isAuthed = true
 
@@ -38,14 +26,6 @@ vi.mock("@/lib/middleware/auth", () => ({
     } })
   } },
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { GET } from "./route"
 

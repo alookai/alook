@@ -11,20 +11,9 @@ vi.mock("@/lib/db", () => ({ getDb: () => ({}) }))
 vi.mock("@/lib/community/reaction-access", () => ({
   authorizeReaction: (...args: unknown[]) => mocks.authorize(...args),
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityReaction: {
-        ...actual.queries.communityReaction,
-        getReactionDetailsActors: (...args: unknown[]) => mocks.actors(...args),
-        getReactionDetailsActorsPage: (...args: unknown[]) => mocks.actorsPage(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityReaction: { getReactionDetailsActors: (...args: unknown[]) => mocks.actors(...args), getReactionDetailsActorsPage: (...args: unknown[]) => mocks.actorsPage(...args) },
+}))
 vi.mock("@/lib/middleware/community-actor", () => ({
   communityActorPolicy: () => ({ resolve: async (req: NextRequest) => {
     const bot = req.headers.get("authorization")?.startsWith("Bearer crk_")

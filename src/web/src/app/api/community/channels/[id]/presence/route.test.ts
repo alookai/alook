@@ -11,27 +11,12 @@ const mockFetch = vi.fn<(...args: unknown[]) => Promise<Response>>()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityChannel: {
-        resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a),
-      },
-      communityMembersResolver: {
-        resolveChannelContentRecipientUserIds: (...a: unknown[]) =>
-          mockResolveChannelContentRecipientUserIds(...a),
-      },
-      communityDm: {
-        getDMPeer: (...a: unknown[]) => mockGetDMPeer(...a),
-      },
-      communityFriendship: {
-        isBlocked: (...a: unknown[]) => mockIsBlocked(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityChannel: { resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a) },
+  communityMembersResolver: { resolveChannelContentRecipientUserIds: (...a: unknown[]) => mockResolveChannelContentRecipientUserIds(...a) },
+  communityDm: { getDMPeer: (...a: unknown[]) => mockGetDMPeer(...a) },
+  communityFriendship: { isBlocked: (...a: unknown[]) => mockIsBlocked(...a) },
+}))
 
 vi.mock("@/lib/middleware/auth", () => ({
   humanAuthPolicy: {
@@ -44,14 +29,6 @@ vi.mock("@/lib/middleware/auth", () => ({
     },
   },
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 const originalFetch = globalThis.fetch
 beforeEach(() => {

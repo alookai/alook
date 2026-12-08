@@ -16,18 +16,9 @@ vi.mock("@opennextjs/cloudflare", () => ({
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityBot: {
-        getBotOwnedBy: (...a: unknown[]) => mockGetBotOwnedBy(...a),
-        getLiveBotAvatar: (...a: unknown[]) => mockGetLiveBotAvatar(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityBot: { getBotOwnedBy: (...a: unknown[]) => mockGetBotOwnedBy(...a), getLiveBotAvatar: (...a: unknown[]) => mockGetLiveBotAvatar(...a) },
+}))
 
 vi.mock("@/lib/community/upload", () => ({
   handleBotAvatarUpload: (...a: unknown[]) => mockHandleBotAvatarUpload(...a),
@@ -63,14 +54,6 @@ vi.mock("@/lib/middleware/auth", () => ({
     } })
   } },
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { GET, POST } from "./route"
 

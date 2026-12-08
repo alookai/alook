@@ -2,6 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS } from "@alook/shared"
 import { fanOutToServerMembers } from "@/lib/community/fanout"
@@ -15,12 +16,8 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   const auth = await requireServerAdmin(db, serverId, ctx.userId)
   if (!auth.ok) return writeError(auth.error, auth.status)
 
-  let body: { categoryIds?: string[] }
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<{ categoryIds?: string[] }>(req)
+  if (bodyErr) return bodyErr
 
   if (!Array.isArray(body.categoryIds) || body.categoryIds.length === 0) {
     return writeError("categoryIds must be a non-empty array", 400)

@@ -118,7 +118,6 @@ describe("native friendship commands", () => {
     act(() => projectCommunityWsEventToDb(client, { type: "community:friend.request", friendship: { id: "c", requesterId: "u_c", addresseeId: "viewer", status: "pending", createdAt: "2026-09-27T00:00:00.000Z" } }))
     await act(async () => { held.reject(new Error("failed")); await pending })
     expect(ids()).toEqual(["a", "c"])
-    expect(client.getQueryData(communityKeys.inboxUnreads())).toBeUndefined()
   })
   it("never reconstructs an absent Friends transport after failure", async () => {
     await seed([incoming("a")], false); const held = hold(), rendered = mount(commands.useAcceptFriendRequest), pending = start(rendered.result.current.command, { friendshipId: "a" })

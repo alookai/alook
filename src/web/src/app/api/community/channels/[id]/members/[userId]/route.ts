@@ -2,14 +2,12 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
+import { resolveChannelLeaveTarget } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
-import { queries, WS_EVENTS, isGroupDm, isThread, isDmRef } from "@alook/shared"
+import { queries, WS_EVENTS, isGroupDm, isThread } from "@alook/shared"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
 import { requireChannelAccess } from "@/lib/community/permissions"
-import { resolveTargetForMember } from "@/lib/community/resolve-ref"
 import { postGroupDmSystemMessage } from "@/lib/community/group-dm"
-
-const REF_PLACEHOLDER_ID = "resolve"
 
 /**
  * Remove a member from a private access unit (channel).
@@ -20,31 +18,10 @@ const REF_PLACEHOLDER_ID = "resolve"
  *     another current creator remains out of scope.
  */
 export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }), async (req: NextRequest, ctx) => {
-  const pathChannelId = ctx.params?.id
-  const pathTargetUserId = ctx.params?.userId
-  if (!pathChannelId || !pathTargetUserId) return writeError("missing params", 400)
-
   const db = getPrimaryDb(ctx.env.DB)
-  let channelId = pathChannelId
-  let targetUserId = pathTargetUserId
-
-  if (ctx.actor.kind === "bot") {
-    if (pathChannelId !== REF_PLACEHOLDER_ID || pathTargetUserId !== "self") {
-      return writeError("bots may only leave themselves by channel ref", 403)
-    }
-    const ref = req.nextUrl.searchParams.get("ref")
-    if (!ref) return writeError("channel ref required", 400)
-    if (isDmRef(ref)) return writeError("DMs cannot be left", 400)
-    const resolved = await resolveTargetForMember(db, ctx.actor.userId, ref, {
-      createDmIfMissing: false,
-      createThreadIfMissing: false,
-      callerKind: "bot",
-    })
-    if ("error" in resolved) return writeError(resolved.message, resolved.error)
-    if (resolved.kind === "dm") return writeError("DMs cannot be left", 400)
-    channelId = resolved.channelId
-    targetUserId = ctx.actor.userId
-  }
+  const [target, targetErr] = await resolveChannelLeaveTarget(db, req, ctx.actor, ctx.params?.id, ctx.params?.userId)
+  if (targetErr) return targetErr
+  const { channelId, targetUserId } = target
 
   const access = await requireChannelAccess(db, channelId, ctx.actor.userId)
   if (!access.ok) return writeError(access.error, access.status)

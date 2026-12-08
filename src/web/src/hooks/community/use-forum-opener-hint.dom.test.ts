@@ -104,7 +104,7 @@ describe("useForumOpenerHint", () => {
       id: "opener-1", content: "Seeded", seq: 7, channelId: "forum-1",
     })))
     queryClient.setQueryData(
-      communityKeys.forumOpenerHint("server-1", "opener-1"),
+      ["community", "unrelated-opener-hint", "server-1", "opener-1"],
       { id: "opener-1", content: "Seeded" },
     )
     renderHook(() => useForumOpenerHint("server-1", "opener-1", true), {

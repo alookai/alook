@@ -65,15 +65,6 @@ vi.mock("@/lib/middleware/auth", () => ({
   } },
 }))
 
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server")
-  const actual = await vi.importActual<typeof import("@/lib/middleware/helpers")>("@/lib/middleware/helpers")
-  return {
-    ...actual,
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { GET, POST } from "./route"
 

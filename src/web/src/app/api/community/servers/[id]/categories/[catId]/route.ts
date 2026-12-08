@@ -2,6 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
 import {
   queries,
@@ -28,12 +29,8 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   // creation — flipping it would silently widen/tighten channel visibility, so
   // `private` is intentionally NOT accepted here (change it by recreating the
   // category).
-  let body: { name?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<{ name?: string }>(req)
+  if (bodyErr) return bodyErr
 
   const changes: { name?: string } = {}
   if (body.name !== undefined) {

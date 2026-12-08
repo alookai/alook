@@ -7,10 +7,9 @@ vi.mock("@/lib/middleware/community-actor", async () => ({
   ...await vi.importActual<typeof import("@/lib/middleware/community-actor")>("@/lib/middleware/community-actor"),
   communityActorPolicy: () => ({ resolve: async () => mocks.unauthenticated ? NextResponse.json({ error: "unauthorized" }, { status: 401 }) : { context: { env: { DB: {} }, actor: mocks.actor } } }),
 }));
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared");
-  return { ...actual, queries: { ...actual.queries, communityFeedback: { submitFeedback: (...args: unknown[]) => mocks.submit(...args) } } };
-});
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityFeedback: { submitFeedback: (...args: unknown[]) => mocks.submit(...args) },
+}));
 import { POST } from "./route";
 const request = (body: unknown) => new NextRequest("http://local/api/community/platform/feedback", { method: "POST", body: JSON.stringify(body) });
 beforeEach(() => {
@@ -50,7 +49,6 @@ describe("bot feedback API", () => {
     await expect(POST(request({ text: "feedback" }))).rejects.toThrow("storage unavailable");
   });
 });
-
 
 it("shares quota by authenticated owner across bots and keeps other owners separate", async () => {
   await POST(request({ text: "first" }));

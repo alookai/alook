@@ -2,13 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: {
-    resolve: async () => ({
-      context: { env: { DB: {} }, userId: "user_1" },
-    }),
-  },
-}))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "user_1" }))
 
 const mockRequireMessageSurfaceAccess = vi.fn()
 const mockListFollowingBotsForChannel = vi.fn()
@@ -17,19 +11,9 @@ vi.mock("@/lib/community/permissions", () => ({
   requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityBotFollow: {
-        ...actual.queries.communityBotFollow,
-        listFollowingBotsForChannel: (...args: unknown[]) => mockListFollowingBotsForChannel(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityBotFollow: { listFollowingBotsForChannel: (...args: unknown[]) => mockListFollowingBotsForChannel(...args) },
+}))
 
 import { GET } from "./route"
 

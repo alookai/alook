@@ -128,7 +128,6 @@ describe.each(["text", "forum"] as const)("%s canonical thread scope eviction", 
         return new Promise<typeof preview>((resolve) => { release = resolve })
       },
     }).catch(() => undefined)
-    expect(capturedQueryClient.getQueryState(communityKeys.channelMeta("server", "preview_child"))).toBeUndefined()
     expect(getCapturedRuntime().ws.get().channelAccessScopes.has("preview_child")).toBe(false)
     const apiCalls = getCommunityApiFetchMock().mock.calls.length
     const retireDisk = vi.spyOn(getCommunityDbRegistry(capturedQueryClient)!, "retireReadingDisk")
@@ -183,10 +182,6 @@ it("cancels an unresolved parent thread list before its child rows can arrive", 
 it("preserves readable previews when leaving only a thread's notify membership", async () => {
   await mountHook({ viewerUserId: "u_me" })
   seedThreads("server", "parent", ["preview_child"], "text")
-  capturedQueryClient.setQueryData(communityKeys.channelMeta("server", "preview_child"), {
-    id: "preview_child", type: "thread", parentChannelId: "parent",
-    verifiedEpoch: getCapturedRuntime().ws.get().accessEpoch,
-  })
   const key = communityKeys.messageContext("channel", "preview_child", 1)
   capturedQueryClient.setQueryData(key, preview)
 

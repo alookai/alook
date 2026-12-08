@@ -24,26 +24,10 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/community/resolve-message-ref", () => ({
   resolveMessageRefForBot: (...args: unknown[]) => mockResolve(...args),
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        getChannelType: (...args: unknown[]) => mockGetChannelType(...args),
-      },
-      communityMessageMark: {
-        ...actual.queries.communityMessageMark,
-        listOtherBotMarks: (...args: unknown[]) => mockOtherBotMarks(...args),
-        getMessageMark: (...args: unknown[]) => mockGetMessageMark(...args),
-        markMessage: (...args: unknown[]) => mockMarkMessage(...args),
-        unmarkMessage: (...args: unknown[]) => mockUnmarkMessage(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityChannel: { getChannelType: (...args: unknown[]) => mockGetChannelType(...args) },
+  communityMessageMark: { listOtherBotMarks: (...args: unknown[]) => mockOtherBotMarks(...args), getMessageMark: (...args: unknown[]) => mockGetMessageMark(...args), markMessage: (...args: unknown[]) => mockMarkMessage(...args), unmarkMessage: (...args: unknown[]) => mockUnmarkMessage(...args) },
+}))
 vi.mock("@/lib/community/forum-tag-operations", () => ({
   listForumTagsForActor: (...args: unknown[]) => mockListTags(...args),
   mutateForumTagsForActor: (...args: unknown[]) => mockMutateTags(...args),
@@ -373,7 +357,6 @@ describe("bot message property route", () => {
     expect(mockResolve).not.toHaveBeenCalled()
   })
 })
-
 
 describe("shared mark responses and note byte limit", () => {
   beforeEach(() => {

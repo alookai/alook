@@ -1,77 +1,43 @@
 import { channelResourceFixture, messageResourceFixture, serverResourceFixture, fullResourceBundleFixture } from "@/test/community-resource-fixtures";
+import { createJsonRequest } from "@/test/api-route-harness";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
+const {
+  mockReadBundle,
+  mockGetChannel,
+  mockGetChannelForMember,
+  mockGetMember,
+  mockGetMessage,
+  mockPinMessage,
+  mockListPins,
+  mockFanOut,
+} = vi.hoisted(() => ({
+  mockReadBundle: vi.fn(),
+  mockGetChannel: vi.fn(),
+  mockGetChannelForMember: vi.fn(),
+  mockGetMember: vi.fn(),
+  mockGetMessage: vi.fn(),
+  mockPinMessage: vi.fn(),
+  mockListPins: vi.fn(),
+  mockFanOut: vi.fn(),
 }));
 
-const mockReadBundle = vi.fn();
-vi.mock("@/lib/community/attention-resources.server", () => ({ readCommunityResourceBundle: (...args: unknown[]) => mockReadBundle(...args) }));
-const mockGetChannel = vi.fn();
-const mockGetChannelForMember = vi.fn();
-const mockGetMember = vi.fn();
-const mockGetMessage = vi.fn();
-const mockPinMessage = vi.fn();
-const mockListPins = vi.fn();
-const mockFanOut = vi.fn();
-
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }));
-
-// Keep the real isUniqueConstraintError; only stub the query functions.
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual("@alook/shared");
-  return {
-    ...actual,
-    queries: {
-      communityChannel: {
-        getChannel: (...a: unknown[]) => mockGetChannel(...a),
-        getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a),
-      },
-      communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a) },
-      communityMessage: { getMessage: (...a: unknown[]) => mockGetMessage(...a) },
-      communityPin: {
-        pinMessage: (...a: unknown[]) => mockPinMessage(...a),
-        listPins: (...a: unknown[]) => mockListPins(...a),
-      },
-    },
-  };
-});
-
-vi.mock("@/lib/community/fanout", () => ({
-  fanOutToChannel: (...a: unknown[]) => mockFanOut(...a),
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb());
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ env: {} }));
+vi.mock("@/lib/community/attention-resources.server", () => ({ readCommunityResourceBundle: mockReadBundle }));
+vi.mock("@/lib/community/fanout", () => ({ fanOutToChannel: mockFanOut }));
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityChannel: { getChannel: mockGetChannel, getChannelForMember: mockGetChannelForMember },
+  communityMember: { getMember: mockGetMember },
+  communityMessage: { getMessage: mockGetMessage },
+  communityPin: { pinMessage: mockPinMessage, listPins: mockListPins },
 }));
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: {}, userId: "u1", email: "u@t.com" } });
-  } },
-}));
-
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server");
-  const actual = await vi.importActual("@/lib/middleware/helpers");
-  return {
-    ...actual,
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  };
-});
 
 import { GET, POST } from "./route";
 
-function getReq() {
-  return new NextRequest("http://localhost/api/community/channels/c1/pins", { method: "GET" });
-}
-
-function postReq(messageId?: unknown) {
-  return new NextRequest("http://localhost/api/community/channels/c1/pins", {
-    method: "POST",
-    body: JSON.stringify(messageId === undefined ? {} : { messageId }),
-    headers: { "Content-Type": "application/json" },
-  });
-}
+const getReq = () => createJsonRequest("/api/community/channels/c1/pins", "GET");
+const postReq = (messageId?: unknown) => createJsonRequest("/api/community/channels/c1/pins", "POST", messageId === undefined ? {} : { messageId });
 const ctx = { params: { id: "c1" } } as any;
 
 describe("POST /api/community/channels/[id]/pins", () => {

@@ -1447,19 +1447,6 @@ describe("read coordinator", () => {
 
   it("publishes success only after the owned Inbox reconciliation settles", async () => {
     const queryClient = createOwnedClient()
-    const data = {
-      servers: [{
-        serverId: "s1",
-        channels: [{
-          channelId: "channel-1",
-          lastMessageAt: "2026-08-27T01:00:00.000Z",
-          hasDirectUnread: true,
-          children: [],
-        }],
-      }],
-      dms: [],
-    }
-    queryClient.setQueryData(communityKeys.inboxUnreads(), data)
     const target: InboxRowTarget = {
       kind: "channel-direct",
       identity: JSON.stringify(["channel-direct", "s1", "channel-1"]),
@@ -1503,7 +1490,6 @@ describe("read coordinator", () => {
     const work = flushPendingReadIntents(queryClient)
     await vi.waitFor(() => expect(reconcileAccountReadState).toHaveBeenCalled())
     expect(receipt).not.toHaveBeenCalled()
-    queryClient.setQueryData(communityKeys.inboxUnreads(), { servers: [], dms: [] })
     resolveReconciliation()
     await expect(work).resolves.toEqual({ consumed: true, cutoff: generation })
     expect(receipt).toHaveBeenCalledWith(expect.objectContaining({
@@ -1515,19 +1501,6 @@ describe("read coordinator", () => {
   it("publishes deferred and reconciliation-error receipts as deterministic rollback", async () => {
     const run = async (mode: "deferred" | "error") => {
       const queryClient = createOwnedClient()
-      const data = {
-        servers: [{
-          serverId: "s1",
-          channels: [{
-            channelId: "channel-1",
-            lastMessageAt: "2026-08-27T01:00:00.000Z",
-            hasDirectUnread: true,
-            children: [],
-          }],
-        }],
-        dms: [],
-      }
-      queryClient.setQueryData(communityKeys.inboxUnreads(), data)
       const target: InboxRowTarget = {
         kind: "channel-direct",
         identity: JSON.stringify(["channel-direct", "s1", "channel-1"]),

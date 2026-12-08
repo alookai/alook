@@ -10,13 +10,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: {
-    resolve: async () => ({
-      context: { env: { DB: {} }, userId: "u_gus", email: "gus@alook.test" },
-    }),
-  },
-}))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "u_gus", email: "gus@alook.test" }))
 vi.mock("@/lib/community/fanout", () => ({
   broadcastToUserSafe: (...args: unknown[]) => mocks.broadcastToUserSafe(...args),
 }))

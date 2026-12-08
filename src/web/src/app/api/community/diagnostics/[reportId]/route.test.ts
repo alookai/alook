@@ -5,31 +5,10 @@ const getForOwner = vi.fn();
 const timeoutPending = vi.fn();
 
 vi.mock("@/lib/db", () => ({ getDb: () => ({}) }));
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: NextRequest) => {
-
-    return ({ context: {
-      env: { DB: {} },
-      userId: "owner_1",
-      email: "owner@example.test",
-
-    } });
-  } },
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "owner_1", email: "owner@example.test" }));
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityDiagnosticReport: { getDiagnosticReportForOwner: (...args: unknown[]) => getForOwner(...args), timeoutPendingDiagnosticReport: (...args: unknown[]) => timeoutPending(...args) },
 }));
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared");
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityDiagnosticReport: {
-        ...actual.queries.communityDiagnosticReport,
-        getDiagnosticReportForOwner: (...args: unknown[]) => getForOwner(...args),
-        timeoutPendingDiagnosticReport: (...args: unknown[]) => timeoutPending(...args),
-      },
-    },
-  };
-});
 
 import { GET } from "./route";
 

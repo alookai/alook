@@ -1,58 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { NextRequest } from "next/server"
+import { createJsonRequest } from "@/test/api-route-harness"
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
+const { mockGetMember, mockCreateInvite, mockFanOut } = vi.hoisted(() => ({
+  mockGetMember: vi.fn(),
+  mockCreateInvite: vi.fn(),
+  mockFanOut: vi.fn(),
 }))
 
-const mockGetMember = vi.fn()
-const mockCreateInvite = vi.fn()
-const mockFanOut = vi.fn()
-
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
-
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a) },
-      communityInvite: {
-        createInvite: (...a: unknown[]) => mockCreateInvite(...a),
-      },
-    },
-  }
-})
-
-vi.mock("@/lib/community/fanout", () => ({
-  fanOutToServerMembers: (...a: unknown[]) => mockFanOut(...a),
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
+vi.mock("@/lib/community/fanout", () => ({ fanOutToServerMembers: mockFanOut }))
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMember: { getMember: mockGetMember },
+  communityInvite: { createInvite: mockCreateInvite },
 }))
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } })
-  } },
-}))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) =>
-      NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { POST } from "./route"
 
-function postReq(body: unknown = {}) {
-  return new NextRequest("http://localhost/api/community/servers/s1/invites", {
-    method: "POST",
-    body: JSON.stringify(body),
-    headers: { "Content-Type": "application/json" },
-  })
-}
+const postReq = (body: unknown = {}) => createJsonRequest("/api/community/servers/s1/invites", "POST", body)
 const ctx = { params: { id: "s1" } } as any
 
 describe("POST /api/community/servers/[id]/invites", () => {

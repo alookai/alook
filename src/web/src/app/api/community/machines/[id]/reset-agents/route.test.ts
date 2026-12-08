@@ -1,60 +1,23 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { NextRequest } from "next/server"
+import { createJsonRequest } from "@/test/api-route-harness"
 
-const mockGetMachineByIdForUser = vi.fn()
-const mockListBotsForMachine = vi.fn()
-const mockPushBatchResetToMachine = vi.fn()
-
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
+const { mockGetMachineByIdForUser, mockListBotsForMachine, mockPushBatchResetToMachine } = vi.hoisted(() => ({
+  mockGetMachineByIdForUser: vi.fn(),
+  mockListBotsForMachine: vi.fn(),
+  mockPushBatchResetToMachine: vi.fn(),
 }))
 
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
-
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityMachine: {
-        getMachineByIdForUser: (...a: unknown[]) => mockGetMachineByIdForUser(...a),
-      },
-      communityBot: {
-        listBotsForMachine: (...a: unknown[]) => mockListBotsForMachine(...a),
-      },
-    },
-  }
-})
-
-vi.mock("@/lib/community/bot-push", () => ({
-  pushBatchResetToMachine: (...a: unknown[]) => mockPushBatchResetToMachine(...a),
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: () => ctx?.actor ?? "owner_1" }))
+vi.mock("@/lib/community/bot-push", () => ({ pushBatchResetToMachine: mockPushBatchResetToMachine }))
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMachine: { getMachineByIdForUser: mockGetMachineByIdForUser },
+  communityBot: { listBotsForMachine: mockListBotsForMachine },
 }))
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: { DB: {} }, userId: ctx?.actor ?? "owner_1", email: "u@t.com" } })
-  } },
-}))
-
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server")
-  const actual = await vi.importActual<typeof import("@/lib/middleware/helpers")>("@/lib/middleware/helpers")
-  return {
-    ...actual,
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { POST } from "./route"
 
-function req() {
-  return new NextRequest("http://localhost/api/community/machines/mac_1/reset-agents", {
-    method: "POST",
-  })
-}
-
+const req = () => createJsonRequest("/api/community/machines/mac_1/reset-agents", "POST")
 const ctx = { params: { id: "mac_1" } } as any
 
 // Two bots bound to the machine — one with a configured model, one default —

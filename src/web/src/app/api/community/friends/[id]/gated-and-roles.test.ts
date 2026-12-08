@@ -18,26 +18,10 @@ const broadcastToUserSafe = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityFriendship: {
-        getFriendship: (...a: unknown[]) => getFriendship(...a),
-        findActive: (...a: unknown[]) => findActive(...a),
-        acceptRequest: (...a: unknown[]) => acceptRequest(...a),
-        rejectRequest: (...a: unknown[]) => rejectRequest(...a),
-        removeFriend: (...a: unknown[]) => removeFriend(...a),
-        cancelPendingRequest: (...a: unknown[]) => cancelPendingRequest(...a),
-      },
-      user: {
-        getUserInternal: (...a: unknown[]) => getUserInternal(...a),
-        getUserByNameAndDiscriminator: (...a: unknown[]) => getUserByNameAndDiscriminator(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityFriendship: { getFriendship: (...a: unknown[]) => getFriendship(...a), findActive: (...a: unknown[]) => findActive(...a), acceptRequest: (...a: unknown[]) => acceptRequest(...a), rejectRequest: (...a: unknown[]) => rejectRequest(...a), removeFriend: (...a: unknown[]) => removeFriend(...a), cancelPendingRequest: (...a: unknown[]) => cancelPendingRequest(...a) },
+  user: { getUserInternal: (...a: unknown[]) => getUserInternal(...a), getUserByNameAndDiscriminator: (...a: unknown[]) => getUserByNameAndDiscriminator(...a) },
+}))
 
 vi.mock("@/lib/middleware/auth", () => ({
   humanAuthPolicy: {
@@ -71,14 +55,6 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     },
   }),
 }))
-
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: (...a: unknown[]) => broadcastToUserSafe(...a) }))
 

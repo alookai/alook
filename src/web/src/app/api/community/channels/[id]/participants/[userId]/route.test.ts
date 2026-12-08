@@ -3,10 +3,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 import { decodeCommunityBrowserEvent } from "@alook/shared"
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 const mockResolveChannelAccessContext = vi.fn()
 const mockResolveTargetForMember = vi.fn()
 const mockParseRef = vi.hoisted(() => vi.fn())
@@ -55,14 +51,6 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     } })
   } }),
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { DELETE } from "./route"
 

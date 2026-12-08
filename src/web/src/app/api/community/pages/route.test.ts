@@ -14,22 +14,10 @@ vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: {
 } }))
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: (...args: unknown[]) => mocks.rate(...args) }))
 vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceCommunicationAccess: (...args: unknown[]) => mocks.communication(...args) }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return { ...actual, queries: { ...actual.queries,
-    communityPage: {
-      ...actual.queries.communityPage,
-      getReadablePage: (...args: unknown[]) => mocks.read(...args),
-      getOwnedPage: (...args: unknown[]) => mocks.own(...args),
-      createPageViewerTicket: (...args: unknown[]) => mocks.register(...args),
-      consumePageViewerTicket: (...args: unknown[]) => mocks.consume(...args),
-      getReadableResource: (...args: unknown[]) => mocks.access(...args),
-      getPageAccessContext: undefined,
-      listReadablePageChannels: async () => [{ channelId: "channel" }],
-    },
-    user: { getUserPublic: (...args: unknown[]) => mocks.user(...args) },
-  } }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityPage: { getReadablePage: (...args: unknown[]) => mocks.read(...args), getOwnedPage: (...args: unknown[]) => mocks.own(...args), createPageViewerTicket: (...args: unknown[]) => mocks.register(...args), consumePageViewerTicket: (...args: unknown[]) => mocks.consume(...args), getReadableResource: (...args: unknown[]) => mocks.access(...args), getPageAccessContext: undefined, listReadablePageChannels: async () => [{ channelId: "channel" }] },
+  user: { getUserPublic: (...args: unknown[]) => mocks.user(...args) },
+}))
 
 import { POST as viewer } from "./[id]/viewer-token/route"
 import { POST as exchange } from "./viewer-exchange/route"

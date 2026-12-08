@@ -1,11 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
-vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })) }))
-vi.mock("@/lib/db", () => ({
-  getDb: vi.fn(() => ({})),
-  getPrimaryDb: vi.fn(() => ({})),
-}))
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
 
 const mockResolveTargetForMember = vi.fn()
 const mockRequireMessageSurfaceAccess = vi.fn()
@@ -21,38 +17,11 @@ const mockBuildSetBotChannelFollowStatement = vi.fn()
 const mockBuildClearBotChannelFollowStatement = vi.fn()
 const mockGetFollowingBotPublicProfile = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityAgentInbox: {
-        ...actual.queries.communityAgentInbox,
-        getLatestSeqForScope: (...args: unknown[]) => mockGetLatestSeqForScope(...args),
-        hasDeliverableUnreadForAgentScope: (...args: unknown[]) => mockHasDeliverableUnreadForAgentScope(...args),
-        toAgentMessage: vi.fn(async (_db, row) => ({
-          seq: `#${row.seq ?? 1}`,
-          channel: row.channelRef ?? "/Alook#5620/gus-infra",
-          sender: "@Elwira#8700",
-          content: { text: row.content ?? "" },
-          time: "2026-12-04T06:00:00.000Z",
-        })),
-      },
-      communityReadState: {
-        ...actual.queries.communityReadState,
-        getReadState: (...args: unknown[]) => mockGetReadState(...args),
-      },
-      communityBotFollow: {
-        ...actual.queries.communityBotFollow,
-        hasBotChannelFollow: (...args: unknown[]) => mockHasBotChannelFollow(...args),
-        buildSetBotChannelFollowStatement: (...args: unknown[]) => mockBuildSetBotChannelFollowStatement(...args),
-        buildClearBotChannelFollowStatement: (...args: unknown[]) => mockBuildClearBotChannelFollowStatement(...args),
-        getFollowingBotPublicProfile: (...args: unknown[]) => mockGetFollowingBotPublicProfile(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityAgentInbox: { getLatestSeqForScope: (...args: unknown[]) => mockGetLatestSeqForScope(...args), hasDeliverableUnreadForAgentScope: (...args: unknown[]) => mockHasDeliverableUnreadForAgentScope(...args), toAgentMessage: vi.fn(async (_db, row) => ({ seq: `#${row.seq ?? 1}`, channel: row.channelRef ?? "/Alook#5620/gus-infra", sender: "@Elwira#8700", content: { text: row.content ?? "" }, time: "2026-12-04T06:00:00.000Z", })) },
+  communityReadState: { getReadState: (...args: unknown[]) => mockGetReadState(...args) },
+  communityBotFollow: { hasBotChannelFollow: (...args: unknown[]) => mockHasBotChannelFollow(...args), buildSetBotChannelFollowStatement: (...args: unknown[]) => mockBuildSetBotChannelFollowStatement(...args), buildClearBotChannelFollowStatement: (...args: unknown[]) => mockBuildClearBotChannelFollowStatement(...args), getFollowingBotPublicProfile: (...args: unknown[]) => mockGetFollowingBotPublicProfile(...args) },
+}))
 vi.mock("@/lib/community/resolve-ref", () => ({ resolveTargetForMember: (...args: unknown[]) => mockResolveTargetForMember(...args) }))
 vi.mock("@/lib/community/permissions", () => ({
   requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args),

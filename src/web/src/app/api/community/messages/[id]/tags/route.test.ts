@@ -9,39 +9,18 @@ const mockRequireChannelAccess = vi.fn()
 const mockFanOutToChannel = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMessage: { ...actual.queries.communityMessage, getMessage: (...args: unknown[]) => mockGetMessage(...args) },
-      communityChannel: { ...actual.queries.communityChannel, getThreadChannelByParentMessage: (...args: unknown[]) => mockGetThread(...args) },
-      communityMessageTag: {
-        ...actual.queries.communityMessageTag,
-        replaceMessageTags: (...args: unknown[]) => mockReplaceTags(...args),
-        listTagsForMessage: (...args: unknown[]) => mockListTags(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMessage: { getMessage: (...args: unknown[]) => mockGetMessage(...args) },
+  communityChannel: { getThreadChannelByParentMessage: (...args: unknown[]) => mockGetThread(...args) },
+  communityMessageTag: { replaceMessageTags: (...args: unknown[]) => mockReplaceTags(...args), listTagsForMessage: (...args: unknown[]) => mockListTags(...args) },
+}))
 vi.mock("@/lib/community/permissions", () => ({
   requireChannelAccess: (...args: unknown[]) => mockRequireChannelAccess(...args),
 }))
 vi.mock("@/lib/community/fanout", () => ({
   fanOutToChannel: (...args: unknown[]) => mockFanOutToChannel(...args),
 }))
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => ({ context: { env: { DB: {} }, userId: "u1" } }) },
-}))
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (error: string, status: number) => NextResponse.json({ error }, { status }),
-  }
-})
-
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
 import { PUT } from "./route"
 
 function request(tags: unknown) {

@@ -23,19 +23,12 @@ const mockGetUserInternal = vi.fn()
 const mockGetBotBinding = vi.fn()
 const mockListBlocked = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
-      user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
-      communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
-      communityFriendship: { listBlocked: (...a: unknown[]) => mockListBlocked(...a) },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
+  user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
+  communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
+  communityFriendship: { listBlocked: (...a: unknown[]) => mockListBlocked(...a) },
+}))
 
 vi.mock("@/lib/middleware/auth", () => ({
   resolveHumanAuth: async () => ({ context: { env: { DB: {} }, userId: "u_owner", email: "o@t.com" } }),

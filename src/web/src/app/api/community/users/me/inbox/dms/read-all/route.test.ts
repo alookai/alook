@@ -9,32 +9,13 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/db", () => ({
   getPrimaryDb: (...args: unknown[]) => mocks.getPrimaryDb(...args),
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityReadState: {
-        ...actual.queries.communityReadState,
-        markAllDmsRead: (...args: unknown[]) => mocks.markAll(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityReadState: { markAllDmsRead: (...args: unknown[]) => mocks.markAll(...args) },
+}))
 vi.mock("@/lib/community/fanout", () => ({
   broadcastToUserSafe: (...args: unknown[]) => mocks.broadcast(...args),
 }))
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => ({ context: {
-    env: { DB: {} },
-    userId: "u1",
-    email: "u@example.com",
-  } }) },
-}))
-vi.mock("@/lib/middleware/helpers", () => ({
-  writeJSON: (data: unknown) => Response.json(data),
-}))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ email: "u@example.com" }))
 
 import { POST } from "./route"
 

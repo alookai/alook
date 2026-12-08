@@ -8,28 +8,13 @@ const getChannelsByIds = vi.fn()
 const getServersByIds = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityBot: { getBotOwnedBy: (...args: unknown[]) => getBotOwnedBy(...args) },
-      communityAgentInbox: {
-        listAccessVisibleAnchorScopeForUser: (...args: unknown[]) =>
-          listAccessVisibleAnchorScopeForUser(...args),
-      },
-      communityMessageMark: {
-        listMarksForUser: (...args: unknown[]) => listMarksForUser(...args),
-      },
-      communityChannel: {
-        getChannelsByIds: (...args: unknown[]) => getChannelsByIds(...args),
-      },
-      communityServer: {
-        getServersByIds: (...args: unknown[]) => getServersByIds(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityBot: { getBotOwnedBy: (...args: unknown[]) => getBotOwnedBy(...args) },
+  communityAgentInbox: { listAccessVisibleAnchorScopeForUser: (...args: unknown[]) => listAccessVisibleAnchorScopeForUser(...args) },
+  communityMessageMark: { listMarksForUser: (...args: unknown[]) => listMarksForUser(...args) },
+  communityChannel: { getChannelsByIds: (...args: unknown[]) => getChannelsByIds(...args) },
+  communityServer: { getServersByIds: (...args: unknown[]) => getServersByIds(...args) },
+}))
 
 let isAuthed = true
 vi.mock("@/lib/middleware/auth", () => ({
@@ -41,15 +26,6 @@ vi.mock("@/lib/middleware/auth", () => ({
     return ({ context: { env: { DB: {} }, userId: "owner_1" } })
   } },
 }))
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown) => NextResponse.json(data),
-    writeError: (message: string, status: number) =>
-      NextResponse.json({ error: message }, { status }),
-  }
-})
-
 import { GET } from "./route"
 
 const request = () => new NextRequest("http://localhost/api/community/bots/bot_1/marks")

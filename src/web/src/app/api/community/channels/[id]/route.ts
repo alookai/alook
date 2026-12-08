@@ -2,6 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import {
   queries,
@@ -49,12 +50,8 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   if (!access.value.canManage) return writeError("forbidden", 403)
 
   const isGroup = isGroupDm(channel.type)
-  let body: { name?: unknown; topic?: string; categoryId?: string | null }
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<{ name?: unknown; topic?: string; categoryId?: string | null }>(req)
+  if (bodyErr) return bodyErr
 
   const changes: { name?: string | null; topic?: string; categoryId?: string | null } = {}
   if (body.name !== undefined) {

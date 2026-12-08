@@ -9,17 +9,10 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: mocks.getPrimaryDb }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMember: { getMember: mocks.getMember },
-      communityChannel: { listServerChannelDirectoryForAdmin: mocks.listDirectory },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMember: { getMember: mocks.getMember },
+  communityChannel: { listServerChannelDirectoryForAdmin: mocks.listDirectory },
+}))
 vi.mock("@/lib/middleware/community-actor", async () => {
   const actual = await vi.importActual<typeof import("@/lib/middleware/community-actor")>("@/lib/middleware/community-actor")
   return {

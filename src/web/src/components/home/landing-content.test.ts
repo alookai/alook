@@ -8,7 +8,6 @@ import staticContractInput4 from "../community/channels/dm-header.tsx?raw"
 import staticContractInput5 from "./homepage-faq.tsx?raw"
 import staticContractInput6 from "./landing-testimonials.tsx?raw"
 import staticContractInput8 from "../../app/(home)/page.tsx?raw"
-import staticContractInput9 from "../../app/landing-legacy/page.tsx?raw"
 import staticContractInput10 from "../../app/layout.tsx?raw"
 import staticContractInput11 from "../../lib/seo/site-metadata.ts?raw"
 import staticContractInput12 from "../../app/(auth)/layout.tsx?raw"
@@ -145,16 +144,11 @@ describe("landing content contract", () => {
     expect(faqSource).toContain("<summary>")
   })
 
-  it("keeps public and legacy routes plus cross-platform brand metadata aligned", () => {
+  it("keeps the public root route and cross-platform brand metadata aligned", () => {
     const rootRoute = staticContractInput8
-    const legacyRoute = staticContractInput9
     expect(rootRoute).toContain("<SessionLandingPage />")
     expect(rootRoute).not.toContain("getSession")
     expect(rootRoute).toContain('path: "/"')
-    expect(legacyRoute).toContain("HomePage")
-    expect(legacyRoute).toContain("getSession")
-    expect(legacyRoute).toContain("index: false")
-    expect(legacyRoute).toContain("follow: false")
     expect(BRAND_SLOGAN).toBe("Multi-Agent Collaboration for Team and Friends")
     expect(BRAND_TITLE).toBe("Alook | Multi-Agent Collaboration for Team and Friends")
     expect(BRAND_DESCRIPTION).toContain("agents you already use")

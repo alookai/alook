@@ -26,24 +26,13 @@ vi.mock("@/lib/middleware/community-actor", async () => {
     }),
   }
 })
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      user: { ...actual.queries.user, getUserPublic: async () => ({ name: "Owner", discriminator: "0001" }) },
-      communityBotCreation: {
-        ...actual.queries.communityBotCreation,
-        decideCreationRequest: (...args: unknown[]) => mocks.decide(...args),
-        getCreationRequest: (...args: unknown[]) => mocks.get(...args),
-      },
-      communityFriendship: { ensureNewSiblingBotFriendships: (...args: unknown[]) => mocks.connect(...args) },
-      communityDm: { createOrGetDM: (...args: unknown[]) => mocks.createOrGetDM(...args) },
-      communityBot: { ...actual.queries.communityBot, getBotWakeContext: (...args: unknown[]) => mocks.getBotWakeContext(...args) },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  user: { getUserPublic: async () => ({ name: "Owner", discriminator: "0001" }) },
+  communityBotCreation: { decideCreationRequest: (...args: unknown[]) => mocks.decide(...args), getCreationRequest: (...args: unknown[]) => mocks.get(...args) },
+  communityFriendship: { ensureNewSiblingBotFriendships: (...args: unknown[]) => mocks.connect(...args) },
+  communityDm: { createOrGetDM: (...args: unknown[]) => mocks.createOrGetDM(...args) },
+  communityBot: { getBotWakeContext: (...args: unknown[]) => mocks.getBotWakeContext(...args) },
+}))
 vi.mock("@/lib/community/bot-push", () => ({ pushBotEventToMachine: (...args: unknown[]) => mocks.push(...args) }))
 vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: (...args: unknown[]) => mocks.broadcast(...args) }))
 

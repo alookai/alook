@@ -33,23 +33,13 @@ const mockGetBotBinding = vi.fn()
 const mockListUserServers = vi.fn()
 const mockListEligibleUnreadServerIds = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
-      user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
-      communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
-      communityServer: { listUserServers: (...a: unknown[]) => mockListUserServers(...a) },
-      communityInbox: {
-        ...actual.queries.communityInbox,
-        listEligibleUnreadServerIds: (...a: unknown[]) => mockListEligibleUnreadServerIds(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMachine: { findActiveAgentRunnerKeyByBearer: (...a: unknown[]) => mockFindActiveAgentRunnerKeyByBearer(...a) },
+  user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
+  communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
+  communityServer: { listUserServers: (...a: unknown[]) => mockListUserServers(...a) },
+  communityInbox: { listEligibleUnreadServerIds: (...a: unknown[]) => mockListEligibleUnreadServerIds(...a) },
+}))
 
 // serverIconUrl reads the row; keep it a passthrough so we assert on ids/names.
 vi.mock("@/lib/community/storage", () => ({

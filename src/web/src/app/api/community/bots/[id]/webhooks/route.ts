@@ -13,6 +13,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"
+import { validateWebhookSecretFlags } from "@/lib/middleware/route-guards"
 import {
   buildBotWebhookUrl,
   encryptBotWebhookSecret,
@@ -73,14 +74,8 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   if (parseErr) return parseErr
 
   const meta = BOT_WEBHOOK_PROVIDER_META[body.provider]
-  if (meta.category === "webhook") {
-    if (meta.secretMode !== "optional" && body.requireSecret === false) {
-      return writeError(`${meta.label} webhooks require a signing secret`, 400)
-    }
-    if (meta.secretMode === "generated" && body.signingSecret !== undefined) {
-      return writeError(`${meta.label} webhooks use a generated signing secret`, 400)
-    }
-  }
+  const secretErr = validateWebhookSecretFlags(meta, body)
+  if (secretErr) return secretErr
 
   const rawToken = newBotWebhookToken()
   const tokenHash = await hashBotWebhookToken(rawToken)

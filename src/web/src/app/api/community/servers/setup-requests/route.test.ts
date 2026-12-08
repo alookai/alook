@@ -16,22 +16,10 @@ vi.mock("@/lib/middleware/community-actor", async () => {
   const actual = await vi.importActual<typeof import("@/lib/middleware/community-actor")>("@/lib/middleware/community-actor")
   return { ...actual, communityActorPolicy: () => ({ resolve: async () => ({ context: { env: { DB: {} }, actor: mocks.actor } }) }) }
 })
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      user: { ...actual.queries.user, getUserPublic: async () => ({ name: "Owner", discriminator: "0001" }) },
-      communityServerSetup: {
-        ...actual.queries.communityServerSetup,
-        submitServerSetupRequest: (...args: unknown[]) => mocks.submit(...args),
-        getServerSetupRequest: (...args: unknown[]) => mocks.get(...args),
-        decideServerSetupRequest: (...args: unknown[]) => mocks.decide(...args),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  user: { getUserPublic: async () => ({ name: "Owner", discriminator: "0001" }) },
+  communityServerSetup: { submitServerSetupRequest: (...args: unknown[]) => mocks.submit(...args), getServerSetupRequest: (...args: unknown[]) => mocks.get(...args), decideServerSetupRequest: (...args: unknown[]) => mocks.decide(...args) },
+}))
 vi.mock("@/lib/community/message-dispatcher", () => ({ dispatchCommittedMessage: (...args: unknown[]) => mocks.dispatch(...args) }))
 vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: (...args: unknown[]) => mocks.broadcast(...args) }))
 vi.mock("@/lib/community/server-setup.server", async () => ({

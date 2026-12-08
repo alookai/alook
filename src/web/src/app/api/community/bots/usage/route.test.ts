@@ -4,41 +4,13 @@ import { NextRequest } from "next/server"
 const mockListBotsForOwner = vi.fn()
 const mockGetBotDailyTokenUsageForOwner = vi.fn()
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityBot: {
-        ...actual.queries.communityBot,
-        listBotsForOwner: (...args: unknown[]) => mockListBotsForOwner(...args),
-        getBotDailyTokenUsageForOwner: (...args: unknown[]) => mockGetBotDailyTokenUsageForOwner(...args),
-      },
-    },
-  }
-})
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: {
-    resolve: async () => ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } }),
-  },
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityBot: { listBotsForOwner: (...args: unknown[]) => mockListBotsForOwner(...args), getBotDailyTokenUsageForOwner: (...args: unknown[]) => mockGetBotDailyTokenUsageForOwner(...args) },
 }))
 
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = await import("next/server")
-  const actual = await vi.importActual<typeof import("@/lib/middleware/helpers")>("@/lib/middleware/helpers")
-  return {
-    ...actual,
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-  }
-})
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
 
 import { GET } from "./route"
 import { tokenUsageDayWindow } from "@/lib/community/bots.server"

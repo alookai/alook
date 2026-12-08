@@ -1,55 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
-const mockMarkAllServerChannelsRead = vi.fn()
-const mockListVisibleChannelIds = vi.fn()
-const mockBroadcastToUserSafe = vi.fn()
-const mockGetPrimaryDb = vi.fn(() => ({ kind: "primary-db" }))
-
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
+const { mockMarkAllServerChannelsRead, mockListVisibleChannelIds, mockBroadcastToUserSafe, mockGetPrimaryDb } = vi.hoisted(() => ({
+  mockMarkAllServerChannelsRead: vi.fn(),
+  mockListVisibleChannelIds: vi.fn(),
+  mockBroadcastToUserSafe: vi.fn(),
+  mockGetPrimaryDb: vi.fn(() => ({ kind: "primary-db" })),
 }))
 
-vi.mock("@/lib/db", () => ({
-  getPrimaryDb: (...args: unknown[]) => mockGetPrimaryDb(...args),
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb({ getPrimaryDb: mockGetPrimaryDb }))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
+vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: mockBroadcastToUserSafe }))
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityReadState: { markAllServerChannelsRead: mockMarkAllServerChannelsRead },
+  communityChannel: { listVisibleChannelIdsForUser: mockListVisibleChannelIds },
 }))
-
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityReadState: {
-        ...actual.queries.communityReadState,
-        markAllServerChannelsRead: (...args: unknown[]) => mockMarkAllServerChannelsRead(...args),
-      },
-      communityChannel: {
-        ...actual.queries.communityChannel,
-        listVisibleChannelIdsForUser: (...args: unknown[]) => mockListVisibleChannelIds(...args),
-      },
-    },
-  }
-})
-
-vi.mock("@/lib/community/fanout", () => ({
-  broadcastToUserSafe: (...args: unknown[]) => mockBroadcastToUserSafe(...args),
-}))
-
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => {
-
-    return ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } })
-  } },
-}))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { POST } from "./route"
 

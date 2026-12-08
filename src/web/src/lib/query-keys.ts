@@ -17,10 +17,8 @@ export const communityKeys = {
   all: ["community"] as const,
   forumPostCounts: (serverId: string) => [...communityKeys.all, "forum-post-counts", serverId] as const,
   selfProfile: () => [...communityKeys.all, "self-profile"] as const,
-  communityDb: (accountId: string) =>
-    [...communityKeys.all, "db", accountId] as const,
   communityDbCollection: (accountId: string, collection: string) =>
-    [...communityKeys.communityDb(accountId), collection] as const,
+    [...communityKeys.all, "db", accountId, collection] as const,
 
   // ── Servers ──────────────────────────────────────────────────────────────
   servers: () => [...communityKeys.all, "servers"] as const,
@@ -34,20 +32,8 @@ export const communityKeys = {
     [...communityKeys.servers(), serverId] as const,
   forumSidebarThreads: (serverId: string) =>
     [...communityKeys.server(serverId), "forum-sidebar-base"] as const,
-  forumSidebarRetainedRoot: (serverId: string) =>
-    [...communityKeys.server(serverId), "forum-sidebar-retained"] as const,
   forumSidebarRetained: (serverId: string, childId: string) =>
-    [...communityKeys.forumSidebarRetainedRoot(serverId), childId] as const,
-  channelMetaRoot: (serverId: string) =>
-    [...communityKeys.server(serverId), "channel-meta"] as const,
-  channelMeta: (_serverId: string | null, channelId: string) =>
-    [...communityKeys.all, "channel", channelId, "metadata"] as const,
-  forumOpenerHintRoot: (serverId: string) =>
-    [...communityKeys.server(serverId), "forum-opener-hint"] as const,
-  forumOpenerHint: (serverId: string, messageId: string) =>
-    [...communityKeys.forumOpenerHintRoot(serverId), messageId] as const,
-  forumSidebarUnreadFallbacks: (serverId: string) =>
-    [...communityKeys.server(serverId), "forum-sidebar-unread-fallbacks"] as const,
+    [...communityKeys.server(serverId), "forum-sidebar-retained", childId] as const,
 
   // ── Server-scoped resources ─────────────────────────────────────────────
   members: (serverId: string) =>
@@ -132,8 +118,6 @@ export const communityKeys = {
 
   // ── Inbox ───────────────────────────────────────────────────────────────
   inbox: () => [...communityKeys.all, "inbox"] as const,
-  inboxUnreads: () => [...communityKeys.inbox(), "unreads"] as const,
-  inboxMentions: () => [...communityKeys.inbox(), "mentions"] as const,
   // Per-user saved ("marked") messages, cross-channel newest-first. Nested
   // under inbox() so the WS reconciliation `invalidateQueries({ queryKey:
   // communityKeys.inbox() })` refreshes it alongside the other feeds.

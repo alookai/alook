@@ -2,6 +2,7 @@ import { NextRequest } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
 import { MAX_GROUP_DM_MEMBERS, WS_EVENTS, queries } from "@alook/shared"
 import { broadcastToUserSafe } from "@/lib/community/fanout"
@@ -16,12 +17,8 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   const rejected = rejectBot(ctx.actor)
   if (rejected) return rejected
 
-  let body: { memberIds?: unknown; name?: unknown }
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<{ memberIds?: unknown; name?: unknown }>(req)
+  if (bodyErr) return bodyErr
 
   if (!Array.isArray(body.memberIds) || body.memberIds.some((id) => typeof id !== "string")) {
     return writeError("memberIds must be an array of user ids", 400)

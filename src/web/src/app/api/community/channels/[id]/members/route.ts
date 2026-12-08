@@ -2,6 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest, NextResponse } from "next/server"
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS, isGroupDm, isThread, isDmRef, MAX_GROUP_DM_MEMBERS, formatHandle, withD1Retry } from "@alook/shared"
 import type { CommunityCliServerMember as ServerMember } from "@alook/shared"
@@ -84,12 +85,8 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   const channel = access.value.channel
 
   if (isGroupDm(channel.type)) {
-    let body: { userId?: unknown; userIds?: unknown }
-    try {
-      body = await req.json()
-    } catch {
-      return writeError("invalid request body", 400)
-    }
+    const [body, bodyErr] = await parseJsonBody<{ userId?: unknown; userIds?: unknown }>(req)
+    if (bodyErr) return bodyErr
     const rawIds: string[] = Array.isArray(body.userIds)
       ? body.userIds.filter((x): x is string => typeof x === "string")
       : typeof body.userId === "string"
@@ -163,12 +160,8 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
     return writeError("channel is not in a private category", 400)
   }
 
-  let body: { userId?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<{ userId?: string }>(req)
+  if (bodyErr) return bodyErr
   const targetUserId = body.userId
   if (!targetUserId || typeof targetUserId !== "string") {
     return writeError("userId is required", 400)

@@ -1,47 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { NextRequest } from "next/server"
+import { createJsonRequest } from "@/test/api-route-harness"
 
-const mockSetBotActive = vi.fn()
-const mockGetUserPublic = vi.fn()
-const mockIsBotOnline = vi.fn()
-const mockPushBotEventToMachine = vi.fn()
-const mockFanOutPresenceUpdate = vi.fn()
-const mockLogWarn = vi.fn()
+const { mockSetBotActive, mockGetUserPublic, mockIsBotOnline, mockPushBotEventToMachine, mockFanOutPresenceUpdate, mockLogWarn } = vi.hoisted(() => ({
+  mockSetBotActive: vi.fn(),
+  mockGetUserPublic: vi.fn(),
+  mockIsBotOnline: vi.fn(),
+  mockPushBotEventToMachine: vi.fn(),
+  mockFanOutPresenceUpdate: vi.fn(),
+  mockLogWarn: vi.fn(),
+}))
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "owner_1", email: "owner@example.com" }))
+vi.mock("@/lib/community/bot-push", () => ({ pushBotEventToMachine: mockPushBotEventToMachine }))
+vi.mock("@/lib/community/fanout", () => ({ fanOutPresenceUpdate: mockFanOutPresenceUpdate }))
+vi.mock("@/lib/logger", () => ({ log: { warn: mockLogWarn } }))
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityBot: { setBotActive: mockSetBotActive },
+  communityMachine: { isBotOnline: mockIsBotOnline },
+  user: { getUserPublic: mockGetUserPublic },
 }))
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityBot: { setBotActive: (...args: unknown[]) => mockSetBotActive(...args) },
-      communityMachine: { isBotOnline: (...args: unknown[]) => mockIsBotOnline(...args) },
-      user: { getUserPublic: (...args: unknown[]) => mockGetUserPublic(...args) },
-    },
-  }
-})
-vi.mock("@/lib/community/bot-push", () => ({
-  pushBotEventToMachine: (...args: unknown[]) => mockPushBotEventToMachine(...args),
-}))
-vi.mock("@/lib/community/fanout", () => ({
-  fanOutPresenceUpdate: (...args: unknown[]) => mockFanOutPresenceUpdate(...args),
-}))
-vi.mock("@/lib/logger", () => ({ log: { warn: (...args: unknown[]) => mockLogWarn(...args) } }))
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => ({ context: { env: { DB: {} }, userId: "owner_1", email: "owner@example.com" } }) },
-}))
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server")
-  const actual = await vi.importActual<typeof import("@/lib/middleware/helpers")>("@/lib/middleware/helpers")
-  return {
-    ...actual,
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { PATCH } from "./route"
 
@@ -56,12 +34,7 @@ const bot = {
   isActive: true,
 }
 
-function request(active: unknown) {
-  return new NextRequest("http://localhost/api/community/bots/bot_1/active", {
-    method: "PATCH",
-    body: JSON.stringify({ active }),
-  })
-}
+const request = (active: unknown) => createJsonRequest("/api/community/bots/bot_1/active", "PATCH", { active })
 
 describe("PATCH /api/community/bots/[id]/active", () => {
   beforeEach(() => {

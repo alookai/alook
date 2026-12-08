@@ -3,10 +3,6 @@ import { channelResourceFixture } from "@/test/community-resource-fixtures"
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 const mockCreateServerChannel = vi.fn()
 const mockCreateDm = vi.fn()
 const mockCreateThread = vi.fn()
@@ -33,14 +29,6 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     return ({ context: { env: { DB: {} }, actor } })
   } }),
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 vi.mock("@/lib/community/create-channels", () => ({
   createServerChannelForUser: (...a: unknown[]) => mockCreateServerChannel(...a),

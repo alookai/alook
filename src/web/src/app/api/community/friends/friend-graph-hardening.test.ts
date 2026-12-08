@@ -14,26 +14,10 @@ const getUserPublic = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityFriendship: {
-        getFriendship: (...a: unknown[]) => getFriendship(...a),
-        sendRequest: vi.fn(),
-        acceptRequest: vi.fn(),
-        rejectRequest: vi.fn(),
-        removeFriend: vi.fn(),
-        block: vi.fn(),
-        unblock: vi.fn(),
-        ownerDecideOnRow: vi.fn(),
-        isBlocked: vi.fn(),
-      },
-      user: { getUserPublic: (...a: unknown[]) => getUserPublic(...a), getUserInternal: vi.fn() },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityFriendship: { getFriendship: (...a: unknown[]) => getFriendship(...a), sendRequest: vi.fn(), acceptRequest: vi.fn(), rejectRequest: vi.fn(), removeFriend: vi.fn(), block: vi.fn(), unblock: vi.fn(), ownerDecideOnRow: vi.fn(), isBlocked: vi.fn() },
+  user: { getUserPublic: (...a: unknown[]) => getUserPublic(...a), getUserInternal: vi.fn() },
+}))
 
 // Inject a BOT ctx to trip the local assertion.
 vi.mock("@/lib/middleware/auth", () => ({
@@ -43,14 +27,6 @@ vi.mock("@/lib/middleware/auth", () => ({
     return ({ context: { env: {}, userId: "u_bot", email: "b@t.com", user: { isBot: true } } })
   } },
 }))
-
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: vi.fn() }))
 vi.mock("@/lib/community/permissions", () => ({ requireNotBlocked: vi.fn(async () => ({ ok: true })) }))

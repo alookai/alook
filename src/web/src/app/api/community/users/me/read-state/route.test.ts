@@ -22,16 +22,7 @@ vi.mock("@alook/shared", async () => {
     withD1Retry: (operation: () => unknown) => operation(),
   }
 })
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: any) => ({ context: {
-    env: { DB: {} },
-    userId: "u1",
-    email: "u@example.com",
-  } }) },
-}))
-vi.mock("@/lib/middleware/helpers", () => ({
-  writeJSON: (data: unknown) => Response.json(data),
-}))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ email: "u@example.com" }))
 
 import { GET } from "./route"
 

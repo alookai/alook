@@ -6,9 +6,7 @@ const pushRefresh = vi.fn()
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 vi.mock("@alook/shared", async (original) => ({ ...await original<typeof import("@alook/shared")>(), queries: { communityMachine: { getMachineByIdForUser: (...args: unknown[]) => getMachine(...args) } } }))
 vi.mock("@/lib/community/bot-push", () => ({ pushMachineRefresh: (...args: unknown[]) => pushRefresh(...args) }))
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (request: NextRequest) => ({ context: { env: { DB: {} }, userId: "owner", email: "owner@test.local" } }) },
-}))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "owner", email: "owner@test.local" }))
 
 import { POST } from "./route"
 const request = () => new NextRequest("http://localhost/api/community/machines/m/refresh", { method: "POST" })

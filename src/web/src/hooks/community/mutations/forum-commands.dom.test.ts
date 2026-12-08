@@ -335,8 +335,7 @@ describe("Native forum post deletion", () => {
   it("restores canonical post/sidebar and exact original ID windows on DELETE failure", async () => {
     const view = await setup()
     seedCommunityAttentionScope(view.client, { channelId: "p2", serverId: "server_1", seq: 1 })
-    view.client.setQueryData(communityKeys.channelMeta("server_1", "p2"), { id: "p2" })
-    const keys = [communityKeys.channelMessages("forum_1"), communityKeys.forumFeed("forum_1", null), communityKeys.forumSidebarThreads("server_1"), communityKeys.channelMeta("server_1", "p2")], before = keys.map((key) => view.client.getQueryData(key)), sidebar = getForumSidebarBase(view.client, "server_1")
+    const keys = [communityKeys.channelMessages("forum_1"), communityKeys.forumFeed("forum_1", null), communityKeys.forumSidebarThreads("server_1")], before = keys.map((key) => view.client.getQueryData(key)), sidebar = getForumSidebarBase(view.client, "server_1")
     const { held, request } = await begin(view, "remove")
     await waitFor(() => expect(view.view.result.current.channels.has("p2")).toBe(false))
     await act(async () => { held.reject(new Error("500")); await request })

@@ -1,33 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { NextRequest } from "next/server"
+import { createJsonRequest } from "@/test/api-route-harness"
 
-vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })) }))
-vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
+const { mockRequireMessageSurfaceAccess, mockGetMessagesByIdsInScope, mockListTagsForMessages } = vi.hoisted(() => ({
+  mockRequireMessageSurfaceAccess: vi.fn(),
+  mockGetMessagesByIdsInScope: vi.fn(),
+  mockListTagsForMessages: vi.fn(),
+}))
 
-const mockRequireMessageSurfaceAccess = vi.fn()
-const mockGetMessagesByIdsInScope = vi.fn()
-const mockListTagsForMessages = vi.fn()
-
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityMessage: { ...actual.queries.communityMessage, getMessagesByIdsInScope: (...args: unknown[]) => mockGetMessagesByIdsInScope(...args) },
-      communityMessageTag: { ...actual.queries.communityMessageTag, listTagsForMessages: (...args: unknown[]) => mockListTagsForMessages(...args) },
-    },
-  }
-})
-vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args) }))
-vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: async (req: any) => ({ context: { env: { DB: {} }, userId: "user_1" } }) } }))
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "user_1" }))
+vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceAccess: mockRequireMessageSurfaceAccess }))
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityMessage: { getMessagesByIdsInScope: mockGetMessagesByIdsInScope },
+  communityMessageTag: { listTagsForMessages: mockListTagsForMessages },
+}))
 
 import { POST } from "./route"
 
@@ -40,11 +26,7 @@ describe("POST /api/community/messages/tags/batch", () => {
   })
 
   it("reads tags only for message ids selected inside the authorized channel scope", async () => {
-    const response = await POST(new NextRequest("http://localhost/api/community/messages/tags/batch", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ channelId: "forum_1", messageIds: ["message_1", "foreign_message"] }),
-    }))
+    const response = await POST(createJsonRequest("/api/community/messages/tags/batch", "POST", { channelId: "forum_1", messageIds: ["message_1", "foreign_message"] }))
 
     expect(response.status).toBe(200)
     expect(mockGetMessagesByIdsInScope).toHaveBeenCalledWith(expect.anything(), ["message_1", "foreign_message"], { channelId: "forum_1" })

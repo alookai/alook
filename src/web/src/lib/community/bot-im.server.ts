@@ -273,6 +273,24 @@ export function verifyTelegramSecretToken(headerValue: string | null, expectedSe
   return constantTimeStringEqual(provided, expectedSecret)
 }
 
+async function telegramApiCall<T extends { ok?: boolean; description?: string }>(
+  botToken: string,
+  method: string,
+  init: RequestInit | undefined,
+  label: string,
+  fetchImpl: typeof fetch,
+): Promise<{ ok: true; json: T } | { ok: false; error: string }> {
+  const res = await fetchImpl(
+    `https://api.telegram.org/bot${encodeURIComponent(botToken)}/${method}`,
+    init,
+  )
+  const json = (await res.json().catch(() => null)) as T | null
+  if (!res.ok || !json?.ok) {
+    return { ok: false, error: json?.description || `Telegram ${label} failed (${res.status})` }
+  }
+  return { ok: true, json }
+}
+
 export async function registerTelegramWebhook(
   botToken: string,
   webhookUrl: string,
@@ -280,19 +298,17 @@ export async function registerTelegramWebhook(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; botUsername: string | null } | { ok: false; error: string }> {
   try {
-    const meRes = await fetchImpl(`https://api.telegram.org/bot${encodeURIComponent(botToken)}/getMe`)
-    const meJson = (await meRes.json().catch(() => null)) as {
-      ok?: boolean
-      description?: string
-      result?: { username?: string }
-    } | null
-    if (!meRes.ok || !meJson?.ok) {
-      return { ok: false, error: meJson?.description || `Telegram getMe failed (${meRes.status})` }
-    }
-    const botUsername = asString(meJson.result?.username)
-
-    const setRes = await fetchImpl(
-      `https://api.telegram.org/bot${encodeURIComponent(botToken)}/setWebhook`,
+    const me = await telegramApiCall<{ ok?: boolean; description?: string; result?: { username?: string } }>(
+      botToken,
+      "getMe",
+      undefined,
+      "getMe",
+      fetchImpl,
+    )
+    if (!me.ok) return me
+    const set = await telegramApiCall<{ ok?: boolean; description?: string }>(
+      botToken,
+      "setWebhook",
       {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -302,18 +318,11 @@ export async function registerTelegramWebhook(
           allowed_updates: ["message"],
         }),
       },
+      "setWebhook",
+      fetchImpl,
     )
-    const setJson = (await setRes.json().catch(() => null)) as {
-      ok?: boolean
-      description?: string
-    } | null
-    if (!setRes.ok || !setJson?.ok) {
-      return {
-        ok: false,
-        error: setJson?.description || `Telegram setWebhook failed (${setRes.status})`,
-      }
-    }
-    return { ok: true, botUsername }
+    if (!set.ok) return set
+    return { ok: true, botUsername: asString(me.json.result?.username) }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Telegram API unreachable" }
   }
@@ -357,124 +366,76 @@ export function parseTelegramInboundUpdate(
       : ""
   const text = rawText.trim()
   const media: ParsedInboundImMedia[] = []
+  const pushTgMedia = (
+    item: unknown,
+    spec: (obj: Record<string, unknown>) => {
+      kind: "image" | "file" | "audio" | "video"
+      filename: string
+      contentType: string
+    },
+  ) => {
+    if (!isRecord(item)) return
+    const fileId = asString(item.file_id)
+    if (!fileId) return
+    media.push({ platform: "telegram", fileId, size: asNumber(item.file_size), ...spec(item) })
+  }
 
   if (Array.isArray(msg.photo) && msg.photo.length > 0) {
-    const largest = msg.photo[msg.photo.length - 1]
-    if (isRecord(largest)) {
-      const fileId = asString(largest.file_id)
-      if (fileId) {
-        media.push({
-          platform: "telegram",
-          kind: "image",
-          fileId,
-          filename: "photo.jpg",
-          contentType: "image/jpeg",
-          size: asNumber(largest.file_size),
-        })
-      }
-    }
+    pushTgMedia(msg.photo[msg.photo.length - 1], () => ({
+      kind: "image",
+      filename: "photo.jpg",
+      contentType: "image/jpeg",
+    }))
   }
-  if (isRecord(msg.document)) {
-    const fileId = asString(msg.document.file_id)
-    if (fileId) {
-      const contentType = asString(msg.document.mime_type) ?? "application/octet-stream"
-      const filename = asString(msg.document.file_name) ?? `document.${extFromContentType(contentType)}`
-      media.push({
-        platform: "telegram",
-        kind: contentType.startsWith("image/") ? "image" : "file",
-        fileId,
-        filename,
-        contentType,
-        size: asNumber(msg.document.file_size),
-      })
+  pushTgMedia(msg.document, (d) => {
+    const contentType = asString(d.mime_type) ?? "application/octet-stream"
+    return {
+      kind: contentType.startsWith("image/") ? "image" : "file",
+      filename: asString(d.file_name) ?? `document.${extFromContentType(contentType)}`,
+      contentType,
     }
-  }
-  if (isRecord(msg.voice)) {
-    const fileId = asString(msg.voice.file_id)
-    if (fileId) {
-      const contentType = asString(msg.voice.mime_type) ?? "audio/ogg"
-      media.push({
-        platform: "telegram",
-        kind: "audio",
-        fileId,
-        filename: `voice.${extFromContentType(contentType, "ogg")}`,
-        contentType,
-        size: asNumber(msg.voice.file_size),
-      })
+  })
+  pushTgMedia(msg.voice, (v) => {
+    const contentType = asString(v.mime_type) ?? "audio/ogg"
+    return { kind: "audio", filename: `voice.${extFromContentType(contentType, "ogg")}`, contentType }
+  })
+  pushTgMedia(msg.audio, (a) => {
+    const contentType = asString(a.mime_type) ?? "audio/mpeg"
+    return {
+      kind: "audio",
+      filename: asString(a.file_name) ?? `audio.${extFromContentType(contentType, "mp3")}`,
+      contentType,
     }
-  }
-  if (isRecord(msg.audio)) {
-    const fileId = asString(msg.audio.file_id)
-    if (fileId) {
-      const contentType = asString(msg.audio.mime_type) ?? "audio/mpeg"
-      const filename = asString(msg.audio.file_name) ?? `audio.${extFromContentType(contentType, "mp3")}`
-      media.push({
-        platform: "telegram",
-        kind: "audio",
-        fileId,
-        filename,
-        contentType,
-        size: asNumber(msg.audio.file_size),
-      })
+  })
+  pushTgMedia(msg.video, (v) => {
+    const contentType = asString(v.mime_type) ?? "video/mp4"
+    return {
+      kind: "video",
+      filename: asString(v.file_name) ?? `video.${extFromContentType(contentType, "mp4")}`,
+      contentType,
     }
-  }
-  if (isRecord(msg.video)) {
-    const fileId = asString(msg.video.file_id)
-    if (fileId) {
-      const contentType = asString(msg.video.mime_type) ?? "video/mp4"
-      const filename = asString(msg.video.file_name) ?? `video.${extFromContentType(contentType, "mp4")}`
-      media.push({
-        platform: "telegram",
-        kind: "video",
-        fileId,
-        filename,
-        contentType,
-        size: asNumber(msg.video.file_size),
-      })
+  })
+  pushTgMedia(msg.video_note, () => ({
+    kind: "video",
+    filename: "video_note.mp4",
+    contentType: "video/mp4",
+  }))
+  pushTgMedia(msg.animation, (a) => {
+    const contentType = asString(a.mime_type) ?? "video/mp4"
+    return {
+      kind: contentType.startsWith("image/") ? "image" : "video",
+      filename: asString(a.file_name) ?? `animation.${extFromContentType(contentType, "mp4")}`,
+      contentType,
     }
-  }
-  if (isRecord(msg.video_note)) {
-    const fileId = asString(msg.video_note.file_id)
-    if (fileId) {
-      media.push({
-        platform: "telegram",
-        kind: "video",
-        fileId,
-        filename: "video_note.mp4",
-        contentType: "video/mp4",
-        size: asNumber(msg.video_note.file_size),
-      })
+  })
+  pushTgMedia(msg.sticker, (s) => {
+    const isAnimated = s.is_animated === true || s.is_video === true
+    return {
+      kind: isAnimated ? "file" : "image",
+      filename: isAnimated ? "sticker.webm" : "sticker.webp",
+      contentType: isAnimated ? "video/webm" : "image/webp",
     }
-  }
-  if (isRecord(msg.animation)) {
-    const fileId = asString(msg.animation.file_id)
-    if (fileId) {
-      const contentType = asString(msg.animation.mime_type) ?? "video/mp4"
-      const filename = asString(msg.animation.file_name) ?? `animation.${extFromContentType(contentType, "mp4")}`
-      media.push({
-        platform: "telegram",
-        kind: contentType.startsWith("image/") ? "image" : "video",
-        fileId,
-        filename,
-        contentType,
-        size: asNumber(msg.animation.file_size),
-      })
-    }
-  }
-  if (isRecord(msg.sticker)) {
-    const fileId = asString(msg.sticker.file_id)
-    if (fileId) {
-      const isAnimated = msg.sticker.is_animated === true || msg.sticker.is_video === true
-      media.push({
-        platform: "telegram",
-        kind: isAnimated ? "file" : "image",
-        fileId,
-        filename: isAnimated ? "sticker.webm" : "sticker.webp",
-        contentType: isAnimated ? "video/webm" : "image/webp",
-        size: asNumber(msg.sticker.file_size),
-      })
-    }
-  }
+  })
 
   if (!text && media.length === 0) return { kind: "ignore", reason: "non_text_message" }
 
@@ -570,8 +531,9 @@ export async function sendTelegramMessage(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
   try {
-    const res = await fetchImpl(
-      `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`,
+    const res = await telegramApiCall<{ ok?: boolean; description?: string; result?: { message_id?: number } }>(
+      botToken,
+      "sendMessage",
       {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -586,18 +548,13 @@ export async function sendTelegramMessage(
             : {}),
         }),
       },
+      "sendMessage",
+      fetchImpl,
     )
-    const json = (await res.json().catch(() => null)) as {
-      ok?: boolean
-      description?: string
-      result?: { message_id?: number }
-    } | null
-    if (!res.ok || !json?.ok) {
-      return { ok: false, error: json?.description || `Telegram sendMessage failed (${res.status})` }
-    }
+    if (!res.ok) return res
     return {
       ok: true,
-      messageId: json.result?.message_id !== undefined ? String(json.result.message_id) : null,
+      messageId: res.json.result?.message_id !== undefined ? String(res.json.result.message_id) : null,
     }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "Telegram send failed" }
@@ -611,19 +568,16 @@ export async function downloadTelegramMedia(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; bytes: Uint8Array; filename: string | null; contentType: string | null } | { ok: false; error: string }> {
   try {
-    const infoRes = await fetchImpl(
-      `https://api.telegram.org/bot${encodeURIComponent(botToken)}/getFile?file_id=${encodeURIComponent(fileId)}`,
-    )
-    const infoJson = (await infoRes.json().catch(() => null)) as {
+    const info = await telegramApiCall<{
       ok?: boolean
       description?: string
       result?: { file_path?: string; file_size?: number }
-    } | null
-    const filePath = asString(infoJson?.result?.file_path)
-    if (!infoRes.ok || !infoJson?.ok || !filePath) {
-      return { ok: false, error: infoJson?.description || `Telegram getFile failed (${infoRes.status})` }
+    }>(botToken, `getFile?file_id=${encodeURIComponent(fileId)}`, undefined, "getFile", fetchImpl)
+    const filePath = info.ok ? asString(info.json.result?.file_path) : null
+    if (!info.ok || !filePath) {
+      return { ok: false, error: info.ok ? "Telegram getFile failed (200)" : info.error }
     }
-    if (typeof infoJson.result?.file_size === "number" && infoJson.result.file_size > maxBytes) {
+    if (typeof info.json.result?.file_size === "number" && info.json.result.file_size > maxBytes) {
       return { ok: false, error: "Telegram file exceeds max attachment size" }
     }
     const cleanPath = filePath.replace(/^\/+/, "")
@@ -637,11 +591,10 @@ export async function downloadTelegramMedia(
     if (!bytes) {
       return { ok: false, error: "Telegram file empty or exceeds max size" }
     }
-    const basename = cleanPath.split("/").pop() || null
     return {
       ok: true,
       bytes,
-      filename: basename,
+      filename: cleanPath.split("/").pop() || null,
       contentType: fileRes.headers.get("content-type"),
     }
   } catch (err) {
@@ -705,20 +658,16 @@ export async function sendTelegramAttachments(
     form.set(field, new Blob([toArrayBuffer(att.bytes)], { type: mime }), att.filename)
 
     try {
-      const res = await fetchImpl(
-        `https://api.telegram.org/bot${encodeURIComponent(botToken)}/${method}`,
+      const res = await telegramApiCall<{ ok?: boolean; description?: string; result?: { message_id?: number } }>(
+        botToken,
+        method,
         { method: "POST", body: form },
+        method,
+        fetchImpl,
       )
-      const json = (await res.json().catch(() => null)) as {
-        ok?: boolean
-        description?: string
-        result?: { message_id?: number }
-      } | null
-      if (!res.ok || !json?.ok) {
-        return { ok: false, error: json?.description || `Telegram ${method} failed (${res.status})` }
-      }
-      if (json.result?.message_id !== undefined) {
-        lastMessageId = String(json.result.message_id)
+      if (!res.ok) return res
+      if (res.json.result?.message_id !== undefined) {
+        lastMessageId = String(res.json.result.message_id)
       }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : `Telegram ${method} failed` }
@@ -825,68 +774,30 @@ export function parseFeishuInboundEvent(
   const rawContent = asString(message.content)
   let text = ""
   const media: ParsedInboundImMedia[] = []
+  const pushFeishuMedia = (
+    kind: "image" | "file" | "audio" | "video",
+    fileKey: string | null,
+    resourceType: "image" | "file",
+    filename: string,
+    contentType: string,
+  ) => {
+    if (!messageId || !fileKey) return
+    media.push({ platform: "feishu", kind, messageId, fileKey, resourceType, filename, contentType, size: null })
+  }
   if (rawContent) {
     try {
       const parsedContent = JSON.parse(rawContent) as unknown
       if (isRecord(parsedContent)) {
         if (messageType === "text") {
           text = asString(parsedContent.text) ?? ""
-        } else if (messageType === "image" && messageId) {
-          const imageKey = asString(parsedContent.image_key)
-          if (imageKey) {
-            media.push({
-              platform: "feishu",
-              kind: "image",
-              messageId,
-              fileKey: imageKey,
-              resourceType: "image",
-              filename: "image.png",
-              contentType: "image/png",
-              size: null,
-            })
-          }
-        } else if (messageType === "file" && messageId) {
-          const fileKey = asString(parsedContent.file_key)
-          if (fileKey) {
-            media.push({
-              platform: "feishu",
-              kind: "file",
-              messageId,
-              fileKey,
-              resourceType: "file",
-              filename: asString(parsedContent.file_name) ?? "file.bin",
-              contentType: "application/octet-stream",
-              size: null,
-            })
-          }
-        } else if (messageType === "audio" && messageId) {
-          const fileKey = asString(parsedContent.file_key)
-          if (fileKey) {
-            media.push({
-              platform: "feishu",
-              kind: "audio",
-              messageId,
-              fileKey,
-              resourceType: "file",
-              filename: "voice.opus",
-              contentType: "audio/ogg",
-              size: null,
-            })
-          }
-        } else if (messageType === "media" && messageId) {
-          const fileKey = asString(parsedContent.file_key)
-          if (fileKey) {
-            media.push({
-              platform: "feishu",
-              kind: "video",
-              messageId,
-              fileKey,
-              resourceType: "file",
-              filename: asString(parsedContent.file_name) ?? "video.mp4",
-              contentType: "video/mp4",
-              size: null,
-            })
-          }
+        } else if (messageType === "image") {
+          pushFeishuMedia("image", asString(parsedContent.image_key), "image", "image.png", "image/png")
+        } else if (messageType === "file") {
+          pushFeishuMedia("file", asString(parsedContent.file_key), "file", asString(parsedContent.file_name) ?? "file.bin", "application/octet-stream")
+        } else if (messageType === "audio") {
+          pushFeishuMedia("audio", asString(parsedContent.file_key), "file", "voice.opus", "audio/ogg")
+        } else if (messageType === "media") {
+          pushFeishuMedia("video", asString(parsedContent.file_key), "file", asString(parsedContent.file_name) ?? "video.mp4", "video/mp4")
         } else if (messageType === "post") {
           // Feishu `post` messages may be flat `{ title, content: [...] }` or locale-wrapped
           // `{ zh_cn: { title, content: [...] }, en_us: ... }`.
@@ -922,20 +833,8 @@ export function parseFeishuInboundEvent(
               } else if (tag === "at") {
                 const name = asString(node.user_name) ?? asString(node.user_id)
                 if (name) lineParts.push(`@${name}`)
-              } else if (tag === "img" && messageId) {
-                const imageKey = asString(node.image_key)
-                if (imageKey) {
-                  media.push({
-                    platform: "feishu",
-                    kind: "image",
-                    messageId,
-                    fileKey: imageKey,
-                    resourceType: "image",
-                    filename: "image.png",
-                    contentType: "image/png",
-                    size: null,
-                  })
-                }
+              } else if (tag === "img") {
+                pushFeishuMedia("image", asString(node.image_key), "image", "image.png", "image/png")
               }
             }
             if (lineParts.length > 0) textParts.push(lineParts.join(" "))
@@ -1038,16 +937,17 @@ async function getFeishuTenantAccessToken(
   }
 }
 
-export async function sendFeishuMessage(
+async function withFeishuTenantToken<T>(
   env: Env,
   triggerId: string,
   region: BotImFeishuRegion,
   appId: string,
   appSecret: string,
-  target: Extract<CloudImReplyTarget, { platform: "feishu" }>,
-  text: string,
-  fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
+  fetchImpl: typeof fetch,
+  fallbackError: string,
+  unreachableError: string,
+  run: (base: string, token: string) => Promise<({ ok: true } & T) | { ok: false; error: string; tokenExpired?: boolean }>,
+): Promise<({ ok: true } & T) | { ok: false; error: string }> {
   const base = feishuApiBase(region)
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const tokenResult = await getFeishuTenantAccessToken(
@@ -1061,23 +961,37 @@ export async function sendFeishuMessage(
     )
     if (!tokenResult.ok) return tokenResult
     try {
-      const sent = await sendFeishuTypedMessage(
-        base,
-        tokenResult.token,
-        target,
-        "text",
-        { text },
-        fetchImpl,
-      )
-      if (!sent.ok && attempt === 0 && sent.tokenExpired) {
-        continue
-      }
-      return sent.ok ? { ok: true, messageId: sent.messageId } : { ok: false, error: sent.error }
+      const result = await run(base, tokenResult.token)
+      if (!result.ok && attempt === 0 && result.tokenExpired) continue
+      return result.ok ? result : { ok: false, error: result.error }
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : "Feishu send unreachable" }
+      return { ok: false, error: err instanceof Error ? err.message : unreachableError }
     }
   }
-  return { ok: false, error: "Feishu send failed" }
+  return { ok: false, error: fallbackError }
+}
+
+export async function sendFeishuMessage(
+  env: Env,
+  triggerId: string,
+  region: BotImFeishuRegion,
+  appId: string,
+  appSecret: string,
+  target: Extract<CloudImReplyTarget, { platform: "feishu" }>,
+  text: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; messageId: string | null } | { ok: false; error: string }> {
+  return withFeishuTenantToken(
+    env,
+    triggerId,
+    region,
+    appId,
+    appSecret,
+    fetchImpl,
+    "Feishu send failed",
+    "Feishu send unreachable",
+    (base, token) => sendFeishuTypedMessage(base, token, target, "text", { text }, fetchImpl),
+  )
 }
 
 export async function downloadFeishuMedia(
@@ -1092,40 +1006,32 @@ export async function downloadFeishuMedia(
   maxBytes: number,
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: true; bytes: Uint8Array; contentType: string | null } | { ok: false; error: string }> {
-  const base = feishuApiBase(region)
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const tokenResult = await getFeishuTenantAccessToken(
-      env,
-      triggerId,
-      region,
-      appId,
-      appSecret,
-      fetchImpl,
-      attempt > 0,
-    )
-    if (!tokenResult.ok) return tokenResult
-    try {
+  return withFeishuTenantToken<{ bytes: Uint8Array; contentType: string | null }>(
+    env,
+    triggerId,
+    region,
+    appId,
+    appSecret,
+    fetchImpl,
+    "Feishu media download failed",
+    "Feishu media download unreachable",
+    async (base, token) => {
       const res = await fetchImpl(
         `${base}/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/resources/${encodeURIComponent(fileKey)}?type=${resourceType}`,
-        {
-          method: "GET",
-          headers: { authorization: `Bearer ${tokenResult.token}` },
-        },
+        { method: "GET", headers: { authorization: `Bearer ${token}` } },
       )
       if (!res.ok) {
-        if (attempt === 0 && res.status === 401) continue
-        return { ok: false, error: `Feishu media download failed (${res.status})` }
+        return {
+          ok: false,
+          error: `Feishu media download failed (${res.status})`,
+          tokenExpired: res.status === 401,
+        }
       }
       const bytes = await readBoundedResponseBytes(res, maxBytes)
-      if (!bytes) {
-        return { ok: false, error: "Feishu media empty or exceeds max size" }
-      }
+      if (!bytes) return { ok: false, error: "Feishu media empty or exceeds max size" }
       return { ok: true, bytes, contentType: res.headers.get("content-type") }
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : "Feishu media download unreachable" }
-    }
-  }
-  return { ok: false, error: "Feishu media download failed" }
+    },
+  )
 }
 
 function mapFeishuFileType(filename: string, contentType: string): string {
@@ -1230,66 +1136,53 @@ export async function sendFeishuAttachments(
 
   for (const att of attachments) {
     try {
-      if (isRasterImageMime(att.contentType)) {
-        const form = new FormData()
+      const isImage = isRasterImageMime(att.contentType)
+      const fileType = isImage ? null : mapFeishuFileType(att.filename, att.contentType)
+      const form = new FormData()
+      const blob = new Blob([toArrayBuffer(att.bytes)], { type: att.contentType })
+      if (isImage) {
         form.set("image_type", "message")
-        form.set("image", new Blob([toArrayBuffer(att.bytes)], { type: att.contentType }), att.filename)
-        const upRes = await fetchImpl(`${base}/open-apis/im/v1/images`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${tokenResult.token}` },
-          body: form,
-        })
-        const upJson = (await upRes.json().catch(() => null)) as {
-          code?: number
-          msg?: string
-          data?: { image_key?: string }
-        } | null
-        const imageKey = asString(upJson?.data?.image_key)
-        if (!upRes.ok || !upJson || upJson.code !== 0 || !imageKey) {
-          return { ok: false, error: upJson?.msg || `Feishu image upload failed (${upRes.status})` }
-        }
-        const sent = await sendFeishuTypedMessage(
-          base,
-          tokenResult.token,
-          target,
-          "image",
-          { image_key: imageKey },
-          fetchImpl,
-        )
-        if (!sent.ok) return sent
-        lastMessageId = sent.messageId
+        form.set("image", blob, att.filename)
       } else {
-        const fileType = mapFeishuFileType(att.filename, att.contentType)
-        const form = new FormData()
-        form.set("file_type", fileType)
+        form.set("file_type", fileType!)
         form.set("file_name", att.filename)
-        form.set("file", new Blob([toArrayBuffer(att.bytes)], { type: att.contentType }), att.filename)
-        const upRes = await fetchImpl(`${base}/open-apis/im/v1/files`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${tokenResult.token}` },
-          body: form,
-        })
-        const upJson = (await upRes.json().catch(() => null)) as {
-          code?: number
-          msg?: string
-          data?: { file_key?: string }
-        } | null
-        const fileKey = asString(upJson?.data?.file_key)
-        if (!upRes.ok || !upJson || upJson.code !== 0 || !fileKey) {
-          return { ok: false, error: upJson?.msg || `Feishu file upload failed (${upRes.status})` }
-        }
-        const msgType = fileType === "opus" ? "audio" : fileType === "mp4" ? "media" : "file"
-        const sent = await sendFeishuTypedMessage(
-          base,
-          tokenResult.token,
-          target,
-          msgType,
-          { file_key: fileKey },
-          fetchImpl,
-        )
-        if (!sent.ok) return sent
-        lastMessageId = sent.messageId
+        form.set("file", blob, att.filename)
       }
+      const upRes = await fetchImpl(`${base}/open-apis/im/v1/${isImage ? "images" : "files"}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${tokenResult.token}` },
+        body: form,
+      })
+      const upJson = (await upRes.json().catch(() => null)) as {
+        code?: number
+        msg?: string
+        data?: { image_key?: string; file_key?: string }
+      } | null
+      const keyField = isImage ? "image_key" : "file_key"
+      const mediaKey = asString(upJson?.data?.[keyField])
+      if (!upRes.ok || !upJson || upJson.code !== 0 || !mediaKey) {
+        return {
+          ok: false,
+          error: upJson?.msg || `Feishu ${isImage ? "image" : "file"} upload failed (${upRes.status})`,
+        }
+      }
+      const msgType = isImage
+        ? "image"
+        : fileType === "opus"
+          ? "audio"
+          : fileType === "mp4"
+            ? "media"
+            : "file"
+      const sent = await sendFeishuTypedMessage(
+        base,
+        tokenResult.token,
+        target,
+        msgType,
+        { [keyField]: mediaKey },
+        fetchImpl,
+      )
+      if (!sent.ok) return sent
+      lastMessageId = sent.messageId
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : "Feishu attachment send failed" }
     }
@@ -1590,22 +1483,31 @@ export async function sendSlackAttachments(
 /* ws-do IM control-plane helpers                                     */
 /* ------------------------------------------------------------------ */
 
+async function wsDoImPost(
+  env: Env,
+  machineId: string,
+  query: string,
+  command: ImConfigSyncCommand | ImQrStartCommand,
+): Promise<Response> {
+  return wsDoFetch(
+    env,
+    `/community-machine/by-id/${encodeURIComponent(machineId)}/im${query}`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(command),
+    },
+    { label: machineId, type: command.type },
+  )
+}
+
 export async function pushImConfigSyncToMachine(
   env: Env,
   machineId: string,
   command: ImConfigSyncCommand,
 ): Promise<{ sent: number; unsupported: number }> {
   try {
-    const res = await wsDoFetch(
-      env,
-      `/community-machine/by-id/${encodeURIComponent(machineId)}/im`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(command),
-      },
-      { label: machineId, type: command.type },
-    )
+    const res = await wsDoImPost(env, machineId, "", command)
     if (!res.ok) return { sent: 0, unsupported: 0 }
     const data = (await res.json()) as { sent?: number; unsupported?: number }
     return { sent: data.sent ?? 0, unsupported: data.unsupported ?? 0 }
@@ -1624,16 +1526,7 @@ export async function startImQrLoginOnMachine(
   | { ok: false; code: "machine_offline" | "unsupported" | "timeout" | "unavailable" }
 > {
   try {
-    const res = await wsDoFetch(
-      env,
-      `/community-machine/by-id/${encodeURIComponent(machineId)}/im?wait=1`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(command),
-      },
-      { label: machineId, type: command.type },
-    )
+    const res = await wsDoImPost(env, machineId, "?wait=1", command)
     const data = (await res.json().catch(() => null)) as {
       ok?: boolean
       code?: "machine_offline" | "unsupported" | "timeout"

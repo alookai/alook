@@ -2,6 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { queries } from "@alook/shared"
 import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
@@ -16,12 +17,8 @@ import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
 // so the client can call it without a 409 dance.
 export const PUT = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const db = getPrimaryDb(ctx.env.DB)
-  let body: { channelId?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<{ channelId?: string }>(req)
+  if (bodyErr) return bodyErr
 
   const messageId = ctx.params?.id
   if (!messageId) return writeError("missing message id", 400)

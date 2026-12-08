@@ -2,6 +2,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
+import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS, isThread, PARTICIPANT_SOURCE } from "@alook/shared"
 import { fanOutToUsers } from "@/lib/community/fanout"
@@ -32,12 +33,8 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     return writeError("not a thread", 400)
   }
 
-  let body: { userId?: string }
-  try {
-    body = await req.json()
-  } catch {
-    return writeError("invalid request body", 400)
-  }
+  const [body, bodyErr] = await parseJsonBody<{ userId?: string }>(req)
+  if (bodyErr) return bodyErr
   const targetUserId = body.userId
   if (!targetUserId || typeof targetUserId !== "string") {
     return writeError("userId is required", 400)

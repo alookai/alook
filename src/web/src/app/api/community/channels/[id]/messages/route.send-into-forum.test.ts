@@ -1,11 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
-vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })) }))
-vi.mock("@/lib/db", () => ({
-  getDb: vi.fn(() => ({})),
-  getPrimaryDb: vi.fn(() => ({})),
-}))
+vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
 
 let actorKind: "human" | "bot" = "bot"
 
@@ -17,28 +13,11 @@ const mockHasDeliverableUnreadForAgentScope = vi.fn()
 const mockGetReadState = vi.fn()
 const mockGetCommunityMessageReplay = vi.fn()
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      ...actual.queries,
-      communityAgentInbox: {
-        ...actual.queries.communityAgentInbox,
-        getLatestSeqForScope: (...args: unknown[]) => mockGetLatestSeqForScope(...args),
-        hasDeliverableUnreadForAgentScope: (...args: unknown[]) => mockHasDeliverableUnreadForAgentScope(...args),
-        toAgentMessage: vi.fn(async (_db, row) => ({ id: row.id, content: row.content, seq: row.seq ?? 1 })),
-      },
-      communityReadState: {
-        ...actual.queries.communityReadState,
-        getReadState: (...args: unknown[]) => mockGetReadState(...args),
-      },
-      communityAttachment: {
-        ...actual.queries.communityAttachment,
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityAgentInbox: { getLatestSeqForScope: (...args: unknown[]) => mockGetLatestSeqForScope(...args), hasDeliverableUnreadForAgentScope: (...args: unknown[]) => mockHasDeliverableUnreadForAgentScope(...args), toAgentMessage: vi.fn(async (_db, row) => ({ id: row.id, content: row.content, seq: row.seq ?? 1 })) },
+  communityReadState: { getReadState: (...args: unknown[]) => mockGetReadState(...args) },
+  communityAttachment: {  },
+}))
 vi.mock("@/lib/community/resolve-ref", () => ({ resolveTargetForMember: (...args: unknown[]) => mockResolveTargetForMember(...args) }))
 vi.mock("@/lib/community/permissions", () => ({
   requireMessageSurfaceAccess: (...args: unknown[]) => mockRequireMessageSurfaceAccess(...args),
@@ -53,14 +32,6 @@ vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: vi.fn(async () => ({ allowe
 vi.mock("@/lib/middleware/community-actor", () => ({
   communityActorPolicy: () => ({ resolve: async (req: any) => ({ context: { env: { DB: {} }, actor: { kind: actorKind, userId: "bot_1", ownerUserId: "owner_1", machineId: "m_1" } } }) }),
 }))
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
-
 import { POST } from "./route"
 
 const ctx = { params: { id: "resolve" } } as any

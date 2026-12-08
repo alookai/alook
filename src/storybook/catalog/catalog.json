@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 401,
-    "environment": 16,
-    "direct": 178,
+    "composition": 385,
+    "environment": 15,
+    "direct": 173,
     "nonvisual": 34
   },
   "entries": [
@@ -1350,22 +1350,6 @@
       "reason": "Next.js root global-error boundary replaces the root html/body document when RootLayout itself fails. Storybook owns its iframe document and cannot mount an html/body root inside a story container."
     },
     {
-      "source": "src/web/src/app/landing-legacy/page.tsx",
-      "application": "Web",
-      "candidates": [
-        "HomePage",
-        "Page"
-      ],
-      "kind": "environment",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original HomePage legacy visual sections"
-        }
-      ],
-      "reason": "Server getSession and observed-region wrapper selects the original legacy HomePage input. The actual HomePage is mounted directly; server-session and instrumentation behavior is outside the local appearance example."
-    },
-    {
       "source": "src/web/src/app/layout.tsx",
       "application": "Web",
       "candidates": [
@@ -1682,37 +1666,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/agent-chat/event-cards/email-card.tsx",
-      "application": "Web",
-      "candidates": [
-        "EmailCard"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-email-card--inbound",
-          "region": "Inbound/outbound/internal/long-subject examples"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/agent-chat/presence-line.tsx",
-      "application": "Web",
-      "candidates": [
-        "PresenceLine",
-        "TypingDots"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-business-presence--typing",
-          "region": "Current agent typing line"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/agents/agent-detail-view.tsx",
       "application": "Web",
       "candidates": [
@@ -1983,36 +1936,6 @@
         {
           "story": "web-foundations-brand-artwork--objects-and-marks",
           "region": "Original objects, handwritten accent and sticker"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/chat-primitives/message-bubble.tsx",
-      "application": "Web",
-      "candidates": [
-        "MessageBubble"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-message-bubbles--cluster",
-          "region": "Actual grouped bubble composition"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/chat-primitives/message-cluster.tsx",
-      "application": "Web",
-      "candidates": [
-        "MessageCluster"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-message-bubbles--cluster",
-          "region": "Actual grouped bubble composition"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -2366,7 +2289,6 @@
       "application": "Web",
       "candidates": [
         "ActiveTimeFooterBar",
-        "AgentUsageDetailDialog",
         "BotTokenUsagePanel",
         "BotTokenUsageSkeleton",
         "BotUsageDetailDialog",
@@ -2376,11 +2298,15 @@
         "EstimatedCostPill",
         "InteractiveUsageChart",
         "LeaderboardMetricCell",
+        "LeaderboardRowButton",
         "MachineUsageDetailDialog",
-        "ModelUsageDetailDialog",
+        "ProviderBadgeIcon",
         "RankBadge",
         "RetroStepMeter",
-        "TokenMixShareBar"
+        "TokenMixShareBar",
+        "TokenSeriesDetailDialog",
+        "UsageDetailDialogShell",
+        "UsageDetailRankedRows"
       ],
       "kind": "composition",
       "examples": [
@@ -2399,10 +2325,13 @@
         "BotWebhooksSheetContent",
         "CopyableWellField",
         "CredentialsReveal",
+        "DisclosureToggle",
         "ImPairingPanel",
         "ImPairingSection",
+        "MonoInputField",
         "ProviderChooser",
         "SetupStepsList",
+        "StatusDotLabel",
         "TriggerForm",
         "TriggerHistoryPanel",
         "TriggerStatusBadge",
@@ -6605,90 +6534,6 @@
       "reason": "Compatibility re-export of the original AppBackground, which the Surface and loading story mounts directly; the re-export adds no independent painted UI."
     },
     {
-      "source": "src/web/src/components/home-pet/cloud-code-monster-pet-direct-shapes.tsx",
-      "application": "Web",
-      "candidates": [
-        "DirectPixelEyes",
-        "MonsterDirectPixelCharacter"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-home-pet--presets",
-          "region": "Preset artwork; Idle/Working/Unread mount the interactive owner"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/home-pet/cloud-code-monster-pet-pixel-parts.tsx",
-      "application": "Web",
-      "candidates": [
-        "CloudCodeMonsterPresetPreview",
-        "LazyMonsterDirectPixelCharacter",
-        "MonsterActivityAccessory",
-        "MonsterEyes",
-        "MonsterPresetBodyMarks",
-        "MonsterPresetFeature",
-        "MonsterStaticBody",
-        "MonsterSvg"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-home-pet--presets",
-          "region": "Preset artwork; Idle/Working/Unread mount the interactive owner"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/home-pet/cloud-code-monster-pet.tsx",
-      "application": "Web",
-      "candidates": [
-        "CloudCodeMonsterPet"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-home-pet--presets",
-          "region": "Preset artwork; Idle/Working/Unread mount the interactive owner"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/home/architecture-overview.tsx",
-      "application": "Web",
-      "candidates": [
-        "ArchitectureOverview"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original legacy landing sections; Use cases switches the dashboard/mobile/terminal demos"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/home/byoa-section.tsx",
-      "application": "Web",
-      "candidates": [
-        "AgentCard",
-        "ByoaSection"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original legacy landing sections; Use cases switches the dashboard/mobile/terminal demos"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/home/deferred-landing-media.tsx",
       "application": "Web",
       "candidates": [
@@ -6704,81 +6549,6 @@
         {
           "story": "web-pages-public-pages--home",
           "region": "Original current homepage; scroll to the matching hero/feature/interactive workspace/testimonial/FAQ/footer section and use its real controls"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/home/demo-pad/demo-dashboard.tsx",
-      "application": "Web",
-      "candidates": [
-        "DemoDashboard"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original legacy landing sections; Use cases switches the dashboard/mobile/terminal demos"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/home/demo-pad/demo-mobile.tsx",
-      "application": "Web",
-      "candidates": [
-        "DemoMobile"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original legacy landing sections; Use cases switches the dashboard/mobile/terminal demos"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/home/demo-pad/demo-terminal.tsx",
-      "application": "Web",
-      "candidates": [
-        "DemoTerminal"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original legacy landing sections; Use cases switches the dashboard/mobile/terminal demos"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/home/demo-pad/use-case-demo.tsx",
-      "application": "Web",
-      "candidates": [
-        "UseCaseDemo"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original legacy landing sections; Use cases switches the dashboard/mobile/terminal demos"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/home/demo-window.tsx",
-      "application": "Web",
-      "candidates": [
-        "DemoWindow"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original legacy landing sections; Use cases switches the dashboard/mobile/terminal demos"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -6814,24 +6584,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/home/feature-showcase.tsx",
-      "application": "Web",
-      "candidates": [
-        "AnimatedArt",
-        "FeaturePanel",
-        "FeatureShowcase",
-        "FlipCard"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original legacy landing sections; Use cases switches the dashboard/mobile/terminal demos"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/home/hero-scroll-cue.tsx",
       "application": "Web",
       "candidates": [
@@ -6857,22 +6609,6 @@
         {
           "story": "web-pages-public-pages--home",
           "region": "Original current homepage; scroll to the matching hero/feature/interactive workspace/testimonial/FAQ/footer section and use its real controls"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/home/home-page.tsx",
-      "application": "Web",
-      "candidates": [
-        "CloudCodeMonsterPet",
-        "HomePage"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original legacy landing sections; Use cases switches the dashboard/mobile/terminal demos"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -7220,21 +6956,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/home/marketing-footer.tsx",
-      "application": "Web",
-      "candidates": [
-        "MarketingFooter"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original legacy landing sections; Use cases switches the dashboard/mobile/terminal demos"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/home/marketing-nav.tsx",
       "application": "Web",
       "candidates": [
@@ -7265,21 +6986,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/home/quickstart-section.tsx",
-      "application": "Web",
-      "candidates": [
-        "QuickstartSection"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original legacy landing sections; Use cases switches the dashboard/mobile/terminal demos"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/home/session-landing-page.tsx",
       "application": "Web",
       "candidates": [
@@ -7288,21 +6994,6 @@
       "kind": "nonvisual",
       "examples": [],
       "reason": "Session-to-LandingPage adapter has no independent painted content. The actual LandingPage is mounted by Public pages/Home; real session/redirect acceptance is outside this component preview."
-    },
-    {
-      "source": "src/web/src/components/home/use-cases-section.tsx",
-      "application": "Web",
-      "candidates": [
-        "UseCasesSection"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-design-references--legacy-landing",
-          "region": "Original legacy landing sections; Use cases switches the dashboard/mobile/terminal demos"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
       "source": "src/web/src/components/horizontal-overflow-rail.tsx",
@@ -7568,21 +7259,6 @@
       "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/icons/animateicons/bug.tsx",
-      "application": "Web",
-      "candidates": [
-        "BugIcon"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-foundations-icons--all-identities",
-          "region": "bug row; current 16px and 24px icons"
-        }
-      ],
-      "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/icons/animateicons/calendar-days.tsx",
       "application": "Web",
       "candidates": [
@@ -7593,21 +7269,6 @@
         {
           "story": "web-foundations-icons--all-identities",
           "region": "calendar-days row; current 16px and 24px icons"
-        }
-      ],
-      "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/icons/animateicons/calendar.tsx",
-      "application": "Web",
-      "candidates": [
-        "CalendarIcon"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-foundations-icons--all-identities",
-          "region": "calendar row; current 16px and 24px icons"
         }
       ],
       "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
@@ -7878,21 +7539,6 @@
         {
           "story": "web-foundations-icons--all-identities",
           "region": "dices row; current 16px and 24px icons"
-        }
-      ],
-      "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/icons/animateicons/dollar-sign.tsx",
-      "application": "Web",
-      "candidates": [
-        "DollarSignIcon"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "web-foundations-icons--all-identities",
-          "region": "dollar-sign row; current 16px and 24px icons"
         }
       ],
       "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
@@ -9124,6 +8770,28 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/marketing/directory-shell.tsx",
+      "application": "Web",
+      "candidates": [
+        "DirectoryBreadcrumb",
+        "DirectoryClosingCta",
+        "DirectoryFaqSection",
+        "DirectoryPageShell"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-agents--hub",
+          "region": "Shared marketing directory page shell, FAQ accordion, and closing CTA"
+        },
+        {
+          "story": "web-pages-compare--detail",
+          "region": "Shared marketing breadcrumb, FAQ accordion, and closing CTA"
+        }
+      ],
+      "reason": "Shared shell primitives composed directly by the /agents and /compare hub and detail views."
     },
     {
       "source": "src/web/src/components/mock-network-banner.tsx",
@@ -10528,24 +10196,6 @@
       "source": "src/storybook/stories/business/channel-following-bots.stories.tsx"
     },
     {
-      "id": "web-business-message-bubbles--agent",
-      "title": "Web/Business/Message bubbles",
-      "name": "Agent",
-      "source": "src/storybook/stories/business/chat-primitives.stories.tsx"
-    },
-    {
-      "id": "web-business-message-bubbles--user",
-      "title": "Web/Business/Message bubbles",
-      "name": "User",
-      "source": "src/storybook/stories/business/chat-primitives.stories.tsx"
-    },
-    {
-      "id": "web-business-message-bubbles--cluster",
-      "title": "Web/Business/Message bubbles",
-      "name": "Cluster",
-      "source": "src/storybook/stories/business/chat-primitives.stories.tsx"
-    },
-    {
       "id": "web-business-composer-attachments--pending-image-thumbnails",
       "title": "Web/Business/Composer attachments",
       "name": "Pending Image Thumbnails",
@@ -10636,24 +10286,6 @@
       "source": "src/storybook/stories/business/diagnostic-pill.stories.tsx"
     },
     {
-      "id": "web-business-email-card--inbound",
-      "title": "Web/Business/Email card",
-      "name": "Inbound",
-      "source": "src/storybook/stories/business/email-card.stories.tsx"
-    },
-    {
-      "id": "web-business-email-card--outbound",
-      "title": "Web/Business/Email card",
-      "name": "Outbound",
-      "source": "src/storybook/stories/business/email-card.stories.tsx"
-    },
-    {
-      "id": "web-business-email-card--long-subject",
-      "title": "Web/Business/Email card",
-      "name": "Long Subject",
-      "source": "src/storybook/stories/business/email-card.stories.tsx"
-    },
-    {
       "id": "web-business-group-dm--collage-avatars",
       "title": "Web/Business/Group DM",
       "name": "Collage Avatars",
@@ -10676,30 +10308,6 @@
       "title": "Web/Business/Group DM",
       "name": "System Events And Members",
       "source": "src/storybook/stories/business/group-dm.stories.tsx"
-    },
-    {
-      "id": "web-business-home-pet--idle",
-      "title": "Web/Business/Home pet",
-      "name": "Idle",
-      "source": "src/storybook/stories/business/home-pet.stories.tsx"
-    },
-    {
-      "id": "web-business-home-pet--working",
-      "title": "Web/Business/Home pet",
-      "name": "Working",
-      "source": "src/storybook/stories/business/home-pet.stories.tsx"
-    },
-    {
-      "id": "web-business-home-pet--unread",
-      "title": "Web/Business/Home pet",
-      "name": "Unread",
-      "source": "src/storybook/stories/business/home-pet.stories.tsx"
-    },
-    {
-      "id": "web-business-home-pet--presets",
-      "title": "Web/Business/Home pet",
-      "name": "Presets",
-      "source": "src/storybook/stories/business/home-pet.stories.tsx"
     },
     {
       "id": "web-business-image-crop--avatar",
@@ -10988,12 +10596,6 @@
       "title": "Web/Business/Open Artifact",
       "name": "Public Share Unavailable",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
-    },
-    {
-      "id": "web-business-presence--typing",
-      "title": "Web/Business/Presence",
-      "name": "Typing",
-      "source": "src/storybook/stories/business/presence.stories.tsx"
     },
     {
       "id": "web-business-presence--status-pills",
@@ -11822,12 +11424,6 @@
       "title": "Web/Pages/Invitation",
       "name": "Unavailable",
       "source": "src/storybook/stories/pages/invite.stories.tsx"
-    },
-    {
-      "id": "web-pages-design-references--legacy-landing",
-      "title": "Web/Pages/Design references",
-      "name": "Legacy Landing",
-      "source": "src/storybook/stories/pages/legacy-and-brand.stories.tsx"
     },
     {
       "id": "web-pages-design-references--brand-board",

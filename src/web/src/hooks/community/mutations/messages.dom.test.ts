@@ -366,17 +366,11 @@ describe("useSendMessage — happy path", () => {
     await seedParent("text", "text_parent")
     const baseKey = communityKeys.forumSidebarThreads("s1")
     const retainedKey = communityKeys.forumSidebarRetained("s1", "forum_post")
-    const metaKey = communityKeys.channelMeta("s1", "text_thread")
-    const hintKey = communityKeys.forumOpenerHint("s1", "forum_opener")
     capturedQc.setQueryData(baseKey, sidebarData())
     capturedQc.setQueryData(retainedKey, { id: "forum_post" })
-    capturedQc.setQueryData(metaKey, { id: "text_thread", parentChannelId: "text_parent" })
-    capturedQc.setQueryData(hintKey, { id: "forum_opener", content: "Forum title" })
     const before = [
       capturedQc.getQueryData(baseKey),
       capturedQc.getQueryData(retainedKey),
-      capturedQc.getQueryData(metaKey),
-      capturedQc.getQueryData(hintKey),
     ]
     apiFetchMock.mockResolvedValueOnce({ profiles: messageProfilesFixture([postedMessage("server_id_1", 9, "text_thread")]), message: postedMessage("server_id_1", 9, "text_thread") })
     const mod = await loadMod()
@@ -394,8 +388,6 @@ describe("useSendMessage — happy path", () => {
     expect([
       capturedQc.getQueryData(baseKey),
       capturedQc.getQueryData(retainedKey),
-      capturedQc.getQueryData(metaKey),
-      capturedQc.getQueryData(hintKey),
     ]).toEqual(before)
   })
 })
@@ -778,8 +770,6 @@ describe("useCreateThread — patches parent message + invalidates threads", () 
 
 describe("useMarkAllInboxRead", () => {
   it("uses the three existing read-all endpoints", async () => {
-    capturedQc.setQueryData(communityKeys.inboxUnreads(), { servers: [] })
-    capturedQc.setQueryData(communityKeys.inboxMentions(), { mentions: [] })
     apiFetchMock.mockResolvedValue({ revision: 2 })
     const mod = await loadMod()
     mountHook(() => mod.useMarkAllInboxRead())
@@ -814,23 +804,11 @@ describe("useMarkAllInboxRead", () => {
       limit: 100,
       truncated: false,
     }))
-    capturedQc.setQueryData(communityKeys.inboxUnreads(), {
-      servers: [{ serverId: "s_1", serverName: "s", channels: [{ channelId: "ch_1" }] }],
-    })
-    capturedQc.setQueryData(communityKeys.inboxMentions(), {
-      mentions: [{ id: "men_1" }],
-    })
     mountHook(() => mod.useMarkAllInboxRead())
     let release!: (value: { revision: number }) => void
     apiFetchMock.mockReturnValue(new Promise((resolve) => { release = resolve }))
     const pending = startMutation(undefined)
     await waitFor(() => expect(canonicalRegistry.collections.attentionScopes.get("ch_1")).toBeUndefined())
-    expect(capturedQc.getQueryData(communityKeys.inboxUnreads())).toEqual({
-      servers: [{ serverId: "s_1", serverName: "s", channels: [{ channelId: "ch_1" }] }],
-    })
-    expect(capturedQc.getQueryData(communityKeys.inboxMentions())).toEqual({
-      mentions: [{ id: "men_1" }],
-    })
     await vi.waitFor(() => {
       expect(canonicalRegistry!.collections.attentionScopes.get("ch_1")).toBeUndefined()
       expect(canonicalRegistry!.collections.attentionItems.get("mention:men_1")).toBeUndefined()
@@ -1047,9 +1025,6 @@ describe("useDeleteMention — rollback", () => {
       }),
     })
     ingestAttentionSnapshot(canonicalRegistry!, canonical)
-    capturedQc.setQueryData(communityKeys.inboxMentions(), {
-      mentions: [{ id: "men_1", channelId: "ch_1", kind: "mention", m: { id: "m_1", seq: 4 } }],
-    })
     apiFetchMock.mockImplementation(async (path: string) => (
       path === "/api/community/users/me/attention"
         ? { ...canonical, scopes: [], items: [] }
@@ -1095,9 +1070,6 @@ describe("useDeleteMention — rollback", () => {
       }),
     })
     ingestAttentionSnapshot(canonicalRegistry!, canonical)
-    capturedQc.setQueryData(communityKeys.inboxMentions(), {
-      mentions: [{ id: "men_1", channelId: "ch_1", kind: "mention", m: { id: "m_1", seq: 4 } }],
-    })
     let fail!: (error: Error) => void
     const held = new Promise((_, reject) => { fail = reject })
     apiFetchMock.mockImplementation(async (path: string) => {
@@ -1249,24 +1221,7 @@ describe("useDeleteMention — rollback", () => {
     expect(canonicalRegistry!.collections.attentionScopes.get("ch_1")?.attentionCount).toBe(1)
   })
 
-  it("restores mention on failure", async () => {
-    capturedQc.setQueryData(communityKeys.inboxMentions(), {
-      mentions: [{ id: "men_1" }],
-    })
-    apiFetchMock.mockRejectedValueOnce(new Error("boom"))
-    const mod = await loadMod()
-    mountHook(() => mod.useDeleteMention())
-    await runMutation({ mentionId: "men_1" }).catch(() => { })
-    const cache = capturedQc.getQueryData<{ mentions: { id: string }[] }>(
-      communityKeys.inboxMentions(),
-    )
-    expect(cache?.mentions).toHaveLength(1)
-  })
-
   it("toasts the failure reason on delete failure", async () => {
-    capturedQc.setQueryData(communityKeys.inboxMentions(), {
-      mentions: [{ id: "men_1" }],
-    })
     apiFetchMock.mockRejectedValueOnce(new Error("boom"))
     const mod = await loadMod()
     mountHook(() => mod.useDeleteMention())
@@ -1275,9 +1230,6 @@ describe("useDeleteMention — rollback", () => {
   })
 
   it("keeps server structure unchanged after a native mention dismissal", async () => {
-    capturedQc.setQueryData(communityKeys.inboxMentions(), {
-      mentions: [{ id: "men_1" }],
-    })
     apiFetchMock.mockResolvedValueOnce(undefined)
     const mod = await loadMod()
     mountHook(() => mod.useDeleteMention())

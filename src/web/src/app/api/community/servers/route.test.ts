@@ -4,24 +4,11 @@ import { NextRequest } from "next/server"
 const createServer = vi.fn()
 const fanOut = vi.fn()
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityServer: {
-        createServer: (...a: unknown[]) => createServer(...a),
-        listUserServers: vi.fn(),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityServer: { createServer: (...a: unknown[]) => createServer(...a), listUserServers: vi.fn() },
+}))
 
 vi.mock("@/lib/community/fanout", () => ({
   fanOutToServerMembers: (...a: unknown[]) => fanOut(...a),
@@ -30,15 +17,6 @@ vi.mock("@/lib/community/fanout", () => ({
 vi.mock("@/lib/middleware/auth", () => ({
   resolveHumanAuth: async () => ({ context: { env: { DB: {} }, userId: "u1", email: "u@t.com" } }),
 }))
-
-vi.mock("@/lib/middleware/helpers", () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) =>
-      NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { POST } from "./route"
 import { WS_EVENTS, ROLES, MAX_SERVER_NAME_LENGTH, MAX_SERVER_DESCRIPTION_LENGTH } from "@alook/shared"

@@ -13,19 +13,10 @@ vi.mock("@/lib/community/fanout", () => ({
 vi.mock("@/lib/community/permissions", () => ({
   requireMessageSurfaceAccess: (...args: unknown[]) => requireMessageSurfaceAccess(...args),
 }))
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: { communityNotificationSetting: {
-      setChannelLevel: (...args: unknown[]) => setChannelLevel(...args),
-      removeChannelOverride: (...args: unknown[]) => removeChannelOverride(...args),
-    } },
-  }
-})
-vi.mock("@/lib/middleware/auth", () => ({
-  humanAuthPolicy: { resolve: async (req: NextRequest) => ({ context: { env: { DB: {} }, userId: "user_1", email: "u@test" } }) },
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityNotificationSetting: { setChannelLevel: (...args: unknown[]) => setChannelLevel(...args), removeChannelOverride: (...args: unknown[]) => removeChannelOverride(...args) },
 }))
+vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "user_1", email: "u@test" }))
 
 import { DELETE, PUT } from "./route"
 

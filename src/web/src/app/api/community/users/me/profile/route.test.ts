@@ -13,10 +13,6 @@ const fanOutStatusUpdate = vi.fn()
 const fanOutProfileUpdate = vi.fn()
 let actorKind: "human" | "bot" = "human"
 
-vi.mock("@opennextjs/cloudflare", () => ({
-  getCloudflareContext: vi.fn(() => ({ env: { DB: {} } })),
-}))
-
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
 vi.mock("@/lib/auth", () => ({
@@ -30,26 +26,11 @@ vi.mock("@/lib/community/fanout", () => ({
   fanOutProfileUpdate: (...a: unknown[]) => fanOutProfileUpdate(...a),
 }))
 
-vi.mock("@alook/shared", async () => {
-  const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
-  return {
-    ...actual,
-    queries: {
-      communityUserProfile: {
-        getProfile: (...a: unknown[]) => getProfile(...a),
-        getPublicProfileForViewer: (...a: unknown[]) => getPublicProfileForViewer(...a),
-        updateProfile: (...a: unknown[]) => updateProfile(...a),
-      },
-      user: {
-        getUserSelf: (...a: unknown[]) => getUser(...a),
-      },
-      communityMember: {
-        listMemberServerIds: (...a: unknown[]) => listMemberServerIds(...a),
-        getMemberships: (...a: unknown[]) => getMemberships(...a),
-      },
-    },
-  }
-})
+vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
+  communityUserProfile: { getProfile: (...a: unknown[]) => getProfile(...a), getPublicProfileForViewer: (...a: unknown[]) => getPublicProfileForViewer(...a), updateProfile: (...a: unknown[]) => updateProfile(...a) },
+  user: { getUserSelf: (...a: unknown[]) => getUser(...a) },
+  communityMember: { listMemberServerIds: (...a: unknown[]) => listMemberServerIds(...a), getMemberships: (...a: unknown[]) => getMemberships(...a) },
+}))
 
 vi.mock("@/lib/middleware/community-actor", () => ({
   communityActorPolicy: () => ({ resolve: async (req: any) => {
@@ -63,14 +44,6 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     } })
   } }),
 }))
-
-vi.mock("@/lib/middleware/helpers", async () => {
-  const { NextResponse } = require("next/server")
-  return {
-    writeJSON: (data: unknown, status = 200) => NextResponse.json(data, { status }),
-    writeError: (message: string, status: number) => NextResponse.json({ error: message }, { status }),
-  }
-})
 
 import { GET, PATCH } from "./route"
 

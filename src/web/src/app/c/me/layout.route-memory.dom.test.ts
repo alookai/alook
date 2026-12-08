@@ -250,11 +250,6 @@ describe("MeLayout route memory", () => {
       blocked: [],
       pending: [request],
     })
-    queryClient.setQueryData(communityKeys.inboxUnreads(), {
-      friendRequests: [{ ...request, createdAt: "2026-09-12T00:00:00.000Z" }],
-      servers: [],
-      dms: [],
-    })
     ingestAttentionSnapshot(registry, attentionSnapshotScenarioFixture({
       scopes: [], items: [{ id: `friend_request:${request.id}`, kind: "friend_request", sourceId: request.id, scopeId: null, messageId: null, actorUserId: request.userId, createdAt: "2026-09-12T00:00:00.000Z" }],
       included: { servers: [], channels: [], dms: [], messages: [], profiles: [{ userId: request.userId, name: request.name, discriminator: "0001", avatar: request.avatar, avatarVersion: 1 }] }, limit: 100, truncated: false,
