@@ -434,19 +434,25 @@ describe("E2E UI workflow", () => {
     expect(producer).toContain(devVars)
     expect(shard).toContain(devVars)
     expect(producer).toContain("run_worker_build == 'true'")
-    expect(producer).toContain('node scripts/ci/run-turbo.mjs run "${tasks[@]}" --concurrency=1')
+    expect(producer).toContain("ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}")
+    expect(producer).toContain('node scripts/ci/run-turbo.mjs run "${tasks[@]}" --concurrency=2')
+    expect(producer).toContain("pnpm run db:reset > /dev/null &")
     expect(producer).toContain('"@alook/web#build:blog"')
     expect(producer).toContain("e2e-build-artifact.mjs create")
     expect(producer).toContain("name: ${{ steps.artifact_identity.outputs.artifact_name }}")
     expect(producer).toContain("ui-e2e-build-manifest.json")
     expect(producer).toContain("ui-e2e-build.tgz")
+    expect(producer).toContain("ui-e2e-d1-state.tgz")
+    expect(producer).toContain("ui-e2e-d1-state.sha256")
     expect(producer).toContain("include-hidden-files: true")
     expect(producer).toContain("--directory .ci/ui-e2e-build")
 
     expect(shard).toContain("needs: [scope, ui-e2e-build]")
     expect(shard).toContain("actions/download-artifact")
     expect(shard).toContain("e2e-build-artifact.mjs verify")
+    expect(shard).toContain("sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256")
     expect(shard).toContain('ALOOK_E2E_PREBUILT: "1"')
+    expect(shard).toContain('ALOOK_E2E_PREBUILT_DB: "1"')
     expect(shard).not.toContain("opennextjs-cloudflare build")
     expect(shard).not.toContain("pnpm --filter @alook/web build:blog")
     expect(shard.indexOf("e2e-build-artifact.mjs verify"))
@@ -1082,7 +1088,7 @@ describe("Turbo CI execution", () => {
 
   it("persists a task cache isolated by operating system, architecture, and job", () => {
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length)
+      .toHaveLength(cachedJobs.length + 1)
     for (const job of cachedJobs) {
       const definition = ciJob(job)
       expect(definition).toContain("path: .turbo/cache")
@@ -1093,6 +1099,12 @@ describe("Turbo CI execution", () => {
         "turbo-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-",
       )
     }
+    const buildJob = ciJob("ui-e2e-build")
+    expect(buildJob).toContain("src/web/.next/cache")
+    expect(buildJob).toContain("src/web/blog/.next/cache")
+    expect(buildJob).toContain(
+      "key: next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
+    )
   })
 
   it("passes explicit validated manifest selections instead of re-running an affected classifier", () => {

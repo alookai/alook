@@ -18,6 +18,7 @@ const nextConfig: NextConfig = {
   },
 	assetPrefix: "/blog-static",
 	images: { unoptimized: true },
+	...(process.env.ALOOK_CI_SKIP_NEXT_TYPECHECK === "1" ? { typescript: { ignoreBuildErrors: true } } : {}),
 	pageExtensions: ["js", "jsx", "md", "mdx", "ts", "tsx"],
 	turbopack: {
 		root: path.resolve(__dirname, "../../.."),

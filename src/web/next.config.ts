@@ -13,6 +13,7 @@ const nextConfig: NextConfig = {
     return buildId;
   },
   experimental: { turbopackFileSystemCacheForDev: false },
+  ...(process.env.ALOOK_CI_SKIP_NEXT_TYPECHECK === "1" ? { typescript: { ignoreBuildErrors: true } } : {}),
   async headers() {
     return [
       { source: "/community-shell/:hash", headers: [

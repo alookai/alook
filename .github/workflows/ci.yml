@@ -1080,13 +1080,31 @@ jobs:
           printf 'artifact_name=ui-e2e-build-%s-%s\n' "${{ github.run_id }}" "${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
           printf 'artifact_attempt=%s\n' "${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - run: node scripts/ci/write-ui-fixture-env.mjs
+      - name: Restore Next.js build caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            src/web/.next/cache
+            src/web/blog/.next/cache
+          key: next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-
       - name: Build selected OpenNext workers once
+        env:
+          ALOOK_CI_SKIP_NEXT_TYPECHECK: ${{ needs.scope.outputs.run_static_checks == 'true' && '1' || '0' }}
         run: |
           mapfile -t zones < <(node -e 'for (const value of JSON.parse(process.env.WORKER_ZONES)) console.log(value)')
           tasks=(); for zone in "${zones[@]}"; do
             if [[ "$zone" == web ]]; then tasks+=("@alook/web#build"); else tasks+=("@alook/web#build:blog"); fi
           done
-          node scripts/ci/run-turbo.mjs run "${tasks[@]}" --concurrency=1
+          pnpm run db:reset > /dev/null &
+          db_reset_pid=$!
+          build_status=0
+          node scripts/ci/run-turbo.mjs run "${tasks[@]}" --concurrency=2 || build_status=$?
+          db_status=0
+          wait "$db_reset_pid" || db_status=$?
+          if [[ "$build_status" -ne 0 || "$db_status" -ne 0 ]]; then exit 1; fi
           if [[ "$WORKER_ZONES" == '["web","blog"]' ]]; then pnpm --filter @alook/web verify:zone-output; fi
       - name: Create exact-head build artifact
         run: |
@@ -1096,12 +1114,16 @@ jobs:
             --run-id "${{ github.run_id }}" \
             --attempt "${{ steps.artifact_identity.outputs.artifact_attempt }}" \
             --head-sha "${{ github.sha }}" --zones "$zones"
+          tar -czf .ci/ui-e2e-build/ui-e2e-d1-state.tgz src/web/.wrangler/state
+          sha256sum .ci/ui-e2e-build/ui-e2e-d1-state.tgz > .ci/ui-e2e-build/ui-e2e-d1-state.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.artifact_identity.outputs.artifact_name }}
           path: |
             .ci/ui-e2e-build/ui-e2e-build.tgz
             .ci/ui-e2e-build/ui-e2e-build-manifest.json
+            .ci/ui-e2e-build/ui-e2e-d1-state.tgz
+            .ci/ui-e2e-build/ui-e2e-d1-state.sha256
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -1172,11 +1194,15 @@ jobs:
             --run-id "${{ github.run_id }}" \
             --attempt "${{ needs.ui-e2e-build.outputs.artifact_attempt }}" \
             --head-sha "${{ github.sha }}" --zones "$zones"
+          sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256
+          rm -rf src/web/.wrangler/state
+          tar -xzpf .ci/ui-e2e-build/ui-e2e-d1-state.tgz
       - name: Run balanced Playwright partition
         id: playwright
         timeout-minutes: 14
         env:
           ALOOK_E2E_PREBUILT: "1"
+          ALOOK_E2E_PREBUILT_DB: "1"
           ALOOK_E2E_ZONES: ${{ toJSON(matrix.zones) }}
           E2E_SHARD_SPECS: ${{ toJSON(matrix.specs) }}
         run: |
@@ -1258,10 +1284,14 @@ jobs:
             --run-id "${{ github.run_id }}" \
             --attempt "${{ needs.ui-e2e-build.outputs.artifact_attempt }}" \
             --head-sha "${{ github.sha }}" --zones "$zones"
+          sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256
+          rm -rf src/web/.wrangler/state
+          tar -xzpf .ci/ui-e2e-build/ui-e2e-d1-state.tgz
       - name: Run responsive shell compatibility journeys
         id: playwright
         env:
           ALOOK_E2E_PREBUILT: "1"
+          ALOOK_E2E_PREBUILT_DB: "1"
           ALOOK_E2E_ZONES: '["web"]'
         run: |
           pnpm --filter @alook/web exec playwright test \
@@ -1333,10 +1363,14 @@ jobs:
             --run-id "${{ github.run_id }}" \
             --attempt "${{ needs.ui-e2e-build.outputs.artifact_attempt }}" \
             --head-sha "${{ github.sha }}" --zones "$zones"
+          sha256sum -c .ci/ui-e2e-build/ui-e2e-d1-state.sha256
+          rm -rf src/web/.wrangler/state
+          tar -xzpf .ci/ui-e2e-build/ui-e2e-d1-state.tgz
       - name: Run production UI performance budget gate
         id: ui-perf
         env:
           ALOOK_E2E_PREBUILT: "1"
+          ALOOK_E2E_PREBUILT_DB: "1"
           ALOOK_E2E_ZONES: '["web"]'
         run: pnpm --filter @alook/web perf:ui:ci
       - name: Restore browser services
@@ -1381,7 +1415,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: blob-report-${{ github.run_id }}-*

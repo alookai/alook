@@ -461,6 +461,39 @@ async function removePageListDependency(page: Page, viewerId: string, collection
   }), { key: `${PERSIST_CACHE_PREFIX}:${viewerId}:client`, collection, id })
 }
 
+async function holdFirstRealRead(page: Page, match: (url: URL) => boolean, resources: CaseResources) {
+  let release!: () => void
+  let settled!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const finished = new Promise<void>(resolve => { settled = resolve })
+  let original: Request | undefined
+  let captured: { status: number; body: unknown } | undefined
+  let failure: unknown
+  let aborted = false
+  page.on("requestfailed", request => {
+    if (request === original && request.failure()?.errorText.includes("ERR_ABORTED")) aborted = true
+  })
+  await page.route(match, async route => {
+    if (original || route.request().method() !== "GET") { await route.continue(); return }
+    original = route.request()
+    try {
+      const response = await route.fetch()
+      captured = { status: response.status(), body: await response.json() }
+      await gate
+      await route.fulfill({ response })
+    } catch (error) { failure = error }
+    finally { settled() }
+  })
+  const owned = resources.own(match, async pattern => {
+    release()
+    if (original) await finished
+    await page.unroute(pattern)
+    if (failure && !aborted) throw failure
+  })
+  return { captured: () => captured, release, close: () => owned.close(), aborted: () => aborted }
+}
+
+export function registerCommunityColdCacheAndFriendTests(): void {
 for (const surface of ["forum", "friends", "marked"] as const) for (const empty of [false, true]) {
   test(`cold ${surface} ${empty ? "known-empty" : "rows"} survives refresh failure, a second save and another owner`, async ({ caseActors, caseResources }) => {
     test.setTimeout(120_000)
@@ -649,7 +682,9 @@ test("a relationship-only friend retains cached identity and presence until conf
     await presence.close()
   }
 })
+}
 
+export function registerCommunityWarmReloadHistoryTests(): void {
 test("a warm channel reload shows entry-qualified cached content while browser reads remain held", async ({ caseActors, caseResources }) => {
   test.setTimeout(120_000)
 
@@ -978,7 +1013,9 @@ test("a warm desktop thread reload qualifies its child and independently reconci
     await expect(page.getByTestId(tid.threadSplitPanel).getByTestId(tid.composerInput)).toBeVisible()
   }, caseResources, channelId)
 })
+}
 
+export function registerCommunityMachinesAndAccountTests(): void {
 test("a true-cold channel load reuses localized skeletons without a custom bootstrap", async ({ caseActors, caseResources }) => {
   test.setTimeout(120_000)
 
@@ -1433,38 +1470,6 @@ test("restored real machines stay unknown when observations beat the current lis
   }
 })
 
-async function holdFirstRealRead(page: Page, match: (url: URL) => boolean, resources: CaseResources) {
-  let release!: () => void
-  let settled!: () => void
-  const gate = new Promise<void>(resolve => { release = resolve })
-  const finished = new Promise<void>(resolve => { settled = resolve })
-  let original: Request | undefined
-  let captured: { status: number; body: unknown } | undefined
-  let failure: unknown
-  let aborted = false
-  page.on("requestfailed", request => {
-    if (request === original && request.failure()?.errorText.includes("ERR_ABORTED")) aborted = true
-  })
-  await page.route(match, async route => {
-    if (original || route.request().method() !== "GET") { await route.continue(); return }
-    original = route.request()
-    try {
-      const response = await route.fetch()
-      captured = { status: response.status(), body: await response.json() }
-      await gate
-      await route.fulfill({ response })
-    } catch (error) { failure = error }
-    finally { settled() }
-  })
-  const owned = resources.own(match, async pattern => {
-    release()
-    if (original) await finished
-    await page.unroute(pattern)
-    if (failure && !aborted) throw failure
-  })
-  return { captured: () => captured, release, close: () => owned.close(), aborted: () => aborted }
-}
-
 type NativeMachineSocket = {
   readonly readyState: number
   send: (body: string) => void
@@ -1668,4 +1673,5 @@ for (const lateSource of ["query", "idb"] as const) {
       else await releaseOriginalPersistedRead(page)
     }
   })
+}
 }
