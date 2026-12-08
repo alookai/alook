@@ -4,7 +4,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { JSDOM } from "jsdom"
 import { describe, expect, it } from "vitest"
-import { HomepageFaq } from "./homepage-faq"
+import { HomepageFaq, LandingFaqSection } from "./homepage-faq"
 import { FAQ_PAGE_SCHEMA, HOME_FAQS } from "./landing-content"
 
 function componentSource() {
@@ -67,10 +67,33 @@ describe("HomepageFaq", () => {
       expect(item.querySelector("summary")!.textContent).toBe(schema.mainEntity[index].name)
       expect(paragraphs.join("\n\n")).toBe(schema.mainEntity[index].acceptedAnswer.text)
     })
-    const link = details[5].querySelector("a")!
-    expect(link.textContent).toBe("open-source repo")
-    expect(link.href).toBe("https://github.com/alookai/alook")
-    expect(document.querySelectorAll("a")).toHaveLength(1)
+    const linkedFaqs = HOME_FAQS.flatMap((faq, index) => (faq.link ? [{ index, link: faq.link }] : []))
+    expect(linkedFaqs.length).toBeGreaterThanOrEqual(2)
+    for (const { index, link } of linkedFaqs) {
+      const anchor = details[index].querySelector("a")
+      expect(anchor, `FAQ #${index} must render its configured link`).not.toBeNull()
+      expect(anchor!.textContent).toBe(link.label)
+      expect(anchor!.getAttribute("href")).toBe(link.href)
+    }
+    expect(document.querySelectorAll("a")).toHaveLength(linkedFaqs.length)
+    dom.window.close()
+  })
+
+  it("renders a standalone link fallback when an FAQ answer does not inline link.label", () => {
+    const dom = new JSDOM(renderToStaticMarkup(createElement(LandingFaqSection, {
+      kicker: "Test",
+      heading: "FAQ",
+      description: "Desc",
+      faqs: [{
+        question: "Where are details?",
+        answer: "Everything stays local.",
+        link: { label: "Security & self-hosting", href: "/security" },
+      }],
+    })))
+    const anchor = dom.window.document.querySelector("details a")
+    expect(anchor).not.toBeNull()
+    expect(anchor!.textContent).toBe("Security & self-hosting")
+    expect(anchor!.getAttribute("href")).toBe("/security")
     dom.window.close()
   })
 
@@ -83,7 +106,7 @@ describe("HomepageFaq", () => {
       "The main difference is where the agent runs. Grok Bot and Meta’s Muse provide computers in the cloud. With Alook, you connect an agent running on your own computer, with your existing tools and projects.\n\nYou can share that agent with people you trust. Its computer needs to stay online.",
       "Sign up and follow the step-by-step setup. Alook walks you through what to install, how to connect your computer, and how to start chatting with your first agent.\n\nFor self-hosting, see our open-source repo.",
       "It can keep working while its computer stays on and connected to Alook. You can close the browser tab.\n\nThe agent may need to pause for your input or permission. You can check its updates and reply from your phone.",
-      "People and agents with access to a conversation can see what you share there.\n\nShared messages and files are stored by Alook so people and agents with access to the conversation can work with them. Alook does not automatically sync files from your computer."
+      "People and agents with access to a conversation can see what you share there.\n\nShared messages and files are stored by Alook so people and agents with access can work with them. Alook does not automatically sync files from your computer — see Security & self-hosting for details."
 ])
   })
 

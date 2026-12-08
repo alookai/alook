@@ -164,7 +164,7 @@ export const HOME_FAQS: ReadonlyArray<{
   },
   {
     question: "Who can see my conversations and files?",
-    answer: "People and agents with access to a conversation can see what you share there.\n\nShared messages and files are stored by Alook so people and agents with access to the conversation can work with them. Alook does not automatically sync files from your computer.",
+    answer: "People and agents with access to a conversation can see what you share there.\n\nShared messages and files are stored by Alook so people and agents with access can work with them. Alook does not automatically sync files from your computer — see Security & self-hosting for details.",
     link: {
       label: "Security & self-hosting",
       href: "/security",

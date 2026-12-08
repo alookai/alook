@@ -19,8 +19,8 @@
   text-align: center;
 }
 
-.eyebrow,
-.sectionKicker {
+.page .eyebrow,
+.page .sectionKicker {
   margin: 0;
   color: var(--muted-foreground);
   font-family: var(--font-dm-mono), var(--font-mono), monospace;

@@ -775,7 +775,7 @@
   border-bottom: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
 }
 
-.includedEyebrow {
+.page .includedEyebrow {
   margin: 0 0 20px;
   color: var(--muted-foreground);
   font-family: var(--font-dm-mono), var(--font-mono), monospace;
