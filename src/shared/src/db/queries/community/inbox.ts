@@ -12,12 +12,12 @@ import {
   communityServerMember,
 } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import type { VisibleTopLevelChannel } from "./channel";
 import { listParticipatingThreadIds } from "./thread";
 
-import { DECISION_CARD_MESSAGE_TYPE } from "../../../community-decision-card";
-import { reachIsParticipantSet } from "../../../utils/community-roles";
+import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
+import { reachIsParticipantSet } from "../../../lib/community-roles";
 import {
   hasAttentionSql,
   hasUnreadAttentionSql,

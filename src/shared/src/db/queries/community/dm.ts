@@ -5,7 +5,7 @@ import { communityChannel, communityChannelMember, communityFriendship, communit
 import { user } from "../../schema";
 import { PARTICIPANT_SOURCE } from "../../../constants/community";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import type { SQLWrapper } from "drizzle-orm";
 import { jsonTextSet } from "../json-set";
 

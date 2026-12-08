@@ -1,7 +1,7 @@
 import { eq, and, desc } from "drizzle-orm";
 import { communityPin, communityMessage } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 
 export async function pinMessage(
   db: Database,

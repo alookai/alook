@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, exists, getTableColumns, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { communityMessagePage, communityPage } from "../../page-schema";
 import { communityChannel, communityMessage } from "../../community-schema";
 import { user, verification } from "../../schema";

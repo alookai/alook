@@ -8,7 +8,7 @@ import {
   communityReadState,
 } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import type { NotificationLevelValue } from "../../../constants/community";
 import { jsonTextSet } from "../json-set";
 import { channelReadableSql } from "./channel";

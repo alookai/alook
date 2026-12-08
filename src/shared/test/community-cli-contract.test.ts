@@ -11,7 +11,7 @@ import {
   GROUP_SERVER,
   AgentInterruptRequestSchema,
   HostCommandSchema,
-} from "../src/community-cli-contract";
+} from "../src/community/cli-contract";
 
 describe("agent running-turn interrupt contract", () => {
   it("accepts the exact one-way command", () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import * as Shared from "../src/index";
-import { HostCommandSchema } from "../src/community-cli-contract";
+import * as Shared from "../src";
+import { HostCommandSchema } from "../src/community/cli-contract";
 import { DIAGNOSTIC_REPORT_FAILURE_CODES as DB_FAILURE_CODES } from "../src/db/community-machine-schema";
 import {
   DIAGNOSTIC_COLLECT_SPAN_MS,
@@ -13,7 +13,7 @@ import {
   DiagnosticReportCreateRequestSchema,
   DiagnosticReportIdSchema,
   OwnerDiagnosticReportSchema,
-} from "../src/diagnostics-contract";
+} from "../src/contracts/diagnostics-contract";
 
 const FROM_MS = 1_700_000_000_000;
 const DEADLINE_AT = FROM_MS + DIAGNOSTIC_COLLECT_SPAN_MS;

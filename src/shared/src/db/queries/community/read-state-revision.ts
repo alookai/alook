@@ -1,7 +1,7 @@
 import { and, eq, exists, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { communityReadStateRevision } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 
 export function humanUserExistsCondition(db: Database, userId: SQLWrapper) {
   return exists(db.select({ id: user.id }).from(user).where(and(

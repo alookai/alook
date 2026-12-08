@@ -27,7 +27,7 @@ const eslintConfig = defineConfig([
   globalIgnores(["dist/**"]),
   {
     // Drizzle D1 batch tuples and WebSocketLike callback variance use explicit `any`.
-    files: ["src/db/**/*.ts", "src/community-cli-contract.ts"],
+    files: ["src/db/**/*.ts", "src/community/cli-contract.ts"],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
     },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { MESSAGE_PREVIEW_LENGTH } from "../constants/community"
-import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../community-decision-card"
+import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../community/decision-card"
 import { messagePreview, messagePreviewText } from "./message-preview"
 
 describe("semantic message previews", () => {

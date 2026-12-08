@@ -1,10 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { CommunityWsEventSchema, isCommunityEventType, WS_EVENTS } from "../src/community-ws-events";
+import { CommunityWsEventSchema, isCommunityEventType, WS_EVENTS } from "../src/community/ws-events";
 import type {
   CommunityChannelDelete,
   CommunityMachineCreated,
   CommunityMachineUpdated,
-} from "../src/community-ws-events";
+} from "../src/community/ws-events";
 import type { CommunityMachineSummary } from "../src/schemas";
 
 describe("CommunityChannelDelete post-unit address contract", () => {

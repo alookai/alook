@@ -1,6 +1,6 @@
 import { eq, and, gt, isNull } from "drizzle-orm";
 import { session, user } from "../schema";
-import type { Database } from "../index";
+import type { Database } from "..";
 
 export async function getValidSessionWithIdentity(
   db: Database,

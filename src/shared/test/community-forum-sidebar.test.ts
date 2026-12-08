@@ -1,7 +1,7 @@
 import { expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION } from "../src/business-schema-version"
-import { CommunityForumSidebarEnvelopeSchema } from "../src/community-forum-sidebar"
-import { CommunityResourceBundleSchema } from "../src/community-resources"
+import { CommunityForumSidebarEnvelopeSchema } from "../src/community/forum-sidebar"
+import { CommunityResourceBundleSchema } from "../src/community/resources"
 import { communityResourceChannelFixture, communityResourceMessageFixture } from "./community-ws-events.fixtures"
 
 const parent = { ...communityResourceChannelFixture, id: "forum", type: "forum" as const }

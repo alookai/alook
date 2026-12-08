@@ -1,10 +1,10 @@
 import type Sqlite from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createMigratedDb } from "../helpers/migrated-db";
-import type { Database } from "../../src/db/index";
+import type { Database } from "../../src/db";
 import { GROUP_DM_ID_RE, MAX_GROUP_DM_MEMBERS } from "../../src/constants/community";
 import { CHANNEL_REF_RE, extractChannelRefsFromText } from "../../src/lib/channel-ref-syntax";
-import { formatCanonicalRef, GROUP_SERVER, parseRef } from "../../src/community-cli-contract";
+import { formatCanonicalRef, GROUP_SERVER, parseRef } from "../../src/community/cli-contract";
 import { getUsersByIdsInternal } from "../../src/db/queries/user";
 import {
   addGroupDmMembers,

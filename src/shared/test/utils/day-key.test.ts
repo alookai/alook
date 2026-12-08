@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { utcDayKey, utcDayKeyDaysAgo } from "../../src/utils/day-key"
+import { utcDayKey, utcDayKeyDaysAgo } from "../../src/lib/day-key"
 
 describe("utcDayKey", () => {
   it("returns the UTC YYYY-MM-DD for a Date", () => {

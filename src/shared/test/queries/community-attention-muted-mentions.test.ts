@@ -20,7 +20,7 @@ import {
   buildDecisionCardEmbed,
   DecisionCardInputSchema,
   type DecisionCardAssignee,
-} from "../../src/community-decision-card";
+} from "../../src/community/decision-card";
 
 function makeCardEmbeds(assignees: DecisionCardAssignee[], summary = "Approve rollout") {
   const embed = buildDecisionCardEmbed(

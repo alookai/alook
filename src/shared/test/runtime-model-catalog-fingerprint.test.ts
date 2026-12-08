@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { fingerprintRuntimeModelCatalog } from "../src/runtime-models-contract"
+import { fingerprintRuntimeModelCatalog } from "../src/models/runtime-models-contract"
 import type { RuntimeReasoningCatalog } from "../src/runtime-config"
 it("compares catalog data independently of object key insertion order", async () => {
   const first: RuntimeReasoningCatalog = { updateMode: "unsupported", defaultModelId: "a", models: [{ id: "a", supportedReasoningEfforts: [{ value: "high", description: "More" }] }] }

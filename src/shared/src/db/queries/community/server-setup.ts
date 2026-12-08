@@ -1,6 +1,6 @@
 import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
-import type { Database } from "../../index"
+import type { Database } from "../.."
 import { communityServerSetupRequest as requests } from "../../server-setup-schema"
 import {
   communityCategory,
@@ -19,7 +19,7 @@ import {
   type ServerSetupPayload,
   type ServerSetupStoredSpec,
   type ServerSetupSubmit,
-} from "../../../community-server-setup"
+} from "../../../community/server-setup"
 import { createOrGetDM } from "./dm"
 import { createMessage } from "./message"
 import { formatHandle, parseNameAndTag } from "../../../lib/discriminator"
@@ -28,7 +28,7 @@ import { withUniqueDiscriminator } from "../user"
 import { jsonTextSet } from "../json-set"
 import { assertValidServerSetupTransition, canTransitionServerSetup } from "../../../community/state-machines"
 
-export { ServerSetupError } from "../../../community-server-setup"
+export { ServerSetupError } from "../../../community/server-setup"
 
 async function assertRequesterAndOwner(db: Database, ownerId: string, requesterId: string) {
   const [requesters, owners] = await Promise.all([

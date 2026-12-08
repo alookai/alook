@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { extractMentionedUserIds, isMentionStartBoundary, isMentionEndBoundary } from "../../src/utils/community-mentions";
+import { extractMentionedUserIds, isMentionStartBoundary, isMentionEndBoundary } from "../../src/lib/community-mentions";
 
 // Every mention now resolves ONLY via a fully-tagged `@Name#dddd` handle — a
 // hand-typed bare `@Alice` is not a mention. Rosters carry a discriminator.

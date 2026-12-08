@@ -2,12 +2,12 @@ import type {
   AccountAttentionProjection,
   AttentionItem,
   AttentionScope,
-} from "../../../community-attention"
+} from "../../../community/attention"
 import {
   DECISION_CARD_MESSAGE_TYPE,
   isAssignedDecisionCardForUser,
-} from "../../../community-decision-card"
-import type { Database } from "../../index"
+} from "../../../community/decision-card"
+import type { Database } from "../.."
 import { getChannelsByIds, listVisibleTopLevelChannelsForUser } from "./channel"
 import { listGroupDmSummariesByChannelIds } from "./group-dm"
 import {

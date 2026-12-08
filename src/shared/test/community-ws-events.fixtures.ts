@@ -1,4 +1,4 @@
-import type { CommunityWsEvent } from "../src/community-ws-events"
+import type { CommunityWsEvent } from "../src/community/ws-events"
 
 const approval = {
   friendshipId: "friendship-1",

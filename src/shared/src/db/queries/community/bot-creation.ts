@@ -1,10 +1,10 @@
 import { and, eq, exists, inArray, isNull, or, sql } from "drizzle-orm"
 import { nanoid } from "nanoid"
-import type { Database } from "../../index"
+import type { Database } from "../.."
 import { communityBotCreationRequest as requests } from "../../bot-creation-schema"
 import { communityMachine } from "../../community-machine-schema"
 import { user } from "../../schema"
-import { BotCreationError, resolveBotCreationConfiguration, BotCreationPayloadSchema, type BotCreationItem, type BotCreationPayload, type BotCreationProposal, type BotCreationSubmit } from "../../../community-bot-creation"
+import { BotCreationError, resolveBotCreationConfiguration, BotCreationPayloadSchema, type BotCreationItem, type BotCreationPayload, type BotCreationProposal, type BotCreationSubmit } from "../../../community/bot-creation"
 import { buildBotCreationStatements, getMachineForOwner, isBotEntitlementLimitError } from "./bot"
 import { getBotCapacitySummary } from "../product-plan"
 import { createOrGetDM } from "./dm"
@@ -14,7 +14,7 @@ import { withUniqueDiscriminator } from "../user"
 import { jsonTextSet } from "../json-set"
 import { assertValidBotCreationTransition, canTransitionBotCreation } from "../../../community/state-machines"
 
-export { BotCreationError } from "../../../community-bot-creation"
+export { BotCreationError } from "../../../community/bot-creation"
 
 export async function validateBotConfigurations(db: Database, ownerId: string, bots: readonly Pick<BotCreationProposal, "machineId" | "backendId" | "model" | "reasoningEffort">[]) {
   const machines = new Map<string, Awaited<ReturnType<typeof getMachineForOwner>>>()

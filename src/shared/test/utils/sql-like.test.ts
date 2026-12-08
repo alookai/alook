@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { escapeLikePattern } from "../../src/utils/sql-like"
+import { escapeLikePattern } from "../../src/lib/sql-like"
 
 describe("escapeLikePattern", () => {
   it("leaves plain text untouched", () => {

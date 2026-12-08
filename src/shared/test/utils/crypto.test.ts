@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { encrypt, decrypt } from "../../src/utils/crypto"
+import { encrypt, decrypt } from "../../src/lib/crypto"
 
 const SECRET = "test-secret-key-for-encryption"
 

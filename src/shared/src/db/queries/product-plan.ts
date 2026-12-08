@@ -8,7 +8,7 @@ import {
   productPlanEntitlement,
   userProductPlan,
 } from "../product-plan-schema";
-import type { Database } from "../index";
+import type { Database } from "..";
 import {
   BOTS_MAX_ENTITLEMENT_KEY,
   MACHINES_MAX_ENTITLEMENT_KEY,
@@ -18,7 +18,7 @@ import {
   type BotCapacitySummary,
   type PageCapacitySummary,
   type ResolvedProductPlan,
-} from "../../product-entitlements";
+} from "../../billing/product-entitlements";
 
 export class ProductEntitlementUnavailableError extends Error {
   constructor(

@@ -59,7 +59,7 @@ vi.mock("../../src/db/queries/community/server", () => ({
 }))
 
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention"
-import { AccountAttentionProjectionSchema } from "../../src/community-attention"
+import { AccountAttentionProjectionSchema } from "../../src/community/attention"
 
 describe("account attention snapshot", () => {
   beforeEach(() => {

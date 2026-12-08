@@ -51,7 +51,7 @@ import {
   listMarksForUser,
   listUserIdsWithAnyMarks,
 } from "../../src/db/queries/community/mark";
-import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../src/community-decision-card";
+import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../src/community/decision-card";
 import { createMigratedDb } from "../helpers/migrated-db";
 
 function makeCardEmbeds(assigneeUserId: string) {

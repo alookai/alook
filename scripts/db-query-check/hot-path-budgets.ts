@@ -1,5 +1,5 @@
 import type Sqlite from "better-sqlite3"
-import type { DailyUsageSnapshot, ProviderQuotaSnapshot } from "../../src/shared/src/provider-telemetry"
+import type { DailyUsageSnapshot, ProviderQuotaSnapshot } from "../../src/shared/src/models/provider-telemetry"
 import { createMigratedDb } from "../../src/shared/test/helpers/migrated-db"
 import {
   getLatestUnreadMessageForAgent,

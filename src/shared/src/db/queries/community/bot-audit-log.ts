@@ -11,7 +11,7 @@ import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
 import { communityBotActivityEvent } from "../../community-schema";
 import { user } from "../../schema";
 import type { AuditLogWakeTriggerPayload, BotAuditEventKind } from "../../../schemas";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 100;

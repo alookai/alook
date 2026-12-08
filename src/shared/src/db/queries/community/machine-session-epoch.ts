@@ -5,7 +5,7 @@ import {
   communityMachineCredential,
   communityMachineToken,
 } from "../../community-machine-schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import {
   doNameFromHash,
   hashCredential,

@@ -1,4 +1,4 @@
-import { CommunityReadErrorSchema } from "../../../../../shared/src/community-resources"
+import { CommunityReadErrorSchema } from "../../../../../shared/src/community/resources"
 import { communityFixtureFetch, assertCurrentCommunityFixtureResponse } from "./business-contract"
 import { WEB_URL } from "../_setup/paths"
 import { sessionCookie, userId } from "./community-fixture"

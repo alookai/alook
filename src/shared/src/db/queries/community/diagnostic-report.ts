@@ -7,11 +7,11 @@ import {
   type DiagnosticReportFailureCode,
 } from "../../community-machine-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import {
   DIAGNOSTIC_REPORT_COLLECTION_WINDOW_MS,
   DIAGNOSTIC_REPORT_DEADLINE_WINDOW_MS,
-} from "../../../diagnostics-contract";
+} from "../../../contracts/diagnostics-contract";
 
 const OBJECT_RETENTION_MS = 604_800_000;
 const diagnosticOwner = alias(user, "diagnostic_owner");

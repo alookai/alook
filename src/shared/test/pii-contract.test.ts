@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { PiiCommandSchema, PiiLocalRequestSchema, PiiResultFrameSchema } from "../src/pii-contract"
+import { PiiCommandSchema, PiiLocalRequestSchema, PiiResultFrameSchema } from "../src/contracts/pii-contract"
 
 describe("PII preview contract", () => {
   const command = { type: "pii:manage", botId: "bot", requestId: "request", operation: { action: "preview", text: "test input", expectedRevision: 0 } }

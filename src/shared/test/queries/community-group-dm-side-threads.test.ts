@@ -16,13 +16,13 @@ import { user } from "../../src/db/schema";
 import { getAccountAttentionProjection } from "../../src/db/queries/community/attention";
 import { markAllDmsRead } from "../../src/db/queries/community/read-state";
 import { listFollowingBotsForUserDms } from "../../src/db/queries/community/bot-follow";
-import { AccountAttentionProjectionSchema } from "../../src/community-attention";
+import { AccountAttentionProjectionSchema } from "../../src/community/attention";
 import {
   buildDecisionCardEmbed,
   DECISION_CARD_MESSAGE_TYPE,
   DecisionCardInputSchema,
   type DecisionCardAssignee,
-} from "../../src/community-decision-card";
+} from "../../src/community/decision-card";
 
 function makeCardEmbeds(assignees: DecisionCardAssignee[], summary = "Approve rollout") {
   const embed = buildDecisionCardEmbed(

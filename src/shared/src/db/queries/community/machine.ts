@@ -11,10 +11,10 @@ import {
 import { user } from "../../schema";
 import { communityUserProfile } from "../../community-schema";
 import { assertMachineCapacity } from "../product-plan";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { BOT_ACTIVITY_PRESETS, isBotActivityStatus } from "../../../community/bot-activity-presets";
 import { COMMUNITY_MACHINE_PAIR_TOKEN_TTL_MS } from "../../../constants";
-import { isPresenceOnline } from "../../../utils/status";
+import { isPresenceOnline } from "../../../lib/status";
 import type {
   CommunityMachineRuntime,
   CommunityMachineSummary,
@@ -24,7 +24,7 @@ import {
   type DailyQuotaHistoryEntry,
   type ProviderQuotaObservation,
   type ProviderQuotaSnapshot,
-} from "../../../provider-telemetry";
+} from "../../../models/provider-telemetry";
 
 // ---------------------------------------------------------------------------
 // Credential hashing

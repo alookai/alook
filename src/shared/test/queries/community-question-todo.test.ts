@@ -8,7 +8,7 @@ import {
   buildDecisionCardEmbed,
   DecisionCardInputSchema,
   type DecisionCardAssignee,
-} from "../../src/community-decision-card";
+} from "../../src/community/decision-card";
 import {
   dismissQuestionTodoWithRevision,
   listPendingQuestionMessages,

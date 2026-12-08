@@ -1,6 +1,6 @@
 import type Sqlite from "better-sqlite3"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import type { Database } from "../../src/db/index"
+import type { Database } from "../../src/db"
 import { claimPendingEvents } from "../../src/db/queries/community/funnel-analytics"
 import { transitionMachineSessionEpoch } from "../../src/db/queries/community/machine-session-epoch"
 import { createMigratedDb } from "../helpers/migrated-db"

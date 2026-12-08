@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deriveThreadName } from "../../src/utils/title";
+import { deriveThreadName } from "../../src/lib/title";
 import { messagePreviewText } from "../../src/lib/message-preview";
 
 const previewText = (content: string) => messagePreviewText({ content });

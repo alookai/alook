@@ -1,6 +1,6 @@
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import { user } from "./schema"
-import type { AutomationPermission } from "../automation"
+import type { AutomationPermission } from "../automation/automation"
 
 export const automationAccessCode = sqliteTable("automation_access_code", {
   id: text("id").primaryKey(),

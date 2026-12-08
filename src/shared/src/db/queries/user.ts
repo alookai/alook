@@ -1,10 +1,10 @@
 import { eq, inArray, sql, and, ne, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { account, user } from "../schema";
-import type { Database } from "../index";
-import { escapeLikePattern } from "../../utils/sql-like";
+import type { Database } from "..";
+import { escapeLikePattern } from "../../lib/sql-like";
 import { computeDiscriminator } from "../../lib/discriminator";
-import { isUniqueConstraintError } from "../../utils/db-errors";
+import { isUniqueConstraintError } from "../../lib/db-errors";
 import { maxInParams, queryInChunks } from "./chunk";
 
 const MAX_DISCRIMINATOR_ATTEMPTS = 5;

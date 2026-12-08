@@ -1,7 +1,7 @@
 import { check, index, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 import { user } from "./schema";
-import { BOT_FEEDBACK_MAX_BYTES } from "../community-feedback";
+import { BOT_FEEDBACK_MAX_BYTES } from "../community/feedback";
 
 export const communityBotFeedback = sqliteTable("community_bot_feedback", {
   id: text("id").primaryKey(),

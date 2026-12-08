@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, communityChannelResourceFromStorage, CommunityMessageAttachmentSchema, CommunityResourceProfileSchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema } from "../src"
 import { communityResourceChannelFixture, communityResourceMessageFixture } from "./community-ws-events.fixtures"
-import { COMMUNITY_CONTRACT_HEADER, requestsCommunityContract } from "../src/community-contract"
-import { CommunityMessageResourcesSchema, CommunityMessageReadSchema, CommunityMessagePostedSchema, communityMessageProfileIds, CommunityConversationEntryReadSchema, communityReadSchemas, type CommunityChannelResource } from "../src/community-resources"
+import { COMMUNITY_CONTRACT_HEADER, requestsCommunityContract } from "../src/community/contract"
+import { CommunityMessageResourcesSchema, CommunityMessageReadSchema, CommunityMessagePostedSchema, communityMessageProfileIds, CommunityConversationEntryReadSchema, communityReadSchemas, type CommunityChannelResource } from "../src/community/resources"
 
 describe("current community resources", () => {
   it("accepts only the exact current read contract", () => {

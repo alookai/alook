@@ -1,12 +1,12 @@
 import { and, eq, exists, gt, isNull, lt, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { CommunityResourceProfileSchema } from "../../../community-profile-resource";
+import { CommunityResourceProfileSchema } from "../../../community/profile-resource";
 import {
   communityServerInvite,
   communityServerMember,
 } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { recordInvitedHumanJoinedStatement } from "./funnel-analytics";
 
 export async function createInvite(

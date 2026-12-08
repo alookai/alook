@@ -47,7 +47,7 @@ describe("actual SW entry isolated browser dependency bundle", () => {
   })
   it("detects the old broad version dependency rather than supplying a process shim", async () => {
     const output = await build({ ...options, stdin: { contents: 'import { BUSINESS_SCHEMA_VERSION } from "@alook/shared";self.addEventListener("message",()=>BUSINESS_SCHEMA_VERSION)', resolveDir: webRoot, sourcefile: "old-root-version-dependency.ts" } })
-    expect(Object.keys(output.metafile.inputs).some(path => path.endsWith("shared/src/constants.ts"))).toBe(true)
+    expect(Object.keys(output.metafile.inputs).some(path => path.endsWith("shared/src/constants/index.ts"))).toBe(true)
     const fixture = workerGlobal()
     expect(() => runInNewContext(output.outputFiles[0]!.text, fixture.context, { timeout: 1000 })).toThrow("process is not defined")
     expect(fixture.listeners).toEqual([])

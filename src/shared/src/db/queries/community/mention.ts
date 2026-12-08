@@ -1,7 +1,7 @@
 import { eq, and, inArray, desc, exists, lte, sql, type SQL } from "drizzle-orm";
 import { communityChannel, communityMention, communityMessage } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { MENTION_KIND, type MentionKind } from "../../../constants/community";

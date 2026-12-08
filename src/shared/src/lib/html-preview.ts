@@ -1,7 +1,7 @@
 import { unified } from "unified"
 import remarkParse from "remark-parse"
 import type { Root, RootContent, Paragraph, Link } from "mdast"
-import type { CommunityMessageAttachment } from "../community-resources"
+import type { CommunityMessageAttachment } from "../community/resources"
 import { CHAT_REMARK_PLUGINS } from "./chat-markdown"
 
 export const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024

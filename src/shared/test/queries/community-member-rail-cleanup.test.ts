@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { projectServerRailCommit } from "../../src/community-server-rail";
+import { projectServerRailCommit } from "../../src/community/server-rail";
 import { removeMemberAndOwnerBots } from "../../src/db/queries/community/member";
 import {
   buildServerRailWriteStatements,

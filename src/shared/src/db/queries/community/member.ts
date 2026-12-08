@@ -9,13 +9,13 @@ import {
   communityUserProfile,
 } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import {
   DEFAULT_MEMBERS_PAGE_SIZE,
   MAX_MEMBERS_PAGE_SIZE,
 } from "../../../constants/community";
-import { escapeLikePattern } from "../../../utils/sql-like";
-import { canSeePrivateChannel, reachIsParticipantSet } from "../../../utils/community-roles";
+import { escapeLikePattern } from "../../../lib/sql-like";
+import { canSeePrivateChannel, reachIsParticipantSet } from "../../../lib/community-roles";
 import { buildCreatorHandoffStatement, resolveChannelAccessContext } from "./channel";
 import { isThreadParticipant } from "./thread";
 import { chunk, maxInParams } from "../chunk";

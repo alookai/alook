@@ -1,4 +1,4 @@
-import { getAlookPageEmbeds } from "../../../community-page";
+import { getAlookPageEmbeds } from "../../../community/page";
 
 import { eq, and, or, inArray, isNotNull, isNull, gt, lt, ne, asc, desc, sql } from "drizzle-orm";
 import {
@@ -11,7 +11,7 @@ import {
   communityMessageSeq,
 } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import {
   formatCanonicalRef,
   formatSeq,
@@ -21,13 +21,13 @@ import {
   type ReplyRef,
   type Seq,
   type ChannelRef,
-} from "../../../community-cli-contract";
+} from "../../../community/cli-contract";
 import {
   DECISION_CARD_MESSAGE_TYPE,
   extractDecisionCardFromEmbeds,
   parseRawEmbedsArray,
   toDecisionCardAgentPayload,
-} from "../../../community-decision-card";
+} from "../../../community/decision-card";
 import { formatHandle } from "../../../lib/discriminator";
 import {
   listVisibleTopLevelChannelsForUser,
@@ -43,7 +43,7 @@ import {
 } from "./inbox";
 import { listParticipatingThreadIds } from "./thread";
 import { getMessagesByIdsInScope, type MessageScope } from "./message";
-import { reachIsParticipantSet, type StoredChannelType } from "../../../utils/community-roles";
+import { reachIsParticipantSet, type StoredChannelType } from "../../../lib/community-roles";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { withD1Retry } from "../../resilience";

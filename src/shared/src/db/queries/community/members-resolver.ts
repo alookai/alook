@@ -4,15 +4,15 @@ import {
   communityServerMember,
 } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { jsonTextSet } from "../json-set";
-import { escapeLikePattern } from "../../../utils/sql-like";
-import type { CommunityRole } from "../../../utils/community-roles";
+import { escapeLikePattern } from "../../../lib/sql-like";
+import type { CommunityRole } from "../../../lib/community-roles";
 import {
   canManageServer,
   channelReach,
   isStoredChannelType,
-} from "../../../utils/community-roles";
+} from "../../../lib/community-roles";
 import {
   getChannelAnchorScope,
   getChannelScopeDescriptor,

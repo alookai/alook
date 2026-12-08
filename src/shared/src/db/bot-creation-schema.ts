@@ -1,7 +1,7 @@
 import { index, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { user } from "./schema"
 import { communityMessage, communityChannel } from "./community-schema"
-import type { BotCreationItem } from "../community-bot-creation"
+import type { BotCreationItem } from "../community/bot-creation"
 
 export const communityBotCreationRequest = sqliteTable("community_bot_creation_request", {
   id: text("id").primaryKey(),

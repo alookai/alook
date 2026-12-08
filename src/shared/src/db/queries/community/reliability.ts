@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, notExists, or, sql } from "drizzle-orm"
-import type { Database } from "../../index"
+import type { Database } from "../.."
 import { communityAttachment, communityMessageAttachment } from "../../community-schema"
 import { communityPage } from "../../page-schema"
 import {

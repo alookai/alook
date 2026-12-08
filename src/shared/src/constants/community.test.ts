@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import * as alook from "../index"
+import * as alook from ".."
 import {
   ICON_CROP_MIN_ZOOM,
   ICON_CROP_MAX_ZOOM,

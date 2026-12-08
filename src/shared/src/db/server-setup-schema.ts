@@ -2,7 +2,7 @@ import { index, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { sql } from "drizzle-orm"
 import { user } from "./schema"
 import { communityChannel, communityMessage } from "./community-schema"
-import type { ServerSetupCreatedResult, ServerSetupStoredSpec } from "../community-server-setup"
+import type { ServerSetupCreatedResult, ServerSetupStoredSpec } from "../community/server-setup"
 
 export const communityServerSetupRequest = sqliteTable(
   "community_server_setup_request",

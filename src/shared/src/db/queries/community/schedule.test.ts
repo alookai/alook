@@ -8,7 +8,7 @@ import * as communitySchema from "../../community-schema"
 import * as machineSchema from "../../community-machine-schema"
 import * as scheduleSchema from "../../community-schedule-schema"
 import * as privateInboxSchema from "../../community-bot-private-inbox-schema"
-import type { Database } from "../../index"
+import type { Database } from "../.."
 import { listPendingPrivateInboxEventsForBot } from "./bot-private-inbox"
 import {
   claimDueEventOccurrence,

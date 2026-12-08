@@ -12,7 +12,7 @@ import {
   COMMUNITY_REASONING_DESCRIPTION_MAX,
   COMMUNITY_REASONING_MODELS_MAX,
 } from "../../src/schemas";
-import { CommunityWsEventSchema } from "../../src/community-ws-events";
+import { CommunityWsEventSchema } from "../../src/community/ws-events";
 
 describe("CommunityMachineSummarySchema", () => {
   const summary = { id: "machine", hostname: "host", displayName: "Host", platform: "darwin", arch: "arm64", osRelease: "26", daemonVersion: "0.1.48", lastSeenAt: null, status: "offline", availableRuntimes: [], createdAt: "2026-10-11T01:00:00Z", updatedAt: "2026-10-11T01:00:00Z" };

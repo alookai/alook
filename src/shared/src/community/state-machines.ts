@@ -1,4 +1,4 @@
-import type { ScheduleRunStatus } from "../schedule"
+import type { ScheduleRunStatus } from "./schedule"
 
 export type StoredFriendshipStatus =
   | "pending"

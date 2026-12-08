@@ -1,16 +1,16 @@
-import { AgentModelReportSchema } from "./model-observation";
-import { RuntimeModelDiscoveryRequestSchema, RuntimeModelDiscoveryErrorSchema } from "./runtime-models-contract";
+import { AgentModelReportSchema } from "./models/model-observation";
+import { RuntimeModelDiscoveryRequestSchema, RuntimeModelDiscoveryErrorSchema } from "./models/runtime-models-contract";
 import { z } from "zod";
 import { BOT_MODEL_NAME_MAX_LENGTH } from "./community/bot-model";
-import { DiagnosticReportIdSchema } from "./diagnostics-contract";
-import { AGENT_EVENT_PROMPT_MAX_LENGTH, BOT_AUDIT_TEXT_MAX_BYTES } from "./community-cli-contract";
-import { DecisionCardInputSchema } from "./community-decision-card";
+import { DiagnosticReportIdSchema } from "./contracts/diagnostics-contract";
+import { AGENT_EVENT_PROMPT_MAX_LENGTH, BOT_AUDIT_TEXT_MAX_BYTES } from "./community/cli-contract";
+import { DecisionCardInputSchema } from "./community/decision-card";
 import {
   DAILY_TOKEN_USAGE_WINDOW_DAYS,
   DailyUsageSnapshotSchema,
   ProviderQuotaSnapshotListSchema,
   ProviderQuotaSnapshotSchema,
-} from "./provider-telemetry";
+} from "./models/provider-telemetry";
 import {
   ALLOWED_ICON_MIME_TYPES,
   MAX_ATTACHMENTS_PER_MESSAGE,

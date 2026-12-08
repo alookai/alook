@@ -40,21 +40,21 @@ import {
   DailyUsageBreakdownListSchema,
   type DailyUsageBreakdownEntry,
   type DailyUsageSnapshot,
-} from "../../../provider-telemetry";
-import type { AgentModelReport, StoredModelObservation } from "../../../model-observation";
+} from "../../../models/provider-telemetry";
+import type { AgentModelReport, StoredModelObservation } from "../../../models/model-observation";
 import { communityMachine } from "../../community-machine-schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { communityBotSyntheticEmail } from "../../../constants";
 import { withUniqueDiscriminator } from "../user";
 import { nanoid } from "nanoid";
 import type { ReasoningEffort } from "../../../runtime-config";
 import { CommunityMachineRuntimeSchema, type CommunityMachineRuntime } from "../../../schemas";
 import { getBotCapacitySummary } from "../product-plan";
-import type { BotCapacitySummary } from "../../../product-entitlements";
-import { isPresenceOnline } from "../../../utils/status";
+import type { BotCapacitySummary } from "../../../billing/product-entitlements";
+import { isPresenceOnline } from "../../../lib/status";
 import { channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
-import { CHANNEL_TRAITS, reachIsParticipantSet } from "../../../utils/community-roles";
+import { CHANNEL_TRAITS, reachIsParticipantSet } from "../../../lib/community-roles";
 
 export type BotRow = {
   id: string;

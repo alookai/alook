@@ -6,7 +6,7 @@ import {
   communityServerMember,
 } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { maxInParams, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 

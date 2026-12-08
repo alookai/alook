@@ -1,12 +1,12 @@
 import { and, asc, desc, eq, notInArray } from "drizzle-orm"
 import { nanoid } from "nanoid"
-import type { Database } from "../../index"
+import type { Database } from "../.."
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
 import type {
   BotPrivateInboxDirection,
   BotPrivateInboxSourceKind,
   BotPrivateInboxStatus,
-} from "../../../bot-private-inbox"
+} from "../../../community/bot-private-inbox"
 
 export interface StoredBotPrivateInboxEvent {
   id: string

@@ -7,16 +7,16 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import { communityBotBinding } from "../../community-machine-schema";
-import type { Database } from "../../index";
-import { isAccepted, isBlocked as isBlockedStatus } from "../../../utils/friendship";
+import type { Database } from "../..";
+import { isAccepted, isBlocked as isBlockedStatus } from "../../../lib/friendship";
 import { assertValidFriendshipTransition, type StoredFriendshipStatus } from "../../../community/state-machines";
-import { WS_EVENTS } from "../../../community-ws-events";
+import { WS_EVENTS } from "../../../community/ws-events";
 import type {
   CommunityWsEvent,
   FriendApprovalPayload,
   FriendApprovalProfile,
-} from "../../../community-ws-events";
-import { communityMessageProfileIds } from "../../../community-resources";
+} from "../../../community/ws-events";
+import { communityMessageProfileIds } from "../../../community/resources";
 import { getResourceProfiles } from "./user-profile"
 import { createOrGetDM } from "./dm";
 import { createMessage, listMessagesReferencingFriendship } from "./message";

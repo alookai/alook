@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../../src/db";
 import { submitFeedback } from "../../src/db/queries/community/feedback";
-import { BotFeedbackSchema } from "../../src/community-feedback";
+import { BotFeedbackSchema } from "../../src/community/feedback";
 
 const migration = readFileSync(new URL("../../../web/migrations/0116_community_bot_feedback.sql", import.meta.url), "utf8");
 describe("bot feedback migration, validation and persistence", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { markMessage } from "./mark";
 
 function markDb(returning: unknown[]) {

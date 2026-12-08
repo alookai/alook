@@ -5,7 +5,7 @@ import type {
   BotPrivateInboxDirection,
   BotPrivateInboxSourceKind,
   BotPrivateInboxStatus,
-} from "../bot-private-inbox"
+} from "../community/bot-private-inbox"
 
 export const communityBotPrivateInbox = sqliteTable(
   "community_bot_private_inbox",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCommunityNotificationCopy } from "../../src/utils/community-notification-copy";
+import { buildCommunityNotificationCopy } from "../../src/lib/community-notification-copy";
 
 const base = {
   authorName: " Alice ",

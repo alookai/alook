@@ -13,8 +13,8 @@ import {
   PARTICIPANT_SOURCE,
 } from "../../../constants/community";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
-import { isUniqueConstraintError } from "../../../utils/db-errors";
-import type { Database } from "../../index";
+import { isUniqueConstraintError } from "../../../lib/db-errors";
+import type { Database } from "../..";
 import { jsonTextSet } from "../json-set";
 import { chunk, maxRowsPerInsert } from "../chunk";
 import { listChannelMemberUserIds } from "./channel";

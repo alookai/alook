@@ -57,7 +57,7 @@ vi.mock("./mention", () => ({
 vi.mock("./server", () => ({ getServersByIds: mocks.getServersByIds }))
 
 import { DEFAULT_ATTENTION_ITEM_LIMIT, getAccountAttentionProjection } from "./attention"
-import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../../community-decision-card"
+import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../../community/decision-card"
 
 beforeEach(() => {
   vi.clearAllMocks()

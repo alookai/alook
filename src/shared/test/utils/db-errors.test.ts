@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isUniqueConstraintError } from "../../src/utils/db-errors";
+import { isUniqueConstraintError } from "../../src/lib/db-errors";
 
 describe("isUniqueConstraintError", () => {
   it("returns true for error with SQLITE_CONSTRAINT_UNIQUE code", () => {

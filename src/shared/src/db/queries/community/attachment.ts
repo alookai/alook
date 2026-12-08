@@ -2,7 +2,7 @@ import { and, asc, eq, exists, getTableColumns, inArray, isNull, or, sql } from 
 import { communityAttachment, communityChannel, communityMessage, communityMessageAttachment } from "../../community-schema";
 import { nanoid } from "nanoid";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { messageChannelReadableSql } from "./channel";
 
