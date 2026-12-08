@@ -83,6 +83,7 @@ export function projectCommunityWsEventToDb(
         ...(event.approval !== undefined ? { approval: event.approval } : {}),
         ...(event.botCreation !== undefined ? { botCreation: event.botCreation } : {}),
         ...(event.serverSetup !== undefined ? { serverSetup: event.serverSetup } : {}),
+        ...(event.botTrigger !== undefined ? { botTrigger: event.botTrigger } : {}),
       }
       patchRows(
         registry,

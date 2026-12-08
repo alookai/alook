@@ -2,23 +2,26 @@ import type { NextRequest } from "next/server"
 import { nanoid } from "nanoid"
 import { buildBotWebhookEventPrompt, queries } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
-import { humanAuthPolicy } from "@/lib/middleware/auth"
+import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import {
   dispatchBotWebhookDelivery,
   toBotWebhookDelivery,
 } from "@/lib/community/server/bot-webhook.server"
+import { resolveBotTriggerTarget } from "@/lib/community/server/bot-webhook-mutations.server"
 
-export const POST = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
-  const botId = ctx.params?.id as string
+export const POST = withAuth(communityActorPolicy(), async (_req: NextRequest, ctx) => {
   const webhookId = ctx.params?.webhookId as string
   const db = getPrimaryDb(ctx.env.DB)
 
+  const target = await resolveBotTriggerTarget(db, ctx.actor, ctx.params?.id as string)
+  if (!target.ok) return writeError(target.error, target.status)
+
   const webhook = await queries.communityBotWebhook.getBotWebhookById(
     db,
-    ctx.userId,
-    botId,
+    target.ownerUserId,
+    target.botId,
     webhookId,
   )
   if (!webhook) return writeError("webhook not found", 404)

@@ -19,6 +19,7 @@ export function messageCanShare(m: RenderMsg, compact?: boolean): boolean {
     && !m.approval
     && !m.botCreation
     && !m.serverSetup
+    && !m.botTrigger
     && !m.decisionCard
     && !m.botError
     && (

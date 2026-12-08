@@ -9,11 +9,12 @@ import {
 import { user } from "../../schema";
 import { communityBotCreationRequest } from "../../bot-creation-schema";
 import { communityServerSetupRequest } from "../../server-setup-schema";
+import { communityBotTriggerRequest } from "../../bot-trigger-request-schema";
 import { parseRawEmbedsArray } from "../../../community/decision-card";
 import type { MessagePreviewInput } from "../../../lib/message-preview";
 import type { Database } from "../..";
 
-export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attachments" | "approval" | "botCreation" | "serverSetup" | "systemKind" | "embeds"> {
+export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attachments" | "approval" | "botCreation" | "serverSetup" | "botTrigger" | "systemKind" | "embeds"> {
   messageId: string;
   channelId: string;
   seq?: number;
@@ -44,6 +45,8 @@ export async function getPushNotificationTarget(
       requestId: communityBotCreationRequest.id,
       serverSetupRequestId: communityServerSetupRequest.id,
       serverSetupSpec: communityServerSetupRequest.spec,
+      botTriggerRequestId: communityBotTriggerRequest.id,
+      botTriggerSpec: communityBotTriggerRequest.spec,
       friendshipId: communityMessage.friendshipId,
       embeds: communityMessage.embeds,
       channelType: communityChannel.type,
@@ -68,6 +71,7 @@ export async function getPushNotificationTarget(
     )
     .leftJoin(communityBotCreationRequest, eq(communityBotCreationRequest.messageId, communityMessage.id))
     .leftJoin(communityServerSetupRequest, eq(communityServerSetupRequest.messageId, communityMessage.id))
+    .leftJoin(communityBotTriggerRequest, eq(communityBotTriggerRequest.messageId, communityMessage.id))
     .where(eq(communityMessage.id, messageId))
     .limit(1);
   const message = rows[0];
@@ -105,6 +109,7 @@ export async function getPushNotificationTarget(
     ...(message.friendshipId ? { approval: { friendshipId: message.friendshipId } } : {}),
     ...(message.requestId ? { botCreation: { requestId: message.requestId } } : {}),
     ...(message.serverSetupRequestId ? { serverSetup: { requestId: message.serverSetupRequestId, name: message.serverSetupSpec?.name ?? "" } } : {}),
+    ...(message.botTriggerRequestId ? { botTrigger: { requestId: message.botTriggerRequestId, targetName: message.botTriggerSpec?.targetName ?? "", action: message.botTriggerSpec?.action ?? "create" } } : {}),
     ...(message.type === "thread_created" ? { systemKind: "thread" as const } : {}),
     ...(parsedEmbeds ? { embeds: parsedEmbeds } : {}),
   };

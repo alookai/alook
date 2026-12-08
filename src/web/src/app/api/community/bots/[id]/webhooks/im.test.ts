@@ -61,11 +61,11 @@ const mocks = vi.hoisted(() => ({
   } as unknown as Env,
   userId: "owner_1",
   actor: {
-    kind: "bot" as const,
+    kind: "bot" as "bot" | "human",
     userId: "bot_1",
     machineId: "mach_1",
     ownerUserId: "owner_1",
-  },
+  } as Record<string, unknown>,
   machineId: "mach_1",
   pushBotEventToMachine: vi.fn(async () => ({ sent: 1 })),
   wsDoFetch: vi.fn(async () => new Response(JSON.stringify({ sent: 1, unsupported: 0 }), { status: 200 })),
@@ -548,7 +548,19 @@ describe("IM Triggers end-to-end backend routes", () => {
     expect(qrRes.status).toBe(200)
     expect((await qrRes.json() as any).qrUrl).toBe("https://ilinkai.weixin.qq.com/qr/1")
 
-    // GET QR status fallback works cleanly.
+    // GET QR status works for bot self (id=me) and human owner (id=bot_1).
+    mocks.wsDoFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ state: null }), { status: 200 }),
+    )
+    const botQrStatusRes = await getImQr(
+      new NextRequest(`https://alook.ai/api/community/bots/me/webhooks/${wxCreated.webhook.id}/im-qr`),
+      { params: Promise.resolve({ id: "me", webhookId: wxCreated.webhook.id }) },
+    )
+    expect(botQrStatusRes.status).toBe(200)
+    expect((await botQrStatusRes.json() as any).connectionStatus).toBe("scan_required")
+
+    const prevActor = mocks.actor
+    mocks.actor = { kind: "human", userId: mocks.userId, email: "owner@example.com", isBot: false }
     mocks.wsDoFetch.mockResolvedValueOnce(
       new Response(JSON.stringify({ state: null }), { status: 200 }),
     )
@@ -556,6 +568,7 @@ describe("IM Triggers end-to-end backend routes", () => {
       new NextRequest(`https://alook.ai/api/community/bots/bot_1/webhooks/${wxCreated.webhook.id}/im-qr`),
       { params: Promise.resolve({ id: "bot_1", webhookId: wxCreated.webhook.id }) },
     )
+    mocks.actor = prevActor
     expect(qrStatusRes.status).toBe(200)
     expect((await qrStatusRes.json() as any).connectionStatus).toBe("scan_required")
 
@@ -587,11 +600,14 @@ describe("IM Triggers end-to-end backend routes", () => {
     expect(deliveries[0]?.status).toBe("blocked")
     expect(deliveries[0]?.senderId).toBe("wx_stranger_1")
 
-    // List triggers returns machineName + lastDelivery.
+    // List triggers returns machineName + lastDelivery (human owner).
+    const prevListActor = mocks.actor
+    mocks.actor = { kind: "human", userId: mocks.userId, email: "owner@example.com", isBot: false }
     const listRes = await listTriggers(
       new NextRequest("https://alook.ai/api/community/bots/bot_1/webhooks"),
       { params: Promise.resolve({ id: "bot_1" }) },
     )
+    mocks.actor = prevListActor
     expect(listRes.status).toBe(200)
     const listed = (await listRes.json()) as { webhooks: Array<{ id: string; enabled: boolean }> }
     expect(listed.webhooks).toHaveLength(1)

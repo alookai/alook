@@ -23,10 +23,11 @@ export async function enrichMessages(
   const messageIds = items.map((m) => m.id)
   const creationMessageIds = items.filter((message) => message.type === "bot_creation_request").map((message) => message.id)
   const serverSetupMessageIds = items.filter((message) => message.type === "server_setup_request").map((message) => message.id)
+  const botTriggerMessageIds = items.filter((message) => message.type === "bot_trigger_request").map((message) => message.id)
   const questionMessageIds = items.filter((message) => message.type === DECISION_CARD_MESSAGE_TYPE).map((message) => message.id)
   const replyToIds = items.flatMap((row) => row.replyToId ? [row.replyToId] : [])
 
-  const [contextForChannel, childChannels, latestSeq, approvalByMessageId, botCreationByMessageId, serverSetupByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds] = await Promise.all([
+  const [contextForChannel, childChannels, latestSeq, approvalByMessageId, botCreationByMessageId, serverSetupByMessageId, botTriggerByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds] = await Promise.all([
     loadApiMessageContext(db, userId, messageIds, () => replyToIds.length > 0
       ? withD1Retry(
         () => queries.communityMessage.getMessagesByIdsInScope(db, replyToIds, { channelId: scope.channelId }),
@@ -50,6 +51,9 @@ export async function enrichMessages(
       : Promise.resolve(new Map()),
     isDm && serverSetupMessageIds.length > 0
       ? queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(db, serverSetupMessageIds, userId)
+      : Promise.resolve(new Map()),
+    isDm && botTriggerMessageIds.length > 0
+      ? queries.communityBotTriggerRequest.hydrateBotTriggerRequestsForDmMessages(db, botTriggerMessageIds, userId)
       : Promise.resolve(new Map()),
     questionMessageIds.length > 0
       ? queries.communityMessage.listReplierUserIdsByReplyTargets(db, scope.channelId, questionMessageIds).then((found) => {
@@ -122,6 +126,7 @@ export async function enrichMessages(
       threadByMessageId,
       botCreationByMessageId,
       serverSetupByMessageId,
+      botTriggerByMessageId,
       respondedUserIdsByMessageId,
       dismissedQuestionMessageIds,
       approvalByMessageId: approvalByMessageId as Map<string, import("@alook/shared").FriendApprovalPayload>,

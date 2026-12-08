@@ -12,6 +12,8 @@ export type BotCreationStatus = "pending" | "approved" | "declined"
 
 export type ServerSetupStatus = "pending" | "approved" | "declined"
 
+export type BotTriggerRequestStatus = "pending" | "approved" | "declined"
+
 export type TransitionMap<S extends string> = Readonly<Record<S, readonly S[]>>
 
 export class InvalidStateTransitionError<S extends string = string> extends Error {
@@ -69,6 +71,12 @@ export const ALLOWED_SERVER_SETUP_TRANSITIONS: TransitionMap<ServerSetupStatus> 
   declined: [],
 }
 
+export const ALLOWED_BOT_TRIGGER_TRANSITIONS: TransitionMap<BotTriggerRequestStatus> = {
+  pending: ["approved", "declined"],
+  approved: [],
+  declined: [],
+}
+
 export const ALLOWED_SCHEDULE_RUN_TRANSITIONS: TransitionMap<ScheduleRunStatus> = {
   pending: ["pending", "dispatched", "blocked_access", "completed"],
   dispatched: ["completed"],
@@ -116,6 +124,20 @@ export function assertValidServerSetupTransition(
   to: ServerSetupStatus,
 ): void {
   assertValidTransition("server_setup", ALLOWED_SERVER_SETUP_TRANSITIONS, from, to)
+}
+
+export function canTransitionBotTrigger(
+  from: BotTriggerRequestStatus,
+  to: BotTriggerRequestStatus,
+): boolean {
+  return canTransition(ALLOWED_BOT_TRIGGER_TRANSITIONS, from, to)
+}
+
+export function assertValidBotTriggerTransition(
+  from: BotTriggerRequestStatus,
+  to: BotTriggerRequestStatus,
+): void {
+  assertValidTransition("bot_trigger", ALLOWED_BOT_TRIGGER_TRANSITIONS, from, to)
 }
 
 export function canTransitionScheduleRun(

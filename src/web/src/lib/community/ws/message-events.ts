@@ -202,6 +202,9 @@ export function handleMessageUpdated(
   if (event.serverSetup?.status === "approved") {
     void context.queryClient.invalidateQueries({ queryKey: communityKeys.servers(), exact: true }).catch(() => undefined)
   }
+  if (event.botTrigger?.status === "approved") {
+    void context.queryClient.invalidateQueries({ queryKey: communityKeys.botWebhooks(event.botTrigger.requesterId), exact: true }).catch(() => undefined)
+  }
 
   if (event.approval && (event.approval.status !== "pending" || event.approval.waitingOn !== "you")) {
     invalidateFriends(context.projection)

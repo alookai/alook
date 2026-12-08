@@ -181,3 +181,91 @@ describe("platform server setup transport", () => {
     }).success).toBe(true);
   });
 });
+
+describe("platform trigger CLI transport and zero-secret guard", () => {
+  it("lists all 19 providers locally with zero network calls and rejects unknown provider names", async () => {
+    const fetchImpl = vi.fn();
+    const all = await run(["platform", "trigger", "--providers"], fetchImpl);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const providers = all.output.mock.calls[0][0].success.providers as Array<{ id: string }>;
+    expect(providers.length).toBe(19);
+    expect(providers.some((p) => p.id === "telegram")).toBe(true);
+    expect(providers.some((p) => p.id === "github")).toBe(true);
+
+    const one = await run(["platform", "trigger", "--providers", "feishu"], fetchImpl);
+    expect(one.output.mock.calls[0][0].success.providers).toHaveLength(1);
+    expect(one.output.mock.calls[0][0].success.providers[0]).toMatchObject({ id: "feishu", category: "im" });
+
+    await expect(run(["platform", "trigger", "--providers", "nonexistent"], fetchImpl)).rejects.toMatchObject({
+      code: "UNKNOWN_PROVIDER",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("routes self-only read/test/qr commands to /api/community/bots/me/webhooks*", async () => {
+    const fetchImpl = vi.fn(async () => Response.json({ ok: true }));
+    await run(["platform", "trigger", "--list"], fetchImpl);
+    expect(fetchImpl.mock.calls[0][0]).toBe("http://proxy/api/community/bots/me/webhooks");
+
+    await run(["platform", "trigger", "--deliveries", "--id", "wh_1", "--limit", "10"], fetchImpl);
+    expect(fetchImpl.mock.calls[1][0]).toBe("http://proxy/api/community/bots/me/webhooks/wh_1/deliveries?limit=10");
+
+    await run(["platform", "trigger", "--test", "--id", "wh_1"], fetchImpl);
+    expect(fetchImpl.mock.calls[2][0]).toBe("http://proxy/api/community/bots/me/webhooks/wh_1/test");
+    expect((fetchImpl.mock.calls[2] as unknown as [string, RequestInit])[1].method).toBe("POST");
+
+    await run(["platform", "trigger", "--qr", "--id", "wh_1"], fetchImpl);
+    expect(fetchImpl.mock.calls[3][0]).toBe("http://proxy/api/community/bots/me/webhooks/wh_1/im-qr");
+  });
+
+  it("submits create/update/delete/allow-sender proposals to /api/community/bots/trigger-requests and rejects secrets locally", async () => {
+    const fetchImpl = vi.fn(async () => Response.json({ kind: "bot_trigger_request", status: "pending" }));
+
+    await expect(run([
+      "platform", "trigger", "--create", "--json",
+      JSON.stringify({ provider: "telegram", name: "TG", reason: "Connect", botToken: "123:AA" }),
+    ], fetchImpl)).rejects.toMatchObject({ code: "SECRETS_ENTERED_BY_OWNER_ON_APPROVAL" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    await run([
+      "platform", "trigger", "--create", "--stdin",
+    ], fetchImpl, JSON.stringify({ provider: "github", name: "PR Alerts", eventFilter: ["pull_request.opened"], reason: "Watch PRs" }));
+    const [createUrl, createInit] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(createUrl).toBe("http://proxy/api/community/bots/trigger-requests");
+    expect(createInit.method).toBe("POST");
+    expect(JSON.parse(createInit.body as string)).toMatchObject({
+      requestId: expect.any(String),
+      action: "create",
+      provider: "github",
+      name: "PR Alerts",
+      eventFilter: ["pull_request.opened"],
+      reason: "Watch PRs",
+    });
+
+    await run([
+      "platform", "trigger", "--update", "--id", "wh_1", "--json",
+      JSON.stringify({ enabled: false, reason: "Pause during maintenance" }),
+    ], fetchImpl);
+    expect(JSON.parse((fetchImpl.mock.calls[1] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({
+      action: "update",
+      targetTriggerId: "wh_1",
+      enabled: false,
+      reason: "Pause during maintenance",
+    });
+
+    await run(["platform", "trigger", "--delete", "--id", "wh_1", "--reason", "No longer needed"], fetchImpl);
+    expect(JSON.parse((fetchImpl.mock.calls[2] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({
+      action: "delete",
+      targetTriggerId: "wh_1",
+      reason: "No longer needed",
+    });
+
+    await run(["platform", "trigger", "--allow-sender", "tg:99", "--id", "wh_2", "--reason", "Owner approved Alice"], fetchImpl);
+    expect(JSON.parse((fetchImpl.mock.calls[3] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({
+      action: "allow_sender",
+      targetTriggerId: "wh_2",
+      senderId: "tg:99",
+      reason: "Owner approved Alice",
+    });
+  });
+});

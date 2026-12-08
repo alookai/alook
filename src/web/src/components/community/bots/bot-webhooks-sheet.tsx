@@ -7,7 +7,6 @@ import {
   BOT_WEBHOOK_PROVIDER_META,
   BOT_WEBHOOK_PROVIDERS,
   BOT_WEBHOOK_SECRET_MAX_LENGTH,
-  BOT_WEBHOOK_SECRET_MIN_LENGTH,
   BotWebhookCreateSchema,
   BotWebhookUpdateSchema,
   defaultBotImAccessPolicy,
@@ -21,12 +20,10 @@ import {
   type BotWebhookUpdateInput,
 } from "@alook/shared"
 import {
-  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleCheck,
-  Copy,
   KeyRound,
   Link2,
   MessageSquare,
@@ -55,24 +52,32 @@ import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import {
-  useBotImQrStatus,
   useBotWebhookDeliveries,
   useBotWebhooks,
 } from "@/hooks/community/use-bot-webhooks"
-import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useSyncUnsavedDirty, useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { getErrorMessage } from "@/lib/api/client"
 import { formatRelativeTime } from "@/lib/community/format-time"
-import { encodeQrCode } from "@/lib/community/qr-code"
 import { tid } from "@/lib/community/testids"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { EmptyState } from "../empty-state"
 import { CommunitySheet } from "../shell/community-sheet"
+import {
+  CopyableWellField,
+  DisclosureToggle,
+  ExternalSecretSaveForm,
+  ImPairingCodeWell,
+  MonoInputField,
+  SetupStepsList,
+  TRIGGER_CONTROL_CLASS,
+  triggerUrlLabel,
+  WeChatQrStage,
+} from "./bot-trigger-shared"
 import { WebhookProviderIcon } from "./webhook-provider-icon"
 
-const control = "h-11 sm:h-8"
+const control = TRIGGER_CONTROL_CLASS
 const IM_PROVIDERS = BOT_WEBHOOK_PROVIDERS.filter(
   (provider) => BOT_WEBHOOK_PROVIDER_META[provider].category === "im",
 )
@@ -315,179 +320,6 @@ function TriggerStatusBadge({ webhook }: { webhook: BotWebhookSummary }) {
   }
 }
 
-function DisclosureToggle({
-  open,
-  onToggle,
-  label,
-  testId,
-}: {
-  open: boolean
-  onToggle: () => void
-  label: string
-  testId?: string
-}) {
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      data-testid={testId}
-      aria-expanded={open}
-      onClick={onToggle}
-      className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
-    >
-      <ChevronDown
-        aria-hidden
-        className={cn(
-          "size-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none",
-          open ? "rotate-0" : "-rotate-90",
-        )}
-      />
-      {label}
-    </Button>
-  )
-}
-
-function MonoInputField({
-  id,
-  label,
-  testId,
-  value,
-  onChange,
-  placeholder,
-  disabled,
-  required,
-  maxLength,
-  type = "password",
-  autoComplete = "new-password",
-  compact = false,
-}: {
-  id: string
-  label: string
-  testId: string
-  value: string
-  onChange: (value: string) => void
-  placeholder?: string
-  disabled: boolean
-  required?: boolean
-  maxLength?: number
-  type?: "password" | "text"
-  autoComplete?: string
-  compact?: boolean
-}) {
-  return (
-    <div className={compact ? "space-y-1.5" : "space-y-2"}>
-      <Label htmlFor={id} className={compact ? "text-xs" : undefined}>
-        {label}
-      </Label>
-      <Input
-        id={id}
-        data-testid={testId}
-        type={type === "password" ? "password" : undefined}
-        className={`${control} font-mono text-xs`}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        maxLength={maxLength}
-        placeholder={placeholder}
-        autoComplete={autoComplete}
-        required={required}
-        disabled={disabled}
-      />
-    </div>
-  )
-}
-
-function useCopyText(sourceKey: string) {
-  const [copyState, setCopyState] = useAtom(useCreateAtom<"idle" | "copied" | "error">("idle"))
-  const source = useCommunityViewSource(sourceKey)
-  const copy = async (text: string) => {
-    const assert = source.capture()
-    try {
-      assert()
-      await navigator.clipboard.writeText(text)
-      assert()
-      setCopyState("copied")
-    } catch (cause) {
-      if (!isAbortError(cause)) {
-        try {
-          assert()
-          setCopyState("error")
-        } catch {
-          return
-        }
-      }
-    }
-  }
-  return { copyState, setCopyState, copy }
-}
-
-function SetupStepsList({
-  label,
-  steps,
-}: {
-  label: string
-  steps: readonly string[]
-}) {
-  return (
-    <div className="space-y-2">
-      <p className="text-xs font-medium text-foreground">Connect in {label}</p>
-      <ol className="list-decimal space-y-1 pl-4 text-xs leading-5 text-muted-foreground">
-        {steps.map((step) => (
-          <li key={step}>{step}</li>
-        ))}
-      </ol>
-    </div>
-  )
-}
-
-function CopyableWellField({
-  id,
-  label,
-  value,
-  testId,
-}: {
-  id: string
-  label: string
-  value: string
-  testId: string
-}) {
-  const { copyState, copy } = useCopyText(`webhook-copy:${id}`)
-  return (
-    <div data-slot="invite-link-well" className="space-y-2 rounded-xl p-3">
-      <Label htmlFor={id} className="text-xs text-muted-foreground">
-        {label}
-      </Label>
-      <div className="flex items-center gap-2">
-        <Input
-          id={id}
-          data-testid={testId}
-          className={`${control} min-w-0 flex-1 font-mono text-xs`}
-          readOnly
-          value={value}
-          autoComplete="off"
-          spellCheck={false}
-          onFocus={(event) => event.target.select()}
-        />
-        <Button
-          type="button"
-          variant="ghost"
-          className={`${control} shrink-0 gap-1.5 px-3`}
-          aria-label={`Copy ${label}`}
-          onClick={() => { void copy(value) }}
-        >
-          {copyState === "copied" ? <Check className="size-4" aria-hidden /> : <Copy className="size-4" aria-hidden />}
-          {copyState === "copied" ? "Copied" : "Copy"}
-        </Button>
-      </div>
-      {copyState === "error" ? (
-        <p role="status" className="text-xs text-muted-foreground">
-          Copy failed. Select the field and copy it manually.
-        </p>
-      ) : null}
-    </div>
-  )
-}
-
 function ImPairingSection({
   botName,
   webhook,
@@ -499,23 +331,16 @@ function ImPairingSection({
   refreshing: boolean
   onRefreshCode: (webhookId: string) => Promise<void>
 }) {
-  const { copyState, setCopyState, copy } = useCopyText(`im-pair:${webhook.id}`)
   const [refreshError, setRefreshError] = useAtom(useCreateAtom<string | null>(null))
   const meta = BOT_WEBHOOK_PROVIDER_META[webhook.provider]
   const isPaired = webhook.accessPolicy === "anyone" || webhook.allowedSenders.length > 0
   const code = webhook.pairingCode
-  const formattedCode = code ? `${code.slice(0, 3)} ${code.slice(3)}` : null
   const isExpired = !code && Boolean(webhook.pairingExpiresAt)
-  const tgHandle =
-    webhook.provider === "telegram" && webhook.botUsername
-      ? webhook.botUsername.replace(/^@/, "")
-      : null
 
   const triggerRefresh = async () => {
     setRefreshError(null)
     try {
       await onRefreshCode(webhook.id)
-      setCopyState("idle")
     } catch (cause) {
       if (!isAbortError(cause)) {
         setRefreshError(getErrorMessage(cause, "Could not generate a new pairing code. Try again."))
@@ -543,94 +368,20 @@ function ImPairingSection({
   return (
     <div data-testid={tid.botImPairingPanel} className="space-y-3">
       <Separator />
-      <div className="space-y-1 pt-1">
-        <p className="text-sm font-medium text-foreground">Verify your {meta.label} account</p>
-        <p className="text-xs leading-5 text-muted-foreground">
-          {tgHandle
-            ? `Send this 6-digit code to @${tgHandle} in Telegram. The bot replies once verified.`
-            : `Send this 6-digit code to your ${meta.label} bot. It replies once verified.`}
-        </p>
-      </div>
-
-      {code && !isExpired ? (
-        <div data-slot="invite-link-well" className="space-y-2 rounded-xl p-3">
-          <div className="flex items-center justify-between gap-2">
-            <span
-              data-testid={tid.botImPairingCode}
-              className="font-mono text-xl font-semibold tracking-widest text-foreground"
-            >
-              {formattedCode}
-            </span>
-            <div className="flex items-center gap-1">
-              <Button
-                type="button"
-                variant="ghost"
-                className={`${control} shrink-0 gap-1.5 px-3`}
-                aria-label="Copy pairing code"
-                onClick={() => { void copy(code) }}
-              >
-                {copyState === "copied" ? (
-                  <Check className="size-4" aria-hidden />
-                ) : (
-                  <Copy className="size-4" aria-hidden />
-                )}
-                {copyState === "copied" ? "Copied" : "Copy"}
-              </Button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden="true" className="inline-block size-1.5 rounded-full bg-warning" />
-              <span>Waiting for your message…</span>
-            </span>
-            {tgHandle ? (
-              <a
-                href={`https://t.me/${encodeURIComponent(tgHandle)}?start=${encodeURIComponent(code)}`}
-                target="_blank"
-                rel="noreferrer"
-                className="font-medium text-foreground underline underline-offset-2"
-              >
-                Open @{tgHandle}
-              </a>
-            ) : null}
-          </div>
-          {copyState === "error" ? (
-            <p role="status" className="text-xs text-muted-foreground">
-              Copy failed. Enter {code} manually in {meta.label}.
-            </p>
-          ) : null}
-        </div>
-      ) : (
-        <div className="rounded-xl border border-border/70 bg-muted/40 p-3.5">
-          <p className="text-xs leading-5 text-muted-foreground">
-            {isExpired
-              ? "This pairing code expired. Generate a fresh 6-digit code to finish verifying."
-              : "Generate a one-time 6-digit code to pair your account."}
-          </p>
-        </div>
-      )}
-
-      {refreshError ? (
-        <p role="alert" className="text-xs text-destructive">
-          {refreshError}
-        </p>
-      ) : null}
-
-      <div className="flex items-center justify-between gap-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-9 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
-          data-testid={tid.botImPairingRefresh}
-          disabled={refreshing}
-          onClick={() => { void triggerRefresh() }}
-        >
-          <RefreshCw className="size-3.5" aria-hidden />
-          {refreshing ? "Refreshing…" : "Refresh code"}
-        </Button>
-      </div>
+      <ImPairingCodeWell
+        sourceKey={`im-pair:${webhook.id}`}
+        provider={webhook.provider}
+        code={code}
+        isExpired={isExpired}
+        botUsername={webhook.botUsername}
+        refreshing={refreshing}
+        refreshError={refreshError}
+        onRefresh={() => {
+          void triggerRefresh()
+        }}
+        codeTestId={tid.botImPairingCode}
+        refreshTestId={tid.botImPairingRefresh}
+      />
     </div>
   )
 }
@@ -709,7 +460,6 @@ function CredentialsReveal({
   onRequestDone: (needsConfirm: boolean) => void
 }) {
   const [externalSecret, setExternalSecret] = useAtom(useCreateAtom(""))
-  const [secretError, setSecretError] = useAtom(useCreateAtom<string | null>(null))
   const meta = BOT_WEBHOOK_PROVIDER_META[liveWebhook.provider]
   const isIm = liveWebhook.category === "im"
   const showImPairing =
@@ -727,12 +477,7 @@ function CredentialsReveal({
     onDirtyChange,
   )
   const hasOneTimeSecret = Boolean(revealed.webhookUrl || revealed.signingSecret)
-  const urlLabel =
-    liveWebhook.provider === "feishu"
-      ? "Event Callback URL"
-      : liveWebhook.provider === "slack"
-        ? "Event Request URL"
-        : "Trigger link"
+  const urlLabel = triggerUrlLabel(liveWebhook.provider)
 
   return (
     <section className="space-y-6" data-testid={tid.botWebhookCredentialsPanel}>
@@ -773,69 +518,17 @@ function CredentialsReveal({
 
       {needsExternalSecret ? (
         <div className="space-y-2">
-          {revealed.webhook.hasSigningSecret ? (
-            <p className="flex items-center gap-2 text-sm text-foreground">
-              <Check className="size-4 shrink-0 text-status-online" aria-hidden />
-              <span>Verification key saved — {meta.label} triggers are active.</span>
-            </p>
-          ) : (
-            <form
-              className="space-y-2"
-              onSubmit={async (event) => {
-                event.preventDefault()
-                if (savingSecret) return
-                setSecretError(null)
-                const parsed = BotWebhookUpdateSchema.safeParse({ signingSecret: externalSecret })
-                if (!parsed.success || !parsed.data.signingSecret) {
-                  setSecretError(
-                    parsed.error?.issues[0]?.message ??
-                      `Key must be at least ${BOT_WEBHOOK_SECRET_MIN_LENGTH} characters.`,
-                  )
-                  return
-                }
-                try {
-                  await onSaveExternalSecret(revealed.webhook.id, parsed.data.signingSecret)
-                  setExternalSecret("")
-                } catch (cause) {
-                  if (!isAbortError(cause)) {
-                    setSecretError(getErrorMessage(cause, "Could not save verification key. Try again."))
-                  }
-                }
-              }}
-            >
-              <Label htmlFor="bot-webhook-external-secret">
-                Paste key from {meta.label}
-              </Label>
-              <div className="flex items-center gap-2">
-                <Input
-                  id="bot-webhook-external-secret"
-                  data-testid={tid.botWebhookExternalSecretInput}
-                  type="password"
-                  className={`${control} min-w-0 flex-1 font-mono text-xs`}
-                  value={externalSecret}
-                  onChange={(event) => setExternalSecret(event.target.value)}
-                  maxLength={BOT_WEBHOOK_SECRET_MAX_LENGTH}
-                  placeholder={meta.secretPlaceholder}
-                  autoComplete="new-password"
-                  disabled={savingSecret}
-                />
-                <Button
-                  type="submit"
-                  variant="secondary"
-                  className={`${control} shrink-0 px-3`}
-                  data-testid={tid.botWebhookExternalSecretSave}
-                  disabled={savingSecret || externalSecret.trim().length === 0}
-                >
-                  {savingSecret ? "Saving…" : "Save"}
-                </Button>
-              </div>
-              {secretError ? (
-                <p role="alert" className="text-xs text-destructive">
-                  {secretError}
-                </p>
-              ) : null}
-            </form>
-          )}
+          <ExternalSecretSaveForm
+            id="bot-webhook-external-secret"
+            provider={liveWebhook.provider}
+            saved={revealed.webhook.hasSigningSecret}
+            saving={savingSecret}
+            value={externalSecret}
+            onChange={setExternalSecret}
+            onSave={(secret) => onSaveExternalSecret(revealed.webhook.id, secret)}
+            inputTestId={tid.botWebhookExternalSecretInput}
+            saveTestId={tid.botWebhookExternalSecretSave}
+          />
         </div>
       ) : null}
 
@@ -992,25 +685,8 @@ function WeChatQrPanel({
   onStartQr: (triggerId: string) => Promise<void>
   onBack: () => void
 }) {
-  const qrQuery = useBotImQrStatus(botId, webhook.id, true)
   const [startError, setStartError] = useAtom(useCreateAtom<string | null>(null))
-  const qrState = qrQuery.qrState
   const machineLabel = webhook.machineName ?? "your machine"
-  const isOffline = webhook.machineOnline === false
-
-  const qrStatus = qrState?.qrStatus ?? (webhook.connectionStatus === "connected" ? "confirmed" : "idle")
-  const qrUrl = qrState?.qrUrl ?? null
-  const accountLabel = qrState?.botAccountLabel ?? webhook.botAccountLabel
-  const errorText = startError ?? qrState?.error ?? (webhook.connectionStatus === "error" ? webhook.daemonLastError : null)
-
-  let qrMatrix: ReturnType<typeof encodeQrCode> | null = null
-  if (qrUrl && (qrStatus === "pending" || qrStatus === "scanned")) {
-    try {
-      qrMatrix = encodeQrCode(qrUrl)
-    } catch {
-      qrMatrix = null
-    }
-  }
 
   const triggerGenerate = async () => {
     setStartError(null)
@@ -1045,128 +721,38 @@ function WeChatQrPanel({
         </p>
       </div>
 
-      {isOffline ? (
-        <div className="space-y-4">
-          <p className="text-sm text-warning" data-testid={tid.botImQrStatus}>
-            Start {machineLabel} to link WeChat.
-          </p>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" className={control} onClick={onBack}>
-              Back
-            </Button>
-            <Button
-              type="button"
-              className={control}
-              data-testid={tid.botImQrGenerate}
-              disabled
-            >
-              Generate QR code
-            </Button>
-          </div>
-        </div>
-      ) : starting ? (
-        <div className="flex flex-col items-center gap-3 py-4" data-testid={tid.botImQrStatus}>
-          <Skeleton className="size-50 rounded-xl" aria-label="Generating QR code" />
-          <p className="text-xs text-muted-foreground">Requesting WeChat QR code from {machineLabel}…</p>
-        </div>
-      ) : qrStatus === "confirmed" ? (
-        <div className="space-y-5 py-2" data-testid={tid.botImQrStatus}>
-          <div className="flex items-center gap-2.5 text-sm font-medium text-foreground">
-            <CircleCheck className="size-5 shrink-0 text-status-online" aria-hidden />
-            <span>Connected via {machineLabel}</span>
-          </div>
-          {accountLabel ? (
-            <p className="font-mono text-xs text-muted-foreground">{accountLabel}</p>
-          ) : null}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" className={control} onClick={() => { void triggerGenerate() }}>
-              Re-scan QR
-            </Button>
-            <Button type="button" className={control} onClick={onBack}>
-              Done
-            </Button>
-          </div>
-        </div>
-      ) : qrStatus === "pending" || qrStatus === "scanned" ? (
-        <div className="flex flex-col items-center gap-4 py-2">
-          <div className="relative inline-flex items-center justify-center rounded-xl bg-white p-3 shadow-xs">
-            {qrMatrix ? (
-              <svg
-                data-testid={tid.botImQrSvg}
-                role="img"
-                aria-label="WeChat login QR code"
-                viewBox={`0 0 ${qrMatrix.size} ${qrMatrix.size}`}
-                width={200}
-                height={200}
-                shapeRendering="crispEdges"
-                className={cn("text-black", qrStatus === "scanned" && "opacity-35")}
-              >
-                <rect width={qrMatrix.size} height={qrMatrix.size} className="fill-white" />
-                <path d={qrMatrix.pathData} fill="currentColor" />
-              </svg>
-            ) : (
-              <div className="flex size-50 items-center justify-center text-center text-xs text-black/70">
-                QR code unavailable — open link on phone
-              </div>
-            )}
-            {qrStatus === "scanned" ? (
-              <div className="absolute inset-0 flex items-center justify-center p-4 text-center">
-                <span className="rounded-lg bg-black/90 px-3 py-1.5 text-xs font-medium text-white">
-                  Scanned — confirm on phone
-                </span>
-              </div>
-            ) : null}
-          </div>
-          <p className="text-center text-xs text-muted-foreground" data-testid={tid.botImQrStatus}>
-            {qrStatus === "scanned"
-              ? "Scanned — confirm login on your phone."
-              : "Scan with WeChat on your phone."}
-          </p>
-          <div className="flex w-full justify-end gap-2">
-            <Button type="button" variant="ghost" className={control} onClick={onBack}>
-              Later
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              className={control}
-              data-testid={tid.botImQrGenerate}
-              onClick={() => { void triggerGenerate() }}
-            >
-              Refresh QR
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {qrStatus === "expired" ? (
-            <p className="text-sm text-warning" data-testid={tid.botImQrStatus}>
-              {errorText || "QR code expired. Generate a new code to link WeChat."}
-            </p>
-          ) : errorText ? (
-            <p role="alert" className="text-sm text-destructive" data-testid={tid.botImQrStatus}>
-              {errorText}
-            </p>
-          ) : (
-            <p className="text-sm text-muted-foreground" data-testid={tid.botImQrStatus}>
-              Generate a QR code and scan it with WeChat on your phone.
-            </p>
-          )}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" className={control} onClick={onBack}>
-              Back
-            </Button>
-            <Button
-              type="button"
-              className={control}
-              data-testid={tid.botImQrGenerate}
-              onClick={() => { void triggerGenerate() }}
-            >
-              {qrStatus === "expired" || errorText ? "Generate new QR" : "Generate QR code"}
-            </Button>
-          </div>
-        </div>
-      )}
+      <WeChatQrStage
+        botId={botId}
+        triggerId={webhook.id}
+        machineName={webhook.machineName}
+        machineOnline={webhook.machineOnline}
+        starting={starting}
+        startError={startError}
+        initialConnected={webhook.connectionStatus === "connected"}
+        initialAccountLabel={webhook.botAccountLabel}
+        initialDaemonError={webhook.connectionStatus === "error" ? webhook.daemonLastError : null}
+        onGenerate={() => {
+          void triggerGenerate()
+        }}
+        svgTestId={tid.botImQrSvg}
+        statusTestId={tid.botImQrStatus}
+        generateTestId={tid.botImQrGenerate}
+        backAction={
+          <Button type="button" variant="ghost" className={control} onClick={onBack}>
+            Back
+          </Button>
+        }
+        laterAction={
+          <Button type="button" variant="ghost" className={control} onClick={onBack}>
+            Later
+          </Button>
+        }
+        doneAction={
+          <Button type="button" className={control} onClick={onBack}>
+            Done
+          </Button>
+        }
+      />
     </section>
   )
 }

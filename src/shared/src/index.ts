@@ -406,6 +406,38 @@ export { BotCreationError, resolveBotCreationConfiguration, BotCreationSubmitSch
 export type { BotCreationItem, BotCreationPayload } from "./community/bot-creation";
 export { ServerSetupError, ServerSetupSubmitSchema, ServerSetupPayloadSchema, ServerSetupDecisionSchema, SERVER_SETUP_BODY_MAX_BYTES } from "./community/server-setup";
 export type { ServerSetupMemberPreview, ServerSetupCreatedResult, ServerSetupPayload } from "./community/server-setup";
+export {
+  BOT_TRIGGER_FORBIDDEN_BOT_SECRET_FIELDS,
+  BOT_TRIGGER_REQUEST_ACTIONS,
+  BOT_TRIGGER_REQUEST_BODY_MAX_BYTES,
+  BOT_TRIGGER_REQUEST_REASON_MAX,
+  BotTriggerAllowSenderProposalSchema,
+  BotTriggerCreateFieldsSchema,
+  BotTriggerCreateProposalSchema,
+  BotTriggerDecisionSchema,
+  BotTriggerDeleteProposalSchema,
+  BotTriggerRequestActionSchema,
+  BotTriggerRequestError,
+  BotTriggerRequestPayloadSchema,
+  BotTriggerRequestProposalSchema,
+  BotTriggerRequestSubmitSchema,
+  BotTriggerStoredResultSchema,
+  BotTriggerStoredSpecSchema,
+  BotTriggerUpdateFieldsSchema,
+  BotTriggerUpdateProposalSchema,
+  findForbiddenBotSecretField,
+  getBotTriggerProviderCatalog,
+} from "./community/bot-trigger-request";
+export type {
+  BotTriggerDecisionInput,
+  BotTriggerProviderCatalogEntry,
+  BotTriggerRequestAction,
+  BotTriggerRequestPayload,
+  BotTriggerRequestProposal,
+  BotTriggerRequestSubmit,
+  BotTriggerStoredResult,
+  BotTriggerStoredSpec,
+} from "./community/bot-trigger-request";
 export { communityServer, communityFriendship, communityServerMember, communityServerRail, communityServerFolder, communityServerFolderItem, communityBotActivityEvent, communityPushDevice } from "./db/community-schema";
 
 export { Logger, createLogger } from "./logger";
@@ -487,7 +519,7 @@ export * from "./models/runtime-models-contract";
 export { readBoundedJsonRequest } from "./http-json";
 export { channelReorderRequestSchema, type ChannelCategoryMove } from "./community/channel-order";
 
-export type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest } from "./community/platform";
+export type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest, PlatformTriggerRequest } from "./community/platform";
 
 export * from "./contracts/pii-contract";
 export * from "./contracts/im-contract";

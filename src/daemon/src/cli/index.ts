@@ -923,9 +923,14 @@ function buildProgram(stdin: CliInputStream): Command {
       printEnvelope({ success: await handler({ ...program.opts(), ...this.opts() }) });
     };
 
-  registerPlatformCommands(program, getApi, printEnvelope, async () => {
+  registerPlatformCommands(program, getApi, printEnvelope, async (stdinOpts) => {
     const { BOT_FEEDBACK_MAX_BYTES } = await import("@alook/shared");
-    return readLiteralInput({ command: "platform feedback", stdinSelected: true, stdin, maxBytes: BOT_FEEDBACK_MAX_BYTES });
+    return readLiteralInput({
+      command: stdinOpts?.command ?? "platform feedback",
+      stdinSelected: true,
+      stdin,
+      maxBytes: stdinOpts?.maxBytes ?? BOT_FEEDBACK_MAX_BYTES,
+    });
   });
   registerScheduleCommands(program, getApi, printEnvelope);
   registerUseCommands(program, printEnvelope);

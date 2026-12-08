@@ -100,17 +100,3 @@ export async function resolveChannelLeaveTarget(
   if (resolved.kind === "dm") return [null, writeError("DMs cannot be left", 400)]
   return [{ channelId: resolved.channelId, targetUserId: actor.userId }, null]
 }
-
-export function validateWebhookSecretFlags(
-  meta: { category: string; secretMode?: string; label: string },
-  body: { requireSecret?: boolean; signingSecret?: string | null },
-): NextResponse | null {
-  if (meta.category !== "webhook") return null
-  if (meta.secretMode !== "optional" && body.requireSecret === false) {
-    return writeError(`${meta.label} webhooks require a signing secret`, 400)
-  }
-  if (meta.secretMode === "generated" && body.signingSecret !== undefined) {
-    return writeError(`${meta.label} webhooks use a generated signing secret`, 400)
-  }
-  return null
-}

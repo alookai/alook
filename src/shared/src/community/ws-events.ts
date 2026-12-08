@@ -6,6 +6,7 @@ import { CommunityMachineSummarySchema, RuntimeModelDiscoveryResultSchema } from
 import { FriendApprovalPayloadSchema } from "./friend-approval"
 import { BotCreationPayloadSchema } from "./bot-creation"
 import { ServerSetupPayloadSchema } from "./server-setup"
+import { BotTriggerRequestPayloadSchema } from "./bot-trigger-request"
 import { CommunityServerResourceSchema, CommunityCategoryResourceSchema, CommunityChannelResourceSchema, CommunityMessageResourceSchema, CommunityMessageResourcesSchema, CommunityMemberRelationSchema, CommunityResourceProfileSchema } from "./resources"
 
 export { FriendApprovalPayloadSchema } from "./friend-approval"
@@ -38,7 +39,8 @@ const communityMessageUpdatedSchema = z.strictObject({
   approval: FriendApprovalPayloadSchema.optional(),
   botCreation: BotCreationPayloadSchema.optional(),
   serverSetup: ServerSetupPayloadSchema.optional(),
-}).refine((event) => event.approval !== undefined || event.botCreation !== undefined || event.serverSetup !== undefined)
+  botTrigger: BotTriggerRequestPayloadSchema.optional(),
+}).refine((event) => event.approval !== undefined || event.botCreation !== undefined || event.serverSetup !== undefined || event.botTrigger !== undefined)
 
 const communityReactionAddSchema = z.strictObject({
   type: z.literal("community:reaction.add"),

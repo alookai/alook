@@ -934,6 +934,20 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/bots/bot-trigger-shared.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--bots-models-and-privacy",
+        "region": "Activity and memberships > Triggers"
+      },
+      {
+        "story": "web-business-product-compositions--friends-profiles-and-approvals",
+        "region": "Bot trigger request specimens"
+      }
+    ],
+    "reason": "Shared Trigger UI primitives reused by both BotWebhooksSheet and BotTriggerRequestCard."
+  },
   "src/web/src/components/community/bots/webhook-provider-icon.tsx": {
     "kind": "composition",
     "examples": [
@@ -1637,6 +1651,16 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/social/bot-trigger-request-card.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--friends-profiles-and-approvals",
+        "region": "Bot trigger request specimens covering IM & webhook create (inline owner secrets), update diff, allow sender, delete, waiting, and resolved states"
+      }
+    ],
+    "reason": "The authored story mounts the original visual component inside AppPeopleSpecimens. Interactive post-approval credentials reveal, external-secret save, and WeChat QR polling are covered by DOM tests."
   },
   "src/web/src/components/community/social/bot-mark-sticker.tsx": {
     "kind": "composition",

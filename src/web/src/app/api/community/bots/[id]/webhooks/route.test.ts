@@ -19,6 +19,7 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
 const mocks = vi.hoisted(() => ({
   db: null as unknown as Database,
   userId: "owner_1",
+  botActor: null as Record<string, unknown> | null,
   env: {
     DB: {},
     BETTER_AUTH_SECRET: "mgmt-webhook-master-secret-32-bytes",
@@ -38,6 +39,21 @@ vi.mock("@/lib/middleware/auth", () => ({
     }),
   },
 }))
+
+vi.mock("@/lib/middleware/community-actor", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/middleware/community-actor")>("@/lib/middleware/community-actor")
+  return {
+    ...actual,
+    communityActorPolicy: () => ({
+      resolve: async () => ({
+        context: {
+          env: mocks.env,
+          actor: mocks.botActor ?? { kind: "human", userId: mocks.userId, email: "owner@example.com", isBot: false },
+        },
+      }),
+    }),
+  }
+})
 
 vi.mock("@/lib/community/bots/bot-push", () => ({
   pushBotEventToMachine: (...args: unknown[]) => mocks.pushBotEventToMachine(...args),
@@ -360,5 +376,47 @@ describe("bot webhooks management API", () => {
       { params: Promise.resolve({ id: "bot_1", webhookId: created.webhook.id }) } as any,
     )
     expect(badFilterRes.status).toBe(400)
+  })
+
+  it("allows a bot actor to read, inspect deliveries, and test only its own triggers via id=me", async () => {
+    mocks.botActor = null
+    const createRes = await createWebhook(
+      new NextRequest("https://alook.ai/api/community/bots/bot_1/webhooks", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Own Hook", provider: "github" }),
+      }),
+      { params: Promise.resolve({ id: "bot_1" }) } as any,
+    )
+    expect(createRes.status).toBe(201)
+    const created = BotWebhookCreateResponseSchema.parse(await createRes.json())
+
+    mocks.botActor = { kind: "bot", userId: "bot_1", ownerUserId: "owner_1", machineId: "mach_1", isActive: true }
+    const selfList = await listWebhooks(
+      new NextRequest("https://alook.ai/api/community/bots/me/webhooks"),
+      { params: Promise.resolve({ id: "me" }) } as any,
+    )
+    expect(selfList.status).toBe(200)
+    expect(BotWebhookListResponseSchema.parse(await selfList.json()).webhooks).toHaveLength(1)
+
+    const crossBot = await listWebhooks(
+      new NextRequest("https://alook.ai/api/community/bots/bot_1/webhooks"),
+      { params: Promise.resolve({ id: "bot_1" }) } as any,
+    )
+    expect(crossBot.status).toBe(403)
+
+    const selfTest = await testWebhook(
+      new NextRequest(`https://alook.ai/api/community/bots/me/webhooks/${created.webhook.id}/test`, { method: "POST" }),
+      { params: Promise.resolve({ id: "me", webhookId: created.webhook.id }) } as any,
+    )
+    expect(selfTest.status).toBe(200)
+
+    const selfDeliveries = await listDeliveries(
+      new NextRequest(`https://alook.ai/api/community/bots/me/webhooks/${created.webhook.id}/deliveries`),
+      { params: Promise.resolve({ id: "me", webhookId: created.webhook.id }) } as any,
+    )
+    expect(selfDeliveries.status).toBe(200)
+    expect(BotWebhookDeliveriesResponseSchema.parse(await selfDeliveries.json()).deliveries).toHaveLength(1)
+    mocks.botActor = null
   })
 })
