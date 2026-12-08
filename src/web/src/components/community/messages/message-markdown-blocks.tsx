@@ -357,7 +357,7 @@ function MarkdownBlockquoteView({
       title={forwardedTitle ?? jumpTitle}
       onClick={handleClick}
       className={cn(
-        "group/block relative my-1 flex flex-col rounded-lg border border-border/80 bg-muted/55 px-3 py-2 text-muted-foreground not-italic",
+        "group/block relative my-1 flex w-fit max-w-full flex-col rounded-lg border border-border/80 bg-muted/55 px-3 py-2 text-muted-foreground not-italic",
         (onJump || canClickToExpand) && "cursor-pointer transition-colors duration-150 hover:border-border hover:bg-muted/75 motion-reduce:transition-none",
         className,
       )}

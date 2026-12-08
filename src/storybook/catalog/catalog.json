@@ -10392,6 +10392,12 @@
       "source": "src/storybook/stories/business/message-blocks.stories.tsx"
     },
     {
+      "id": "web-business-embedded-message-blocks--blockquotes",
+      "title": "Web/Business/Embedded message blocks",
+      "name": "Blockquotes",
+      "source": "src/storybook/stories/business/message-blocks.stories.tsx"
+    },
+    {
       "id": "web-business-embedded-message-blocks--code",
       "title": "Web/Business/Embedded message blocks",
       "name": "Code",

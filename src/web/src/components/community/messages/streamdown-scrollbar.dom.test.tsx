@@ -102,6 +102,8 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
 
     const blockquote = view!.container.querySelector<HTMLElement>('blockquote[data-slot="message-blockquote"]')!
     expect(blockquote).not.toBeNull()
+    expect(blockquote.className).toContain("w-fit")
+    expect(blockquote.className).toContain("max-w-full")
     expect(blockquote.className).toContain("bg-muted/55")
     expect(blockquote.className).toContain("border-border/80")
     expect(blockquote.className).toContain("rounded-lg")
@@ -149,9 +151,147 @@ describe("Streamdown table & code-block thin scrollbar styling", () => {
       )
     })
     const shareBq = shareView!.container.querySelector<HTMLElement>('blockquote[data-slot="message-blockquote"]')!
+    expect(shareBq.className).toContain("w-fit")
+    expect(shareBq.className).toContain("max-w-full")
     expect(shareBq).toHaveAttribute("data-expanded", "true")
     expect(shareBq.querySelector('[data-slot="message-blockquote-content"]')?.className).not.toContain("max-h-10")
     expect(shareBq.querySelector('[data-slot="message-block-action-bar"]')).toBeNull()
+  })
+
+  it("hugs short 1-line and 2-line blockquotes without collapse, and toggles inline action bar cleanly on short 3+ line quotes", () => {
+    const observers = new Set<ResizeObserverCallback>()
+    const OriginalResizeObserver = globalThis.ResizeObserver
+    class MockResizeObserver {
+      private cb: ResizeObserverCallback
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb
+        observers.add(cb)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        observers.delete(this.cb)
+      }
+    }
+    const fireResizeObservers = () => {
+      for (const cb of [...observers]) {
+        cb([], {} as ResizeObserver)
+      }
+    }
+    globalThis.ResizeObserver = MockResizeObserver as unknown as typeof ResizeObserver
+
+    try {
+      const shortOneLine = "> Ship it today."
+      const shortTwoLine = ["> First short line.", "> Second slightly wider line."].join("  \n")
+      const shortMultiLine = [
+        "> Line 1",
+        "> Line 2 is slightly wider",
+        "> Line 3 triggers collapse",
+        "> Line 4 reveals on expand",
+      ].join("  \n")
+
+      let oneLineView: ReturnType<typeof render>
+      act(() => {
+        oneLineView = render(
+          React.createElement(
+            MessageBlockActionsContext,
+            { value: true },
+            React.createElement(MessageBodyView, {
+              messageId: "msg-bq-short-1",
+              text: shortOneLine,
+              plugins: fullMessagePlugins,
+            }),
+          ),
+        )
+      })
+      const oneLineBq = oneLineView!.container.querySelector<HTMLElement>('blockquote[data-slot="message-blockquote"]')!
+      expect(oneLineBq.className).toContain("w-fit")
+      expect(oneLineBq.className).toContain("max-w-full")
+      expect(oneLineBq.getAttribute("data-collapsible")).toBeNull()
+      expect(oneLineBq.querySelector('[data-slot="message-block-action-bar"]')).toBeNull()
+      oneLineView!.unmount()
+
+      let twoLineView: ReturnType<typeof render>
+      act(() => {
+        twoLineView = render(
+          React.createElement(
+            MessageBlockActionsContext,
+            { value: true },
+            React.createElement(MessageBodyView, {
+              messageId: "msg-bq-short-2",
+              text: shortTwoLine,
+              plugins: fullMessagePlugins,
+            }),
+          ),
+        )
+      })
+
+      const twoLineBq = twoLineView!.container.querySelector<HTMLElement>('blockquote[data-slot="message-blockquote"]')!
+      const twoLineContent = twoLineBq.querySelector<HTMLElement>('[data-slot="message-blockquote-content"]')!
+      expect(twoLineBq.className).toContain("w-fit")
+      expect(twoLineBq.className).toContain("max-w-full")
+      Object.defineProperties(twoLineContent, {
+        clientHeight: { configurable: true, value: 38 },
+        scrollHeight: { configurable: true, value: 38 },
+      })
+      act(() => {
+        fireResizeObservers()
+      })
+      expect(twoLineBq.getAttribute("data-collapsible")).toBeNull()
+      expect(twoLineBq.querySelector('[data-slot="message-block-action-bar"]')).toBeNull()
+      twoLineView!.unmount()
+
+      let multiLineView: ReturnType<typeof render>
+      act(() => {
+        multiLineView = render(
+          React.createElement(
+            MessageBlockActionsContext,
+            { value: true },
+            React.createElement(MessageBodyView, {
+              messageId: "msg-bq-short-multi",
+              text: shortMultiLine,
+              plugins: fullMessagePlugins,
+            }),
+          ),
+        )
+      })
+
+      const multiBq = multiLineView!.container.querySelector<HTMLElement>('blockquote[data-slot="message-blockquote"]')!
+      const multiContent = multiBq.querySelector<HTMLElement>('[data-slot="message-blockquote-content"]')!
+      expect(multiBq.className).toContain("w-fit")
+      expect(multiBq.className).toContain("max-w-full")
+      Object.defineProperties(multiContent, {
+        clientHeight: { configurable: true, value: 38 },
+        scrollHeight: { configurable: true, value: 75 },
+      })
+      act(() => {
+        fireResizeObservers()
+      })
+
+      expect(multiBq).toHaveAttribute("data-collapsible", "true")
+      const actionBar = multiBq.querySelector<HTMLElement>('[data-slot="message-block-action-bar"]')
+      expect(actionBar).not.toBeNull()
+      expect(actionBar).toHaveAttribute("data-placement", "inline")
+
+      const expandBtn = multiLineView!.getByRole("button", { name: "Expand quote" })
+      act(() => {
+        fireEvent.click(expandBtn)
+      })
+      expect(multiBq).toHaveAttribute("data-expanded", "true")
+      expect(multiBq.className).toContain("w-fit")
+      expect(multiBq.className).toContain("max-w-full")
+      expect(multiContent.className).not.toContain("max-h-10")
+
+      const collapseBtn = multiLineView!.getByRole("button", { name: "Collapse quote" })
+      act(() => {
+        fireEvent.click(collapseBtn)
+      })
+      expect(multiBq.getAttribute("data-expanded")).toBeNull()
+      expect(multiContent.className).toContain("max-h-10")
+      multiLineView!.unmount()
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver
+    }
   })
 
   it("hides leading source refs visually, jumps on whole-card click without role=button, ignores text selection and interactive descendants, and never hijacks plain prose", () => {
