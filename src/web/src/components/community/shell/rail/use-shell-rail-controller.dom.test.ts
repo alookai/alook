@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   createServer: vi.fn(),
   leaveServer: vi.fn(),
   uploadIcon: vi.fn(),
+  consumeVoluntaryLeave: vi.fn(),
   markVoluntaryLeave: vi.fn(),
   markSwitch: vi.fn(),
   toast: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock("@/lib/api/client", () => ({ toastApiError: mocks.toastApiError }))
 vi.mock("@/lib/perf/switch-mark", () => ({ markSwitch: mocks.markSwitch }))
 vi.mock("@/lib/community/channels/eject-server", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/community/channels/eject-server")>(),
+  consumeVoluntaryLeave: mocks.consumeVoluntaryLeave,
   markVoluntaryLeave: mocks.markVoluntaryLeave,
   pickPostEjectDestination: () => "/c/me",
 }))
@@ -418,6 +420,7 @@ describe("useShellRailController", () => {
     await act(async () => hook.current.railProps.onLeaveServer("s2"))
     const leaveError = new Error("leave")
     mocks.leaveServer.mock.calls.at(-1)![1].onError(leaveError)
+    expect(mocks.consumeVoluntaryLeave).toHaveBeenCalledExactlyOnceWith(hook.queryClient, "s2")
     expect(mocks.toastApiError).toHaveBeenCalledWith(leaveError, "Failed to leave server", expect.any(Function))
   })
 

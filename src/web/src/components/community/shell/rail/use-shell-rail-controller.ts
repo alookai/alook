@@ -9,7 +9,11 @@ import { useCreateAtom } from "@tanstack/react-store"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityServerId } from "@/lib/community/navigation/community-route"
 import { markSwitch } from "@/lib/perf/switch-mark"
-import { markVoluntaryLeave, pickPostEjectDestination } from "@/lib/community/channels/eject-server"
+import {
+  consumeVoluntaryLeave,
+  markVoluntaryLeave,
+  pickPostEjectDestination,
+} from "@/lib/community/channels/eject-server"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useServers } from "@/hooks/community/use-servers"
 import { useFolders } from "@/hooks/community/use-folders"
@@ -160,7 +164,10 @@ export function useShellRailController({
             currentNavigation.replace(pickPostEjectDestination(remaining, id))
           }
         },
-        onError: (error) => toastApiError(error, "Failed to leave server", assertUi),
+        onError: (error) => {
+          consumeVoluntaryLeave(queryClient, id)
+          toastApiError(error, "Failed to leave server", assertUi)
+        },
       },
     )
   }, [captureOperation, communityDb, leaveServerMutate, queryClient, viewCurrent, viewOwner])
