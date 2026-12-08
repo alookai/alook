@@ -24,7 +24,7 @@ case "$EXPECTED_TARGET" in
     ;;
 esac
 
-repository_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+repository_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 stage_dir=$(cd "$STAGE_DIR" && pwd)
 dmg="$stage_dir/files/Alook_${EXPECTED_VERSION}_${release_arch}.dmg"
 archive="$stage_dir/files/Alook_${EXPECTED_VERSION}_${release_arch}.app.tar.gz"
