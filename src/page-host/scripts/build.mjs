@@ -63,6 +63,20 @@ function patchSiteCore(text) {
     } catch { return undefined; }
   }
 
+  async mintDirectPageUrl(exec: ExecutionContext, input: {
+    artifact: ArtifactRow;
+    principal: Principal;
+    role: ArtifactRole;
+  }): Promise<{ directUrl: string; contentOrigin: string }> {
+    const services = this.services(exec);
+    const page = await services.pageFor(input.artifact, input.principal, input.role);
+    const parsed = new URL(page.pageUrl);
+    if (this.#types.has(input.artifact.type) && input.artifact.type !== PAGE_TYPE && parsed.pathname.endsWith('/')) {
+      parsed.pathname += 'index.html';
+    }
+    return { directUrl: parsed.href, contentOrigin: parsed.origin };
+  }
+
   async renderDirectShell(exec: ExecutionContext, input: {
     artifact: ArtifactRow;
     principal: Principal;
@@ -101,6 +115,7 @@ function patchSiteCore(text) {
     await this.plugins?.idle();
     if (sessions) this.#log(\`upkeep: purged \${sessions} expired session(s)\`);
   }`);
+  text = replaceOnce(text, "maxAgeMs: 2_000,", "maxAgeMs: isLocalHostName(new URL(this.config.appOrigin).hostname) && Number((this.env as Record<string, unknown>).ALOOK_AUTHZ_MAX_AGE_MS) > 0 ? Number((this.env as Record<string, unknown>).ALOOK_AUTHZ_MAX_AGE_MS) : 30_000,");
   return replaceOnce(text,
     "      ...(this.pluginRegistry ? { pluginDescriptions: () => this.pluginRegistry!.describe() } : {}),",
     "      ...(this.pluginRegistry ? { pluginDescriptions: () => this.pluginRegistry!.describe() } : {}),\n      ...(this.#alookEmbedHosts() ? { alookEmbedHosts: this.#alookEmbedHosts() } : {}),");
@@ -111,16 +126,22 @@ function patchWorkerCore(text) {
   text = replaceOnce(text, "const ROOM_IMPORT_MAX_BYTES = 256 * 1024 * 1024;", "const ROOM_IMPORT_MAX_BYTES = 32 * 1024 * 1024;");
   text = replaceOnce(text, "const ROOM_IMPORT_MAX_FILES = 20_000;", "const ROOM_IMPORT_MAX_FILES = 2000;");
   text = replaceOnce(text, "        vars,\n        modules:", "        vars,\n        fetch: alookPluginFetch(env),\n        modules:");
+  text = replaceOnce(text, "import { parseCloudflareConfig, parseRoomTimings, stringVars } from './config.ts';", "import { isLocalHostName, parseCloudflareConfig, parseRoomTimings, stringVars } from './config.ts';");
+  text = replaceOnce(text, "      rootOf: (id) => room!.rootOf(id),", "      rootOf: (id) => room!.rootOf(id),\n      accessMaxAgeMs: isLocalHostName(new URL(parsed.config.appOrigin).hostname) && Number(vars.ALOOK_AUTHZ_MAX_AGE_MS) > 0 ? Number(vars.ALOOK_AUTHZ_MAX_AGE_MS) : 30_000,");
   text = replaceOnce(text, "  async fetch(request: Request): Promise<Response> {\n    if (this.#error", `
   #alookAccessTimer: ReturnType<typeof setTimeout> | null = null;
   #alookWatchAccess(id: string | null): void {
     if (!id || !/^art_[a-z0-9]{10,40}$/.test(id) || this.#alookAccessTimer || !this.#room || !this.#host || this.#room.holders().length === 0) return;
+    const rawWatchMs = Number((this.#env as Record<string, unknown>).ALOOK_ACCESS_WATCH_MS);
+    const appOrigin = String((this.#env as Record<string, unknown>).OA_APP_ORIGIN ?? '');
+    let watchMs = 30_000;
+    try { if (appOrigin && isLocalHostName(new URL(appOrigin).hostname) && rawWatchMs > 0) watchMs = rawWatchMs; } catch {}
     this.#alookAccessTimer = setTimeout(() => {
       const room = this.#room;
       const host = this.#host;
       if (!room || !host || room.holders().length === 0) { this.#alookAccessTimer = null; return; }
       void host.refresh(room, id).catch(() => { room.disconnectWhere(() => false); }).finally(() => { this.#alookAccessTimer = null; this.#alookWatchAccess(id); });
-    }, 5000);
+    }, watchMs);
   }
   async fetch(request: Request): Promise<Response> {
     const alookId = request.headers.get('x-open-artifact-artifact') ?? (isRoomCall(request) ? new URL(request.url).searchParams.get('id') : null);
@@ -185,7 +206,52 @@ patch("packages/type-server/src/server.ts", text => {
     "inside(resolve(options.assetsDir, 'editors/_shared/assets'), file)");
   return replaceOnce(text,
     "      const page = withStableAssets(html, artifact.type);",
-    "      const stable = withStableAssets(html, artifact.type);\n      const page = hosting?.appOrigin ? stable.replace(/(\\s(?:src|href)=[\"'])\\/_open-artifact\\/editors\\/_shared\\/assets\\//g, `$1${hosting.appOrigin}/_open-artifact/editors/_shared/assets/`) : stable;");
+    `      const stable = withStableAssets(html, artifact.type);
+      let page = hosting?.appOrigin ? stable.replace(/(\\s(?:src|href)=["'])\\/_open-artifact\\/editors\\/_shared\\/assets\\//g, \`$1\${hosting.appOrigin}/_open-artifact/editors/_shared/assets/\`) : stable;
+      if (hosting) {
+        const isAlookPublicViewer = who.role === 'viewer' && who.id.startsWith('alook_') && (() => { try { return Buffer.from(who.id.slice(6), 'base64url').toString('utf8').startsWith('public:'); } catch { return false; } })();
+        const stores = {
+          ...(artifact.db ? { db: artifact.db.documents, comments: false } : {}),
+          ...(artifact.history ? { history: true } : {}),
+          ...(artifact.sheet ? { sheet: true } : {}),
+          ...(artifact.doc ? { doc: true } : {}),
+        };
+        const preload: Record<string, unknown> = {
+          cloud: true,
+          mayExport: mayExport(artifact.id, who),
+          skipPresence: isAlookPublicViewer,
+          artifact: { id: artifact.id, title: artifact.title, type: artifact.type },
+          viewer: who,
+          downloadsBrowser: true,
+          stores,
+          session: {
+            artifact: { id: artifact.id, title: artifact.title, type: artifact.type },
+            viewer: who,
+            agent: { available: false, busy: false, waitingForPerson: false, presence: 'none', canSend: false, canSendSession: false, name: 'Agent' },
+            stores,
+          },
+        };
+        if (isAlookPublicViewer && artifact.doc) {
+          const docSession = artifact.doc.session('preload', who);
+          preload.docSession = docSession;
+          const files = docSession.project?.files ?? [];
+          const wanted = url.searchParams.get('tab');
+          const ids = new Set(files.map((f) => f.id));
+          const top = files
+            .filter((f) => !f.subtabOf || !ids.has(f.subtabOf) || f.subtabOf === f.id)
+            .sort((a, b) => (a.order < b.order ? -1 : a.order > b.order ? 1 : a.id < b.id ? -1 : 1));
+          const first = (wanted ? files.find((f) => f.id === wanted) : undefined) ?? top[0] ?? files[0];
+          if (first) {
+            try {
+              const read = artifact.doc.read(first.id, who);
+              if (JSON.stringify(read).length <= 524_288) preload.docRead = { tab: first.id, data: read };
+            } catch { /* fall back to HTTP doc.read */ }
+          }
+        }
+        const preloadJson = JSON.stringify(preload).replace(/[<\\u2028\\u2029]/g, (c) => \`\\\\u\${c.charCodeAt(0).toString(16).padStart(4, '0')}\`);
+        const directBridge = \`(function(){try{var p=new URLSearchParams(location.search);var t=p.get('theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;if(p.has('open_artifact_shell')||!window.parent||window.parent===window)return;var a=window.__OA_PRELOAD__.artifact;var notify=function(){try{window.parent.postMessage({openArtifact:'shell_hello',protocol:1,version:'direct',artifact:a.id,id:a.id,title:a.title,type:a.type},'*');window.parent.postMessage({openArtifact:'shell_ready',artifact:a.id},'*');}catch{}};window.addEventListener('message',function(e){if(e.source!==window.parent||!e.data||e.data.openArtifact!=='host_hello')return;var s=e.data.theme&&e.data.theme.scheme;if(s==='dark'||s==='light')document.documentElement.dataset.theme=s;});if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',notify,{once:true});else notify();}catch{}})();\`;
+        page = page.replace('<head>', \`<head><script>window.__OA_PRELOAD__=\${preloadJson};\${directBridge}</script>\`);
+      }`);
 });
 patch("packages/host-cloudflare/src/fs/assets.ts", text => {
   text = replaceOnce(text,
@@ -245,6 +311,7 @@ patch("packages/host-cloudflare/src/room-calls.ts", text => {
     "  async refresh(): Promise<{ dropped: number }> {\n    return (await this.call('refresh', { method: 'POST' })).json() as Promise<{ dropped: number }>;\n  }\n  async warm(userId: string, role: 'editor' | 'viewer'): Promise<void> {\n    await (await this.call('warm', { method: 'POST', json: { userId, role } })).body?.cancel();\n  }");
 });
 patch("packages/host-cloudflare/src/room-host.ts", text => {
+  text = replaceOnce(text, "export const ACCESS_MAX_AGE_MS = 2_000;", "export const ACCESS_MAX_AGE_MS = 30_000;");
   text = replaceOnce(text,
 `  const memo = new Map<string, { value: CachedAccess | null; until: number }>();
   const lookUp = async (id: string, ref: PrincipalRef): Promise<CachedAccess | null> => {
@@ -418,6 +485,9 @@ function patchAccessPrevious(text) {
   text = replaceOnce(text,
     "  async #pluginRole(plugins: Plugins, principal: Principal, artifact: ArtifactRow, hostRole: ArtifactRole | null, now: number, generation: number): Promise<{ role: ArtifactRole | null; until: number; failed?: string }> {",
     "  async #pluginRole(plugins: Plugins, principal: Principal, artifact: ArtifactRow, hostRole: ArtifactRole | null, now: number, generation: number, lookupGeneration = this.#lookupGeneration): Promise<{ role: ArtifactRole | null; until: number; failed?: string }> {");
+  text = replaceOnce(text,
+    "    const until = now + seconds * 1000;",
+    "    const until = now + Math.min(seconds * 1000, this.#maxAgeMs);");
   text = replaceOnce(text,
     "    if (seconds > 0) {\n      this.#pluginAnswers.delete(key);",
     "    if (seconds > 0 && answer.role !== null && lookupGeneration === this.#lookupGeneration) {\n      this.#pluginAnswers.delete(key);");
@@ -958,9 +1028,105 @@ patch("packages/docs-editor/src/app/doc-client.ts", text => {
 patch("packages/docs-editor/src/comments/index.ts", text => replaceOnce(text,
   "  if (!current || started) return;",
   "  if (!current || started || !current.comments) return;"));
-patch("packages/runtime/src/local-provider.ts", text => replaceOnce(text,
-  "        peers: async () => (await json<PeersResponse>(API.peers)).peers,",
-  "        peers: (() => { let inflight: Promise<Peer[]> | null = null; return () => (inflight ??= json<PeersResponse>(API.peers).then((r) => r.peers).finally(() => { inflight = null; })); })(),"));
+patch("packages/runtime/src/local-provider.ts", text => {
+  text = replaceOnce(text,
+    "  let session: Promise<SessionResponse> | null = null;\n  const getSession = (): Promise<SessionResponse> => (session ??= json<SessionResponse>(API.session));",
+    `  type LocalPreload = {
+    cloud?: boolean;
+    mayExport?: boolean;
+    skipPresence?: boolean;
+    session?: SessionResponse;
+    docSession?: unknown;
+    docRead?: { tab: string; data: unknown };
+  };
+  const preloadRaw = (globalThis as { window?: { __OA_PRELOAD__?: unknown } }).window?.__OA_PRELOAD__;
+  const preload = preloadRaw && typeof preloadRaw === 'object' ? (preloadRaw as LocalPreload) : null;
+  let preloadedDocSession = preload?.docSession;
+  let preloadedDocRead = preload?.docRead;
+  let session: Promise<SessionResponse> | null = preload?.session ? Promise.resolve(preload.session) : null;
+  const getSession = (): Promise<SessionResponse> => (session ??= json<SessionResponse>(API.session));`);
+  text = replaceOnce(text,
+    "    async agent() {",
+    "    async agent() {\n      if (preload?.cloud) return null;");
+  text = replaceOnce(text,
+    "    async room() {",
+    "    async room() {\n      if (preload?.skipPresence) return null;");
+  text = replaceOnce(text,
+    "        peers: async () => (await json<PeersResponse>(API.peers)).peers,",
+    "        peers: (() => { let inflight: Promise<Peer[]> | null = null; return () => (inflight ??= json<PeersResponse>(API.peers).then((r) => r.peers).finally(() => { inflight = null; })); })(),");
+  text = replaceOnce(text,
+    "    async comments() {",
+    "    async comments() {\n      if (preload?.cloud) return null;");
+  text = replaceOnce(text,
+    "        session: () => post(DOC_API.session, { client } satisfies DocSessionRequest),\n        read: (tab) => post(DOC_API.read, { tab } satisfies DocReadRequest),",
+    `        session: () => {
+          if (preloadedDocSession !== undefined) {
+            const value = preloadedDocSession;
+            preloadedDocSession = undefined;
+            return Promise.resolve(value as Awaited<ReturnType<DocCapability['session']>>);
+          }
+          return post(DOC_API.session, { client } satisfies DocSessionRequest);
+        },
+        read: (tab) => {
+          if (preloadedDocRead && preloadedDocRead.tab === tab) {
+            const value = preloadedDocRead.data;
+            preloadedDocRead = undefined;
+            return Promise.resolve(value as Awaited<ReturnType<DocCapability['read']>>);
+          }
+          return post(DOC_API.read, { tab } satisfies DocReadRequest);
+        },`);
+  text = replaceOnce(text,
+    "    async mcp() {",
+    "    async mcp() {\n      if (preload?.cloud) return null;");
+  return replaceOnce(text,
+    `    async downloads() {
+      const capability: DownloadsCapability = {
+        save: async ({ name, data }) =>
+          json<{ savedTo?: string }>(
+            API.downloads,
+            { method: 'POST', headers: { 'content-type': data.type || 'application/octet-stream' }, body: data },
+            { name },
+          ),
+      };
+      return capability;
+    },`,
+    `    async downloads() {
+      if (preload?.cloud) {
+        const refuse = 'The owner has not let viewers download or export this artifact.';
+        const capability: DownloadsCapability = {
+          browser: true,
+          check: async () => {
+            if (preload.mayExport === false) throw new ArtifactError('not_writer', refuse);
+          },
+          save: async ({ name, data }) => {
+            if (preload.mayExport === false) throw new ArtifactError('not_writer', refuse);
+            const clean = String(name).split(/[\\\\/]/).pop()!.replace(/[\\u0000-\\u001f\\u007f]+/g, '').trim();
+            const href = URL.createObjectURL(data);
+            const link = document.createElement('a');
+            link.href = href;
+            link.download = clean && clean !== '.' && clean !== '..' ? clean.slice(0, 200) : 'download';
+            link.rel = 'noopener';
+            link.style.display = 'none';
+            document.body.append(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(href), 60_000);
+            return {};
+          },
+        };
+        return capability;
+      }
+      const capability: DownloadsCapability = {
+        save: async ({ name, data }) =>
+          json<{ savedTo?: string }>(
+            API.downloads,
+            { method: 'POST', headers: { 'content-type': data.type || 'application/octet-stream' }, body: data },
+            { name },
+          ),
+      };
+      return capability;
+    },`);
+});
 patch("packages/server-sdk/src/frame/env.ts", text => replaceOnce(text,
   "  file(name: string): FrameFile | null;",
   "  readonly base?: string;\n  file(name: string): FrameFile | null;"));
@@ -968,7 +1134,8 @@ patch("packages/server-sdk/src/frame/client/shell.html", text => {
   text = replaceOnce(text, '<link rel="stylesheet" href="comments.css">\n', '');
   return replaceOnce(text, '<script src="comments.js" defer></script>\n', '');
 });
-patch("packages/server-sdk/src/frame/client/shell.ts", text => replaceOnce(text,
+patch("packages/server-sdk/src/frame/client/shell.ts", text => {
+  text = replaceOnce(text,
 `    try {
       const r = await fetch(api('session'), { credentials: 'same-origin' });
       if (!r.ok) throw new Error(\`HTTP \${r.status}\`);
@@ -983,7 +1150,11 @@ patch("packages/server-sdk/src/frame/client/shell.ts", text => replaceOnce(text,
         if (!r.ok) throw new Error(\`HTTP \${r.status}\`);
         session = (await r.json()) as FrameSession;
       }
-    } catch (error) {`));
+    } catch (error) {`);
+  return replaceOnce(text,
+    "    mountPage();\n    // No outer Shell: the views (and their launcher) are there from the start.",
+    "    mountPage();\n    if (!outer && window.parent && window.parent !== window) {\n      try { window.parent.postMessage({ openArtifact: 'shell_ready', artifact: session.id }, '*'); } catch {}\n    }\n    // No outer Shell: the views (and their launcher) are there from the start.");
+});
 patch("packages/server-sdk/src/frame/core.ts", text => {
   text = replaceOnce(text,
     "import { randomBytes } from 'node:crypto';",
@@ -1084,7 +1255,7 @@ patch("packages/runtime/src/broker.ts", text => {
   text = replaceOnce(text,
     "      case 'cap_ack': {\n        // Consent or slow work: the call gets the long deadline.\n        const entry = pending.get(data.id);\n        if (entry) armTimer(data.id, entry, ACKED_TIMEOUT);\n        break;\n      }",
     "      case 'cap_ack': {\n        if (typeof data.id === 'string' && data.id.startsWith('want:')) {\n          if (brokered === null) brokered = true;\n          break;\n        }\n        // Consent or slow work: the call gets the long deadline.\n        const entry = pending.get(data.id);\n        if (entry) armTimer(data.id, entry, ACKED_TIMEOUT);\n        break;\n      }");
-  return replaceOnce(text,
+  text = replaceOnce(text,
 `  const want = (cap: CapabilityName): Promise<Extract<CapToPage, { openArtifact: 'cap_grant' }> | null> =>
     new Promise((resolve) => {
       const list = grants.get(cap) ?? [];
@@ -1134,6 +1305,121 @@ patch("packages/runtime/src/broker.ts", text => {
       };
       timer = setTimeout(onTimeout, brokered === true ? grantTimeoutMs : wantTimeoutMs);
     });`);
+  return replaceOnce(text,
+`  return {
+    async get(name) {
+      if (!CAP_NAME.test(name) || !(name in BROKERED_METHODS)) return null;
+      if (brokered === false) return fallback.get(name);
+      const grant = await want(name);
+      if (!grant) return brokered ? null : fallback.get(name);
+      if (!grant.ok) return null;
+      return build(name, grant.config ?? {}) as CapabilityMap[typeof name] | null;
+    },
+  };`,
+`  type OaPreload = {
+    skipPresence?: boolean;
+    artifact?: { id: string; title: string; type: string };
+    viewer?: Viewer;
+    downloadsBrowser?: boolean;
+    stores?: { doc?: boolean; db?: boolean; sheet?: boolean; history?: boolean; comments?: boolean };
+    docSession?: unknown;
+    docRead?: { tab: string; data: unknown };
+  };
+  const preloadRaw = (globalThis as { window?: { __OA_PRELOAD__?: unknown } }).window?.__OA_PRELOAD__;
+  const preload = preloadRaw && typeof preloadRaw === 'object' ? (preloadRaw as OaPreload) : null;
+  const ensured = new Map<CapabilityName, Promise<Extract<CapToPage, { openArtifact: 'cap_grant' }> | null>>();
+  const ensureGrant = (cap: CapabilityName): Promise<Extract<CapToPage, { openArtifact: 'cap_grant' }> | null> => {
+    let task = ensured.get(cap);
+    if (!task) {
+      task = want(cap).then((g) => {
+        if (!g?.ok && ensured.get(cap) === task) ensured.delete(cap);
+        return g;
+      });
+      ensured.set(cap, task);
+    }
+    return task;
+  };
+  const callEnsured = async <T>(cap: CapabilityName, method: string, args: unknown[] = [], gesture = false): Promise<T> => {
+    const grant = await ensureGrant(cap);
+    if (!grant?.ok) throw new ArtifactError('unavailable', \`Capability \${cap} unavailable.\`);
+    return (await call(cap, method, args, gesture)) as T;
+  };
+
+  return {
+    async get(name) {
+      if (!CAP_NAME.test(name) || !(name in BROKERED_METHODS)) return null;
+      if (brokered === false) return fallback.get(name);
+      if (preload) {
+        if (preload.skipPresence && (name === 'room' || name === 'comments' || name === 'agent' || name === 'mcp')) return null;
+        if (name === 'assets' && preload.viewer?.role === 'viewer') return null;
+        if (name === 'user' && preload.viewer) {
+          const viewer = preload.viewer;
+          return { me: () => Promise.resolve({ ...viewer }) } as CapabilityMap[typeof name];
+        }
+        if (name === 'downloads' && preload.downloadsBrowser) {
+          const ns: DownloadsCapability = {
+            browser: true,
+            save: (file) => callEnsured('downloads', 'save', [file], true),
+            check: () => callEnsured('downloads', 'check', []),
+          };
+          return ns as CapabilityMap[typeof name];
+        }
+        if (name === 'artifact' && preload.artifact) {
+          const ns: ArtifactCapability = {
+            id: preload.artifact.id,
+            title: () => callEnsured('artifact', 'title'),
+            list: () => callEnsured('artifact', 'list'),
+            readText: (path) => callEnsured('artifact', 'readText', [path]),
+            readBytes: (path) => callEnsured('artifact', 'readBytes', [path]),
+            publish: (batch) => callEnsured('artifact', 'publish', [batch]),
+            onChange: (listener) => {
+              void ensureGrant('artifact');
+              return listen('artifact', BROKERED_EVENTS.artifact.onChange, listener);
+            },
+          };
+          return ns as CapabilityMap[typeof name];
+        }
+        if (name === 'doc' && preload.stores?.doc && preload.docSession) {
+          let preloadedSession: unknown = preload.docSession;
+          let preloadedRead: { tab: string; data: unknown } | undefined = preload.docRead;
+          const ns: DocCapability = {
+            session: () => {
+              if (preloadedSession !== undefined) {
+                const value = preloadedSession;
+                preloadedSession = undefined;
+                return Promise.resolve(value as Awaited<ReturnType<DocCapability['session']>>);
+              }
+              return callEnsured('doc', 'session');
+            },
+            read: (tab) => {
+              if (preloadedRead && preloadedRead.tab === tab) {
+                const value = preloadedRead.data;
+                preloadedRead = undefined;
+                return Promise.resolve(value as Awaited<ReturnType<DocCapability['read']>>);
+              }
+              return callEnsured('doc', 'read', [tab]);
+            },
+            call: (request) => callEnsured('doc', 'call', [request]),
+            history: (tab) => callEnsured('doc', 'history', [tab]),
+            version: (tab, rev) => callEnsured('doc', 'version', [tab, rev]),
+            restore: (request) => callEnsured('doc', 'restore', [request]),
+            importFile: (fileName, bytes, tabName) =>
+              callEnsured('doc', 'importFile', tabName === undefined ? [fileName, bytes] : [fileName, bytes, tabName], true),
+            exportFile: (query) => callEnsured('doc', 'exportFile', [query], true),
+            onFrame: (listener) => {
+              void ensureGrant('doc');
+              return listen('doc', BROKERED_EVENTS.doc.onFrame, listener);
+            },
+          };
+          return ns as CapabilityMap[typeof name];
+        }
+      }
+      const grant = await want(name);
+      if (!grant) return brokered ? null : fallback.get(name);
+      if (!grant.ok) return null;
+      return build(name, grant.config ?? {}) as CapabilityMap[typeof name] | null;
+    },
+  };`);
 });
 const entry = resolve(upstream, "packages/host-cloudflare/src/alook-worker.ts");
 writeFileSync(entry, `

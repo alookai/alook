@@ -46,7 +46,7 @@ test("roles come only from live Alook checks with the real account and artifact"
   await assert.rejects(role("owner"), /Invalid Alook/);
   assert.equal(calls, 4);
   assert.equal(plugin.authz.cacheSeconds, ALOOK_AUTHZ_CACHE_SECONDS);
-  assert.equal(plugin.authz.cacheSeconds, 2);
+  assert.equal(plugin.authz.cacheSeconds, 30);
 });
 
 test("failed permission checks do not grant the upstream owner or share role", async () => {

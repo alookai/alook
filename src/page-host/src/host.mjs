@@ -111,13 +111,19 @@ export function allowContentEmbedding(response, appOrigin, origins) {
   const csp = response.headers.get("content-security-policy");
   if (!csp) return response;
   let changed = false;
+  let hasFrameAncestors = false;
   const directives = csp.split(";").map((value) => value.trim()).filter(Boolean).map((directive) => {
     if (!/^frame-ancestors\s+/i.test(directive)) return directive;
+    hasFrameAncestors = true;
     const tokens = directive.split(/\s+/).slice(1);
     if (!tokens.includes(appOrigin)) return directive;
     changed = true;
     return `frame-ancestors ${[...new Set([...tokens, ...origins])].join(" ")}`;
   });
+  if (!hasFrameAncestors && response.headers.get("content-type")?.includes("text/html") && directives.some((d) => /^frame-src\s+/i.test(d))) {
+    directives.push(`frame-ancestors ${[...new Set([appOrigin, ...origins])].join(" ")}`);
+    changed = true;
+  }
   if (!changed) return response;
   const headers = new Headers(response.headers);
   headers.set("content-security-policy", directives.join("; "));
@@ -264,6 +270,39 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
       const preflight = edgeCorsPreflight(request, site.config.appOrigin);
       if (preflight) return preflight;
       return allowContentEmbedding(await site.fetch(request, ctx), site.config.appOrigin, origins);
+    }
+    const directOpen = /^\/alook\/direct-open\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
+    if (directOpen && request.method === "POST") {
+      if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
+      const started = performance.now();
+      const timings = [];
+      sessionTiming = () => [...timings, `alook_direct;dur=${Math.max(0, performance.now() - started).toFixed(1)}`].join(", ");
+      const measure = async (name, action) => {
+        const phaseStarted = performance.now();
+        try { return await action(); }
+        finally { timings.push(`${name};dur=${Math.max(0, performance.now() - phaseStarted).toFixed(1)}`); }
+      };
+      const body = await bodyJson(request, 4096);
+      const subject = typeof body.subject === "string" ? body.subject : "";
+      const name = typeof body.name === "string" ? body.name.slice(0, 256) : "";
+      const role = body.role === "editor" || body.role === "viewer" ? body.role : null;
+      if (!subject || subject.length > 128 || !role) return json({ error: "Invalid direct open request" }, 400);
+      const catalog = await measure("oa_catalog", () => site.ready());
+      const [user, artifact] = await measure("oa_lookup", () => Promise.all([
+        ensureUser(catalog, subject, name),
+        catalog.getArtifact(directOpen[1]),
+      ]));
+      if (!artifact || artifact.trashedAt !== null) return json({ error: "Page not found" }, 404, { "server-timing": sessionTiming() });
+      const principal = { kind: "user", id: user.id, name: user.name, siteRole: user.siteRole ?? "member" };
+      const warm = site.room?.(artifact.id)?.warm?.(user.id, role)?.catch?.(() => {});
+      if (warm) ctx?.waitUntil?.(warm);
+      const minted = await measure("oa_mint", () => site.mintDirectPageUrl(ctx, { artifact, principal, role }));
+      return json({
+        directUrl: minted.directUrl,
+        contentOrigin: minted.contentOrigin,
+        artifactId: artifact.id,
+        type: artifact.type,
+      }, 200, { "server-timing": sessionTiming() });
     }
     const open = /^\/alook\/open\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
     if (open && request.method === "GET") return bootstrap(open[1], origins, { contentOrigin: site.config.contentOrigin, shellHtml: site.build?.shellHtml });

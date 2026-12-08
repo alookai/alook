@@ -40,6 +40,7 @@ export async function GET(
   const result = await issuePublicPageViewer(getDb(env.DB), parsed.data, origin, Date.now(), {
     serviceKey: env.ALOOK_PAGE_SERVICE_KEY,
     publicShareOrigin: env.ALOOK_PUBLIC_SHARE_ORIGIN,
+    pageHost: env.ALOOK_PAGE_HOST,
     skipLegacyTicket: true,
   })
   if (!result) return renderPublicPageUnavailableResponse(404)
@@ -48,6 +49,7 @@ export async function GET(
     token: parsed.data,
     title: result.title,
     pageOrigin: origin,
+    directUrl: result.directUrl ?? null,
     contentOrigin: result.contentOrigin ?? null,
     openAction: result.openAction ?? null,
     openAssertion: result.openAssertion ?? null,

@@ -529,3 +529,51 @@ test("POST /alook/open/:id validates signed assertions, renders Shell directly i
   });
   assert.equal(verifyOpenAssertion(expired, serviceKey, app, id), null);
 });
+
+test("POST /alook/direct-open/:id requires service auth, warms DO, and mints a direct content URL without oa_session", async () => {
+  const f = fixture();
+  f.artifacts.set(id, { id, type: "docs", title: "Direct Doc", ownerUser: alookUserId("owner"), trashedAt: null, grantsVersion: 1 });
+  const warmed = [];
+  const pending = [];
+  const directUrl = `https://art-1234567890.alook.page/docs/signed-token/index.html`;
+  f.site.mintDirectPageUrl = async (_ctx, { artifact, role }) => {
+    assert.equal(artifact.id, id);
+    assert.equal(role, "viewer");
+    return { directUrl, contentOrigin: "https://art-1234567890.alook.page" };
+  };
+  f.site.room = (roomId) => ({
+    async warm(userId, role) { warmed.push([roomId, userId, role]); },
+    async refresh() { return { dropped: 0 }; },
+  });
+  const ctx = { waitUntil(p) { pending.push(p); } };
+  const unauth = await handlePageHostRequest(new Request(`${app}/alook/direct-open/${id}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ subject: "public:hash", name: "Guest", role: "viewer" }),
+  }), f.env, ctx, { site: f.site, startSession: f.startSession, actionsOfType: () => [], purgeArtifact: async () => {} });
+  assert.equal(unauth.status, 401);
+
+  const ok = await handlePageHostRequest(new Request(`${app}/alook/direct-open/${id}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${serviceKey}`, "content-type": "application/json" },
+    body: JSON.stringify({ subject: "public:hash", name: "Guest", role: "viewer" }),
+  }), f.env, ctx, { site: f.site, startSession: f.startSession, actionsOfType: () => [], purgeArtifact: async () => {} });
+  assert.equal(ok.status, 200);
+  const data = await ok.json();
+  assert.equal(data.directUrl, directUrl);
+  assert.equal(data.contentOrigin, "https://art-1234567890.alook.page");
+  await Promise.all(pending);
+  assert.deepEqual(warmed, [[id, alookUserId("public:hash"), "viewer"]]);
+
+  const pageShell = allowContentEmbedding(
+    new Response("<html>shell</html>", {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'none'; script-src 'self'; frame-src https://*.alook.page",
+      },
+    }),
+    app,
+    [parent],
+  );
+  assert.match(pageShell.headers.get("content-security-policy"), new RegExp(`frame-ancestors ${app.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} ${parent.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+});

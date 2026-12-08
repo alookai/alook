@@ -40,6 +40,7 @@ export async function POST(
   const result = await issuePublicPageViewer(getPrimaryDb(env.DB), parsed.data, origin, Date.now(), {
     serviceKey: env.ALOOK_PAGE_SERVICE_KEY,
     publicShareOrigin: env.ALOOK_PUBLIC_SHARE_ORIGIN,
+    pageHost: env.ALOOK_PAGE_HOST,
   })
   if (!result) return NextResponse.json({ error: "Page not found" }, { status: 404, headers })
   return NextResponse.json(result, { headers })

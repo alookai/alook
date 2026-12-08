@@ -158,7 +158,7 @@ function commonHeaders(csp: string): Record<string, string> {
   return {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "private, no-store",
-    "Referrer-Policy": "no-referrer",
+    "Referrer-Policy": "strict-origin",
     "X-Robots-Tag": "noindex, nofollow",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": csp,
@@ -167,14 +167,14 @@ function commonHeaders(csp: string): Record<string, string> {
 
 export function renderPublicPageUnavailableResponse(status = 404): Response {
   const nonce = randomBytes(18).toString("base64url")
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>Page unavailable · Alook</title><style nonce="${nonce}">${baseCss()}</style></head><body><main class="state" data-testid="${tid.publicPageUnavailable}"><span class="state-icon" aria-hidden="true">&#128274;</span><div><h1>Page unavailable</h1><p>This page is unavailable or sharing is turned off.</p></div><a href="${ALOOK_HOME_URL}" class="btn">Go to Alook</a></main>${badgeMarkup()}<script nonce="${nonce}">${badgeScript()}</script></body></html>`
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>Page unavailable · Alook</title><style nonce="${nonce}">${baseCss()}</style></head><body><main class="state" data-testid="${tid.publicPageUnavailable}"><span class="state-icon" aria-hidden="true">&#128274;</span><div><h1>Page unavailable</h1><p>This page is unavailable or sharing is turned off.</p></div><a href="${ALOOK_HOME_URL}" class="btn">Go to Alook</a></main>${badgeMarkup()}<script nonce="${nonce}">${badgeScript()}</script></body></html>`
   const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
   return new Response(html, { status, headers: commonHeaders(csp) })
 }
 
 export function renderPublicPageRateLimitedResponse(retryAfterSec: number): Response {
   const nonce = randomBytes(18).toString("base64url")
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>Too many requests · Alook</title><style nonce="${nonce}">${baseCss()}</style></head><body><main class="state"><span class="state-icon" aria-hidden="true">!</span><div><h1>Please try again shortly</h1><p>Too many page opens in a short time. Wait a moment and reload.</p></div><a href="${ALOOK_HOME_URL}" class="btn">Go to Alook</a></main>${badgeMarkup()}<script nonce="${nonce}">${badgeScript()}</script></body></html>`
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>Too many requests · Alook</title><style nonce="${nonce}">${baseCss()}</style></head><body><main class="state"><span class="state-icon" aria-hidden="true">!</span><div><h1>Please try again shortly</h1><p>Too many page opens in a short time. Wait a moment and reload.</p></div><a href="${ALOOK_HOME_URL}" class="btn">Go to Alook</a></main>${badgeMarkup()}<script nonce="${nonce}">${badgeScript()}</script></body></html>`
   const csp = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
   return new Response(html, {
     status: 429,
@@ -186,6 +186,7 @@ export function renderPublicPageResponse(input: {
   token: string
   title: string
   pageOrigin: string
+  directUrl?: string | null
   contentOrigin: string | null
   openAction: string | null
   openAssertion: string | null
@@ -193,21 +194,26 @@ export function renderPublicPageResponse(input: {
 }): Response {
   const nonce = randomBytes(18).toString("base64url")
   const escapedTitle = escapeHtml(input.title)
+  const useDirectContent = Boolean(input.directUrl && input.contentOrigin)
   const preconnects = [
-    `<link rel="preconnect" href="${escapeHtml(input.pageOrigin)}">`,
     ...(input.contentOrigin ? [`<link rel="preconnect" href="${escapeHtml(input.contentOrigin)}">`] : []),
+    `<link rel="preconnect" href="${escapeHtml(input.pageOrigin)}" crossorigin>`,
   ].join("")
 
-  const useDirectPost = Boolean(input.openAction && input.openAssertion)
+  const useDirectPost = !useDirectContent && Boolean(input.openAction && input.openAssertion)
   const formHtml = useDirectPost
     ? `<form id="alook-open-form" method="POST" target="${PUBLIC_FRAME_NAME}" action="${escapeHtml(input.openAction!)}" hidden><input id="alook-open-assertion" type="hidden" name="assertion" value="${escapeHtml(input.openAssertion!)}"></form>`
     : ""
-  const frameSrcAttr = useDirectPost ? "" : ` src="${escapeHtml(input.embedUrl)}"`
+  const frameSrcAttr = useDirectContent
+    ? ` src="${escapeHtml(input.directUrl!)}"`
+    : (useDirectPost ? "" : ` src="${escapeHtml(input.embedUrl)}"`)
 
   const configJson = escapeScriptJson({
     token: input.token,
     pageOrigin: input.pageOrigin,
+    contentOrigin: input.contentOrigin,
     protocol: OPEN_ARTIFACT_HOST_PROTOCOL,
+    useDirectContent,
     useDirectPost,
   })
 
@@ -220,6 +226,8 @@ export function renderPublicPageResponse(input: {
   var retryBtn=document.getElementById('alook-public-retry');
   var form=document.getElementById('alook-open-form');
   var assertionInput=document.getElementById('alook-open-assertion');
+  var activeDirect=cfg.useDirectContent;
+  var activeOrigin=cfg.useDirectContent&&cfg.contentOrigin?cfg.contentOrigin:cfg.pageOrigin;
   var revealed=false;
   var fallbackTimer=null;
   var mq=window.matchMedia?window.matchMedia('(prefers-color-scheme: dark)'):null;
@@ -227,7 +235,7 @@ export function renderPublicPageResponse(input: {
   function scheme(){return mq&&mq.matches?'dark':'light';}
   function postHello(){
     if(!frame||!frame.contentWindow)return;
-    frame.contentWindow.postMessage({openArtifact:'host_hello',protocol:cfg.protocol,caps:{toolbar:true,switcher:true},theme:{scheme:scheme()}},cfg.pageOrigin);
+    frame.contentWindow.postMessage({openArtifact:'host_hello',protocol:cfg.protocol,caps:{toolbar:true,switcher:true},theme:{scheme:scheme()}},activeOrigin);
   }
   function reveal(){
     if(revealed)return;
@@ -246,8 +254,9 @@ export function renderPublicPageResponse(input: {
     if(overlay)overlay.hidden=true;
     if(errBox)errBox.hidden=false;
   }
+  if(frame){frame.addEventListener('load',function(){if(activeDirect)reveal();});}
   window.addEventListener('message',function(e){
-    if(!frame||e.source!==frame.contentWindow||e.origin!==cfg.pageOrigin)return;
+    if(!frame||e.source!==frame.contentWindow||e.origin!==activeOrigin)return;
     var d=e.data;
     if(!d||typeof d!=='object')return;
     if(d.openArtifact==='shell_hello'){postHello();}
@@ -266,11 +275,19 @@ export function renderPublicPageResponse(input: {
           if(errBox)errBox.hidden=true;
           if(overlay){overlay.classList.remove('fade-out');overlay.hidden=false;}
           if(frame){frame.hidden=false;frame.dataset.visible='false';frame.setAttribute('aria-hidden','true');}
-          if(data.openAction&&data.openAssertion&&typeof data.openAction==='string'&&data.openAction.indexOf(cfg.pageOrigin+'/')===0&&form&&assertionInput){
+          if(data.directUrl&&cfg.contentOrigin&&typeof data.directUrl==='string'&&data.directUrl.indexOf(cfg.contentOrigin+'/')===0&&frame){
+            activeDirect=true;
+            activeOrigin=cfg.contentOrigin;
+            frame.src=data.directUrl;
+          }else if(data.openAction&&data.openAssertion&&typeof data.openAction==='string'&&data.openAction.indexOf(cfg.pageOrigin+'/')===0&&form&&assertionInput){
+            activeDirect=false;
+            activeOrigin=cfg.pageOrigin;
             form.action=data.openAction;
             assertionInput.value=data.openAssertion;
             form.submit();
           }else if(data.embedUrl&&typeof data.embedUrl==='string'&&data.embedUrl.indexOf(cfg.pageOrigin+'/')===0&&frame){
+            activeDirect=false;
+            activeOrigin=cfg.pageOrigin;
             frame.src=data.embedUrl;
           }else{
             throw new Error('Untrusted origin');
@@ -285,7 +302,11 @@ export function renderPublicPageResponse(input: {
   armFallback();
 })();`
 
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>${escapedTitle} · Alook</title>${preconnects}<style nonce="${nonce}">${baseCss()}</style></head><body><main class="shell"><iframe id="alook-public-frame" name="${PUBLIC_FRAME_NAME}" data-testid="${tid.publicPageFrame}" title="${escapedTitle}"${frameSrcAttr} sandbox="${OPEN_ARTIFACT_SANDBOX}" allow="${OPEN_ARTIFACT_FRAME_ALLOW}" referrerpolicy="no-referrer" aria-hidden="true" class="frame"></iframe><div id="alook-public-loading" role="status" aria-live="polite" aria-atomic="true" data-testid="${tid.publicPageLoading}" class="overlay"><div class="mark" aria-hidden="true"><img src="/alook.svg" alt="" width="24" height="24"></div><div><p class="loading-title">${escapedTitle}</p><p class="loading-label">Opening page…</p></div></div><div id="alook-public-error" class="state" hidden><span class="state-icon" aria-hidden="true">!</span><div><h1>Couldn&apos;t open page</h1><p>This page couldn&apos;t finish loading. Try again in a moment.</p></div><button id="alook-public-retry" type="button" class="btn">Retry</button></div>${formHtml}</main>${badgeMarkup()}<script nonce="${nonce}">${viewerScript}${badgeScript()}</script></body></html>`
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="strict-origin"><meta name="robots" content="noindex,nofollow"><title>${escapedTitle} · Alook</title>${preconnects}<style nonce="${nonce}">${baseCss()}</style></head><body><main class="shell"><iframe id="alook-public-frame" name="${PUBLIC_FRAME_NAME}" data-testid="${tid.publicPageFrame}" title="${escapedTitle}"${frameSrcAttr} sandbox="${OPEN_ARTIFACT_SANDBOX}" allow="${OPEN_ARTIFACT_FRAME_ALLOW}" referrerpolicy="strict-origin" aria-hidden="true" class="frame"></iframe><div id="alook-public-loading" role="status" aria-live="polite" aria-atomic="true" data-testid="${tid.publicPageLoading}" class="overlay"><div class="mark" aria-hidden="true"><img src="/alook.svg" alt="" width="24" height="24"></div><div><p class="loading-title">${escapedTitle}</p><p class="loading-label">Opening page…</p></div></div><div id="alook-public-error" class="state" hidden><span class="state-icon" aria-hidden="true">!</span><div><h1>Couldn&apos;t open page</h1><p>This page couldn&apos;t finish loading. Try again in a moment.</p></div><button id="alook-public-retry" type="button" class="btn">Retry</button></div>${formHtml}</main>${badgeMarkup()}<script nonce="${nonce}">${viewerScript}${badgeScript()}</script></body></html>`
+
+  const frameSrc = input.contentOrigin
+    ? `frame-src ${input.contentOrigin} ${input.pageOrigin}`
+    : `frame-src ${input.pageOrigin}`
 
   const csp = [
     "default-src 'none'",
@@ -293,7 +314,7 @@ export function renderPublicPageResponse(input: {
     `style-src 'nonce-${nonce}'`,
     "img-src 'self' data:",
     "connect-src 'self'",
-    `frame-src ${input.pageOrigin}`,
+    frameSrc,
     `form-action ${input.pageOrigin}`,
     "base-uri 'none'",
     "frame-ancestors 'none'",

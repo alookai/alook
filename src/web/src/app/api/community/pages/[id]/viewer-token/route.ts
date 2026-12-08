@@ -24,6 +24,7 @@ export const POST = withAuth(humanAuthPolicy, async (req, ctx) => {
     {
       serviceKey: ctx.env.ALOOK_PAGE_SERVICE_KEY,
       publicShareOrigin: ctx.env.ALOOK_PUBLIC_SHARE_ORIGIN,
+      pageHost: ctx.env.ALOOK_PAGE_HOST,
     },
   )
   return NextResponse.json(result ?? { error: "Page not found" }, {

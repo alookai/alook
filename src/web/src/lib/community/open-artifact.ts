@@ -39,6 +39,7 @@ export type AlookPageOpenTarget = AlookPageEmbed & {
 
 const PageViewerTokenResponseSchema = z.object({
   embedUrl: z.string().trim().min(1),
+  directUrl: z.string().trim().min(1).optional(),
   openAction: z.string().trim().min(1).optional(),
   openAssertion: z.string().trim().min(1).optional(),
   contentOrigin: z.string().trim().min(1).optional(),

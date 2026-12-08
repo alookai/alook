@@ -526,4 +526,30 @@ describe("OpenArtifactSheet", () => {
     })
     expect(postMessage).toHaveBeenCalledTimes(1)
   })
+
+  it("embeds directUrl straight on the content origin without outer Shell form and reveals on load", async () => {
+    const submitSpy = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {})
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
+      embedUrl: "https://oa.alook.ai/alook/open/art_direct",
+      directUrl: "https://art-direct.alook.page/docs/signed-tok/index.html",
+      contentOrigin: "https://art-direct.alook.page",
+      allowedOrigins: ["https://oa.alook.ai", "https://art-direct.alook.page"],
+      expiresAt: "2026-11-27T13:00:00Z",
+    })
+
+    renderCommunity(
+      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
+    )
+
+    const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
+    expect(frame.getAttribute("src")).toBe("https://art-direct.alook.page/docs/signed-tok/index.html?theme=light")
+    expect(submitSpy).not.toHaveBeenCalled()
+    expect(screen.getByTestId(tid.publicPageLoading)).toBeTruthy()
+
+    fireEvent.load(frame)
+    await waitFor(() => {
+      expect(screen.queryByTestId(tid.publicPageLoading)).toBeNull()
+    })
+    expect(frame.className).toContain("opacity-100")
+  })
 })

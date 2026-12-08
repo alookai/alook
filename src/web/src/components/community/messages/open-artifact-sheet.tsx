@@ -320,6 +320,7 @@ function OpenArtifactSheetSurface({
   const frameRef = useRef<HTMLIFrameElement>(null)
   const submittedFormKeyRef = useRef<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
+  const [directLoadedKey, setDirectLoadedKey] = useState<string | null>(null)
 
   useFlipMorph(sheetRef, fullscreen, open)
 
@@ -365,21 +366,31 @@ function OpenArtifactSheetSurface({
     return verifyOpenArtifactEmbedUrl(tokenQuery.data.embedUrl, tokenQuery.data.allowedOrigins)
   }, [tokenQuery.data, tokenQuery.isFetching])
 
+  const verifiedDirectContent = useMemo(() => {
+    if (!tokenQuery.data || tokenQuery.isFetching || !tokenQuery.data.directUrl) return null
+    const checked = verifyOpenArtifactEmbedUrl(tokenQuery.data.directUrl, tokenQuery.data.allowedOrigins)
+    if (!checked.ok) return null
+    const themed = new URL(checked.url)
+    themed.searchParams.set("theme", themeScheme)
+    return { url: themed.href, baseUrl: checked.url, origin: checked.origin }
+  }, [tokenQuery.data, tokenQuery.isFetching, themeScheme])
+
   const verifiedDirectOpen = useMemo(() => {
+    if (verifiedDirectContent) return null
     if (!tokenQuery.data || tokenQuery.isFetching) return null
     if (!tokenQuery.data.openAction || !tokenQuery.data.openAssertion) return null
     const checked = verifyOpenArtifactEmbedUrl(tokenQuery.data.openAction, tokenQuery.data.allowedOrigins)
     if (!checked.ok) return null
     return { action: checked.url, assertion: tokenQuery.data.openAssertion }
-  }, [tokenQuery.data, tokenQuery.isFetching])
+  }, [tokenQuery.data, tokenQuery.isFetching, verifiedDirectContent])
 
-  const verifiedOrigin = verifiedEmbed?.ok ? verifiedEmbed.origin : null
-  const verifiedUrl = verifiedEmbed?.ok ? verifiedEmbed.url : null
+  const verifiedOrigin = verifiedDirectContent?.origin ?? (verifiedEmbed?.ok ? verifiedEmbed.origin : null)
+  const verifiedUrl = verifiedDirectContent?.baseUrl ?? (verifiedEmbed?.ok ? verifiedEmbed.url : null)
   const contentPreconnectOrigin = tokenQuery.data?.contentOrigin
     ? normalizeAllowedOrigin(tokenQuery.data.contentOrigin)
     : null
-  if (verifiedOrigin) {
-    preconnect(verifiedOrigin)
+  if (verifiedEmbed?.ok) {
+    preconnect(verifiedEmbed.origin, { crossOrigin: "anonymous" })
   }
   if (contentPreconnectOrigin) {
     preconnect(contentPreconnectOrigin)
@@ -409,12 +420,20 @@ function OpenArtifactSheetSurface({
   })
 
   const handleRetry = useCallback(() => {
+    setDirectLoadedKey(null)
     setRetryNonce((current) => current + 1)
     void tokenQuery.refetch()
   }, [tokenQuery])
 
+  const handleDirectFrameLoad = useCallback(() => {
+    if (verifiedDirectContent && bridgeResetKey) {
+      setDirectLoadedKey(bridgeResetKey)
+    }
+  }, [bridgeResetKey, verifiedDirectContent])
+
   const saveLabel = describePageSaveState(savedState)
-  const contentVisible = Boolean(verifiedUrl) && (shellReady || fallbackRevealed)
+  const directLoaded = Boolean(verifiedDirectContent && bridgeResetKey && directLoadedKey === bridgeResetKey)
+  const contentVisible = Boolean(verifiedUrl) && (shellReady || fallbackRevealed || directLoaded)
 
   return (
     <SheetContent
@@ -646,7 +665,8 @@ function OpenArtifactSheetSurface({
               name={verifiedDirectOpen ? directFrameName : undefined}
               title={page.title}
               data-testid={tid.openArtifactFrame}
-              src={verifiedDirectOpen ? undefined : verifiedUrl}
+              src={verifiedDirectContent ? verifiedDirectContent.url : (verifiedDirectOpen ? undefined : verifiedUrl)}
+              onLoad={verifiedDirectContent ? handleDirectFrameLoad : undefined}
               sandbox={OPEN_ARTIFACT_SANDBOX}
               allow={OPEN_ARTIFACT_FRAME_ALLOW}
               referrerPolicy="no-referrer"

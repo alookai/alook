@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 
-export const ALOOK_AUTHZ_CACHE_SECONDS = 2;
+export const ALOOK_AUTHZ_CACHE_SECONDS = 30;
 
 export function alookUserId(subject) {
   return `alook_${Buffer.from(subject).toString("base64url")}`;
