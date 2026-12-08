@@ -143,6 +143,27 @@ function mergeBranchMap(existingMap, existingCounts, incomingMap, incomingCounts
   }
 }
 
+export function sanitizeV8CoverageReport(report) {
+  if (report === null || typeof report !== "object" || Array.isArray(report)) {
+    return report
+  }
+  const sanitized = {}
+  for (const [key, entry] of Object.entries(report)) {
+    if (entry === null || typeof entry !== "object" || Array.isArray(entry) || !entry.b || typeof entry.b !== "object") {
+      sanitized[key] = entry
+      continue
+    }
+    const nextB = {}
+    for (const [branchId, armCounts] of Object.entries(entry.b)) {
+      nextB[branchId] = Array.isArray(armCounts)
+        ? armCounts.map((count) => (typeof count === "number" && Number.isFinite(count) && count < 0 ? 0 : count))
+        : armCounts
+    }
+    sanitized[key] = { ...entry, b: nextB }
+  }
+  return validateCoverageReport(sanitized)
+}
+
 export function mergeIstanbulCoverageReports(reports, { root = ROOT } = {}) {
   if (!Array.isArray(reports) || reports.length === 0) {
     throw new Error("at least one coverage report is required to merge")

@@ -6,6 +6,7 @@ import {
   mergeIstanbulCoverageReports,
   mergeUnitExecutionReceipts,
   mergeUnitShardDirectory,
+  sanitizeV8CoverageReport,
 } from "./merge-unit-coverage.mjs"
 import { buildExecutionPlan } from "./changed-scopes.mjs"
 import { verifyCoveragePlan } from "./verify-coverage-plan.mjs"
@@ -127,6 +128,17 @@ describe("mergeIstanbulCoverageReports", () => {
     expect(merged[path].f).toEqual({ "0": 3 })
     expect(merged[path].b).toEqual({ "0": [1, 5], "1": [3, 0] })
     expect(() => mergeIstanbulCoverageReports([{ [path]: { path, s: {} } }], { root: "/repo" })).toThrow("invalid Istanbul")
+  })
+
+  it("clamps V8 negative branch-arm sentinels to 0 while still rejecting corrupt counters", () => {
+    const path = "/repo/src/web/src/lib/community/automation-message.server.ts"
+    const v8Report = {
+      [path]: istanbulFile(path, { "0": 2 }, { "0": 1 }, { "0": [1, -1], "1": [0, 3] }),
+    }
+    const sanitized = sanitizeV8CoverageReport(v8Report)
+    expect(sanitized[path].b).toEqual({ "0": [1, 0], "1": [0, 3] })
+    const badStmt = { [path]: istanbulFile(path, { "0": -1 }, { "0": 1 }, {}) }
+    expect(() => sanitizeV8CoverageReport(badStmt)).toThrow("invalid Istanbul s counter")
   })
 })
 

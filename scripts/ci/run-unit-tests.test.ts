@@ -247,6 +247,8 @@ describe("native unit selection boundary", () => {
       ...Array.from({ length: 12 }, (_, i) => spec("web-node", `src/web/src/n${i}.test.ts`)),
       ...Array.from({ length: 4 }, (_, i) => spec("daemon-node", `src/daemon/src/d${i}.test.ts`)),
       ...Array.from({ length: 3 }, (_, i) => spec("web-runtime", `src/web/test-runtime/r${i}.runtime.test.ts`)),
+      spec("ws-do-runtime", "src/ws-do/test-runtime/worker.runtime.test.ts"),
+      spec("email-worker-runtime", "src/email-worker/test-runtime/worker.runtime.test.ts"),
       spec("ci-scripts", "scripts/ci/changed-scopes.test.ts"),
     ]
 
@@ -261,7 +263,7 @@ describe("native unit selection boundary", () => {
         expect(seen.has(key)).toBe(false)
         seen.add(key)
         if (item.project.name === "daemon-node") daemonShards.add(index)
-        if (item.project.name === "web-runtime") runtimeShards.add(index)
+        if (item.project.name.endsWith("-runtime")) runtimeShards.add(index)
       }
     }
     expect(seen.size).toBe(specs.length)

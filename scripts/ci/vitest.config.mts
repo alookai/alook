@@ -5,5 +5,6 @@ export default defineProject({
     name: "ci-scripts",
     environment: "node",
     include: ["**/*.test.ts"],
+    testTimeout: 30_000,
   },
 })

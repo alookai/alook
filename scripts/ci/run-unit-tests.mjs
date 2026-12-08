@@ -3,7 +3,7 @@ import { dirname, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createVitest } from "vitest/node"
 import { loadScopeManifest, matchedCiContractTests, validateExecutionPlan } from "./changed-scopes.mjs"
-import { mergeIstanbulCoverageReports } from "./merge-unit-coverage.mjs"
+import { mergeIstanbulCoverageReports, sanitizeV8CoverageReport } from "./merge-unit-coverage.mjs"
 import { validatePlanEnvelope } from "./validate-execution-plan.mjs"
 
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)))
@@ -93,7 +93,12 @@ export function partitionUnitSpecifications(specs, shard, { root = ROOT } = {}) 
     const project = spec.project.name
     const file = specRelativeFile(spec, root)
     const weight = specWeight(spec, root)
-    if (INTACT_SHARD_PROJECTS.has(project)) {
+    if (WORKERD_RUNTIME_PROJECTS.has(project)) {
+      const group = intactGroups.get("__workerd_runtime__") || { key: "__workerd_runtime__\0", weight: 0, specs: [] }
+      group.weight += weight
+      group.specs.push(spec)
+      intactGroups.set("__workerd_runtime__", group)
+    } else if (INTACT_SHARD_PROJECTS.has(project)) {
       const group = intactGroups.get(project) || { key: `${project}\0`, weight: 0, specs: [] }
       group.weight += weight
       group.specs.push(spec)
@@ -322,6 +327,10 @@ export async function runUnitTests(plan, { ci = false, list = false, receiptFile
       const result = await ctx.runTestSpecifications(primarySpecs, true)
       unhandledErrors += result.unhandledErrors.length
       testModules.push(...result.testModules)
+      if (coverage && primaryProvider === "v8" && existsSync(reportPath)) {
+        const sanitized = sanitizeV8CoverageReport(JSON.parse(readFileSync(reportPath, "utf8")))
+        writeFileSync(reportPath, JSON.stringify(sanitized))
+      }
     }
 
     if (runtimeSpecs.length > 0) {
