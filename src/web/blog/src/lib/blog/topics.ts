@@ -46,6 +46,7 @@ export const blogTopics = [
       { slug: "vibe-coding-technical-debt", userJob: "Cut vibe coding technical debt with stability-phase AGENTS.md rules and engineering guardrails" },
       { slug: "cursor-agent-teams", userJob: "Choose Cursor subagents, independent agents, or Projects for a task" },
       { slug: "opencode-vs-claude-code", userJob: "Choose OpenCode or Claude Code by model choice, cost, memory and migration needs" },
+      { slug: "codex-vs-cursor", userJob: "Choose Codex or Cursor by workflow, pricing, and how they work together" },
       { slug: "cursor-vs-claude-code", userJob: "Choose Cursor or Claude Code by editing workflow, models, pricing and first-project needs" },
       { slug: "claude-cowork-vs-claude-code", userJob: "Choose Claude Cowork or Claude Code for a report, maintained script, or cross-tool handoff" },
       { slug: "claude-code-vs-codex", userJob: "Choose Claude Code or Codex by patch review, permissions, runtime and plan usage" },
