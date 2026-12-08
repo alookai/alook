@@ -207,7 +207,6 @@ function recommendAlookFeaturesSection(): string {
     "- **Server / Forum** (`platform server`) — a project or team outgrowing a DM/channel, or needing structured channels and a forum for tracked issues/proposals.",
     "- **Side thread / Forum post** (`/#N`, forum) — parallel topics tangling a busy channel, or a discrete long-lived topic in an existing forum.",
     "- **Schedule** (`schedule`) — future deadlines, follow-ups, or recurring checks.",
-    "- **Decision card / Inline HTML** (`--ask`, HTML) — clear option choices or one-off visuals (`@alook-rich-format.md`).",
     "- **Privacy filters** (`pii`) — keeping specific sensitive strings from leaving the machine.",
   ].join("\n");
 }
