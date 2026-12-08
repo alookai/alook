@@ -127,13 +127,14 @@ describe("D1 deprecated column contract", () => {
             const q2 = sql\`SELECT b.instruction FROM community_bot_binding AS b\`
             const q3 = d1.prepare("SELECT community_bot_binding.instruction FROM community_bot_binding")
             const q4 = d1.prepare("UPDATE community_bot_binding SET instruction = ? WHERE user_id = ?")
-            return [q1, q2, q3, q4]
+            const q5 = d1.prepare("SELECT INSTRUCTION FROM COMMUNITY_BOT_BINDING")
+            return [q1, q2, q3, q4, q5]
           }
         `,
       },
     ])
 
-    expect(violations).toHaveLength(4)
+    expect(violations).toHaveLength(5)
     expect(violations.every((v) => v.rule === "B")).toBe(true)
 
     // In allowedWriteFiles, a pure UPDATE SET mirror is allowed in write-mirror-only mode,

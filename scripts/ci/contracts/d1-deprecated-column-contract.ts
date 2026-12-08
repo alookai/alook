@@ -803,12 +803,25 @@ export function scanDeprecatedColumnViolations(
         })),
       )
 
+  const entryHints = manifest.map((entry) => ({
+    entry,
+    colRe: new RegExp(escapeRegExp(entry.column), "i"),
+  }))
+
   const violations: DeprecatedColumnViolation[] = []
   for (const target of targets) {
+    // Fast raw-text pre-filter before TS parsing: every Rule A1/A2 match contains
+    // `drizzleProperty` verbatim and every Rule B SQL match contains `column`
+    // case-insensitively, so skipping non-matching files is mathematically exact.
+    const matchingEntries = entryHints.filter(
+      ({ entry, colRe }) => target.source.includes(entry.drizzleProperty) || colRe.test(target.source),
+    )
+    if (matchingEntries.length === 0) continue
+
     const scriptKind = target.relativeFile.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS
     const sourceFile = ts.createSourceFile(target.relativeFile, target.source, ts.ScriptTarget.Latest, true, scriptKind)
     const localState = collectScopedLocalState(sourceFile)
-    for (const entry of manifest) {
+    for (const { entry } of matchingEntries) {
       violations.push(...scanSourceForEntry(target.relativeFile, sourceFile, localState, entry))
     }
   }
