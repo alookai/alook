@@ -10,7 +10,7 @@ import type { Category, NavigationChannel } from "@/lib/community/models/navigat
 import { AddMembersDialog } from "@/components/community/members/add-members-dialog"
 import type { CommunityPanel } from "@/components/community/shell/community-panel"
 import type { Member } from "@/lib/community/models/people"
-import type { ComposerProps } from "@/components/community/messages/composer"
+import type { ComposerProps } from "@/components/community/messages/composer/composer"
 import { toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
 import { ServerMemberContext, useMemoizedMemberNameResolver } from "@/hooks/community/server-member-context"

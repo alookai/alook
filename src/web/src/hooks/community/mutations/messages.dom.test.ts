@@ -492,7 +492,7 @@ describe("useSendDmMessage — overlay terminal emitter", () => {
     apiFetchMock.mockRejectedValueOnce(new Error("send failed"))
     const mod = await loadMod()
     const mutation = mountHook(() => mod.useSendMessage())
-    const { runAcceptedMessageIntent } = await import("@/components/community/messages/message-channel-controller-send")
+    const { runAcceptedMessageIntent } = await import("@/components/community/messages/list/message-channel-controller-send")
     await act(async () => { await expect(runAcceptedMessageIntent({ assertCommand: () => {}, runtime, messageScope: scope, nonce: "runner_failure",
       uploadFileAsync: vi.fn(), sendMessageAsync: mutation.mutateAsync,
       channelId: scope.id, serverId: scope.serverId, viewer: { id: "u_me", name: "Me", avatar: "M" },
@@ -530,7 +530,7 @@ describe("useSendDmMessage — overlay terminal emitter", () => {
     let current = true, finish!: (value: { id: string; filename: string; contentType: string; size: number }) => void
     const uploadFileAsync = vi.fn(() => new Promise<{ id: string; filename: string; contentType: string; size: number }>(resolve => { finish = resolve }))
     const assertActive = Object.assign(() => { if (!current) throw new DOMException("Retired view", "AbortError") }, { signal: new AbortController().signal })
-    const { runAcceptedMessageIntent } = await import("@/components/community/messages/message-channel-controller-send")
+    const { runAcceptedMessageIntent } = await import("@/components/community/messages/list/message-channel-controller-send")
     await act(async () => {
       const pending = runAcceptedMessageIntent({ assertCommand: () => {}, runtime, messageScope: scope, nonce: "upload-view", assertActive, uploadFileAsync, sendMessageAsync: mutation.mutateAsync,
         channelId: scope.id, serverId: scope.serverId, viewer: { id: "u_me", name: "Me", avatar: "M" } })
@@ -556,7 +556,7 @@ describe("useSendDmMessage — overlay terminal emitter", () => {
     const mutation = mountHook(() => mod.useSendMessage())
     let current = true
     const assertActive = Object.assign(() => { if (!current) throw new DOMException("Retired view", "AbortError") }, { signal: new AbortController().signal })
-    const { runAcceptedMessageIntent } = await import("@/components/community/messages/message-channel-controller-send")
+    const { runAcceptedMessageIntent } = await import("@/components/community/messages/list/message-channel-controller-send")
     await act(async () => {
       const pending = runAcceptedMessageIntent({ assertCommand: () => {}, runtime, messageScope: scope, nonce: "retired_view", assertActive,
         uploadFileAsync: vi.fn(), sendMessageAsync: mutation.mutateAsync,

@@ -19,13 +19,13 @@ vi.mock("@/components/ui/resizable", () => ({
 const viewport = vi.hoisted(() => ({ value: "unknown" }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => viewport.value }))
 beforeEach(() => { viewport.value = "unknown" })
-vi.mock("@/components/community/channels/channel-sidebar", () => ({
+vi.mock("@/components/community/channels/sidebar/channel-sidebar", () => ({
   ChannelSidebarSkeleton: () => createElement("div", { "data-testid": "server-sidebar" }),
 }))
-vi.mock("@/components/community/channels/dm-sidebar", () => ({
+vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
   DmSidebarSkeleton: () => createElement("div", { "data-testid": "me-sidebar" }),
 }))
-vi.mock("./server-rail", () => ({
+vi.mock("./rail/server-rail", () => ({
   ServerRailPending: () => createElement(
     "div",
     { "data-testid": "rail-skeleton" },
@@ -37,7 +37,7 @@ vi.mock("./shell", () => ({
   Shell: ({ children, fullViewport: _fullViewport, ...props }: React.PropsWithChildren<Record<string, unknown>>) =>
     createElement("div", props, children),
 }))
-vi.mock("./user-bar", () => ({
+vi.mock("./user-bar/user-bar", () => ({
   UserBarSkeleton: () => createElement("div", { "data-testid": "user-bar-skeleton" }),
 }))
 vi.mock("./community-pending-frame", () => ({

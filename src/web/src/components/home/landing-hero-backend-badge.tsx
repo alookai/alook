@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { ProviderLogo } from "@/components/provider-logo"
+import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Badge } from "@/components/ui/badge"
 import { useLandingBackendTrackWidth } from "@/hooks/home/use-landing-backend-track-width"
 import { useReducedMotion } from "@/hooks/use-reduced-motion"

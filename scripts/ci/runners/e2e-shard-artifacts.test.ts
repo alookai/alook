@@ -478,7 +478,7 @@ describe("runCli", () => {
       playwright_version: resolvePlaywrightVersion(),
     }
     const plan = buildExecutionPlan(
-      [{ status: "M", path: "src/web/src/components/community/shell/server-rail.tsx" }],
+      [{ status: "M", path: "src/web/src/components/community/shell/rail/server-rail.tsx" }],
       { baseSha: "a".repeat(40), headSha: "b".repeat(40), nativeUi },
     )
     const planFile = join(root, "execution-plan.json")

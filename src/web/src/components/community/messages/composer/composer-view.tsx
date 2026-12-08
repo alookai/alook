@@ -1,0 +1,538 @@
+"use client"
+
+import {
+  useRef,
+  useState,
+  type ChangeEventHandler,
+  type ComponentProps,
+  type DragEventHandler,
+  type MouseEventHandler,
+  type RefObject,
+  type ReactNode,
+} from "react"
+import { EditorContent, type Editor } from "@tiptap/react"
+import { Camera, Smile, FileIcon, ImageIcon, LoaderCircle, PlusCircle, X } from "@/components/icons/lucide";
+import { isMobile } from "@alook/shared"
+import { Skeleton } from "@/components/ui/skeleton"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { IconButton } from "@/components/ui/icon-button"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { useHoverCapable } from "@/hooks/use-hover-capable"
+import type { PendingFile } from "@/hooks/use-file-attachments"
+import type {
+  ChannelRefCandidatePresentation,
+  ChannelRefPopupState,
+} from "@/lib/community/messages/channel-ref-extension"
+import type {
+  MentionCandidatePresentation,
+  MentionPopupState,
+} from "@/lib/community/messages/mention-extension"
+import { tid } from "@/lib/community/testids"
+import { EmojiPickerPopover } from "../emoji-picker"
+import {
+  ChannelRefList,
+  CommunityMentionList,
+} from "./composer-suggestion-popups"
+import type { ComposerReplyTarget, MentionCandidateSource } from "./composer-types"
+import { ComposerSendButton } from "./composer-send-button"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
+
+const COMPOSER_OUTER_CLASS =
+  "relative pl-[var(--community-composer-inline-start)] pr-[var(--community-composer-inline-end)] pb-3 pt-0"
+
+export function shouldShowMobileAttachmentMenu(userAgent?: string): boolean {
+  const ua = userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "")
+  return /Android/i.test(ua)
+}
+
+function PendingAttachmentChip({
+  pendingFile,
+  hoverCapable,
+  onRemove,
+}: {
+  pendingFile: PendingFile
+  hoverCapable: boolean
+  onRemove: () => void
+}) {
+  const [failedThumbnailUrl, setFailedThumbnailUrl] = useState<string | null>(null)
+  const isImage = pendingFile.file.type.startsWith("image/")
+  const thumbnailUrl = isImage && !pendingFile.preparing && !pendingFile.preparationFailed && pendingFile.thumbnailUrl
+    ? pendingFile.thumbnailUrl
+    : null
+  const hasValidThumbnail = thumbnailUrl !== null && failedThumbnailUrl !== thumbnailUrl
+
+  const mediaAndName = (
+    <>
+      {pendingFile.preparing ? (
+        <LoaderCircle
+          aria-hidden="true"
+          data-slot="composer-pending-spinner"
+          className="size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none"
+        />
+      ) : hasValidThumbnail ? (
+        <img
+          src={thumbnailUrl}
+          alt=""
+          aria-hidden="true"
+          data-slot="composer-pending-thumbnail"
+          onError={() => setFailedThumbnailUrl(thumbnailUrl)}
+          className="size-5 shrink-0 rounded-xs object-cover"
+        />
+      ) : isImage ? (
+        <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      ) : (
+        <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      )}
+      <span className="min-w-0 flex-1 truncate text-foreground sm:max-w-30 sm:flex-none">
+        {pendingFile.file.name}
+      </span>
+    </>
+  )
+
+  return (
+    <div
+      data-slot="composer-pending-attachment-chip"
+      aria-busy={pendingFile.preparing || undefined}
+      className="group relative flex min-w-0 max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs sm:min-h-9.5 sm:gap-2 sm:px-3 sm:py-2"
+    >
+      {hasValidThumbnail && hoverCapable ? (
+        <Popover>
+          <PopoverTrigger
+            openOnHover
+            delay={150}
+            closeDelay={100}
+            nativeButton={false}
+            render={<span className="flex min-w-0 flex-1 items-center gap-1.5 sm:flex-none sm:gap-2" />}
+          >
+            {mediaAndName}
+          </PopoverTrigger>
+          <PopoverContent
+            side="top"
+            align="center"
+            sideOffset={8}
+            initialFocus={false}
+            finalFocus={false}
+            data-slot="composer-image-preview-popover"
+            className="pointer-events-none w-auto overflow-hidden p-1.5"
+          >
+            <div className="flex size-48 items-center justify-center overflow-hidden rounded-md bg-muted/40">
+              <img
+                src={thumbnailUrl}
+                alt={pendingFile.file.name}
+                onError={() => setFailedThumbnailUrl(thumbnailUrl)}
+                className="size-full object-contain"
+              />
+            </div>
+          </PopoverContent>
+        </Popover>
+      ) : (
+        mediaAndName
+      )}
+      {pendingFile.preparing && (
+        <span role="status" className="sr-only">
+          Preparing…
+        </span>
+      )}
+      <IconButton
+        variant="ghost"
+        size="icon"
+        onClick={onRemove}
+        className="grid size-6 shrink-0 place-items-center rounded-full hover:bg-destructive/10 hover:text-destructive max-sm:after:-inset-y-2.5 sm:size-4"
+        tooltip="Remove file"
+      >
+        <X className="size-3" />
+      </IconButton>
+      {pendingFile.preparationFailed && (
+        <span role="alert" className="basis-full text-destructive">
+          Could not prepare. Remove this file and try again.
+        </span>
+      )}
+    </div>
+  )
+}
+
+export type ComposerViewProps = {
+  isForumThreadBody: boolean
+  dragging: boolean
+  onDragEnter: DragEventHandler<HTMLDivElement>
+  onDragLeave: DragEventHandler<HTMLDivElement>
+  onDragOver: DragEventHandler<HTMLDivElement>
+  onDrop: DragEventHandler<HTMLDivElement>
+  mentionPopup: MentionPopupState
+  mentionPresentation: MentionCandidatePresentation
+  mentionPagination?: MentionCandidateSource
+  channelRefPopup: ChannelRefPopupState
+  channelRefPresentation?: ChannelRefCandidatePresentation
+  replyingTo?: ComposerReplyTarget
+  onCancelReply?: () => void
+  pendingFiles: PendingFile[]
+  removePendingFile: (index: number) => void
+  fileInputRef: RefObject<HTMLInputElement | null>
+  onFileSelect: ChangeEventHandler<HTMLInputElement>
+  editorContent?: ReactNode
+  editor: Editor | null
+  placeholder?: string
+  showPlaceholder?: boolean
+  hideAttach: boolean
+  hideEmoji: boolean
+  showSend: boolean
+  sending?: boolean
+  sendDisabled: boolean
+  inputTestId?: string
+  sendTestId?: string
+  attachTestId?: string
+  fileInputTestId?: string
+  outerClassName?: string
+  onSend: () => void
+  onUploadFile: () => void
+  onEmojiPick: (emoji: string) => void
+}
+
+export function ComposerView({
+  isForumThreadBody,
+  dragging,
+  onDragEnter,
+  onDragLeave,
+  onDragOver,
+  onDrop,
+  mentionPopup,
+  mentionPresentation,
+  mentionPagination,
+  channelRefPopup,
+  channelRefPresentation,
+  replyingTo,
+  onCancelReply,
+  pendingFiles,
+  removePendingFile,
+  fileInputRef,
+  onFileSelect,
+  editor,
+  editorContent,
+  placeholder,
+  showPlaceholder = false,
+  hideAttach,
+  hideEmoji,
+  showSend,
+  sending = false,
+  sendDisabled,
+  inputTestId,
+  sendTestId,
+  attachTestId,
+  fileInputTestId,
+  outerClassName,
+  onSend,
+  onUploadFile,
+  onEmojiPick,
+}: ComposerViewProps) {
+  const hydratedClient = useHydratedClient()
+  const nativeMobile = hydratedClient && isMobile()
+  const showAndroidAttachmentMenu = hydratedClient && shouldShowMobileAttachmentMenu()
+  const hoverCapable = useHoverCapable()
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false)
+  const cameraInputRef = useRef<HTMLInputElement>(null)
+  const photoLibraryInputRef = useRef<HTMLInputElement>(null)
+  const handleAttachmentInputChange: ChangeEventHandler<HTMLInputElement> = (event) => {
+    onFileSelect(event)
+    event.currentTarget.value = ""
+  }
+  const emojiButton = (
+    <Button variant="ghost" size="icon"
+      className="absolute right-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+      aria-label="Emoji picker"
+    >
+      <Smile className="size-5" />
+    </Button>
+  )
+  const preserveEditorFocusOnMouseDown: MouseEventHandler<HTMLElement> = (event) => {
+    if (event.button === 0 && editor?.isFocused) event.preventDefault()
+  }
+  const handleAndroidAttachItemClick = (
+    event: Parameters<NonNullable<ComponentProps<typeof DropdownMenuItem>["onClick"]>>[0],
+    action: () => void,
+  ) => {
+    if (editor?.isFocused) {
+      event.preventBaseUIHandler()
+      setAttachMenuOpen(false)
+    }
+    action()
+  }
+  const androidAttachTriggerButton = (
+    <Button
+      variant="ghost"
+      size="icon"
+      type="button"
+      data-testid={attachTestId ?? tid.composerAttach}
+      aria-label="Add file"
+      className="absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+      onMouseDown={preserveEditorFocusOnMouseDown}
+    />
+  )
+  const composerRadius = replyingTo || pendingFiles.length > 0
+    ? "rounded-b-(--community-composer-top-radius)"
+    : "rounded-(--community-composer-top-radius)"
+
+  return (
+    <div
+      style={nativeMobile && !isForumThreadBody && !outerClassName ? { paddingBottom: "0.25rem" } : undefined}
+      className={
+        outerClassName
+          ?? (isForumThreadBody
+            ? "relative"
+            : COMPOSER_OUTER_CLASS)
+      }
+      onDragEnter={onDragEnter}
+      onDragLeave={onDragLeave}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+    >
+      <CommunityMentionList
+        state={mentionPopup}
+        presentation={mentionPresentation}
+        pagination={mentionPagination}
+      />
+      <ChannelRefList
+        state={channelRefPopup}
+        presentation={channelRefPresentation}
+      />
+
+      {replyingTo && (
+        <div
+          className="alook-float-up-enter pointer-events-auto flex items-center gap-2 rounded-t-xl border border-b-0 border-border/40 bg-muted px-4 py-2 text-xs text-muted-foreground"
+        >
+          <div
+            data-slot="composer-reply-preview"
+            className="min-w-0 flex-1 truncate"
+          >
+            Replying to{" "}
+            <span className="font-medium text-foreground">
+              {replyingTo.authorName}
+            </span>
+            <span aria-hidden="true"> · </span>
+            <span className="text-foreground/70">{replyingTo.text}</span>
+          </div>
+          <IconButton variant="ghost" size="icon"
+            onClick={onCancelReply}
+            className="ml-auto grid size-6 shrink-0 place-items-center rounded-full hover:bg-foreground/10 hover:text-foreground max-sm:after:-inset-y-2.5 sm:size-4"
+            tooltip="Cancel reply"
+          >
+            <X className="size-3.5" />
+          </IconButton>
+        </div>
+      )}
+
+      {pendingFiles.length > 0 && (
+        <div
+          data-slot="composer-pending-attachments"
+          className={`alook-float-up-enter pointer-events-auto grid grid-cols-2 items-start gap-2 border-x border-b border-border/40 bg-muted px-3 py-2 sm:flex sm:flex-wrap sm:px-4 ${replyingTo ? "" : "rounded-t-xl border-t"}`}
+        >
+          {pendingFiles.map((pendingFile, index) => (
+            <PendingAttachmentChip
+              key={pendingFile.draftId ?? index}
+              pendingFile={pendingFile}
+              hoverCapable={hoverCapable}
+              onRemove={() => removePendingFile(index)}
+            />
+          ))}
+        </div>
+      )}
+
+      <div
+        data-slot="community-composer-base"
+        className={`pointer-events-auto relative ${
+          isForumThreadBody
+            ? "bg-transparent ring-0"
+            : "bg-muted shadow-(--e1) ring-1 ring-border/40 transition-shadow focus-within:ring-2 focus-within:ring-ring/60"
+        } ${composerRadius}`}
+      >
+        {dragging && (
+          <div
+            className={`alook-fade-in pointer-events-none absolute inset-0 z-10 grid place-items-center border-2 border-dashed border-ring bg-background/80 ${composerRadius}`}
+          >
+            <p className="text-sm font-medium text-muted-foreground">
+              Drop files here
+            </p>
+          </div>
+        )}
+        <input
+          data-testid={fileInputTestId ?? tid.composerFileInput}
+          ref={fileInputRef}
+          type="file"
+          multiple
+          onChange={onFileSelect}
+          className="hidden"
+        />
+        {showAndroidAttachmentMenu && (
+          <>
+            <input
+              ref={cameraInputRef}
+              data-slot="composer-camera-input"
+              type="file"
+              accept="image/*"
+              capture="environment"
+              onChange={handleAttachmentInputChange}
+              className="hidden"
+            />
+            <input
+              ref={photoLibraryInputRef}
+              data-slot="composer-photo-library-input"
+              type="file"
+              accept="image/*,video/*"
+              multiple
+              onChange={handleAttachmentInputChange}
+              className="hidden"
+            />
+          </>
+        )}
+        <div
+          data-alook="composer"
+          className={`chat-composer relative py-3 ${
+            isForumThreadBody
+              ? "px-2"
+              : showSend ? "pl-12 pr-16 sm:pr-14" : "px-12"
+          }`}
+          data-testid={inputTestId ?? tid.composerInput}
+          onClick={(event) => {
+            if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return
+            if (event.target.closest("button,a,input,textarea,select,[role='button'],[role='link'],[contenteditable='true']")) return
+            editor?.commands.focus()
+          }}
+        >
+          {editorContent ?? (
+            <div className="relative">
+              <ScrollArea
+                viewportClassName={`${isForumThreadBody ? "max-h-60" : "max-h-48"} min-h-6 text-base chat-input-line-height outline-none`}
+              >
+                <EditorContent
+                  editor={editor}
+                  className="min-h-6 outline-none"
+                />
+              </ScrollArea>
+              {placeholder && (
+                <div
+                  aria-hidden="true"
+                  data-slot="composer-placeholder"
+                  data-placeholder={placeholder}
+                  data-visible={showPlaceholder ? "true" : "false"}
+                  className="chat-placeholder-overlay text-base select-none"
+                />
+              )}
+            </div>
+          )}
+        </div>
+        {!hideAttach && (
+          showAndroidAttachmentMenu ? (
+            <DropdownMenu
+              modal={false}
+              highlightItemOnHover={false}
+              open={attachMenuOpen}
+              onOpenChange={setAttachMenuOpen}
+            >
+              {hoverCapable ? (
+                <Tooltip>
+                  <DropdownMenuTrigger render={<TooltipTrigger render={androidAttachTriggerButton} />}>
+                    <PlusCircle className="size-5" />
+                  </DropdownMenuTrigger>
+                  <TooltipContent>Add file</TooltipContent>
+                </Tooltip>
+              ) : (
+                <DropdownMenuTrigger render={androidAttachTriggerButton}>
+                  <PlusCircle className="size-5" />
+                </DropdownMenuTrigger>
+              )}
+              <DropdownMenuContent
+                side="top"
+                align="start"
+                sideOffset={8}
+                initialFocus={(openType) => openType === "keyboard"}
+                onMouseDown={preserveEditorFocusOnMouseDown}
+                className="w-48"
+                data-slot="composer-attach-menu"
+              >
+                <DropdownMenuItem
+                  className="min-h-11 gap-2.5 px-2.5"
+                  onClick={(event) => handleAndroidAttachItemClick(event, () => cameraInputRef.current?.click())}
+                >
+                  <Camera className="size-4 text-muted-foreground" />
+                  <span>Take photo</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="min-h-11 gap-2.5 px-2.5"
+                  onClick={(event) => handleAndroidAttachItemClick(event, () => photoLibraryInputRef.current?.click())}
+                >
+                  <ImageIcon className="size-4 text-muted-foreground" />
+                  <span>Photo library</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="min-h-11 gap-2.5 px-2.5"
+                  onClick={(event) => handleAndroidAttachItemClick(event, onUploadFile)}
+                >
+                  <FileIcon className="size-4 text-muted-foreground" />
+                  <span>Choose files</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : (
+            <IconButton variant="ghost" size="icon"
+              type="button"
+              data-testid={attachTestId ?? tid.composerAttach}
+              className="absolute left-2 bottom-2 grid size-8 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+              tooltip="Add file"
+              onPointerDown={(event) => {
+                if (event.isPrimary && event.button === 0 && editor?.isFocused) event.preventDefault()
+              }}
+              onMouseDown={(event) => {
+                if (event.button === 0 && editor?.isFocused) event.preventDefault()
+              }}
+              onClick={onUploadFile}
+            >
+              <PlusCircle className="size-5" />
+            </IconButton>
+          )
+        )}
+        {!hideEmoji && !showSend && (
+          hoverCapable ? (
+            <Tooltip>
+              <EmojiPickerPopover side="top" align="end" onPick={onEmojiPick}>
+                <TooltipTrigger render={emojiButton} />
+              </EmojiPickerPopover>
+              <TooltipContent>Emoji</TooltipContent>
+            </Tooltip>
+          ) : (
+            <EmojiPickerPopover side="top" align="end" onPick={onEmojiPick}>
+              {emojiButton}
+            </EmojiPickerPopover>
+          )
+        )}
+        {showSend && (
+          <ComposerSendButton
+            testId={sendTestId ?? tid.composerSend}
+            disabled={sendDisabled}
+            sending={sending}
+            onClick={onSend}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function ComposerSkeleton() {
+  const nativeMobile = useHydratedClient() && isMobile()
+  return (
+    <div className={COMPOSER_OUTER_CLASS} style={nativeMobile ? { paddingBottom: "0.25rem" } : undefined}>
+      <div className="relative rounded-(--community-composer-top-radius) bg-muted py-3 px-12 shadow-(--e1) ring-1 ring-border/40">
+        <Skeleton className="h-6 w-2/5 rounded" />
+        <Skeleton className="absolute left-2 bottom-2 size-8 rounded-full" />
+        <Skeleton className="absolute right-2 bottom-2 size-8 rounded-full" />
+      </div>
+    </div>
+  )
+}

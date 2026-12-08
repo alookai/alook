@@ -19,8 +19,8 @@ vi.mock("./landing-shell-motion", async () => {
   }
 })
 vi.mock("./landing-sky", () => ({ PaperFlurry: () => null }))
-vi.mock("@/components/typewriter-visual", () => ({ TypewriterVisual: () => null }))
-vi.mock("@/components/theme-toggle", () => ({ ThemeToggle: () => null }))
+vi.mock("@/components/brand/typewriter-visual", () => ({ TypewriterVisual: () => null }))
+vi.mock("@/components/theme/theme-toggle", () => ({ ThemeToggle: () => null }))
 vi.mock("@/components/brand/animated-alook-logo", () => ({ AnimatedAlookLogo: () => null }))
 
 import { DiscordAlternativePage } from "./discord-alternative-page"

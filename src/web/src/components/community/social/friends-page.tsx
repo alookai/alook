@@ -25,7 +25,7 @@ import { Tabs, TabsList, TabsTrigger, TabsCount, TabsContent } from "@/component
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, isKeyboardContextMenu } from "@/components/ui/context-menu"
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
-import { Avatar } from "../avatar"
+import { Avatar } from "../community-avatar"
 import { EmptyState } from "../empty-state"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"
 import { FriendRowsSkeleton, FriendsPageSkeleton } from "./friends-page-skeleton"

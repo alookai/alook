@@ -31,13 +31,13 @@ describe("community unread projection owner contract", () => {
 
   it("keeps dot components presentation-only", () => {
     const consumers = [
-      "src/web/src/components/community/shell/community-inbox-popover.tsx",
-      "src/web/src/components/community/shell/user-bar.tsx",
-      "src/web/src/components/community/shell/rail-folder.tsx",
-      "src/web/src/components/community/shell/sortable-server.tsx",
-      "src/web/src/components/community/channels/channel-sidebar.tsx",
-      "src/web/src/components/community/channels/sortable-channel.tsx",
-      "src/web/src/components/community/channels/dm-sidebar.tsx",
+      "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx",
+      "src/web/src/components/community/shell/user-bar/user-bar.tsx",
+      "src/web/src/components/community/shell/rail/rail-folder.tsx",
+      "src/web/src/components/community/shell/rail/sortable-server.tsx",
+      "src/web/src/components/community/channels/sidebar/channel-sidebar.tsx",
+      "src/web/src/components/community/channels/sidebar/sortable-channel.tsx",
+      "src/web/src/components/community/channels/dm/dm-sidebar.tsx",
     ]
 
     for (const path of consumers) {
@@ -51,7 +51,7 @@ describe("community unread projection owner contract", () => {
 
   it("requires projected inbox dot state without raw row-count fallback", () => {
     const popover = source(
-      "src/web/src/components/community/shell/community-inbox-popover.tsx",
+      "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx",
     )
     expect(popover).toContain("hasProjectedUnreads: boolean")
     expect(popover).toContain("hasProjectedMentions: boolean")
@@ -61,7 +61,7 @@ describe("community unread projection owner contract", () => {
     expect(popover).not.toMatch(/hasProjectedMentions\s*\?\?/)
 
     const surface = source(
-      "src/web/src/components/community/shell/user-bar.tsx",
+      "src/web/src/components/community/shell/user-bar/user-bar.tsx",
     )
     expect(surface).toContain("hasUnread: boolean")
   })

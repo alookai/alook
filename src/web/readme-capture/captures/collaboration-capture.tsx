@@ -1,7 +1,7 @@
 "use client"
 
 import type { FriendApprovalPayload } from "@alook/shared"
-import { Avatar } from "@/components/community/avatar"
+import { Avatar } from "@/components/community/community-avatar"
 import { Message } from "@/components/community/messages/message"
 import { ServerIcon } from "@/components/community/server-icon"
 import { BotApprovalCard } from "@/components/community/social/bot-approval-card"

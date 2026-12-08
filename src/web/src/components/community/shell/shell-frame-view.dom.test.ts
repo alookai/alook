@@ -45,7 +45,7 @@ const mocks = vi.hoisted(() => ({
   runningBots: [] as Array<{ id: string }>,
 }))
 
-vi.mock("@/components/community/channels/dm-route", () => ({
+vi.mock("@/components/community/channels/dm/dm-route", () => ({
   DmRoute: ({ dmId, routeCommitted }: { dmId: string; routeCommitted: boolean }) => {
     useLayoutEffect(() => { mocks.dmMount(dmId); return () => { mocks.dmUnmount(dmId) } }, [dmId])
     return createElement("main", { "data-dm-target": dmId, "data-committed": String(routeCommitted) }, "Cached DM")
@@ -130,21 +130,21 @@ vi.mock("./shell", () => ({
 }))
 vi.mock("./server-sidebar-slot", () => ({ ServerSidebarSlot: () => null }))
 vi.mock("./dm-sidebar-slot", () => ({ DmSidebarSlot: () => null }))
-vi.mock("./server-rail", () => ({
+vi.mock("./rail/server-rail", () => ({
   ServerRail: (props: Record<string, unknown>) => {
     mocks.railProps(props)
     return createElement("div", { "data-server-rail": "" })
   },
   ServerRailPending: () => createElement("div", { "data-server-rail-pending": "" }),
 }))
-vi.mock("./user-bar", () => ({
+vi.mock("./user-bar/user-bar", () => ({
   UserBar: (props: Record<string, unknown>) => {
     mocks.userBarProps(props)
     return createElement("div", { "data-user-bar": "" })
   },
   UserBarSkeleton: () => createElement("div", { "data-user-bar-skeleton": "" }),
 }))
-vi.mock("./community-inbox-popover", () => ({
+vi.mock("./inbox/community-inbox-popover", () => ({
   InboxPopover: () => createElement("div", { "data-inbox-popover": "" }),
 }))
 vi.mock("./shell-frame-overlays", () => ({
@@ -161,13 +161,13 @@ vi.mock("./community-pending-frame", () => ({
     })
   },
 }))
-vi.mock("@/components/community/channels/channel-sidebar", () => ({
+vi.mock("@/components/community/channels/sidebar/channel-sidebar", () => ({
   ChannelSidebarSkeleton: (props: Record<string, unknown>) => {
     mocks.channelSkeletonProps(props)
     return createElement("div", { "data-channel-sidebar-skeleton": "" })
   },
 }))
-vi.mock("@/components/community/channels/dm-sidebar", () => ({
+vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
   DmSidebarSkeleton: () => createElement("div", { "data-dm-sidebar-skeleton": "" }),
 }))
 

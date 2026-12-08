@@ -5,8 +5,8 @@ import { useRef } from "react"
 import type React from "react"
 import { isKeyboardContextMenu, isSecondaryContextPointer } from "@/components/ui/context-menu"
 import { usePageSwipeStart } from "@/components/ui/swipe-container"
-import { isAttachmentContextMenuTarget } from "./attachment-context-menu"
-import type { MessageExternalLinkTarget } from "./message-external-link"
+import { isAttachmentContextMenuTarget } from "./media/attachment-context-menu"
+import type { MessageExternalLinkTarget } from "./markdown/message-external-link"
 import type { MessageMenuHandlers } from "./message-menu"
 import {
   useMessageOverlayToolbarActive,

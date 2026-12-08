@@ -235,7 +235,7 @@ describe("canonical Alook ref AST guardrails", () => {
     ).toHaveLength(0)
     expect(
       lintRule(
-        "src/components/community/messages/message-markdown-blocks.tsx",
+        "src/components/community/messages/markdown/message-markdown-blocks.tsx",
         `export function resolveBlockStorageKey(messageId: string) { return \`\${messageId}:code:o1\` }`,
         rule,
       ),

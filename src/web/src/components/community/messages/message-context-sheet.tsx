@@ -1,6 +1,6 @@
 "use client"
 
-import { withImageGallery } from "./image-preview-gallery"
+import { withImageGallery } from "./media/image-preview-gallery"
 
 import { Button } from "@/components/ui/button"
 import { messagePreviewText } from "@alook/shared"

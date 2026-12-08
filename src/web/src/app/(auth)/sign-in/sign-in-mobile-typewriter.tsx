@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, type PointerEvent } from "react"
-import { TypewriterVisual } from "@/components/typewriter-visual"
+import { TypewriterVisual } from "@/components/brand/typewriter-visual"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { cn } from "@/lib/utils"
 import styles from "./sign-in-mobile-typewriter.module.css"

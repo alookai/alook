@@ -1,6 +1,6 @@
 import React from "react";
 import { Badge } from "@/components/ui/badge";
-import { ProviderLogo } from "@/components/provider-logo";
+import { ProviderLogo } from "@/components/brand/provider-logo";
 const backends: Record<string, { provider: string; label: string; background: string }> = {
   Milo: { provider: "codex", label: "Codex", background: "rgba(55, 175, 100, 0.24)" },
   Nova: { provider: "claude", label: "Claude Code", background: "rgba(235, 139, 45, 0.26)" },

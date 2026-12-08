@@ -7,7 +7,7 @@ const packages = [
     name: "Web main, Blog, Auth and JavaScript scripts",
     path: "../../../src/web/",
     existing: [
-      "src/components/community/messages/composer-accessory-rail.dom.test.tsx",
+      "src/components/community/messages/composer/composer-accessory-rail.dom.test.tsx",
       "src/lib/authenticated-context-menu-policy.ts",
     ],
     locations: [

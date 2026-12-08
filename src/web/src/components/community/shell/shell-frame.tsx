@@ -28,16 +28,16 @@ import { useCurrentUser } from "@/contexts/community/current-user"
 import { useNativeSystemNotifications } from "@/hooks/community/use-native-system-notifications"
 import { CommunityRouteContext, type NativeNotificationConversationConsumer } from "./community-route-context"
 import { ShellFrameView } from "./shell-frame-view"
-import { useShellRailController } from "./use-shell-rail-controller"
-import { useShellProfileController } from "./use-shell-profile-controller"
-import { useShellInboxController } from "./use-shell-inbox-controller"
+import { useShellRailController } from "./rail/use-shell-rail-controller"
+import { useShellProfileController } from "./user-bar/use-shell-profile-controller"
+import { useShellInboxController } from "./inbox/use-shell-inbox-controller"
 import { hasPendingParentReturn, useCommunityNavigationController } from "./use-community-navigation-controller"
 import type { ShellFrameProps } from "./shell-frame-types"
 import {
   initialUserBarExtensionState,
   userBarExtensionReducer,
-} from "./user-bar-extension-state"
-import { useShellDaemonUpdateController } from "./use-shell-daemon-update-controller"
+} from "./user-bar/user-bar-extension-state"
+import { useShellDaemonUpdateController } from "./user-bar/use-shell-daemon-update-controller"
 import { flushOwnerServerDeleteRouteCommit } from "@/lib/community/ws/scope-eviction"
 import {
   observeOwnerServerDeleteRouteCommit,

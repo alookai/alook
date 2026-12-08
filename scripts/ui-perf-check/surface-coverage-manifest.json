@@ -4,16 +4,16 @@
   "maxLegacyBacklogCount": 56,
   "maxPrimitiveWrapperCount": 6,
   "runtimeMapped": {
-    "overlay:src/web/src/components/community/channels/forum-post-item.tsx": [
+    "overlay:src/web/src/components/community/channels/forum/forum-post-item.tsx": [
       "forum_channel"
     ],
-    "overlay:src/web/src/components/community/messages/composer-view.tsx": [
+    "overlay:src/web/src/components/community/messages/composer/composer-view.tsx": [
       "composer_typing"
     ],
     "overlay:src/web/src/components/community/shell/community-panel.tsx": [
       "member_sidebar"
     ],
-    "overlay:src/web/src/components/community/shell/offline-machine-rail-alert.tsx": [
+    "overlay:src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx": [
       "offline_machine_alert"
     ],
     "overlay:src/web/src/components/community/shell/quick-switcher-dialog.tsx": [
@@ -26,7 +26,7 @@
     "overlay:src/web/src/components/community/shell/shell-frame-overlays.tsx": [
       "settings_modal"
     ],
-    "overlay:src/web/src/components/community/shell/user-bar.tsx": [
+    "overlay:src/web/src/components/community/shell/user-bar/user-bar.tsx": [
       "inbox_popover",
       "mobile_viewport"
     ],
@@ -81,14 +81,14 @@
     "overlay:src/web/src/components/community/settings/create-dialog-shell.tsx": "Shared create-dialog shell wrapper",
     "overlay:src/web/src/components/community/shell/community-sheet.tsx": "Shared community side-sheet shell wrapper",
     "overlay:src/web/src/components/community/shell/mobile-page.tsx": "Shared mobile swipe-container wrapper",
-    "overlay:src/web/src/components/community/shell/user-bar-extension-drawer.tsx": "Shared mobile UserBar drawer wrapper",
-    "overlay:src/web/src/components/community/shell/user-bar-popover.tsx": "Shared desktop UserBar popover wrapper"
+    "overlay:src/web/src/components/community/shell/user-bar/user-bar-extension-drawer.tsx": "Shared mobile UserBar drawer wrapper",
+    "overlay:src/web/src/components/community/shell/user-bar/user-bar-popover.tsx": "Shared desktop UserBar popover wrapper"
   },
   "legacyBacklog": {
     "overlay:src/web/src/components/community/billing/billing-sheet.tsx": "Pre-existing billing dialog",
     "overlay:src/web/src/components/community/billing/founder-plan-change-dialog.tsx": "Pre-existing founder plan dialog",
     "overlay:src/web/src/components/community/bots/bot-active-summary.tsx": "Pre-existing bot active summary popover",
-    "overlay:src/web/src/components/community/bots/bot-activity-modal.tsx": "Pre-existing bot activity sheet",
+    "overlay:src/web/src/components/community/bots/bot-activity-dialog.tsx": "Pre-existing bot activity sheet",
     "overlay:src/web/src/components/community/bots/bot-activity-row.tsx": "Pre-existing bot activity detail dialog",
     "overlay:src/web/src/components/community/bots/bot-memberships-sheet.tsx": "Pre-existing bot memberships sheet",
     "overlay:src/web/src/components/community/bots/bot-pii-panel.tsx": "Pre-existing bot PII help popover",
@@ -99,25 +99,25 @@
     "overlay:src/web/src/components/community/bots/create-bot-sheet.tsx": "Pre-existing create bot sheet",
     "overlay:src/web/src/components/community/bots/edit-bot-sheet.tsx": "Pre-existing edit bot sheet",
     "overlay:src/web/src/components/community/channels/channel-header.tsx": "Pre-existing channel settings dialog",
-    "overlay:src/web/src/components/community/channels/create-group-dm-dialog.tsx": "Pre-existing create/invite group DM dialog",
-    "overlay:src/web/src/components/community/channels/post-tag-dialog.tsx": "Pre-existing forum post tag dialog/popover",
+    "overlay:src/web/src/components/community/channels/dm/create-group-dm-dialog.tsx": "Pre-existing create/invite group DM dialog",
+    "overlay:src/web/src/components/community/channels/forum/post-tag-dialog.tsx": "Pre-existing forum post tag dialog/popover",
     "overlay:src/web/src/components/community/image-crop-dialog.tsx": "Pre-existing image crop dialog",
     "overlay:src/web/src/components/community/machines/machine-capacity.tsx": "Pre-existing machine capacity dialog/popover",
     "overlay:src/web/src/components/community/machines/machine-refresh-dialog.tsx": "Pre-existing machine refresh alert dialog",
     "overlay:src/web/src/components/community/machines/machine-runtimes.tsx": "Pre-existing machine runtimes popover",
     "overlay:src/web/src/components/community/machines/pair-machine-sheet.tsx": "Pre-existing pair machine sheet/popover",
     "overlay:src/web/src/components/community/members/add-members-dialog.tsx": "Pre-existing add members dialog",
-    "overlay:src/web/src/components/community/messages/attachment-preview-sheet.tsx": "Pre-existing attachment preview sheet",
-    "overlay:src/web/src/components/community/messages/code-block-sheet.tsx": "Pre-existing code block sheet",
+    "overlay:src/web/src/components/community/messages/media/attachment-preview-sheet.tsx": "Pre-existing attachment preview sheet",
+    "overlay:src/web/src/components/community/messages/media/code-block-sheet.tsx": "Pre-existing code block sheet",
     "overlay:src/web/src/components/community/messages/emoji-picker.tsx": "Pre-existing emoji picker popover",
-    "overlay:src/web/src/components/community/messages/image-lightbox.tsx": "Pre-existing image lightbox dialog",
-    "overlay:src/web/src/components/community/messages/message-block-fullscreen-modal.tsx": "Pre-existing block fullscreen dialog",
+    "overlay:src/web/src/components/community/messages/media/image-lightbox.tsx": "Pre-existing image lightbox dialog",
+    "overlay:src/web/src/components/community/messages/markdown/message-block-fullscreen-modal.tsx": "Pre-existing block fullscreen dialog",
     "overlay:src/web/src/components/community/messages/message-context-sheet.tsx": "Pre-existing message context sheet",
     "overlay:src/web/src/components/community/messages/message-reactions.tsx": "Pre-existing reaction details dialog",
     "overlay:src/web/src/components/community/messages/message-share-dialog.tsx": "Pre-existing message share dialog",
-    "overlay:src/web/src/components/community/messages/open-artifact-sheet.tsx": "Pre-existing open artifact sheet/popover",
-    "overlay:src/web/src/components/community/messages/table-block-sheet.tsx": "Pre-existing table block sheet",
-    "overlay:src/web/src/components/community/messages/video-attachment-block.tsx": "Pre-existing video fullscreen dialog",
+    "overlay:src/web/src/components/community/messages/media/open-artifact-sheet.tsx": "Pre-existing open artifact sheet/popover",
+    "overlay:src/web/src/components/community/messages/media/table-block-sheet.tsx": "Pre-existing table block sheet",
+    "overlay:src/web/src/components/community/messages/media/video-attachment-block.tsx": "Pre-existing video fullscreen dialog",
     "overlay:src/web/src/components/community/onboarding-tiles/agent-help-gallery.tsx": "Pre-existing onboarding gallery dialog",
     "overlay:src/web/src/components/community/onboarding/community-onboarding-form.tsx": "Pre-existing onboarding setup dialog",
     "overlay:src/web/src/components/community/onboarding/onboarding-agent-dialog.tsx": "Pre-existing onboarding agent dialog/popover",

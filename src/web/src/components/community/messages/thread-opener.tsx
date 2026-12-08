@@ -1,15 +1,15 @@
 "use client"
 
 import { useCallback, useMemo } from "react"
-import { withImageGallery } from "./image-preview-gallery"
+import { withImageGallery } from "./media/image-preview-gallery"
 
 import { Hash, ArrowUpRight } from "@/components/icons/lucide";
-import { Avatar } from "../avatar"
-import { MessageBody } from "./message-body"
+import { Avatar } from "../community-avatar"
+import { MessageBody } from "./markdown/message-body"
 import {
   MessageBlockActionsContext,
   type MessageBlockActionsContextValue,
-} from "./message-block-action-bar"
+} from "./markdown/message-block-action-bar"
 import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import { selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
 import { MessageAuthorLine } from "./message-author-line"
@@ -20,8 +20,8 @@ import { useMessage } from "@/hooks/community/use-message"
 import { tid } from "@/lib/community/testids"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { AttachmentCard } from "./attachment-card"
-import { MessageImageAttachment } from "./message-image-attachment"
+import { AttachmentCard } from "./media/attachment-card"
+import { MessageImageAttachment } from "./media/message-image-attachment"
 import { useMobileAvatarMention } from "./use-mobile-avatar-mention"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
 import { useHoverCapable } from "@/hooks/use-hover-capable"

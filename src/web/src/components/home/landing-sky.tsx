@@ -1,6 +1,6 @@
 import { useId, type CSSProperties } from "react"
 import styles from "./landing-sky.module.css"
-import { Avatar } from "@/components/community/avatar"
+import { Avatar } from "@/components/community/community-avatar"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
 
 type Sheet = { size: number; delay: number; duration: number; path: string; mobilePath: string; spin: number; line: { who: string; seed: string; text: string } }

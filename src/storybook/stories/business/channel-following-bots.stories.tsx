@@ -6,7 +6,7 @@ import {
   FollowingBotsTray,
 } from "@/components/community/channels/channel-following-bots"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
-import { DmHeader } from "@/components/community/channels/dm-header"
+import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { ConversationSurface } from "@/components/community/channels/conversation-surface"
 import {
   sortFollowingBots,

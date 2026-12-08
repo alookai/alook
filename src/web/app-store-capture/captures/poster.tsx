@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react"
-import { Logo } from "@/components/logo"
+import { Logo } from "@/components/brand/logo"
 import "./poster.css"
 
 function Surface({ scene = "workspace", width, height, viewport = [1280, 800], beat = 9 }: { scene?: string; width: number; height: number; viewport?: [number, number]; beat?: number }) {

@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, renderHook, waitFor } from "@/test/react-dom-harness"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider, useServerSidebarProjection, useServerTreeProjection } from "@/lib/community-db/projections"
-import { ChannelSidebarRevealBoundary } from "@/components/community/channels/channel-sidebar-tree-owner"
+import { ChannelSidebarRevealBoundary } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { tid } from "@/lib/community/testids"
 import {
   patchCanonicalCommunityChannel,

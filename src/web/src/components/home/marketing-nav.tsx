@@ -1,7 +1,7 @@
 "use client";
 
 import { DocumentNavigationLink } from "./document-navigation-link"
-import { ThemeToggle } from "@/components/theme-toggle"
+import { ThemeToggle } from "@/components/theme/theme-toggle"
 
 import { DISCORD_INVITE_URL } from "@/lib/discord-invite"
 /* eslint-disable @next/next/no-html-link-for-pages -- Product entrances require a new document to unload public tracking. */
@@ -15,7 +15,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useEffect, useRef } from "react";
 import { useDocumentAttribute } from "@/hooks/use-document-attribute";
-import { GithubOutboundLink } from "@/components/github-outbound-link";
+import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 import {
   MARKETING_SITE_LINK_CLASS_NAME,
   MARKETING_SITE_LINK_STYLE,

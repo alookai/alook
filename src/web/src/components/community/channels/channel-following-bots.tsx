@@ -22,7 +22,7 @@ import {
 } from "@/hooks/community/use-channel-following-bots"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
-import { Avatar } from "../avatar"
+import { Avatar } from "../community-avatar"
 
 const COMPACT_THRESHOLD = 4
 const MAX_CHANNEL_ROW_BOTS = 3

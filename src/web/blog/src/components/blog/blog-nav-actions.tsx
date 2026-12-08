@@ -1,6 +1,6 @@
-import { ZoneLink } from "@/components/public-layout";
-import { ThemeToggle } from "@/components/theme-toggle";
-import { GithubOutboundLink } from "@/components/github-outbound-link";
+import { ZoneLink } from "@/components/layout/public-layout";
+import { ThemeToggle } from "@/components/theme/theme-toggle";
+import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 import { buttonVariants } from "@/components/ui/button";
 import technostalgia from "@/components/brand/technostalgia.module.css";
 import { cn } from "@/lib/utils";

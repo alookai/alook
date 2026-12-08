@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { Component, type ReactNode } from "react";
-import { ZoneLink } from "@/components/public-layout";
+import { ZoneLink } from "@/components/layout/public-layout";
 
 function FailureText({ missing = false }: { missing?: boolean }) {
   return <div className="mx-auto flex max-w-xl flex-1 flex-col justify-center gap-6 px-6 py-24">
@@ -18,11 +18,11 @@ export class BlogFailureBoundary extends Component<{ children: ReactNode; missin
   render() { return this.state.failed ? <FailureText missing={this.props.missing} /> : this.props.children; }
 }
 
-const MissingContent = dynamic(() => import("@/components/not-found-content").then((module) => module.NotFoundContent), {
+const MissingContent = dynamic(() => import("@/components/layout/not-found-content").then((module) => module.NotFoundContent), {
   ssr: false,
   loading: () => <FailureText missing />,
 });
-const FailedContent = dynamic(() => import("@/components/error-content").then((module) => module.ErrorContent), {
+const FailedContent = dynamic(() => import("@/components/layout/error-content").then((module) => module.ErrorContent), {
   ssr: false,
   loading: () => <FailureText />,
 });

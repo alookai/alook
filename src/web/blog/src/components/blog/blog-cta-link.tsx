@@ -1,7 +1,7 @@
 "use client";
 
 import type { MouseEvent } from "react";
-import { ZoneLink } from "@/components/public-layout";
+import { ZoneLink } from "@/components/layout/public-layout";
 import { trackLandingCtaClicked } from "@/lib/analytics";
 
 export type BlogCtaName =

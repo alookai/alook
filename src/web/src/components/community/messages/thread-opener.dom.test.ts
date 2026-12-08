@@ -23,7 +23,7 @@ vi.mock("./message-reactions", () => ({
 }))
 
 import { ThreadOpener } from "./thread-opener"
-import { attachmentImageFrameStyle } from "./attachment-layout"
+import { attachmentImageFrameStyle } from "./media/attachment-layout"
 
 describe("ThreadOpener image attachment layout", () => {
   it("retries an unavailable opener locally and disables its control while that read is pending", () => {

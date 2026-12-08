@@ -1,9 +1,9 @@
 import { render } from "@/test/react-dom-harness";
 import { describe, expect, it, vi } from "vitest";
 import { BlogFooter } from "./blog-footer";
-import { PublicLayout } from "@/components/public-layout";
+import { PublicLayout } from "@/components/layout/public-layout";
 
-vi.mock("@/components/github-outbound-link", () => ({
+vi.mock("@/components/layout/github-outbound-link", () => ({
   GithubOutboundLink: ({ children }: { children: React.ReactNode }) => <a href="https://github.com/alookai/alook">{children}</a>,
 }));
 

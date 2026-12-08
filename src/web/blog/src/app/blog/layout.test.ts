@@ -8,11 +8,11 @@ vi.mock("@blog/components/blog/blog-nav-actions", () => ({
   BlogNavRight: "blog-nav-right",
 }));
 
-vi.mock("@/components/public-layout", () => ({
+vi.mock("@/components/layout/public-layout", () => ({
   PublicLayout: "public-layout",
 }));
 
-vi.mock("@/components/github-outbound-link", () => ({
+vi.mock("@/components/layout/github-outbound-link", () => ({
   GithubOutboundBoundary: "github-outbound-boundary",
 }));
 

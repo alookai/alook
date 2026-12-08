@@ -13,7 +13,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { useServers } from "../use-servers"
 import { useFolders } from "../use-folders"
 import { useServerRailCommit } from "./server-rail"
-import { ServerRail } from "@/components/community/shell/server-rail"
+import { ServerRail } from "@/components/community/shell/rail/server-rail"
 import { tid } from "@/lib/community/testids"
 import type { RailInstruction } from "@/lib/community/navigation/server-rail-model"
 const api = vi.hoisted(() => vi.fn())
@@ -23,9 +23,9 @@ vi.mock("@/lib/api/client", () => ({ apiFetch: api }))
 vi.mock("@/lib/auth-client", () => { const sessionSDK = { useSession: () => sdk.session }; return { ...sessionSDK, currentSessionViewer: () => { const value = sessionSDK.useSession(); return !value || value.isPending || value.error ? undefined : value.data?.user.id ?? null } } })
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }) }))
 vi.mock("@tanstack/react-query-devtools", () => ({ ReactQueryDevtools: () => null }))
-vi.mock("@/components/community/shell/use-server-rail-dnd", () => ({ RailEndDropTarget: () => null, RailFolderGapDropTarget: () => null, useServerRailDrag: () => ({ entity: null, offset: null }), useServerRailDnd: (options: typeof ui.options) => { ui.options = options; return { cancel: () => {} } } }))
-vi.mock("@/components/community/shell/sortable-server", () => ({ SortableServer: ({ server }: { server: { id: string; name: string } }) => <button data-testid={tid.serverIcon(server.id)}>{server.name}</button> }))
-vi.mock("@/components/community/shell/rail-folder", () => ({ RailFolder: ({ folderId, open, onToggle }: { folderId: string; open: boolean; onToggle: () => void }) => <button data-testid={tid.serverRailFolder(folderId)} aria-expanded={open} onClick={onToggle}>{folderId}</button> }))
+vi.mock("@/components/community/shell/rail/use-server-rail-dnd", () => ({ RailEndDropTarget: () => null, RailFolderGapDropTarget: () => null, useServerRailDrag: () => ({ entity: null, offset: null }), useServerRailDnd: (options: typeof ui.options) => { ui.options = options; return { cancel: () => {} } } }))
+vi.mock("@/components/community/shell/rail/sortable-server", () => ({ SortableServer: ({ server }: { server: { id: string; name: string } }) => <button data-testid={tid.serverIcon(server.id)}>{server.name}</button> }))
+vi.mock("@/components/community/shell/rail/rail-folder", () => ({ RailFolder: ({ folderId, open, onToggle }: { folderId: string; open: boolean; onToggle: () => void }) => <button data-testid={tid.serverRailFolder(folderId)} aria-expanded={open} onClick={onToggle}>{folderId}</button> }))
 vi.mock("@/components/brand/animated-alook-logo", () => ({ AnimatedAlookLogo: () => null }))
 vi.mock("@/components/community/settings/create-server-dialog", () => ({ CreateServerDialog: () => null }))
 vi.mock("@/components/ui/tooltip", () => ({ Tooltip: ({ children }: { children: React.ReactNode }) => children, TooltipTrigger: ({ children }: { children: React.ReactNode }) => children, TooltipContent: () => null }))

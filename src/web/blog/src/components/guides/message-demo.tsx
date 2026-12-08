@@ -5,14 +5,14 @@ import { tutorialTask } from "./example-data";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MousePointer2 } from "lucide-react";
 import { ChannelHeader } from "@/components/community/channels/channel-header";
-import { MentionRow } from "@/components/community/messages/composer-suggestion-popups";
+import { MentionRow } from "@/components/community/messages/composer/composer-suggestion-popups";
 import { Message } from "@/components/community/messages/message";
 import { type MentionItem } from "@/lib/community/messages/mention-extension";
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview";
 import type { CommunityProfile } from "@/lib/community/models/people";
 import type { RenderMsg } from "@/lib/community/models/message";
 import { TutorialServerShell } from "./server-demo";
-import { ComposerPreview } from "@/components/community/messages/composer-preview";
+import { ComposerPreview } from "@/components/community/messages/composer/composer-preview";
 import { DeferredDemo } from "./deferred-demo";
 import styles from "./guide.module.css";
 

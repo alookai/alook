@@ -7,7 +7,7 @@ import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/co
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { communityKeys } from "@/lib/query-keys"
 import { refreshForumPostCounts, useForumPostCounts } from "./use-forum-post-counts"
-import { ForumPostCount, ForumPostCountsProvider, ForumPostCountsStatus } from "@/components/community/channels/forum-post-count"
+import { ForumPostCount, ForumPostCountsProvider, ForumPostCountsStatus } from "@/components/community/channels/forum/forum-post-count"
 
 const fetch = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", () => ({ apiFetch: fetch }))

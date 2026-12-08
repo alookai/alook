@@ -1415,7 +1415,7 @@ const eslintConfig = defineConfig([
     // mockups intentionally own fixed palettes outside app theme tokens.
     files: [
       "src/components/brand/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
-      "src/components/provider-logo.tsx",
+      "src/components/brand/provider-logo.tsx",
       "src/components/community/bots/webhook-provider-icon.tsx",
       "src/components/community/onboarding-tiles/**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}",
       "src/components/home/landing-sky.tsx",

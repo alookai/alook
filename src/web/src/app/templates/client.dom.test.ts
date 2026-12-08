@@ -8,7 +8,7 @@ vi.mock("@/lib/analytics", () => ({
   trackTemplatesBrowsed: vi.fn(),
 }))
 
-vi.mock("@/components/public-layout", () => ({
+vi.mock("@/components/layout/public-layout", () => ({
   PublicLayout: ({ children }: { children?: ReactNode }) =>
     createElement("div", { "data-mock": "layout" }, children),
 }))

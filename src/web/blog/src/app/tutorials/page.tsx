@@ -1,6 +1,6 @@
 import { ArrowRight } from "@/components/icons/lucide";
 import { HandAccent } from "@/components/brand/hand-accent";
-import { ZoneLink } from "@/components/public-layout";
+import { ZoneLink } from "@/components/layout/public-layout";
 import { stepGuides } from "@/lib/step-guides";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
 

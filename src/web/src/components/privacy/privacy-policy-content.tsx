@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils"
-import { AnalyticsPreferenceControl } from "@/components/analytics-consent"
+import { AnalyticsPreferenceControl } from "@/components/runtime/analytics-consent"
 
 export const PRIVACY_POLICY = {
   title: "Privacy Policy",

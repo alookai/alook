@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import React from "react"
 import { fireEvent, render, screen, act, waitFor } from "@/test/react-dom-harness"
 
-vi.mock("@/components/provider-logo", () => ({
+vi.mock("@/components/brand/provider-logo", () => ({
   ProviderLogo: () => React.createElement("span", { "data-mock": "provider-logo" }),
 }))
 

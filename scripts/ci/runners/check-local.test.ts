@@ -43,7 +43,7 @@ function repository(files: Record<string, string> = { "base.ts": "export const b
 describe("local canonical checks", () => {
   it.each(["staged modification", "committed modification", "staged rename", "staged deletion"])(
     "retains runtime scope when the final disk cancels a %s", (kind) => {
-      const runtime = "src/web/src/components/community/shell/user-bar.tsx"
+      const runtime = "src/web/src/components/community/shell/user-bar/user-bar.tsx"
       const baseline = "export const original = true\n"
       const { root, git } = repository({ [runtime]: baseline, "README.md": "base\n" })
       try {

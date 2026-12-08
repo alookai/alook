@@ -1,4 +1,4 @@
-import rawContractInput0 from "../../../../components/community/channels/dm-view.tsx?raw"
+import rawContractInput0 from "../../../../components/community/channels/dm/dm-view.tsx?raw"
 import rawContractInput1 from "../../../../components/community/channels/conversation-surface.tsx?raw"
 import { describe, expect, it } from "vitest"
 

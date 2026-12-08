@@ -3,7 +3,7 @@ import type { BotRuntimeOption } from "@/lib/community/bots/machines"
 
 import type { ComponentProps } from "react"
 import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
-import { ProviderLogo } from "@/components/provider-logo"
+import { ProviderLogo } from "@/components/brand/provider-logo"
 import { Label } from "@/components/ui/label"
 import { FieldLabel } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"

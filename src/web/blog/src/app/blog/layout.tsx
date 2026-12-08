@@ -1,6 +1,6 @@
 import { BlogFooter } from "./blog-footer";
-import { PublicLayout } from "@/components/public-layout";
-import { GithubOutboundBoundary } from "@/components/github-outbound-link";
+import { PublicLayout } from "@/components/layout/public-layout";
+import { GithubOutboundBoundary } from "@/components/layout/github-outbound-link";
 import { BlogNavCenter, BlogNavRight } from "@blog/components/blog/blog-nav-actions";
 
 export default function BlogLayout({

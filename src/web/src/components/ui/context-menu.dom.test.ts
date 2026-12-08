@@ -5,7 +5,7 @@ import { act, render } from "@/test/react-dom-harness"
 const policy = vi.hoisted(() => ({ disposition: vi.fn() }))
 const captures = vi.hoisted(() => ({ root: vi.fn(), trigger: vi.fn() }))
 
-vi.mock("@/components/authenticated-context-menu-boundary", () => ({
+vi.mock("@/components/runtime/authenticated-context-menu-boundary", () => ({
   useAuthenticatedContextMenuPolicy: () => policy,
 }))
 

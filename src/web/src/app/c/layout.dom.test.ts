@@ -23,9 +23,9 @@ vi.mock("./community-shell", () => ({ CommunityShell: ({ currentUser, children }
 } }))
 vi.mock("@/components/community/shell/community-account-pending-frame", () => ({ CommunityAccountPendingFrame: ({ pathname, children }: { pathname: string; children: ReactNode }) => createElement("main", { "data-testid": "pending", "data-pathname": pathname }, children) }))
 vi.mock("@/components/community/shell/community-route-frame", () => ({ CommunityRouteFrame: () => createElement("div", null, "Route") }))
-vi.mock("@/components/authenticated-context-menu-boundary", () => ({ AuthenticatedContextMenuBoundary: ({ children }: { children: ReactNode }) => children }))
-vi.mock("@/components/authenticated-native-oauth-cleanup", () => ({ AuthenticatedNativeOauthCleanup: () => null }))
-vi.mock("@/components/signup-tracker", () => ({ SignupTracker: () => null }))
+vi.mock("@/components/runtime/authenticated-context-menu-boundary", () => ({ AuthenticatedContextMenuBoundary: ({ children }: { children: ReactNode }) => children }))
+vi.mock("@/components/runtime/authenticated-native-oauth-cleanup", () => ({ AuthenticatedNativeOauthCleanup: () => null }))
+vi.mock("@/components/runtime/signup-tracker", () => ({ SignupTracker: () => null }))
 vi.mock("@/components/ui/button", () => ({ Button: ({ children, onClick }: { children: ReactNode; onClick: () => void }) => createElement("button", { onClick }, children) }))
 import { CommunityLayoutClient } from "./community-layout-client"
 const user = (id: string) => ({ id, email: `${id}@test.local`, name: id, image: null })

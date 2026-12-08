@@ -1,10 +1,10 @@
 import type { Metadata, Viewport } from "next";
-import { AnalyticsConsent } from "@/components/analytics-consent";
-import { ServiceWorkerRegistration } from "@/components/service-worker-registration";
+import { AnalyticsConsent } from "@/components/runtime/analytics-consent";
+import { ServiceWorkerRegistration } from "@/components/runtime/service-worker-registration";
 import { caveat, dmMono, dmSans, instrumentSerif, literata, vt323 } from "@/app/fonts";
 import { BRAND_CJK_FONT_STYLESHEET_HREF, brandCjkFontBootstrapScript } from "@/lib/brand-cjk-font";
-import { ThemeColorSync } from "@/components/theme-color-sync";
-import { ThemeProvider } from "@/components/theme-provider";
+import { ThemeColorSync } from "@/components/theme/theme-color-sync";
+import { ThemeProvider } from "@/components/theme/theme-provider";
 import { siteMetadata, siteStructuredData, siteViewport } from "@/lib/seo/site-metadata";
 import "./globals.css";
 

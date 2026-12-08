@@ -34,7 +34,7 @@ vi.mock("@/components/ui/popover", () => {
   }
 })
 
-vi.mock("../avatar", () => ({
+vi.mock("../community-avatar", () => ({
   Avatar: () => React.createElement("mock-avatar"),
 }))
 

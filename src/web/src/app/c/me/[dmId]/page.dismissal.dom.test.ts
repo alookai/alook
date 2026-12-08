@@ -2,8 +2,8 @@ import React from "react"
 import { setupUser, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { DmView } from "@/components/community/channels/dm-view"
-import { DmRoute } from "@/components/community/channels/dm-route"
+import { DmView } from "@/components/community/channels/dm/dm-view"
+import { DmRoute } from "@/components/community/channels/dm/dm-route"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/shared"
 
 const {
@@ -48,14 +48,14 @@ vi.mock("next/navigation", () => ({
 }))
 vi.mock("sonner", () => ({ toast: vi.fn() }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop" }))
-vi.mock("@/components/community/channels/dm-header", () => ({
+vi.mock("@/components/community/channels/dm/dm-header", () => ({
   DmHeader: ({ dm }: { dm: { name: string } }) => React.createElement("div", { "data-testid": "dm-header" }, dm.name),
   DmHeaderSkeleton: () => React.createElement("div", { "data-testid": "dm-identity-pending" }),
 }))
-vi.mock("@/components/community/channels/dm-loading-frame", () => ({
+vi.mock("@/components/community/channels/dm/dm-loading-frame", () => ({
   DmLoadingFrame: () => React.createElement("div", { "data-testid": "dm-loading" }),
 }))
-vi.mock("@/components/community/channels/dm-route-error-frame", () => ({
+vi.mock("@/components/community/channels/dm/dm-route-error-frame", () => ({
   DmRouteErrorFrame: () => React.createElement("div", { "data-testid": "dm-error" }),
 }))
 vi.mock("@/components/community/channels/conversation-resolution-error-frame", () => ({
@@ -69,16 +69,16 @@ vi.mock("@/hooks/community/use-channel-metadata", async importOriginal => {
 })
 vi.mock("@/lib/community/channels/channel-metadata", () => ({ isChannelMetadataTokenCurrent: () => true }))
 vi.mock("@/lib/community/navigation/last-community-route", () => ({ commitCommunityChannelRoute: mockCommitRoute }))
-vi.mock("@/components/community/avatar", () => ({ Avatar: () => null }))
-vi.mock("@/components/community/messages/message-list", () => ({ MessageList: ({ loading }: { loading: boolean }) => React.createElement("div", { "data-testid": loading ? "history-pending" : "history-body" }) }))
+vi.mock("@/components/community/community-avatar", () => ({ Avatar: () => null }))
+vi.mock("@/components/community/messages/list/message-list", () => ({ MessageList: ({ loading }: { loading: boolean }) => React.createElement("div", { "data-testid": loading ? "history-pending" : "history-body" }) }))
 vi.mock("@/components/community/messages/message-context-sheet", () => ({
   MessageContextSheet: () => null,
 }))
-vi.mock("@/components/community/messages/composer", () => ({
+vi.mock("@/components/community/messages/composer/composer", () => ({
   Composer: () => React.createElement("div", { "data-testid": "composer" }),
   ComposerSkeleton: () => React.createElement("div", { "data-testid": "composer-pending" }),
 }))
-vi.mock("@/components/community/messages/conversation-footer-shell", () => ({
+vi.mock("@/components/community/messages/composer/conversation-footer-shell", () => ({
   ConversationFooterShell: ({ children }: { children: React.ReactNode }) => children,
   ConversationFooterSlotProvider: ({ children }: { children: React.ReactNode }) => children,
 }))

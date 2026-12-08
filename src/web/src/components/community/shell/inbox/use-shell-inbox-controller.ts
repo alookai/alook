@@ -1,0 +1,624 @@
+"use client"
+import type { CommunityMessageRead } from "@alook/shared"
+import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
+import {
+  assertCommunityLiveSnapshotTokenCurrent,
+  captureCommunityLiveSnapshotToken,
+  completeCommunityPublication,
+} from "@/lib/community-db/sync"
+import { isAbortError } from "@/lib/errors"
+
+import { useAtom, useCreateAtom } from "@tanstack/react-store";
+import { createElement, useCallback, useMemo, useRef, type ComponentProps } from "react"
+import { getCommunityDbRegistry } from "@/lib/community-db/collections"
+import { channelHref } from "@/lib/community/navigation/community-route"
+import type { InboxChannelReplyOptions, InboxReplyJumpTarget, InboxTodo, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
+import { dmSummaryFromInbox } from "@/lib/community/channels/dm-cache"
+import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
+import { InboxUnreadMessages } from "./inbox-unread-messages"
+import { useMarkInboxChannelRead } from "@/hooks/community/use-inbox-channel-messages"
+import type { RequestNativeConversationDismissal } from "@/hooks/community/use-native-system-notifications"
+import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"
+import { useInboxReplyJumpGuard } from "@/hooks/community/use-inbox-reply-jump-guard"
+import {
+  inboxChannelRowTarget,
+  inboxDmRowTarget,
+  inboxThreadRowTarget,
+  terminateThreadOpenerReservationHandoff,
+  type InboxRowTarget,
+} from "@/hooks/community/inbox-read-reservation"
+import {
+  useMarkAllInboxRead,
+  useAcceptFriendRequest,
+  useAddReactionApi,
+  useRejectFriendRequest,
+  useReplyInboxChannel,
+  useSubmitInboxDecisionCard,
+  useDismissInboxTodo,
+  useToggleReactionApi,
+  useUnmarkMessage,
+} from "@/hooks/community/mutations"
+import { useFriendRequestActionState } from "@/hooks/community/use-friend-request-action-state"
+import type { InboxPopover } from "./community-inbox-popover"
+import type { InboxTab } from "./community-inbox-popover"
+import type { QueryClient } from "@tanstack/react-query"
+import type { ShellRouter } from "../shell-frame-types"
+import {
+  armThreadOpenerReadHandoff,
+  clearThreadOpenerReadHandoff,
+} from "@/hooks/community/thread-opener-read-handoff"
+import { startConversationNavigationWarmup } from "@/lib/community/navigation/conversation-navigation-warmup"
+import type { ConversationNavigationTarget } from "@/lib/community/navigation/conversation-navigation-warmup"
+import { publishCommunityDmSummary } from "@/lib/community-db/sync"
+import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
+import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
+
+
+type Options = {
+  router: ShellRouter
+  queryClient: QueryClient
+  cancelPendingNavigation: () => void
+  publishedHref: string
+  navigationPending: boolean
+  pendingHref: string | null
+  viewerId: string
+  dismissNativeConversation?: RequestNativeConversationDismissal
+  onPreviewImage?: (image: ImagePreview) => void
+  onPreviewAttachment?: (attachment: FileAttachment) => void
+  onOpenPage?: (page: AlookPageOpenTarget) => void
+}
+
+export function useShellInboxController({
+  router,
+  queryClient,
+  cancelPendingNavigation,
+  publishedHref,
+  navigationPending,
+  pendingHref,
+  viewerId,
+  dismissNativeConversation,
+  onPreviewImage,
+  onPreviewAttachment,
+  onOpenPage,
+}: Options) {
+  const pushInboxHref = useCallback((href: string, prepare?: () => void) => {
+    if (router.pushImmediate) router.pushImmediate(href, prepare)
+    else { prepare?.(); router.push(href) }
+  }, [router])
+  const attention = useInboxAttention()
+  const unreadFeed = attention.servers
+  const unreadDms = attention.dms
+  const mentions = attention.mentions
+  const todos = attention.todos
+  const loading = attention.isLoading
+  const [markedTabOpened, setMarkedTabOpened] = useAtom(useCreateAtom(false))
+  const [activeTab, setActiveTab] = useAtom(useCreateAtom<InboxTab>("unreads"))
+  const scrollOffsetsRef = useRef<Record<string, number>>({
+    unreads: 0,
+    marked: 0,
+  })
+  const inboxMarked = useInboxMarked(markedTabOpened)
+  const { mutate: unmarkMessageMutate } = useUnmarkMessage()
+  const markAllInboxRead = useMarkAllInboxRead()
+  const markChannelRead = useMarkInboxChannelRead(dismissNativeConversation)
+  const replyInboxChannel = useReplyInboxChannel(dismissNativeConversation)
+  const submitInboxDecisionCard = useSubmitInboxDecisionCard()
+  const dismissInboxTodo = useDismissInboxTodo()
+  const toggleReaction = useToggleReactionApi()
+  const addReaction = useAddReactionApi()
+  const acceptFriendRequest = useAcceptFriendRequest()
+  const rejectFriendRequest = useRejectFriendRequest()
+  const inbox = useInboxAutoCollapse({
+    queryClient,
+    publishedHref,
+    navigationPending,
+    pendingHref,
+  })
+  const replyJumpGuard = useInboxReplyJumpGuard(viewerId)
+  const changeActiveTab = useCallback((tab: InboxTab) => {
+    setActiveTab(tab)
+    if (tab === "marked") setMarkedTabOpened(true)
+  }, [setActiveTab, setMarkedTabOpened])
+  const getScrollOffset = useCallback((tab: InboxTab, cardKey?: string) => (
+    scrollOffsetsRef.current[cardKey ? `${tab}:${cardKey}` : tab] ?? 0
+  ), [])
+  const setScrollOffset = useCallback((tab: InboxTab, scrollTop: number, cardKey?: string) => {
+    scrollOffsetsRef.current[cardKey ? `${tab}:${cardKey}` : tab] = scrollTop
+  }, [])
+  const acceptRequest = useCallback(
+    (friendshipId: string) => acceptFriendRequest.mutateAsync({ friendshipId }),
+    [acceptFriendRequest],
+  )
+  const rejectRequest = useCallback(
+    (friendshipId: string) => rejectFriendRequest.mutateAsync({ friendshipId }),
+    [rejectFriendRequest],
+  )
+  const friendRequestActions = useFriendRequestActionState({
+    rows: attention.friendRequests,
+    onAccept: acceptRequest,
+    onReject: rejectRequest,
+  })
+
+  const pushProjected = useCallback((
+    target: InboxRowTarget,
+    destinationHref: string,
+    warmup: Omit<ConversationNavigationTarget, "href" | "viewerId">,
+    prepare?: () => string | void,
+    afterPush?: () => void,
+  ) => {
+    replyJumpGuard.invalidate()
+    const epoch = inbox.beginProjection(target, destinationHref)
+    cancelPendingNavigation()
+    clearThreadOpenerReadHandoff(queryClient)
+    let pushedHref = destinationHref
+    try {
+      pushedHref = prepare?.() ?? destinationHref
+      pushInboxHref(pushedHref, () => {
+        void startConversationNavigationWarmup(queryClient, {
+          ...warmup, href: destinationHref, viewerId,
+        })
+      })
+      if (inbox.markProjectionSubmitted(epoch)) afterPush?.()
+    } catch (error) {
+      const nonce = new URLSearchParams(pushedHref.split("?")[1] ?? "")
+        .get("inboxThreadOpener")
+      if (nonce) terminateThreadOpenerReservationHandoff(queryClient, nonce)
+      if (inbox.isLatestProjection(epoch)) {
+        cancelPendingNavigation()
+        inbox.rollbackProjection(epoch, true)
+      }
+      throw error
+    }
+  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+
+  const openServerChannel = useCallback((
+    server: UnreadServer,
+    channel: UnreadChannel,
+    directUnreadVisible: boolean,
+  ) => {
+    replyJumpGuard.invalidate()
+    const href = channelHref(server.serverId, channel.channelId)
+    const target = directUnreadVisible
+      ? inboxChannelRowTarget(server, channel)
+      : null
+    if (!target) {
+      const previousOpen = inbox.closeWithoutProjection()
+      cancelPendingNavigation()
+      clearThreadOpenerReadHandoff(queryClient)
+        try {
+        pushInboxHref(href, () => {
+          void startConversationNavigationWarmup(queryClient, {
+            href,
+            viewerId,
+            channelId: channel.channelId,
+            serverId: server.serverId,
+            scopeKind: "channel",
+            expectedSurfaceKind: channel.type === "forum" ? "forum" : "channel",
+          })
+        })
+      } catch (error) {
+          cancelPendingNavigation()
+        inbox.onOpenChange(previousOpen)
+        throw error
+      }
+      return
+    }
+    pushProjected(target, href, {
+      channelId: channel.channelId,
+      serverId: server.serverId,
+      scopeKind: "channel",
+      expectedSurfaceKind: channel.type === "forum" ? "forum" : "channel",
+    })
+  }, [cancelPendingNavigation, inbox, pushInboxHref, pushProjected, queryClient, replyJumpGuard, viewerId])
+
+  const openThread = useCallback((
+    server: UnreadServer,
+    parent: UnreadChannel,
+    child: UnreadChild,
+  ) => {
+    const target = inboxThreadRowTarget(server, parent, child)
+    const href = channelHref(server.serverId, child.channelId)
+    pushProjected(target, href, {
+      channelId: child.channelId,
+      serverId: server.serverId,
+      scopeKind: "channel",
+      expectedSurfaceKind: "thread",
+    }, () => (
+      child.openerMessageId
+      && child.openerUnread === true
+      && child.openerSeq !== undefined
+        ? armThreadOpenerReadHandoff(queryClient, {
+            serverId: server.serverId,
+            parentChannelId: child.parentChannelId ?? parent.channelId,
+            childChannelId: child.channelId,
+            openerMessageId: child.openerMessageId,
+            openerSeq: child.openerSeq,
+          })
+        : href
+    ))
+  }, [pushProjected, queryClient])
+
+  const openMarked = useCallback((marked: Marked) => {
+    replyJumpGuard.invalidate()
+    const previousOpen = inbox.closeWithoutProjection()
+    cancelPendingNavigation()
+    clearThreadOpenerReadHandoff(queryClient)
+    const seq = marked.m.seq
+    const seqQuery = seq != null ? `?seq=${seq}` : ""
+    const href = marked.serverId
+      ? `${channelHref(marked.serverId, marked.channelId)}${seqQuery}`
+      : `/c/me/${marked.channelId}${seqQuery}`
+    try {
+      pushInboxHref(href, () => {
+        void startConversationNavigationWarmup(queryClient, {
+          href,
+          viewerId,
+          channelId: marked.channelId,
+          ...(marked.serverId ? { serverId: marked.serverId } : {}),
+          scopeKind: marked.serverId ? "channel" : "dm",
+          ...(seq != null ? { anchorSeq: seq } : {}),
+          ...(!marked.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+        })
+      })
+    } catch (error) {
+      cancelPendingNavigation()
+      inbox.onOpenChange(previousOpen)
+      throw error
+    }
+  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+
+  const openReplyTarget = useCallback((target: InboxReplyJumpTarget) => {
+    replyJumpGuard.invalidate()
+    const previousOpen = inbox.closeWithoutProjection()
+    cancelPendingNavigation()
+    clearThreadOpenerReadHandoff(queryClient)
+    const navigateToSeq = (seq?: number) => {
+      const seqQuery = seq != null ? `?seq=${seq}` : ""
+      const href = target.serverId
+        ? `${channelHref(target.serverId, target.channelId)}${seqQuery}`
+        : `/c/me/${target.channelId}${seqQuery}`
+      pushInboxHref(href, () => {
+        void startConversationNavigationWarmup(queryClient, {
+          href,
+          viewerId,
+          channelId: target.channelId,
+          ...(target.serverId ? { serverId: target.serverId } : {}),
+          scopeKind: target.serverId ? "channel" : "dm",
+          ...(seq != null ? { anchorSeq: seq } : {}),
+          ...(!target.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+        })
+      })
+    }
+    const cachedSeq = getCommunityDbRegistry(queryClient)?.collections.messages.get(target.messageId)?.seq
+    if (cachedSeq != null) {
+      try {
+        navigateToSeq(cachedSeq)
+      } catch (error) {
+        cancelPendingNavigation()
+        inbox.onOpenChange(previousOpen)
+        throw error
+      }
+      return
+    }
+    const attempt = replyJumpGuard.begin()
+    const account = captureCommunityLiveSnapshotToken(queryClient)
+    const assertAttemptCurrent = () => {
+      if (!attempt.isCurrent()) {
+        throw new DOMException("Superseded reply jump", "AbortError")
+      }
+      assertCommunityLiveSnapshotTokenCurrent(queryClient, account, attempt.signal)
+    }
+    const isAttemptAlive = () => {
+      try {
+        assertAttemptCurrent()
+        return true
+      } catch {
+        return false
+      }
+    }
+    void apiFetchCommunity<CommunityMessageRead>(
+      `/api/community/messages/${encodeURIComponent(target.messageId)}`,
+      { signal: attempt.signal, assertActive: assertAttemptCurrent },
+      account,
+    )
+      .then((read) => {
+        if (!isAttemptAlive()) return
+        const seq = typeof read.message?.seq === "number" && Number.isSafeInteger(read.message.seq) && read.message.seq > 0
+          ? read.message.seq
+          : undefined
+        navigateToSeq(seq)
+      })
+      .catch((error) => {
+        if (!isAttemptAlive() || isAbortError(error)) return
+        try {
+          navigateToSeq()
+        } catch {
+          cancelPendingNavigation()
+          inbox.onOpenChange(previousOpen)
+        }
+      })
+  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+
+  const openDm = useCallback((dm: UnreadDm) => {
+    const dmId = dm.channelId
+    const isGroupDmThread = dm.kind === "group_dm_thread" || Boolean(dm.parentChannelId)
+    pushProjected(
+      inboxDmRowTarget(dm),
+      `/c/me/${dmId}`,
+      {
+        channelId: dmId,
+        scopeKind: "dm",
+        expectedSurfaceKind: isGroupDmThread ? "thread" : "dm",
+      },
+      isGroupDmThread
+        ? undefined
+        : () => {
+            const summary = dmSummaryFromInbox(dm)
+            void Promise.resolve(completeCommunityPublication(queryClient, () => publishCommunityDmSummary(queryClient, summary))).catch(() => undefined)
+          },
+    )
+  }, [pushProjected, queryClient])
+
+  const openTodo = useCallback((todo: InboxTodo) => {
+    replyJumpGuard.invalidate()
+    const previousOpen = inbox.closeWithoutProjection()
+    cancelPendingNavigation()
+    clearThreadOpenerReadHandoff(queryClient)
+    const seq = todo.m.seq
+    const seqQuery = seq != null ? `?seq=${seq}` : ""
+    const href = todo.serverId
+      ? `${channelHref(todo.serverId, todo.channelId)}${seqQuery}`
+      : `/c/me/${todo.channelId}${seqQuery}`
+    try {
+      pushInboxHref(href, () => {
+        void startConversationNavigationWarmup(queryClient, {
+          href,
+          viewerId,
+          channelId: todo.channelId,
+          ...(todo.serverId ? { serverId: todo.serverId } : {}),
+          scopeKind: todo.serverId ? "channel" : "dm",
+          ...(seq != null ? { anchorSeq: seq } : {}),
+          ...(!todo.serverId ? { expectedSurfaceKind: "dm" as const } : {}),
+        })
+      })
+    } catch (error) {
+      cancelPendingNavigation()
+      inbox.onOpenChange(previousOpen)
+      throw error
+    }
+  }, [cancelPendingNavigation, inbox, pushInboxHref, queryClient, replyJumpGuard, viewerId])
+
+  const submitTodo = useCallback((todo: InboxTodo, content: string, nonce: string) => (
+    submitInboxDecisionCard.mutateAsync({
+      channelId: todo.channelId,
+      messageId: todo.messageId,
+      content,
+      nonce,
+    })
+  ), [submitInboxDecisionCard])
+
+  const replyTodo = useCallback((todo: InboxTodo, content: string, nonce: string) => (
+    submitInboxDecisionCard.mutateAsync({
+      channelId: todo.channelId,
+      messageId: todo.messageId,
+      content,
+      nonce,
+      toastMessage: "Reply sent",
+    })
+  ), [submitInboxDecisionCard])
+
+  const submitUnreadDecisionCard = useCallback((channelId: string, messageId: string, content: string, nonce: string) => (
+    submitInboxDecisionCard.mutateAsync({
+      channelId,
+      messageId,
+      content,
+      nonce,
+    })
+  ), [submitInboxDecisionCard])
+
+  const replyChannel = useCallback((
+    channelId: string,
+    content: string,
+    nonce: string,
+    options?: InboxChannelReplyOptions,
+  ) => (
+    replyInboxChannel.mutateAsync({
+      channelId,
+      content,
+      nonce,
+      ...(options?.replyToId ? { replyToId: options.replyToId } : {}),
+      ...(options?.mentionType ? { mentionType: options.mentionType } : {}),
+      ...(options?.attachments ? { attachments: options.attachments } : {}),
+    })
+  ), [replyInboxChannel])
+
+  const onToggleReactionMessage = useCallback((
+    channelId: string,
+    isDm: boolean,
+    messageId: string,
+    emoji: string,
+  ) => {
+    toggleReaction(
+      isDm
+        ? { dmId: channelId, messageId, emoji, userId: viewerId }
+        : { channelId, messageId, emoji, userId: viewerId },
+    )
+  }, [toggleReaction, viewerId])
+
+  const onReactMessage = useCallback((
+    channelId: string,
+    isDm: boolean,
+    messageId: string,
+    emoji: string,
+  ) => {
+    addReaction(
+      isDm
+        ? { dmId: channelId, messageId, emoji, userId: viewerId }
+        : { channelId, messageId, emoji, userId: viewerId },
+    )
+  }, [addReaction, viewerId])
+
+  const dismissTodo = useCallback((todo: InboxTodo) => {
+    dismissInboxTodo.mutate({ messageId: todo.messageId })
+  }, [dismissInboxTodo])
+
+  const openFriendRequests = useCallback(() => {
+    replyJumpGuard.invalidate()
+    const previousOpen = inbox.closeWithoutProjection()
+    cancelPendingNavigation()
+    try {
+      pushInboxHref("/c/me/friends?tab=new")
+    } catch (error) {
+      cancelPendingNavigation()
+      inbox.onOpenChange(previousOpen)
+      throw error
+    }
+  }, [cancelPendingNavigation, inbox, pushInboxHref, replyJumpGuard])
+
+  const refetchMarked = inboxMarked.refetch
+  const onRetryMarked = useCallback(() => { void refetchMarked() }, [refetchMarked])
+  const refetchAttention = attention.refetch
+  const onRetryAttention = useCallback(() => { void refetchAttention() }, [refetchAttention])
+  const friendRequestAct = friendRequestActions.act
+  const friendRequestRetry = friendRequestActions.retry
+  const onAcceptFriendRequest = useCallback(
+    (item: Parameters<typeof friendRequestAct>[0]) => { void friendRequestAct(item, "accept") },
+    [friendRequestAct],
+  )
+  const onRejectFriendRequest = useCallback(
+    (item: Parameters<typeof friendRequestAct>[0]) => { void friendRequestAct(item, "reject") },
+    [friendRequestAct],
+  )
+  const onRetryFriendRequest = useCallback(
+    (item: Parameters<typeof friendRequestRetry>[0]) => { void friendRequestRetry(item) },
+    [friendRequestRetry],
+  )
+  const onMarkedTabSelected = useCallback(() => setMarkedTabOpened(true), [setMarkedTabOpened])
+  const markAllMutate = markAllInboxRead.mutate
+  const onMarkAllRead = useCallback(() => { markAllMutate() }, [markAllMutate])
+  const markChannelMutateAsync = markChannelRead.mutateAsync
+  const onMarkChannelRead = useCallback(
+    (channelId: string, throughSeq: number) => markChannelMutateAsync({ channelId, throughSeq }),
+    [markChannelMutateAsync],
+  )
+  const renderUnreadMessages = useCallback(
+    (input: Parameters<NonNullable<ComponentProps<typeof InboxPopover>["renderUnreadMessages"]>>[0]) => createElement(InboxUnreadMessages, input),
+    [],
+  )
+  const onUnmark = useCallback((messageId: string) => unmarkMessageMutate({ messageId }), [unmarkMessageMutate])
+
+  const popoverProps = useMemo<ComponentProps<typeof InboxPopover>>(() => ({
+    friendRequests: friendRequestActions.items,
+    unreads: unreadFeed,
+    unreadDms,
+    mentions,
+    todos,
+    todosTruncated: attention.todosTruncated,
+    marked: inboxMarked.marked,
+    markedLoading: !inboxMarked.isDisplayReady && !inboxMarked.isInitialError,
+    markedError: inboxMarked.isInitialError,
+    markedRetrying: inboxMarked.isFetching,
+    onRetryMarked,
+    loading,
+    attentionError: attention.isInitialError,
+    attentionRetrying: attention.isFetching,
+    onRetryAttention,
+    hasProjectedUnreads: attention.hasUnread,
+    hasProjectedMentions: attention.hasMention,
+    viewerUserId: viewerId,
+    onOpenChannel: openServerChannel,
+    onOpenThread: openThread,
+    onOpenDm: openDm,
+    onOpenTodo: openTodo,
+    onSubmitTodo: submitTodo,
+    onReplyTodo: replyTodo,
+    onDismissTodo: dismissTodo,
+    onOpenMarked: openMarked,
+    onOpenReplyTarget: openReplyTarget,
+    onOpenFriendRequests: openFriendRequests,
+    onAcceptFriendRequest,
+    onRejectFriendRequest,
+    onRetryFriendRequest,
+    activeTab,
+    onActiveTabChange: changeActiveTab,
+    onMarkedTabSelected,
+    getScrollOffset,
+    onScrollOffsetChange: setScrollOffset,
+    onMarkAllRead,
+    onMarkChannelRead,
+    onReplyChannel: replyChannel,
+    onToggleReactionMessage,
+    onReactMessage,
+    onSubmitDecisionCard: submitUnreadDecisionCard,
+    onPreviewImage,
+    onPreviewAttachment,
+    onOpenPage,
+    channelReadActions: markChannelRead.actions,
+    renderUnreadMessages,
+    onUnmark,
+  }), [
+    activeTab,
+    attention.hasMention,
+    attention.hasUnread,
+    attention.isFetching,
+    attention.isInitialError,
+    attention.todosTruncated,
+    changeActiveTab,
+    dismissTodo,
+    friendRequestActions.items,
+    getScrollOffset,
+    inboxMarked.isDisplayReady,
+    inboxMarked.isFetching,
+    inboxMarked.isInitialError,
+    inboxMarked.marked,
+    loading,
+    markChannelRead.actions,
+    mentions,
+    onAcceptFriendRequest,
+    onMarkAllRead,
+    onMarkChannelRead,
+    onMarkedTabSelected,
+    onOpenPage,
+    onPreviewAttachment,
+    onPreviewImage,
+    onReactMessage,
+    onRejectFriendRequest,
+    onRetryAttention,
+    onRetryFriendRequest,
+    onRetryMarked,
+    onToggleReactionMessage,
+    onUnmark,
+    openDm,
+    openFriendRequests,
+    openMarked,
+    openReplyTarget,
+    openServerChannel,
+    openThread,
+    openTodo,
+    renderUnreadMessages,
+    replyChannel,
+    replyTodo,
+    setScrollOffset,
+    submitTodo,
+    submitUnreadDecisionCard,
+    todos,
+    unreadDms,
+    unreadFeed,
+    viewerId,
+  ])
+  const unreadCount = attention.exactAttentionCount
+  const inboxOnOpenChange = inbox.onOpenChange
+  const handleOpenChange = useCallback((open: boolean) => {
+    if (open) setActiveTab("unreads")
+    inboxOnOpenChange(open)
+  }, [inboxOnOpenChange, setActiveTab])
+
+  return useMemo(() => ({
+    popoverProps,
+    unreadCount,
+    unreadCountPartial: attention.todosTruncated,
+    hasUnread: unreadCount > 0,
+    open: inbox.open,
+    onOpenChange: handleOpenChange,
+  }), [attention.todosTruncated, handleOpenChange, inbox.open, popoverProps, unreadCount])
+}

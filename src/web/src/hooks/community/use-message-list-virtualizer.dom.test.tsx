@@ -10,7 +10,7 @@ import {
   recordMeasuredItemSize,
   recordObservedScrollRect,
   resolveItemSize,
-} from "@/components/community/messages/message-list-height-cache"
+} from "@/components/community/messages/list/message-list-height-cache"
 import { useMessageListVirtualizer } from "./use-message-list-virtualizer"
 import type { ScrollBridgeControl } from "./use-conversation-scroll"
 

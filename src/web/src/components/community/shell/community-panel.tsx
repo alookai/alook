@@ -5,7 +5,7 @@ import { useMemo, useState } from "react"
 import { MessagesSquare, Pin, Users } from "@/components/icons/lucide";
 import { messagePreviewText, type CommunityRole as Role } from "@alook/shared"
 
-import { Avatar } from "@/components/community/avatar"
+import { Avatar } from "@/components/community/community-avatar"
 import { MemberList } from "@/components/community/members/member-list"
 import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"

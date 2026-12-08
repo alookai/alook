@@ -8,7 +8,7 @@ import {
   TriangleAlertIcon,
 } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
-import { ChannelPill } from "@/components/community/messages/inline-marks"
+import { ChannelPill } from "@/components/community/messages/markdown/inline-marks"
 import { tagHue } from "@/lib/community/channels/tag-color"
 import { cn } from "@/lib/utils"
 import type {

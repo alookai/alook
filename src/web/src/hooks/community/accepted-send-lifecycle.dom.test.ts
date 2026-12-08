@@ -10,7 +10,7 @@ import { useCommunityViewSource } from "./use-community-view-source"
 import { useSendMessage } from "./mutations/messages"
 import { useUploadFile } from "./mutations/uploads"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
-import { runAcceptedMessageIntent } from "@/components/community/messages/message-channel-controller-send"
+import { runAcceptedMessageIntent } from "@/components/community/messages/list/message-channel-controller-send"
 import { Message } from "@/components/community/messages/message"
 import { materializeMessageStream } from "@/lib/community/messages/message-stream"
 

@@ -70,7 +70,7 @@ vi.mock("@/components/ui/dialog", () => ({
   DialogHeader: ({ children }: { children: React.ReactNode }) => children,
   DialogFooter: ({ children }: { children: React.ReactNode }) => children,
 }))
-vi.mock("@/components/community/channels/use-channel-tree", () => ({
+vi.mock("@/components/community/channels/sidebar/use-channel-tree", () => ({
   useChannelTree: () => [],
 }))
 vi.mock("@/components/community/shell/shell-frame", () => ({
@@ -100,7 +100,7 @@ vi.mock("@/lib/community/navigation/community-route", async (importOriginal) => 
   serverRootHref: (serverId: string) => `/c/channels/${serverId}`,
 }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop" }))
-vi.mock("@/components/community/channels/channel-sidebar", () => ({
+vi.mock("@/components/community/channels/sidebar/channel-sidebar", () => ({
   ChannelSidebar: ({ onOpenSettings }: { onOpenSettings?: () => void }) => {
     mocks.openSettingsAction.current = onOpenSettings ?? null
     return null

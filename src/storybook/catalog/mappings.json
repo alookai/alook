@@ -1,5 +1,5 @@
 {
-  "src/web/src/components/community/messages/video-attachment-block.tsx": {
+  "src/web/src/components/community/messages/media/video-attachment-block.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -514,7 +514,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/logo.tsx": {
+  "src/web/src/components/brand/logo.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -524,7 +524,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/provider-logo.tsx": {
+  "src/web/src/components/brand/provider-logo.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -534,7 +534,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/avatar.tsx": {
+  "src/web/src/components/community/community-avatar.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -624,7 +624,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/file-download-button.tsx": {
+  "src/web/src/components/runtime/file-download-button.tsx": {
     "kind": "direct",
     "examples": [
       {
@@ -634,7 +634,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/error-content.tsx": {
+  "src/web/src/components/layout/error-content.tsx": {
     "kind": "direct",
     "examples": [
       {
@@ -644,7 +644,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/not-found-content.tsx": {
+  "src/web/src/components/layout/not-found-content.tsx": {
     "kind": "direct",
     "examples": [
       {
@@ -654,7 +654,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/daemon-update-notice.tsx": {
+  "src/web/src/components/runtime/daemon-update-notice.tsx": {
     "kind": "direct",
     "examples": [
       {
@@ -664,7 +664,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/gradient-background.tsx": {
+  "src/web/src/components/brand/gradient-background.tsx": {
     "kind": "nonvisual",
     "examples": [
       {
@@ -674,7 +674,7 @@
     ],
     "reason": "Compatibility re-export of the original AppBackground, which the Surface and loading story mounts directly; the re-export adds no independent painted UI."
   },
-  "src/web/src/components/public-layout.tsx": {
+  "src/web/src/components/layout/public-layout.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -684,7 +684,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/github-outbound-link.tsx": {
+  "src/web/src/components/layout/github-outbound-link.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -694,7 +694,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/horizontal-overflow-rail.tsx": {
+  "src/web/src/components/layout/horizontal-overflow-rail.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -704,7 +704,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/theme-toggle.tsx": {
+  "src/web/src/components/theme/theme-toggle.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -714,7 +714,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/toaster-provider.tsx": {
+  "src/web/src/components/runtime/toaster-provider.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -724,7 +724,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/typewriter-visual.tsx": {
+  "src/web/src/components/brand/typewriter-visual.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -734,7 +734,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/typewriter-workspace-art.tsx": {
+  "src/web/src/components/brand/typewriter-workspace-art.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -744,7 +744,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/analytics-consent.tsx": {
+  "src/web/src/components/runtime/analytics-consent.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -754,12 +754,12 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/authenticated-context-menu-boundary.tsx": {
+  "src/web/src/components/runtime/authenticated-context-menu-boundary.tsx": {
     "kind": "nonvisual",
     "examples": [],
     "reason": "Document event policy/context provider has no independent visual output; product menus retain their real visible stories."
   },
-  "src/web/src/components/authenticated-native-oauth-cleanup.tsx": {
+  "src/web/src/components/runtime/authenticated-native-oauth-cleanup.tsx": {
     "kind": "nonvisual",
     "examples": [],
     "reason": "Native OAuth callback cleanup is a lifecycle effect, not a component appearance; no native login session is started here."
@@ -769,27 +769,27 @@
     "examples": [],
     "reason": "Performance/trace lifecycle bootstrap is not visible UI and is not initialized by this isolated workbench."
   },
-  "src/web/src/components/service-worker-registration.tsx": {
+  "src/web/src/components/runtime/service-worker-registration.tsx": {
     "kind": "nonvisual",
     "examples": [],
     "reason": "Registers the application service worker; no visible UI. The workbench uses its own explicitly scoped MSW worker instead."
   },
-  "src/web/src/components/signup-tracker.tsx": {
+  "src/web/src/components/runtime/signup-tracker.tsx": {
     "kind": "nonvisual",
     "examples": [],
     "reason": "Signup attribution/tracking effect has no independent visual content and is not initialized for component examples."
   },
-  "src/web/src/components/tauri-theme-sync.tsx": {
+  "src/web/src/components/theme/tauri-theme-sync.tsx": {
     "kind": "nonvisual",
     "examples": [],
     "reason": "Native window appearance synchronization is a platform effect; the actual product theme tokens remain applied by the preview."
   },
-  "src/web/src/components/theme-color-sync.tsx": {
+  "src/web/src/components/theme/theme-color-sync.tsx": {
     "kind": "nonvisual",
     "examples": [],
     "reason": "Browser/native theme-color synchronization is an effect with no standalone component appearance."
   },
-  "src/web/src/components/theme-provider.tsx": {
+  "src/web/src/components/theme/theme-provider.tsx": {
     "kind": "nonvisual",
     "examples": [],
     "reason": "Shared next-themes provider has no independent visual output; the preview mounts the actual provider around stories."
@@ -824,7 +824,7 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
-  "src/web/src/components/community/bots/bot-activity-modal.tsx": {
+  "src/web/src/components/community/bots/bot-activity-dialog.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1738,7 +1738,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/channel-dnd.tsx": {
+  "src/web/src/components/community/channels/sidebar/channel-dnd.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1748,7 +1748,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/channel-drag-preview.tsx": {
+  "src/web/src/components/community/channels/sidebar/channel-drag-preview.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1816,7 +1816,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/channel-sidebar-tree-owner.tsx": {
+  "src/web/src/components/community/channels/sidebar/channel-sidebar-tree-owner.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1826,7 +1826,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/channel-sidebar.tsx": {
+  "src/web/src/components/community/channels/sidebar/channel-sidebar.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1836,7 +1836,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/channel-unread-indicator.tsx": {
+  "src/web/src/components/community/channels/sidebar/channel-unread-indicator.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1884,7 +1884,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/dm-header.tsx": {
+  "src/web/src/components/community/channels/dm/dm-header.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1894,7 +1894,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/dm-hero.tsx": {
+  "src/web/src/components/community/channels/dm/dm-hero.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1904,7 +1904,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/dm-loading-frame.tsx": {
+  "src/web/src/components/community/channels/dm/dm-loading-frame.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1914,7 +1914,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/dm-route-error-frame.tsx": {
+  "src/web/src/components/community/channels/dm/dm-route-error-frame.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1924,7 +1924,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/dm-route.tsx": {
+  "src/web/src/components/community/channels/dm/dm-route.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1934,7 +1934,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/dm-sidebar.tsx": {
+  "src/web/src/components/community/channels/dm/dm-sidebar.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1944,7 +1944,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/dm-view.tsx": {
+  "src/web/src/components/community/channels/dm/dm-view.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1954,7 +1954,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/forum-channel-surface.tsx": {
+  "src/web/src/components/community/channels/forum/forum-channel-surface.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1964,7 +1964,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/forum-post-item.tsx": {
+  "src/web/src/components/community/channels/forum/forum-post-item.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1974,7 +1974,7 @@
     ],
     "reason": "The populated forum story renders the shared Forum post item with its production layout."
   },
-  "src/web/src/components/community/channels/forum-post-list.tsx": {
+  "src/web/src/components/community/channels/forum/forum-post-list.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1984,7 +1984,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/forum-surface.tsx": {
+  "src/web/src/components/community/channels/forum/forum-surface.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -1994,7 +1994,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/forum-view.tsx": {
+  "src/web/src/components/community/channels/forum/forum-view.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2014,7 +2014,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/post-tag-dialog.tsx": {
+  "src/web/src/components/community/channels/forum/post-tag-dialog.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2034,7 +2034,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/sortable-category.tsx": {
+  "src/web/src/components/community/channels/sidebar/sortable-category.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2044,7 +2044,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/sortable-channel.tsx": {
+  "src/web/src/components/community/channels/sidebar/sortable-channel.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2134,7 +2134,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/attachment-card.tsx": {
+  "src/web/src/components/community/messages/media/attachment-card.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2144,7 +2144,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/attachment-context-menu.tsx": {
+  "src/web/src/components/community/messages/media/attachment-context-menu.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2154,7 +2154,7 @@
     ],
     "reason": "The story mounts the product component with local fixture data."
   },
-  "src/web/src/components/community/messages/attachment-preview-sheet.tsx": {
+  "src/web/src/components/community/messages/media/attachment-preview-sheet.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2164,7 +2164,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/channel-ref-pill.tsx": {
+  "src/web/src/components/community/messages/markdown/channel-ref-pill.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2174,7 +2174,7 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
-  "src/web/src/components/community/messages/code-block-sheet.tsx": {
+  "src/web/src/components/community/messages/media/code-block-sheet.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2184,7 +2184,7 @@
     ],
     "reason": "The story mounts CodeBlockSheet through the embedded code block's View fullscreen action; clipboard, wrap toggle, and resize interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/code-preview.tsx": {
+  "src/web/src/components/community/messages/media/code-preview.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2194,7 +2194,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/composer-accessory-rail.tsx": {
+  "src/web/src/components/community/messages/composer/composer-accessory-rail.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2204,7 +2204,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/composer-preview.tsx": {
+  "src/web/src/components/community/messages/composer/composer-preview.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2214,7 +2214,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/composer-send-button.tsx": {
+  "src/web/src/components/community/messages/composer/composer-send-button.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2224,7 +2224,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/composer-suggestion-popups.tsx": {
+  "src/web/src/components/community/messages/composer/composer-suggestion-popups.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2234,7 +2234,7 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
-  "src/web/src/components/community/messages/composer-view.tsx": {
+  "src/web/src/components/community/messages/composer/composer-view.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2244,7 +2244,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/composer.tsx": {
+  "src/web/src/components/community/messages/composer/composer.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2254,7 +2254,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/conversation-footer-shell.tsx": {
+  "src/web/src/components/community/messages/composer/conversation-footer-shell.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2264,7 +2264,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/channels/create-forum-thread.tsx": {
+  "src/web/src/components/community/channels/forum/create-forum-thread.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2294,7 +2294,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/html-attachment-preview.tsx": {
+  "src/web/src/components/community/messages/media/html-attachment-preview.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2304,7 +2304,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/image-lightbox.tsx": {
+  "src/web/src/components/community/messages/media/image-lightbox.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2314,7 +2314,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/inline-marks.tsx": {
+  "src/web/src/components/community/messages/markdown/inline-marks.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2324,7 +2324,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/media-attachment-block.tsx": {
+  "src/web/src/components/community/messages/media/media-attachment-block.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2344,7 +2344,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/message-body-full.tsx": {
+  "src/web/src/components/community/messages/markdown/message-body-full.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2354,7 +2354,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/message-body-view.tsx": {
+  "src/web/src/components/community/messages/markdown/message-body-view.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2364,7 +2364,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/message-body.tsx": {
+  "src/web/src/components/community/messages/markdown/message-body.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2374,7 +2374,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/message-channel-controller.tsx": {
+  "src/web/src/components/community/messages/list/message-channel-controller.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2404,7 +2404,7 @@
     ],
     "reason": "MessageEmbedList renders visible attachments, Alook page cards, and rich embeds inside the original Message component. Image preview, page open, and external link interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/message-external-link.tsx": {
+  "src/web/src/components/community/messages/markdown/message-external-link.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2414,7 +2414,7 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
-  "src/web/src/components/community/messages/message-list-row.tsx": {
+  "src/web/src/components/community/messages/list/message-list-row.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2424,7 +2424,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/message-list-view.tsx": {
+  "src/web/src/components/community/messages/list/message-list-view.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2434,7 +2434,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/message-list.tsx": {
+  "src/web/src/components/community/messages/list/message-list.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2454,7 +2454,7 @@
     ],
     "reason": "MessageOverlayHostProvider is mounted inside MessageList to coordinate hover actions and a single shared menu portal across message rows. Runtime pointer, focus and keyboard flows require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/message-block-action-bar.tsx": {
+  "src/web/src/components/community/messages/markdown/message-block-action-bar.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2464,7 +2464,7 @@
     ],
     "reason": "The story mounts all four embedded message blocks with the unified action bar; clipboard and touch interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/message-block-fullscreen-modal.tsx": {
+  "src/web/src/components/community/messages/markdown/message-block-fullscreen-modal.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2474,7 +2474,7 @@
     ],
     "reason": "The story mounts the fullscreen modal through each embedded block's Fullscreen action; keyboard and zoom interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/message-markdown-blocks.tsx": {
+  "src/web/src/components/community/messages/markdown/message-markdown-blocks.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2492,7 +2492,7 @@
     ],
     "reason": "The stories mount the custom Streamdown Table, Code, and Mermaid block wrappers inside MessageBody; clipboard and fullscreen zoom interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/message-markdown.tsx": {
+  "src/web/src/components/community/messages/markdown/message-markdown.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2502,7 +2502,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/message-image-attachment.tsx": {
+  "src/web/src/components/community/messages/media/message-image-attachment.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2512,7 +2512,7 @@
     ],
     "reason": "The story mounts the product component with local fixture data."
   },
-  "src/web/src/components/community/messages/message-image-stack.tsx": {
+  "src/web/src/components/community/messages/media/message-image-stack.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2608,7 +2608,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/pdf-preview.tsx": {
+  "src/web/src/components/community/messages/media/pdf-preview.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2618,7 +2618,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/platform-link-badge.tsx": {
+  "src/web/src/components/community/messages/markdown/platform-link-badge.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2628,7 +2628,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/redacted-content.tsx": {
+  "src/web/src/components/community/messages/markdown/redacted-content.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2638,7 +2638,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/redacted-text.tsx": {
+  "src/web/src/components/community/messages/markdown/redacted-text.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2658,7 +2658,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/server-ref-pill.tsx": {
+  "src/web/src/components/community/messages/markdown/server-ref-pill.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2702,7 +2702,7 @@
     ],
     "reason": "StandaloneMessageMenuShell coordinates standalone message hover, context-menu, and touch-menu shells when Message is mounted outside MessageOverlayHostProvider. Runtime pointer, selection, and keyboard flows require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/table-block-sheet.tsx": {
+  "src/web/src/components/community/messages/media/table-block-sheet.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -2732,7 +2732,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/virtual-cursor-list.tsx": {
+  "src/web/src/components/community/messages/list/virtual-cursor-list.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3007,7 +3007,7 @@
     "examples": [],
     "reason": "Session-to-LandingPage adapter has no independent painted content. The actual LandingPage is mounted by Public pages/Home; real session/redirect acceptance is outside this component preview."
   },
-  "src/web/src/components/mock-network-banner.tsx": {
+  "src/web/src/components/dev/mock-network-banner.tsx": {
     "kind": "nonvisual",
     "examples": [],
     "reason": "Development build-flag gate returning null unless mock-network is enabled. Its actual visual leaf is mock-network-pill.tsx, exposed by the development diagnostic story without changing application networking flags."
@@ -3126,7 +3126,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/community-inbox-popover.tsx": {
+  "src/web/src/components/community/shell/inbox/community-inbox-popover.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3256,7 +3256,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/inbox-unread-indicator.tsx": {
+  "src/web/src/components/community/shell/inbox/inbox-unread-indicator.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3266,17 +3266,17 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/inbox-inline-reply.tsx": {
+  "src/web/src/components/community/shell/inbox/inbox-inline-reply.tsx": {
     "kind": "environment",
     "examples": [],
     "reason": "Inline reply composer mounted inside expanded Unreads cards and Todo Question cards in the connected Inbox shell. Submitting mutates account-scoped channel messages and read/attention state and requires account-backed Web QA."
   },
-  "src/web/src/components/community/shell/inbox-message-preview.tsx": {
+  "src/web/src/components/community/shell/inbox/inbox-message-preview.tsx": {
     "kind": "environment",
     "examples": [],
     "reason": "Expanded Inbox cards use the canonical conversation message renderer with stored message and profile data. The current Inbox story mounts an empty shell. Actual unread and saved rows require account-backed Web QA."
   },
-  "src/web/src/components/community/shell/inbox-reply-composer.tsx": {
+  "src/web/src/components/community/shell/inbox/inbox-reply-composer.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3286,7 +3286,7 @@
     ],
     "reason": "Wraps the canonical chat Composer inside InboxPopover Unreads cards with reply-to header, file attachments, and retry error handling."
   },
-  "src/web/src/components/community/shell/inbox-unread-card-deck.tsx": {
+  "src/web/src/components/community/shell/inbox/inbox-unread-card-deck.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3296,7 +3296,7 @@
     ],
     "reason": "Horizontal swipeable card stack deck composed directly inside InboxPopover Unreads tab."
   },
-  "src/web/src/components/community/shell/inbox-unread-messages.tsx": {
+  "src/web/src/components/community/shell/inbox/inbox-unread-messages.tsx": {
     "kind": "environment",
     "examples": [],
     "reason": "Authenticated Inbox preview requires the original account-qualified read-state snapshot, channel-access lifecycle and canonical message/profile collections. Isolated workbench stories mount the empty Inbox with local inputs and do not mount this connected preview; its loading, message, pagination, retry and access branches require real application QA."
@@ -3316,7 +3316,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/offline-machine-rail-alert.tsx": {
+  "src/web/src/components/community/shell/rail/offline-machine-rail-alert.tsx": {
     "kind": "environment",
     "examples": [],
     "reason": "Offline machine rail alert depends on authenticated live machine and bot queries plus a 3-minute offline grace timer, and intentionally returns null in isolated preview mode; its popover, badge, navigation, and live reconnect branches are verified by DOM tests, real-browser Playwright E2E, and the offline_machine_alert CDP probe."
@@ -3326,7 +3326,7 @@
     "examples": [],
     "reason": "Deleted-server/history guard is a routing/account lifecycle effect with no independent view; no destructive server deletion or production route recovery is exercised."
   },
-  "src/web/src/components/community/shell/rail-folder.tsx": {
+  "src/web/src/components/community/shell/rail/rail-folder.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3336,7 +3336,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/rail-icon.tsx": {
+  "src/web/src/components/community/shell/rail/rail-icon.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3346,7 +3346,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/rail-indicator.tsx": {
+  "src/web/src/components/community/shell/rail/rail-indicator.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3356,7 +3356,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/rail-server-icon.tsx": {
+  "src/web/src/components/community/shell/rail/rail-server-icon.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3381,7 +3381,7 @@
     "examples": [],
     "reason": "Route resolution/redirect adapter adds no independent painted layout. Its actual pending/error leaf frames are open under Loading and errors; real document navigation is outside this isolated component catalog."
   },
-  "src/web/src/components/community/shell/server-rail-drag-preview.tsx": {
+  "src/web/src/components/community/shell/rail/server-rail-drag-preview.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3391,7 +3391,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/server-rail.tsx": {
+  "src/web/src/components/community/shell/rail/server-rail.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3456,7 +3456,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/sortable-server.tsx": {
+  "src/web/src/components/community/shell/rail/sortable-server.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3476,7 +3476,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/use-server-rail-dnd.tsx": {
+  "src/web/src/components/community/shell/rail/use-server-rail-dnd.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3486,7 +3486,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/user-bar-extension-drawer.tsx": {
+  "src/web/src/components/community/shell/user-bar/user-bar-extension-drawer.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3506,7 +3506,7 @@
     ],
     "reason": "The authored story mounts QuickSwitcherPalette directly; QuickSwitcherDialog wires the global Cmd+K / Ctrl+K shortcut and communityDb projections in ShellFrameOverlays."
   },
-  "src/web/src/components/community/shell/user-bar-extension-slot.tsx": {
+  "src/web/src/components/community/shell/user-bar/user-bar-extension-slot.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3520,7 +3520,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/user-bar-popover.tsx": {
+  "src/web/src/components/community/shell/user-bar/user-bar-popover.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -3530,7 +3530,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/shell/user-bar.tsx": {
+  "src/web/src/components/community/shell/user-bar/user-bar.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -4403,7 +4403,7 @@
     "examples": [],
     "reason": "Independent Blog html/head/body document is owned by its Next application. The workbench reuses its actual globals.css, fonts, ThemeProvider and blog-shell context, and omits instrumentation/service-worker effects; it does not import main Web root configuration."
   },
-  "src/web/src/components/mock-network-pill.tsx": {
+  "src/web/src/components/dev/mock-network-pill.tsx": {
     "kind": "direct",
     "examples": [
       {
@@ -4437,7 +4437,7 @@
     ],
     "reason": "Both stories mount the original public account frame. These are visual declarations; session lookup, private-cache admission and retry behavior require the real SDK and application environment."
   },
-  "src/web/src/components/community/channels/forum-post-count.tsx": {
+  "src/web/src/components/community/channels/forum/forum-post-count.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -5662,7 +5662,7 @@
     "examples": [],
     "reason": "Factory for the selected real SVG components; its hosts are rendered through the icon identity gallery and actual product controls. It has no independent specimen."
   },
-  "src/web/src/components/community/messages/renderers/current-message-cell.tsx": {
+  "src/web/src/components/community/messages/markdown/renderers/current-message-cell.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -5672,7 +5672,7 @@
     ],
     "reason": "The story mounts the original Message component, which delegates its visual cell to CurrentMessageCell. Runtime layout, scroll anchoring and server writes require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/renderers/message-cell.tsx": {
+  "src/web/src/components/community/messages/markdown/renderers/message-cell.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -5720,7 +5720,7 @@
     ],
     "reason": "Interactive stories mount real MessageList, Message, ConversationFooterShell, and Composer instances wired to SelectionQuotePill, embedded block Quote actions, and collapsible blockquote cards. Selection, jump, and send interactions execute locally without server writes."
   },
-  "src/web/src/components/community/messages/renderers/message-cell-layout.tsx": {
+  "src/web/src/components/community/messages/markdown/renderers/message-cell-layout.tsx": {
     "kind": "composition",
     "examples": [
       {
@@ -5898,7 +5898,7 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
-  "src/web/src/components/community/messages/open-artifact-card.tsx": {
+  "src/web/src/components/community/messages/media/open-artifact-card.tsx": {
     "kind": "direct",
     "examples": [
       {
@@ -5908,7 +5908,7 @@
     ],
     "reason": "The authored story mounts the original OpenArtifactCard component inside a message; opening live cloud pages requires the OA host worker."
   },
-  "src/web/src/components/community/messages/open-artifact-sheet.tsx": {
+  "src/web/src/components/community/messages/media/open-artifact-sheet.tsx": {
     "kind": "direct",
     "examples": [
       {
@@ -6051,7 +6051,7 @@
     ],
     "reason": "The authored story mounts GroupDmAvatar directly across empty, single, pair, and 2x2 collage sizes."
   },
-  "src/web/src/components/community/channels/create-group-dm-dialog.tsx": {
+  "src/web/src/components/community/channels/dm/create-group-dm-dialog.tsx": {
     "kind": "direct",
     "examples": [
       {
@@ -6061,7 +6061,7 @@
     ],
     "reason": "The authored story mounts CreateGroupDmDialog and GroupDmInviteDialog inside AccountFixtures."
   },
-  "src/web/src/components/community/channels/group-dm-chrome.tsx": {
+  "src/web/src/components/community/channels/dm/group-dm-chrome.tsx": {
     "kind": "composition",
     "examples": [
       {

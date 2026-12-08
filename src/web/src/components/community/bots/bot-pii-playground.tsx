@@ -5,7 +5,7 @@ import { Check, ListFilter, Play } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
-import { RedactedText } from "@/components/community/messages/redacted-text"
+import { RedactedText } from "@/components/community/messages/markdown/redacted-text"
 import styles from "./bot-pii-playground.module.css"
 
 export function BotPiiPlayground({ value, onValueChange, result, triggeredFilters, pending, error, disabled, onRun }: {

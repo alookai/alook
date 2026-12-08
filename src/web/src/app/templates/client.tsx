@@ -6,7 +6,7 @@ import { TemplateAccountLink } from "./_components/template-account-link"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react";
 import Link from "next/link";
-import { PublicLayout } from "@/components/public-layout";
+import { PublicLayout } from "@/components/layout/public-layout";
 import { TemplateCard } from "./_components/template-card";
 import type { TemplatePreset, TemplateCategory } from "@/lib/templates";
 import { trackTemplatesBrowsed } from "@/lib/analytics";

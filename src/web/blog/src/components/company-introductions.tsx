@@ -1,5 +1,5 @@
 import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo";
-import { RailIcon } from "@/components/community/shell/rail-icon";
+import { RailIcon } from "@/components/community/shell/rail/rail-icon";
 import { Smile } from "lucide-react";
 import { Bell, ChevronDown, Inbox, Plus, Settings, UsersRound } from "@/components/icons/lucide";
 import styles from "./company-introductions.module.css";

@@ -1,5 +1,5 @@
-import { PublicLayout } from "@/components/public-layout";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { PublicLayout } from "@/components/layout/public-layout";
+import { ThemeToggle } from "@/components/theme/theme-toggle";
 import { BlogFooter } from "../blog/blog-footer";
 
 export default function TutorialsLayout({ children }: { children: React.ReactNode }) {

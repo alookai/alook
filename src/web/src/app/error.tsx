@@ -1,6 +1,6 @@
 "use client";
 
-import { ErrorContent } from "@/components/error-content";
+import { ErrorContent } from "@/components/layout/error-content";
 
 export default function Error({
 	reset,

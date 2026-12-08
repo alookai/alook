@@ -6,7 +6,7 @@ import { CheckIcon, ChevronDown, LoaderCircleIcon, PencilIcon, RefreshCwIcon } f
 
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { ProviderLogo } from "@/components/provider-logo"
+import { ProviderLogo } from "@/components/brand/provider-logo"
 import {
   Dialog,
   DialogContent,

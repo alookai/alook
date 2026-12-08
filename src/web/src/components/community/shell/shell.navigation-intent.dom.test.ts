@@ -40,12 +40,12 @@ vi.mock("@/hooks/community/use-running-owned-bots", () => ({
 }))
 vi.mock("@/components/brand/alook-loading/alook-loading", () => ({ AlookLoading: () => null }))
 vi.mock("./server-sidebar-slot", () => ({ ServerSidebarSlot: () => null }))
-vi.mock("./server-rail", () => ({
+vi.mock("./rail/server-rail", () => ({
   ServerRail: ({ onHome }: { onHome: () => void }) => createElement("button", {
     onClick: onHome,
   }, "New destination"),
 }))
-vi.mock("./user-bar", () => ({
+vi.mock("./user-bar/user-bar", () => ({
   UserBar: ({ onInboxOpenChange, inboxOpen }: {
     onInboxOpenChange: (open: boolean) => void
     inboxOpen: boolean
@@ -54,7 +54,7 @@ vi.mock("./user-bar", () => ({
     "aria-expanded": inboxOpen,
   }, "Inbox"),
 }))
-vi.mock("./community-inbox-popover", () => ({ InboxPopover: () => null }))
+vi.mock("./inbox/community-inbox-popover", () => ({ InboxPopover: () => null }))
 vi.mock("./shell-frame-overlays", () => ({ ShellFrameOverlays: () => null }))
 vi.mock("./community-pending-frame", () => ({
   CommunityPendingFrame: () => createElement("div", { role: "status" },
@@ -63,8 +63,8 @@ vi.mock("./community-pending-frame", () => ({
     createElement("input", { "aria-label": "Draft input" }),
   ),
 }))
-vi.mock("@/components/community/channels/channel-sidebar", () => ({ ChannelSidebarSkeleton: () => null }))
-vi.mock("@/components/community/channels/dm-sidebar", () => ({
+vi.mock("@/components/community/channels/sidebar/channel-sidebar", () => ({ ChannelSidebarSkeleton: () => null }))
+vi.mock("@/components/community/channels/dm/dm-sidebar", () => ({
   DmSidebar: () => null,
   DmSidebarSkeleton: () => null,
 }))

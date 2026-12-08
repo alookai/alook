@@ -11,7 +11,7 @@ import { captureCommunityLiveSnapshotToken, publishCommunityForumFeed, publishCo
 import { useCanonicalChannelsById, useCanonicalMessagesById, useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
 import { forumFeedWindow, normalizeThreadResources } from "@/lib/community/channels/forum-feed-window"
 import { mapForumFeedPages } from "@/hooks/community/use-forum-feed"
-import { ForumView } from "@/components/community/channels/forum-view"
+import { ForumView } from "@/components/community/channels/forum/forum-view"
 import { tid } from "@/lib/community/testids"
 
 const fixtures: ReturnType<typeof createCommunitySqliteDb>[] = []

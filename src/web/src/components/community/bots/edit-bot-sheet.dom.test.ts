@@ -117,7 +117,7 @@ vi.mock("@/components/ui/alert-dialog", () => {
   }
 })
 
-vi.mock("@/components/provider-logo", () => ({
+vi.mock("@/components/brand/provider-logo", () => ({
   ProviderLogo: () => require("react").createElement("span", { "data-mock": "provider-logo" }),
 }))
 

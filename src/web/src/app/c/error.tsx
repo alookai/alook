@@ -1,6 +1,6 @@
 "use client";
 
-import { ErrorContent } from "@/components/error-content";
+import { ErrorContent } from "@/components/layout/error-content";
 import { NATIVE_APP_HOME_PATH } from "@/lib/native-app-routes";
 
 export default function CommunityError({

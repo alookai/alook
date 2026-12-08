@@ -8,7 +8,7 @@ const AgentHelpGallery = dynamic(
 AgentHelpGallery.displayName = "AgentHelpGallery"
 import { BotMembershipsSheet } from "./bot-memberships-sheet"
 import { BotWebhooksSheet } from "./bot-webhooks-sheet"
-import { BotActivityModal } from "./bot-activity-modal"
+import { BotActivityModal } from "./bot-activity-dialog"
 import { BugReportDialog } from "./bug-report-dialog"
 import { CreateBotSheet } from "./create-bot-sheet"
 import { EditBotSheet } from "./edit-bot-sheet"

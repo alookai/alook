@@ -26,9 +26,9 @@ import {
   normalizeCommunityHref,
 } from "@/lib/community/navigation/community-route"
 import { useBreakpoint } from "@/hooks/use-mobile"
-import { ForumPostCountsProvider } from "@/components/community/channels/forum-post-count"
+import { ForumPostCountsProvider } from "@/components/community/channels/forum/forum-post-count"
 import { ServerFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
-import { ChannelSidebarRevealBoundary } from "@/components/community/channels/channel-sidebar-tree-owner"
+import { ChannelSidebarRevealBoundary } from "@/components/community/channels/sidebar/channel-sidebar-tree-owner"
 import { useServerSettingsEditor } from "@/components/community/settings/server-settings-editor"
 import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop"
 

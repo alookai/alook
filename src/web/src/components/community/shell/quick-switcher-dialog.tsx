@@ -17,7 +17,7 @@ import {
   Users,
   X,
 } from "@/components/icons/lucide"
-import { Avatar } from "@/components/community/avatar"
+import { Avatar } from "@/components/community/community-avatar"
 import { EntityIcon } from "@/components/community/entity-icon"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
 import { ServerIcon } from "@/components/community/server-icon"

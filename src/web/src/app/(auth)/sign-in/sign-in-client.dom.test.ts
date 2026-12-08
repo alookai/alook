@@ -88,10 +88,10 @@ vi.mock("./social-sign-in", () => ({
     })
   },
 }))
-vi.mock("@/components/gradient-background", () => ({
+vi.mock("@/components/brand/gradient-background", () => ({
   GradientBackground: () => null,
 }))
-vi.mock("@/components/logo", () => ({
+vi.mock("@/components/brand/logo", () => ({
   Logo: () => null,
 }))
 vi.mock("@/components/home/landing-shell-motion", () => ({
@@ -100,7 +100,7 @@ vi.mock("@/components/home/landing-shell-motion", () => ({
 vi.mock("@/components/home/landing-shell-motion.module.css", () => ({
   default: {},
 }))
-vi.mock("@/components/typewriter-visual", () => ({
+vi.mock("@/components/brand/typewriter-visual", () => ({
   TypewriterVisual: () => createElement("div", { "data-testid": "mobile-typewriter-stub" }),
 }))
 

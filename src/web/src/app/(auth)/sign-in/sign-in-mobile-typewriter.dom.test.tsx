@@ -2,7 +2,7 @@ import { createElement } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen } from "@/test/react-dom-harness"
 
-vi.mock("@/components/typewriter-visual", () => ({
+vi.mock("@/components/brand/typewriter-visual", () => ({
   TypewriterVisual: ({ className }: { className?: string }) =>
     createElement("div", { "data-testid": "typewriter-visual-stub", className }),
 }))

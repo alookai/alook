@@ -26,7 +26,7 @@ vi.mock("@/components/avatar", () => ({
     return React.createElement("mock-avatar")
   },
 }))
-vi.mock("@/components/provider-logo", () => ({
+vi.mock("@/components/brand/provider-logo", () => ({
   ProviderLogo: (props: unknown) => {
     mocks.provider(props)
     return React.createElement("mock-provider")

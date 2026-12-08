@@ -1,5 +1,5 @@
 import source0 from "../../ui/confirm-dialog.tsx?raw"
-import source1 from "../bots/bot-activity-modal.tsx?raw"
+import source1 from "../bots/bot-activity-dialog.tsx?raw"
 import source2 from "./appearance-settings.tsx?raw"
 import source3 from "./server-settings.tsx?raw"
 import source4 from "./user-settings.tsx?raw"

@@ -261,7 +261,7 @@
       ]
     },
     {
-      "root": "src/web/src/components/community/messages/open-artifact-sheet.tsx",
+      "root": "src/web/src/components/community/messages/media/open-artifact-sheet.tsx",
       "linux_suites": [
         "page-host"
       ]
@@ -288,7 +288,7 @@
         "name": "auth",
         "prefixes": [
           "src/web/src/app/(auth)/",
-          "src/web/src/components/authenticated-context-menu-boundary",
+          "src/web/src/components/runtime/authenticated-context-menu-boundary",
           "src/web/src/lib/native-oauth"
         ],
         "specs": [
@@ -320,10 +320,7 @@
       {
         "name": "server-rail",
         "prefixes": [
-          "src/web/src/components/community/shell/server-rail",
-          "src/web/src/components/community/shell/offline-machine-rail-alert",
-          "src/web/src/components/community/shell/rail-",
-          "src/web/src/components/community/shell/sortable-server",
+          "src/web/src/components/community/shell/rail/",
           "src/web/src/hooks/community/use-offline-machines-with-active-bots",
           "src/web/src/hooks/community/use-server-rail-active-tab"
         ],
@@ -341,9 +338,7 @@
         "name": "shell-layout",
         "prefixes": [
           "src/web/src/components/community/shell/community-shell-layout",
-          "src/web/src/components/community/shell/community-inbox",
-          "src/web/src/components/community/shell/inbox-",
-          "src/web/src/components/community/shell/use-shell-inbox",
+          "src/web/src/components/community/shell/inbox/",
           "src/web/src/components/community/shell/desktop-sidebar"
         ],
         "specs": [
@@ -362,10 +357,10 @@
       {
         "name": "channels",
         "prefixes": [
-          "src/web/src/components/community/channels/dm-",
+          "src/web/src/components/community/channels/dm/",
+          "src/web/src/components/community/channels/sidebar/",
           "src/web/src/components/community/channels/text-channel",
           "src/web/src/components/community/channels/channel-",
-          "src/web/src/components/community/channels/group-dm",
           "src/web/src/components/community/group-dm-avatar"
         ],
         "specs": [
@@ -416,7 +411,7 @@
       {
         "name": "user-bar",
         "prefixes": [
-          "src/web/src/components/community/shell/user-bar",
+          "src/web/src/components/community/shell/user-bar/",
           "src/web/src/components/community/shell/use-user-bar"
         ],
         "specs": [
@@ -444,8 +439,7 @@
       {
         "name": "forum",
         "prefixes": [
-          "src/web/src/components/community/channels/create-forum-thread",
-          "src/web/src/components/community/channels/forum-",
+          "src/web/src/components/community/channels/forum/",
           "src/web/src/hooks/community/use-forum-",
           "src/web/src/lib/community/forum-",
           "src/web/src/lib/community/channels/forum-",
@@ -492,8 +486,8 @@
       }
     ],
     "full_prefixes": [
-      "src/web/src/components/community/messages/message-list",
-      "src/web/src/components/community/messages/message-channel-controller",
+      "src/web/src/components/community/messages/list/message-list",
+      "src/web/src/components/community/messages/list/message-channel-controller",
       "src/web/src/app/api/community/channels/[id]/messages/",
       "src/web/src/app/api/community/messages/"
     ]

@@ -16,12 +16,12 @@ import { useUiHandlers } from "@/stores/community"
 import { useServers } from "@/hooks/community/use-servers"
 import { useFolders } from "@/hooks/community/use-folders"
 import { normalizeCommunityHref, resolveCommunityCheckpointPlan } from "@/lib/community/navigation/community-route"
-import { initialUserBarExtensionState } from "./user-bar-extension-state"
+import { initialUserBarExtensionState } from "./user-bar/user-bar-extension-state"
 import { tid } from "@/lib/community/testids"
 import { CommunityRouteContext } from "./community-route-context"
 import { ShellFrame } from "./shell-frame"
 import { ShellFrameView } from "./shell-frame-view"
-import { ServerRail } from "./server-rail"
+import { ServerRail } from "./rail/server-rail"
 
 const counters = vi.hoisted(() => ({
   runningOwnedBotsCalls: 0,
@@ -104,8 +104,8 @@ vi.mock("@/lib/community-db/projections", async (importOriginal) => {
   }
 })
 
-vi.mock("./use-server-rail-dnd", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./use-server-rail-dnd")>()
+vi.mock("./rail/use-server-rail-dnd", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./rail/use-server-rail-dnd")>()
   const OriginalBinding = actual.RailDndBinding
   return {
     ...actual,
@@ -116,8 +116,8 @@ vi.mock("./use-server-rail-dnd", async (importOriginal) => {
   }
 })
 
-vi.mock("./server-rail", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./server-rail")>()
+vi.mock("./rail/server-rail", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./rail/server-rail")>()
   const Original = actual.ServerRail
   const Tracked = memo(function TrackedServerRail(props: Parameters<typeof Original>[0]) {
     counters.serverRailRenders += 1
@@ -126,8 +126,8 @@ vi.mock("./server-rail", async (importOriginal) => {
   return { ...actual, ServerRail: Tracked }
 })
 
-vi.mock("./user-bar", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./user-bar")>()
+vi.mock("./user-bar/user-bar", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./user-bar/user-bar")>()
   const Original = actual.UserBar
   const Tracked = memo(function TrackedUserBar(props: Parameters<typeof Original>[0]) {
     counters.userBarRenders += 1

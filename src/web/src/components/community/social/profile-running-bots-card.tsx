@@ -3,7 +3,7 @@
 import { useId } from "react"
 import { Bot, ChevronRight } from "@/components/icons/lucide";
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Avatar } from "../avatar"
+import { Avatar } from "../community-avatar"
 import {
   useRunningOwnedBots,
   type RunningOwnedBot,

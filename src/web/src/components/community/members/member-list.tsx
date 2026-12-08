@@ -38,7 +38,7 @@ import {
   type CommunityRole as Role,
 } from "@alook/shared"
 import { MemberIdentityRow } from "./member-identity-row"
-import { VirtualRows } from "../messages/virtual-cursor-list"
+import { VirtualRows } from "../messages/list/virtual-cursor-list"
 
 type ManageConfirm = { kind: "leave" | "remove"; memberId: string }
 

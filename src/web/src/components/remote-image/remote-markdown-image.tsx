@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Download, ImageOff } from "@/components/icons/lucide";
-import { FileDownloadButton } from "@/components/file-download-button"
+import { FileDownloadButton } from "@/components/runtime/file-download-button"
 import { cn } from "@/lib/utils"
 import { useShareImageSource } from "./share-image-context"
 import { useRemoteImageAttempt } from "./remote-image-attempt"

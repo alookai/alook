@@ -4,7 +4,7 @@ import { USE_SERVER_DEFAULT } from "@alook/shared"
 import { fn } from "storybook/test"
 import { PreviewCommunityShell } from "../../preview/community-shell"
 import { TextChannelSurface } from "@/components/community/channels/text-channel-surface"
-import { ForumChannelSurface } from "@/components/community/channels/forum-channel-surface"
+import { ForumChannelSurface } from "@/components/community/channels/forum/forum-channel-surface"
 import { ThreadChannelSurface } from "@/components/community/channels/thread-channel-surface"
 import { fixtureMessages } from "../../preview/read-fixtures"
 

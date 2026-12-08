@@ -15,7 +15,7 @@ import {
   copyMessageExternalLink,
   openMessageExternalLink,
   type MessageExternalLinkTarget,
-} from "./message-external-link"
+} from "./markdown/message-external-link"
 
 type MessageOverlayPointAnchor = {
   getBoundingClientRect: () => DOMRect

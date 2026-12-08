@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef } from "react"
 import { formatHandle } from "@alook/shared"
 import type { Member } from "@/lib/community/models/people"
 import { useLatestRef } from "@/hooks/use-latest-ref"
-import type { ComposerHandle, ComposerMention } from "./composer"
+import type { ComposerHandle, ComposerMention } from "./composer/composer"
 
 type MentionIdentity = Pick<Member, "id" | "userId" | "name" | "discriminator">
 

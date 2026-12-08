@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useState, useCallback } from 'react';
 import { delayRender, continueRender } from 'remotion';
-import { ComposerView } from '@/components/community/messages/composer-view';
-import { useComposerController } from '@/components/community/messages/use-composer-controller';
+import { ComposerView } from '@/components/community/messages/composer/composer-view';
+import { useComposerController } from '@/components/community/messages/composer/use-composer-controller';
 import { rankMentionItems, EMPTY_MENTION_STATE } from '@/lib/community/messages/mention-extension';
 import type { Member } from '@/lib/community/models/people';
 const avatarSource=(name:string)=>`avatar:beam:${name.toLowerCase()}`;

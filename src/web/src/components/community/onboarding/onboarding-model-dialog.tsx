@@ -3,7 +3,7 @@
 import type { CommunityMachineRuntime } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { ProviderLogo } from "@/components/provider-logo"
+import { ProviderLogo } from "@/components/brand/provider-logo"
 import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, OnboardingProgress } from "./onboarding-surface"
 import { ModelField } from "../bots/model-field"

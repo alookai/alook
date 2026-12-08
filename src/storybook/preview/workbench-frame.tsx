@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from "react"
 import { useTheme } from "next-themes"
-import { ThemeProvider } from "../../web/src/components/theme-provider"
+import { ThemeProvider } from "../../web/src/components/theme/theme-provider"
 import { TooltipProvider } from "../../web/src/components/ui/tooltip"
 import { DEFAULT_THEME_PACK_ID, THEME_MODE_ATTR, THEME_PACK_ATTR } from "../../web/src/lib/theme/registry"
 import theme from "../../web/src/components/brand/technostalgia.module.css"

@@ -8,12 +8,12 @@ vi.mock("@/components/community/shell/community-pending-frame", () => ({
     "data-href": href,
   }),
 }))
-vi.mock("@/components/community/channels/dm-loading-frame", () => ({
+vi.mock("@/components/community/channels/dm/dm-loading-frame", () => ({
   DmLoadingFrame: () => createElement("div", { "data-testid": "dm-loading-frame" }),
 }))
 
 import { CommunityPendingFrame } from "@/components/community/shell/community-pending-frame"
-import { DmLoadingFrame } from "@/components/community/channels/dm-loading-frame"
+import { DmLoadingFrame } from "@/components/community/channels/dm/dm-loading-frame"
 const MeLoading = () => createElement(CommunityPendingFrame, { href: "/c/me" })
 const FriendsLoading = () => createElement(CommunityPendingFrame, { href: "/c/me/friends" })
 const MachinesLoading = () => createElement(CommunityPendingFrame, { href: "/c/me/machines" })

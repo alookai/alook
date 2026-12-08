@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { attachmentAspectRatio, attachmentImageFrameStyle } from "./attachment-layout"
+import { attachmentAspectRatio, attachmentImageFrameStyle } from "./media/attachment-layout"
 
 // Reserves the correct CSS aspect-ratio box for an image attachment before
 // it decodes, mirroring the pattern the embed-image `<img>` already uses.

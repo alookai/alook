@@ -9,9 +9,9 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Reac
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { TypewriterVisual } from "@/components/typewriter-visual";
+import { TypewriterVisual } from "@/components/brand/typewriter-visual";
 import { trackLandingCtaClicked } from "@/lib/analytics";
-import { GithubOutboundLink } from "@/components/github-outbound-link";
+import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 import { HeroScrollCue } from "./hero-scroll-cue";
 import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo";
 

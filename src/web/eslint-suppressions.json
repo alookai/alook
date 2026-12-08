@@ -39,7 +39,7 @@
       "count": 2
     }
   },
-  "src/components/community/bots/bot-activity-modal.tsx": {
+  "src/components/community/bots/bot-activity-dialog.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2
     }
@@ -59,37 +59,37 @@
       "count": 2
     }
   },
-  "src/components/community/channels/channel-sidebar.tsx": {
+  "src/components/community/channels/sidebar/channel-sidebar.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
     }
   },
-  "src/components/community/channels/dm-header.tsx": {
+  "src/components/community/channels/dm/dm-header.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2
     }
   },
-  "src/components/community/channels/dm-sidebar.tsx": {
+  "src/components/community/channels/dm/dm-sidebar.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2
     }
   },
-  "src/components/community/channels/forum-post-item.tsx": {
+  "src/components/community/channels/forum/forum-post-item.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 4
     }
   },
-  "src/components/community/channels/forum-post-list.tsx": {
+  "src/components/community/channels/forum/forum-post-list.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
     }
   },
-  "src/components/community/channels/forum-view.tsx": {
+  "src/components/community/channels/forum/forum-view.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 3
     }
   },
-  "src/components/community/channels/post-tag-dialog.tsx": {
+  "src/components/community/channels/forum/post-tag-dialog.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 4
     }
@@ -104,12 +104,12 @@
       "count": 2
     }
   },
-  "src/components/community/messages/code-preview.tsx": {
+  "src/components/community/messages/media/code-preview.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
     }
   },
-  "src/components/community/messages/composer-view.tsx": {
+  "src/components/community/messages/composer/composer-view.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2
     }
@@ -119,12 +119,12 @@
       "count": 8
     }
   },
-  "src/components/community/messages/message-body-view.tsx": {
+  "src/components/community/messages/markdown/message-body-view.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
     }
   },
-  "src/components/community/messages/message-body.tsx": {
+  "src/components/community/messages/markdown/message-body.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
     }
@@ -219,37 +219,37 @@
       "count": 1
     }
   },
-  "src/components/community/shell/inbox-inline-reply.tsx": {
+  "src/components/community/shell/inbox/inbox-inline-reply.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
     }
   },
-  "src/components/community/shell/rail-folder.tsx": {
+  "src/components/community/shell/rail/rail-folder.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2
     }
   },
-  "src/components/community/shell/server-rail-drag-preview.tsx": {
+  "src/components/community/shell/rail/server-rail-drag-preview.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2
     }
   },
-  "src/components/community/shell/server-rail.tsx": {
+  "src/components/community/shell/rail/server-rail.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 8
     }
   },
-  "src/components/community/shell/sortable-server.tsx": {
+  "src/components/community/shell/rail/sortable-server.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2
     }
   },
-  "src/components/community/shell/use-server-rail-dnd.tsx": {
+  "src/components/community/shell/rail/use-server-rail-dnd.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
     }
   },
-  "src/components/community/shell/user-bar.tsx": {
+  "src/components/community/shell/user-bar/user-bar.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 3
     }
@@ -299,7 +299,7 @@
       "count": 1
     }
   },
-  "src/components/public-layout.tsx": {
+  "src/components/layout/public-layout.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 12
     }

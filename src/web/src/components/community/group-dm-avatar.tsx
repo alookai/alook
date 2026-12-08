@@ -1,7 +1,7 @@
 "use client"
 
 import { Users } from "@/components/icons/lucide"
-import { Avatar } from "./avatar"
+import { Avatar } from "./community-avatar"
 import type { GroupDmMemberPreview } from "@/lib/community/models/people"
 import { cn } from "@/lib/utils"
 

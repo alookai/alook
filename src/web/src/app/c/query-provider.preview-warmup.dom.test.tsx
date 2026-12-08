@@ -19,8 +19,8 @@ import {
 } from "@/lib/community/media/video-preview-cache"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
-import { HtmlAttachmentPreview } from "@/components/community/messages/html-attachment-preview"
-import { VideoAttachmentBlock } from "@/components/community/messages/video-attachment-block"
+import { HtmlAttachmentPreview } from "@/components/community/messages/media/html-attachment-preview"
+import { VideoAttachmentBlock } from "@/components/community/messages/media/video-attachment-block"
 import { tid } from "@/lib/community/testids"
 import type { FileAttachment } from "@/lib/community/models/message"
 

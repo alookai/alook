@@ -1,5 +1,5 @@
 import type React from "react"
-import { Avatar } from "../avatar"
+import { Avatar } from "../community-avatar"
 import type { Presence } from "@/lib/community/models/people"
 import { cn } from "@/lib/utils"
 

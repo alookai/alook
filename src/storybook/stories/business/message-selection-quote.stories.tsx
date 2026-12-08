@@ -3,12 +3,12 @@ import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import { expect, waitFor } from "storybook/test"
 import { messagePreviewText } from "@alook/shared"
 import { AccountFixtures } from "../../preview/business-fixtures"
-import { Composer, type ComposerHandle } from "@/components/community/messages/composer"
+import { Composer, type ComposerHandle } from "@/components/community/messages/composer/composer"
 import {
   ConversationFooterShell,
   ConversationFooterSlotProvider,
-} from "@/components/community/messages/conversation-footer-shell"
-import { MessageList } from "@/components/community/messages/message-list"
+} from "@/components/community/messages/composer/conversation-footer-shell"
+import { MessageList } from "@/components/community/messages/list/message-list"
 import { MessagePaneNavigationProvider } from "@/components/community/messages/message-pane-navigation"
 import {
   buildTextSelectionQuote,

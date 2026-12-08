@@ -13,9 +13,9 @@ import { communityKeys } from "@/lib/query-keys"
 import { tid } from "@/lib/community/testids"
 import { friendsPresenceQueryFn } from "@/hooks/community/use-friends"
 import { usePresence } from "@/hooks/community/use-server-panels"
-import { DmHeader } from "./dm-header"
+import { DmHeader } from "./dm/dm-header"
 import { FollowingBotsTray } from "./channel-following-bots"
-import { useGroupDmView } from "./use-group-dm-view"
+import { useGroupDmView } from "./dm/use-group-dm-view"
 import { MemberList } from "../members/member-list"
 
 const apiFetchMock = vi.hoisted(() => vi.fn())
