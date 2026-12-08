@@ -29,7 +29,7 @@ import { GradientBackground } from "@/components/gradient-background"
 import { Logo } from "@/components/logo"
 import { DEV_PASSWORD } from "@alook/shared/constants"
 import { isTauri } from "@alook/shared/mode"
-import { ArrowLeft, Check, CircleCheck, Mail } from "lucide-react"
+import { ArrowLeft, CircleCheck, Mail } from "lucide-react"
 
 const LazySignInProductGallery = lazy(() =>
   import("./sign-in-gallery").then((module) => ({
@@ -441,33 +441,20 @@ function SignInForm({
                   </Button>
                   {isEmailLastUsed ? <span id="last-used-email-badge" data-testid="last-used-email" className="pointer-events-none absolute -top-2 right-3 rounded-md border border-border bg-background px-1.5 text-[10px] leading-4 font-medium text-muted-foreground">Last used</span> : null}
                 </div>
-                <ul
+                <p
                   aria-label="What to expect"
-                  className="space-y-1.5 pt-1 text-left text-xs leading-snug text-muted-foreground"
+                  className="pt-1 text-center text-xs leading-relaxed text-muted-foreground"
                 >
-                  <li className="flex items-start gap-2">
-                    <Check className="mt-0.5 size-3.5 shrink-0 text-foreground/70" aria-hidden="true" />
-                    <span>Free starter with 3 bots included — no credit card required.</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <Check className="mt-0.5 size-3.5 shrink-0 text-foreground/70" aria-hidden="true" />
-                    <span>
-                      Open-source local daemon — no automatic file sync.{" "}
-                      <a
-                        href="/security"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="rounded-xs underline underline-offset-3 transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                      >
-                        Security
-                      </a>
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <Check className="mt-0.5 size-3.5 shrink-0 text-foreground/70" aria-hidden="true" />
-                    <span>On mobile? Sign in to explore now and connect your computer later.</span>
-                  </li>
-                </ul>
+                  Free to start, no card required. Your AI agents and files stay on your computer.{" "}
+                  <a
+                    href="/security"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-xs underline underline-offset-3 transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  >
+                    Security
+                  </a>
+                </p>
                 <SignInTermsNotice />
               </FieldGroup>
             </div>

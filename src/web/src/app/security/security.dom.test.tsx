@@ -9,7 +9,7 @@ vi.mock("./security.module.css", () => ({
 describe("SecurityPage", () => {
   it("documents local execution boundary, local PII filters, access controls, and self-hosting", () => {
     render(<SecurityPage />)
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Your code stays on your machine.")
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Your files stay on your machine.")
     expect(screen.getByText(/No automatic file sync/)).toBeInTheDocument()
     expect(screen.getByText(/Local daemon filters PII/)).toBeInTheDocument()
     expect(screen.getByText(/Raw matched secrets are never uploaded/)).toBeInTheDocument()

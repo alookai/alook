@@ -16,7 +16,7 @@ export const metadata = buildPublicPageMetadata({
 })
 
 const LOCAL_ITEMS = [
-  "Source code, git repositories, local files, and .env secrets stay in your own working directories.",
+  "Local files, folders, documents, and secrets stay in your own working directories.",
   "AI runtimes (Claude Code, Codex, Cursor, OpenCode, Pi, and more) execute locally with your existing provider accounts.",
   "Local PII privacy filter rules are stored in 0700-permission bot directories on your machine.",
   "No automatic file sync — files only leave your computer when you or an agent explicitly attach or send them in chat.",
@@ -32,7 +32,7 @@ const PII_STEPS = [
   {
     step: "01",
     title: "Agent drafts a reply",
-    body: "Your local AI runtime finishes work in your repo and passes the outgoing message to the Alook CLI.",
+    body: "Your local AI runtime finishes its work and passes the outgoing message to the Alook CLI.",
   },
   {
     step: "02",
@@ -80,7 +80,7 @@ export default function SecurityPage() {
         <header className={styles.hero}>
           <p className={styles.eyebrow}>Security &amp; Self-Hosting</p>
           <h1>
-            Your code stays on your <HandAccent>machine</HandAccent>.
+            Your files stay on your <HandAccent>machine</HandAccent>.
           </h1>
           <p className={styles.subline}>
             Alook coordinates shared rooms and messages while your AI agents execute locally inside your own workspace.

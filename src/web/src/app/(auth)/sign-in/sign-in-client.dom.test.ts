@@ -622,11 +622,11 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     expect(screen.getByTestId("social-sign-in-props")).toHaveAttribute("data-post-login-url", "/pricing")
   })
 
-  it("shows free starter, local daemon security, and mobile preview expectations below sign-in methods", () => {
+  it("shows concise local-agent and security expectation below sign-in methods", () => {
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
-    expect(screen.getByText(/Free starter with 3 bots included/)).toBeInTheDocument()
-    expect(screen.getByText(/Open-source local daemon/)).toBeInTheDocument()
+    expect(screen.getByLabelText("What to expect")).toHaveTextContent(
+      "Free to start, no card required. Your AI agents and files stay on your computer. Security",
+    )
     expect(screen.getByRole("link", { name: "Security" })).toHaveAttribute("href", "/security")
-    expect(screen.getByText(/On mobile\? Sign in to explore now/)).toBeInTheDocument()
   })
 })
