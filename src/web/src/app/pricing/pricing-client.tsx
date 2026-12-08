@@ -2,18 +2,23 @@
 
 /* eslint-disable @next/next/no-location-assign-relative-destination -- Product entrances require a new document to unload public tracking. */
 
-import { Suspense, useEffect, useRef, type ReactNode, type RefObject } from "react"
+import { lazy, Suspense, useEffect, useRef, type ReactNode, type RefObject } from "react"
 import { useSearchParams } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
-import { PublicPricingSchema, type PublicPricing, type BillingOffer } from "@alook/shared"
+import { PublicPricingSchema, type PublicPricing, type BillingOffer } from "@alook/shared/billing"
 import { useSession } from "@/lib/auth-client"
 import { apiFetch } from "@/lib/api/client"
-import { useBilling } from "@/hooks/community/use-billing"
+import { usePublicBilling } from "@/hooks/billing/use-public-billing"
 import { PublicQueryProvider, useApplicationOwner } from "@/lib/application-owner"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { FounderPlanChangeDialog } from "@/components/community/billing/founder-plan-change-dialog"
 import { trackLandingCtaClicked, toAnalyticsCurrentPlan, toAnalyticsPlanId, trackPricingCtaClick, trackPricingView, type PricingCtaAction } from "@/lib/analytics"
 import { PricingDetails, PricingFrame } from "./pricing-view"
+
+const LazyFounderPlanChangeDialog = lazy(() =>
+  import("@/components/community/billing/founder-plan-change-dialog").then((module) => ({
+    default: module.FounderPlanChangeDialog,
+  })),
+)
 
 function SelectedPlanMessage({ offer, fallback }: {
   offer: (plan: string) => BillingOffer | undefined
@@ -37,7 +42,7 @@ function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef
     retry: false,
   })
   const owner = useApplicationOwner()
-  const billing = useBilling(null, signedIn, owner)
+  const billing = usePublicBilling(signedIn, owner)
   const summary = signedIn ? billing.data : undefined
   const [founderOfferId, setFounderOfferId] = useAtom(useCreateAtom<string | null>(null))
   const founderOffer = summary?.offers.find((offer) => offer.priceId === founderOfferId) ?? null
@@ -109,13 +114,17 @@ function PricingContent({ signedIn, sessionPending, sessionError, viewTrackedRef
   }
   return <>
     <PricingDetails controller={{ catalog: catalog.data, offer, disabled, label, choose, message, error, retry }} />
-    <FounderPlanChangeDialog offer={founderOffer} busy={billing.isBusy} confirmDisabled={founderOffer ? disabled(founderOffer.plan.id) : true} onCancel={() => setFounderOffer(null)} onConfirm={() => {
-      if (!founderOffer || disabled(founderOffer.plan.id)) return
-      const current = paymentOffer(founderOffer.plan.id)
-      if (!current || current.priceId !== founderOffer.priceId) { setFounderOffer(null); return }
-      setFounderOffer(null)
-      void billing.checkout(current.priceId, true, "pricing_page")
-    }} />
+    {founderOffer ? (
+      <Suspense fallback={null}>
+        <LazyFounderPlanChangeDialog offer={founderOffer} busy={billing.isBusy} confirmDisabled={disabled(founderOffer.plan.id)} onCancel={() => setFounderOffer(null)} onConfirm={() => {
+          if (disabled(founderOffer.plan.id)) return
+          const current = paymentOffer(founderOffer.plan.id)
+          if (!current || current.priceId !== founderOffer.priceId) { setFounderOffer(null); return }
+          setFounderOffer(null)
+          void billing.checkout(current.priceId, true, "pricing_page")
+        }} />
+      </Suspense>
+    ) : null}
   </>
 }
 

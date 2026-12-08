@@ -1,4 +1,5 @@
-import { isSafeRedirectPath, nativeOauthProviderSchema } from "@alook/shared"
+import { isSafeRedirectPath } from "@alook/shared/safe-redirect"
+import { nativeOauthProviderSchema } from "@alook/shared/native-oauth"
 import { z } from "zod"
 
 export const nativeOauthSnapshotSchema = z.object({

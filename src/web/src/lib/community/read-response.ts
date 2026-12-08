@@ -1,7 +1,11 @@
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
+import { COMMUNITY_CONTRACT_HEADER } from "@alook/shared/community-contract"
 import {
-  COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, communityReadSchemas,
-  CommunityMessagePostedSchema, CommunityMessageReadSchema, CommunityConversationEntryReadSchema,
-} from "@alook/shared"
+  communityReadSchemas,
+  CommunityMessagePostedSchema,
+  CommunityMessageReadSchema,
+  CommunityConversationEntryReadSchema,
+} from "@alook/shared/community-resources"
 import { BusinessSchemaMismatch } from "@/lib/business-schema-lifecycle"
 
 export function communityReadTarget(path: string, method = "GET") {

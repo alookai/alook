@@ -16,8 +16,8 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/lib/product-analytics", () => ({ captureProductAnalytics: mocks.capture }))
-vi.mock("@alook/shared", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@alook/shared")>()),
+vi.mock("@alook/shared/mode", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@alook/shared/mode")>()),
   isTauri: () => mocks.tauri,
 }))
 vi.mock("@/lib/auth-client", () => ({ signIn: { social: mocks.social } }))

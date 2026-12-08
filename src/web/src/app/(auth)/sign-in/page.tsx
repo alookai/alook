@@ -1,6 +1,6 @@
 import { cookies } from "next/headers"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
-import { resolveMode } from "@alook/shared"
+import { resolveMode } from "@alook/shared/mode"
 import { resolveAppleAuthConfig } from "@/lib/apple-auth"
 import { LAST_LOGIN_METHOD_COOKIE, normalizeLoginMethod } from "@/lib/last-login-method"
 import SignInPageClient from "./sign-in-client"

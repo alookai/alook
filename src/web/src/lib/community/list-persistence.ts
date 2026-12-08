@@ -1,5 +1,6 @@
 import { z } from "zod"
-import { CommunityMachineIdentityCacheSchema, ReasoningEffortSchema } from "@alook/shared"
+import { CommunityMachineIdentityCacheSchema } from "@alook/shared/community-machine-resources"
+import { ReasoningEffortSchema } from "@alook/shared/schemas"
 
 const machineSchema = CommunityMachineIdentityCacheSchema.strip()
 const botSchema = z.object({ id: z.string(), machineId: z.string(), runtime: z.string(), modelName: z.string().nullable(), reasoningEffort: ReasoningEffortSchema.nullable(), runtimeConfigRevision: z.number() })

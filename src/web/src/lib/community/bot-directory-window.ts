@@ -1,5 +1,7 @@
 import { z } from "zod"
-import { BotAuditEventSchema, parseNameAndTag, type CommunityCollectionRows } from "@alook/shared"
+import { BotAuditEventSchema } from "@alook/shared/schemas"
+import { parseNameAndTag } from "@alook/shared/lib/discriminator"
+import type { CommunityCollectionRows } from "@alook/shared/community-cache"
 import { extractRefServerHandle } from "./channel-ref"
 import type { AuditKind } from "./models/audit"
 import { compareAuditEventsNewestFirst } from "./models/audit"

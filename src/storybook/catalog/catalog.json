@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 11,
-    "composition": 384,
+    "composition": 385,
     "environment": 15,
     "direct": 172,
     "nonvisual": 33
@@ -658,6 +658,7 @@
       "source": "src/web/src/app/(auth)/sign-in/sign-in-client.tsx",
       "application": "Web",
       "candidates": [
+        "LazySignInProductGallery",
         "ProductGallery",
         "SignInForm",
         "SignInPageClient"
@@ -682,6 +683,21 @@
       "examples": [
         {
           "story": "web-pages-sign-in--email-and-code",
+          "region": "Original sign-in client, email/code fields, terms notice, social controls and mobile artwork. Server/auth/navigation acceptance is not claimed."
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/app/(auth)/sign-in/sign-in-gallery.tsx",
+      "application": "Web",
+      "candidates": [
+        "SignInProductGallery"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-sign-in--page",
           "region": "Original sign-in client, email/code fields, terms notice, social controls and mobile artwork. Server/auth/navigation acceptance is not claimed."
         }
       ],
@@ -1403,6 +1419,7 @@
       "source": "src/web/src/app/pricing/pricing-client.tsx",
       "application": "Web",
       "candidates": [
+        "LazyFounderPlanChangeDialog",
         "PricingClient",
         "PricingContent",
         "PricingSession",

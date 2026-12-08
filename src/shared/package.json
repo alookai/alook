@@ -7,7 +7,16 @@
     ".": "./src/index.ts",
     "./crypto": "./src/utils/crypto.ts",
     "./business-schema-version": "./src/business-schema-version.ts",
+    "./automation": "./src/automation.ts",
+    "./community-cache": "./src/community-cache.ts",
     "./community-cli-contract": "./src/community-cli-contract.ts",
+    "./community-contract": "./src/community-contract.ts",
+    "./community-forum-sidebar": "./src/community-forum-sidebar.ts",
+    "./community-machine-resources": "./src/community-machine-resources.ts",
+    "./community-profile-reads": "./src/community-profile-reads.ts",
+    "./community-resources": "./src/community-resources.ts",
+    "./lib/sqlite-binary": "./src/lib/sqlite-binary.ts",
+    "./schemas": "./src/schemas.ts",
     "./constants": "./src/constants.ts",
     "./constants/community": "./src/constants/community.ts",
     "./logger": "./src/logger.ts",
@@ -21,7 +30,10 @@
     "./chat-syntax": "./src/lib/chat-syntax-plugin.ts",
     "./spoiler-syntax": "./src/lib/spoiler-syntax.ts",
     "./html-preview": "./src/lib/html-preview.ts",
-    "./redaction": "./src/lib/redaction.ts"
+    "./redaction": "./src/lib/redaction.ts",
+    "./billing": "./src/billing.ts",
+    "./native-oauth": "./src/lib/native-oauth-contract.ts",
+    "./safe-redirect": "./src/lib/safe-redirect.ts"
   },
   "scripts": {
     "knip": "knip",

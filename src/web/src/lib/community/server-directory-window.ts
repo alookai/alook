@@ -1,5 +1,7 @@
 import { z } from "zod"
-import { BUSINESS_SCHEMA_VERSION, CommunityChannelResourceSchema, categorySchema, serverSchema, type CommunityCollectionRows } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
+import { CommunityChannelResourceSchema } from "@alook/shared/community-resources"
+import { categorySchema, serverSchema, type CommunityCollectionRows } from "@alook/shared/community-cache"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 import { readCommunityCollectionRow } from "@/lib/community-db/write"

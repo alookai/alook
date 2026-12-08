@@ -1,7 +1,7 @@
 {
   "src/app/(auth)/sign-in/sign-in-client.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 6
+      "count": 4
     }
   },
   "src/app/(auth)/sign-in/social-sign-in.tsx": {

@@ -1,11 +1,11 @@
+import { isSafeRedirectPath } from "@alook/shared/safe-redirect"
 import {
-  isSafeRedirectPath,
   nativeOauthRegistrationSchema,
   nativeOauthProofSchema,
   nativeOauthExchangeSchema,
-  tauriInvoke,
   type NativeOauthProvider,
-} from "@alook/shared"
+} from "@alook/shared/native-oauth"
+import { tauriInvoke } from "@alook/shared/mode"
 import { z } from "zod"
 import { nativeOauthSnapshotSchema, type NativeOauthSnapshot } from "@/lib/native-oauth-schema"
 

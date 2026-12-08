@@ -11,8 +11,8 @@ const runtime = vi.hoisted(() => ({
   tauriInvoke: vi.fn(),
 }))
 
-vi.mock("@alook/shared", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@alook/shared")>()
+vi.mock("@alook/shared/mode", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared/mode")>()
   return {
     ...actual,
     isTauri: () => runtime.tauri,

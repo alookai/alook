@@ -14,6 +14,10 @@ vi.mock("@alook/shared", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@alook/shared")>()
   return { ...actual, ...sharedMocks }
 })
+vi.mock("@alook/shared/mode", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@alook/shared/mode")>()
+  return { ...actual, ...sharedMocks }
+})
 
 const snapshot = {
   attemptId: "a".repeat(43),

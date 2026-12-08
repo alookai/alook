@@ -1,4 +1,7 @@
-import { DM_SERVER, GROUP_SERVER, GROUP_DM_ID_RE, formatRef, parseNameAndTag, parseRef, type CommunityChannelResource, type CommunityServerResource } from "@alook/shared"
+import { DM_SERVER, GROUP_SERVER, formatRef, parseRef } from "@alook/shared/community-cli-contract"
+import { GROUP_DM_ID_RE } from "@alook/shared/constants/community"
+import { parseNameAndTag } from "@alook/shared/lib/discriminator"
+import type { CommunityChannelResource, CommunityServerResource } from "@alook/shared/community-resources"
 import type { CommunityUiHandlers } from "@/stores/community/ui-store"
 import type { CommunityWsStoreState } from "@/stores/community/ws-store"
 

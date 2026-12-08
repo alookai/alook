@@ -1,5 +1,6 @@
 import { z } from "zod"
-import { MAX_MEMBERS_PAGE_SIZE, MIN_SEARCH_LENGTH, type CommunityCollectionRows } from "@alook/shared"
+import { MAX_MEMBERS_PAGE_SIZE, MIN_SEARCH_LENGTH } from "@alook/shared/constants/community"
+import type { CommunityCollectionRows } from "@alook/shared/community-cache"
 import type { InfiniteData } from "@tanstack/react-query"
 import { auxiliaryWindowRetiredKeys, auxiliaryWindowScopeKey, MAX_PERSISTED_AUXILIARY_ROWS, MAX_PERSISTED_AUXILIARY_WINDOWS, type AuxiliaryReadReference } from "./auxiliary-window-contract"
 

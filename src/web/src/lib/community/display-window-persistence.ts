@@ -1,5 +1,7 @@
 import { z } from "zod"
-import { AutomationPermissionPolicySchema, BillingSummarySchema, PublicPricingSchema, type CommunityCollectionRows } from "@alook/shared"
+import { AutomationPermissionPolicySchema } from "@alook/shared/automation"
+import { BillingSummarySchema, PublicPricingSchema } from "@alook/shared/billing"
+import type { CommunityCollectionRows } from "@alook/shared/community-cache"
 import { auxiliaryWindowRetiredKeys, auxiliaryWindowScopeKey, MAX_PERSISTED_AUXILIARY_ROWS, type AuxiliaryReadReference } from "./auxiliary-window-contract"
 
 export type DisplayDomain = "community" | "application"
