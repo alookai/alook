@@ -83,6 +83,7 @@
   inset: -34px -34px -26px -34px;
   z-index: -1;
   pointer-events: none;
+  transform: translateZ(0);
   background: color-mix(in oklch, var(--background) 32%, rgb(24 20 15 / 0.1));
   backdrop-filter: blur(18px) saturate(92%);
   mask-image: radial-gradient(
@@ -92,6 +93,10 @@
     rgb(0 0 0 / 0.14) 87%,
     transparent 100%
   );
+}
+
+:global([data-alook-userbar-popover][data-inbox="true"][data-open]) > .cardHalo {
+  animation: alook-fade-in 180ms ease-out both;
 }
 
 @media (min-width: 640px) {
@@ -111,16 +116,26 @@
   background: rgb(0 0 0 / 0.52);
 }
 
+.mobileInboxSlot {
+  transition: max-height var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1));
+}
+
 .deckRoot {
   min-width: 0;
 }
 
 .deckDotsRow {
   min-width: 0;
+  transition:
+    min-height var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1)),
+    padding-top var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1)),
+    padding-bottom var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1)),
+    opacity var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 .deckContainer {
   padding: 72px 16px 4px;
+  transition: padding-top var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 @media (min-width: 640px) {
@@ -153,6 +168,7 @@
     max(0px, calc(var(--app-native-window-height, 100lvh) * 0.75 - 10.75rem)),
     max(10.5rem, calc(var(--inbox-max-height, calc(var(--app-overlay-safe-height, 100dvh) - 3.75rem)) - 10.5rem))
   );
+  transition: height var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1));
   touch-action: pan-y;
   overscroll-behavior: contain;
 }
@@ -184,7 +200,11 @@
 }
 
 :global([data-inbox-keyboard-expanded="true"]) .deckRoot[data-fanned="false"] .deckDotsRow {
-  display: none;
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  opacity: 0;
+  overflow: hidden;
 }
 
 @media (max-width: 639px) and (max-height: 560px) {
@@ -215,7 +235,11 @@
   }
 
   .deckRoot[data-fanned="false"] .deckDotsRow {
-    display: none;
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    opacity: 0;
+    overflow: hidden;
   }
 }
 
@@ -234,8 +258,8 @@
     --fan-r3: 7.8deg;
     --fan-s3: 0.86;
     height: min(
-      25.5rem,
-      max(12rem, calc(var(--app-overlay-safe-height, 100dvh) - 16rem))
+      36rem,
+      max(12rem, calc(var(--app-overlay-safe-height, 100dvh) - 22.5rem))
     );
   }
 }
@@ -274,7 +298,11 @@
   }
 
   .deckRoot[data-fanned="false"] .deckDotsRow {
-    display: none;
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    opacity: 0;
+    overflow: hidden;
   }
 }
 
@@ -294,6 +322,13 @@
   transform-origin: 50% 100%;
   backface-visibility: hidden;
   will-change: transform;
+}
+
+:where(.deckViewport[data-deck-phase="idle"]:not([data-deck-entering="true"])) .deckSlot:where(:not([data-deck-slot="0"])) {
+  transition:
+    transform var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1)),
+    opacity var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1)),
+    filter var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 .deckViewport[data-deck-phase="settling"] .deckSlot {
@@ -636,8 +671,8 @@
 :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="2"],
 :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-1"],
 :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="1"] {
-  transition: transform 190ms cubic-bezier(0.32, 0.72, 0, 1);
-  transform: translate3d(0, 8px, 0) scale(0.95) rotate(0deg) !important;
+  transition: transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
+  transform: translate3d(0, 6px, 0) scale(0.96) rotate(0deg) !important;
 }
 
 :global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="-3"],
@@ -651,14 +686,14 @@
 :global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="2"],
 :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-2"],
 :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="2"] {
-  transition-delay: 18ms;
+  transition-delay: 12ms;
 }
 
 :global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="-1"],
 :global([data-alook-userbar-popover][data-closed]) .deckSlot[data-deck-slot="1"],
 :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="-1"],
 :global(.community-user-bar-drawer[data-ending-style]) .deckSlot[data-deck-slot="1"] {
-  transition-delay: 36ms;
+  transition-delay: 24ms;
 }
 
 .deckCard {
@@ -834,17 +869,18 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .mobileInboxSlot,
   .deckContainer,
+  .deckViewport,
+  .deckDotsRow,
   .deckViewport[data-deck-phase="settling"] .deckSlot,
-  .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="-1"],
-  .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="1"],
-  .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="-2"],
-  .deckViewport[data-deck-phase="idle"] .deckSlot[data-deck-slot="2"],
+  .deckViewport[data-deck-phase="idle"] .deckSlot:not([data-deck-slot="0"]),
   :global([data-alook-userbar-popover][data-closed]) .deckSlot,
   :global(.community-user-bar-drawer[data-ending-style]) .deckSlot {
     transition: none;
   }
   .deckViewport[data-deck-entering="true"] .deckSlot,
+  :global([data-alook-userbar-popover][data-inbox="true"][data-open]) > .cardHalo,
   .deckCardPromote,
   .emptyPillReveal,
   .messagesReveal,

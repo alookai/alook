@@ -2684,16 +2684,11 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 }
 
 @keyframes alook-inbox-dock-out {
-  0% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1, 1);
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
   }
-  50% {
-    opacity: 0.85;
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(0, 22px, 0) scale(0.74, 0.54);
+  to {
+    transform: translate3d(0, 12px, 0) scale(0.92);
   }
 }
 
@@ -2897,13 +2892,16 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   animation: none;
 }
 
-[data-alook-userbar-popover][data-closed] {
-  animation: alook-userbar-morph-out 220ms cubic-bezier(0.32, 0.72, 0, 1) both;
+[data-alook-userbar-popover][data-closed]:not([data-inbox="true"]) {
+  animation: alook-userbar-morph-out 200ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 [data-alook-userbar-popover][data-inbox="true"][data-closed] {
-  transform-origin: 77% 100%;
-  animation: alook-inbox-dock-out 240ms cubic-bezier(0.32, 0.72, 0, 1) both;
+  animation: alook-reduced-fade-out 180ms ease-out both;
+}
+
+[data-alook-userbar-popover][data-inbox="true"][data-closed] > [data-alook-userbar-card] {
+  animation: alook-inbox-dock-out 180ms cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2932,9 +2930,13 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
 
   [data-alook-popup-motion]:not([data-alook-userbar-popover])[data-closed],
   [data-alook-profile-card-popover][data-closed],
-  [data-alook-userbar-popover][data-closed],
+  [data-alook-userbar-popover][data-closed]:not([data-inbox="true"]),
   [data-alook-userbar-popover][data-inbox="true"][data-closed] {
     animation: alook-reduced-fade-out 150ms ease-out both;
+  }
+
+  [data-alook-userbar-popover][data-inbox="true"][data-closed] > [data-alook-userbar-card] {
+    animation: none;
   }
 
   [data-alook-popup-motion][data-open] [data-alook-menu-items] > [data-slot*="item"] {

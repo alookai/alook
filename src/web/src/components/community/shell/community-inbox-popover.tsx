@@ -399,26 +399,33 @@ function UnreadDeckCard({
           data-slot="inbox-card-footer"
           className="min-w-0 shrink-0 px-3 pt-1 pb-3"
         >
-          <InboxReplyComposer
-            ref={composerRef}
-            channel={name}
-            channelId={channelId}
-            serverId={serverId}
-            parentChannelId={parentChannelId}
-            isPrivateChannel={isPrivateChannel}
-            viewerUserId={viewerUserId}
-            channelType={channelType}
-            context={mentionContext}
-            placeholder={replyPlaceholder ?? `Reply in /${name}…`}
-            inputTestId={tid.inboxReplyInput(channelId)}
-            sendTestId={tid.inboxReplySend(channelId)}
-            attachTestId={tid.inboxReplyAttach(channelId)}
-            fileInputTestId={tid.inboxReplyFileInput(channelId)}
-            replyingTo={replyingTo}
-            onCancelReply={handleCancelReply}
-            disabled={!isActive}
-            onSend={(content, nonce, options) => onReply(content, nonce, options)}
-          />
+          {isActive ? (
+            <InboxReplyComposer
+              ref={composerRef}
+              channel={name}
+              channelId={channelId}
+              serverId={serverId}
+              parentChannelId={parentChannelId}
+              isPrivateChannel={isPrivateChannel}
+              viewerUserId={viewerUserId}
+              channelType={channelType}
+              context={mentionContext}
+              placeholder={replyPlaceholder ?? `Reply in /${name}…`}
+              inputTestId={tid.inboxReplyInput(channelId)}
+              sendTestId={tid.inboxReplySend(channelId)}
+              attachTestId={tid.inboxReplyAttach(channelId)}
+              fileInputTestId={tid.inboxReplyFileInput(channelId)}
+              replyingTo={replyingTo}
+              onCancelReply={handleCancelReply}
+              disabled={false}
+              onSend={(content, nonce, options) => onReply(content, nonce, options)}
+            />
+          ) : (
+            <div
+              aria-hidden="true"
+              className="h-12 rounded-(--community-composer-top-radius) bg-muted ring-1 ring-border/40"
+            />
+          )}
         </div>
       )}
     </article>
@@ -1683,6 +1690,7 @@ export const InboxPopover = memo(function InboxPopover({
   onOpenPage,
   channelReadActions,
   surface = "desktop",
+  showBackdrop = true,
 }: {
   friendRequests?: Array<ActionableFriendRequest<InboxFriendRequest>>
   unreads: UnreadServer[]
@@ -1746,6 +1754,7 @@ export const InboxPopover = memo(function InboxPopover({
   onOpenPage?: (page: AlookPageOpenTarget) => void
   channelReadActions?: ReadonlyMap<string, InboxChannelReadAction>
   surface?: "desktop" | "mobile" | "extension"
+  showBackdrop?: boolean
 }) {
   const channelIds = useMemo(() => {
     const ids = new Set<string>()
@@ -1807,10 +1816,12 @@ export const InboxPopover = memo(function InboxPopover({
       }}
       className={cn(
         "pointer-events-none relative flex min-h-0 w-full flex-col justify-end gap-1",
-        surface === "desktop" && "max-h-160",
+        surface === "desktop" && "max-h-200",
       )}
     >
-      <div aria-hidden="true" data-slot="inbox-backdrop" className={styles.cardHalo} />
+      {showBackdrop && (
+        <div aria-hidden="true" data-slot="inbox-backdrop" className={styles.cardHalo} />
+      )}
       <TabsContent value="unreads" className="pointer-events-none flex min-h-0 w-full flex-col justify-end">
         <UnreadsTab
           friendRequests={friendRequests}

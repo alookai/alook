@@ -1419,8 +1419,11 @@ describe("InboxPopover inline reply in Unreads", () => {
       }))
 
       // Deck order: dm_1 (0) -> ch_text (1) -> ch_thread (2) -> ch_forum (3)
+      // Only the active card mounts a live TipTap InboxReplyComposer; rear cards render inert placeholders.
       expect(renderer.getByTestId(tid.inboxReplyInput("dm_1"))).toBeInTheDocument()
       expect(renderer.getByTestId(tid.inboxReplyAttach("dm_1"))).toBeInTheDocument()
+      expect(renderer.container.querySelectorAll('[data-slot="inbox-reply-composer"]')).toHaveLength(1)
+      expect(renderer.queryByTestId(tid.inboxReplyInput("ch_text"))).toBeNull()
 
       fireEvent.click(renderer.getByTestId(tid.inboxDeckNext))
       const composerWrap = renderer.getByTestId(tid.inboxReplyInput("ch_text"))

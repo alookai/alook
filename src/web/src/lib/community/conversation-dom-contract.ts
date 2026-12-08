@@ -74,7 +74,18 @@ export function rowMessageBody(wrapper: HTMLElement): HTMLElement | null {
   const candidate = row.firstElementChild as HTMLElement | null
   if (candidate?.hasAttribute(MESSAGE_ID_ATTR)) return candidate
   const key = row.dataset.messageRowKey
-  if (key && (key.startsWith("rail:") || key.startsWith("date:") || key.startsWith("new:") || key.startsWith("divider:"))) {
+  if (
+    key
+    && (
+      key.startsWith("rail:")
+      || key.startsWith("date:")
+      || key.startsWith("new:")
+      || key.startsWith("divider:")
+      || key.startsWith("pe:")
+      || key.startsWith("private-event-fold:")
+      || key.startsWith("bot-error-fold:")
+    )
+  ) {
     return null
   }
   return wrapper.querySelector<HTMLElement>(MESSAGE_ID_SELECTOR)

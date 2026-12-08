@@ -387,6 +387,7 @@ export function useTimelineReadObserver({
             }
           }
           if (checkBoundIdentityChanges(false)) return
+          if (removedElements.length === 0 && addedElements.length === 0) return
           for (const element of removedElements) unbind(element)
           for (const element of addedElements) bind(element)
           if (observerActive) {

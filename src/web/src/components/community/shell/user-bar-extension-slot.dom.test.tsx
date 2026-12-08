@@ -1,6 +1,6 @@
 import { createElement } from "react"
 import { describe, expect, it, vi } from "vitest"
-import { act, render } from "@/test/react-dom-harness"
+import { act, render, waitFor } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { UserBarExtensionSlot } from "./user-bar-extension-slot"
 import type { UserBarUpdateState } from "./user-bar-extension-state"
@@ -118,7 +118,7 @@ describe("UserBarExtensionSlot", () => {
       presentation: "popup",
     }))
     expect(slot.style.height).toBe("")
-    expect(slot.style.maxHeight).toContain("40rem")
+    expect(slot.style.maxHeight).toContain("50rem")
     expect(slot.style.maxHeight).toContain("--app-popup-user-bar-clearance")
     expect(slot.style.maxHeight).toContain("1rem")
   })
@@ -174,7 +174,118 @@ describe("UserBarExtensionSlot", () => {
       renderer.getByTestId("inbox-editor").focus()
     })
     expect(slot).not.toHaveAttribute("data-inbox-keyboard-expanded")
-    expect(slot.style.maxHeight).toContain("40rem")
+    expect(slot.style.maxHeight).toContain("50rem")
+  })
+
+  it("syncs mobile Inbox expansion and in-flight height compensation to overlay-gpu open/close animations", async () => {
+    const originalTauri = Object.getOwnPropertyDescriptor(window, "__TAURI__")
+    const originalWebkit = Object.getOwnPropertyDescriptor(window, "webkit")
+    const originalWidth = Object.getOwnPropertyDescriptor(window, "innerWidth")
+    Object.defineProperty(window, "__TAURI__", { configurable: true, value: {} })
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 400 })
+    Object.defineProperty(window, "webkit", {
+      configurable: true,
+      value: {
+        messageHandlers: {
+          alookKeyboard: {
+            postMessage: vi.fn(async () => ({
+              mode: "overlay-gpu",
+              targetInset: 0,
+              viewportWidth: 400,
+              durationMs: 0,
+              easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+              phase: "settled",
+              sequence: 0,
+            })),
+          },
+        },
+      },
+    })
+    document.documentElement.style.setProperty("--app-safe-area-bottom", "34px")
+
+    const renderer = render(createElement(UserBarExtensionSlot, {
+      active: "inbox",
+      inbox: createElement("div", null,
+        createElement("div", { "data-testid": "inbox-editor", contentEditable: true, tabIndex: 0 }),
+      ),
+      update: null,
+      eligibleMachines: [],
+      onDismiss: vi.fn(),
+      onRequestUpdate: vi.fn(),
+      presentation: "slot",
+    }))
+
+    try {
+      const slot = renderer.getByTestId(tid.userBarExtension)
+      await waitFor(() => expect(slot.style.maxHeight).toContain("--alook-kb-visual-progress"))
+
+      // Focus before keyboardWillShow must not prematurely expand the card in overlay-gpu mode.
+      await act(async () => {
+        renderer.getByTestId("inbox-editor").focus()
+      })
+      expect(slot).not.toHaveAttribute("data-inbox-keyboard-expanded")
+      expect(slot.style.maxHeight).toContain("0.75")
+
+      // Keyboard open animating flips expanded immediately at t=0 and compensates in-flight inset.
+      await act(async () => {
+        window.dispatchEvent(new CustomEvent("alook:keyboard-change", {
+          detail: {
+            mode: "overlay-gpu",
+            targetInset: 334,
+            viewportWidth: 400,
+            durationMs: 250,
+            easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+            phase: "animating",
+            sequence: 1,
+          },
+        }))
+      })
+      expect(slot).toHaveAttribute("data-inbox-keyboard-expanded", "true")
+      expect(slot.style.maxHeight).not.toContain("0.75")
+      expect(slot.style.maxHeight).toContain("var(--alook-kb-visual-progress, 0px) - var(--alook-kb-layout-progress, 0px)")
+      expect(slot.style.getPropertyValue("--inbox-max-height")).toBe(slot.style.maxHeight)
+
+      // Settle keeps expanded state without changing the expression.
+      await act(async () => {
+        window.dispatchEvent(new CustomEvent("alook:keyboard-change", {
+          detail: {
+            mode: "overlay-gpu",
+            targetInset: 334,
+            viewportWidth: 400,
+            durationMs: 0,
+            easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+            phase: "settled",
+            sequence: 2,
+          },
+        }))
+      })
+      expect(slot).toHaveAttribute("data-inbox-keyboard-expanded", "true")
+
+      // Keyboard close animating collapses expanded immediately at t=0 instead of staying expanded until settle.
+      await act(async () => {
+        window.dispatchEvent(new CustomEvent("alook:keyboard-change", {
+          detail: {
+            mode: "overlay-gpu",
+            targetInset: 0,
+            viewportWidth: 400,
+            durationMs: 220,
+            easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+            phase: "animating",
+            sequence: 3,
+          },
+        }))
+      })
+      expect(slot).not.toHaveAttribute("data-inbox-keyboard-expanded")
+      expect(slot.style.maxHeight).toContain("0.75")
+    } finally {
+      renderer.unmount()
+      document.documentElement.style.removeProperty("--app-safe-area-bottom")
+      if (originalWidth) Object.defineProperty(window, "innerWidth", originalWidth)
+      if (originalWebkit) Object.defineProperty(window, "webkit", originalWebkit)
+      else Reflect.deleteProperty(window, "webkit")
+      if (originalTauri) Object.defineProperty(window, "__TAURI__", originalTauri)
+      else Reflect.deleteProperty(window, "__TAURI__")
+    }
   })
 
   it.each([

@@ -145,7 +145,6 @@ export function useServerRailActiveTab({
           && current.height === next.height
           && current.flushTop === next.flushTop
           && current.visible === visible
-          && !current.animate
         ) {
           return current
         }

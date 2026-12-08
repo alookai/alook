@@ -37,7 +37,9 @@ describe("MutedSystemEventRow and MutedSystemEventFoldRow", () => {
 
     const row = container.querySelector('[data-private-system-event="webhook"]')
     expect(row).not.toBeNull()
-    expect(row?.querySelector('[data-private-event-provider="sentry"]')).not.toBeNull()
+    const providerWrap = row?.querySelector('[data-private-event-provider="sentry"]')
+    expect(providerWrap).not.toBeNull()
+    expect(providerWrap?.className).not.toContain("saturate-")
     expect(row?.textContent).toContain("Sentry")
     expect(row?.textContent).toContain("TypeError in /api/ws-do (12 events)")
     expect(row?.querySelector(".truncate")).not.toBeNull()

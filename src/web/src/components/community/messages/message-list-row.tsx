@@ -83,7 +83,9 @@ export function renderMessageListRow(
           expanded={item.expanded}
           collapseAll={item.collapseAll}
           dateRangeLabel={item.dateRangeLabel}
-          onToggle={() => controller.toggleBotErrorGroup(item.groupId, item.memberIds)}
+          groupId={item.groupId}
+          memberIds={item.memberIds}
+          onToggleGroup={controller.toggleBotErrorGroup}
         />
       </div>
     )
@@ -98,7 +100,8 @@ export function renderMessageListRow(
         <MutedSystemEventFoldRow
           count={item.count}
           expanded={item.expanded}
-          onToggle={() => controller.togglePrivateEventGroup(item.groupId)}
+          groupId={item.groupId}
+          onToggleGroup={controller.togglePrivateEventGroup}
         />
       </div>
     )

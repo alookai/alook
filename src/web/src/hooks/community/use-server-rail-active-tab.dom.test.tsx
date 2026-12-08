@@ -154,10 +154,11 @@ describe("useServerRailActiveTab", () => {
     expect(latest).toMatchObject({ top: 116, left: 4, height: 48, visible: true, animate: true })
 
     // Even if preview2 is pressed downward (+1.5px) on pointerdown, layout sync stays anchored at 116px
+    // without cancelling the in-flight active-tab glide transition.
     vi.spyOn(preview2, "getBoundingClientRect").mockReturnValue(rect(121.5, 8, 40, 40))
     act(() => {
       window.dispatchEvent(new Event("resize"))
     })
-    expect(latest).toMatchObject({ top: 116, left: 4, height: 48, visible: true })
+    expect(latest).toMatchObject({ top: 116, left: 4, height: 48, visible: true, animate: true })
   })
 })

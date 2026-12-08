@@ -99,7 +99,6 @@ function isFlatItemLayoutEquivalent(prev: FlatItem, next: FlatItem): boolean {
         && prev.newDivider === next.newDivider
     case "private_event":
       return next.kind === "private_event"
-        && prev.event === next.event
         && prev.paddingTop === next.paddingTop
         && prev.paddingBottom === next.paddingBottom
     case "private_event_fold":

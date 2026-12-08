@@ -373,6 +373,17 @@ describe("useShellInboxController", () => {
     expect(mocks.markedEnabled.at(-1)).toBe(true)
     expect(mocks.markAll).not.toHaveBeenCalled()
     expect(mocks.begin).not.toHaveBeenCalled()
+
+    // Closing keeps the current tab during exit animation; reopening always resets to Unreads.
+    await act(async () => {
+      hook.current.onOpenChange(false)
+    })
+    expect(hook.current.popoverProps.activeTab).toBe("marked")
+    await act(async () => {
+      hook.current.onOpenChange(true)
+    })
+    expect(hook.current.popoverProps.activeTab).toBe("unreads")
+    expect(hook.current.popoverProps.getScrollOffset?.("unreads")).toBe(42)
   })
 
   it("closes/projects before cancel and pushes a direct channel without data work", async () => {

@@ -287,6 +287,224 @@ test.describe("mobile Inbox deck and navigation", () => {
     }
   })
 
+  test("transitions mobile Inbox card smoothly without overshoot or settle jumps in overlay-gpu mode", async ({ caseActors }, testInfo) => {
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser } = actors
+    const { seedChannel, seedJoinServer, seedMessage, seedServer } = actors.seed
+
+    const stamp = Date.now()
+    const serverId = await seedServer("alice", `OverlayGpuInbox ${stamp}`)
+    const olderId = await seedChannel("alice", serverId, `overlay-older-${stamp}`)
+    const activeId = await seedChannel("alice", serverId, `overlay-active-${stamp}`)
+    await seedJoinServer("alice", "bob", serverId)
+    await seedMessage("alice", olderId, `Older fanned card ${stamp}`)
+    await seedMessage("alice", activeId, `Active card for overlay-gpu motion ${stamp}`)
+
+    const bob = await asUser("bob", {
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    })
+    await installInputCapability(bob.page, false)
+    await bob.page.addInitScript(() => {
+      Object.defineProperty(navigator, "userAgent", {
+        configurable: true,
+        value: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+      })
+      Object.defineProperty(window, "__TAURI__", { configurable: true, value: {} })
+      Object.defineProperty(window, "webkit", {
+        configurable: true,
+        value: {
+          messageHandlers: {
+            alookKeyboard: {
+              postMessage: async () => ({
+                mode: "overlay-gpu",
+                targetInset: 0,
+                viewportWidth: 390,
+                durationMs: 0,
+                easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+                phase: "settled",
+                sequence: 0,
+              }),
+            },
+          },
+        },
+      })
+    })
+
+    await gotoAfterUserWsAuth(bob.page, `/c/channels/${serverId}`)
+    await ignoreNextDevToolsPointerCapture(bob.page)
+    await bob.page.evaluate(() => {
+      document.documentElement.style.setProperty("--app-safe-area-top", "59px")
+      document.documentElement.style.setProperty("--app-safe-area-bottom", "34px")
+      window.dispatchEvent(new Event("resize"))
+    })
+
+    await bob.page.getByTestId(tid.inboxTrigger).click()
+    const extension = bob.page.getByTestId(tid.userBarExtension)
+    await expect(extension).toBeVisible()
+    await waitForElementMotion(extension)
+
+    const replyInput = bob.page.getByTestId(tid.inboxReplyInput(activeId)).locator('[contenteditable="true"]')
+    await expect(replyInput).toBeVisible()
+
+    const readMotionState = () => extension.evaluate((slot, ids) => {
+      const box = (node: Element | null) => {
+        if (!node) return null
+        const r = node.getBoundingClientRect()
+        return {
+          top: Math.round(r.top * 10) / 10,
+          bottom: Math.round(r.bottom * 10) / 10,
+          height: Math.round(r.height * 10) / 10,
+        }
+      }
+      const deckRoot = slot.querySelector<HTMLElement>(`[data-testid="${ids.deck}"]`)
+      const deckViewport = deckRoot?.querySelector<HTMLElement>("[data-deck-phase]") ?? null
+      const deckContainer = deckViewport?.parentElement ?? null
+      const rearSlot = deckViewport?.querySelector<HTMLElement>('[data-deck-slot="1"]') ?? null
+      const dotsRow = deckRoot?.lastElementChild as HTMLElement | null
+      const unreadCard = document.querySelector<HTMLElement>(`[data-testid="${ids.unreadCard}"]`)
+      const cs = (node: Element | null) => (node ? getComputedStyle(node) : null)
+      return {
+        keyboardExpanded: slot.getAttribute("data-inbox-keyboard-expanded"),
+        kbDuration: document.documentElement.style.getPropertyValue("--alook-kb-duration"),
+        slotTransition: cs(slot)?.transitionProperty ?? "",
+        slotDuration: cs(slot)?.transitionDuration ?? "",
+        containerTransition: cs(deckContainer)?.transitionProperty ?? "",
+        viewportTransition: cs(deckViewport)?.transitionProperty ?? "",
+        viewportDuration: cs(deckViewport)?.transitionDuration ?? "",
+        rearSlotTransition: cs(rearSlot)?.transitionProperty ?? "",
+        rearSlotOpacity: rearSlot ? Number.parseFloat(cs(rearSlot)!.opacity) : null,
+        dotsTransition: cs(dotsRow)?.transitionProperty ?? "",
+        slot: box(slot),
+        unreadCard: box(unreadCard),
+      }
+    }, {
+      deck: tid.inboxUnreadDeck,
+      unreadCard: tid.inboxUnreadCard(activeId),
+    })
+
+    // Wait for initial entrance animation to clear data-deck-entering before asserting idle rear-slot transitions.
+    await expect.poll(async () => {
+      const s = await readMotionState()
+      return s.rearSlotTransition.includes("transform") && s.rearSlotTransition.includes("opacity")
+    }).toBe(true)
+
+    const rest = await readMotionState()
+    expect(rest.keyboardExpanded).toBeNull()
+    expect(rest.slotTransition).toContain("max-height")
+    expect(rest.containerTransition).toContain("padding-top")
+    expect(rest.viewportTransition).toContain("height")
+    expect(rest.dotsTransition).toContain("min-height")
+    expect(rest.rearSlotOpacity).toBe(1)
+
+    // Focus before keyboardWillShow must not prematurely jump the card in overlay-gpu mode.
+    await replyInput.click()
+    await bob.page.waitForTimeout(40)
+    const afterFocusBeforeKb = await readMotionState()
+    expect(afterFocusBeforeKb.keyboardExpanded).toBeNull()
+    expect(Math.abs(afterFocusBeforeKb.unreadCard!.height - rest.unreadCard!.height)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
+
+    // 1) Keyboard open animating -> expands immediately at t=0, synced to 250ms, zero overshoot
+    await bob.page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent("alook:keyboard-change", {
+        detail: {
+          mode: "overlay-gpu",
+          targetInset: 334,
+          viewportWidth: 390,
+          durationMs: 250,
+          easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+          phase: "animating",
+          sequence: 1,
+        },
+      }))
+    })
+    const openStart = await readMotionState()
+    expect(openStart.keyboardExpanded).toBe("true")
+    expect(openStart.kbDuration).toBe("250ms")
+    expect(openStart.viewportDuration).toBe("0.25s")
+    expect(openStart.slotDuration).toBe("0.25s")
+
+    await bob.page.waitForTimeout(320)
+    const openAnimatingEnd = await readMotionState()
+    expect(openAnimatingEnd.rearSlotOpacity).toBe(0)
+    expect(openAnimatingEnd.unreadCard!.top).toBeGreaterThanOrEqual(59 - GEOMETRY_EPSILON)
+    expect(openAnimatingEnd.unreadCard!.top).toBeLessThanOrEqual(59 + 16)
+
+    // 2) Keyboard open settled -> zero height/position jump across animating -> settled
+    await bob.page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent("alook:keyboard-change", {
+        detail: {
+          mode: "overlay-gpu",
+          targetInset: 334,
+          viewportWidth: 390,
+          durationMs: 0,
+          easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+          phase: "settled",
+          sequence: 2,
+        },
+      }))
+    })
+    const openSettled = await readMotionState()
+    expect(openSettled.keyboardExpanded).toBe("true")
+    expect(Math.abs(openSettled.unreadCard!.height - openAnimatingEnd.unreadCard!.height)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
+    expect(Math.abs(openSettled.unreadCard!.top - openAnimatingEnd.unreadCard!.top)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
+    expect(Math.abs(openSettled.unreadCard!.bottom - openAnimatingEnd.unreadCard!.bottom)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
+
+    // 3) Keyboard close animating -> collapses immediately at t=0, synced to 220ms, never overshoots resting height
+    await bob.page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent("alook:keyboard-change", {
+        detail: {
+          mode: "overlay-gpu",
+          targetInset: 0,
+          viewportWidth: 390,
+          durationMs: 220,
+          easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+          phase: "animating",
+          sequence: 3,
+        },
+      }))
+    })
+    const closeStart = await readMotionState()
+    expect(closeStart.keyboardExpanded).toBeNull()
+    expect(closeStart.kbDuration).toBe("220ms")
+    expect(closeStart.viewportDuration).toBe("0.22s")
+
+    await bob.page.waitForTimeout(80)
+    const closeMid = await readMotionState()
+    expect(closeMid.unreadCard!.height).toBeLessThanOrEqual(rest.unreadCard!.height + GEOMETRY_EPSILON)
+
+    await bob.page.waitForTimeout(240)
+    const closeAnimatingEnd = await readMotionState()
+    expect(closeAnimatingEnd.rearSlotOpacity).toBe(1)
+
+    // 4) Keyboard close settled -> zero jump and exact restore to resting geometry
+    await bob.page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent("alook:keyboard-change", {
+        detail: {
+          mode: "overlay-gpu",
+          targetInset: 0,
+          viewportWidth: 390,
+          durationMs: 0,
+          easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+          phase: "settled",
+          sequence: 4,
+        },
+      }))
+    })
+    const closeSettled = await readMotionState()
+    expect(closeSettled.keyboardExpanded).toBeNull()
+    expect(Math.abs(closeSettled.unreadCard!.height - closeAnimatingEnd.unreadCard!.height)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
+    expect(Math.abs(closeSettled.unreadCard!.top - closeAnimatingEnd.unreadCard!.top)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
+    expect(Math.abs(closeSettled.unreadCard!.bottom - closeAnimatingEnd.unreadCard!.bottom)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
+    expect(Math.abs(closeSettled.unreadCard!.height - rest.unreadCard!.height)).toBeLessThanOrEqual(GEOMETRY_EPSILON)
+
+    await testInfo.attach("overlay-gpu-inbox-motion-metrics", {
+      body: Buffer.from(JSON.stringify({ rest, openAnimatingEnd, openSettled, closeMid, closeAnimatingEnd, closeSettled }, null, 2)),
+      contentType: "application/json",
+    })
+  })
+
   test("swipes multi-card Inbox deck with touch (surviving bubbling lostpointercapture) and preserves card vertical scroll across live updates", async ({ caseActors }) => {
     const actors = await caseActors(["alice", "bob"])
     const { asUser } = actors
@@ -998,11 +1216,18 @@ test.describe("mobile Inbox deck and navigation", () => {
     await mobileTrigger.tap()
     await expect(mobileSurface).toBeVisible()
     await waitForElementMotion(mobileSurface)
+    // Reopening Inbox always defaults back to Unreads (never remembering Marked), while preserving Marked scroll memory.
+    await expect(mobileBob.page.getByRole("tab", { name: "Unreads" })).toHaveAttribute("aria-selected", "true")
+    await expect(mobileUnreadCard).toBeVisible()
+    await mobileBob.page.getByRole("tab", { name: "Marked" }).click()
+    await expect(markedViewport).toBeVisible()
     await expect.poll(() => markedViewport.evaluate((el) => el.scrollTop)).toBeGreaterThanOrEqual(savedMarkedTop - 4)
 
     // Switch back to Unreads for outside-link tap and swipe-down checks
     await mobileBob.page.getByRole("tab", { name: "Unreads" }).click()
-    await expect(mobileBob.page.getByTestId(tid.inboxUnreadDeck)).toBeVisible()
+    await expect(
+      mobileBob.page.getByTestId(tid.inboxTabScroll("unreads")).getByTestId(tid.inboxUnreadDeck),
+    ).toBeVisible()
 
     // Tapping a visible channel row behind mobile Inbox dismisses Inbox WITHOUT navigating into that channel
     const mobileOutsideChannel = mobileBob.page.getByTestId(tid.channelRow(homeId))

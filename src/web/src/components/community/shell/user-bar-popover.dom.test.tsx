@@ -201,8 +201,8 @@ describe("UserBarPopover", () => {
     expect(renderer.queryByTestId("inbox-retract")).toBeNull()
   })
 
-  it("aligns desktop Inbox open morph origin and vertical lift without horizontal drift", () => {
-    const animateSpy = vi.fn(() => ({ cancel: vi.fn(), addEventListener: vi.fn() }))
+  it("aligns desktop Inbox open morph origin and uniform GPU lift without scaling the backdrop", () => {
+    const animateSpy = vi.fn(() => ({ cancel: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
     const originalAnimate = HTMLElement.prototype.animate
     const matchMediaSpy = vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
       matches: false,
@@ -222,13 +222,22 @@ describe("UserBarPopover", () => {
           <div data-testid="inbox-origin-body">Inbox</div>
         </UserBarPopover>,
       )
-      const card = renderer.getByTestId("inbox-origin-body").parentElement
-      expect(card).toHaveClass("origin-[77%_100%]")
+      const card = renderer.getByTestId("inbox-origin-body").parentElement!
+      expect(card).toHaveAttribute("data-alook-userbar-card")
+      expect(card.style.transformOrigin).toBe("45% 100%")
+      const backdrop = card.parentElement?.querySelector(':scope > [data-slot="inbox-backdrop"]')
+      expect(backdrop).not.toBeNull()
+      expect(card.contains(backdrop ?? null)).toBe(false)
       expect(animateSpy).toHaveBeenCalledWith(
-        expect.arrayContaining([
-          expect.objectContaining({ transform: "translate3d(0, 22px, 0) scale(0.74, 0.54)", opacity: 0 }),
-        ]),
-        expect.objectContaining({ duration: 340 }),
+        [
+          { transform: "translate3d(0, 14px, 0) scale(0.92)" },
+          { transform: "translate3d(0, 0, 0) scale(1)" },
+        ],
+        expect.objectContaining({ duration: 280, fill: "backwards" }),
+      )
+      expect(animateSpy).toHaveBeenCalledWith(
+        [{ opacity: 0 }, { opacity: 1 }],
+        expect.objectContaining({ duration: 140, fill: "backwards" }),
       )
       renderer.unmount()
     } finally {

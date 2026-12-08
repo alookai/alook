@@ -21,11 +21,23 @@ function detachAndCancel(slot: RefObject<TrackedAnimation | null>) {
   current.animation.cancel()
 }
 
-function trackAnimation(slot: RefObject<TrackedAnimation | null>, animation: Animation) {
+function trackAnimation(
+  slot: RefObject<TrackedAnimation | null>,
+  animation: Animation,
+  element?: HTMLElement,
+  willChange?: string,
+) {
   detachAndCancel(slot)
+  const previousWillChange = element && willChange ? element.style.willChange : undefined
+  if (element && willChange) {
+    element.style.willChange = willChange
+  }
   const detach = () => {
     animation.removeEventListener?.("finish", onDone)
     animation.removeEventListener?.("cancel", onDone)
+    if (element && willChange) {
+      element.style.willChange = previousWillChange ?? ""
+    }
   }
   const onDone = () => {
     detach()
@@ -93,7 +105,7 @@ export function useSurfaceContinuityMotion({
           ],
           { duration: durationMs, easing: FLIGHT_EASE },
         )
-    trackAnimation(activeAnimationRef, animation)
+    trackAnimation(activeAnimationRef, animation, element, reduced ? "opacity" : "transform, opacity")
   }, [durationMs, enabled, offsetPx, orderIndex, ref, startOpacity, surfaceKey])
 
   useEffect(() => () => {
@@ -149,7 +161,7 @@ export function useSplitPanelRevealMotion({
           ],
           { duration: durationMs, easing: "cubic-bezier(0.32, 0.72, 0, 1)" },
         )
-    trackAnimation(activeAnimationRef, animation)
+    trackAnimation(activeAnimationRef, animation, element, reduced ? "opacity" : "transform, opacity")
   }, [durationMs, enabled, offsetX, open, ref, scopeKey, settled, startOpacity])
 
   useEffect(() => () => {
@@ -205,9 +217,10 @@ export function useExpandRevealMotion({
     prevOpenRef.current = open
     if (!enabled || prev !== false || !open) return
 
-    const animation = animateExpandReveal(ref.current, { offsetY, durationMs })
+    const element = ref.current
+    const animation = animateExpandReveal(element, { offsetY, durationMs })
     if (!animation) return
-    trackAnimation(activeAnimationRef, animation)
+    trackAnimation(activeAnimationRef, animation, element ?? undefined, isReducedMotion() ? "opacity" : "transform, opacity")
   }, [durationMs, enabled, offsetY, open, ref])
 
   useEffect(() => () => {
@@ -248,7 +261,7 @@ export function useSkeletonRevealMotion({
       [{ opacity: 0 }, { opacity: 1 }],
       { duration: reduced ? 100 : durationMs, easing: "ease-out" },
     )
-    trackAnimation(activeAnimationRef, animation)
+    trackAnimation(activeAnimationRef, animation, element, "opacity")
   }, [durationMs, enabled, loading, ref])
 
   useEffect(() => () => {
