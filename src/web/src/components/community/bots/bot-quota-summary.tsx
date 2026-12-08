@@ -101,9 +101,37 @@ function dailyHistoryWindowPriority(limit: QuotaLimit): number {
   return /week|month|7d|30d|daily|day/i.test(`${window.id} ${window.displayName}`) ? 2 : 1
 }
 
+function isPrimaryPoolLimit(limit: QuotaLimit): boolean {
+  const productId = limit.bucket.product.kind === "reported"
+    ? limit.bucket.product.id.toLowerCase()
+    : ""
+  const limitId = limit.bucket.limitId.toLowerCase()
+
+  if (productId === "antigravity") {
+    return limitId === "gemini-weekly" || limitId === "gemini-5h"
+      || (limitId.startsWith("gemini-") && !limitId.includes("argon"))
+  }
+  if (productId === "claude") {
+    return limit.bucket.model.kind === "not_applicable"
+  }
+  if (productId === "codex" || productId === "codex-spark") {
+    return productId === "codex" && limit.bucket.model.kind === "not_applicable"
+  }
+  if (productId === "cursor") {
+    return limitId === "included" || limitId === "cursor-models"
+  }
+  return true
+}
+
+export function selectPrimaryPoolLimits(limits: readonly QuotaLimit[]): QuotaLimit[] {
+  const primary = limits.filter(isPrimaryPoolLimit)
+  return primary.length > 0 ? primary : [...limits]
+}
+
 function selectPrimaryDailyQuotaLimit(limits: QuotaLimit[]): QuotaLimit | null {
-  if (limits.length === 0) return null
-  return limits.toSorted((a, b) => {
+  const scoped = selectPrimaryPoolLimits(limits)
+  if (scoped.length === 0) return null
+  return scoped.toSorted((a, b) => {
     const priorityDiff = dailyHistoryWindowPriority(b) - dailyHistoryWindowPriority(a)
     if (priorityDiff !== 0) return priorityDiff
     const remainingDiff = remainingPercent(a) - remainingPercent(b)
@@ -122,6 +150,17 @@ function modelLabel(limit: QuotaLimit): string | null {
   return model.kind === "unknown" ? "Model unavailable" : model.id
 }
 
+export function quotaRowWindowLabel(limit: QuotaLimit): string {
+  const raw = limit.bucket.window.displayName.trim()
+  if (/^five\s+hour\s+limit(?:\s+remaining)?$/i.test(raw)) return "5h limit"
+  const periodLimit = /^(weekly|daily|monthly|session)\s+limit(?:\s+remaining)?$/i.exec(raw)
+  if (periodLimit) {
+    const period = periodLimit[1]!
+    return `${period[0]!.toUpperCase()}${period.slice(1).toLowerCase()} limit`
+  }
+  return raw.replace(/\s+remaining$/i, "").trim() || raw
+}
+
 function quotaWindowShortLabel(limit: QuotaLimit): string {
   return limit.bucket.window.displayName
     .replace(/\s+limit\s+remaining$/i, "")
@@ -135,12 +174,27 @@ function quotaLimitCompactLabel(limit: QuotaLimit): string {
   return model ? `${model} · ${win}` : win
 }
 
-function resetLabel(limit: QuotaLimit): string {
+function resetExactLabel(limit: QuotaLimit): string | undefined {
+  if (!limit.resetsAt) return undefined
+  const parsed = new Date(limit.resetsAt)
+  return Number.isNaN(parsed.getTime()) ? undefined : `Resets ${RESET_FMT.format(parsed)}`
+}
+
+export function resetLabel(limit: QuotaLimit, nowMs = Date.now()): string {
   if (!limit.resetsAt) return "Reset unavailable"
   const parsed = new Date(limit.resetsAt)
-  return Number.isNaN(parsed.getTime())
-    ? "Reset unavailable"
-    : `Resets ${RESET_FMT.format(parsed)}`
+  const resetMs = parsed.getTime()
+  if (Number.isNaN(resetMs)) return "Reset unavailable"
+  const diffMs = resetMs - nowMs
+  if (diffMs <= 0) return `Resets ${RESET_FMT.format(parsed)}`
+  const totalMinutes = Math.floor(diffMs / 60_000)
+  if (totalMinutes < 1) return "Resets in <1m"
+  const days = Math.floor(totalMinutes / 1440)
+  const hours = Math.floor((totalMinutes % 1440) / 60)
+  const minutes = totalMinutes % 60
+  if (days > 0) return hours > 0 ? `Resets in ${days}d ${hours}h` : `Resets in ${days}d`
+  if (hours > 0) return minutes > 0 ? `Resets in ${hours}h ${minutes}m` : `Resets in ${hours}h`
+  return `Resets in ${minutes}m`
 }
 
 function formatDayShort(day: string): string {
@@ -158,6 +212,53 @@ function quotaToneTextClass(remainingPct: number): string {
   if (remainingPct <= 10) return "text-destructive"
   if (remainingPct <= 25) return "text-warning"
   return "text-foreground"
+}
+
+function quotaToneRingClass(remainingPct: number): string {
+  if (remainingPct <= 10) return "text-destructive"
+  if (remainingPct <= 25) return "text-warning"
+  return "text-status-online"
+}
+
+const QUOTA_RING_RADIUS = 6.75
+const QUOTA_RING_CIRCUMFERENCE = 2 * Math.PI * QUOTA_RING_RADIUS
+
+function QuotaRing({ remainingPct }: { remainingPct: number }) {
+  const clamped = Math.max(0, Math.min(100, remainingPct))
+  const offset = QUOTA_RING_CIRCUMFERENCE * (1 - clamped / 100)
+  return (
+    <svg
+      aria-hidden="true"
+      data-quota-ring=""
+      viewBox="0 0 18 18"
+      className="size-4 shrink-0"
+    >
+      <circle
+        cx="9"
+        cy="9"
+        r={QUOTA_RING_RADIUS}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.25"
+        className="text-foreground/15"
+      />
+      {clamped > 0 && (
+        <circle
+          cx="9"
+          cy="9"
+          r={QUOTA_RING_RADIUS}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.25"
+          strokeLinecap="round"
+          strokeDasharray={QUOTA_RING_CIRCUMFERENCE}
+          strokeDashoffset={offset}
+          transform="rotate(-90 9 9)"
+          className={quotaToneRingClass(clamped)}
+        />
+      )}
+    </svg>
+  )
 }
 
 function quotaToneBarClass(remainingPct: number, isSelected: boolean): string {
@@ -237,7 +338,7 @@ export function summarizeQuotaEntries(entries: MachineBackendQuota[]): BackendQu
     .toSorted((a, b) => a.scope.agentBackendId.localeCompare(b.scope.agentBackendId))
     .flatMap((entry) => {
       if (entry.snapshot.status !== "available" && entry.snapshot.status !== "stale") return []
-      const limit = selectMostConstrainedLimit(entry.snapshot.limits)
+      const limit = selectMostConstrainedLimit(selectPrimaryPoolLimits(entry.snapshot.limits))
       return limit ? [{ entry, limit }] : []
     })
 }
@@ -443,7 +544,14 @@ function MachineQuotaCard({
   const headlinePct = headlineLimit ? remainingPercent(headlineLimit) : null
   const primaryWindow = primaryLiveLimit ? quotaWindowShortLabel(primaryLiveLimit) : null
   const selectedClock = formatObservedClock(selectedPoint?.entry?.observedAt)
-  const groups = groupQuotaLimits(snapshot.limits)
+  const groups = groupQuotaLimits(snapshot.limits).map((group) => ({
+    ...group,
+    limits: group.limits.toSorted((a, b) => dailyHistoryWindowPriority(b) - dailyHistoryWindowPriority(a)),
+  }))
+  const primaryModel = primaryLiveLimit ? modelLabel(primaryLiveLimit) : null
+  const primarySubtitle = primaryLiveLimit
+    ? (groups.length > 1 && primaryModel ? `${primaryWindow} · ${primaryModel}` : primaryWindow)
+    : null
 
   return (
     <section
@@ -481,10 +589,13 @@ function MachineQuotaCard({
         </div>
 
         <div className="flex min-w-0 items-baseline justify-between gap-2 pl-8 text-xs text-muted-foreground">
-          <span className="truncate">
+          <span
+            title={selectedPoint ? undefined : (primarySubtitle ?? undefined)}
+            className="truncate"
+          >
             {selectedPoint
               ? `${formatDayShort(selectedPoint.day)}${selectedClock ? ` · ${selectedClock}` : ""}`
-              : (primaryWindow ?? "")}
+              : (primarySubtitle ?? "")}
           </span>
           {selectedPoint ? (
             <button
@@ -528,29 +639,36 @@ function MachineQuotaCard({
           )}
         </div>
       ) : (
-        <div className="flex min-w-0 flex-col gap-2 border-t border-border/50 pt-2">
+        <div className="flex min-w-0 flex-col gap-3 border-t border-border/50 pt-2.5">
           {groups.map((group) => (
-            <div key={group.key} className="flex min-w-0 flex-col gap-1">
+            <div key={group.key} className="flex min-w-0 flex-col gap-2">
               {group.model && (
-                <span className="truncate font-mono text-xs text-muted-foreground">
+                <span className="truncate text-xs font-semibold text-foreground">
                   {group.model}
                 </span>
               )}
-              {group.limits.map((limit) => (
-                <div key={quotaBucketIdentity(limit)} className="flex min-w-0 flex-col gap-0.5">
-                  <div className="flex min-w-0 items-baseline justify-between gap-3">
-                    <span className="truncate text-xs text-foreground">
-                      {limit.bucket.window.displayName}
-                    </span>
-                    <span className={cn("shrink-0 font-mono text-xs font-medium tabular-nums", quotaToneTextClass(remainingPercent(limit)))}>
-                      {percentLabel(limit)}
-                    </span>
+              {group.limits.map((limit) => {
+                const remainingPct = remainingPercent(limit)
+                const exactReset = resetExactLabel(limit)
+                return (
+                  <div key={quotaBucketIdentity(limit)} className="flex min-w-0 items-center justify-between gap-3">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="truncate text-xs font-medium text-foreground/90">
+                        {quotaRowWindowLabel(limit)}
+                      </span>
+                      <span title={exactReset} className="truncate text-xs text-muted-foreground">
+                        {resetLabel(limit)}
+                      </span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span className={cn("font-mono text-xs font-medium tabular-nums", quotaToneTextClass(remainingPct))}>
+                        {percentLabel(limit)}
+                      </span>
+                      <QuotaRing remainingPct={remainingPct} />
+                    </div>
                   </div>
-                  <span className="text-xs text-muted-foreground">
-                    {resetLabel(limit)}
-                  </span>
-                </div>
-              ))}
+                )
+              })}
             </div>
           ))}
         </div>

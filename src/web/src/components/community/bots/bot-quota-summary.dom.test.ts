@@ -37,8 +37,11 @@ import {
   MachineQuotaSummary,
   groupQuotaLimits,
   quotaBucketIdentity,
+  quotaRowWindowLabel,
   remainingPercent,
+  resetLabel,
   selectMostConstrainedLimit,
+  selectPrimaryPoolLimits,
   sortQuotaEntries,
   summarizeQuotaEntries,
 } from "./bot-quota-summary"
@@ -156,6 +159,51 @@ describe("quota helpers", () => {
     expect(remainingPercent(limit({ usedPercent: 30.04 }))).toBe(70)
     expect(remainingPercent(limit({ usedPercent: 0 }))).toBe(100)
     expect(remainingPercent(limit({ usedPercent: 100 }))).toBe(0)
+  })
+
+  it("normalizes verbose provider window labels without altering already concise labels", () => {
+    expect(quotaRowWindowLabel(limit({ window: { kind: "provider_defined", id: "5h", displayName: "Five Hour Limit Remaining" } }))).toBe("5h limit")
+    expect(quotaRowWindowLabel(limit({ window: { kind: "provider_defined", id: "weekly", displayName: "Weekly Limit Remaining" } }))).toBe("Weekly limit")
+    expect(quotaRowWindowLabel(limit({ window: { kind: "provider_defined", id: "daily", displayName: "Daily Limit Remaining" } }))).toBe("Daily limit")
+    expect(quotaRowWindowLabel(limit({ window: { kind: "rolling", durationSeconds: 18_000, displayName: "5 hour usage limit" } }))).toBe("5 hour usage limit")
+    expect(quotaRowWindowLabel(limit({ window: { kind: "calendar", period: "week", displayName: "Weekly usage limit" } }))).toBe("Weekly usage limit")
+  })
+
+  it("formats future resets as relative countdowns and falls back honestly for past or missing resets", () => {
+    const now = Date.parse("2026-12-08T09:19:00.000Z")
+    expect(resetLabel(limit({ resetsAt: "2026-12-12T22:57:00.000Z" }), now)).toBe("Resets in 4d 13h")
+    expect(resetLabel(limit({ resetsAt: "2026-12-08T13:06:00.000Z" }), now)).toBe("Resets in 3h 47m")
+    expect(resetLabel(limit({ resetsAt: "2026-12-08T10:01:00.000Z" }), now)).toBe("Resets in 42m")
+    expect(resetLabel(limit({ resetsAt: "2026-12-08T09:19:30.000Z" }), now)).toBe("Resets in <1m")
+    expect(resetLabel(limit({ resetsAt: "2026-12-07T09:19:00.000Z" }), now)).toMatch(/^Resets /)
+    expect(resetLabel(limit({ resetsAt: undefined }), now)).toBe("Reset unavailable")
+  })
+
+  it("prefers each backend primary model pool and falls back when only secondary pools are present", () => {
+    const agyGemini = limit({ limitId: "gemini-weekly", productId: "antigravity", productName: "Antigravity", modelId: "Gemini Models", usedPercent: 30.1 })
+    const agyArgon = limit({ limitId: "gemini-argon-wtu-weekly", productId: "antigravity", productName: "Antigravity", modelId: "Gemini Models", usedPercent: 80 })
+    const agy3p = limit({ limitId: "3p-weekly", productId: "antigravity", productName: "Antigravity", modelId: "Claude and GPT models", usedPercent: 36.5 })
+    expect(selectPrimaryPoolLimits([agy3p, agyArgon, agyGemini])).toEqual([agyGemini])
+    expect(selectPrimaryPoolLimits([agy3p])).toEqual([agy3p])
+
+    const claudeAccount: QuotaLimit = {
+      bucket: { limitId: "seven_day", product: { kind: "reported", id: "claude", displayName: "Claude" }, model: { kind: "not_applicable" }, window: { kind: "rolling", durationSeconds: 604_800, displayName: "7 day usage limit" } },
+      usedPercent: 40,
+    }
+    const claudeOpus = limit({ limitId: "seven_day_opus", productId: "claude", productName: "Claude", modelId: "claude-opus", usedPercent: 90 })
+    expect(selectPrimaryPoolLimits([claudeOpus, claudeAccount])).toEqual([claudeAccount])
+
+    const codexMain: QuotaLimit = {
+      bucket: { limitId: "codex", product: { kind: "reported", id: "codex", displayName: "Codex" }, model: { kind: "not_applicable" }, window: { kind: "rolling", durationSeconds: 604_800, displayName: "Weekly usage limit" } },
+      usedPercent: 25,
+    }
+    const codexSpark = limit({ limitId: "codex-spark", productId: "codex-spark", productName: "Spark", modelId: "gpt-5.3-codex-spark", usedPercent: 85 })
+    expect(selectPrimaryPoolLimits([codexSpark, codexMain])).toEqual([codexMain])
+    expect(selectPrimaryPoolLimits([codexSpark])).toEqual([codexSpark])
+
+    const cursorPrimary = limit({ limitId: "cursor-models", productId: "cursor", productName: "Cursor", usedPercent: 15 })
+    const cursorOther = limit({ limitId: "other-models", productId: "cursor", productName: "Cursor", usedPercent: 75 })
+    expect(selectPrimaryPoolLimits([cursorOther, cursorPrimary])).toEqual([cursorPrimary])
   })
 })
 
@@ -370,14 +418,14 @@ it("does not use legacy quota for pending or unavailable explicit Codex sources"
   expect(text(detail.querySelector('[data-quota-backend="codex-cli"]')!)).toContain("Unavailable")
 })
 
-it("renders multi-group agy quota with model group labels and omitted reset fallback", () => {
+it("renders multi-group agy quota preferring primary Gemini pool in summary/headline while keeping secondary pool details", () => {
   const geminiFiveHour = limit({
     limitId: "gemini-5h",
     productId: "antigravity",
     productName: "Antigravity",
     modelId: "Gemini Models",
     window: { kind: "provider_defined", id: "5h", displayName: "Five Hour Limit Remaining" },
-    usedPercent: 4.3748,
+    usedPercent: 7.3,
     resetsAt: "2026-12-01T07:30:14.000Z",
   })
   const geminiWeekly = limit({
@@ -386,7 +434,7 @@ it("renders multi-group agy quota with model group labels and omitted reset fall
     productName: "Antigravity",
     modelId: "Gemini Models",
     window: { kind: "provider_defined", id: "weekly", displayName: "Weekly Limit Remaining" },
-    usedPercent: 35.1147,
+    usedPercent: 30.1,
     resetsAt: "2026-12-06T04:14:05.000Z",
   })
   const thirdPartyWeekly = limit({
@@ -395,23 +443,31 @@ it("renders multi-group agy quota with model group labels and omitted reset fall
     productName: "Antigravity",
     modelId: "Claude and GPT models",
     window: { kind: "provider_defined", id: "weekly", displayName: "Weekly Limit Remaining" },
-    usedPercent: 0,
+    usedPercent: 36.5,
     resetsAt: undefined,
   })
   const renderer = render([quotaEntry([geminiFiveHour, geminiWeekly, thirdPartyWeekly], "available", "agy")])
   const trigger = renderer.getByTestId("community-machine-quota-m1")
-  expect(text(trigger)).toBe("64.9%")
-  expect(trigger).toHaveAttribute("aria-label", "Quota details: Agy 64.9% left. 3 limits")
+  expect(text(trigger)).toBe("69.9%")
+  expect(trigger).toHaveAttribute("aria-label", "Quota details: Agy 69.9% left. 3 limits")
   fireEvent.click(trigger)
   const detail = renderer.getByTestId("community-machine-quota-detail-m1")
   const agySection = detail.querySelector('[data-quota-backend="agy"]')!
-  expect(text(agySection)).toContain("Gemini Models")
-  expect(text(agySection)).toContain("Claude and GPT models")
-  expect(text(agySection)).toContain("95.6% left")
-  expect(text(agySection)).toContain("64.9% left")
-  expect(text(agySection)).toContain("100% left")
-  expect(text(agySection)).toContain("Reset unavailable")
-  expect(text(agySection)).not.toContain("Model unavailable")
+  const sectionText = text(agySection)
+  expect(sectionText).toContain("Weekly · Gemini Models")
+  expect(sectionText).toContain("Gemini Models")
+  expect(sectionText).toContain("Claude and GPT models")
+  expect(sectionText).toContain("Weekly limit")
+  expect(sectionText).toContain("5h limit")
+  expect(sectionText).not.toContain("Five Hour Limit Remaining")
+  expect(sectionText).not.toContain("Weekly Limit Remaining")
+  expect(sectionText.indexOf("Weekly limit")).toBeLessThan(sectionText.indexOf("5h limit"))
+  expect(sectionText).toContain("92.7% left")
+  expect(sectionText).toContain("69.9% left")
+  expect(sectionText).toContain("63.5% left")
+  expect(sectionText).toContain("Reset unavailable")
+  expect(sectionText).not.toContain("Model unavailable")
+  expect(agySection.querySelectorAll("[data-quota-ring]")).toHaveLength(3)
 })
 
 it("renders 30-day daily quota history bars in Manage quota cards and lets users inspect a past day and return to Live", () => {
