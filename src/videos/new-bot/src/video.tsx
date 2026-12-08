@@ -5,7 +5,7 @@ import {CommunityRuntimeProvider} from '@/stores/community/runtime';
 import {createCommunityStore} from '@/stores/community/ui-store';
 import {createCommunityWsStore} from '@/stores/community/ws-store';
 import {createMessageStreamStore} from '@/stores/community/message-stream-store';
-import {createOwnerServerDeleteStore} from '@/lib/community/eject-server';
+import {createOwnerServerDeleteStore} from '@/lib/community/channels/eject-server';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {CurrentUserProvider} from '@/contexts/community/current-user';
 import {CommunityPreviewNavigation} from '@/components/community/shell/community-preview-navigation';

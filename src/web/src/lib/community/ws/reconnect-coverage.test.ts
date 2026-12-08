@@ -11,7 +11,7 @@ import {
 } from "./reconnect"
 import { communityWsReconnectPolicies } from "./registry"
 import { channelResourceFixture, forumSidebarEnvelopeFixture } from "@/test/community-resource-fixtures"
-import { applyTypingIndicator } from "@/lib/community/typing"
+import { applyTypingIndicator } from "@/lib/community/messages/typing"
 import {
   captureCommunityLiveSnapshotToken,
   publishCommunityChannelMetadata,

@@ -2,7 +2,7 @@ import { render } from "@/test/react-dom-harness"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { ServerRailDragPreview } from "./server-rail-drag-preview"
 import type { RailDndController, RailReturn } from "./use-server-rail-dnd"
-import type { RailEntity } from "@/lib/community/server-rail-model"
+import type { RailEntity } from "@/lib/community/navigation/server-rail-model"
 
 const drag = vi.hoisted(() => ({ entity: null as RailEntity | null, offset: null as { x: number; y: number } | null, returning: null as RailReturn | null }))
 vi.mock("./use-server-rail-dnd", () => ({ useServerRailDrag: () => drag }))

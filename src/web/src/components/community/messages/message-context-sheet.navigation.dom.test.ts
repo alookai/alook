@@ -7,7 +7,7 @@ import { render as renderBase } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
-import { beginCommunityProfileSeed } from "@/lib/community/profile-seed"
+import { beginCommunityProfileSeed } from "@/lib/community/social/profile-seed"
 import type { MessageInput } from "@/lib/community/models/message"
 
 let navigationOwner: Awaited<ReturnType<typeof createCommunityQueryOwner>>

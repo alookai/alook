@@ -207,7 +207,7 @@ describe("canonical Alook ref AST guardrails", () => {
     expect(lintRule("src/components/community/sample.tsx", `export const p3 = "msg://abc"`, rule)).toHaveLength(1)
     expect(lintRule("src/components/community/sample.tsx", `export const p4 = "message://abc"`, rule)).toHaveLength(1)
     expect(lintRule("src/components/community/sample.tsx", `export const p5 = "#msg:abc"`, rule)).toHaveLength(1)
-    expect(lintRule("src/lib/community/channel-ref-extension.ts", `export const ref = \`/\${serverId}/\${channelId}\``, rule)).toHaveLength(1)
+    expect(lintRule("src/lib/community/messages/channel-ref-extension.ts", `export const ref = \`/\${serverId}/\${channelId}\``, rule)).toHaveLength(1)
     expect(lintRule("src/components/community/messages/quote-helper.ts", `export const md = \`quoted \${messageId}\``, rule)).toHaveLength(1)
     expect(lintRule("src/components/community/messages/share-helper.ts", `export const md = \`ref \${replyTo.id}\``, rule)).toHaveLength(1)
     expect(lintRule("src/components/community/messages/copy-helper.ts", `export function copy(m: { id: string }) { void navigator.clipboard.writeText(\`link \${m.id}\`) }`, rule)).toHaveLength(1)
@@ -217,8 +217,8 @@ describe("canonical Alook ref AST guardrails", () => {
     expect(lintRule("src/lib/community/fetch.ts", `export const url = \`/api/community/channels/\${channelId}/messages?anchorSeq=\${seq}\``, rule)).toHaveLength(0)
     expect(lintRule("src/components/community/nav.tsx", `export const url = \`/c/channels/\${serverId}/\${channelId}?seq=\${seq}\``, rule)).toHaveLength(0)
     expect(lintRule("src/components/community/messages/message-route.tsx", `export const href = \`/c/messages/\${messageId}\``, rule)).toHaveLength(0)
-    expect(lintRule("src/lib/community/community-route.ts", `export const href = \`/c/messages/\${messageId}\``, rule)).toHaveLength(0)
-    expect(lintRule("src/lib/community/mobile-system-notification.ts", `export const href = \`/c/messages/\${messageId}\``, rule)).toHaveLength(0)
+    expect(lintRule("src/lib/community/navigation/community-route.ts", `export const href = \`/c/messages/\${messageId}\``, rule)).toHaveLength(0)
+    expect(lintRule("src/lib/community/notifications/mobile-system-notification.ts", `export const href = \`/c/messages/\${messageId}\``, rule)).toHaveLength(0)
     expect(
       lintRule(
         "src/components/community/messages/quote-card.tsx",
@@ -228,7 +228,7 @@ describe("canonical Alook ref AST guardrails", () => {
     ).toHaveLength(0)
     expect(
       lintRule(
-        "src/lib/community/channel-ref-extension.ts",
+        "src/lib/community/messages/channel-ref-extension.ts",
         `export const ref = \`/\${formatHandle(serverName, serverDiscriminator)}/\${cleanLabel}\``,
         rule,
       ),
@@ -242,7 +242,7 @@ describe("canonical Alook ref AST guardrails", () => {
     ).toHaveLength(0)
     expect(
       lintRule(
-        "src/lib/community/mention-extension.ts",
+        "src/lib/community/messages/mention-extension.ts",
         `export function warn(m: { id: string }) { console.warn(\`skipping \${m.id}\`) }`,
         rule,
       ),
@@ -278,7 +278,7 @@ describe("canonical Alook ref AST guardrails", () => {
     ).toHaveLength(1)
 
     // Negative controls (canonical modules and seq-preserving consumers must pass)
-    expect(lintRule("src/lib/community/channel-ref.ts", `import { parseRef } from "@alook/shared"; export const f = (r: string) => parseRef(r)`, rule)).toHaveLength(0)
+    expect(lintRule("src/lib/community/messages/channel-ref.ts", `import { parseRef } from "@alook/shared"; export const f = (r: string) => parseRef(r)`, rule)).toHaveLength(0)
     expect(lintRule("src/lib/community/server/resolve-ref.server.ts", `import { parseRef } from "@alook/shared"; export const f = (r: string) => parseRef(r)`, rule)).toHaveLength(0)
     expect(
       lintRule(

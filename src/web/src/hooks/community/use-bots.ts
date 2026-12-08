@@ -5,21 +5,21 @@ import {
 beginCommunityProfileSeed,
 writeCommunityProfilePatches,
 retireCommunityProfile,
-} from "@/lib/community/profile-seed"
+} from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import type { CommunityProfilePatch } from "@/lib/community/models/people"
 import type { ReasoningEffort } from "@alook/shared"
 import { useCallback,useMemo } from "react"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
-import { readCommunityProfile } from "@/lib/community/profile-read"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
-import { botProfilePatch, botUsageOptions, botsOptions, type BotSummary, type BotUsageResponse, type BotsResourceResponse } from "@/lib/community/bots"
+import { botProfilePatch, botUsageOptions, botsOptions, type BotSummary, type BotUsageResponse, type BotsResourceResponse } from "@/lib/community/bots/bots"
 
 
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import { useCommunityMutationOrigin as useBotMutationOrigin } from "./community-origin"
 
-export type { BotUsageDay, BotTokenUsage, BotSummary, BotCapacitySummary, BotsResourceResponse } from "@/lib/community/bots"
+export type { BotUsageDay, BotTokenUsage, BotSummary, BotCapacitySummary, BotsResourceResponse } from "@/lib/community/bots/bots"
 
 type BotViewInput = { assertActive?: ActiveViewGuard }
 

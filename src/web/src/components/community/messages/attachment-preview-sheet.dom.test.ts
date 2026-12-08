@@ -8,7 +8,7 @@ import {
   readAttachmentText,
 } from "./attachment-preview-sheet"
 import type { FileAttachment } from "@/lib/community/models/message"
-import { MAX_PDF_ATTACHMENT_PREVIEW_BYTES } from "@/lib/community/attachment-presentation"
+import { MAX_PDF_ATTACHMENT_PREVIEW_BYTES } from "@/lib/community/media/attachment-presentation"
 import { SESSION_ACCOUNT_HEADER, SESSION_ACCOUNT_MISMATCH_HEADER } from "@/lib/session-account"
 
 const dynamicMock = vi.hoisted(() => ({

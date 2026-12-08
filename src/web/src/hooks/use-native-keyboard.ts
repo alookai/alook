@@ -6,7 +6,7 @@ import {
   KEYBOARD_GPU_LAYER_ATTR,
   KEYBOARD_GPU_LAYER_SELECTOR,
   KEYBOARD_GPU_LAYER_UNOFFSET_SELECTOR,
-} from "@/lib/community/conversation-dom-contract"
+} from "@/lib/community/navigation/conversation-dom-contract"
 
 export type OverlayGpuKeyboardPacket = {
   mode: "overlay-gpu"

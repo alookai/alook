@@ -1,6 +1,6 @@
 import type { createStore } from "@tanstack/react-store"
-import { computeBelowCount, MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/message-list-items"
-import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/conversation-layout"
+import { computeBelowCount, MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/messages/message-list-items"
+import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/navigation/conversation-layout"
 import {
   MESSAGE_ID_SELECTOR,
   MESSAGE_ROW_INDEX_ATTR,
@@ -12,8 +12,8 @@ import {
   queryMessageBodyById,
   queryNewDivider,
   rowMessageBody,
-} from "@/lib/community/conversation-dom-contract"
-import type { MessagePositionState } from "@/lib/community/message-position"
+} from "@/lib/community/navigation/conversation-dom-contract"
+import type { MessagePositionState } from "@/lib/community/messages/message-position"
 
 export type PositionOutcome = "pending" | "success" | "user-cancelled" | "cancelled" | "empty" | "error"
 export type NewDividerVisibility = "pending" | "above" | "visible" | "below" | "missing"

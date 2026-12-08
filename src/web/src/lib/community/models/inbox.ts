@@ -2,7 +2,7 @@ import type { MentionKind, MentionType } from "@alook/shared"
 import type { EntityKind } from "./navigation"
 import type { FileAttachment, ImagePreview, Msg, RenderMsg, SendAttachment } from "./message"
 import type { GroupDmMemberPreview } from "./people"
-import type { AlookPageOpenTarget } from "../open-artifact"
+import type { AlookPageOpenTarget } from "../media/open-artifact"
 
 // ── Mentions / inbox ─────────────────────────────────────────────────────────
 export type Mention = {

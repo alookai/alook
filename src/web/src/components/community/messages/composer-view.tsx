@@ -30,11 +30,11 @@ import type { PendingFile } from "@/hooks/use-file-attachments"
 import type {
   ChannelRefCandidatePresentation,
   ChannelRefPopupState,
-} from "@/lib/community/channel-ref-extension"
+} from "@/lib/community/messages/channel-ref-extension"
 import type {
   MentionCandidatePresentation,
   MentionPopupState,
-} from "@/lib/community/mention-extension"
+} from "@/lib/community/messages/mention-extension"
 import { tid } from "@/lib/community/testids"
 import { EmojiPickerPopover } from "./emoji-picker"
 import {

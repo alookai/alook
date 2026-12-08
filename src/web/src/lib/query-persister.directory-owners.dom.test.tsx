@@ -17,7 +17,7 @@ import { createCommunityDbRegistry, type CommunityDbRegistry } from "./community
 import { captureCommunityLiveSnapshotToken, completeCommunityPublication, discardCommunityRestoreReplacements, publishCommunityFriendDecision, publishCommunityMemberRemoval, publishCommunityResourceBundle, restoreCommunityCollections, setCanonicalCommunityChannelMember } from "./community-db/sync"
 import { serverMembershipKey } from "./community-db/schema"
 import { communityKeys } from "./query-keys"
-import { searchCommunityUsers } from "./community/user-search"
+import { searchCommunityUsers } from "./community/social/user-search"
 import { blobKeyFor } from "./persisted-account-identity"
 import { cacheStore } from "./query-cache-store"
 import { clearPersistedCache, createCommunityRestorePersister, createIdbPersister, PERSIST_BUSTER, PERSIST_MAX_AGE_MS, shouldDehydrateCommunityQuery } from "./query-persister"

@@ -13,7 +13,7 @@ import { useInboxAutoCollapse } from "@/hooks/community/use-inbox-auto-collapse"
 import { CommunityShellLayout } from "./community-shell-layout"
 import { UserBarExtensionSlot } from "./user-bar-extension-slot"
 import { useCommunityRouteFrame } from "./community-route-context"
-import { normalizeCommunityHref } from "@/lib/community/community-route"
+import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
 import type { ShellFrameView } from "./shell-frame-view"
 import type { useShellInboxController } from "./use-shell-inbox-controller"
@@ -84,7 +84,7 @@ vi.mock("@/hooks/community/use-native-system-notifications", () => ({useNativeSy
 vi.mock("@/lib/community/ws/scope-eviction", () => ({
   flushOwnerServerDeleteRouteCommit: (...args: unknown[]) => mocks.flushOwnerDelete(...args),
 }))
-vi.mock("@/lib/community/eject-server", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community/eject-server")>(),
+vi.mock("@/lib/community/channels/eject-server", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community/channels/eject-server")>(),
   observeOwnerServerDeleteRouteCommit: (...args: unknown[]) => mocks.observeOwnerDelete(...args),
   registerOwnerServerDeleteRoute: (...args: unknown[]) => mocks.registerOwnerDelete(...args),
 }))
@@ -98,7 +98,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(mocks.currentHref.current.split("?")[1]),
   useRouter: () => ({ push: mocks.push, replace: mocks.replace, prefetch: vi.fn() }),
 }))
-vi.mock("@/lib/community/navigation-metadata", () => ({ prepareNavigationMetadata: vi.fn(async () => undefined) }))
+vi.mock("@/lib/community/navigation/navigation-metadata", () => ({ prepareNavigationMetadata: vi.fn(async () => undefined) }))
 vi.mock("react-resizable-panels", () => ({
   useDefaultLayout: () => ({ defaultLayout: undefined, onLayoutChanged: vi.fn() }),
 }))

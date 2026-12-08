@@ -7,7 +7,7 @@ import {
   clearAllTypingIndicators,
   clearTypingIndicator,
   typingScopeKey,
-} from "@/lib/community/typing"
+} from "@/lib/community/messages/typing"
 
 beforeEach(async () => {
   await resetCommunityWsHarness()

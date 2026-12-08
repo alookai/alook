@@ -6,7 +6,7 @@ import {
   AvatarFallback,
 } from "@/components/ui/avatar"
 import { resolveAvatar } from "@/lib/avatar/resolve"
-import { avatarInitial } from "@/lib/community/avatar"
+import { avatarInitial } from "@/lib/community/media/avatar"
 import { cn } from "@/lib/utils"
 import { RemoteIdentityImage } from "@/components/remote-image/remote-image"
 import { GeneratedAvatar } from "./generated-avatar"

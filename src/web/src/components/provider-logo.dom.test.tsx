@@ -1,7 +1,7 @@
 import { expect, it } from "vitest"
 import { render } from "@/test/react-dom-harness"
 import { ProviderLogo } from "./provider-logo"
-import { runtimeLabel } from "@/lib/community/runtime-label"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 
 it.each([
   ["codex-app", "Codex App", "codex"],

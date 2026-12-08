@@ -54,7 +54,7 @@ vi.mock("@/lib/community/server/message-dispatcher.server", () => ({
   dispatchCommittedMessage: vi.fn(async () => {}),
 }))
 
-vi.mock("@/lib/community/member-presence", () => ({
+vi.mock("@/lib/community/social/member-presence", () => ({
   fetchOnlineUserIds: vi.fn(async () => new Set(["u_owner", "u_bot"])),
   toMemberStatus: () => ({ emoji: null, text: "" }),
 }))

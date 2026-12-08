@@ -1,6 +1,6 @@
 import { formatHandle, makeRuntimeConfig, queries, resolveModelConfig, WS_EVENTS, type Database, type ServerSetupCreatedResult } from "@alook/shared"
 import { nanoid } from "nanoid"
-import { pushBotEventToMachine } from "../bot-push"
+import { pushBotEventToMachine } from "../bots/bot-push"
 import { broadcastToUserSafe, fanOutToServerMembers } from "./fanout.server"
 import { canonicalUserImage } from "../storage"
 

@@ -3,7 +3,7 @@
 // non-creator) / Remove (viewer is the unit creator, on other explicit members)
 // instead of the server-scoped Role/Kick menu. Remove is CREATOR-ONLY on every
 // unit (admins have no content privilege). The creator's own row is locked.
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 
 export type MemberManageContext = {
   actionable?: boolean

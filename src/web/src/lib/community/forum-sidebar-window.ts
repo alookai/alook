@@ -1,7 +1,7 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
-import { readServerDirectoryWindow, type ServerDirectoryWindow } from "./server-directory-window"
+import { readServerDirectoryWindow, type ServerDirectoryWindow } from "./channels/server-directory-window"
 import { z } from "zod"
-import { projectForumSidebar, supportsSidebarThreads, type ForumSidebarThread } from "./forum-sidebar"
+import { projectForumSidebar, supportsSidebarThreads, type ForumSidebarThread } from "./channels/forum-sidebar"
 import type { CommunityCollectionRows } from "@/lib/community-db/schema"
 
 const referenceSchema = z.object({ id: z.string().min(1), parentChannelId: z.string().min(1), parentMessageId: z.string().min(1) })

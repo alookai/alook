@@ -8,7 +8,7 @@ import {
   normalizeCommunityHref,
   resolveCommunityCheckpointPlan,
   type CommunityCommittedFrame,
-} from "@/lib/community/community-route"
+} from "@/lib/community/navigation/community-route"
 import { ShellFrameView } from "./shell-frame-view"
 import { useCommunityNavigationController } from "./use-community-navigation-controller"
 import { CommunityRouteContext } from "./community-route-context"

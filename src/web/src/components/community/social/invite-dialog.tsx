@@ -28,7 +28,7 @@ import {
 } from "@/hooks/community/virtualizer-react-options"
 import { useInvites } from "@/hooks/community/use-server-panels"
 import { isAbortError } from "@/lib/errors"
-import { findCachedActiveDmId } from "@/lib/community/dm-cache"
+import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import type { Friend } from "@/lib/community/models/people"
 import { captureProductAnalytics } from "@/lib/product-analytics"
 

@@ -1,4 +1,4 @@
-import type { SlugPreview } from "@/lib/community/slug-preview"
+import type { SlugPreview } from "@/lib/community/channels/slug-preview"
 
 export function SlugHint({ slug, invalid, changed }: SlugPreview) {
   if (invalid) {

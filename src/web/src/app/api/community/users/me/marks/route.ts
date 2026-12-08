@@ -11,7 +11,7 @@ import {
   readOrStale,
   withD1Retry,
 } from "@alook/shared"
-import { parseBoundedInt } from "@/lib/community/messages"
+import { parseBoundedInt } from "@/lib/community/messages/messages"
 
 // Cross-channel Marked tab: every message the current user has marked, newest
 // first. Scoped to the viewer's visible channels in-query (same guard as the

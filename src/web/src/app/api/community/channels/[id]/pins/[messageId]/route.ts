@@ -6,7 +6,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS } from "@alook/shared"
 import { fanOutToChannel } from "@/lib/community/server/fanout.server"
 import { requireChannelMember, requireServerAdmin } from "@/lib/community/server/permissions.server"
-import { requirePinnableSurface } from "@/lib/community/channel-write-guard"
+import { requirePinnableSurface } from "@/lib/community/channels/channel-write-guard"
 
 export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const channelId = ctx.params?.id

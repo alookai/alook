@@ -4,7 +4,7 @@ import { messageResourceFixture, channelResourceFixture, serverResourceFixture, 
 import { serverDirectoryFixture } from "@/test/community-resource-fixtures"
 import { serverRailResponseFixture } from "@/test/community-resource-fixtures"
 import { getMessageStreamState, canonicalMessageReader } from "@/test/community-query-owner"
-import { materializeMessageStream } from "@/lib/community/message-stream"
+import { materializeMessageStream } from "@/lib/community/messages/message-stream"
 import { createElement, type PropsWithChildren } from "react"
 import { afterEach, describe, it, expect, vi, beforeEach } from "vitest"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -221,9 +221,9 @@ describe("useSendMessage — happy path", () => {
       await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1))
       const { dispatchCommunityWsEvent } = await import("@/lib/community/ws/registry")
       const { getMessageStreamState } = await import("@/test/community-query-owner")
-      const { materializeMessageStream } = await import("@/lib/community/message-stream")
+      const { materializeMessageStream } = await import("@/lib/community/messages/message-stream")
       const older = messageResourceFixture({ id: "older", channelId: scope.id, seq: 1, content: "anchor", authorId: "peer", createdAt: "2026-08-07T09:00:00.000Z" })
-      let currentBase: import("@/lib/community/message-stream").CanonicalMessage[] = [older]
+      let currentBase: import("@/lib/community/messages/message-stream").CanonicalMessage[] = [older]
       for (const stage of stages) {
         if (stage === "post") {
           await act(async () => { release({ relatedMessages: [replyTarget], profiles: messageProfilesFixture([postedMessage("server_id_1", 9, scope.id, { clientNonce: "n1", replyToId: replyTo.id, replyTo: replyRelation, attachments: [wireAttachment] })]), message: postedMessage("server_id_1", 9, scope.id, { clientNonce: "n1", replyToId: replyTo.id, replyTo: replyRelation, attachments: [wireAttachment] }) }); await pending })

@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   rankChannel: vi.fn(),
 }))
 
-vi.mock("@/lib/community/mention-extension", () => ({
+vi.mock("@/lib/community/messages/mention-extension", () => ({
   EMPTY_MENTION_STATE: {
     items: [],
     query: "",
@@ -22,7 +22,7 @@ vi.mock("@/lib/community/mention-extension", () => ({
   rankMentionItems: (...args: unknown[]) => mocks.rankMention(...args),
 }))
 
-vi.mock("@/lib/community/channel-ref-extension", () => ({
+vi.mock("@/lib/community/messages/channel-ref-extension", () => ({
   EMPTY_CHANNEL_REF_STATE: {
     items: [],
     selectedIndex: 0,
@@ -38,7 +38,7 @@ vi.mock("@tiptap/suggestion", () => ({ exitSuggestion: vi.fn() }))
 
 import { useComposerSuggestions } from "./use-composer-suggestions"
 import { exitSuggestion } from "@tiptap/suggestion"
-import type { ChannelRefCandidate } from "@/lib/community/channel-ref-extension"
+import type { ChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
 import type { Member } from "@/lib/community/models/people"
 
 type Options = Omit<Parameters<typeof useComposerSuggestions>[0], "editorRef" | "canSuggest" | "scope">

@@ -11,7 +11,7 @@ import {
   runFrames,
   scrollFixture,
 } from "@/test/message-scroll-fixture"
-import type { MessageRequestResult, NewPositionRequest } from "@/lib/community/message-position"
+import type { MessageRequestResult, NewPositionRequest } from "@/lib/community/messages/message-position"
 import type { useConversationScroll } from "./use-conversation-scroll"
 import { NativeKeyboardSync } from "@/hooks/use-native-keyboard"
 import { createElement } from "react"

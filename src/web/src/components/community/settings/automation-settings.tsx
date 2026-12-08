@@ -20,7 +20,7 @@ import { useCommunityViewSource } from "@/hooks/community/use-community-view-sou
 import { getErrorMessage } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
 import { tid } from "@/lib/community/testids"
-import { tagColorClassName } from "@/lib/community/tag-color"
+import { tagColorClassName } from "@/lib/community/channels/tag-color"
 import { AutomationSetupPrompt } from "./automation-setup-prompt"
 
 const expiryOptions = [

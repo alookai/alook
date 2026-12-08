@@ -8,7 +8,7 @@ import { isAbortError } from "@/lib/errors"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { toAnalyticsPlanId, trackBeginCheckout, type BillingEntryPoint } from "@/lib/analytics"
 import { stripeAmountToMajorUnit } from "@/lib/billing/currency"
-import type { DisplayReadProof } from "@/lib/community/display-window-persistence"
+import type { DisplayReadProof } from "@/lib/community/navigation/display-window-persistence"
 
 export type BillingReturn = "checkout" | "cancel" | "portal" | null
 

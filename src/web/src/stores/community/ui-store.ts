@@ -1,7 +1,7 @@
 import { createStore } from "@tanstack/store"
 import type React from "react"
 import type { FileAttachment, ImagePreview, ReplyTarget } from "@/lib/community/models/message"
-import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
+import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type { CommunityOnboardingState } from "@/lib/community-onboarding"
 import type { CommunityWsSubscription } from "@/lib/community/ws/ws-connection-types"
 

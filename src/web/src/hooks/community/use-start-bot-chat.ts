@@ -9,7 +9,7 @@ import { useCommunityRouter } from "@/contexts/community/module-route"
 import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import { useDmMessageSender } from "@/hooks/community/use-dm-message-sender"
 import type { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { findCachedActiveDmId } from "@/lib/community/dm-cache"
+import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import { useUiHandlers } from "@/stores/community"
 import { toastApiError } from "@/lib/api/client"
 

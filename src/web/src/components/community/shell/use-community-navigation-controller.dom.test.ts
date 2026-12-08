@@ -3,7 +3,7 @@ import { act, render as rtlRender } from "@/test/react-dom-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
 import { useCommunityNavigationController } from "./use-community-navigation-controller"
-import { normalizeCommunityHref, type CommunityCommittedFrame } from "@/lib/community/community-route"
+import { normalizeCommunityHref, type CommunityCommittedFrame } from "@/lib/community/navigation/community-route"
 
 const mocks = vi.hoisted(() => ({
   pathname: { current: "/c/me" },

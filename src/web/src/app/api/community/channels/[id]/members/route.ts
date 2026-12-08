@@ -11,11 +11,11 @@ import { requireChannelAccess } from "@/lib/community/server/permissions.server"
 import { resolveTargetForMember } from "@/lib/community/server/resolve-ref.server"
 import { postGroupDmSystemMessage, validateGroupDmInvitees } from "@/lib/community/server/group-dm.server"
 
-import { fetchOnlineUserIds, toMemberStatus } from "@/lib/community/member-presence"
-import { parseBoundedInt } from "@/lib/community/messages"
+import { fetchOnlineUserIds, toMemberStatus } from "@/lib/community/social/member-presence"
+import { parseBoundedInt } from "@/lib/community/messages/messages"
 import { requestsCommunityContract, COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { readCommunityMembers } from "@/lib/community/server/member-read.server"
-import { resolveMessageTarget } from "@/lib/community/message-door"
+import { resolveMessageTarget } from "@/lib/community/messages/message-door"
 
 // A bot addresses by ref-in-query (`?ref=`, the folded `channelMember` verb);
 // the path `[id]` is then the `resolve` placeholder (a ref carries `/`). A

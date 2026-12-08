@@ -11,7 +11,7 @@ import {
   type MentionContext,
   type MentionItem,
   type MentionPopupState,
-} from "@/lib/community/mention-extension"
+} from "@/lib/community/messages/mention-extension"
 import {
   buildCommunityChannelRefExtension,
   EMPTY_CHANNEL_REF_STATE,
@@ -19,7 +19,7 @@ import {
   type ChannelRefCandidatePresentation,
   type ChannelRefCandidate,
   type ChannelRefPopupState,
-} from "@/lib/community/channel-ref-extension"
+} from "@/lib/community/messages/channel-ref-extension"
 import type { Member } from "@/lib/community/models/people"
 import { isAbortError } from "@/lib/errors"
 import type {

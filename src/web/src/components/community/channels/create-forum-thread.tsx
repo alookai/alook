@@ -5,7 +5,7 @@ import { useAtom, useCreateAtom, useCreateStore } from "@tanstack/react-store";
 import { useCallback, useRef, useMemo, useEffect, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import type { UploadFileArgs, UploadFileResult } from "@/lib/community/attachment-upload"
+import type { UploadFileArgs, UploadFileResult } from "@/lib/community/media/attachment-upload"
 import { PlusCircle, Upload, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
@@ -31,7 +31,7 @@ import {
 } from "../messages/composer"
 import type { Member } from "@/lib/community/models/people"
 import { useUploadFile } from "@/hooks/community/mutations/uploads"
-import { zipUploadResultsWithDimensions } from "@/lib/community/attachment-upload"
+import { zipUploadResultsWithDimensions } from "@/lib/community/media/attachment-upload"
 
 function ForumThreadAddMenu({ onUpload }: { onUpload: () => void }) {
   const hoverCapable = useHoverCapable()

@@ -7,7 +7,7 @@ import {
   type ModelPricing,
 } from "@alook/shared"
 import type { BotSummary, BotTokenUsage, BotUsageDay } from "@/hooks/community/use-bots"
-import { runtimeLabel } from "@/lib/community/runtime-label"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 
 export type UsageWindowDays = 7 | 30
 export type UsageMetricMode = "tokens" | "active_time"

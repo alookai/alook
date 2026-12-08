@@ -12,7 +12,7 @@ import { useUploadFile } from "./mutations/uploads"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { runAcceptedMessageIntent } from "@/components/community/messages/message-channel-controller-send"
 import { Message } from "@/components/community/messages/message"
-import { materializeMessageStream } from "@/lib/community/message-stream"
+import { materializeMessageStream } from "@/lib/community/messages/message-stream"
 
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done }); return { promise, resolve } }
 const author = { id: "u_me", name: "Me", avatar: "M" }

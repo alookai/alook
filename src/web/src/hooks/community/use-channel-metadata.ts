@@ -5,7 +5,7 @@ import { useSelector } from "@tanstack/react-store"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useQueryClient } from "@tanstack/react-query"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { forumTagFromUrl } from "@/lib/community/forum-tag-selection"
+import { forumTagFromUrl } from "@/lib/community/channels/forum-tag-selection"
 import { useStoredForumTag } from "./use-stored-forum-tag"
 import { useSharedConversationResource } from "./use-conversation-entry"
 

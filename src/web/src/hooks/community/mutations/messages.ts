@@ -1,9 +1,9 @@
 "use client"
-import { type ActiveViewGuard, type SendMessageArgs, type SendMessageResult, type SendDmMessageArgs } from "@/lib/community/message-send-input"
+import { type ActiveViewGuard, type SendMessageArgs, type SendMessageResult, type SendDmMessageArgs } from "@/lib/community/messages/message-send-input"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 
 import { CommunityChannelResourceSchema, type CommunityChannelResource, type MentionType } from "@alook/shared"
-import { buildAttachmentUploadFormData, type UploadFileResult } from "@/lib/community/attachment-upload"
+import { buildAttachmentUploadFormData, type UploadFileResult } from "@/lib/community/media/attachment-upload"
 import type { SendAttachment } from "@/lib/community/models/message"
 
 import { captureOnboardingFirstMessage } from "@/lib/product-analytics"
@@ -21,13 +21,13 @@ import { toastApiError } from "@/lib/api/client"
 import { ApiError, isAbortError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { captureCommunityLiveSnapshotToken, publishCommunityMessages, publishCommunityCreatedChannel } from "@/lib/community-db/sync"
-import { appendContiguousTailMessageToWindow } from "@/lib/community/message-reconcile"
+import { appendContiguousTailMessageToWindow } from "@/lib/community/messages/message-reconcile"
 import {
   projectPostedMessage,
   type PostedMessage,
-} from "@/lib/community/message-wire"
+} from "@/lib/community/messages/message-wire"
 
-import type { CanonicalMessage, MessageStreamScope } from "@/lib/community/message-stream"
+import type { CanonicalMessage, MessageStreamScope } from "@/lib/community/messages/message-stream"
 
 import {
   getForumSidebarBase,

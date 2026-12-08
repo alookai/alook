@@ -2,7 +2,7 @@
 
 import { env } from "cloudflare:workers"
 import { afterEach, describe, expect, it } from "vitest"
-import { getConditionalMediaResponse } from "../src/lib/community/r2-conditional-media"
+import { getConditionalMediaResponse } from "../src/lib/community/media/r2-conditional-media"
 
 const runtimeEnv = env as unknown as CloudflareEnv
 const mediaKeys: string[] = []

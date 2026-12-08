@@ -6,7 +6,7 @@ import { useCallback, useEffect } from "react"
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { writeCommunityProfilePatches } from "@/lib/community/profile-seed"
+import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import { usePathname } from "next/navigation"
 
@@ -36,7 +36,7 @@ import { StepSlide } from "@/components/ui/step-slide"
 import { OnboardingSurface } from "./onboarding-surface"
 import { OnboardingAgentDialog, type OnboardingAgentConnectedResult } from "./onboarding-agent-dialog"
 import { OnboardingMachineDialog } from "./onboarding-machine-dialog"
-import { findCachedActiveDmId } from "@/lib/community/dm-cache"
+import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import { useCreateOrGetDm } from "@/hooks/community/mutations"
 import {
   ONBOARDING_HARNESSES,

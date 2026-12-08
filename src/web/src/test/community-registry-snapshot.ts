@@ -1,5 +1,5 @@
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
-import { beginCommunityProfileSeed } from "@/lib/community/profile-seed"
+import { beginCommunityProfileSeed } from "@/lib/community/social/profile-seed"
 
 export function communityRegistrySnapshot(registry: CommunityDbRegistry) {
   return {

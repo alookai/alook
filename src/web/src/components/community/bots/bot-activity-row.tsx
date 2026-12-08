@@ -15,7 +15,7 @@ import type { AuditEvent, AuditKind } from "@/lib/community/models/audit"
 import {
   formatAlookAuditCommand,
   formatAuditToolName,
-} from "@/lib/community/audit-event-summary"
+} from "@/lib/community/bots/audit-event-summary"
 
 export function BotActivityRow({ event }: { event: AuditEvent }) {
   return (

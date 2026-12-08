@@ -18,10 +18,10 @@ import {
   profileResourceFixture,
   resourceBundleFixture,
 } from "@/test/community-resource-fixtures"
-import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/profile-seed"
+import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { canonicalChannelMembershipRow } from "@/lib/community-db/schema"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
-import { applyTypingIndicator } from "@/lib/community/typing"
+import { applyTypingIndicator } from "@/lib/community/messages/typing"
 import { tid } from "@/lib/community/testids"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { useFriends } from "@/hooks/community/use-friends"

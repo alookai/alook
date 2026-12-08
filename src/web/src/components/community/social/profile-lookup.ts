@@ -2,7 +2,7 @@ import type { Member, Friend } from "@/lib/community/models/people"
 import type { Profile } from "@/components/community/social/profile-types"
 import type { View } from "@/components/community/shell/shell-types"
 import type { CurrentUser } from "@/contexts/community/current-user"
-import { avatarInitial } from "@/lib/community/avatar"
+import { avatarInitial } from "@/lib/community/media/avatar"
 
 /**
  * The signed-in viewer's own profile card, built straight from `currentUser`.

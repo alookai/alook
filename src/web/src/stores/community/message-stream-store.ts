@@ -9,7 +9,7 @@ import {
   type NewOutboxIntent,
   type OutboxRetryPayload,
   type CanonicalMessage,
-} from "@/lib/community/message-stream"
+} from "@/lib/community/messages/message-stream"
 
 type ScopeEntry = { scope: MessageStreamScope; state: MessageOverlayIds }
 

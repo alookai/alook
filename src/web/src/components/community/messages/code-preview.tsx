@@ -8,8 +8,8 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
-import { highlightCode, MAX_CODE_HIGHLIGHT_LINES, type CodeHighlightResult, type CodeToken } from "@/lib/community/code-highlight"
-import { formatCodeLanguageLabel, type ShikiLanguage } from "@/lib/community/attachment-presentation"
+import { highlightCode, MAX_CODE_HIGHLIGHT_LINES, type CodeHighlightResult, type CodeToken } from "@/lib/community/messages/code-highlight"
+import { formatCodeLanguageLabel, type ShikiLanguage } from "@/lib/community/media/attachment-presentation"
 import { tid } from "@/lib/community/testids"
 
 type TokenStyle = CSSProperties & {

@@ -14,7 +14,7 @@ vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-har
 
 import { GET } from "./route"
 import { MAX_MEMBERS_PAGE_SIZE } from "@alook/shared"
-import { encodeMemberSearchCursor } from "@/lib/community/member-search-cursor"
+import { encodeMemberSearchCursor } from "@/lib/community/social/member-search-cursor"
 
 function getReq(query: string) {
   return new NextRequest(`http://localhost/api/community/servers/srv_1/members/search${query}`, { method: "GET" })

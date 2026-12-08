@@ -1,5 +1,5 @@
 "use client"
-import type { BotRuntimeOption } from "@/lib/community/machines"
+import type { BotRuntimeOption } from "@/lib/community/bots/machines"
 
 import type { ComponentProps } from "react"
 import { useRuntimeModels } from "@/hooks/community/use-runtime-models"
@@ -9,7 +9,7 @@ import { FieldLabel } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { cn } from "@/lib/utils"
 import { tid } from "@/lib/community/testids"
-import { runtimeLabel } from "@/lib/community/runtime-label"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { ModelField } from "./model-field"
 import { ReasoningEffortField } from "./reasoning-effort-field"
 import type {

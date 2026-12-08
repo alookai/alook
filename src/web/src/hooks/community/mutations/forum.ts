@@ -22,7 +22,7 @@ import {
 import { apiFetch } from "@/lib/api/client"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
-import type { UploadFileResult } from "@/lib/community/attachment-upload"
+import type { UploadFileResult } from "@/lib/community/media/attachment-upload"
 import type { MentionType } from "@alook/shared"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared"
 import {
@@ -30,7 +30,7 @@ import {
   type ForumPostUnitIdentity,
 } from "@/lib/community/ws/channel-scope-projection"
 import { collectChannelScopeIds, beginCommunityCommandRevision, publishCommunityCreatedChannel, publishCommunityForumTags, publishCommunityMessages } from "@/lib/community-db/sync"
-import { projectPostedMessage } from "@/lib/community/message-wire"
+import { projectPostedMessage } from "@/lib/community/messages/message-wire"
 import { reconcileForumSidebarArchiveTag } from "../use-forum-sidebar-threads"
 
 export type CreateForumThreadArgs = {

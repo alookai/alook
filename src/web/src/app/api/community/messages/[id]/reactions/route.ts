@@ -4,7 +4,7 @@ import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { parseCommunityReactionDetailsRead, queries } from "@alook/shared"
 import { authorizeReaction } from "@/lib/community/server/reaction-access.server"
-import { parseBoundedInt } from "@/lib/community/messages"
+import { parseBoundedInt } from "@/lib/community/messages/messages"
 import { canonicalUserImage } from "@/lib/community/storage"
 
 const DEFAULT_REACTION_DETAILS_LIMIT = 100

@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react"
 import type React from "react"
 import { ServerPill } from "./inline-marks"
-import { resolveServerRefBase } from "@/lib/community/channel-ref"
+import { resolveServerRefBase } from "@/lib/community/messages/channel-ref"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { ServerRow } from "@/lib/community-db/schema"
 import { communityKeys } from "@/lib/query-keys"

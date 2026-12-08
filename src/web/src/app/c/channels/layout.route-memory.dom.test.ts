@@ -9,7 +9,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { ingestServers } from "@/lib/community-db/sync"
-import { registerOwnerServerDeleteRoute,  } from "@/lib/community/eject-server"
+import { registerOwnerServerDeleteRoute,  } from "@/lib/community/channels/eject-server"
 
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -93,8 +93,8 @@ vi.mock("@/components/community/shell/shell-frame", () => ({
     return createElement("shell-frame", null, children, extraDialogs)
   },
 }))
-vi.mock("@/lib/community/community-route", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/community/community-route")>(),
+vi.mock("@/lib/community/navigation/community-route", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/community/navigation/community-route")>(),
   channelHref: (serverId: string, channelId: string) => `/c/channels/${serverId}/${channelId}`,
   communityServerId: (pathname: string) => mocks.communityServerId(pathname),
   serverRootHref: (serverId: string) => `/c/channels/${serverId}`,
@@ -121,13 +121,13 @@ vi.mock("@/components/community/settings/server-settings", () => ({
   },
 }))
 vi.mock("@/components/community/image-crop-dialog", () => ({ ImageCropDialog: () => null }))
-vi.mock("@/lib/community/image-crop", () => ({ validateIconSourceFile: () => ({ ok: true }) }))
+vi.mock("@/lib/community/media/image-crop", () => ({ validateIconSourceFile: () => ({ ok: true }) }))
 vi.mock("@alook/shared", async (importOriginal) => ({ ...await importOriginal<typeof import("@alook/shared")>(),
   canManageServer: () => mocks.canManageServer.current,
   isForum: () => false,
   notifLevelDisplay: (value: string) => value,
  }))
-vi.mock("@/lib/community/profile-read", () => ({ readCommunityProfile: vi.fn() }))
+vi.mock("@/lib/community/social/profile-read", () => ({ readCommunityProfile: vi.fn() }))
 vi.mock("@/stores/community", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/stores/community")>();
   const state = {
@@ -167,7 +167,7 @@ vi.mock("@/hooks/community/use-server-members", () => ({
     loadMore: vi.fn(), searchMembers: vi.fn(),
   }),
 }))
-vi.mock("@/lib/community/eject-server", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community/eject-server")>(),
+vi.mock("@/lib/community/channels/eject-server", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community/channels/eject-server")>(),
   claimOwnerServerDeleteNavigation: (...args: unknown[]) => mocks.claimNavigation(...args),
   consumeVoluntaryLeave: vi.fn(),
   createOwnerServerDeleteRouteToken: () => mocks.routeToken,
@@ -184,7 +184,7 @@ vi.mock("@/lib/community/eject-server", async (importOriginal) => ({ ...await im
   registerOwnerServerDeleteRoute: (...args: unknown[]) => mocks.registerRoute(...args),
   runAuthoritativeServerEject: (args: Record<string, unknown>) => mocks.runEject(args),
  }))
-vi.mock("@/lib/community/last-channel", () => ({
+vi.mock("@/lib/community/navigation/last-channel", () => ({
   clearLastChannel: (...args: unknown[]) => mocks.clearLastChannel(...args),
   getLastChannel: (serverId: string) => mocks.lastChannels.get(serverId) ?? null,
   pickServerLandingHref: (serverId: string, channelIds: string[], last: string | null) => {
@@ -215,7 +215,7 @@ vi.mock("@/hooks/community/use-notification-settings", () => ({
   useNotificationSettings: () => ({ server: {}, channel: {} }),
 }))
 vi.mock("@/hooks/community/mutations", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/community/eject-server")>("@/lib/community/eject-server")
+  const actual = await vi.importActual<typeof import("@/lib/community/channels/eject-server")>("@/lib/community/channels/eject-server")
   const mutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn() })
   return {
     useCreateChannel: mutation,
@@ -262,7 +262,7 @@ vi.mock("@/hooks/community/mutations", async () => {
 import { CommunityServerModuleHost as ServerContent } from "@/test/community-module-host"
 import { ServerSidebarSlot } from "@/components/community/shell/server-sidebar-slot"
 import { CommunityRouteContext } from "@/components/community/shell/community-route-context"
-import { normalizeCommunityHref } from "@/lib/community/community-route"
+import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 
 function ServerLayout({ children }: { children?: React.ReactNode }) {
   const scope = { serverId: "missing-server", token: mocks.routeToken }
@@ -291,7 +291,7 @@ describe("ServerLayout deletion routing", () => {
     mocks.navigationPending.current = false
     mocks.pendingHref.current = null
     mocks.channelRoute.mockClear()
-    const actual = await vi.importActual<typeof import("@/lib/community/eject-server")>("@/lib/community/eject-server")
+    const actual = await vi.importActual<typeof import("@/lib/community/channels/eject-server")>("@/lib/community/channels/eject-server")
     mocks.routeToken = actual.createOwnerServerDeleteRouteToken(client)
     registry.runtime.ui.actions.registerUiHandlers({ cancelPendingNavigation: mocks.cancelPendingNavigation, navigatePath: mocks.navigatePath })
     vi.spyOn(client, "getQueryData")
@@ -374,7 +374,7 @@ describe("ServerLayout deletion routing", () => {
   it("keeps an owner-delete transaction above a same-server pending conversation target", async () => {
     mocks.navigationPending.current = true
     mocks.pendingHref.current = "/c/channels/missing-server/other-channel?msg=other&threadView=full"
-    const actual = await vi.importActual<typeof import("@/lib/community/eject-server")>("@/lib/community/eject-server")
+    const actual = await vi.importActual<typeof import("@/lib/community/channels/eject-server")>("@/lib/community/channels/eject-server")
     actual.beginOwnerServerDelete(mocks.queryClient, "missing-server", mocks.routeToken)
     const renderer = render(createElement(ServerLayout))
     expect(renderer.getByTestId("owner-delete-pending-frame")).toHaveAttribute("data-href", mocks.pendingHref.current)

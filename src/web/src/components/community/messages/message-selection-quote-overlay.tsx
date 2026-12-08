@@ -11,7 +11,7 @@ import {
   SELECTION_QUOTE_MOBILE_FLOATING_GAP_PX,
   type ResolvedMessageSelectionQuote,
   type SelectionQuoteRect,
-} from "@/lib/community/message-selection-quote"
+} from "@/lib/community/messages/message-selection-quote"
 import { tid } from "@/lib/community/testids"
 
 const FLOATING_PILL_WIDTH_PX = 80

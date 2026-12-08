@@ -12,7 +12,7 @@ import { tid } from "@/lib/community/testids"
 import {
   resolveAttachmentPresentation,
   type AttachmentCategory,
-} from "@/lib/community/attachment-presentation"
+} from "@/lib/community/media/attachment-presentation"
 import {
   fileDownloadStatusText,
   useFileDownload,

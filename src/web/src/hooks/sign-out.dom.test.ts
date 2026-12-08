@@ -10,7 +10,7 @@ import { useAccountAttention } from "./community/use-account-attention"
 import { useAccountReadState } from "../lib/community/ws/read-state-reconciliation"
 import { attentionSnapshotScenarioFixture } from "@/test/community-resource-fixtures"
 import { useAccountSignOut } from "./community/use-account-sign-out"
-import { readPendingMobileSystemNotificationUnregistration } from "@/lib/community/mobile-system-notification"
+import { readPendingMobileSystemNotificationUnregistration } from "@/lib/community/notifications/mobile-system-notification"
 
 const sdk = vi.hoisted(() => vi.fn())
 const sessionCheck = vi.hoisted(() => vi.fn())

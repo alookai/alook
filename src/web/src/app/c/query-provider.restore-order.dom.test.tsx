@@ -53,10 +53,10 @@ import { QueryProvider } from "./query-provider"
 import { CommunityRestoreBoundary } from "@/components/community/shell/community-restore-bootstrap"
 import { createCommunityDbRegistry, getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { getCommunityRuntime, useCommunityRuntime } from "@/stores/community/runtime"
-import { applyTypingIndicator } from "@/lib/community/typing"
+import { applyTypingIndicator } from "@/lib/community/messages/typing"
 import { useCommunityStore } from "@/stores/community"
 import { apiFetchProfiles } from "@/lib/community/account-cache-lifecycle"
-import { communityUserProfilePatch } from "@/lib/community/profile-seed"
+import { communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import { useChannelRouteModel } from "@/hooks/community/use-channel-route-model"
 vi.mock("next/navigation", () => ({ usePathname: () => "/c/channels/server-1/post-1", useRouter: () => ({ replace: vi.fn() }) }))
 vi.mock("@/hooks/community/use-servers", async (importOriginal) => ({

@@ -1,7 +1,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type RefObject } from "react"
 import { useLatestRef } from "@/hooks/use-latest-ref"
-import { MESSAGE_ID_SELECTOR } from "@/lib/community/conversation-dom-contract"
+import { MESSAGE_ID_SELECTOR } from "@/lib/community/navigation/conversation-dom-contract"
 import {
   resolveIframeSelectionQuote,
   resolveMessageSelectionQuote,
@@ -10,7 +10,7 @@ import {
   type MessageSelectionQuoteHost,
   type QuotableMessageSnapshot,
   type ResolvedMessageSelectionQuote,
-} from "@/lib/community/message-selection-quote"
+} from "@/lib/community/messages/message-selection-quote"
 
 const SELECTION_QUOTE_SELECTOR = `[${SELECTION_QUOTE_ATTR}]`
 const IFRAME_BLUR_DISMISS_DELAY_MS = 250

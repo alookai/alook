@@ -10,7 +10,7 @@ import {
   readComposerAttachmentSession,
   removeComposerAttachmentSessionFiles,
   transferComposerAttachmentSession,
-} from "../lib/community/composer-attachment-session";
+} from "../lib/community/messages/composer-attachment-session";
 
 export type PendingFile = {
   /** Stable for the lifetime of a same-tab Community attachment draft. */

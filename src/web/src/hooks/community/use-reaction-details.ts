@@ -11,7 +11,7 @@ import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle
 
 import { useEffect, useMemo } from "react"
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
-import { communityUserProfilePatch } from "@/lib/community/profile-seed"
+import { communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import { ApiError } from "@/lib/errors"
 

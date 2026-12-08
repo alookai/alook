@@ -6,7 +6,7 @@ import {
   PRIVATE_CATEGORY_LABEL,
   PRIVATE_CATEGORY_DESC,
   PRIVATE_CATEGORY_LOCKED_SUFFIX,
-} from "@/lib/community/category-copy"
+} from "@/lib/community/channels/category-copy"
 
 const render = (props: Parameters<typeof PrivateCategoryRow>[0]) =>
   renderToStaticMarkup(createElement(PrivateCategoryRow, props))

@@ -8,8 +8,8 @@ import { conversationEntryFixture as fixture, dmConversationEntryFixture } from 
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { ingestReadStateSnapshot } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
-import type { MessageWindowData } from "@/lib/community/message-window"
-import { ConversationReadTimeoutError } from "@/lib/community/conversation-read"
+import type { MessageWindowData } from "@/lib/community/messages/message-window"
+import { ConversationReadTimeoutError } from "@/lib/community/navigation/conversation-read"
 import { useMessages, useDmMessages } from "./use-messages"
 
 const load = vi.hoisted(() => vi.fn())

@@ -4,12 +4,12 @@ import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { parseCommunityServerMembersRead, queries, MAX_MEMBERS_PAGE_SIZE } from "@alook/shared"
 import { requireChannelAccess, requireServerMember } from "@/lib/community/server/permissions.server"
-import { parseBoundedInt } from "@/lib/community/messages"
-import { mapMemberForApi } from "@/lib/community/member-payload"
+import { parseBoundedInt } from "@/lib/community/messages/messages"
+import { mapMemberForApi } from "@/lib/community/social/member-payload"
 import {
   encodeMemberSearchCursor,
   parseMemberSearchCursor,
-} from "@/lib/community/member-search-cursor"
+} from "@/lib/community/social/member-search-cursor"
 
 export const GET = withAuth(humanAuthPolicy, async (req, ctx) => {
   const serverId = ctx.params?.id

@@ -5,7 +5,7 @@ import * as funnel from "@/lib/community/funnel-analytics"
 import { getCapturedRuntime, getCommunityApiFetchMock } from "../../test/community-ws/test-harness"
 import { QueryObserver } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
-import { reconcileFocusedMessageQueries } from "@/lib/community/message-reconcile"
+import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message-reconcile"
 /**
  * Root Community WebSocket boundary and transport-ownership tests.
  */

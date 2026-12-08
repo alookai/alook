@@ -11,23 +11,23 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { hashKey, replaceEqualDeep, useIsRestoring, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query"
 import { useConversationActivity, useConversationPresentation } from "@/contexts/view-activity"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
-import { channelHref, normalizeCommunityHref } from "@/lib/community/community-route"
+import { channelHref, normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import { communityMessageProfileIds, type CommunityReadStateResource } from "@alook/shared"
 import { useCanonicalMessagesById, useCanonicalProfilesProjection, useChannelReadStateProjection, useChannelRosterRows, useRouteChannelProjection } from "@/lib/community-db/projections"
 import { canonicalMessageResource } from "@/lib/community-db/resources"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useMessageOverlayLiveKey } from "@/stores/community/message-stream"
-import type { MessageStreamScope } from "@/lib/community/message-stream"
-import { isChannelMetadataTokenCurrent } from "@/lib/community/conversation-qualification"
+import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
+import { isChannelMetadataTokenCurrent } from "@/lib/community/navigation/conversation-qualification"
 import {
   assessConversationScope, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationEntry, getQualifiedConversationScope,
   type ConversationEntryResource, type ConversationEntryTarget, type ConversationWindowScope,
-} from "@/lib/community/conversation-entry"
-import { messageWindowIdentity, type MessageWindowData } from "@/lib/community/message-window"
+} from "@/lib/community/navigation/conversation-entry"
+import { messageWindowIdentity, type MessageWindowData } from "@/lib/community/messages/message-window"
 import { communityKeys } from "@/lib/query-keys"
-import { reconcileWindow } from "@/lib/community/message-reconcile"
-import { isConversationAccessError, isConversationAnchorMissingError } from "@/lib/community/conversation-read"
+import { reconcileWindow } from "@/lib/community/messages/message-reconcile"
+import { isConversationAccessError, isConversationAnchorMissingError } from "@/lib/community/navigation/conversation-read"
 
 type EntryWindow = NonNullable<ReturnType<typeof findConversationEntryWindow>>
 
@@ -308,7 +308,7 @@ function useOwnedConversationResource(target: ConversationEntryTarget | null, in
     }
     const forumMessageIds: string[] = []
     const forumProfileIds: string[] = []
-    const forum = client.getQueryData<{ pages: import("@/lib/community/forum-feed-window").ForumFeedPage[] }>(communityKeys.forumFeed(channelId, tag))
+    const forum = client.getQueryData<{ pages: import("@/lib/community/channels/forum-feed-window").ForumFeedPage[] }>(communityKeys.forumFeed(channelId, tag))
     if (Array.isArray(forum?.pages)) {
       const channels = getCommunityDbRegistry(client)?.collections.channels
       for (const page of forum.pages) {

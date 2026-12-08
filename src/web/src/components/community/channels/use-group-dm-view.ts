@@ -14,7 +14,7 @@ import {
   useRenameGroupDm,
 } from "@/hooks/community/use-group-dm-mutations"
 import { toastApiError } from "@/lib/api/client"
-import { ME_ROOT } from "@/lib/community/last-me-location"
+import { ME_ROOT } from "@/lib/community/navigation/last-me-location"
 import { formatGroupDmDisplayName, type DM, type GroupDmMemberPreview, type Member } from "@/lib/community/models/people"
 
 export interface GroupDmViewController {

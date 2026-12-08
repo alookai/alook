@@ -19,7 +19,7 @@ import { MemberList } from "@/components/community/members/member-list"
 import { ChannelPill } from "@/components/community/messages/inline-marks"
 import { Message } from "@/components/community/messages/message"
 import { MutedSystemEventFoldRow } from "@/components/community/messages/muted-system-event"
-import { flattenMessageItems, MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/message-list-items"
+import { flattenMessageItems, MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/messages/message-list-items"
 import type { Msg } from "@/lib/community/models/message"
 import type { DM, GroupDmMemberPreview, Member } from "@/lib/community/models/people"
 

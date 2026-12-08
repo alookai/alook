@@ -17,7 +17,7 @@ import {
 } from "./onboarding-surface"
 import { tid } from "@/lib/community/testids"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
-import { readCommunityProfile } from "@/lib/community/profile-read"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import {
   ONBOARDING_INITIALIZATION_LABEL,
   ONBOARDING_INITIALIZATION_STEPS,

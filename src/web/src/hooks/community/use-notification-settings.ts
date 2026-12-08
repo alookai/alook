@@ -1,7 +1,7 @@
 "use client"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 
 import {
@@ -20,9 +20,9 @@ import { communityKeys } from "@/lib/query-keys"
 import { useCallback } from "react"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
-import { fetchBotDirectory, captureBotDirectoryCommand, assertBotDirectoryCommandCurrent } from "@/lib/community/bot-directory-read"
-import { retireBotDirectoryScopes } from "@/lib/community/bot-directory-lifecycle"
-import type { BotReadProof } from "@/lib/community/bot-directory-window"
+import { fetchBotDirectory, captureBotDirectoryCommand, assertBotDirectoryCommandCurrent } from "@/lib/community/bots/bot-directory-read"
+import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import type { BotReadProof } from "@/lib/community/bots/bot-directory-window"
 import { ApiError } from "@/lib/errors"
 
 import { notificationSettingKey } from "@/lib/community-db/schema"

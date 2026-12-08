@@ -1,4 +1,4 @@
-import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/conversation-layout"
+import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/navigation/conversation-layout"
 import { CommunityConversationEntryReadSchema } from "@alook/shared"
 import { communityFixtureFetch, confirmCommunityFixtureApiResponse, CURRENT_COMMUNITY_FIXTURE_HEADERS } from "./business-contract"
 import type { Locator, Page, Route, TestInfo } from "@playwright/test"

@@ -48,7 +48,7 @@ const nonRunnableInvocationAllowlist = new Map<string, RegExp[]>([
     [new RegExp(String.raw`structured questions via \`alook ${commandWordsPattern} --ask\`\.`)],
   ],
   [
-    "src/web/src/lib/community/audit-event-summary.test.ts",
+    "src/web/src/lib/community/bots/audit-event-summary.test.ts",
     [new RegExp(String.raw`\}\)\)\.toBe\("alook ${commandWordsPattern}"\)`)],
   ],
 ]);

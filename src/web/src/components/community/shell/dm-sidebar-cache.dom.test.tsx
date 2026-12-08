@@ -31,7 +31,7 @@ vi.mock("@tanstack/react-query-devtools", () => ({ ReactQueryDevtools: () => nul
 vi.mock("@/hooks/community/use-friends", () => ({ useFriends: () => ({ blocked: [] }), useFriendsPresence: () => undefined }))
 vi.mock("@/hooks/community/use-inbox", () => ({ useInboxUnreads: () => ({ friendRequests: [] }) }))
 vi.mock("@/hooks/community/use-channel-following-bots", () => ({ useDmFollowingBots: () => ({}) }))
-vi.mock("@/lib/community/navigation-metadata", () => ({ prepareNavigationMetadata: () => Promise.resolve() }))
+vi.mock("@/lib/community/navigation/navigation-metadata", () => ({ prepareNavigationMetadata: () => Promise.resolve() }))
 vi.mock("./community-route-context", () => ({ useCommunityRouteFrame: () => ({ frame: { href: "/c/me/friends" } }) }))
 
 const emptyText = "Your direct messages will appear here."

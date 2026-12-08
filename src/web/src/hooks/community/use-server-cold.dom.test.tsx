@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { useServer, useServers } from "./use-servers"
-import { CONVERSATION_READ_TIMEOUT_MS } from "@/lib/community/conversation-read"
+import { CONVERSATION_READ_TIMEOUT_MS } from "@/lib/community/navigation/conversation-read"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 const api = vi.hoisted(() => vi.fn())

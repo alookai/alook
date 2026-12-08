@@ -133,7 +133,7 @@ describe("FriendsPage actionable requests", () => {
 describe("FriendsPage search owner", () => {
   it.each(["cold", "warm", "newer"])("keeps a null search avatar canonical with mode=%s", async mode => {
     const { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } = await import("@alook/shared")
-    const { writeCommunityProfilePatches } = await import("@/lib/community/profile-seed")
+    const { writeCommunityProfilePatches } = await import("@/lib/community/social/profile-seed")
     const { client, registry } = await createCommunityQueryOwner()
     if (mode !== "cold") writeCommunityProfilePatches([{ id: "alice", identityAbout: { name: "Alice", discriminator: "0042", aboutMe: "Keep complete", bannerColor: "#123456" }, avatar: { avatar: "old-image", avatarVersion: 2 }, status: { statusText: "Keep status", statusEmoji: "🙂" } }], registry)
     let release!: () => void

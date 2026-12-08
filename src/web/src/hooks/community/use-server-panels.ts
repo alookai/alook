@@ -6,7 +6,7 @@ import type { QueryFunctionContext } from "@tanstack/react-query"
 
 import { useQuery,useQueryClient,useMutationState,keepPreviousData,type UseQueryResult } from "@tanstack/react-query"
 import { apiFetch } from "@/lib/api/client"
-import { communityUserProfilePatch, presenceReadPatches } from "@/lib/community/profile-seed"
+import { communityUserProfilePatch, presenceReadPatches } from "@/lib/community/social/profile-seed"
 import { captureCommunityLiveSnapshotToken,assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 
 import { useCanonicalProfilesProjection } from "@/lib/community-db/projections"

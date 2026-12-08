@@ -61,9 +61,9 @@ const FORBIDDEN_INTERNAL_PREFIXES: readonly {
   { prefix: "lib/query-persister.ts", reason: "IndexedDB query persister must stay isolated from `/`." },
   { prefix: "components/icons/animateicons/", reason: "Motion-backed animated icons must not leak into `/`." },
   { prefix: "components/icons/lucide.ts", reason: "Animated-icon barrel pulls motion/react; use static `lucide-react` in root shell & landing." },
-  { prefix: "lib/community/desktop-system-notification.ts", reason: "Sign-out notification cleanup must be lazy-imported inside signOut." },
-  { prefix: "lib/community/mobile-system-notification.ts", reason: "Mobile push cleanup must be lazy-imported inside signOut." },
-  { prefix: "lib/community/chat-syntax-plugin.ts", reason: "Chat syntax plugin must stay isolated from `/`." },
+  { prefix: "lib/community/notifications/desktop-system-notification.ts", reason: "Sign-out notification cleanup must be lazy-imported inside signOut." },
+  { prefix: "lib/community/notifications/mobile-system-notification.ts", reason: "Mobile push cleanup must be lazy-imported inside signOut." },
+  { prefix: "lib/community/messages/chat-syntax-plugin.ts", reason: "Chat syntax plugin must stay isolated from `/`." },
 ]
 
 // Baseline after PR #1631: 111 static internal modules (down from 319 on pre-fix main).

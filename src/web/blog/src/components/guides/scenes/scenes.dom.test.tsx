@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "@/test/react-dom-harness";
-import { runtimeLabel } from "@/lib/community/runtime-label";
+import { runtimeLabel } from "@/lib/community/bots/runtime-label";
 import { stepGuides } from "@/lib/step-guides";
 import { ConnectDemo, BotsDemo } from "../mock-scenes";
 import { createScene as connectScene } from "./connect";

@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/scroll-area"
 import { hashBlockContent, useBlockVerticalOverflow, useCopyFeedback, usePersistedBlockExpanded } from "@/hooks/community/use-message-block-actions"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
-import { buildCodeBlockQuote } from "@/lib/community/message-selection-quote"
+import { buildCodeBlockQuote } from "@/lib/community/messages/message-selection-quote"
 import {
   MessageBlockActionBar,
   MessageBlockActionButton,

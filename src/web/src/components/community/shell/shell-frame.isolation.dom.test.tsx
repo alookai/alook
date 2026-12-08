@@ -15,7 +15,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { useUiHandlers } from "@/stores/community"
 import { useServers } from "@/hooks/community/use-servers"
 import { useFolders } from "@/hooks/community/use-folders"
-import { normalizeCommunityHref, resolveCommunityCheckpointPlan } from "@/lib/community/community-route"
+import { normalizeCommunityHref, resolveCommunityCheckpointPlan } from "@/lib/community/navigation/community-route"
 import { initialUserBarExtensionState } from "./user-bar-extension-state"
 import { tid } from "@/lib/community/testids"
 import { CommunityRouteContext } from "./community-route-context"
@@ -57,7 +57,7 @@ vi.mock("@/hooks/community/use-native-mobile-back", () => ({
   useNativeMobileBack: () => undefined,
 }))
 
-vi.mock("@/lib/community/navigation-metadata", () => ({
+vi.mock("@/lib/community/navigation/navigation-metadata", () => ({
   prepareNavigationMetadata: vi.fn(async () => undefined),
 }))
 

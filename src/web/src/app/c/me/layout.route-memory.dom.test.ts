@@ -90,7 +90,7 @@ vi.mock("@/stores/community/ws", async (importOriginal) => ({ ...await importOri
   useCommunityWsStore: (selector: (state: { profilesByUserId: Map<string, unknown> }) => unknown) =>
     selector({ profilesByUserId: new Map() }),
 }))
-vi.mock("@/lib/community/profile-read", () => ({
+vi.mock("@/lib/community/social/profile-read", () => ({
   readCommunityProfile: () => ({
     name: "Name",
     discriminator: "0001",
@@ -99,7 +99,7 @@ vi.mock("@/lib/community/profile-read", () => ({
     presence: "offline",
   }),
 }))
-vi.mock("@/lib/community/last-me-location", () => ({
+vi.mock("@/lib/community/navigation/last-me-location", () => ({
   ME_ROOT: "/c/me",
   isRememberableMeLocation: () => mocks.locationStatus === "remember",
   setLastMeLocation: (...args: unknown[]) => mocks.setLastMeLocation(...args),
@@ -107,7 +107,7 @@ vi.mock("@/lib/community/last-me-location", () => ({
   meLeafFromPathname: () => mocks.dmId,
   clearLastMeLocation: (...args: unknown[]) => mocks.clearLastMeLocation(...args),
 }))
-vi.mock("@/lib/community/last-community-route", () => ({
+vi.mock("@/lib/community/navigation/last-community-route", () => ({
   COMMUNITY_COLD_ENTRY_FALLBACK: "/c/me/machines",
   commitLastCommunityRoute: (...args: unknown[]) => mocks.commitLastCommunityRoute(...args),
   consumeCommunityColdEntryFailure: (...args: unknown[]) => mocks.consumeColdEntryFailure(...args),
@@ -116,7 +116,7 @@ vi.mock("@/lib/community/last-community-route", () => ({
 import { CommunityMeMemoryHost as MeContent } from "@/test/community-module-host"
 import { DmSidebarSlot } from "@/components/community/shell/dm-sidebar-slot"
 import { CommunityRouteContext } from "@/components/community/shell/community-route-context"
-import { normalizeCommunityHref } from "@/lib/community/community-route"
+import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 
 function MeLayout({ children }: { children?: React.ReactNode }) {
   return createElement(CommunityRouteContext, { value: {

@@ -2,7 +2,7 @@ import { CommunityResourceProfileSchema, communityReadSchemas, communityChannelR
 import { writeCommunityContractJSON } from "./read-contract.server"
 import { loadApiMessageContext, mapMessageForApi } from "./message-payload.server"
 import { canonicalUserImage } from "../storage"
-import { resourceProfile, threadParticipantResources } from "../participant-resources"
+import { resourceProfile, threadParticipantResources } from "../social/participant-resources"
 import { readCommunityResourceProfiles } from "./resource-profiles.server"
 
 type Included = { messages: Array<Parameters<typeof mapMessageForApi>[0] & { channelId: string; replyToId: string | null }>;

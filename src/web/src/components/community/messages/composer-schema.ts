@@ -11,9 +11,9 @@ import {
   type Slice,
 } from "@tiptap/pm/model"
 import type { EditorView } from "@tiptap/pm/view"
-import { buildPasteDom } from "@/lib/community/paste-plain-text"
-import { formatQuotedBlockquote, type QuoteChipJumpTarget } from "@/lib/community/message-selection-quote"
-import { createQuoteChipExtension } from "@/lib/community/quote-chip-extension"
+import { buildPasteDom } from "@/lib/community/messages/paste-plain-text"
+import { formatQuotedBlockquote, type QuoteChipJumpTarget } from "@/lib/community/messages/message-selection-quote"
+import { createQuoteChipExtension } from "@/lib/community/messages/quote-chip-extension"
 
 const ALLOWED_STARTER_KIT_EXTENSIONS = new Set([
   "doc",

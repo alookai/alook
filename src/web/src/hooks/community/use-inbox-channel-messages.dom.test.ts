@@ -9,7 +9,7 @@ import { channelResourceFixture, fullResourceBundleFixture, messageReadPageFixtu
 import { captureCommunityLiveSnapshotToken, ingestAttentionSnapshot, publishCommunityResourceBundle } from "@/lib/community-db/sync"
 import { canonicalChannelRow } from "@/lib/community-db/schema"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
-import { messageWindowOptions } from "@/lib/community/message-window"
+import { messageWindowOptions } from "@/lib/community/messages/message-window"
 import { communityKeys } from "@/lib/query-keys"
 import { InboxUnreadMessages } from "@/components/community/shell/inbox-unread-messages"
 import { ApiError } from "@/lib/errors"

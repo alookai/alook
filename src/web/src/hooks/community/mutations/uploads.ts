@@ -1,5 +1,5 @@
 "use client"
-import { buildAttachmentUploadFormData, type UploadTarget, type UploadFileArgs, type UploadFileResult } from "@/lib/community/attachment-upload"
+import { buildAttachmentUploadFormData, type UploadTarget, type UploadFileArgs, type UploadFileResult } from "@/lib/community/media/attachment-upload"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 

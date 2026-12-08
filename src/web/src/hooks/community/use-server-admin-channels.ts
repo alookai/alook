@@ -3,8 +3,8 @@
 import { useLayoutEffect } from "react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { fetchBotDirectory } from "@/lib/community/bot-directory-read"
-import { retireBotDirectoryScopes } from "@/lib/community/bot-directory-lifecycle"
+import { fetchBotDirectory } from "@/lib/community/bots/bot-directory-read"
+import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 

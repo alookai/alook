@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { presentCanonicalMessage } from "@/lib/community/message-wire"
+import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
 import { fireEvent, render } from "@/test/react-dom-harness"
 import { MessageReplyPreview } from "./message-reply-preview"

@@ -6,7 +6,7 @@ import { useCommunityRuntime } from "@/stores/community/runtime"
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { usePathname } from "next/navigation"
-import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
+import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { isForum as isForumType, type CommunityChannelResource } from "@alook/shared"
 import type { NavigationChannel } from "@/lib/community/models/navigation"
@@ -18,7 +18,7 @@ import { ApiError } from "@/lib/errors"
 import {
   COMMUNITY_COLD_ENTRY_FALLBACK,
   consumeCommunityColdEntryFailure,
-} from "@/lib/community/last-community-route"
+} from "@/lib/community/navigation/last-community-route"
 import { communityWsSubscribe, communityWsUnsubscribe } from "./use-community-ws"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useRouteChannelProjection } from "@/lib/community-db/projections"

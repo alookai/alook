@@ -3,7 +3,7 @@ import { requireMessageSurfaceAccess } from "./permissions.server"
 import { writeError } from "@/lib/middleware/helpers"
 import { writeCommunityContractJSON } from "./read-contract.server"
 import { canonicalUserImage } from "../storage"
-import { resourceProfile } from "../participant-resources"
+import { resourceProfile } from "../social/participant-resources"
 
 const DEFAULT_CHANNEL_MEMBERS_LIMIT = 200
 const MAX_CHANNEL_MEMBERS_LIMIT = 200

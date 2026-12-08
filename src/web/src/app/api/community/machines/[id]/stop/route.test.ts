@@ -5,7 +5,7 @@ const getMachine = vi.fn()
 const pushStop = vi.fn()
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 vi.mock("@alook/shared", () => ({ queries: { communityMachine: { getMachineByIdForUser: (...args: unknown[]) => getMachine(...args) } } }))
-vi.mock("@/lib/community/bot-push", () => ({ pushMachineStop: (...args: unknown[]) => pushStop(...args) }))
+vi.mock("@/lib/community/bots/bot-push", () => ({ pushMachineStop: (...args: unknown[]) => pushStop(...args) }))
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "owner", email: "owner@test.local" }))
 
 import { POST } from "./route"

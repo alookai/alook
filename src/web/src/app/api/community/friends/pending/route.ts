@@ -4,7 +4,7 @@ import { NextResponse, type NextRequest } from "next/server"
 import { BUSINESS_SCHEMA_VERSION, CommunityPendingFriendsReadSchema, type CommunityPendingFriendsRead, queries, readOrStale } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
-import { resolvePresence, toFriendCard } from "@/lib/community/friend-cards"
+import { resolvePresence, toFriendCard } from "@/lib/community/social/friend-cards"
 
 export const GET = withAuth(communityActorPolicy(), async (_req: NextRequest, ctx) => {
   const db = getDb(ctx.env.DB)

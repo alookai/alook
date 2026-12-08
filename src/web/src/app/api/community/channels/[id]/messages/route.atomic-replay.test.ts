@@ -17,7 +17,7 @@ vi.mock("@/lib/db", () => ({ getDb: () => fixture.db, getPrimaryDb: () => fixtur
 vi.mock("@/lib/middleware/community-actor", () => ({
   communityActorPolicy: () => ({ resolve: async (request: any) => ({ context: { env: { DB: {} }, actor: { kind: actorKind, userId: "author" } } }) }),
 }))
-vi.mock("@/lib/community/message-door", () => ({
+vi.mock("@/lib/community/messages/message-door", () => ({
   resolveMessageTarget: async () => ({ ok: true, value: { target: { kind: targetKind, channelId: "channel", serverId: "server" } } }),
 }))
 vi.mock("@/lib/middleware/community-agent-runner-auth", () => ({

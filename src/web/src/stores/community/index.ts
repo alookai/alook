@@ -4,7 +4,7 @@ import { useSelector, shallow } from "@tanstack/react-store"
 import { useMemo } from "react"
 import type React from "react"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
-import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
+import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import { useCommunityRuntime } from "./runtime"
 import { createCommunityStore, type CommunityUiHandlers } from "./ui-store"
 

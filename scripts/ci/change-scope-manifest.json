@@ -448,6 +448,7 @@
           "src/web/src/components/community/channels/forum-",
           "src/web/src/hooks/community/use-forum-",
           "src/web/src/lib/community/forum-",
+          "src/web/src/lib/community/channels/forum-",
           "src/web/src/lib/community/server/forum-"
         ],
         "specs": [

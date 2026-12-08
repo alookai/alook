@@ -3,7 +3,7 @@ import {
   applyTypingIndicator,
   clearTypingIndicator,
   typingScopeKey,
-} from "@/lib/community/typing"
+} from "@/lib/community/messages/typing"
 import type { TypingEventContext } from "@/lib/community/ws/handler-context"
 import { getCanonicalCommunityTypingMembership } from "@/lib/community-db/sync"
 

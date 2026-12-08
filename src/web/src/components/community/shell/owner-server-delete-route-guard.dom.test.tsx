@@ -24,13 +24,13 @@ vi.mock("sonner", () => ({ toast: vi.fn() }))
 vi.mock("@/contexts/community/current-user", () => ({
   useCurrentUser: () => ({ id: "viewer-1" }),
 }))
-vi.mock("@/lib/community/eject-server", async (original) => ({
-  ...await original<typeof import("@/lib/community/eject-server")>(),
+vi.mock("@/lib/community/channels/eject-server", async (original) => ({
+  ...await original<typeof import("@/lib/community/channels/eject-server")>(),
   consumeVoluntaryLeave: vi.fn(),
   isOwnerServerDeleteCompleted: () => mocks.completed,
   runAuthoritativeServerEject: mocks.runEject,
 }))
-vi.mock("@/lib/community/last-channel", () => ({ clearLastChannel: vi.fn() }))
+vi.mock("@/lib/community/navigation/last-channel", () => ({ clearLastChannel: vi.fn() }))
 
 import { OwnerServerDeleteRouteGuard } from "./owner-server-delete-route-guard"
 

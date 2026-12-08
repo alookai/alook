@@ -13,9 +13,9 @@ import {
   communityWsUnsubscribe,
 } from "./use-community-ws"
 import { useNativeSystemNotificationConversationDismissal } from "./use-native-system-notifications"
-import { dmHref, normalizeCommunityHref } from "@/lib/community/community-route"
-import { parsePositiveSeqParam } from "@/lib/community/messages"
-import { commitCommunityChannelRoute } from "@/lib/community/last-community-route"
+import { dmHref, normalizeCommunityHref } from "@/lib/community/navigation/community-route"
+import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
+import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
 
 export function useSecondaryDmChannelClaim(channelId: string | null, enabled: boolean) {
   const active = useConversationActivity()

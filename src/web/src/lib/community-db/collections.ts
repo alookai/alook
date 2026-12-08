@@ -16,7 +16,7 @@ import { createCommunityStore } from "@/stores/community/ui-store"
 import { createCommunityWsStore } from "@/stores/community/ws-store"
 import { createMessageStreamStore } from "@/stores/community/message-stream-store"
 
-import type { CanonicalMessage } from "@/lib/community/message-stream"
+import type { CanonicalMessage } from "@/lib/community/messages/message-stream"
 import { communityKeys } from "@/lib/query-keys"
 import {
   categorySchema,

@@ -9,14 +9,14 @@ import { useCommunityViewSource } from "@/hooks/community/use-community-view-sou
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
-import { findCachedActiveDmId } from "@/lib/community/dm-cache"
+import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
-import { removeCommunityParam } from "@/lib/community/community-route"
-import { machineName as resolveMachineName } from "@/lib/community/machine-name"
+import { removeCommunityParam } from "@/lib/community/navigation/community-route"
+import { machineName as resolveMachineName } from "@/lib/community/bots/machine-name"
 import { useMachines } from "@/hooks/community/use-machines"
-import { botUsageOptions } from "@/lib/community/bots"
+import { botUsageOptions } from "@/lib/community/bots/bots"
 import {
   useBots,
   useBotUsage,

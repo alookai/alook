@@ -3,7 +3,7 @@
 import { useMeRouteMemory } from "@/hooks/community/use-me-route-memory"
 import { lazy, Suspense, useEffect, useMemo } from "react"
 import { CommunityModuleRouteContext, useCommunityRouter } from "@/contexts/community/module-route"
-import { normalizeCommunityHref, resolveCommunityModulePlan } from "@/lib/community/community-route"
+import { normalizeCommunityHref, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { CommunityPendingFrame } from "./community-pending-frame"
 import { ServerConversationRoute } from "../channels/server-conversation-route"
 

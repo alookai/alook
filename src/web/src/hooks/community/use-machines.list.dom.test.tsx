@@ -5,7 +5,7 @@ import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
-import { captureMachinesPublication, publishMachines } from "@/lib/community/machines"
+import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
 import { handleMachineUpdated } from "@/lib/community/ws/presence-machine-events"
 import { useMachines, type MachinesResponse } from "./use-machines"
 

@@ -20,7 +20,7 @@ export function CommunitySheet() { return <Sheet><SheetContent /></Sheet> }
 `,
   'src/web/src/app/c/page.tsx': `export default function CommunityPage() { return null }`,
   'src/web/src/app/c/[...path]/page.tsx': `export default function CatchAll() { return null }`,
-  'src/web/src/lib/community/community-route.ts': `
+  'src/web/src/lib/community/navigation/community-route.ts': `
 type CommunityModuleRoute =
   | "community-root-redirect"
   | "server-detail"
@@ -106,7 +106,7 @@ test('blocks newly added /c App Router pages (including route groups) and Commun
   const override = {
     ...BASE_OVERRIDE,
     'src/web/src/app/(labs)/c/workflows/page.tsx': `export default function WorkflowsPage() { return null }`,
-    'src/web/src/lib/community/community-route.ts': `
+    'src/web/src/lib/community/navigation/community-route.ts': `
 type CommunityModuleRoute =
   | "community-root-redirect"
   | "server-detail"

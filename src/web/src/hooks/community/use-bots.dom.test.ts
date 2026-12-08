@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider as TanStackQueryClientProvider } from 
 import { communityKeys } from "@/lib/query-keys"
 import { createCommunityDbRegistry, registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
-import { writeCommunityProfilePatches } from "@/lib/community/profile-seed"
+import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 
@@ -548,7 +548,7 @@ describe("bot mutation origin retirement", () => {
 it.each(["wrong-owner", "duplicate-id", "missing-catalog-discriminator"])("rejects a later malformed bot directory %s before canonical publication", async defect => {
   const { createCommunityQueryOwner } = await import("@/test/community-query-owner")
   const { communityRegistrySnapshot } = await import("@/test/community-registry-snapshot")
-  const { botsOptions } = await import("@/lib/community/bots")
+  const { botsOptions } = await import("@/lib/community/bots/bots")
   const { client, registry } = await createCommunityQueryOwner()
   const row = (id: string) => ({ id, name: id, discriminator: "0042", ownerUserId: "viewer", image: null, avatarVersion: 1, description: "Real about", presence: "offline", machineId: "machine", runtime: "codex", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0 })
   const initial = { isFounder: false, plan: { id: "free", displayName: "Free" }, limit: 3, ownedCount: 2, activeCount: 0, bots: [row("first"), row("second")] }

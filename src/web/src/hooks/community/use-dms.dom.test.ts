@@ -18,7 +18,7 @@ import {
 } from "@/lib/community-db/collections"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { ingestDms } from "@/lib/community-db/sync"
-import { beginCommunityProfileSeed } from "@/lib/community/profile-seed"
+import { beginCommunityProfileSeed } from "@/lib/community/social/profile-seed"
 
 function seedDms(client: QueryClient, data: CommunityDmsRead) {
   ingestDms(getCommunityDbRegistry(client)!, data)

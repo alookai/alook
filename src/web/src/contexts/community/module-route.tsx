@@ -3,7 +3,7 @@
 import { createContext, useContext, useMemo } from "react"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useSearchParams } from "next/navigation"
-import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
+import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 
 export const CommunityModuleRouteContext = createContext<{ href: string; routeCommitted: boolean } | null>(null)
 

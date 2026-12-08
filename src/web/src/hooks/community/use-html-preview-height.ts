@@ -5,7 +5,7 @@ import {
   readHtmlPreviewMemoryHeight,
   saveHtmlPreviewHeight,
   writeHtmlPreviewMemoryHeight,
-} from "@/lib/community/html-preview-height-cache"
+} from "@/lib/community/media/html-preview-height-cache"
 
 const DEFAULT_HTML_PREVIEW_HEIGHT = 320
 

@@ -22,7 +22,7 @@ import {
   isKnownNonForumSidebarChannel,
 } from "@/hooks/community/use-forum-sidebar-threads"
 
-import { channelMetadataOptions, captureChannelMetadataToken, isChannelMetadataTokenCurrent } from "@/lib/community/channel-metadata"
+import { channelMetadataOptions, captureChannelMetadataToken, isChannelMetadataTokenCurrent } from "@/lib/community/channels/channel-metadata"
 import { runCommunityWsProjectionTransaction } from "./projection-transaction"
 import type { MembershipEventContext } from "@/lib/community/ws/handler-context"
 import { evictServerChannelScopes } from "./scope-eviction"

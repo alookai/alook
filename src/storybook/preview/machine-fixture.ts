@@ -1,4 +1,4 @@
-import type { MachineSummary } from "@/lib/community/machines"
+import type { MachineSummary } from "@/lib/community/bots/machines"
 
 export const fixtureMachine: MachineSummary = {
   id: "storybook-machine",

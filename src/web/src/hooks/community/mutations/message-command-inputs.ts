@@ -1,4 +1,4 @@
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 
 export type ReactionArgs = {
   assertActive?: ActiveViewGuard

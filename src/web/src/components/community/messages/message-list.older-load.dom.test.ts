@@ -5,7 +5,7 @@ import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { MessageList } from "./message-list"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "./conversation-footer-shell"
 import { installMessageScrollFixture, restoreMessageScrollFixture, resize, runFrames } from "@/test/message-scroll-fixture"
-import type { MessageRequestResult } from "@/lib/community/message-position"
+import type { MessageRequestResult } from "@/lib/community/messages/message-position"
 
 const breakpoint = vi.hoisted(() => ({ value: "desktop" as "desktop" | "mobile" }))
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => breakpoint.value }))

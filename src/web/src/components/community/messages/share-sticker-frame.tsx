@@ -2,7 +2,7 @@
 
 import type { RefObject } from "react"
 import { useShareStickerFrameSize } from "@/hooks/community/use-share-sticker-frame-size"
-import { computeStickerFrameGeometry } from "@/lib/community/share-sticker-frame"
+import { computeStickerFrameGeometry } from "@/lib/community/media/share-sticker-frame"
 
 export function ShareStickerFrame({ targetRef }: { targetRef: RefObject<HTMLDivElement | null> }) {
   const size = useShareStickerFrameSize(targetRef)

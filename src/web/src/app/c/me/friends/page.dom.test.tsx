@@ -7,7 +7,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { useCommunityNavigationController } from "@/components/community/shell/use-community-navigation-controller"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
-import { normalizeCommunityHref, resolveCommunityCheckpointPlan, type CommunityCommittedFrame } from "@/lib/community/community-route"
+import { normalizeCommunityHref, resolveCommunityCheckpointPlan, type CommunityCommittedFrame } from "@/lib/community/navigation/community-route"
 import { CommunityModuleRouteContext } from "@/contexts/community/module-route"
 
 const mocks = vi.hoisted(() => ({ breakpoint: "unknown", props: vi.fn(), back: vi.fn(), realPage: false, pathname: "/c/channels/source/channel", search: "", push: vi.fn(), replace: vi.fn() }))

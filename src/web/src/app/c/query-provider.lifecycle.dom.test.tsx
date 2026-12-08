@@ -13,7 +13,7 @@ import { clearAllPersistedCaches, createIdbPersister, CACHE_INVALIDATION_STORAGE
 import { communityKeys } from "@/lib/query-keys"
 import { fullResourceBundleFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
 import { conversationEntryFixture, conversationEntryTarget } from "@/test/conversation-entry-fixtures"
-import { conversationEntryOptions, publishConversationEntry } from "@/lib/community/conversation-entry"
+import { conversationEntryOptions, publishConversationEntry } from "@/lib/community/navigation/conversation-entry"
 import { captureCommunityLiveSnapshotToken, publishCommunityResourceBundle } from "@/lib/community-db/sync"
 import { businessSchemaLifecycle, registerBusinessSchemaOwner, requestBusinessSchemaUpdate, requestDocumentBuildUpdate } from "@/lib/business-schema-lifecycle"
 import { useAccountSignOut } from "@/hooks/community/use-account-sign-out"

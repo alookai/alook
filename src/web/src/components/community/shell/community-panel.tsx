@@ -19,7 +19,7 @@ import type { Msg, Thread } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 import type { CommunityProfile } from "@/lib/community/models/people"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
-import { readCommunityProfile } from "@/lib/community/profile-read"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
 
 export type CommunityPanelProps = {
   open: boolean

@@ -1,7 +1,7 @@
 "use client"
 
 import type { CSSProperties } from "react"
-import { parseDisplayRefParts } from "@/lib/community/channel-ref"
+import { parseDisplayRefParts } from "@/lib/community/messages/channel-ref"
 import {
   Check,
   RefreshCw,
@@ -9,7 +9,7 @@ import {
 } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { ChannelPill } from "@/components/community/messages/inline-marks"
-import { tagHue } from "@/lib/community/tag-color"
+import { tagHue } from "@/lib/community/channels/tag-color"
 import { cn } from "@/lib/utils"
 import type {
   ScheduleOccurrenceRunStatus,

@@ -30,7 +30,7 @@ import {
 import { useJoinServer } from "@/hooks/community/mutations/servers"
 import { useMachines } from "@/hooks/community/use-machines"
 import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
-import { runtimeLabel, visibleRuntimes } from "@/lib/community/runtime-label"
+import { runtimeLabel, visibleRuntimes } from "@/lib/community/bots/runtime-label"
 import { tid } from "@/lib/community/testids"
 
 export function OnboardingMachineDialog({

@@ -1,5 +1,5 @@
 "use client"
-import type { BotRuntimeOption } from "@/lib/community/machines"
+import type { BotRuntimeOption } from "@/lib/community/bots/machines"
 
 import { useState, type CSSProperties, type ReactNode } from "react"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"

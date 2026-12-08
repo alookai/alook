@@ -11,7 +11,7 @@ import { compareAuditEventsNewestFirst, type AuditEvent } from "@/lib/community/
 import {
   formatAuditPreviewTime,
   summarizeAuditEvent,
-} from "@/lib/community/audit-event-summary"
+} from "@/lib/community/bots/audit-event-summary"
 import { tid } from "@/lib/community/testids"
 
 import { ThreeBodyIndicator } from "./three-body-indicator"

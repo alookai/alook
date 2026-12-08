@@ -50,8 +50,8 @@ export function conversationEntryFromChannel(value: CommunityChannelIdentity, vi
     messages: [], profiles: [], page: { olderCursor: null, newerCursor: null, hasMoreOlder: false, hasMoreNewer: false, latestSeq: 0 } }
 }
 
-export async function seedConversationEntry(client: import("@tanstack/react-query").QueryClient, entry: CommunityConversationEntryRead, target: import("@/lib/community/conversation-entry").ConversationEntryTarget = { channelId: entry.channelId, serverId: entry.channel.serverId }) {
-  const { publishConversationEntry, conversationEntryOptions } = await import("@/lib/community/conversation-entry")
+export async function seedConversationEntry(client: import("@tanstack/react-query").QueryClient, entry: CommunityConversationEntryRead, target: import("@/lib/community/navigation/conversation-entry").ConversationEntryTarget = { channelId: entry.channelId, serverId: entry.channel.serverId }) {
+  const { publishConversationEntry, conversationEntryOptions } = await import("@/lib/community/navigation/conversation-entry")
   const { captureCommunityLiveSnapshotToken } = await import("@/lib/community-db/sync")
   const options = conversationEntryOptions(client, target)
   const resource = await publishConversationEntry(client, target, entry, { token: captureCommunityLiveSnapshotToken(client, target.channelId), signal: undefined })

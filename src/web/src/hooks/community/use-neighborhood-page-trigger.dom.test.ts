@@ -1,6 +1,6 @@
 import { createElement, type RefObject } from "react"
 import { describe, expect, it, vi } from "vitest"
-import type { MessageRequestResult } from "@/lib/community/message-position"
+import type { MessageRequestResult } from "@/lib/community/messages/message-position"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { useNeighborhoodPageTrigger } from "./use-neighborhood-page-trigger"
 

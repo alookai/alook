@@ -50,12 +50,12 @@ import {
   shouldSuppressTouchMenuOpen,
 } from "./message-interaction-helpers"
 import { messagePreviewText } from "@alook/shared"
-import { selectHtmlPreviews } from "@/lib/community/html-preview-markdown"
+import { selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
 import { formatMessageTime } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"
-import { avatarInitial } from "@/lib/community/avatar"
+import { avatarInitial } from "@/lib/community/media/avatar"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
-import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
+import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { useCanonicalCommunityIdentity } from "@/lib/community-db/projections"
 

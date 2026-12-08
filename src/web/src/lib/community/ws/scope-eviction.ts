@@ -4,14 +4,14 @@ import type { QueryClient } from "@tanstack/react-query"
 
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { purgeCommunityServer } from "@/lib/community-db/sync"
-import { retireBotServerDirectories } from "@/lib/community/bot-directory-lifecycle"
+import { retireBotServerDirectories } from "@/lib/community/bots/bot-directory-lifecycle"
 import {
   claimOwnerServerDeleteScopeFlush,
   completeOwnerServerDeleteScopeFlush,
   isOwnerServerDeleteScopeFlushReady,
   isOwnerServerDeleteScopeEvictionBlocked,
   ownerServerDeleteScopeFlushCandidates,
-} from "@/lib/community/eject-server"
+} from "@/lib/community/channels/eject-server"
 
 
 function evictServerChannelScopesNow(queryClient: QueryClient, serverId: string, deleted: boolean) {

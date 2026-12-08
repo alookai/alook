@@ -4,8 +4,8 @@ import type { BotCreationPayload, FriendApprovalPayload, ServerSetupPayload } fr
 
 import { readCommunityResourceProfiles, type CommunityResourceProfileReader } from "./resource-profiles.server"
 import { canonicalUserImage } from "@/lib/community/storage"
-import { projectMessageWireType } from "@/lib/community/message-wire-type"
-import { groupAttachments, groupReactions } from "../messages"
+import { projectMessageWireType } from "@/lib/community/messages/message-wire-type"
+import { groupAttachments, groupReactions } from "../messages/messages"
 import type { Reaction } from "../models/message"
 
 export type MessagePayloadRow = Pick<Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInScope>>[number],

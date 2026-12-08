@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { useBotMemberships } from "./use-bot-memberships"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { retireBotDirectoryScopes } from "@/lib/community/bot-directory-lifecycle"
+import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
 import { ApiError } from "@/lib/errors"
 
 const apiFetch = vi.fn()

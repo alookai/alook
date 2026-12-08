@@ -6,7 +6,7 @@ import {
   hashProviderToken,
   notificationDeviceInstallationIdSchema,
   notificationDeviceUnregistrationSchema,
-} from "@/lib/community/notification-device-schema";
+} from "@/lib/community/notifications/notification-device-schema";
 import { communityActorPolicy } from "@/lib/middleware/community-actor";
 import { writeError } from "@/lib/middleware/helpers";
 

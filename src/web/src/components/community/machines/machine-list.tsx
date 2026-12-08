@@ -26,7 +26,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getErrorMessage } from "@/lib/api/client"
 import { fetchLatestDaemonVersion } from "@/lib/api/config"
 import { getAppMode } from "@/lib/utils"
-import { machineName } from "@/lib/community/machine-name"
+import { machineName } from "@/lib/community/bots/machine-name"
 import { MachineCard, MachineCardFrame } from "./machine-card"
 import { MachineRefreshDialog } from "./machine-refresh-dialog"
 import dynamic from "next/dynamic"
@@ -36,9 +36,9 @@ const ConnectTile = dynamic(
   () => import("@/components/community/onboarding-tiles/connect-tile").then((m) => m.ConnectTile),
   { loading: () => null },
 )
-import { replaceMachines } from "@/lib/community/machines"
+import { replaceMachines } from "@/lib/community/bots/machines"
 import { useMachines, machinesQueryFn } from "@/hooks/community/use-machines"
-import { captureMachinesPublication, publishMachines } from "@/lib/community/machines"
+import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
 import { useBots } from "@/hooks/community/use-bots"
 import { useAcceptedMachinePairing } from "@/stores/community"
 import { communityKeys } from "@/lib/query-keys"
@@ -47,7 +47,7 @@ import {
   startCommunityOnboarding,
   useCommunityOnboarding,
 } from "@/lib/community-onboarding"
-import { removeCommunityParam } from "@/lib/community/community-route"
+import { removeCommunityParam } from "@/lib/community/navigation/community-route"
 import { MachineCapacityUsage, MachineLimitDialog } from "./machine-capacity"
 import { GuideMeAvatarMotion } from "./guide-me-avatar-motion"
 import { HOME_TAB_COLUMN_CLASS } from "../home-tab-layout"

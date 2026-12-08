@@ -1,4 +1,4 @@
-import { communityServerId } from "@/lib/community/community-route"
+import { communityServerId } from "@/lib/community/navigation/community-route"
 
 export type ServerRailOverlay = "settings" | "invite"
 

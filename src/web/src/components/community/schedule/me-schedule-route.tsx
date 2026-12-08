@@ -10,8 +10,8 @@ import {
   useScheduleEvents,
 } from "@/hooks/community/use-schedule"
 import { useStartBotChat } from "@/hooks/community/use-start-bot-chat"
-import { channelHref } from "@/lib/community/community-route"
-import { mapScheduleListResponse } from "@/lib/community/schedule"
+import { channelHref } from "@/lib/community/navigation/community-route"
+import { mapScheduleListResponse } from "@/lib/community/bots/schedule"
 import { useUiHandlers } from "@/stores/community"
 import {
   addLocalDays,

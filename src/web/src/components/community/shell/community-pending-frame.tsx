@@ -13,7 +13,7 @@ import { UnresolvedMainSkeleton } from "./unresolved-main-skeleton"
 import {
   resolveCommunityModulePlan,
   type CommunityModulePlan,
-} from "@/lib/community/community-route"
+} from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
 
 function MeRootPendingFrame() {

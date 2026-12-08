@@ -4,7 +4,7 @@ import {
   findMountScrollTargetIndex,
   measureMessageRow,
 } from "./use-conversation-scroll"
-import type { FlatItem } from "@/lib/community/message-list-items"
+import type { FlatItem } from "@/lib/community/messages/message-list-items"
 
 function message(id: string): FlatItem {
   return {

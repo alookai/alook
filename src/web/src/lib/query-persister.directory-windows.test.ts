@@ -11,7 +11,7 @@ import { captureCommunityLiveSnapshotToken, completeCommunityPublication, discar
 import { serverMembershipKey } from "./community-db/schema"
 import { communityKeys } from "./query-keys"
 import { cacheStore } from "./query-cache-store"
-import { searchCommunityUsers } from "./community/user-search"
+import { searchCommunityUsers } from "./community/social/user-search"
 import { AUXILIARY_READ_EPOCH_KEY, auxiliaryWindowScopeKey } from "./community/auxiliary-window-contract"
 import { blobKeyFor } from "./persisted-account-identity"
 import { directoryWindowComplete, directoryWindowRetiredKeys, readDirectoryWindow } from "./community/directory-window-persistence"

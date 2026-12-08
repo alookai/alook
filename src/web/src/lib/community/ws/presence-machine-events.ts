@@ -1,7 +1,7 @@
 import { appendBotAuditEvent, type AuditEvent } from "@/hooks/community/use-bot-audit-log"
 import { getCommunityRuntime } from "@/stores/community/runtime"
-import { replaceMachines, type MachinesResponse } from "@/lib/community/machines"
-import { captureMachinesPublication, publishMachines } from "@/lib/community/machines"
+import { replaceMachines, type MachinesResponse } from "@/lib/community/bots/machines"
+import { captureMachinesPublication, publishMachines } from "@/lib/community/bots/machines"
 import { assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import type {
   RuntimeModelDiscoveryResult,

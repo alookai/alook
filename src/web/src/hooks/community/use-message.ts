@@ -16,8 +16,8 @@ import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, Communi
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityKeys } from "@/lib/query-keys"
 import type { MessagesReadPage, Msg } from "@/lib/community/models/message"
-import { avatarInitial } from "@/lib/community/avatar"
-import { presentCanonicalMessage } from "@/lib/community/message-wire"
+import { avatarInitial } from "@/lib/community/media/avatar"
+import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
 import {
   useCanonicalMessagesById,
   useCanonicalProfilesProjection,
@@ -31,7 +31,7 @@ import {
 } from "@/lib/community-db/message-access-scope"
 import { communityScopeAllowsAccess } from "@/stores/community/ws-store"
 import { useCommunityWsStore } from "@/stores/community/ws"
-import { conversationReadRetryPolicy, withConversationReadDeadline } from "@/lib/community/conversation-read"
+import { conversationReadRetryPolicy, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
 import {
   captureCommunityLiveSnapshotToken,
   assertCommunityLiveSnapshotTokenCurrent,

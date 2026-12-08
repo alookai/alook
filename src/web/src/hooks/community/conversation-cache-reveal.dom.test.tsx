@@ -11,7 +11,7 @@ import { ConversationFooterShell, ConversationFooterSlotProvider } from "@/compo
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { dehydrate } from "@tanstack/react-query"
 import { PERSIST_BUSTER, readCommunityRestoredCollections } from "@/lib/query-persister"
-import { restoreConversationDisplayWindows } from "@/lib/community/restored-conversation-window"
+import { restoreConversationDisplayWindows } from "@/lib/community/navigation/restored-conversation-window"
 import { useDmMessages, useMessages } from "./use-messages"
 import { installMessageScrollFixture, restoreMessageScrollFixture, resize, scrollFixture } from "@/test/message-scroll-fixture"
 

@@ -8,7 +8,7 @@ import {
   type CanonicalMessage,
   type MessageOverlayIds,
   type MessageStreamScope,
-} from "@/lib/community/message-stream"
+} from "@/lib/community/messages/message-stream"
 import type { Msg } from "@/lib/community/models/message"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 

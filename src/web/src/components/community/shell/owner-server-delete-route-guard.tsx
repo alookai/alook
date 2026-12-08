@@ -5,16 +5,16 @@ import { useQueryClient } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 import { usePathname } from "next/navigation"
-import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
+import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { toast } from "sonner"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { useServers } from "@/hooks/community/use-servers"
-import { communityServerId } from "@/lib/community/community-route"
+import { communityServerId } from "@/lib/community/navigation/community-route"
 import {
   consumeVoluntaryLeave,
   runAuthoritativeServerEject,
-} from "@/lib/community/eject-server"
-import { clearLastChannel } from "@/lib/community/last-channel"
+} from "@/lib/community/channels/eject-server"
+import { clearLastChannel } from "@/lib/community/navigation/last-channel"
 
 export function OwnerServerDeleteRouteGuard() {
   const pathname = usePathname()

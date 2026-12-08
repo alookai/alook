@@ -16,7 +16,7 @@ import type {
   CommunityServerDelete,
   CommunityServerUpdate,
 } from "@alook/shared"
-import { supportsSidebarThreads } from "@/lib/community/forum-sidebar"
+import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import { FORUM_ARCHIVE_TAG } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"

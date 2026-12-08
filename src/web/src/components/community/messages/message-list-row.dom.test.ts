@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { render } from "@/test/react-dom-harness"
 import { renderMessageListRow } from "./message-list-row"
 import { MessageRow } from "./message-row"
-import { flattenMessageItems, type FlatItem } from "@/lib/community/message-list-items"
+import { flattenMessageItems, type FlatItem } from "@/lib/community/messages/message-list-items"
 import type { MessageListController } from "./message-list-controller"
 import type { ResolvedMessageListProps } from "./message-list-types"
 

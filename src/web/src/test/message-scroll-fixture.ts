@@ -1,8 +1,8 @@
 import { createElement, StrictMode, useLayoutEffect, useMemo } from "react"
 import { vi } from "vitest"
 import { act, render, fireEvent, type RenderOptions } from "@/test/react-dom-harness"
-import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/message-list-items"
-import { MESSAGE_RAIL_TAIL_PADDING_END_PX } from "@/lib/community/conversation-layout"
+import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/messages/message-list-items"
+import { MESSAGE_RAIL_TAIL_PADDING_END_PX } from "@/lib/community/navigation/conversation-layout"
 import { useConversationScroll } from "@/hooks/community/use-conversation-scroll"
 
 type FixtureMessage = Extract<FlatItem, { kind: "message" }> & { dateLabel?: string; newDivider?: boolean }

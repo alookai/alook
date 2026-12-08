@@ -13,7 +13,7 @@ import type {
   CommunityReactionAdd,
 } from "@alook/shared"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { writeCommunityProfilePatches, beginCommunityProfileSeed, communityUserProfilePatch } from "@/lib/community/profile-seed"
+import { writeCommunityProfilePatches, beginCommunityProfileSeed, communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import { getMessageStreamState } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import { getCanonicalCommunityChannels } from "@/lib/community-db/sync"
@@ -45,8 +45,8 @@ import {
 } from "../../../test/community-ws/test-harness"
 
 const scheduleGapRepairMock = vi.hoisted(() => vi.fn(() => null))
-vi.mock("@/lib/community/message-reconcile", async original => ({
-  ...await original<typeof import("@/lib/community/message-reconcile")>(),
+vi.mock("@/lib/community/messages/message-reconcile", async original => ({
+  ...await original<typeof import("@/lib/community/messages/message-reconcile")>(),
   scheduleFocusedMessageGapRepair: (...args: unknown[]) => scheduleGapRepairMock(...args),
 }))
 

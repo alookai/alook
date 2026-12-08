@@ -9,7 +9,7 @@ import {
   type QueryFunctionContext,
   type UseQueryResult,
 } from "@tanstack/react-query"
-import { communityUserProfilePatch } from "@/lib/community/profile-seed"
+import { communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import { isGroupDmConversationItem, parseCommunityDmsRead } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"

@@ -10,7 +10,7 @@ import { ServerRail } from "./server-rail"
 vi.mock("@/hooks/community/mutations", () => ({
   useServerRailCommit: () => ({ isCommandPending: () => false }),
 }))
-vi.mock("@/lib/community/navigation-metadata", () => ({ prepareNavigationMetadata: vi.fn() }))
+vi.mock("@/lib/community/navigation/navigation-metadata", () => ({ prepareNavigationMetadata: vi.fn() }))
 vi.mock("../community-dnd", () => ({
   CommunityDndProvider: ({ children }: { children: ReactNode }) => children,
   useCommunityDndScrolling: () => {},

@@ -5,12 +5,12 @@ import { toastApiError } from "@/lib/api/client"
 import {
   buildTextSelectionQuote,
   type ComposerQuoteInput,
-} from "@/lib/community/message-selection-quote"
+} from "@/lib/community/messages/message-selection-quote"
 import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"
 import type { CommunityRuntime } from "@/stores/community/runtime"
 import { isAbortError } from "@/lib/errors"
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
-import type { MessageStreamScope } from "@/lib/community/message-stream"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
+import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
 import type {
   MessageActions,
   MessageUiHandlers,

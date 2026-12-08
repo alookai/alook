@@ -14,7 +14,7 @@ import {
   createOwnerServerDeleteRouteToken,
   isOwnerServerDeleteRouteProtected,
   observeOwnerServerDeleteRouteCommit,
-} from "@/lib/community/eject-server"
+} from "@/lib/community/channels/eject-server"
 import {
   evictServerChannelScopes,
   flushOwnerServerDeleteAfterSuccess,

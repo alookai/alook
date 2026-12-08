@@ -114,7 +114,7 @@ it.each(["missing-core", "wrong-self"])("rejects a warm complete PATCH %s before
 })
 
 it("publishes only the confirmed command fields and keeps newer unrelated profile facts", async () => {
-  const { writeCommunityProfilePatches } = await import("@/lib/community/profile-seed")
+  const { writeCommunityProfilePatches } = await import("@/lib/community/social/profile-seed")
   const { useUpdateProfile } = await import("./profile")
   const owner = await createCommunityQueryOwner()
   const initial = { id: "viewer", name: "Before", discriminator: "0042", avatar: null, avatarVersion: 3, aboutMe: "Original about", bannerColor: null, statusEmoji: null, statusText: "Original status" }
@@ -142,7 +142,7 @@ it.each([
   const { useUpdateProfile } = await import("./profile")
   const { userProfileQueryFn } = await import("../use-user-profile")
   const { communityKeys } = await import("@/lib/query-keys")
-  const { beginCommunityProfileSeed } = await import("@/lib/community/profile-seed")
+  const { beginCommunityProfileSeed } = await import("@/lib/community/social/profile-seed")
   const owner = await createCommunityQueryOwner()
   const initial = { id: "viewer", name: "Before", discriminator: "0042", avatar: null, avatarVersion: 3, aboutMe: "Original about", bannerColor: null, statusEmoji: null, statusText: "Original status" }
   owner.registry.collections.profiles.utils.writeUpsert(initial)

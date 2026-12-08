@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { computeBelowCount, type FlatItem } from "@/lib/community/message-list-items"
+import { computeBelowCount, type FlatItem } from "@/lib/community/messages/message-list-items"
 import {
   captureVisibleAnchor,
   clampScrollTop,

@@ -7,22 +7,22 @@ import { useInfiniteQuery, useIsMutating, useQueryClient, type InfiniteData, typ
 import { compareAsciiSqliteBinary, DEFAULT_MESSAGE_PAGE_SIZE, type CommunityThreadsRead } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
-import { ConversationReadTimeoutError, conversationReadRetryPolicy, withConversationReadDeadline } from "@/lib/community/conversation-read"
-import { conversationListScopeKey } from "@/lib/community/conversation-qualification"
-import { assessConversationScope } from "@/lib/community/conversation-entry"
+import { ConversationReadTimeoutError, conversationReadRetryPolicy, withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
+import { conversationListScopeKey } from "@/lib/community/navigation/conversation-qualification"
+import { assessConversationScope } from "@/lib/community/navigation/conversation-entry"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCanonicalIdentitiesByUserId, useCanonicalMessagesById, useChildChannelsByParentId } from "@/lib/community-db/projections"
 import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken, publishCommunityForumFeed } from "@/lib/community-db/sync"
-import { forumTagFromUrl, readForumTagSelection, validateForumTagSelection, writeForumTagSelection } from "@/lib/community/forum-tag-selection"
+import { forumTagFromUrl, readForumTagSelection, validateForumTagSelection, writeForumTagSelection } from "@/lib/community/channels/forum-tag-selection"
 import { messageProfileIds, type ForumThread, type Msg } from "@/lib/community/models/message"
 import type { ChannelRow } from "@/lib/community-db/schema"
-import { readCommunityProfile } from "@/lib/community/profile-read"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { useForumTags } from "./use-channel-panels"
 import { useStoredForumTag } from "./use-stored-forum-tag"
 import { createSharedConversationResource, useConversationResource } from "./use-conversation-entry"
-import { forumFeedMatchesTags, forumFeedWindow, normalizeThreadResources, projectForumThread, reconcileForumFeedFirstPage, type ForumFeedPage } from "@/lib/community/forum-feed-window"
+import { forumFeedMatchesTags, forumFeedWindow, normalizeThreadResources, projectForumThread, reconcileForumFeedFirstPage, type ForumFeedPage } from "@/lib/community/channels/forum-feed-window"
 import { mergeOptimisticForumTags, useOptimisticForumAddedTags } from "./forum-optimistic-state"
 import type { CommunityRuntime } from "@/stores/community/runtime-owner"
 
@@ -152,8 +152,8 @@ export function prefetchStaleForumFeed(
   refreshWarmForumFeedTag(queryClient, channel.serverId, channelId, tag)
 }
 
-export { removeForumPostFromFeed } from "@/lib/community/forum-feed-window"
-export type { ForumFeedPage } from "@/lib/community/forum-feed-window"
+export { removeForumPostFromFeed } from "@/lib/community/channels/forum-feed-window"
+export type { ForumFeedPage } from "@/lib/community/channels/forum-feed-window"
 
 type ForumReadProtocol = {
   operation: Promise<unknown> | undefined

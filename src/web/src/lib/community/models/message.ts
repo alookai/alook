@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { BotErrorEmbed, CommunityChannelResource, CommunityMessageResource, CommunityMessageAttachment, CommunityMessagesRead, DecisionCardEmbed } from "@alook/shared"
 import type { InfiniteData } from "@tanstack/react-query"
-import type { AlookPageEmbed } from "@/lib/community/open-artifact"
+import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 import type { FlightRect } from "@/lib/motion/lightbox-flight"
 
 // ── Messages ───────────────────────────────────────────────────────────────

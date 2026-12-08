@@ -1,5 +1,5 @@
 import { messageSeedFixture } from "@/test/community-resource-fixtures"
-import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/profile-seed"
+import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import React from "react"
 import { act } from "@/test/react-dom-harness"
 import { render as renderDom } from "@/test/react-dom-harness"

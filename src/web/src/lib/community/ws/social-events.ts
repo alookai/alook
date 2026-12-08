@@ -27,11 +27,11 @@ import {
   dismissDesktopSystemNotificationConversation,
   resolveDesktopSystemNotificationCandidate,
   showDesktopSystemNotification,
-} from "@/lib/community/desktop-system-notification"
+} from "@/lib/community/notifications/desktop-system-notification"
 import {
   clearMobileSystemNotificationsForViewer,
   dismissMobileSystemNotificationConversation,
-} from "@/lib/community/mobile-system-notification"
+} from "@/lib/community/notifications/mobile-system-notification"
 import { scheduleAccountAttentionReconcile } from "@/hooks/community/use-account-attention"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { applyCommunityDmBlockAccess } from "@/lib/community-db/sync"

@@ -1,6 +1,6 @@
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
 import { COMMUNITY_CONTRACT_VERSION } from "@alook/shared"
-import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/conversation-layout"
+import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/navigation/conversation-layout"
 import type { ElementHandle, Locator, Page, Request } from "@playwright/test"
 import type { TiptapEditorHTMLElement } from "@tiptap/react"
 import { expect } from "./_fixtures/case-fixture"

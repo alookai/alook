@@ -10,7 +10,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { captureCommunityLiveSnapshotToken, publishAccountAttentionSnapshot, getCanonicalCommunityChannels, retireCommunityChannelReading } from "@/lib/community-db/sync"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
-import { channelMetadataOptions, isChannelMetadataTokenCurrent } from "@/lib/community/channel-metadata"
+import { channelMetadataOptions, isChannelMetadataTokenCurrent } from "@/lib/community/channels/channel-metadata"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import type { Mention, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import { useShellInboxController } from "./use-shell-inbox-controller"
@@ -158,7 +158,7 @@ vi.mock("@/hooks/community/use-inbox-channel-messages", async (importOriginal) =
 vi.mock("@/hooks/community/channel-route-verification", () => ({
   startChannelRouteVerification: (...args: unknown[]) => mocks.verifyDm(...args),
 }))
-vi.mock("@/lib/community/conversation-navigation-warmup", () => ({
+vi.mock("@/lib/community/navigation/conversation-navigation-warmup", () => ({
   startConversationNavigationWarmup: (...args: unknown[]) => mocks.warmup(...args),
 }))
 vi.mock("@/hooks/community/thread-opener-read-handoff", () => ({

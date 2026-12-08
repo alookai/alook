@@ -1,5 +1,5 @@
 import { machineResourceFixture } from "@/test/community-resource-fixtures"
-import { machineObservationsOptions } from "@/lib/community/machines"
+import { machineObservationsOptions } from "@/lib/community/bots/machines"
 import { handleMachineCreated } from "@/lib/community/ws/presence-machine-events"
 import React from "react"
 import { IsRestoringProvider } from "@tanstack/react-query"

@@ -11,7 +11,7 @@ import { MessageContextSheet } from "../messages/message-context-sheet"
 import { ConversationFooterShell } from "../messages/conversation-footer-shell"
 import { MessageList } from "../messages/message-list"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
-import { buildAttachmentUploadFormData } from "@/lib/community/attachment-upload"
+import { buildAttachmentUploadFormData } from "@/lib/community/media/attachment-upload"
 
 const mutationMocks = vi.hoisted(() => ({
   sendMessage: vi.fn(),
@@ -98,13 +98,13 @@ vi.mock("@/hooks/community/mutations", () => ({
   useCreateThread: () => ({ mutateAsync: mutationMocks.createThread }),
   useUploadFile: () => ({ mutateAsync: mutationMocks.uploadFile }),
 }))
-vi.mock("@/lib/community/message-send-input", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/community/message-send-input")>(),
+vi.mock("@/lib/community/messages/message-send-input", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/community/messages/message-send-input")>(),
   sendNonce: () => "nonce_1",
   tempMessageId: () => "temp_1",
 }))
-vi.mock("@/lib/community/attachment-upload", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/community/attachment-upload")>(),
+vi.mock("@/lib/community/media/attachment-upload", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/community/media/attachment-upload")>(),
   zipUploadResultsWithDimensions: () => [],
 }))
 vi.mock("@/hooks/community/use-community-ws", () => ({

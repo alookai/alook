@@ -6,7 +6,7 @@ import { createCommunityQueryOwner, seedCommunityMessageWindow } from "@/test/co
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { ingestMessages, publishCommunityMessageFields, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { getCommunityRuntime } from "@/stores/community/runtime"
-import type { CanonicalMessage, MessageStreamScope } from "@/lib/community/message-stream"
+import type { CanonicalMessage, MessageStreamScope } from "@/lib/community/messages/message-stream"
 import { CommunityTestProvider as QueryClientProvider } from "@/test/community-owner-fixture"
 import { createElement, type PropsWithChildren } from "react"
 import { type QueryClient } from "@tanstack/react-query"

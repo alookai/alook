@@ -1,26 +1,26 @@
 "use client"
 
-import { prepareNavigationMetadata } from "@/lib/community/navigation-metadata"
+import { prepareNavigationMetadata } from "@/lib/community/navigation/navigation-metadata"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { flushSync } from "react-dom"
 import { usePathname, useSearchParams } from "next/navigation"
 import { CommunityApplicationNavigation } from "@/contexts/community/application-navigation"
-import { isCommunityApplicationPath } from "@/lib/community/application-route"
-import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
+import { isCommunityApplicationPath } from "@/lib/community/navigation/application-route"
+import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import {
   commitLatestNavigationIntent,
   createNavigationIntentGate,
   supersedeNavigationIntent,
-} from "@/lib/community/navigation-intent"
+} from "@/lib/community/navigation/navigation-intent"
 import {
   isPublishedNonStructuralCommit,
   isStructuralFrameCommit,
   normalizeCommunityHref,
   type CommunityCommittedFrame,
-} from "@/lib/community/community-route"
+} from "@/lib/community/navigation/community-route"
 import type { CommunityNavigationController } from "@/contexts/community/route-frame"
 export type { CommunityNavigationController } from "@/contexts/community/route-frame"
 

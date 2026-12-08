@@ -4,7 +4,7 @@ import {
   requireMessageSurfaceAccess,
   requireMessageSurfaceCommunicationAccess,
 } from "@/lib/community/server/permissions.server"
-import { requireReactableSurface } from "@/lib/community/channel-write-guard"
+import { requireReactableSurface } from "@/lib/community/channels/channel-write-guard"
 
 type ReactionAccessScope =
   | { kind: "server"; serverId: string; channelId: string }

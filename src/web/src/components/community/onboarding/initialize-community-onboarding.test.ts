@@ -8,7 +8,7 @@ const { apiFetch, randomBotName, randomBeamAvatar } = vi.hoisted(() => ({
 
 vi.mock("@/lib/api/client", () => ({ apiFetch }))
 vi.mock("@/lib/avatar/seed-url", () => ({ randomBeamAvatar }))
-vi.mock("@/lib/community/bot-random-name", () => ({ randomBotName }))
+vi.mock("@/lib/community/bots/bot-random-name", () => ({ randomBotName }))
 
 import {
   initializeCommunityOnboarding as initialize,
@@ -20,7 +20,7 @@ import {
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
-import { writeCommunityProfilePatches } from "@/lib/community/profile-seed"
+import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 
 let owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>
 

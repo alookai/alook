@@ -84,7 +84,7 @@ vi.mock("@/lib/broadcast", () => ({
   wsDoFetch: (...args: unknown[]) => (mocks.wsDoFetch as (...a: unknown[]) => unknown)(...args),
 }))
 
-vi.mock("@/lib/community/bot-push", () => ({
+vi.mock("@/lib/community/bots/bot-push", () => ({
   pushBotEventToMachine: (...args: unknown[]) =>
     (mocks.pushBotEventToMachine as (...a: unknown[]) => unknown)(...args),
 }))

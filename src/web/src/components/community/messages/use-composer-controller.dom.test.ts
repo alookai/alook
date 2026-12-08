@@ -56,14 +56,14 @@ vi.mock("@/lib/image-thumbnail", () => ({
 vi.mock("@/hooks/use-hover-capable", () => ({
   useHoverCapable: () => mocks.hoverCapable,
 }))
-vi.mock("@/lib/community/composer-draft", () => ({
+vi.mock("@/lib/community/messages/composer-draft", () => ({
   clearComposerDraft: (...args: unknown[]) => mocks.clearDraft(...args),
   flushComposerDraft: vi.fn(),
   readComposerDraft: (...args: unknown[]) => mocks.readDraft(...args),
   scheduleComposerDraftWrite: (...args: unknown[]) => mocks.writeDraft(...args),
   writeComposerDraft: (...args: unknown[]) => mocks.writeDraft(...args),
 }))
-vi.mock("@/lib/community/composer-attachment-session", () => ({
+vi.mock("@/lib/community/messages/composer-attachment-session", () => ({
   appendComposerAttachmentSession: (...args: unknown[]) => mocks.appendAttachmentSession(...args),
   clearComposerAttachmentSession: (...args: unknown[]) => mocks.clearAttachmentSession(...args),
   readComposerAttachmentSession: (...args: unknown[]) => mocks.readAttachmentSession(...args),
@@ -76,10 +76,10 @@ vi.mock("sonner", () => ({
     error: (...args: unknown[]) => mocks.toastError(...args),
   },
 }))
-vi.mock("@/lib/community/mention-extension", () => ({
+vi.mock("@/lib/community/messages/mention-extension", () => ({
   detectMentionType: (...args: unknown[]) => mocks.detectMentionType(...args),
 }))
-vi.mock("@/lib/community/paste-plain-text", () => ({
+vi.mock("@/lib/community/messages/paste-plain-text", () => ({
   buildPasteDom: (...args: unknown[]) => mocks.buildPasteDom(...args),
 }))
 vi.mock("./use-composer-suggestions", () => ({

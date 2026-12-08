@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation"
-import { isCommunityApplicationPath } from "@/lib/community/application-route"
+import { isCommunityApplicationPath } from "@/lib/community/navigation/application-route"
 
 export default async function CommunityRoute({ params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params

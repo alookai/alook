@@ -13,7 +13,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityBotAuditLog: { insertBotAuditNap: (...a: unknown[]) => mockInsertBotAuditNap(...a) },
 }))
 
-vi.mock("@/lib/community/bot-push", () => ({
+vi.mock("@/lib/community/bots/bot-push", () => ({
   pushAgentNapToMachine: (...a: unknown[]) => mockPushAgentNapToMachine(...a),
 }))
 

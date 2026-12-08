@@ -1,7 +1,7 @@
 "use client"
 
 import { parseCommunitySelfProfileRead, type CommunitySelfProfileRead } from "@alook/shared"
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 
@@ -9,7 +9,7 @@ import { useCallback } from "react"
 
 import { useCommunityMutationOrigin } from "../community-origin"
 import { useMutation } from "@tanstack/react-query"
-import { beginCommunityProfileSeed, writeCommunityProfilePatches } from "@/lib/community/profile-seed"
+import { beginCommunityProfileSeed, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 
 export type UpdateProfileArgs = {
   assertActive?: ActiveViewGuard

@@ -7,7 +7,7 @@ import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { MessageContextSheet } from "@/components/community/messages/message-context-sheet"
 import { MessageShareDialog } from "@/components/community/messages/message-share-dialog"
 import { ThreadOpener } from "@/components/community/messages/thread-opener"
-import { presentCanonicalMessage } from "@/lib/community/message-wire"
+import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
 import { BotPiiChatAction } from "@/components/community/bots/bot-pii-chat-action"
 import { Button } from "@/components/ui/button"
 

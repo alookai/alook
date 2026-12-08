@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
-import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/message-list-items"
-import { CONVERSATION_TAIL_SPACE_PX, MESSAGE_RAIL_TAIL_PADDING_END_PX } from "@/lib/community/conversation-layout"
+import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/messages/message-list-items"
+import { CONVERSATION_TAIL_SPACE_PX, MESSAGE_RAIL_TAIL_PADDING_END_PX } from "@/lib/community/navigation/conversation-layout"
 import {
   COMPOSER_ACCESSORY_SLOT, COMPOSER_BASE_SELECTOR, CONVERSATION_FOOTER_SELECTOR, CONVERSATION_SURFACE_SELECTOR,
   FOOTER_SELECTION_ACTIVE_ATTR, MESSAGE_LIST_CONTENT_SELECTOR, MESSAGE_ROWS_SELECTOR, READ_POSITION_READY_ATTR,
   SELECTION_FOOTER_SLOT, queryMessageBodyById, queryRowByKey,
-} from "@/lib/community/conversation-dom-contract"
-import type { MessagePositionState, MessageRequest, MessageRequestResult, NewPositionRequest, NewPositionResult } from "@/lib/community/message-position"
-import type { ConversationListScope } from "@/lib/community/conversation-qualification"
-import { withConversationReadDeadline } from "@/lib/community/conversation-read"
-import { messageScrollBehavior } from "@/lib/community/message-scroll-behavior"
+} from "@/lib/community/navigation/conversation-dom-contract"
+import type { MessagePositionState, MessageRequest, MessageRequestResult, NewPositionRequest, NewPositionResult } from "@/lib/community/messages/message-position"
+import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
+import { withConversationReadDeadline } from "@/lib/community/navigation/conversation-read"
+import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-behavior"
 import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
 import {
   PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX,

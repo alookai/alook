@@ -3,11 +3,11 @@ import { Editor } from "@tiptap/react"
 import {
   buildCommunityChannelRefExtension,
   EMPTY_CHANNEL_REF_STATE,
-} from "@/lib/community/channel-ref-extension"
+} from "@/lib/community/messages/channel-ref-extension"
 import {
   buildCommunityMentionExtension,
   EMPTY_MENTION_STATE,
-} from "@/lib/community/mention-extension"
+} from "@/lib/community/messages/mention-extension"
 import {
   composerDocumentExtensions,
   serializeComposerDocument,

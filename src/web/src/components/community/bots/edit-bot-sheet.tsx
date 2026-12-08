@@ -4,7 +4,7 @@ import { createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useQueryClient } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
-import { runtimeLabel } from "@/lib/community/runtime-label"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 
 import { useEffect, useMemo } from "react"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
@@ -34,8 +34,8 @@ import { useMachines } from "@/hooks/community/use-machines"
 import { BotFormFields } from "./bot-form-fields"
 import { BotRuntimeFields } from "./bot-runtime-fields"
 import { validateBotModel } from "./bot-form-validation"
-import { randomBotName } from "@/lib/community/bot-random-name"
-import { normalizeRuntimes } from "@/lib/community/machines"
+import { randomBotName } from "@/lib/community/bots/bot-random-name"
+import { normalizeRuntimes } from "@/lib/community/bots/machines"
 import { isPresenceOnline, requiresExplicitModel, type ReasoningEffort } from "@alook/shared"
 
 function draftFromBot(bot: BotSummary): AvatarDraft {

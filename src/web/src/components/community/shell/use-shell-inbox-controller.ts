@@ -11,9 +11,9 @@ import { isAbortError } from "@/lib/errors"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { createElement, useCallback, useMemo, useRef, type ComponentProps } from "react"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { channelHref } from "@/lib/community/community-route"
+import { channelHref } from "@/lib/community/navigation/community-route"
 import type { InboxChannelReplyOptions, InboxReplyJumpTarget, InboxTodo, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
-import { dmSummaryFromInbox } from "@/lib/community/dm-cache"
+import { dmSummaryFromInbox } from "@/lib/community/channels/dm-cache"
 import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
 import { useMarkInboxChannelRead } from "@/hooks/community/use-inbox-channel-messages"
@@ -47,11 +47,11 @@ import {
   armThreadOpenerReadHandoff,
   clearThreadOpenerReadHandoff,
 } from "@/hooks/community/thread-opener-read-handoff"
-import { startConversationNavigationWarmup } from "@/lib/community/conversation-navigation-warmup"
-import type { ConversationNavigationTarget } from "@/lib/community/conversation-navigation-warmup"
+import { startConversationNavigationWarmup } from "@/lib/community/navigation/conversation-navigation-warmup"
+import type { ConversationNavigationTarget } from "@/lib/community/navigation/conversation-navigation-warmup"
 import { publishCommunityDmSummary } from "@/lib/community-db/sync"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
-import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
+import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 
 
 type Options = {

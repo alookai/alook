@@ -12,7 +12,7 @@ import { ServerIcon } from "../server-icon"
 import { EmptyState } from "../empty-state"
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
 import { EntityIcon } from "../entity-icon"
-import { avatarInitial } from "@/lib/community/avatar"
+import { avatarInitial } from "@/lib/community/media/avatar"
 import { tid } from "@/lib/community/testids"
 import { useBotMemberships, type BotMembershipTarget } from "@/hooks/community/use-bot-memberships"
 

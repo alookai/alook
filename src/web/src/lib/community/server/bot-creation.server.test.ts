@@ -19,7 +19,7 @@ vi.mock("@alook/shared", async () => {
     },
   }
 })
-vi.mock("../bot-push", () => ({ pushBotEventToMachine: mocks.push }))
+vi.mock("../bots/bot-push", () => ({ pushBotEventToMachine: mocks.push }))
 
 import { completeBotCreation, botCreationFailure } from "./bot-creation.server"
 

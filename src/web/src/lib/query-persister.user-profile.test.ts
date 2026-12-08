@@ -6,8 +6,8 @@ import { createCommunityDbRegistry, type CommunityDbRegistry } from "./community
 import { messageSchema, profileSchema, serverMembershipKey, serverMembershipSchema } from "./community-db/schema"
 import { restoreCommunityCollections } from "./community-db/sync"
 import { communityKeys } from "./query-keys"
-import { communityUserProfilePatch, writeCommunityProfilePatches } from "./community/profile-seed"
-import { readCommunityProfile } from "./community/profile-read"
+import { communityUserProfilePatch, writeCommunityProfilePatches } from "./community/social/profile-seed"
+import { readCommunityProfile } from "./community/social/profile-read"
 import { createCommunityRestorePersister, createIdbPersister, MAX_PERSISTED_UNREFERENCED_PROFILES, PERSIST_BUSTER, PERSIST_MAX_AGE_MS } from "./query-persister"
 import { messageResourceFixture } from "@/test/community-resource-fixtures"
 

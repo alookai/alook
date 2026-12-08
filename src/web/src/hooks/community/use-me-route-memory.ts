@@ -2,8 +2,8 @@
 
 import { useEffect } from "react"
 import { useCurrentUser } from "@/contexts/community/current-user"
-import { isRememberableMeLocation, setLastMeLocation } from "@/lib/community/last-me-location"
-import { commitLastCommunityRoute } from "@/lib/community/last-community-route"
+import { isRememberableMeLocation, setLastMeLocation } from "@/lib/community/navigation/last-me-location"
+import { commitLastCommunityRoute } from "@/lib/community/navigation/last-community-route"
 
 export function useMeRouteMemory(pathname: string, active: boolean) {
   const currentUser = useCurrentUser()

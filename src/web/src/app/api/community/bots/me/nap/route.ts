@@ -11,7 +11,7 @@ import {
 } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
-import { pushAgentNapToMachine } from "@/lib/community/bot-push"
+import { pushAgentNapToMachine } from "@/lib/community/bots/bot-push"
 
 /**
  * A bot can reset only its own session. Bot and machine identity come from

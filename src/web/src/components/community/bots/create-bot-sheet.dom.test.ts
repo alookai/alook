@@ -10,7 +10,7 @@ import { renderCommunity as rtlRender } from "@/test/community-owner-harness"
 import {
   normalizeRuntimes,
   firstHealthyRuntimeId,
-} from "@/lib/community/machines"
+} from "@/lib/community/bots/machines"
 import { CreateBotSheet, firstOnlineMachineId } from "./create-bot-sheet"
 import type { CommunityMachineSummary, RuntimeReasoningCatalog } from "@alook/shared"
 import { hasBotCreateFieldErrors, validateBotCreateFields } from "./bot-form-validation"

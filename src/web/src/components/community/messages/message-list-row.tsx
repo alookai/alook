@@ -5,7 +5,7 @@ import { tid } from "@/lib/community/testids"
 import { BotErrorFoldRow } from "./bot-error-card"
 import { MessageRow } from "./message-row"
 import { MutedSystemEventFoldRow, MutedSystemEventRow } from "./muted-system-event"
-import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/message-list-items"
+import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/messages/message-list-items"
 import type { MessageListController } from "./message-list-controller"
 import type { ResolvedMessageListProps } from "./message-list-types"
 

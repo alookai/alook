@@ -5,10 +5,10 @@ import { ArrowUpRight } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
 import { Message } from "../messages/message"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
-import { MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/message-list-items"
+import { MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/messages/message-list-items"
 import type { InboxTodo } from "@/lib/community/models/inbox"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
-import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
+import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 
 const interactivePreviewContent = "a,button,input,textarea,select,label,summary,audio[controls],video[controls],[contenteditable=true],[data-message-controls],[role=button],[role=link],[tabindex]:not([tabindex='-1'])"
 

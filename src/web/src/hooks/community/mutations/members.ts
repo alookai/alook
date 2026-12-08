@@ -1,6 +1,6 @@
 "use client"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 
 import { useMutation, useQueryClient, type Query } from "@tanstack/react-query"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"

@@ -16,12 +16,12 @@ const mocks = vi.hoisted(() => ({
   })),
 }))
 
-vi.mock("@/lib/community/message-send-input", () => ({
+vi.mock("@/lib/community/messages/message-send-input", () => ({
   sendNonce: () => "nonce_1",
   tempMessageId: () => "temp_1",
   toAttachmentVm: mocks.toVm,
 }))
-vi.mock("@/lib/community/attachment-upload", () => ({ zipUploadResultsWithDimensions: mocks.zip }))
+vi.mock("@/lib/community/media/attachment-upload", () => ({ zipUploadResultsWithDimensions: mocks.zip }))
 vi.mock("@/hooks/community/use-community-ws", () => ({
   communityWsEndTyping: mocks.endTyping,
 }))

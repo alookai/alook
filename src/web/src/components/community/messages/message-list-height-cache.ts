@@ -1,4 +1,4 @@
-import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/message-list-items"
+import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/messages/message-list-items"
 import { getCurrentTextScaleFactor } from "@/lib/theme/text-scale"
 
 export const MAX_HEIGHT_CACHE_SCOPES = 32

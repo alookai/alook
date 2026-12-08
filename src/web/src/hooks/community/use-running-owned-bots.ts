@@ -4,7 +4,7 @@ import { useMemo } from "react"
 import { useBots, type BotSummary } from "@/hooks/community/use-bots"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
 import type { CommunityProfile } from "@/lib/community/models/people"
-import { isBotActivityRunning } from "@/lib/community/bot-activity-status"
+import { isBotActivityRunning } from "@/lib/community/bots/bot-activity-status"
 
 export type RunningOwnedBot = BotSummary & {
   activityEmoji: string

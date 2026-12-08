@@ -1,7 +1,7 @@
 "use client"
 
 import { useQuery } from "@tanstack/react-query"
-import { fetchBotDirectory } from "@/lib/community/bot-directory-read"
+import { fetchBotDirectory } from "@/lib/community/bots/bot-directory-read"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import type { Marked } from "@/lib/community/models/inbox"

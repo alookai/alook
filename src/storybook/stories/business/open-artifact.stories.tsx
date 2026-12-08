@@ -6,7 +6,7 @@ import { Message } from "@/components/community/messages/message"
 import { OpenArtifactCard } from "@/components/community/messages/open-artifact-card"
 import { OpenArtifactSheet } from "@/components/community/messages/open-artifact-sheet"
 import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
-import type { AlookPageEmbed } from "@/lib/community/open-artifact"
+import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
 
 const docPage: AlookPageEmbed = {
   kind: "alook_page",

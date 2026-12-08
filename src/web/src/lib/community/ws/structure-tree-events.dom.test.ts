@@ -8,7 +8,7 @@ import { seedCanonicalFocusedChannel } from "../../../test/community-ws/test-har
 import { getCapturedRuntime, seedCanonicalStream, seedCanonicalMessages, canonicalMessage, seedCanonicalServer, canonicalRegistry, mountCanonicalHook } from "../../../test/community-ws/test-harness"
 import { useServerRailProjection, useServerTreeProjection } from "@/lib/community-db/projections"
 import { mapForumFeedPages } from "@/hooks/community/use-forum-feed"
-import { normalizeThreadResources, forumFeedWindow } from "@/lib/community/forum-feed-window"
+import { normalizeThreadResources, forumFeedWindow } from "@/lib/community/channels/forum-feed-window"
 import { publishCommunityChannelMetadata, publishCommunityForumFeed, captureCommunityLiveSnapshotToken, setCanonicalCommunityChannelMembership } from "@/lib/community-db/sync"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryObserver } from "@tanstack/react-query"

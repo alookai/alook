@@ -47,12 +47,12 @@ import {
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { useChannelRefTarget } from "@/hooks/community/use-channel-ref-target"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { parseChannelRefDestination } from "@/lib/community/channel-ref"
+import { parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
 import {
   buildCodeBlockQuote,
   buildMermaidBlockQuote,
   buildTableBlockQuote,
-} from "@/lib/community/message-selection-quote"
+} from "@/lib/community/messages/message-selection-quote"
 import { cn } from "@/lib/utils"
 import { useUiHandlers } from "@/stores/community"
 import { ChannelRefPill } from "./channel-ref-pill"

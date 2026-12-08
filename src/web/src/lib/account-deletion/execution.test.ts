@@ -37,10 +37,10 @@ vi.mock("@/lib/community/server/community-media-cleanup.server", () => ({ delete
 vi.mock("@/lib/billing/service", () => ({ closeAccountBilling: mocks.closeBilling }))
 vi.mock("./storage", () => ({ deleteAccountStorage: mocks.deleteStorage }))
 vi.mock("./provider-revocation", () => ({ revokeProviderAccount: mocks.revokeProvider }))
-vi.mock("@/lib/community/machine-disconnect", () => ({
+vi.mock("@/lib/community/bots/machine-disconnect", () => ({
   forceCloseCommunityMachinesByDoNames: mocks.forceClose,
 }))
-vi.mock("@/lib/community/bot-push", () => ({ pushBotEventToMachine: mocks.pushBot }))
+vi.mock("@/lib/community/bots/bot-push", () => ({ pushBotEventToMachine: mocks.pushBot }))
 vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToUsers: mocks.fanOut,
   broadcastToUserSafe: mocks.broadcastUser,

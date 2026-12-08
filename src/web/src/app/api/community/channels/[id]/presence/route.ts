@@ -4,7 +4,7 @@ import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { requireChannelAccess } from "@/lib/community/server/permissions.server"
-import { fetchUserPresence } from "@/lib/community/member-presence"
+import { fetchUserPresence } from "@/lib/community/social/member-presence"
 
 export const GET = withAuth(humanAuthPolicy, async (_req, ctx) => {
   const channelId = ctx.params?.id

@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import dynamic from "next/dynamic";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { acquireIconCropSource, type IconCropSource } from "@/lib/community/image-crop";
+import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop";
 
 const ImageCropDialog = dynamic(
   () => import("@/components/community/image-crop-dialog").then((m) => m.ImageCropDialog),

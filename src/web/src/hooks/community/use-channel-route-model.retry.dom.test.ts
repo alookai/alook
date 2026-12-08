@@ -12,7 +12,7 @@ import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityStore } from "@/stores/community"
 import { useCommunityWsStore } from "@/stores/community/ws"
-import { runAuthoritativeServerEject } from "@/lib/community/eject-server"
+import { runAuthoritativeServerEject } from "@/lib/community/channels/eject-server"
 
 const mocks = vi.hoisted(() => ({ pathname: "/c/channels/server-1/post-1", apiFetch: vi.fn(), replace: vi.fn(), toast: vi.fn(),
   server: { server: { id: "server-1", categories: [{ channels: [{ id: "parent-1", name: "parent", type: "text" }] }] } as { id: string; categories: { channels: { id: string; name: string; type: string }[] }[] } | null,
@@ -28,13 +28,13 @@ vi.mock("./use-forum-sidebar-threads", () => ({
   removeForumSidebarUnreadChild: vi.fn(),
   invalidateForumSidebarBaseExact: vi.fn().mockResolvedValue(undefined),
 }))
-vi.mock("@/lib/community/last-channel", () => ({ getLastChannel: () => null, clearLastChannel: vi.fn() }))
-vi.mock("@/lib/community/last-community-route", () => ({
+vi.mock("@/lib/community/navigation/last-channel", () => ({ getLastChannel: () => null, clearLastChannel: vi.fn() }))
+vi.mock("@/lib/community/navigation/last-community-route", () => ({
   consumeCommunityColdEntryFailure: () => false, COMMUNITY_COLD_ENTRY_FALLBACK: "/c/me/machines",
 }))
 
 import { useChannelRouteModel } from "./use-channel-route-model"
-import { channelMetadataOptions } from "@/lib/community/channel-metadata"
+import { channelMetadataOptions } from "@/lib/community/channels/channel-metadata"
 import { retireCommunityChannelReading } from "@/lib/community-db/sync"
 import { reconcileCommunityWsReconnect } from "@/lib/community/ws/reconnect"
 

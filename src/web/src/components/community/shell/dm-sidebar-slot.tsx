@@ -1,7 +1,7 @@
 "use client"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
-import { dmHref, normalizeCommunityHref, resolveCommunityModulePlan } from "@/lib/community/community-route"
+import { dmHref, normalizeCommunityHref, resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { Activity, useCallback, useMemo, useState } from "react"
 import { useCommunityRouteFrame } from "./community-route-context"
 import { DmSidebar } from "@/components/community/channels/dm-sidebar"

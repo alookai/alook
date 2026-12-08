@@ -12,7 +12,7 @@ import { tid } from "@/lib/community/testids"
 import { UNCATEGORIZED_CATEGORY_ID } from "@alook/shared"
 import { useChannelTree, type ChannelTreeDrop } from "./channels/use-channel-tree"
 import type { Category } from "@/lib/community/models/navigation"
-import type { RailInstruction, RailState } from "@/lib/community/server-rail-model"
+import type { RailInstruction, RailState } from "@/lib/community/navigation/server-rail-model"
 
 function setup(children: ReactNode) {
   let backend!: TestBackendImpl

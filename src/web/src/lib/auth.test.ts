@@ -1054,7 +1054,7 @@ describe("development OTP opt-in", () => {
 
   it("disables only the signing-out mobile installation on session delete when the installation header is valid", async () => {
     const { queries } = await import("@alook/shared")
-    const { PUSH_INSTALLATION_ID_HEADER } = await import("@/lib/community/notification-device-schema")
+    const { PUSH_INSTALLATION_ID_HEADER } = await import("@/lib/community/notifications/notification-device-schema")
     const disableSpy = vi.spyOn(queries.communityPushDevice, "disablePushDevice").mockResolvedValue(true)
     const createAuth = await loadCreateAuth()
     const options = (createAuth(makeEnv({ NODE_ENV: "production" }) as never) as { __options: AuthOptions }).__options

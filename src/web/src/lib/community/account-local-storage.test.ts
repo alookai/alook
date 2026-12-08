@@ -4,10 +4,10 @@ import {
   clearAccountLocalStorage,
   LOCAL_STORAGE_OWNER_KEY,
 } from "./account-local-storage"
-import { draftStorageKey, readComposerDraft, scheduleComposerDraftWrite } from "./composer-draft"
-import { getLastChannel, lastChannelKey, setLastChannel } from "./last-channel"
-import { commitLastCommunityRoute, lastCommunityRouteKey } from "./last-community-route"
-import { getLastMeLeaf, setLastMeLocation } from "./last-me-location"
+import { draftStorageKey, readComposerDraft, scheduleComposerDraftWrite } from "./messages/composer-draft"
+import { getLastChannel, lastChannelKey, setLastChannel } from "./navigation/last-channel"
+import { commitLastCommunityRoute, lastCommunityRouteKey } from "./navigation/last-community-route"
+import { getLastMeLeaf, setLastMeLocation } from "./navigation/last-me-location"
 
 describe("account-local-storage", () => {
   let backing: Map<string, string>

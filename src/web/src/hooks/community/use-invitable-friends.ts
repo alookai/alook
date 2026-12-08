@@ -5,13 +5,13 @@ import { useQuery,useQueryClient,type QueryFunctionContext,type UseQueryResult }
 import { CommunityAcceptedFriendsReadSchema } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { loadAndSeedProfiles } from "@/lib/community/account-cache-lifecycle"
-import { communityUserProfilePatch } from "@/lib/community/profile-seed"
+import { communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import type { Friend } from "@/lib/community/models/people"
 import { captureCommunityLiveSnapshotToken,assertCommunityLiveSnapshotTokenCurrent,upsertCommunityAcceptedFriendships } from "@/lib/community-db/sync"
 import { useCanonicalProfilesProjection,useFriendshipProjection,useServerMemberProjection } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { readCommunityProfile } from "@/lib/community/profile-read"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import type { InvitableFriendsWindow } from "@/lib/community/directory-window-persistence"
 
 type InvitableFriendsResponse = { friends: Friend[] }

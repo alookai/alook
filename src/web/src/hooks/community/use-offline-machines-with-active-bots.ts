@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
 import { isPresenceOnline } from "@alook/shared"
-import { botsOptions } from "@/lib/community/bots"
-import { machinesOptions, type MachineSummary } from "@/lib/community/machines"
-import { machineName } from "@/lib/community/machine-name"
+import { botsOptions } from "@/lib/community/bots/bots"
+import { machinesOptions, type MachineSummary } from "@/lib/community/bots/machines"
+import { machineName } from "@/lib/community/bots/machine-name"
 
 export const OFFLINE_MACHINE_ALERT_GRACE_MS = 3 * 60 * 1000
 

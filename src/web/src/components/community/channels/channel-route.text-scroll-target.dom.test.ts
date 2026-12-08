@@ -12,9 +12,9 @@ import { ForumChannelSurface } from "./forum-channel-surface"
 import { MessageList } from "../messages/message-list"
 import { useChannelMemberViewModel } from "../members/channel-member-view-model"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
-import type { ConversationNavigationTarget } from "@/lib/community/conversation-navigation-warmup"
+import type { ConversationNavigationTarget } from "@/lib/community/navigation/conversation-navigation-warmup"
 import { useCommunityRuntime } from "@/stores/community/runtime"
-import { runAuthoritativeServerEject } from "@/lib/community/eject-server"
+import { runAuthoritativeServerEject } from "@/lib/community/channels/eject-server"
 import { CommunityServerModuleHost as ServerLayout } from "@/test/community-module-host"
 import { channelSchema } from "@/lib/community-db/schema"
 import { conversationEntryFixture } from "@/test/conversation-entry-fixtures"
@@ -204,11 +204,11 @@ vi.mock("@alook/shared", async (importOriginal) => ({ ...await importOriginal<ty
   deriveThreadName: () => "thread",
   USE_SERVER_DEFAULT: "default",
  }))
-vi.mock("@/lib/community/last-channel", () => ({
+vi.mock("@/lib/community/navigation/last-channel", () => ({
   setLastChannel: (...args: unknown[]) => mockSetLastChannel(...args),
   clearLastChannel: (...args: unknown[]) => mockClearLastChannel(...args),
 }))
-vi.mock("@/lib/community/last-community-route", () => ({
+vi.mock("@/lib/community/navigation/last-community-route", () => ({
   commitCommunityChannelRoute: (accountId: string, serverId: string, channelId: string) => {
     mockSetLastChannel(serverId, channelId)
     mockCommitLastCommunityRoute(accountId, `/c/channels/${serverId}/${channelId}`)
@@ -370,12 +370,12 @@ vi.mock("@/hooks/community/mutations", () => ({
   useSetChannelNotif: () => ({ mutate: vi.fn() }),
   useUploadFile: () => ({ mutateAsync: vi.fn() }),
 }))
-vi.mock("@/lib/community/message-send-input", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/community/message-send-input")>(),
+vi.mock("@/lib/community/messages/message-send-input", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/community/messages/message-send-input")>(),
   sendNonce: () => "nonce_1",
 }))
-vi.mock("@/lib/community/attachment-upload", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/community/attachment-upload")>(),
+vi.mock("@/lib/community/media/attachment-upload", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/community/media/attachment-upload")>(),
   zipUploadResultsWithDimensions: () => [],
 }))
 vi.mock("@/hooks/community/use-community-ws", () => ({

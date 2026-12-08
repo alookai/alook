@@ -6,7 +6,7 @@ import { useOwnerDecision } from "@/hooks/community/mutations/friends"
 import { Button } from "@/components/ui/button"
 import { ProfileAvatar } from "@/components/avatar"
 import { useCanonicalCommunityProfile } from "@/lib/community-db/projections"
-import { readCommunityProfile } from "@/lib/community/profile-read"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
 
 /**
  * Inline friend-approval card, rendered in a bot owner's DM with their bot when

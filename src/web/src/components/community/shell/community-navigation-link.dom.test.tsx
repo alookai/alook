@@ -6,7 +6,7 @@ import { CommunityNavigationLink } from "./community-navigation-link"
 
 const owner = vi.hoisted(() => ({ registry: null as CommunityDbRegistry | null, warm: vi.fn() }))
 vi.mock("@/lib/community-db/projections", () => ({ useOptionalCommunityDbRegistry: () => owner.registry }))
-vi.mock("@/lib/community/navigation-metadata", () => ({ prepareNavigationMetadata: (_client: unknown, href: string) => owner.warm(href) }))
+vi.mock("@/lib/community/navigation/navigation-metadata", () => ({ prepareNavigationMetadata: (_client: unknown, href: string) => owner.warm(href) }))
 
 beforeEach(() => { owner.registry = { queryClient: {}, runtime: { lifecycle: createStore({ active: true, generation: 0 }) } } as unknown as CommunityDbRegistry; owner.warm.mockClear() })
 

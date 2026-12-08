@@ -5,8 +5,8 @@ import { usePathname, useSearchParams } from "next/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import { getCommunityRuntime } from "@/stores/community/runtime"
-import { communityServerId } from "@/lib/community/community-route"
-import { createOwnerServerDeleteRouteToken } from "@/lib/community/eject-server"
+import { communityServerId } from "@/lib/community/navigation/community-route"
+import { createOwnerServerDeleteRouteToken } from "@/lib/community/channels/eject-server"
 import { ShellFrame } from "./shell-frame"
 
 export function CommunityRouteFrame({ sidebar, children }: {

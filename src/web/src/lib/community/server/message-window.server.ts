@@ -1,8 +1,8 @@
 import { COMMUNITY_CONVERSATION_ANCHOR_MISSING, queries, type CommunityContract, type Database } from "@alook/shared"
-import { buildAnchorResponse, buildPaginatedResponse, buildSinceResponse, type parseCommunityMessageWindow } from "../messages"
+import { buildAnchorResponse, buildPaginatedResponse, buildSinceResponse, type parseCommunityMessageWindow } from "../messages/messages"
 import { resolveMessagePageRefs } from "./channel-ref-target.server"
 import { enrichMessages } from "./enrich-messages.server"
-import type { DoorTarget } from "../message-door"
+import type { DoorTarget } from "../messages/message-door"
 import type { MessagePage } from "./read-contract.server"
 import type { CommunityResourceProfileReader } from "./resource-profiles.server"
 

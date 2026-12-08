@@ -32,7 +32,7 @@ vi.mock("@/lib/db", () => ({
   getDb: vi.fn(() => mocks.db),
 }))
 
-vi.mock("@/lib/community/bot-push", () => ({
+vi.mock("@/lib/community/bots/bot-push", () => ({
   pushBotEventToMachine: (...args: unknown[]) => mocks.pushBotEventToMachine(...args),
 }))
 

@@ -7,12 +7,12 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react"
-import { HTML_PREVIEW_THEME_VARIABLES } from "@/lib/community/html-preview-policy"
+import { HTML_PREVIEW_THEME_VARIABLES } from "@/lib/community/media/html-preview-policy"
 import type { VerticalScrollFade } from "@/hooks/community/use-message-block-scroll-fade"
 import {
   parseHtmlPreviewSelectionPayload,
   type IframeSelectionReport,
-} from "@/lib/community/message-selection-quote"
+} from "@/lib/community/messages/message-selection-quote"
 import { readComputedEmbedTheme } from "@/lib/theme/embed-theme"
 import { THEME_PACK_CHANGE_EVENT, type ThemePackId } from "@/lib/theme/registry"
 

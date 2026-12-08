@@ -32,13 +32,13 @@ import {
   formatQuoteSourceRef,
   type BlockQuotePayload,
   type ComposerQuoteInput,
-} from "@/lib/community/message-selection-quote"
+} from "@/lib/community/messages/message-selection-quote"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import type { ChannelMemberPanelProps } from "@/components/community/members/channel-member-view-model"
 import { tid } from "@/lib/community/testids"
-import { channelHref, dmHref } from "@/lib/community/community-route"
+import { channelHref, dmHref } from "@/lib/community/navigation/community-route"
 import { useConversationActivity } from "@/contexts/view-activity"
 import {
   useClaimThreadOpenerReadHandoff,

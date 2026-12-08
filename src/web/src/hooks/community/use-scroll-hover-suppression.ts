@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, type RefObject } from "react"
-import { MESSAGE_ROWS_SELECTOR } from "@/lib/community/conversation-dom-contract"
+import { MESSAGE_ROWS_SELECTOR } from "@/lib/community/navigation/conversation-dom-contract"
 
 const SCROLL_IDLE_SETTLE_MS = 120
 

@@ -8,9 +8,9 @@ import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurr
 import { useCommunityViewSource } from "./use-community-view-source"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { getConfirmedSentMessage } from "./mutations/messages"
-import { type SendMessageArgs, type SendMessageResult } from "@/lib/community/message-send-input"
+import { type SendMessageArgs, type SendMessageResult } from "@/lib/community/messages/message-send-input"
 import type { SendAttachment } from "@/lib/community/models/message"
-import { acceptMessageIntent, prepareMessageIntent, messageSendError } from "@/lib/community/message-send-intent"
+import { acceptMessageIntent, prepareMessageIntent, messageSendError } from "@/lib/community/messages/message-send-intent"
 import {
   useSendDmMessage,
   useUploadFile,

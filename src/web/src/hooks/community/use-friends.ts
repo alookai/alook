@@ -8,12 +8,12 @@ import type { QueryFunctionContext } from "@tanstack/react-query"
 import { useQuery, keepPreviousData, type UseQueryResult } from "@tanstack/react-query"
 import { useMemo } from "react"
 import { apiFetch } from "@/lib/api/client"
-import { communityUserProfilePatch, presenceReadPatches } from "@/lib/community/profile-seed"
+import { communityUserProfilePatch, presenceReadPatches } from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import type { Friend, PendingRequest, BlockedUser } from "@/lib/community/models/people"
 import { useCanonicalIdentitiesByUserId, useCanonicalProfilesByUserId, useFriendshipRows } from "@/lib/community-db/projections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityFriendships } from "@/lib/community-db/sync"
-import { readCommunityProfile } from "@/lib/community/profile-read"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
 
 /**
  * The community read routes wrap their D1 hits in `readOrStale` (see

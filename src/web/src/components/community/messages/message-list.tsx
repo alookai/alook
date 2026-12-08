@@ -3,7 +3,7 @@
 import { messagePreviewText } from "@alook/shared"
 import type { ImagePreview } from "@/lib/community/models/message"
 import { withImageGallery } from "./image-preview-gallery"
-import { isConversationAccessError } from "@/lib/community/conversation-read"
+import { isConversationAccessError } from "@/lib/community/navigation/conversation-read"
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useMessageListController, type MessageListController } from "./message-list-controller"
 import { useHoverCapable } from "@/hooks/use-hover-capable"

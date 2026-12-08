@@ -7,12 +7,12 @@ import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCanonicalIdentitiesByUserId } from "@/lib/community-db/projections"
-import { isBotActivityActive } from "@/lib/community/bot-activity-status"
-import type { ChannelFollowingBot } from "@/lib/community/bots"
+import { isBotActivityActive } from "@/lib/community/bots/bot-activity-status"
+import type { ChannelFollowingBot } from "@/lib/community/bots/bots"
 import { useConversationPresentation } from "@/contexts/view-activity"
 import { useCommunityOnlineAccount } from "./community-origin"
 
-export type { ChannelFollowingBot } from "@/lib/community/bots"
+export type { ChannelFollowingBot } from "@/lib/community/bots/bots"
 
 export type ChannelFollowingBotsResponse = {
   bots: ChannelFollowingBot[]

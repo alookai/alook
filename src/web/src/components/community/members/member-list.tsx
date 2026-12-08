@@ -28,7 +28,7 @@ import { tid } from "@/lib/community/testids"
 import type { Member } from "@/lib/community/models/people"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { MemberManageContext } from "@/components/community/members/member-management-types"
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import {
   canManageServer,
   isPresenceOffline,

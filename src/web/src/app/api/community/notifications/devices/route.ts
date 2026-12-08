@@ -5,7 +5,7 @@ import { getPrimaryDb } from "@/lib/db";
 import {
   hashProviderToken,
   notificationDeviceRegistrationSchema,
-} from "@/lib/community/notification-device-schema";
+} from "@/lib/community/notifications/notification-device-schema";
 import { cookieHumanAuthPolicy } from "@/lib/middleware/auth";
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers";
 

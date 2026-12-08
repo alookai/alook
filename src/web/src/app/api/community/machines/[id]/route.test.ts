@@ -28,7 +28,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityMachine: { getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args), revokeCredentialsForMachine: (...args: unknown[]) => mockRevokeCredentialsForMachine(...args), revokeRunnerKeysForMachine: (...args: unknown[]) => mockRevokeRunnerKeysForMachine(...args), deleteMachineForUser: (...args: unknown[]) => mockDeleteMachineForUser(...args) },
 }))
 
-vi.mock("@/lib/community/machine-disconnect", () => ({
+vi.mock("@/lib/community/bots/machine-disconnect", () => ({
   forceCloseCommunityMachinesByDoNames: (...args: unknown[]) =>
     mockForceCloseCommunityMachinesByDoNames(...args),
 }))

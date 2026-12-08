@@ -1,6 +1,6 @@
 "use client"
 import { BotMachineField } from "./bot-machine-field"
-import { normalizeRuntimes, firstHealthyRuntimeId, type MachineSummary } from "@/lib/community/machines"
+import { normalizeRuntimes, firstHealthyRuntimeId, type MachineSummary } from "@/lib/community/bots/machines"
 
 import { createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useQueryClient } from "@tanstack/react-query"
@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button"
 import { type AvatarDraft } from "@/components/avatar"
 import { serializeBeamSeed } from "@/lib/avatar/seed-url"
 import { useAvatarDraftPreview } from "@/hooks/use-avatar-draft-preview"
-import { randomBotName } from "@/lib/community/bot-random-name"
+import { randomBotName } from "@/lib/community/bots/bot-random-name"
 
 import { useMachines } from "@/hooks/community/use-machines"
 import { useCreateBot, useUploadBotAvatar } from "@/hooks/community/use-bots"

@@ -2,7 +2,7 @@ import { queries, formatHandle, formatCanonicalRef, parseNameAndTag, DEFAULT_MEM
 import { getPrimaryDb } from "@/lib/db"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import type { NextRequest } from "next/server"
-import { parseMemberCursor } from "../messages"
+import { parseMemberCursor } from "../messages/messages"
 
 type ReadContext = { env: Env; userId: string; beforeCreate: () => Promise<Response | null> }
 

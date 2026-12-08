@@ -15,7 +15,7 @@ vi.mock("@/lib/broadcast", () => ({
   broadcastToUser: mockBroadcast,
 }))
 
-vi.mock("@/lib/community/machine-disconnect", () => ({
+vi.mock("@/lib/community/bots/machine-disconnect", () => ({
   forceCloseCommunityMachinesByDoNames: mockForceClose,
 }))
 

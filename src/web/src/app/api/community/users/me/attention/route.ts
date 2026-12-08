@@ -9,7 +9,7 @@ import {
 } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { hydrateAttentionResources } from "@/lib/community/server/attention-resources.server"
-import { parseBoundedInt } from "@/lib/community/messages"
+import { parseBoundedInt } from "@/lib/community/messages/messages"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON } from "@/lib/middleware/helpers"
 

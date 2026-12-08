@@ -6,8 +6,8 @@ import { getDb } from "@/lib/db"
 import { FORUM_ARCHIVE_TAG, isForum, queries, MAX_FORUM_TAG_LENGTH, COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 import { writeCommunityThreadsRead } from "@/lib/community/server/thread-read.server"
-import { parseBoundedInt } from "@/lib/community/messages"
-import { parseForumCreatedAtCursor } from "@/lib/community/forum-feed-cursor"
+import { parseBoundedInt } from "@/lib/community/messages/messages"
+import { parseForumCreatedAtCursor } from "@/lib/community/channels/forum-feed-cursor"
 import { readCommunityForumRows } from "@/lib/community/server/forum-feed.server"
 
 function parseChildActivityCursor(raw: string | null): { activityAt: string; id: string } | undefined | null {

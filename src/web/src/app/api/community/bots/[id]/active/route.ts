@@ -4,7 +4,7 @@ import { CommunityBotActivationRequestSchema, queries } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"
-import { pushBotEventToMachine } from "@/lib/community/bot-push"
+import { pushBotEventToMachine } from "@/lib/community/bots/bot-push"
 import { fanOutPresenceUpdate } from "@/lib/community/server/fanout.server"
 import { log } from "@/lib/logger"
 

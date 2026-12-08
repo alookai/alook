@@ -22,7 +22,7 @@ import {
   publishCommunityForumSidebar,
 } from "@/lib/community-db/sync"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { forumFeedWindow, normalizeThreadResources, type ForumFeedTransportPage } from "@/lib/community/forum-feed-window"
+import { forumFeedWindow, normalizeThreadResources, type ForumFeedTransportPage } from "@/lib/community/channels/forum-feed-window"
 
 const api = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", () => ({ apiFetch: api, toastApiError: vi.fn() }))

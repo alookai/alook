@@ -7,7 +7,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { botCreationFixture } from "@/test/bot-creation-fixtures"
 import { ingestMessages, projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
-import { writeCommunityProfilePatches } from "@/lib/community/profile-seed"
+import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { messageProfileIds } from "@/lib/community/models/message"
 import { useBotCreationDecision } from "./bot-creation"
 

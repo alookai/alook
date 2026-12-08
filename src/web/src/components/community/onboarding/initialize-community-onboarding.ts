@@ -11,7 +11,7 @@ export type {
   OnboardingInitializationStep,
 } from "@/lib/community/models/onboarding"
 import { randomBeamAvatar } from "@/lib/avatar/seed-url"
-import { randomBotName } from "@/lib/community/bot-random-name"
+import { randomBotName } from "@/lib/community/bots/bot-random-name"
 import { requiresExplicitModel } from "@alook/shared"
 
 export const ONBOARDING_INITIALIZATION_STEPS = [

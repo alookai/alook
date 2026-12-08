@@ -2,7 +2,7 @@
 
 import { EmptyState } from "../empty-state"
 import { CommunityNavigationLink } from "../shell/community-navigation-link"
-import { dmHref } from "@/lib/community/community-route"
+import { dmHref } from "@/lib/community/navigation/community-route"
 import { memo, useCallback, useRef } from "react"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { type LucideIcon } from "lucide-react";
@@ -19,8 +19,8 @@ import { Separator } from "@/components/ui/separator"
 import { ScrollArea, ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { tid } from "@/lib/community/testids"
 import type { DM } from "@/lib/community/models/people"
-import { selectUnreadPresentation } from "@/hooks/community/unread-presentation"
-import { compactRequestCount } from "@/lib/community/friend-requests"
+import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
+import { compactRequestCount } from "@/lib/community/social/friend-requests"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElement,

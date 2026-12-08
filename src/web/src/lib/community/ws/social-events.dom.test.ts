@@ -17,7 +17,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { act } from "@/test/react-dom-harness"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, ingestDms, publishCommunityMessages } from "@/lib/community-db/sync"
-import { channelMetadataOptions, captureChannelMetadataToken, isChannelMetadataTokenCurrent } from "@/lib/community/channel-metadata"
+import { channelMetadataOptions, captureChannelMetadataToken, isChannelMetadataTokenCurrent } from "@/lib/community/channels/channel-metadata"
 import {
   capturedOnMessage,
   capturedQueryClient,
@@ -43,9 +43,9 @@ vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return { ...actual, isDesktop: vi.fn(() => desktopMode.value) }
 })
-vi.mock("@/lib/community/desktop-system-notification", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/community/desktop-system-notification")>(
-    "@/lib/community/desktop-system-notification",
+vi.mock("@/lib/community/notifications/desktop-system-notification", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/community/notifications/desktop-system-notification")>(
+    "@/lib/community/notifications/desktop-system-notification",
   )
   notificationMocks.resolve.mockImplementation(actual.resolveDesktopSystemNotificationCandidate)
   return {

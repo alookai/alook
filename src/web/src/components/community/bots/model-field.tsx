@@ -24,7 +24,7 @@ import {
 import { BotSelectMenuContent, BotSelectMenuItem } from "./bot-select-menu"
 import { cn } from "@/lib/utils"
 import { tid } from "@/lib/community/testids"
-import { runtimeLabel } from "@/lib/community/runtime-label"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 
 /**
  * The picker keeps its OWN Select/custom-text state rather than deriving purely

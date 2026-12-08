@@ -17,7 +17,7 @@ import {
   evictServerChannelScopes,
   flushOwnerServerDeleteAfterSuccess,
 } from "@/lib/community/ws/scope-eviction"
-import { beginOwnerServerDelete, cancelOwnerServerDelete, commitOwnerServerDelete } from "@/lib/community/eject-server"
+import { beginOwnerServerDelete, cancelOwnerServerDelete, commitOwnerServerDelete } from "@/lib/community/channels/eject-server"
 
 export type CreateServerArgs = { name: string }
 export type CreateServerResult = { server: { id: string } }

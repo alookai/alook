@@ -11,7 +11,7 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 import { communityKeys } from "@/lib/query-keys"
 import type { ReadStateRow } from "@/lib/community-db/schema"
 import { EMPTY_STORED, messageScopeKey } from "@/stores/community/message-stream-store"
-import type { MessageStreamScope } from "@/lib/community/message-stream"
+import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
 
 const owners = new Set<CommunityDbRegistry>()
 export function getMessageStreamState(client: QueryClient, scope: MessageStreamScope) {

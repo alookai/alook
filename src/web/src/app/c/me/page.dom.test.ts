@@ -19,7 +19,7 @@ vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => mocks.breakpoint }))
 vi.mock("@/lib/community-onboarding", () => ({
   useCommunityOnboarding: () => mocks.onboarding,
 }))
-vi.mock("@/lib/community/last-me-location", () => ({
+vi.mock("@/lib/community/navigation/last-me-location", () => ({
   getLastMeLeaf: () => mocks.lastLeaf,
   pickMeLandingLocation: (leaf: string | null) => `/c/me/${leaf ?? "friends"}`,
 }))

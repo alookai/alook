@@ -8,7 +8,7 @@ import {
   type VirtualItem,
   type Virtualizer,
 } from "@tanstack/react-virtual"
-import type { FlatItem } from "@/lib/community/message-list-items"
+import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElementWithStatus,
