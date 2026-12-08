@@ -197,6 +197,8 @@ it("binds a billing CTA to the community owner that handled the click", async ()
   const studio = { ...free.offers[0]!, plan: { id: "studio", displayName: "Studio" } }
   const billing = state({ data: { ...free, offers: [studio] } })
   const ui = render(<CommunityTestProvider client={client} registry={registry}><BillingContent billing={billing} /></CommunityTestProvider>)
+  const offerArticle = ui.container.querySelector("article.offer")
+  expect(offerArticle?.parentElement?.className).toContain("offerSlot")
   fireEvent.click(ui.getByRole("button", { name: "Choose Studio" }))
   expect(analytics.cta).toHaveBeenCalledExactlyOnceWith({ plan_id: "studio", cta_action: "choose_plan", auth_state: "signed_in", current_plan: "free", entry_point: "billing_sheet" }, expect.any(Function))
   const guard = analytics.cta.mock.calls[0][1]

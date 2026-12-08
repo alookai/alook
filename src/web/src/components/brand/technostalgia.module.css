@@ -2208,10 +2208,19 @@
 /* Key cards respond like keys (#2237): hover rises, press sinks. They are not
  * links, so nothing else changes and inner buttons work as before. */
 .theme [data-shell] {
+  position: relative;
+  overflow: visible !important;
   transition: transform 110ms ease-out, box-shadow 110ms ease-out;
 }
 .theme [data-shell]:hover {
   transform: translateY(-1px);
+}
+.theme [data-shell]:hover::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -2px;
+  height: 3px;
 }
 .theme [data-shell]:active:not(:has(button:active, a:active, [role="menuitem"]:active)) {
   transform: translateY(1.5px);
@@ -2374,20 +2383,35 @@
 .theme [data-slot="message-header-identity"] > [data-slot="avatar"],
 .theme [data-slot="message-header-identity"] > span:has(> [data-slot="avatar"]),
 .theme [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"] {
+  position: relative;
   transition: transform 90ms ease-out, box-shadow 90ms ease-out, filter 120ms ease-out;
 }
 .theme :is([data-channel-header-icon], [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"]):hover {
   transform: translateY(-1px);
 }
+.theme :is([data-channel-header-icon], [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"]):hover::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -2px;
+  height: 3px;
+}
 .theme :is([data-channel-header-icon], [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"]):active {
   transform: translateY(1px);
   box-shadow: inset 0 1px 2px rgb(60 45 20 / 22%) !important;
 }
-.theme [data-slot="message-header-identity"] :is([data-slot="avatar"], span:has(> [data-slot="avatar"])):hover {
+.theme [data-slot="message-header-identity"] > :is([data-slot="avatar"], span:has(> [data-slot="avatar"])):hover {
   transform: translateY(-1px);
   filter: brightness(1.04);
 }
-.theme [data-slot="message-header-identity"] :is([data-slot="avatar"], span:has(> [data-slot="avatar"])):active {
+.theme [data-slot="message-header-identity"] > :is([data-slot="avatar"], span:has(> [data-slot="avatar"])):hover::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -2px;
+  height: 3px;
+}
+.theme [data-slot="message-header-identity"] > :is([data-slot="avatar"], span:has(> [data-slot="avatar"])):active {
   transform: scale(0.92);
 }
 
@@ -2867,12 +2891,20 @@
 /* Empty-state keycaps answer hover and press like every other key (Gus #2365,
  * Stageshow): lift on hover, sink to the floor on press, with the same spring. */
 .theme [data-slot="empty-state-icon"] {
+  position: relative;
   cursor: default;
   transition: transform 90ms ease-out, box-shadow 90ms ease-out, filter 120ms ease-out;
 }
 .theme [data-slot="empty-state-icon"]:hover {
   transform: translateY(-1px);
   filter: brightness(1.03);
+}
+.theme [data-slot="empty-state-icon"]:hover::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -2px;
+  height: 3px;
 }
 .theme [data-slot="empty-state"] [data-slot="empty-state-icon"]:active {
   transform: translateY(var(--tn-key-depth));

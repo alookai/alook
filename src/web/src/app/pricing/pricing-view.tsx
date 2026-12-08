@@ -48,25 +48,27 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
     {c.error && <div className={styles.status} role="alert">{c.error} <Button variant="ghost" size="sm" type="button" onClick={c.retry}>Try again</Button></div>}
     <section className={styles.plans} aria-label="Alook plans">
       <article className={`${styles.plan} ${styles.freePlan}`}>
-        <Image
-          className={styles.ghostMark}
-          src="/alook.svg"
-          alt=""
-          width={280}
-          height={280}
-          aria-hidden="true"
-        />
-        <div className={styles.freeContent}>
-          <h2>Free</h2>
-          <PricingPrice free className={styles.price} />
-          <p className={styles.limit}>
-            Up to <strong>{c.catalog?.free.botLimit ?? "—"}</strong> bots
-          </p>
-          <p className={styles.limit}>Up to <strong>{c.catalog?.free.machineLimit ?? "—"}</strong> machine{c.catalog?.free.machineLimit === 1 ? "" : "s"}</p>
-          <p className={styles.planHighlight}>Shared rooms, DMs &amp; local privacy filters</p>
-          <Button size="lg" variant="secondary" className={styles.ghostButton} type="button" disabled={c.disabled("free")} aria-busy={c.busy || undefined} onClick={() => c.choose("free")} data-testid="pricing-choose-free">
-            {c.label("free")}
-          </Button>
+        <div className={styles.freeCard}>
+          <Image
+            className={styles.ghostMark}
+            src="/alook.svg"
+            alt=""
+            width={280}
+            height={280}
+            aria-hidden="true"
+          />
+          <div className={styles.freeContent}>
+            <h2>Free</h2>
+            <PricingPrice free className={styles.price} />
+            <p className={styles.limit}>
+              Up to <strong>{c.catalog?.free.botLimit ?? "—"}</strong> bots
+            </p>
+            <p className={styles.limit}>Up to <strong>{c.catalog?.free.machineLimit ?? "—"}</strong> machine{c.catalog?.free.machineLimit === 1 ? "" : "s"}</p>
+            <p className={styles.planHighlight}>Shared rooms, DMs &amp; local privacy filters</p>
+            <Button size="lg" variant="secondary" className={styles.ghostButton} type="button" disabled={c.disabled("free")} aria-busy={c.busy || undefined} onClick={() => c.choose("free")} data-testid="pricing-choose-free">
+              {c.label("free")}
+            </Button>
+          </div>
         </div>
       </article>
 

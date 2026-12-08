@@ -596,13 +596,32 @@ function useMessageRowView({
                   <span className="shrink-0 whitespace-nowrap font-medium text-primary">
                     {m.thread.messageCount} {m.thread.messageCount === 1 ? "reply" : "replies"}
                   </span>
-                  {m.thread.lastReplyAt && (
-                    <span className="min-w-0 truncate text-muted-foreground group-hover/thread:hidden" suppressHydrationWarning>
-                      · Last reply {formatMessageTime(m.thread.lastReplyAt)}
-                    </span>
-                  )}
-                  <span className="hidden shrink-0 whitespace-nowrap text-muted-foreground group-hover/thread:inline">
-                    · View thread
+                  <span className="inline-grid min-w-0 grid-cols-[minmax(0,auto)] items-center">
+                    {m.thread.lastReplyAt ? (
+                      <>
+                        <span
+                          data-thread-pill-last-reply=""
+                          className="col-start-1 row-start-1 min-w-0 truncate text-muted-foreground transition-opacity duration-100 motion-reduce:transition-none group-hover/thread:opacity-0"
+                          suppressHydrationWarning
+                        >
+                          · Last reply {formatMessageTime(m.thread.lastReplyAt)}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          data-thread-pill-cta=""
+                          className="col-start-1 row-start-1 min-w-0 truncate whitespace-nowrap text-muted-foreground opacity-0 transition-opacity duration-100 motion-reduce:transition-none group-hover/thread:opacity-100"
+                        >
+                          · View thread
+                        </span>
+                      </>
+                    ) : (
+                      <span
+                        data-thread-pill-cta=""
+                        className="col-start-1 row-start-1 min-w-0 truncate whitespace-nowrap text-muted-foreground"
+                      >
+                        · View thread
+                      </span>
+                    )}
                   </span>
                   <ChevronRight
                     aria-hidden="true"

@@ -259,38 +259,40 @@ export function OpenArtifactCard({
       onClick={() => onOpen?.(sourceMessageId ? { ...page, sourceMessageId } : page)}
       className={`${styles.card} focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}
     >
-      <span className={styles.viewportWrap} aria-hidden="true">
-        <span className={styles.viewport}>
-          <PageFallbackSvg kind={fallbackKind} />
-          {!isError && (
-            <img
-              src={coverUrl}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              onLoad={() => setCoverStatus({ url: coverUrl, state: "loaded" })}
-              onError={() => setCoverStatus({ url: coverUrl, state: "error" })}
-              className={`${styles.coverImage} ${isLoaded ? styles.coverImageLoaded : ""}`}
-            />
-          )}
+      <span className={styles.surface}>
+        <span className={styles.viewportWrap} aria-hidden="true">
+          <span className={styles.viewport}>
+            <PageFallbackSvg kind={fallbackKind} />
+            {!isError && (
+              <img
+                src={coverUrl}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                onLoad={() => setCoverStatus({ url: coverUrl, state: "loaded" })}
+                onError={() => setCoverStatus({ url: coverUrl, state: "error" })}
+                className={`${styles.coverImage} ${isLoaded ? styles.coverImageLoaded : ""}`}
+              />
+            )}
+          </span>
         </span>
-      </span>
 
-      <span className={styles.footer}>
-        <span className={styles.meta}>
-          <span className={styles.icon} aria-hidden="true">
-            <PageKindIcon kind={typeInfo.kind} />
+        <span className={styles.footer}>
+          <span className={styles.meta}>
+            <span className={styles.icon} aria-hidden="true">
+              <PageKindIcon kind={typeInfo.kind} />
+            </span>
+            <span className={styles.textGroup}>
+              <span className={styles.title}>{page.title}</span>
+              {" "}
+              <span className={styles.subtitle}>{typeInfo.label}</span>
+            </span>
           </span>
-          <span className={styles.textGroup}>
-            <span className={styles.title}>{page.title}</span>
-            {" "}
-            <span className={styles.subtitle}>{typeInfo.label}</span>
+          {" "}
+          <span className={styles.openCue}>
+            <span>Open</span>
+            <ArrowUpRight className="size-3.5 shrink-0" aria-hidden="true" />
           </span>
-        </span>
-        {" "}
-        <span className={styles.openCue}>
-          <span>Open</span>
-          <ArrowUpRight className="size-3.5 shrink-0" aria-hidden="true" />
         </span>
       </span>
     </button>

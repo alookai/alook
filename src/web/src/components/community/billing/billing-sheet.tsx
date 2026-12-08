@@ -100,20 +100,22 @@ export function BillingContent({ billing }: { billing: BillingController }) {
         {summary.offers.map((offer) => {
           const isCurrent = Boolean(subscription && offer.plan.id === summary.plan.id)
           const isScheduled = subscription?.scheduledChange?.plan.id === offer.plan.id
-          return <article key={offer.priceId} className={`${styles.offer} ${offer.plan.id === "house" ? styles.house : styles.studio}`}>
-            <div className="flex flex-col gap-2">
-              <h3 className={styles.name}>{offer.plan.displayName}</h3>
-              <p className={styles.price}>{formatOffer(offer)}</p>
-            </div>
-            <div className="flex flex-col gap-2">
-              <p className={styles.limit}>Up to <strong>{offer.botLimit}</strong> active bots</p>
-              <p className={styles.limit}>Up to <strong>{offer.machineLimit}</strong> online machine{offer.machineLimit === 1 ? "" : "s"}</p>
-            </div>
-            <Button className={styles.action} variant={isCurrent || isScheduled ? "outline" : "default"} onClick={() => chooseOffer(offer)} disabled={billing.isBusy || !currentRead || Boolean(checkoutPending) || isCurrent || isScheduled} data-testid={subscription ? tid.billingChangePlan : tid.billingCheckout} data-price-id={offer.priceId}>
-              {billing.isBusy && !billing.isCancelingChange ? "Opening…" : isScheduled ? "Scheduled" : isCurrent ? "Current plan" : `Choose ${offer.plan.displayName}`}
-            </Button>
-            <div className={styles.stub}><span>Alook · {offer.botLimit} bots</span><PlanBotDots count={offer.botLimit} className={styles.botDots} /></div>
-          </article>
+          return <div key={offer.priceId} className={styles.offerSlot}>
+            <article className={`${styles.offer} ${offer.plan.id === "house" ? styles.house : styles.studio}`}>
+              <div className="flex flex-col gap-2">
+                <h3 className={styles.name}>{offer.plan.displayName}</h3>
+                <p className={styles.price}>{formatOffer(offer)}</p>
+              </div>
+              <div className="flex flex-col gap-2">
+                <p className={styles.limit}>Up to <strong>{offer.botLimit}</strong> active bots</p>
+                <p className={styles.limit}>Up to <strong>{offer.machineLimit}</strong> online machine{offer.machineLimit === 1 ? "" : "s"}</p>
+              </div>
+              <Button className={styles.action} variant={isCurrent || isScheduled ? "outline" : "default"} onClick={() => chooseOffer(offer)} disabled={billing.isBusy || !currentRead || Boolean(checkoutPending) || isCurrent || isScheduled} data-testid={subscription ? tid.billingChangePlan : tid.billingCheckout} data-price-id={offer.priceId}>
+                {billing.isBusy && !billing.isCancelingChange ? "Opening…" : isScheduled ? "Scheduled" : isCurrent ? "Current plan" : `Choose ${offer.plan.displayName}`}
+              </Button>
+              <div className={styles.stub}><span>Alook · {offer.botLimit} bots</span><PlanBotDots count={offer.botLimit} className={styles.botDots} /></div>
+            </article>
+          </div>
         })}
       </div>
       <p className="text-xs text-muted-foreground">{subscription ? "Review changes and any payment on Stripe." : "Continue to Stripe to review and pay."}</p>

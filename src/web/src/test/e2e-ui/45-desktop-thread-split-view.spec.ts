@@ -388,6 +388,53 @@ test.describe("desktop thread split view", () => {
       return !!target && !!footer && target.y + target.height <= footer.y - 1
     }).toBe(true)
     await targetOpener.click({ trial: true })
+    const pillRect = await targetOpener.boundingBox()
+    if (!pillRect) throw new Error("Thread indicator bounding box unavailable")
+    await page.mouse.move(Math.max(1, pillRect.x - 16), pillRect.y + pillRect.height / 2)
+    await expect.poll(() => targetOpener.evaluate((el) => el.matches(":hover"))).toBe(false)
+    const widthBeforeHover = (await targetOpener.boundingBox())?.width ?? 0
+    await targetOpener.evaluate((el) => {
+      const counts = { enters: 0, leaves: 0 }
+      const onEnter = () => { counts.enters += 1 }
+      const onLeave = () => { counts.leaves += 1 }
+      el.addEventListener("pointerenter", onEnter)
+      el.addEventListener("pointerleave", onLeave)
+      ;(el as HTMLElement & { __hoverProbe?: { counts: typeof counts; cleanup: () => void } }).__hoverProbe = {
+        counts,
+        cleanup: () => {
+          el.removeEventListener("pointerenter", onEnter)
+          el.removeEventListener("pointerleave", onLeave)
+        },
+      }
+    })
+    await page.mouse.move(pillRect.x + pillRect.width - 2, pillRect.y + pillRect.height / 2)
+    await expect.poll(() => targetOpener.evaluate((el) => {
+      const cta = el.querySelector("[data-thread-pill-cta]")
+      return el.matches(":hover") && !!cta && getComputedStyle(cta).opacity === "1"
+    })).toBe(true)
+    await page.waitForTimeout(250)
+    const hoverEdgeReport = await targetOpener.evaluate((el) => {
+      const probe = (el as HTMLElement & { __hoverProbe?: { counts: { enters: number; leaves: number }; cleanup: () => void } }).__hoverProbe
+      const lastReply = el.querySelector("[data-thread-pill-last-reply]")
+      const cta = el.querySelector("[data-thread-pill-cta]")
+      const report = {
+        width: el.getBoundingClientRect().width,
+        hovered: el.matches(":hover"),
+        enters: probe?.counts.enters ?? 0,
+        leaves: probe?.counts.leaves ?? 0,
+        lastReplyOpacity: lastReply ? getComputedStyle(lastReply).opacity : null,
+        ctaOpacity: cta ? getComputedStyle(cta).opacity : null,
+      }
+      probe?.cleanup()
+      delete (el as HTMLElement & { __hoverProbe?: unknown }).__hoverProbe
+      return report
+    })
+    expect(Math.abs(hoverEdgeReport.width - widthBeforeHover)).toBeLessThanOrEqual(0.5)
+    expect(hoverEdgeReport.hovered).toBe(true)
+    expect(hoverEdgeReport.enters).toBe(1)
+    expect(hoverEdgeReport.leaves).toBe(0)
+    expect(hoverEdgeReport.lastReplyOpacity).toBe("0")
+    expect(hoverEdgeReport.ctaOpacity).toBe("1")
     const scrollTop = (await waitForCommittedGeometry(scroller)).scrollTop
     expect(scrollTop).toBeGreaterThan(0)
     const width = (await thread.boundingBox())?.width ?? 0

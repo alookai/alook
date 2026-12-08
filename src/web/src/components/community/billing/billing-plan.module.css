@@ -21,10 +21,16 @@
   .currentName { font-size: 3.75rem; }
 }
 
+.offerSlot {
+  display: flex;
+  min-width: 0;
+}
+
 .offer {
   --paper: var(--billing-studio-bg, #f4d85b);
   --ink: var(--billing-studio-fg, #24221e);
   position: relative;
+  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -86,16 +92,16 @@
 }
 .botDots { width: 80px; height: 32px; flex-shrink: 0; opacity: .55; }
 
-.studio:focus-within { transform: translateY(-3px) rotate(-.7deg); }
-.house:focus-within { transform: translateY(-3px); }
+.offerSlot:focus-within .studio { transform: translateY(-3px) rotate(-.7deg); }
+.offerSlot:focus-within .house { transform: translateY(-3px); }
 @media (hover: hover) and (pointer: fine) {
-  .studio:hover { transform: translateY(-3px) rotate(-.7deg); }
-  .house:hover { transform: translateY(-3px); }
+  .offerSlot:hover .studio { transform: translateY(-3px) rotate(-.7deg); }
+  .offerSlot:hover .house { transform: translateY(-3px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .offer { transition: none; }
-  .offer:hover,
-  .offer:focus-within { transform: none; }
+  .offerSlot:hover .offer,
+  .offerSlot:focus-within .offer { transform: none; }
 }
 
 .studio .action { background: var(--billing-studio-action-bg, #fff8e8); color: var(--ink); }
