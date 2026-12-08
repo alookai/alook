@@ -26,7 +26,7 @@ let checks = 0;
 let holdAccess = null;
 const ticket = (source = "entry-b") => { const value = randomBytes(32).toString("base64url"); tickets.set(value, source); return value; };
 const assets = resolve(root, "src/page-host/dist/assets");
-const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".json": "application/json", ".woff2": "font/woff2", ".png": "image/png" };
+const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".json": "application/json", ".woff2": "font/woff2", ".woff": "font/woff", ".png": "image/png", ".wasm": "application/wasm", ".txt": "text/plain; charset=utf-8" };
 const worker = resolve(root, "src/page-host/dist/site/worker.js");
 let mf;
 let server;
@@ -64,7 +64,7 @@ try {
             await gate.release;
             return Response.json({ role: gate.role });
           }
-          if (allowed && sources.size > 0 && body.subject === "public:native-share-hash" && body.artifactId === artifactId) {
+          if (allowed && sources.size > 0 && body.subject === "public:native-share-hash" && (body.artifactId === artifactId || body.artifactId === "art_docsnative123456" || body.artifactId === "art_native1234567890")) {
             return Response.json({ role: "viewer" });
           }
           return Response.json({ role: allowed && sources.size > 0 && ["native-reader", "native-bot", "forwarding-bot"].includes(body.subject) && body.artifactId === artifactId ? "editor" : null });
@@ -72,9 +72,15 @@ try {
         return new Response(null, { status: 404 });
       },
       ASSETS: async (request) => {
-        const file = resolve(assets, `.${decodeURIComponent(new URL(request.url).pathname)}`);
+        const pathname = decodeURIComponent(new URL(request.url).pathname);
+        const file = resolve(assets, `.${pathname}`);
         if (!file.startsWith(`${assets}/`)) return new Response(null, { status: 403 });
-        try { return new Response(await readFile(file), { headers: { "content-type": types[extname(file)] ?? "application/octet-stream" } }); }
+        const headers = { "content-type": types[extname(file)] ?? "application/octet-stream" };
+        if (pathname.startsWith("/_open-artifact/editors/_shared/assets/")) {
+          headers["access-control-allow-origin"] = "*";
+          headers["cross-origin-resource-policy"] = "cross-origin";
+        }
+        try { return new Response(await readFile(file), { headers }); }
         catch { return new Response(null, { status: 404 }); }
       },
     },
@@ -588,6 +594,39 @@ try {
       "type:page opaque sandbox frame must not inject frame-ancestors that blocks its parent art-xxx shell",
     );
     console.log("Real Worker zero-Shell POST /alook/direct-open, zero-fetch local-provider preload, edge OPTIONS 204, shared editor assets, and fast type:page shell: PASS");
+
+    if (process.env.ALOOK_SKIP_BROWSER_SMOKE !== "1") {
+      const fallbackPayload = Buffer.from(JSON.stringify({
+        v: 1,
+        artifactId,
+        subject: "public:native-share-hash",
+        name: "Guest",
+        role: "viewer",
+        origin: app,
+        nonce: randomBytes(18).toString("base64url"),
+        exp: Date.now() + 60_000,
+      }), "utf8").toString("base64url");
+      const fallbackAssertion = `${fallbackPayload}.${createHmac("sha256", key).update(fallbackPayload).digest("base64url")}`;
+      const smokePayload = JSON.stringify({
+        app,
+        parentPort: 49127,
+        docsDirectUrl: directMinted.directUrl,
+        docsContentOrigin: directMinted.contentOrigin,
+        pageDirectUrl: pageDirectMinted.directUrl,
+        pageContentOrigin: pageDirectMinted.contentOrigin,
+        pageArtifactId: artifactId,
+        fallbackOpenAction: `${app}/alook/open/${artifactId}`,
+        fallbackOpenAssertion: fallbackAssertion,
+        fallbackEmbedUrl: `${app}/alook/open/${artifactId}`,
+      });
+      const smoke = await promisify(execFile)(
+        "pnpm",
+        ["--filter", "@alook/web", "exec", "tsx", resolve(root, "src/page-host/test-runtime/browser-smoke.ts")],
+        { cwd: root, env: { ...process.env, ALOOK_PAGE_BROWSER_SMOKE: smokePayload } },
+      );
+      if (smoke.stdout) process.stdout.write(smoke.stdout);
+      if (smoke.stderr) process.stderr.write(smoke.stderr);
+    }
   }
   if (process.env.KEEP_NATIVE_PAGE_HOST !== "1") {
     artifactId = "art_native1234567890"; allowed = true;

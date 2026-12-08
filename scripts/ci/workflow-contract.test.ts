@@ -1093,7 +1093,7 @@ describe("Turbo CI execution", () => {
 
   it("persists a task cache isolated by operating system, architecture, and job", () => {
     expect(ciWorkflow.match(/uses: actions\/cache@[a-f0-9]{40}(?:\s+#.*)?$/gm))
-      .toHaveLength(cachedJobs.length + 1)
+      .toHaveLength(cachedJobs.length + 2)
     for (const job of cachedJobs) {
       const definition = ciJob(job)
       expect(definition).toContain("path: .turbo/cache")
@@ -1109,6 +1109,11 @@ describe("Turbo CI execution", () => {
     expect(buildJob).toContain("src/web/blog/.next/cache")
     expect(buildJob).toContain(
       "key: next-e2e-build-${{ runner.os }}-${{ runner.arch }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}",
+    )
+    const nativeJob = ciJob("test-linux-native")
+    expect(nativeJob).toContain("path: ~/.cache/ms-playwright")
+    expect(nativeJob).toContain(
+      "key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}",
     )
   })
 

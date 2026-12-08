@@ -452,6 +452,16 @@ jobs:
       - name: Build native unit prerequisites
         if: needs.scope.outputs.unit_build_tasks != '[]'
         run: node scripts/ci/run-turbo.mjs --plan-group unit_build_tasks
+      - name: Cache Playwright Chromium for Page Worker native browser smoke
+        if: contains(fromJSON(needs.scope.outputs.linux_suites), 'page-host')
+        id: page-host-pw-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - name: Ensure Playwright Chromium for Page Worker native browser smoke
+        if: contains(fromJSON(needs.scope.outputs.linux_suites), 'page-host') && steps.page-host-pw-cache.outputs.cache-hit != 'true'
+        run: pnpm --filter @alook/web exec playwright install chromium
       - name: Run selected Page Worker native tests
         if: contains(fromJSON(needs.scope.outputs.linux_suites), 'page-host')
         run: pnpm --filter @alook/page-host test:native

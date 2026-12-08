@@ -270,6 +270,10 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
     if (url.origin !== site.config.appOrigin) {
       const preflight = edgeCorsPreflight(request, site.config.appOrigin);
       if (preflight) return preflight;
+      if ((request.method === "GET" || request.method === "HEAD") && url.pathname.startsWith("/_open-artifact/frame/") && env.ASSETS) {
+        const asset = await env.ASSETS.fetch(request);
+        if (asset.status !== 404) return asset;
+      }
       return allowContentEmbedding(await site.fetch(request, ctx), site.config.appOrigin, origins, url.hostname);
     }
     const directOpen = /^\/alook\/direct-open\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);

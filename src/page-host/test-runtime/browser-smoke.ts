@@ -1,0 +1,236 @@
+import assert from "node:assert/strict"
+import { createServer } from "node:http"
+import { createRequire } from "node:module"
+import { resolve } from "node:path"
+import { renderPublicPageResponse } from "../../web/src/lib/community/public-page-html.server"
+
+const webRequire = createRequire(resolve(import.meta.dirname, "../../web/package.json"))
+const { chromium } = webRequire("@playwright/test") as typeof import("@playwright/test")
+
+interface SmokeInput {
+  app: string
+  parentPort: number
+  docsDirectUrl: string
+  docsContentOrigin: string
+  pageDirectUrl: string
+  pageContentOrigin: string
+  pageArtifactId: string
+  fallbackOpenAction: string
+  fallbackOpenAssertion: string
+  fallbackEmbedUrl: string
+}
+
+const rawInput = process.env.ALOOK_PAGE_BROWSER_SMOKE
+if (!rawInput) {
+  throw new Error("Missing ALOOK_PAGE_BROWSER_SMOKE env payload")
+}
+const input = JSON.parse(rawInput) as SmokeInput
+const parentOrigin = `http://alook-native.localhost:${input.parentPort}`
+const token = "P".repeat(43)
+
+async function writeWebResponse(res: import("node:http").ServerResponse, webRes: Response): Promise<void> {
+  res.statusCode = webRes.status
+  webRes.headers.forEach((value, key) => {
+    res.setHeader(key, value)
+  })
+  res.end(Buffer.from(await webRes.arrayBuffer()))
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    const pathname = new URL(req.url ?? "/", parentOrigin).pathname
+    if (pathname === "/alook.svg") {
+      res.setHeader("content-type", "image/svg+xml")
+      res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"></svg>')
+      return
+    }
+    if (pathname === "/public-docs-direct") {
+      const response = renderPublicPageResponse({
+        token,
+        title: "Native Docs",
+        pageOrigin: input.app,
+        directUrl: input.docsDirectUrl,
+        contentOrigin: input.docsContentOrigin,
+        openAction: null,
+        openAssertion: null,
+        embedUrl: input.docsDirectUrl,
+      })
+      await writeWebResponse(res, response)
+      return
+    }
+    if (pathname === "/public-page-direct") {
+      const response = renderPublicPageResponse({
+        token,
+        title: "Native Page",
+        pageOrigin: input.app,
+        directUrl: input.pageDirectUrl,
+        contentOrigin: input.pageContentOrigin,
+        openAction: null,
+        openAssertion: null,
+        embedUrl: input.pageDirectUrl,
+      })
+      await writeWebResponse(res, response)
+      return
+    }
+    if (pathname === "/public-page-fallback-post") {
+      const response = renderPublicPageResponse({
+        token,
+        title: "Native Page",
+        pageOrigin: input.app,
+        directUrl: null,
+        contentOrigin: null,
+        openAction: input.fallbackOpenAction,
+        openAssertion: input.fallbackOpenAssertion,
+        embedUrl: input.fallbackEmbedUrl,
+      })
+      await writeWebResponse(res, response)
+      return
+    }
+    res.statusCode = 404
+    res.end("Not found")
+  } catch (error) {
+    res.statusCode = 500
+    res.end(String(error))
+  }
+})
+
+await new Promise<void>((resolve) => server.listen(input.parentPort, "127.0.0.1", resolve))
+
+const browser = await chromium.launch({
+  headless: true,
+  args: ["--host-resolver-rules=MAP *.localhost 127.0.0.1"],
+})
+
+try {
+  // 1. Public docs zero-Shell direct embed: renders editor DOM with 0 errors, 0 OPTIONS, 0 _api/* HTTP fetches, 0 Shell hops.
+  {
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    const consoleErrors: string[] = []
+    const pageErrors: string[] = []
+    const badResponses: string[] = []
+    const requests: Array<{ method: string; url: string }> = []
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text())
+    })
+    page.on("pageerror", (err) => pageErrors.push(err.message))
+    page.on("request", (req) => requests.push({ method: req.method(), url: req.url() }))
+    page.on("response", (res) => {
+      if (res.status() >= 400) badResponses.push(`${res.status()} ${res.url()}`)
+    })
+
+    await page.goto(`${parentOrigin}/public-docs-direct`, { waitUntil: "domcontentloaded" })
+    const outerFrame = page.frameLocator('[data-testid="public-page-frame"]')
+    await outerFrame.locator(".ProseMirror, [contenteditable], main, h1").first().waitFor({ state: "visible", timeout: 15_000 })
+    await page.locator('[data-testid="public-page-loading"]').waitFor({ state: "hidden", timeout: 10_000 })
+
+    const optionsReqs = requests.filter((r) => r.method === "OPTIONS")
+    const apiReqs = requests.filter((r) => r.url.includes("/_api/"))
+    const shellReqs = requests.filter((r) => r.url.includes("/alook/open/") || r.url.includes("/alook/session") || r.url.includes("/a/art_"))
+    assert.deepEqual(consoleErrors, [], `docs console errors: ${consoleErrors.join("; ")}`)
+    assert.deepEqual(pageErrors, [], `docs page errors: ${pageErrors.join("; ")}`)
+    assert.deepEqual(badResponses, [], `docs HTTP >= 400: ${badResponses.join("; ")}`)
+    assert.deepEqual(optionsReqs, [], `docs must emit 0 OPTIONS preflights: ${JSON.stringify(optionsReqs)}`)
+    assert.deepEqual(apiReqs, [], `public docs zero-Shell preload must emit 0 _api/* HTTP fetches: ${JSON.stringify(apiReqs)}`)
+    assert.deepEqual(shellReqs, [], `public docs direct embed must skip outer Shell: ${JSON.stringify(shellReqs)}`)
+    await context.close()
+    console.log("Real Chromium public docs zero-Shell direct embed (0 errors, 0 OPTIONS, 0 _api/* fetches): PASS")
+  }
+
+  // 2. Public type:page zero-Shell direct embed: renders inside nested --<opaque> sandbox iframe with 0 CSP/frame-ancestors errors.
+  {
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    const consoleErrors: string[] = []
+    const pageErrors: string[] = []
+    const badResponses: string[] = []
+    const requests: Array<{ method: string; url: string }> = []
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text())
+    })
+    page.on("pageerror", (err) => pageErrors.push(err.message))
+    page.on("request", (req) => requests.push({ method: req.method(), url: req.url() }))
+    page.on("response", (res) => {
+      if (res.status() >= 400) badResponses.push(`${res.status()} ${res.url()}`)
+    })
+
+    await page.goto(`${parentOrigin}/public-page-direct`, { waitUntil: "domcontentloaded" })
+    const deadline = Date.now() + 15_000
+    let opaqueRendered = false
+    while (Date.now() < deadline) {
+      const opaqueFrame = page.frames().find((f) => f.url().includes("--") && f.url().includes("/_f/"))
+      if (opaqueFrame) {
+        const text = await opaqueFrame.locator("body").textContent().catch(() => "")
+        if (text && text.includes("Native Page") && text.includes("Updated without reimport.")) {
+          opaqueRendered = true
+          break
+        }
+      }
+      await page.waitForTimeout(100)
+    }
+    assert.equal(opaqueRendered, true, `type:page opaque sandbox iframe did not render body; frames=${JSON.stringify(page.frames().map((f) => f.url()))}; console=${JSON.stringify(consoleErrors)}`)
+    await page.locator('[data-testid="public-page-loading"]').waitFor({ state: "hidden", timeout: 10_000 })
+
+    const commentAssets = requests.filter((r) => r.url.includes("comments.js") || r.url.includes("comments.css"))
+    const frameSessionReqs = requests.filter((r) => r.url.includes("api/frame/session"))
+    assert.deepEqual(consoleErrors, [], `type:page console errors: ${consoleErrors.join("; ")}`)
+    assert.deepEqual(pageErrors, [], `type:page page errors: ${pageErrors.join("; ")}`)
+    assert.deepEqual(badResponses, [], `type:page HTTP >= 400: ${badResponses.join("; ")}`)
+    assert.deepEqual(commentAssets, [], `type:page must not load dead comments assets: ${JSON.stringify(commentAssets)}`)
+    assert.deepEqual(frameSessionReqs, [], `type:page must inline __FRAME_SESSION without fetching api/frame/session: ${JSON.stringify(frameSessionReqs)}`)
+    await context.close()
+    console.log("Real Chromium public type:page direct embed + nested --<opaque> sandbox (0 CSP errors, 0 comments/session fetches): PASS")
+  }
+
+  // 3. Cross-origin fallback POST /alook/open/:id via real renderPublicPageResponse: verifies Referrer-Policy sends real Origin (not null) -> 200 & renders.
+  {
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    const consoleErrors: string[] = []
+    const pageErrors: string[] = []
+    const badResponses: string[] = []
+    let openPostOrigin: string | null = null
+    let openPostStatus: number | null = null
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text())
+    })
+    page.on("pageerror", (err) => pageErrors.push(err.message))
+    page.on("request", (req) => {
+      if (req.method() === "POST" && req.url() === input.fallbackOpenAction) {
+        openPostOrigin = req.headers()["origin"] ?? null
+      }
+    })
+    page.on("response", (res) => {
+      if (res.request().method() === "POST" && res.url() === input.fallbackOpenAction) {
+        openPostStatus = res.status()
+      }
+      if (res.status() >= 400) badResponses.push(`${res.status()} ${res.url()}`)
+    })
+
+    await page.goto(`${parentOrigin}/public-page-fallback-post`, { waitUntil: "domcontentloaded" })
+    const deadline = Date.now() + 15_000
+    let fallbackRendered = false
+    while (Date.now() < deadline) {
+      const opaqueFrame = page.frames().find((f) => f.url().includes("--") && f.url().includes("/_f/"))
+      if (opaqueFrame) {
+        const text = await opaqueFrame.locator("body").textContent().catch(() => "")
+        if (text && text.includes("Native Page")) {
+          fallbackRendered = true
+          break
+        }
+      }
+      await page.waitForTimeout(100)
+    }
+    assert.equal(openPostOrigin, parentOrigin, `Expected cross-origin POST /alook/open Origin=${parentOrigin} (not null), got ${String(openPostOrigin)}`)
+    assert.equal(openPostStatus, 200, `Expected cross-origin POST /alook/open HTTP 200, got ${String(openPostStatus)}`)
+    assert.equal(fallbackRendered, true, `Fallback POST /alook/open did not render inner page; console=${JSON.stringify(consoleErrors)}`)
+    assert.deepEqual(consoleErrors, [], `fallback POST console errors: ${consoleErrors.join("; ")}`)
+    assert.deepEqual(pageErrors, [], `fallback POST page errors: ${pageErrors.join("; ")}`)
+    assert.deepEqual(badResponses, [], `fallback POST HTTP >= 400: ${badResponses.join("; ")}`)
+    await context.close()
+    console.log("Real Chromium cross-origin POST /alook/open fallback via real renderPublicPageResponse (real Origin, HTTP 200, rendered): PASS")
+  }
+} finally {
+  await browser.close()
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+}
