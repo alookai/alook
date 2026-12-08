@@ -42,6 +42,7 @@ export function buildRootSitemap(manifest: BlogDiscoveryManifestV1 | null): Meta
 		{ url: `${SITE_URL}/discord-alternative`, changeFrequency: "weekly", priority: 0.9 },
 		{ url: `${SITE_URL}/download`, changeFrequency: "weekly", priority: 0.8 },
 		{ url: `${SITE_URL}/pricing`, changeFrequency: "monthly", priority: 0.8 },
+		{ url: `${SITE_URL}/security`, changeFrequency: "monthly", priority: 0.7 },
 		{ url: `${SITE_URL}/compare`, changeFrequency: "weekly", priority: 0.8 },
 		...compareEntries,
 		{ url: `${SITE_URL}/agents`, changeFrequency: "weekly", priority: 0.8 },

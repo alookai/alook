@@ -266,6 +266,7 @@ test("homepage keeps Tutorials in the footer and collapses mobile header links",
     { href: "/pricing", label: "Pricing" },
     { href: "/blog", label: "Blog" },
     { href: "/compare", label: "Compare" },
+    { href: "/security", label: "Security" },
     { href: "/contact", label: "Contact" },
   ]
   const linkContract = (elements: Element[]) => elements.map((element) => ({
@@ -853,9 +854,10 @@ test("homepage hero trust strip and interactive demo typing indicator keep clean
     await page.setViewportSize(viewport)
     await page.goto("/")
 
-    const trustStrip = page.getByText("Keep your existing Claude Code, Codex & Cursor · Runs locally on your machine · Free to start")
-    await expect(trustStrip).toBeVisible()
-    const trustBox = await trustStrip.boundingBox()
+    const trustList = page.getByRole("list", { name: "Key highlights" })
+    await expect(trustList).toBeVisible()
+    await expect(trustList.getByRole("listitem")).toHaveCount(3)
+    const trustBox = await trustList.boundingBox()
     expect(trustBox).not.toBeNull()
     expect(trustBox!.y + trustBox!.height).toBeLessThanOrEqual(viewport.height)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width)

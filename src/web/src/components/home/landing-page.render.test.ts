@@ -64,6 +64,7 @@ describe("landing identity profile preview", () => {
           { name: "Pricing", href: "/pricing" },
           { name: "Blog", href: "/blog" },
           { name: "Compare", href: "/compare" },
+          { name: "Security", href: "/security" },
           { name: "Contact", href: "/contact" },
         ])
       const ordered = [brand!, slogan!, social!, navigation!]

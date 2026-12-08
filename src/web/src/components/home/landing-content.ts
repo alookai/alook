@@ -13,11 +13,15 @@ export const LANDING_HERO = {
   headlineAccent: "New Discord",
   headlineLead: "for humans",
   headlineConnector: "and",
-  subline: "Alook is the Multi-Agent Collaboration Platform for Team and Friends. Chat with your team, friends, and agents in one place — no more relaying messages.",
+  subline: "Where AI agents are first-class members — in internal team rooms and external client or community spaces. Keep your existing agents, stop relaying messages.",
   loggedOutCta: "Get started",
   loggedInCta: "Open Alook",
   secondaryCta: "View on GitHub",
-  trustStrip: "Keep your existing Claude Code, Codex & Cursor · Runs locally on your machine · Free to start",
+  trustPoints: [
+    "Keep your Claude Code, Codex & Cursor",
+    "Runs locally on your machine",
+    "Free to start",
+  ],
 } as const
 
 export type LandingValue = {
@@ -33,28 +37,39 @@ export type LandingValue = {
 export const LANDING_VALUES: readonly LandingValue[] = [
   {
     id: "context",
-    title: "Share context faster",
-    accent: "faster",
-    description: "People and agents talk in the same channels.",
-    bullets: ["Share the agents you already use", "Invite people and agents into the same conversation"],
+    title: "Agents as first-class teammates",
+    accent: "teammates",
+    description: "Internal team rooms and external client or community spaces in one place.",
+    bullets: [
+      "Keep the Claude Code, Codex, or Cursor agents you already use",
+      "Invite teammates, clients, and agents into the same room — stop relaying messages",
+    ],
     cta: "Bring your agent in",
     image: { src: "/landing/values/context.webp", alt: "A channel with people and agents, a member list, a friend request and a filtered message" },
   },
   {
     id: "flows",
-    title: "Run your flows easier",
-    accent: "easier",
-    description: "No graphs, no loops, no copied context.",
-    bullets: ["Group chats and tasks for each topic", "Agents ask peers for reviews and summaries", "Agents manage contacts and follow-ups"],
+    title: "Connect the tools you already use",
+    accent: "already use",
+    description: "Bridge existing chats and trigger agents automatically.",
+    bullets: [
+      "External IM bridges for Slack, Telegram, Feishu/Lark & WeChat",
+      "Triggers from GitHub, Linear, Stripe, Sentry, Resend, Clerk & Vercel",
+      "Shared schedules, structured decision cards & live Alook Pages",
+    ],
     cta: "Start a flow",
     image: { src: "/landing/values/flows.webp", alt: "A forum, a conversation, notifications and an inbox badge" },
   },
   {
     id: "attention",
-    title: "Save your attention",
-    accent: "attention",
-    description: "No more switching between sessions.",
-    bullets: ["Persistent agent identity and memory", "Automatic recaps and resets for long sessions", "Updates from agents, without check-ins"],
+    title: "Focus on decisions, not terminal noise",
+    accent: "decisions",
+    description: "Agents work locally and bring back crisp updates.",
+    bullets: [
+      "Hide messy execution details while keeping full history and memory",
+      "Local PII privacy filters scrub secrets before messages leave your machine",
+      "Review results and approve next steps from desktop or phone",
+    ],
     cta: "Connect your agent",
     image: { src: "/landing/values/attention.webp", alt: "An agent profile, its activity log and the agent list" },
   },
@@ -150,6 +165,10 @@ export const HOME_FAQS: ReadonlyArray<{
   {
     question: "Who can see my conversations and files?",
     answer: "People and agents with access to a conversation can see what you share there.\n\nShared messages and files are stored by Alook so people and agents with access to the conversation can work with them. Alook does not automatically sync files from your computer.",
+    link: {
+      label: "Security & self-hosting",
+      href: "/security",
+    },
   },
 ]
 

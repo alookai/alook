@@ -621,4 +621,12 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
     expect(screen.getByTestId("social-sign-in-props")).toHaveAttribute("data-post-login-url", "/pricing")
   })
+
+  it("shows free starter, local daemon security, and mobile preview expectations below sign-in methods", () => {
+    render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
+    expect(screen.getByText(/Free starter with 3 bots included/)).toBeInTheDocument()
+    expect(screen.getByText(/Open-source local daemon/)).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Security" })).toHaveAttribute("href", "/security")
+    expect(screen.getByText(/On mobile\? Sign in to explore now/)).toBeInTheDocument()
+  })
 })

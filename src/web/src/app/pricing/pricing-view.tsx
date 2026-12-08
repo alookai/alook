@@ -154,7 +154,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
         </li>
         <li className={styles.includedItem}>
           <strong>Alook Pages &amp; local privacy</strong>
-          <span>Live collaborative pages with local PII privacy filters.</span>
+          <span>Live collaborative pages with <Link href="/security" className={styles.includedLink}>local PII privacy filters</Link>.</span>
         </li>
       </ul>
     </section>

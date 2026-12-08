@@ -1482,6 +1482,21 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/app/security/page.tsx",
+      "application": "Web",
+      "candidates": [
+        "SecurityPage"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--security",
+          "region": "Original security and self-hosting page"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/app/templates/[id]/_components/member-card.tsx",
       "application": "Web",
       "candidates": [
@@ -11450,6 +11465,12 @@
       "id": "web-pages-public-pages--contact",
       "title": "Web/Pages/Public pages",
       "name": "Contact",
+      "source": "src/storybook/stories/pages/public.stories.tsx"
+    },
+    {
+      "id": "web-pages-public-pages--security",
+      "title": "Web/Pages/Public pages",
+      "name": "Security",
       "source": "src/storybook/stories/pages/public.stories.tsx"
     },
     {

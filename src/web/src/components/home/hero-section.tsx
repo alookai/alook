@@ -304,12 +304,12 @@ export function HeroSection({
             )
           )}
           {ctaFootnote && (
-            <p
-              className={`basis-full px-2 text-center text-xs leading-relaxed text-balance ${desktopSplit ? "lg:px-0 lg:text-left lg:text-pretty" : ""}`}
+            <div
+              className={`basis-full px-2 text-center text-xs leading-relaxed ${desktopSplit ? "lg:px-0 lg:text-left" : ""}`}
               style={{ color: "var(--landing-text-muted)" }}
             >
               {ctaFootnote}
-            </p>
+            </div>
           )}
         </div>
 

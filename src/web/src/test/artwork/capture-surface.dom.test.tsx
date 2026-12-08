@@ -61,11 +61,11 @@ describe("component-rendered App Store artwork", () => {
     try {
       await waitFor(() => expect(view.container.querySelector("main[data-capture-surface]")).toHaveAttribute("data-capture-ready", "true"))
       expect(view.getByRole("button", { name: "general" })).toBeInTheDocument()
-      expect(await view.findByTestId(tid.message("general-2"))).toHaveTextContent("Let visitors open a room, read what the team is doing, and ask a question in the composer.")
+      expect(await view.findByTestId(tid.message("general-2"))).toHaveTextContent("Done — split setup into “Connect this computer” and “Explore on mobile first.”")
       expect(view.getByTestId(tid.composerInput).querySelector('[contenteditable="true"]')).not.toBeNull()
 
       for (const [scene, beat, text] of [
-        ["reply", 9, "Keep the existing product story below it."],
+        ["reply", 9, "Both desktop and phone previews are ready in #design-review."],
         ["continuity-ask", 9, "Have you checked the updated page on your phone?"],
         ["continuity-answer", 9, "The button text still needs an update."],
       ] as const) {

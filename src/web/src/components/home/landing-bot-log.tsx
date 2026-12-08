@@ -7,37 +7,37 @@ import { DEMO_CHANNELS, DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS } from "./lan
 const work: Record<string, { marks: [string, string, string][] }> = {
   "demo-alli": {
     marks: [
-      ["demo-design-review", "design-review-0", "Reviewing H2 at the smaller type size so the room list and composer stay readable together."],
-      ["demo-general", "general-1", "Keeping the profile and Bot log visually paired at equal width and height."],
+      ["demo-design-review", "design-review-0", "Split onboarding into “Connect this computer” and “Explore on mobile first” with inline security cues."],
+      ["demo-client-launch", "client-launch-0", "Updated Acme’s partner onboarding banner and confirmed mobile + desktop layouts before launch."],
     ],
   },
   "demo-cecilia": {
     marks: [
-      ["demo-release-room", "release-room-2", "Height fix landed and verified on desktop; awaiting Gus for the final real-phone pass."],
-      ["demo-feedback", "feedback-0", "Coffee Map C2 keeps the second entry empty and prevents duplicate saves."],
+      ["demo-release-room", "release-room-2", "Q2 onboarding refresh and Slack partner bridge verified; awaiting final launch signal."],
+      ["demo-automation", "automation-0", "Stripe failed-payment trigger active and routing clean context into the team room."],
     ],
   },
   "demo-claudette": {
     marks: [
-      ["demo-release-room", "release-room-0", "Desktop checks passed; keeping the real-phone check tracked separately before release."],
-      ["demo-web-bugs", "web-bugs-1", "Confirmed each handoff names the same candidate version and next action."],
+      ["demo-release-room", "release-room-0", "Verified channel permissions, local PII redaction, and desktop + mobile flows with zero regressions."],
+      ["demo-automation", "automation-2", "Shared weekly schedule active — open blockers and decision cards post every Monday at 9:00 AM."],
     ],
   },
   "demo-evan": {
     marks: [
-      ["demo-content", "content-2", "Long quotes stay clamped within three lines while source links preserve the full post."],
-      ["demo-dm-evan", "dm-evan-1", "Reviewed moving rows with reduced motion enabled; zero layout shift."],
+      ["demo-automation", "automation-1", "GitHub and Linear triggers connected to post concise release summaries with raw CI logs filtered out."],
+      ["demo-dm-evan", "dm-evan-1", "Kept automated release posts scoped to user-facing changes and approval items."],
     ],
   },
   "demo-devin": {
     marks: [
-      ["demo-research-notes", "research-notes-1", "Cross-checked Maya’s comparison against all three internal Coffee Map sketches."],
-      ["demo-launch-plan", "launch-plan-1", "Drafted first trial prompt: what did you expect to happen right after Save?"],
+      ["demo-customer-notes", "customer-notes-0", "Synthesized 40 onboarding interviews into three clear priorities: BYO subscriptions, local PII clarity, and mobile preview."],
+      ["demo-community-help", "community-help-0", "Answered community security question on local file boundaries and outgoing PII filters."],
     ],
   },
   "demo-maya": {
     marks: [
-      ["demo-inspiration", "inspiration-2", "Comparing Shelly’s List-first walkthrough alongside the other two sketches."],
+      ["demo-customer-notes", "customer-notes-1", "Flagged Slack/Telegram/Feishu bridges and Stripe/GitHub triggers as top under-discovered capabilities."],
       ["demo-launch-plan", "launch-plan-4", "Keeping follow-up trial questions collected in the shared project room for Tracy."],
     ],
   },

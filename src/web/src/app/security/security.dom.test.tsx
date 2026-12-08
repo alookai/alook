@@ -1,0 +1,22 @@
+import { describe, expect, it, vi } from "vitest"
+import { render, screen } from "@/test/react-dom-harness"
+import SecurityPage from "./page"
+
+vi.mock("./security.module.css", () => ({
+  default: new Proxy({}, { get: (_target, key) => String(key) }),
+}))
+
+describe("SecurityPage", () => {
+  it("documents local execution boundary, local PII filters, access controls, and self-hosting", () => {
+    render(<SecurityPage />)
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Your code stays on your machine.")
+    expect(screen.getByText(/No automatic file sync/)).toBeInTheDocument()
+    expect(screen.getByText(/Local daemon filters PII/)).toBeInTheDocument()
+    expect(screen.getByText(/Raw matched secrets are never uploaded/)).toBeInTheDocument()
+    expect(screen.getAllByText("npx @alook/app onboard").length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByRole("link", { name: /Inspect source on GitHub/ })).toHaveAttribute(
+      "href",
+      "https://github.com/alookai/alook",
+    )
+  })
+})
