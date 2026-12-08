@@ -1,6 +1,6 @@
 import { and, eq, exists, isNull, isNotNull, lt, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import type { Database } from "../index";
+import type { Database } from "..";
 import {
   billingAnalyticsConsent,
   billingPrice,

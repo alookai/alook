@@ -1,7 +1,7 @@
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import { sql } from "drizzle-orm"
 import { user } from "./schema"
-import type { ScheduleRunStatus } from "../schedule"
+import type { ScheduleRunStatus } from "../community/schedule"
 
 export const communityScheduleEvent = sqliteTable(
   "community_schedule_event",

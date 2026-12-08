@@ -7,7 +7,7 @@ import {
   communityReadState,
 } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { jsonTextSet } from "../json-set";
 import {
   type AccountReadStateRevisionByUser,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { CommunityResourceProfileSchema } from "../src/community-resources"
-import { CommunitySelfProfileReadSchema, CommunityServerMemberReadSchema, CommunityUserSearchReadSchema, parseCommunitySelfProfileRead, parseCommunityUserCardRead, parseCommunityServerMembersRead } from "../src/community-profile-reads"
+import { CommunityResourceProfileSchema } from "../src/community/resources"
+import { CommunitySelfProfileReadSchema, CommunityServerMemberReadSchema, CommunityUserSearchReadSchema, parseCommunitySelfProfileRead, parseCommunityUserCardRead, parseCommunityServerMembersRead } from "../src/community/profile-reads"
 
 const self = { id: "viewer", name: "Viewer", discriminator: "0042", avatar: null, avatarVersion: 0, aboutMe: "", bannerColor: null, statusEmoji: null, statusText: null }
 const { avatar, ...core } = self
@@ -48,7 +48,7 @@ describe("named complete and subset profile reads", () => {
 })
 
 it("keeps bot catalog identity summaries distinct from valid partial command fields", async () => {
-  const { CommunityBotProfileSummarySchema, parseCommunityBotsProfileRead } = await import("../src/community-profile-reads")
+  const { CommunityBotProfileSummarySchema, parseCommunityBotsProfileRead } = await import("../src/community/profile-reads")
   const patch = { id: "bot", name: "Bot", image: null, avatarVersion: 1 }
   expect(CommunityBotProfileSummarySchema.parse(patch)).toEqual(patch)
   const row = { ...patch, discriminator: "0042", description: "Actual instruction", presence: "offline", ownerUserId: "viewer" }
@@ -57,7 +57,7 @@ it("keeps bot catalog identity summaries distinct from valid partial command fie
 })
 
 it("binds the named reaction actor subset to the actual requested message scope", async () => {
-  const { parseCommunityReactionDetailsRead } = await import("../src/community-profile-reads")
+  const { parseCommunityReactionDetailsRead } = await import("../src/community/profile-reads")
   const scope = { kind: "server", serverId: "server", channelId: "channel" } as const
   const profile = { id: "actor", name: "Actor", discriminator: "0042", avatar: null, avatarVersion: 0 }
   const value = { messageId: "message", scope, actors: [{ userId: "actor", profile }, { userId: "deleted", profile: null }] }

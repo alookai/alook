@@ -6,7 +6,7 @@ import {
   serverRailTopOrder,
   type ServerRailCommitRequest,
   type ServerRailState,
-} from "../../src/community-server-rail";
+} from "../../src/community/server-rail";
 import {
   buildServerRailWriteStatements,
   readServerRailSnapshot,

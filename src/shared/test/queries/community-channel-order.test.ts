@@ -5,7 +5,7 @@ import { communityChannel, communityServer } from "../../src/db/community-schema
 import { user } from "../../src/db/schema";
 import * as category from "../../src/db/queries/community/category";
 import { getServerRootChannelsByIds, reorderChannels } from "../../src/db/queries/community/channel";
-import { channelReorderRequestSchema } from "../../src/community-channel-order";
+import { channelReorderRequestSchema } from "../../src/community/channel-order";
 
 function fixture() {
   const f = communityWriteDb();

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import * as coreSchema from "../schema"
 import * as communitySchema from "../community-schema"
 import * as machineSchema from "../community-machine-schema"
-import type { Database } from "../index"
+import type { Database } from ".."
 import {
   deleteAccountRows,
   beginAccountDeletion,

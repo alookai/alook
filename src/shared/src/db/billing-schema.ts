@@ -2,7 +2,7 @@ import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqli
 import { user } from "./schema";
 import { isNotNull } from "drizzle-orm";
 import { productPlan } from "./product-plan-schema";
-import type { BillingSubscription } from "../billing";
+import type { BillingSubscription } from "../billing/billing";
 
 export type CheckoutAttempt = {
   id: string;

@@ -2,7 +2,7 @@ import Sqlite from "better-sqlite3";
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { PROVIDER_QUOTA_BACKENDS } from "../provider-telemetry";
+import { PROVIDER_QUOTA_BACKENDS } from "../models/provider-telemetry";
 
 const migrationDirectory = resolve(import.meta.dirname, "../../../web/migrations");
 const precedingMigrations = readdirSync(migrationDirectory).filter((file) => file.endsWith(".sql") && file < "0117_").sort().map((file) => readFileSync(resolve(migrationDirectory, file), "utf8"));

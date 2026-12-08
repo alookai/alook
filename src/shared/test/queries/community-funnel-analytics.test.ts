@@ -3,7 +3,7 @@ import { getTableConfig } from "drizzle-orm/sqlite-core"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import * as communityFunnelAnalyticsSchema from "../../src/db/community-funnel-analytics-schema"
 import * as userSchema from "../../src/db/schema"
-import type { Database } from "../../src/db/index"
+import type { Database } from "../../src/db"
 import {
   claimPendingEvents,
   recordFirstAgentReplyPersistedStatement,

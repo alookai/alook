@@ -5,7 +5,7 @@ import { getTableConfig } from "drizzle-orm/sqlite-core"
 import { communityWriteDb } from "./helpers/community-write-db"
 import * as queries from "../src/db/queries/automation"
 import { automationAccessCode, automationAccessPermission } from "../src/db/automation-schema"
-import { AutomationAccessCodeCreateSchema, AutomationAccessCodeUpdateSchema, automationExpiresAt, AutomationPermissionSchema, AutomationMessageSendSchema } from "../src/automation"
+import { AutomationAccessCodeCreateSchema, AutomationAccessCodeUpdateSchema, automationExpiresAt, AutomationPermissionSchema, AutomationMessageSendSchema } from "../src/automation/automation"
 
 const databases: ReturnType<typeof communityWriteDb>[] = []
 function fixture() {

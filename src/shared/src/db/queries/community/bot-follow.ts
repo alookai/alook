@@ -10,11 +10,11 @@ import {
 } from "../../community-schema";
 import { communityBotBinding } from "../../community-machine-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
-import type { ChannelRef, DaemonFollowedChannelEntry } from "../../../community-cli-contract";
-import { formatCanonicalRef } from "../../../community-cli-contract";
+import type { Database } from "../..";
+import type { ChannelRef, DaemonFollowedChannelEntry } from "../../../community/cli-contract";
+import { formatCanonicalRef } from "../../../community/cli-contract";
 import { formatHandle } from "../../../lib/discriminator";
-import type { StoredChannelType } from "../../../utils/community-roles";
+import type { StoredChannelType } from "../../../lib/community-roles";
 import { chunk, D1_MAX_IN_PARAMS, maxInParams } from "../chunk";
 import { listBotsForMachine } from "./bot";
 import { channelReadableSql } from "./channel";

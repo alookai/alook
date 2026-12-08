@@ -1,11 +1,11 @@
 import { eq, ne, or, isNull, isNotNull, and, count, inArray, desc, asc, sql } from "drizzle-orm";
 import { communityMessageMark, communityMessage, communityChannel } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
 import { formatHandle } from "../../../lib/discriminator";
-import type { OtherBotMark } from "../../../community-cli-contract";
+import type { OtherBotMark } from "../../../community/cli-contract";
 import { chunk, D1_MAX_IN_PARAMS, maxInParams } from "../chunk";
 import { jsonTextSet } from "../json-set";
 

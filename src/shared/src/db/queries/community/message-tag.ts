@@ -1,6 +1,6 @@
 import { eq, and, inArray, asc, sql } from "drizzle-orm";
 import { communityMessage, communityMessageTag } from "../../community-schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 
 function resolvedTagChannelId(messageId: string, channelId?: string) {

@@ -4,8 +4,8 @@ import type {
   BotTriggerCategory,
   BotTriggerTransport,
   BotWebhookProvider,
-} from "../bot-webhook"
-import type { BotImProvider } from "../im-contract"
+} from "../community/bot-webhook"
+import type { BotImProvider } from "../contracts/im-contract"
 
 export const communityBotWebhook = sqliteTable(
   "community_bot_webhook",

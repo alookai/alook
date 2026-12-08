@@ -11,7 +11,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import type { ServerRailEntry } from "../community-server-rail";
+import type { ServerRailEntry } from "../community/server-rail";
 import { user } from "./schema";
 
 export const communityServer = sqliteTable(

@@ -14,7 +14,7 @@ import {
   dispatchBotPrivateInboxEvent,
   resyncBotPrivateInboxForBots,
   type BotAuditWakeBroadcastEvent,
-} from "../../src/bot-private-inbox-dispatch"
+} from "../../src/community/bot-private-inbox-dispatch"
 import { AuditLogWakeTriggerPayloadSchema } from "../../src/schemas"
 
 describe("dispatchBotPrivateInboxEvent — activity log wake_trigger audit", () => {

@@ -1,7 +1,7 @@
 import type Sqlite from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createMigratedDb } from "../helpers/migrated-db";
-import type { Database } from "../../src/db/index";
+import type { Database } from "../../src/db";
 import { resolveScopeMembers } from "../../src/db/queries/community/members-resolver";
 import { listThreadParticipants } from "../../src/db/queries/community/thread";
 import { listMembersPaginated, searchMembers } from "../../src/db/queries/community/member";

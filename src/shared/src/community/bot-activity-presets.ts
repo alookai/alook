@@ -1,5 +1,5 @@
 
-import type { AgentActivityState } from "../community-cli-contract";
+import type { AgentActivityState } from "./cli-contract";
 
 export type BotActivityPreset = { emoji: string; text: string };
 

@@ -1,18 +1,18 @@
 import { and, asc, eq, exists, inArray, lt, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import type { ServerRailProjection, ServerRailState } from "../../../community-server-rail";
+import type { ServerRailProjection, ServerRailState } from "../../../community/server-rail";
 import {
   MAX_SERVER_RAIL_FOLDERS,
   serverRailTopOrder,
   SERVER_RAIL_MAX_WRITE_STATEMENTS,
-} from "../../../community-server-rail";
+} from "../../../community/server-rail";
 import {
   communityServerRail,
   communityServerFolder,
   communityServerFolderItem,
   communityServerMember,
 } from "../../community-schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 
 export async function readServerRailSnapshot(
   db: Database,

@@ -21,7 +21,7 @@ enabled = false
 [observability.issues]
 enabled = true
 
-# Must match DEV_PORTS.emailWorker in src/shared/src/constants.ts
+# Must match DEV_PORTS.emailWorker in src/shared/src/constants/index.ts
 [dev]
 port = 8787
 inspector_port = 9231

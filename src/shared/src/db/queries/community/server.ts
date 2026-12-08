@@ -10,7 +10,7 @@ import {
   communityReadState,
 } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { nanoid } from "nanoid";
 import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
@@ -20,7 +20,7 @@ import { parseNameAndTag } from "../../../lib/discriminator";
 import { notificationEligibleSql } from "./notification-eligibility";
 import { channelReadableSql } from "./channel";
 import { readServerRailSnapshot } from "./server-rail";
-import { sortServerRailRows } from "../../../community-server-rail";
+import { sortServerRailRows } from "../../../community/server-rail";
 
 export async function createServer(
   db: Database,

@@ -11,7 +11,7 @@ vi.mock("../../src/db/queries/community/thread", () => ({
 }));
 
 import { canBotReadWakeScope } from "../../src/db/queries/community/member";
-import type { Database } from "../../src/db/index";
+import type { Database } from "../../src/db";
 
 const fakeDb = {} as Database;
 

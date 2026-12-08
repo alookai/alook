@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
-import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER, requestedCommunityContract } from "../src/index"
-import { CommunityMessageResourceSchema } from "../src/community-resources"
-import { communityCollectionSchemas } from "../src/community-cache"
-import { encodeCommunityBrowserEvent, decodeCommunityBrowserEvent } from "../src/community-ws-events"
-import { computeCommunityDeliveryDigestFromBodies, prepareCommunityDeliveryEvents, encodePreparedCommunityBrowserEventBatch, admitCommunityBrowserEventBatch } from "../src/community-ws-bundle"
+import { BUSINESS_SCHEMA_VERSION, COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER, requestedCommunityContract } from "../src"
+import { CommunityMessageResourceSchema } from "../src/community/resources"
+import { communityCollectionSchemas } from "../src/community/cache"
+import { encodeCommunityBrowserEvent, decodeCommunityBrowserEvent } from "../src/community/ws-events"
+import { computeCommunityDeliveryDigestFromBodies, prepareCommunityDeliveryEvents, encodePreparedCommunityBrowserEventBatch, admitCommunityBrowserEventBatch } from "../src/community/ws-bundle"
 
 const message = () => CommunityMessageResourceSchema.parse({ id: "message", channelId: "channel", seq: 5, authorId: "author", createdAt: "2026-10-28T00:00:00Z", type: "chat", content: "current", replyToId: null, clientNonce: null, attachments: [], authorName: "Author", authorAvatar: null, authorAvatarVersion: 0 })
 const event = () => ({ type: "community:message.create" as const, channelId: "channel", message: message(), profiles: [{ id: "author", name: "Author", discriminator: "0042", avatar: null, avatarVersion: 0 }] })

@@ -15,9 +15,9 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import { nanoid } from "nanoid";
-import type { Database } from "../../index";
-import type { CommunityMessagePosition } from "../../../community-resources";
-import { DECISION_CARD_MESSAGE_TYPE } from "../../../community-decision-card";
+import type { Database } from "../..";
+import type { CommunityMessagePosition } from "../../../community/resources";
+import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
 import { attachmentReadableSql } from "./attachment";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "../../../constants/community";
 import { createLogger } from "../../../logger";

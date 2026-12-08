@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, lt } from "drizzle-orm"
 import { nanoid } from "nanoid"
-import type { Database } from "../../index"
+import type { Database } from "../.."
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk"
 import {
   communityBotImReplyRef,
@@ -23,7 +23,7 @@ import {
   type BotWebhookDeliveryDirection,
   type BotWebhookDeliveryStatus,
   type BotWebhookProvider,
-} from "../../../bot-webhook"
+} from "../../../community/bot-webhook"
 import {
   deletePrivateInboxEventsForSource,
   enqueuePrivateInboxEvent,

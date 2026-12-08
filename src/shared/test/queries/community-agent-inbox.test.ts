@@ -5,9 +5,9 @@ import { user } from "../../src/db/schema";
 import * as agentInbox from "../../src/db/queries/community/agent-inbox";
 import * as marks from "../../src/db/queries/community/mark";
 import { createMessage } from "../../src/db/queries/community/message";
-import { buildBotErrorEmbed, formatBotErrorFallbackContent } from "../../src/community-bot-error-card";
-import { formatRef, formatSeq, DM_SERVER } from "../../src/community-cli-contract";
-import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../src/community-decision-card";
+import { buildBotErrorEmbed, formatBotErrorFallbackContent } from "../../src/community/bot-error-card";
+import { formatRef, formatSeq, DM_SERVER } from "../../src/community/cli-contract";
+import { buildDecisionCardEmbed, DecisionCardInputSchema } from "../../src/community/decision-card";
 import { createMigratedDb } from "../helpers/migrated-db";
 
 /**

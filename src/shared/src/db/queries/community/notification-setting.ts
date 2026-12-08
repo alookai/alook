@@ -3,7 +3,7 @@ import { eq, and, or, isNull, isNotNull, exists, sql } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { communityNotificationSetting, communityChannel } from "../../community-schema"
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import {
   accountReadStateRevisionBuilder,
   advanceReadStateRevisionWhenBuilder,

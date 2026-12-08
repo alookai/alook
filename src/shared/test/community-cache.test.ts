@@ -1,5 +1,5 @@
 import { expect, it } from "vitest"
-import { notificationSettingSchema } from "../src/community-cache"
+import { notificationSettingSchema } from "../src/community/cache"
 
 it("requires exactly one current notification target and preserves the chosen scope", () => {
   const row = { id: "setting", level: "all" }

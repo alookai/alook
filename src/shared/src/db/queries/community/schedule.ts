@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gt, isNotNull, lt, lte } from "drizzle-orm"
 import { nanoid } from "nanoid"
-import type { Database } from "../../index"
+import type { Database } from "../.."
 import { communityBotPrivateInbox } from "../../community-bot-private-inbox-schema"
 import { communityScheduleEvent, communityScheduleRun } from "../../community-schedule-schema"
 import {
@@ -16,7 +16,7 @@ import {
   SCHEDULE_MAX_EVENTS_PER_OWNER,
   type ScheduleRecurrence,
   type ScheduleRunStatus,
-} from "../../../schedule"
+} from "../../../community/schedule"
 import { assertValidScheduleRunTransition, canTransitionScheduleRun } from "../../../community/state-machines"
 
 const RUNS_PER_EVENT_LIMIT = 200

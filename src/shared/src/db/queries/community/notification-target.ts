@@ -9,9 +9,9 @@ import {
 import { user } from "../../schema";
 import { communityBotCreationRequest } from "../../bot-creation-schema";
 import { communityServerSetupRequest } from "../../server-setup-schema";
-import { parseRawEmbedsArray } from "../../../community-decision-card";
+import { parseRawEmbedsArray } from "../../../community/decision-card";
 import type { MessagePreviewInput } from "../../../lib/message-preview";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 
 export interface PushNotificationTarget extends Pick<MessagePreviewInput, "attachments" | "approval" | "botCreation" | "serverSetup" | "systemKind" | "embeds"> {
   messageId: string;

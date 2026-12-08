@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as schema from "../schema";
-import type { Database } from "../index";
+import type { Database } from "..";
 import {
   attachHandoff,
   cancelAttempt,

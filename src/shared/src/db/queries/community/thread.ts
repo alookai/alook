@@ -1,13 +1,13 @@
 import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, notExists, or, sql } from "drizzle-orm";
 import { communityChannel, communityChannelMember, communityForumPostCount, communityMessageTag } from "../../community-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { CHANNEL_COLUMNS } from "./channel";
 import { chunk, D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { FORUM_ARCHIVE_TAG, type ParticipantSource } from "../../../constants/community";
 import { compareAsciiSqliteBinary } from "../../../lib/sqlite-binary";
-import { escapeLikePattern } from "../../../utils/sql-like";
+import { escapeLikePattern } from "../../../lib/sql-like";
 
 // The NOTIFICATION set for a child thread — relation='notify' rows
 // on `community_channel_member` (formerly the standalone

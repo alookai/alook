@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { CommunityDmReadItemSchema, CommunityGroupDmReadItemSchema, parseCommunityDmsRead } from "../src/community-dms"
-import { CommunityChannelResourceSchema, CommunityResourceProfileSchema } from "../src/community-resources"
+import { CommunityDmReadItemSchema, CommunityGroupDmReadItemSchema, parseCommunityDmsRead } from "../src/community/dms"
+import { CommunityChannelResourceSchema, CommunityResourceProfileSchema } from "../src/community/resources"
 import { communityResourceChannelFixture } from "./community-ws-events.fixtures"
 
 const item = (id = "dm", peerId = "peer") => ({

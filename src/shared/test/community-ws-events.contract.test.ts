@@ -16,7 +16,7 @@ import {
   type CommunityBotAuditEvent,
   type CommunityMessageCreate,
   type CommunityWsEvent,
-} from "../src/community-ws-events"
+} from "../src/community/ws-events"
 import { communityWsEventFixtures, communityResourceMessageFixture, communityResourceChannelFixture, requiredFixturePaths } from "./community-ws-events.fixtures"
 
 function clone<T>(value: T): T {

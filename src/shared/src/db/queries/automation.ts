@@ -5,8 +5,8 @@ import { user } from "../schema"
 import { communityMachine } from "../community-machine-schema"
 import { communityFriendship } from "../community-schema"
 import { parseNameAndTag } from "../../lib/discriminator"
-import type { Database } from "../index"
-import { automationExpiresAt, type AutomationAccessCode, type AutomationAccessCodeCreate, type AutomationAccessCodeUpdate, type AutomationPermission } from "../../automation"
+import type { Database } from ".."
+import { automationExpiresAt, type AutomationAccessCode, type AutomationAccessCodeCreate, type AutomationAccessCodeUpdate, type AutomationPermission } from "../../automation/automation"
 
 const publicFields = { purpose: code.purpose, id: code.id, name: code.name, createdAt: code.createdAt, expiresAt: code.expiresAt }
 

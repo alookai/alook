@@ -8,8 +8,8 @@ import {
   DecisionCardEmbedSchema,
   DecisionCardInputSchema,
   buildDecisionCardEmbed,
-} from "../../src/community-decision-card";
-import { buildCommunityNotificationCopy } from "../../src/utils/community-notification-copy";
+} from "../../src/community/decision-card";
+import { buildCommunityNotificationCopy } from "../../src/lib/community-notification-copy";
 import { createMigratedDb } from "../helpers/migrated-db";
 import { seedChannels, seedMessages, seedServers, seedUsers } from "../helpers/community-fixtures";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { ScheduleRunStatus } from "../schedule"
+import type { ScheduleRunStatus } from "./schedule"
 import {
   ALLOWED_BOT_CREATION_TRANSITIONS,
   ALLOWED_FRIENDSHIP_TRANSITIONS,

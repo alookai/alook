@@ -23,7 +23,7 @@ import {
   communityDiagnosticReport,
   communityMachineCredential,
 } from "../community-machine-schema"
-import type { Database } from "../index"
+import type { Database } from ".."
 
 const deviceCode = sqliteTable("deviceCode", {
   id: text("id").primaryKey(),

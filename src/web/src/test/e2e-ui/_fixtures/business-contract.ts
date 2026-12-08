@@ -1,5 +1,5 @@
 import { BUSINESS_SCHEMA_VERSION } from "../../../../../shared/src/business-schema-version"
-import { COMMUNITY_CONTRACT_HEADER } from "../../../../../shared/src/community-contract"
+import { COMMUNITY_CONTRACT_HEADER } from "../../../../../shared/src/community/contract"
 
 export function assertCurrentCommunityFixtureResponse(response: Response) {
   if (response.headers.get(COMMUNITY_CONTRACT_HEADER) !== String(BUSINESS_SCHEMA_VERSION)) {

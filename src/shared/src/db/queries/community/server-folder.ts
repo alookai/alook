@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { communityServer, communityServerMember } from "../../community-schema";
-import type { Database } from "../../index";
-import { serverRailTopOrder } from "../../../community-server-rail";
+import type { Database } from "../..";
+import { serverRailTopOrder } from "../../../community/server-rail";
 import { readServerRailSnapshot } from "./server-rail";
 
 export async function listFolders(db: Database, userId: string) {

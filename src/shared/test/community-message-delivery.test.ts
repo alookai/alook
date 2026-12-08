@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   MESSAGE_DELIVERY_MAX_USERS,
   parseMessageDeliveryBatch,
-} from "../src/community-message-delivery";
+} from "../src/community/message-delivery";
 
 const messageEvent = {
   type: "community:message.create" as const,

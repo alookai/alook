@@ -5,35 +5,35 @@
     "ProviderQuotaObservation": {
       "files": [
         "src/daemon/agent-driver/src/contract.ts",
-        "src/shared/src/provider-telemetry.ts"
+        "src/shared/src/models/provider-telemetry.ts"
       ],
       "reason": "Standalone @alook/agent-driver has zero workspace dependencies and mirrors the @alook/shared provider telemetry Zod schema"
     },
     "QuotaLimit": {
       "files": [
         "src/daemon/agent-driver/src/contract.ts",
-        "src/shared/src/provider-telemetry.ts"
+        "src/shared/src/models/provider-telemetry.ts"
       ],
       "reason": "Standalone @alook/agent-driver has zero workspace dependencies and mirrors the @alook/shared provider telemetry Zod schema"
     },
     "QuotaModelIdentity": {
       "files": [
         "src/daemon/agent-driver/src/contract.ts",
-        "src/shared/src/provider-telemetry.ts"
+        "src/shared/src/models/provider-telemetry.ts"
       ],
       "reason": "Standalone @alook/agent-driver has zero workspace dependencies and mirrors the @alook/shared provider telemetry Zod schema"
     },
     "QuotaProductIdentity": {
       "files": [
         "src/daemon/agent-driver/src/contract.ts",
-        "src/shared/src/provider-telemetry.ts"
+        "src/shared/src/models/provider-telemetry.ts"
       ],
       "reason": "Standalone @alook/agent-driver has zero workspace dependencies and mirrors the @alook/shared provider telemetry Zod schema"
     },
     "QuotaWindowIdentity": {
       "files": [
         "src/daemon/agent-driver/src/contract.ts",
-        "src/shared/src/provider-telemetry.ts"
+        "src/shared/src/models/provider-telemetry.ts"
       ],
       "reason": "Standalone @alook/agent-driver has zero workspace dependencies and mirrors the @alook/shared provider telemetry Zod schema"
     },

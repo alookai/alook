@@ -23,7 +23,7 @@ head_sampling_rate = 0.05
 [observability.issues]
 enabled = true
 
-# Must match DEV_PORTS.queueWorker in src/shared/src/constants.ts
+# Must match DEV_PORTS.queueWorker in src/shared/src/constants/index.ts
 [dev]
 port = 8790
 inspector_port = 9232

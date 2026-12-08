@@ -1,4 +1,4 @@
-import type { ChannelRef, HostCommand, UnreadNotice } from "../community-cli-contract";
+import type { ChannelRef, HostCommand, UnreadNotice } from "./cli-contract";
 import { makeRuntimeConfig, type ReasoningEffort } from "../runtime-config";
 import { resolveModelConfig } from "./bot-model";
 import { formatHandle } from "../lib/discriminator";
@@ -11,7 +11,7 @@ import * as botAuditLog from "../db/queries/community/bot-audit-log";
 import * as notificationEligibility from "../db/queries/community/notification-eligibility";
 import { policyAllows } from "../db/queries/community/notification-setting";
 import { getUsersByIds } from "../db/queries/user";
-import type { Database } from "../db/index";
+import type { Database } from "../db";
 import { parseAttemptedCountReceipt } from "../transport-receipt";
 
 /**

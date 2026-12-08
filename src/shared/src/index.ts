@@ -1,13 +1,13 @@
-export * from "./automation";
-export * from "./automation-setup";
-export * from "./diagnostics-contract";
-export * from "./community-attention";
+export * from "./automation/automation";
+export * from "./automation/automation-setup";
+export * from "./contracts/diagnostics-contract";
+export * from "./community/attention";
 export { compareAsciiSqliteBinary } from "./lib/sqlite-binary";
 export {
   isUserWsConnectionPing,
   isUserWsConnectionPong,
   USER_WS_CONNECTION_VALIDATION_NONCE_MAX_LENGTH,
-} from "./user-ws-validation";
+} from "./contracts/user-ws-validation";
 
 export {
   COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS,
@@ -86,10 +86,10 @@ export {
   CACHE_REVALIDATE,
 } from "./constants/community";
 export type { NotifLevel, ParticipantSource, MentionKind } from "./constants/community";
-export * from "./provider-telemetry";
-export * from "./model-pricing";
-export * from "./product-entitlements";
-export * from "./billing";
+export * from "./models/provider-telemetry";
+export * from "./models/model-pricing";
+export * from "./billing/product-entitlements";
+export * from "./billing/billing";
 export type { CheckoutAttempt } from "./db/billing-schema";
 export type {
   CommunityFunnelAnalyticsEvent,
@@ -183,7 +183,7 @@ export type {
   HostAgentActivity,
   HostBotAuditEventFrame,
   BotAuditEventPayload,
-} from "./community-cli-contract";
+} from "./community/cli-contract";
 export {
   AGENT_EVENT_PROMPT_MAX_LENGTH,
   BOT_AUDIT_TEXT_MAX_BYTES,
@@ -207,7 +207,7 @@ export {
   formatCanonicalMessageRef,
   parseSeq,
   formatSeq,
-} from "./community-cli-contract";
+} from "./community/cli-contract";
 
 export type {
   ReasoningEffort,
@@ -254,10 +254,10 @@ export {
   MESSAGE_DELIVERY_MAX_USERS,
   parseMessageDeliveryBatch,
   serializeMessageDeliveryBatch,
-} from "./community-message-delivery";
+} from "./community/message-delivery";
 export type {
   MessageDeliveryBatch,
-} from "./community-message-delivery";
+} from "./community/message-delivery";
 
 export type { WakeAuditInput } from "./community/wake-dispatch";
 export { parseQueueTask, parseQueueTaskBatch, queueTaskIdentity } from "./community/queue-task";
@@ -282,7 +282,7 @@ export type {
   BotAddedFrame,
   BotUpdatedFrame,
   BotRemovedFrame,
-} from "./community-ws-events";
+} from "./community/ws-events";
 
 export type {
   CommunityMessageCreate,
@@ -335,7 +335,7 @@ export type {
   CommunityWsEvent,
   CommunityBrowserEventEnvelope,
   CommunityBrowserEventFailureReason,
-} from "./community-ws-events";
+} from "./community/ws-events";
 export {
   CommunityInviteCreateSchema,
   CommunityWsEventSchema,
@@ -354,12 +354,12 @@ export {
   encodeCommunityBrowserEvent,
   COMMUNITY_FOCUS_SET_EVENT,
   WS_EVENTS,
-} from "./community-ws-events";
+} from "./community/ws-events";
 export type {
   CommunityDeliveryOperationId,
   CommunityDeliveryDigest,
   PreparedCommunityDeliveryEvents,
-} from "./community-ws-bundle";
+} from "./community/ws-bundle";
 export {
   communityBrowserEventBatchType,
   COMMUNITY_BROWSER_EVENT_BATCH_TYPE,
@@ -377,10 +377,10 @@ export {
   decodeCommunityBrowserEventBatch,
   admitCommunityBrowserEventBatch,
   encodeCommunityBrowserEventBatchForContract,
-} from "./community-ws-bundle";
+} from "./community/ws-bundle";
 
-export { createDb } from "./db/index";
-export type { Database } from "./db/index";
+export { createDb } from "./db";
+export type { Database } from "./db";
 export { withD1Retry, readOrStale, isRetryableD1Error } from "./db/resilience";
 
 export {
@@ -391,7 +391,7 @@ export {
   sortServerRailRows,
   serverRailCommitRequestSchema,
   projectServerRailCommit,
-} from "./community-server-rail";
+} from "./community/server-rail";
 export type {
   ServerRailEntry,
   ServerRailCommand,
@@ -399,13 +399,13 @@ export type {
   ServerRailCommitResponse,
   ServerRailState,
   ServerRailProjection,
-} from "./community-server-rail";
+} from "./community/server-rail";
 export * as schema from "./db/schema";
 export * as queries from "./db/queries-index";
-export { BotCreationError, resolveBotCreationConfiguration, BotCreationSubmitSchema, BotCreationPayloadSchema, BotCreationDecisionSchema, BOT_CREATION_BODY_MAX_BYTES } from "./community-bot-creation";
-export type { BotCreationItem, BotCreationPayload } from "./community-bot-creation";
-export { ServerSetupError, ServerSetupSubmitSchema, ServerSetupPayloadSchema, ServerSetupDecisionSchema, SERVER_SETUP_BODY_MAX_BYTES } from "./community-server-setup";
-export type { ServerSetupMemberPreview, ServerSetupCreatedResult, ServerSetupPayload } from "./community-server-setup";
+export { BotCreationError, resolveBotCreationConfiguration, BotCreationSubmitSchema, BotCreationPayloadSchema, BotCreationDecisionSchema, BOT_CREATION_BODY_MAX_BYTES } from "./community/bot-creation";
+export type { BotCreationItem, BotCreationPayload } from "./community/bot-creation";
+export { ServerSetupError, ServerSetupSubmitSchema, ServerSetupPayloadSchema, ServerSetupDecisionSchema, SERVER_SETUP_BODY_MAX_BYTES } from "./community/server-setup";
+export type { ServerSetupMemberPreview, ServerSetupCreatedResult, ServerSetupPayload } from "./community/server-setup";
 export { communityServer, communityFriendship, communityServerMember, communityServerRail, communityServerFolder, communityServerFolderItem, communityBotActivityEvent, communityPushDevice } from "./db/community-schema";
 
 export { Logger, createLogger } from "./logger";
@@ -420,23 +420,23 @@ export { parseInviteToken } from "./lib/invite-link";
 export { extractChannelRefsFromText } from "./lib/channel-ref-syntax";
 export { slugify } from "./lib/slugify";
 
-export { toAlookAddress } from "./utils/email";
-export { isValidEmail } from "./utils/validation";
-export { escapeLikePattern } from "./utils/sql-like";
+export { toAlookAddress } from "./lib/email";
+export { isValidEmail } from "./lib/validation";
+export { escapeLikePattern } from "./lib/sql-like";
 export {
   calendarDayKeyDaysAgo,
   dayKeyInTimeZone,
   utcDayKey,
   utcDayKeyDaysAgo,
-} from "./utils/day-key";
-export { isPresenceOnline, isPresenceOffline } from "./utils/status";
-export { isUniqueConstraintError } from "./utils/db-errors";
+} from "./lib/day-key";
+export { isPresenceOnline, isPresenceOffline } from "./lib/status";
+export { isUniqueConstraintError } from "./lib/db-errors";
 export * from "./lib/native-oauth-contract";
 export * from "./lib/safe-redirect";
-export { deriveThreadName } from "./utils/title";
+export { deriveThreadName } from "./lib/title";
 export {
   buildCommunityNotificationCopy,
-} from "./utils/community-notification-copy";
+} from "./lib/community-notification-copy";
 export {
   canManageServer,
   isServerOwner,
@@ -460,54 +460,54 @@ export {
   channelCreation,
   messagePropertyCapabilities,
   supportsMessageProperty,
-} from "./utils/community-roles";
+} from "./lib/community-roles";
 export type {
   CommunityRole,
   ChannelType,
   StoredChannelType,
   CreationTrait,
-} from "./utils/community-roles";
+} from "./lib/community-roles";
 export {
   isAccepted,
   isPending,
   isBlocked,
-} from "./utils/friendship";
-export type { FriendshipStatus } from "./utils/friendship";
+} from "./lib/friendship";
+export type { FriendshipStatus } from "./lib/friendship";
 
-export { extractMentionedUserIds, MENTION_TYPES, isMentionType, isMentionStartBoundary, isMentionEndBoundary } from "./utils/community-mentions";
-export type { MentionType } from "./utils/community-mentions";
+export { extractMentionedUserIds, MENTION_TYPES, isMentionType, isMentionStartBoundary, isMentionEndBoundary } from "./lib/community-mentions";
+export type { MentionType } from "./lib/community-mentions";
 export { parseReleaseVersion, releaseVersionGte } from "./semver";
 
 export { resolveMode, cliCommand, cliPackageName, updateCommand, daemonCommand, isTauri, isDesktop, isMobile, getClientPlatform, tauriInvoke } from "./mode";
 export type { AlookMode } from "./mode";
-export { COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, COMMUNITY_RESOURCE_CONTRACT_VERSION, requestedCommunityContract, requestsCommunityContract, type CommunityContract } from "./community-contract";
-export * from "./community-resources";
-export * from "./runtime-models-contract";
+export { COMMUNITY_BOT_ACTOR_HEADER, COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION, COMMUNITY_RESOURCE_CONTRACT_VERSION, requestedCommunityContract, requestsCommunityContract, type CommunityContract } from "./community/contract";
+export * from "./community/resources";
+export * from "./models/runtime-models-contract";
 
 export { readBoundedJsonRequest } from "./http-json";
-export { channelReorderRequestSchema, type ChannelCategoryMove } from "./community-channel-order";
+export { channelReorderRequestSchema, type ChannelCategoryMove } from "./community/channel-order";
 
-export type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest } from "./community-platform";
+export type { PlatformMachineRequest, PlatformBotRequest, PlatformServerRequest } from "./community/platform";
 
-export * from "./pii-contract";
-export * from "./im-contract";
+export * from "./contracts/pii-contract";
+export * from "./contracts/im-contract";
 
 export * from "./business-schema-version";
-export * from "./community-cache";
-export * from "./community-presence";
+export * from "./community/cache";
+export * from "./community/presence";
 
-export * from "./community-forum-sidebar";
+export * from "./community/forum-sidebar";
 
-export * from "./community-machine-resources"
+export * from "./community/machine-resources"
 export {
   visibleRuntimes,
   projectMachineBackends,
   projectModelOptions,
-} from "./community-machine-options";
+} from "./community/machine-options";
 
-export * from "./community-friends";
+export * from "./community/friends";
 
-export { CommunityInviteListItemSchema, CommunityInvitesReadSchema, type CommunityInviteListItem } from "./community-invites";
+export { CommunityInviteListItemSchema, CommunityInvitesReadSchema, type CommunityInviteListItem } from "./community/invites";
 
 export {
   CommunityDmReadItemSchema,
@@ -518,28 +518,28 @@ export {
   type CommunityGroupDmReadItem,
   type CommunityDmConversationItem,
   type CommunityDmsRead,
-} from "./community-dms";
+} from "./community/dms";
 
-export * from "./community-profile-reads"
+export * from "./community/profile-reads"
 
-export * from "./machine-refresh-contract";
+export * from "./contracts/machine-refresh-contract";
 
 export { messagePreview, messagePreviewText } from "./lib/message-preview";
 
-export * from "./community-feedback";
-export * from "./community-decision-card";
-export * from "./community-bot-error-card";
-export * from "./community-page";
-export * from "./model-observation";
-export * from "./schedule";
+export * from "./community/feedback";
+export * from "./community/decision-card";
+export * from "./community/bot-error-card";
+export * from "./community/page";
+export * from "./models/model-observation";
+export * from "./community/schedule";
 export type { StoredScheduleEvent, StoredScheduleRun } from "./db/queries/community/schedule";
-export * from "./bot-private-inbox";
-export * from "./bot-private-inbox-dispatch";
+export * from "./community/bot-private-inbox";
+export * from "./community/bot-private-inbox-dispatch";
 export type {
   StoredBotPrivateInboxEvent,
   StoredBotPrivateInboxSummary,
 } from "./db/queries/community/bot-private-inbox";
-export * from "./bot-webhook";
+export * from "./community/bot-webhook";
 export * from "./community/state-machines";
 
 export type {

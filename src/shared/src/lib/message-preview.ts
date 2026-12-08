@@ -1,15 +1,15 @@
 import type { Root } from "mdast"
-import type { CommunityMessageResource } from "../community-resources"
+import type { CommunityMessageResource } from "../community/resources"
 import {
   extractDecisionCardFromEmbeds,
   formatDecisionCardSummary,
   type DecisionCardEmbed,
-} from "../community-decision-card"
+} from "../community/decision-card"
 import {
   extractBotErrorFromEmbeds,
   formatBotErrorFallbackContent,
   type BotErrorEmbed,
-} from "../community-bot-error-card"
+} from "../community/bot-error-card"
 import { truncateMessagePreview } from "../constants/community"
 import { chatMarkdownProcessor } from "./chat-markdown"
 import { replaceHtmlPreviewMarkers, type HtmlPreviewAttachment } from "./html-preview"

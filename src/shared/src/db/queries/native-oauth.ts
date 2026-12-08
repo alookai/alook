@@ -5,7 +5,7 @@ import {
   type NativeOauthPlatform,
   type NativeOauthProvider,
 } from "../schema";
-import type { Database } from "../index";
+import type { Database } from "..";
 
 const ATTEMPT_TTL_MS = 10 * 60 * 1000;
 const HANDOFF_TTL_MS = 2 * 60 * 1000;

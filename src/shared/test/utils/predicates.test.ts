@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest"
-import { isForum, isThread, canManageServer } from "../../src/utils/community-roles"
-import { isPresenceOnline, isPresenceOffline } from "../../src/utils/status"
-import { isAccepted, isPending, isBlocked } from "../../src/utils/friendship"
+import { isForum, isThread, canManageServer } from "../../src/lib/community-roles"
+import { isPresenceOnline, isPresenceOffline } from "../../src/lib/status"
+import { isAccepted, isPending, isBlocked } from "../../src/lib/friendship"
 
 describe("channel-type predicates", () => {
   it("isForum", () => {

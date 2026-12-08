@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, count, sql } from "drizzle-orm";
 import { communityCategory, communityChannel } from "../../community-schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { jsonTextSet } from "../json-set";
 
 export async function getCategoriesByIds(db: Database, categoryIds: string[]) {

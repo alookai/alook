@@ -42,7 +42,7 @@ vi.mock("../../src/db/queries/community/agent-inbox", () => ({
 }));
 
 import { dispatchOneUnreadWake } from "../../src/community/wake-dispatch";
-import type { Database } from "../../src/db/index";
+import type { Database } from "../../src/db";
 
 const fakeDb = {} as Database;
 

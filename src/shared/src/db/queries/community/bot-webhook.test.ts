@@ -8,7 +8,7 @@ import * as communitySchema from "../../community-schema"
 import * as machineSchema from "../../community-machine-schema"
 import * as privateInboxSchema from "../../community-bot-private-inbox-schema"
 import * as webhookSchema from "../../community-bot-webhook-schema"
-import type { Database } from "../../index"
+import type { Database } from "../.."
 import {
   enqueuePrivateInboxEvent,
   listPendingPrivateInboxEventsForBot,
@@ -29,7 +29,7 @@ import {
   updateBotWebhook,
   upsertBotImReplyRef,
 } from "./bot-webhook"
-import { BOT_WEBHOOK_DELIVERY_RETENTION, BOT_WEBHOOK_MAX_PER_BOT } from "../../../bot-webhook"
+import { BOT_WEBHOOK_DELIVERY_RETENTION, BOT_WEBHOOK_MAX_PER_BOT } from "../../../community/bot-webhook"
 
 const schema = {
   ...coreSchema,

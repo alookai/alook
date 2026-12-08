@@ -31,7 +31,7 @@ import {
   resolveScopeMemberUserIds,
   resolveScopeMembers,
 } from "../../src/db/queries/community/members-resolver";
-import type { Database } from "../../src/index";
+import type { Database } from "../../src";
 
 /**
  * `makeDb` returns a fake Database whose `.select().from().where().limit()`

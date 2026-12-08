@@ -7,7 +7,7 @@ import * as coreSchema from "../../schema"
 import * as communitySchema from "../../community-schema"
 import * as pageSchema from "../../page-schema"
 import * as reliabilitySchema from "../../reliability-schema"
-import type { Database } from "../../index"
+import type { Database } from "../.."
 import {
   claimIdempotencyKey,
   completeIdempotencyKey,

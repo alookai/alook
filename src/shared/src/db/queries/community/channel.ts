@@ -1,5 +1,5 @@
 import { readServerRailSnapshot } from "./server-rail";
-import { sortServerRailRows } from "../../../community-server-rail";
+import { sortServerRailRows } from "../../../community/server-rail";
 import { eq, and, asc, desc, exists, isNotNull, isNull, inArray, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 import {
@@ -11,16 +11,16 @@ import {
   communityServerMember,
   communityMessage,
 } from "../../community-schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 import { nanoid } from "nanoid";
 import { PARTICIPANT_SOURCE, type ParticipantSource } from "../../../constants/community";
-import { visibilityIsDmParticipant, visibilityIsGroupMember, ROLES } from "../../../utils/community-roles"
+import { visibilityIsDmParticipant, visibilityIsGroupMember, ROLES } from "../../../lib/community-roles"
 import { formatHandle } from "../../../lib/discriminator";
 import { user } from "../../schema";
 import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { dmPeerReadableSql } from "./dm";
-import type { ChannelCategoryMove } from "../../../community-channel-order";
+import type { ChannelCategoryMove } from "../../../community/channel-order";
 
 // Column selection shared by every read query.
 export const CHANNEL_COLUMNS = {

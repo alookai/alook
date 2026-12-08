@@ -4,7 +4,7 @@ import type { CompileContext, Extension as FromMarkdownExtension, Handle as From
 import { codes } from "micromark-util-symbol"
 import type { Construct, Effects, Extension, State, TokenizeContext } from "micromark-util-types"
 import type { Plugin } from "unified"
-import { MENTION_IDENTIFIER_CHARACTERS, isMentionStartBoundary, isMentionEndBoundary } from "../utils/community-mentions"
+import { MENTION_IDENTIFIER_CHARACTERS, isMentionStartBoundary, isMentionEndBoundary } from "./community-mentions"
 import { CHANNEL_REF_RE, SERVER_REF_RE } from "./channel-ref-syntax"
 import { spoilerSyntax, spoilerFromMarkdown } from "./spoiler-syntax"
 

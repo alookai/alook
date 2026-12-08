@@ -1,7 +1,7 @@
 import { and, eq, exists, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { nanoid } from "nanoid";
-import { DECISION_CARD_MESSAGE_TYPE } from "../../../community-decision-card";
+import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
 import {
   communityMachine,
   communityMachineCredential,
@@ -14,7 +14,7 @@ import {
   type CommunityFunnelEventName,
 } from "../../community-funnel-analytics-schema";
 import { user } from "../../schema";
-import type { Database } from "../../index";
+import type { Database } from "../..";
 
 const inviter = alias(user, "community_funnel_inviter");
 const invitee = alias(user, "community_funnel_invitee");

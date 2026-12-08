@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { Database } from "../index";
+import type { Database } from "..";
 
 export function jsonTextSet(db: Database, values: readonly string[]) {
   return db

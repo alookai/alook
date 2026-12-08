@@ -3,12 +3,12 @@ import { sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { user } from "./schema";
 import type { CommunityMachineRuntime } from "../schemas";
-import type { DailyQuotaHistoryEntry, ProviderQuotaBackend, QuotaLimit } from "../provider-telemetry";
-import type { StoredModelObservation } from "../model-observation";
+import type { DailyQuotaHistoryEntry, ProviderQuotaBackend, QuotaLimit } from "../models/provider-telemetry";
+import type { StoredModelObservation } from "../models/model-observation";
 
-import type { DiagnosticReportFailureCode } from "../diagnostics-contract";
+import type { DiagnosticReportFailureCode } from "../contracts/diagnostics-contract";
 
-export { DIAGNOSTIC_REPORT_FAILURE_CODES, type DiagnosticReportFailureCode } from "../diagnostics-contract";
+export { DIAGNOSTIC_REPORT_FAILURE_CODES, type DiagnosticReportFailureCode } from "../contracts/diagnostics-contract";
 
 export type DiagnosticReportStatus = "pending" | "uploaded" | "failed";
 
