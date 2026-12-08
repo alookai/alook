@@ -6,7 +6,7 @@ import { WifiOff } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { tid } from "@/lib/community/testids"
 import { useCommunityWsStore } from "@/stores/community/ws"
-import { isFailedMessageRepair, retryFailedMessageRepairs } from "@/lib/community/message-reconcile"
+import { isFailedMessageRepair, retryFailedMessageRepairs } from "@/lib/community/messages/message-reconcile"
 
 export function CommunityWsReconnectBoundary({ children }: { children: ReactNode }) {
   const connectionStatus = useCommunityWsStore((state) => state.connectionStatus)

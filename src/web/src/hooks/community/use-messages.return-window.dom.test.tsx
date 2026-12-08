@@ -8,10 +8,10 @@ import { conversationEntryFixture as fixture } from "@/test/conversation-entry-f
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { ingestMessages, ingestReadStateSnapshot } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
-import type { MessageWindowData } from "@/lib/community/message-window"
-import { ConversationReadTimeoutError } from "@/lib/community/conversation-read"
+import type { MessageWindowData } from "@/lib/community/messages/message-window"
+import { ConversationReadTimeoutError } from "@/lib/community/navigation/conversation-read"
 import { useMessages } from "./use-messages"
-import { reconcileFocusedMessageQueries } from "@/lib/community/message-reconcile"
+import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message-reconcile"
 
 const load = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import("@/lib/api/client")>(), apiFetch: (...args: unknown[]) => load(...args) }))

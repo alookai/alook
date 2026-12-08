@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { profileResourceFixture } from "@/test/community-resource-fixtures"
-import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/profile-seed"
+import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { communityKeys } from "@/lib/query-keys"
 import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import { friendsPresenceQueryFn } from "./use-friends"

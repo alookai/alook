@@ -3,7 +3,7 @@
 import { useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import { notifLevelDisplay, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
-import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
+import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { DmView } from "./dm-view"
 import { DmRouteErrorFrame } from "./dm-route-error-frame"
 import { DmLoadingFrame } from "./dm-loading-frame"
@@ -26,13 +26,13 @@ import { useCurrentUser } from "@/contexts/community/current-user"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useUiHandlers } from "@/stores/community"
 import { toastApiError } from "@/lib/api/client"
-import { dmHref } from "@/lib/community/community-route"
+import { dmHref } from "@/lib/community/navigation/community-route"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { clearLastMeLocation, getLastMeLeaf, ME_ROOT } from "@/lib/community/last-me-location"
+import { clearLastMeLocation, getLastMeLeaf, ME_ROOT } from "@/lib/community/navigation/last-me-location"
 import {
   COMMUNITY_COLD_ENTRY_FALLBACK,
   consumeCommunityColdEntryFailure,
-} from "@/lib/community/last-community-route"
+} from "@/lib/community/navigation/last-community-route"
 
 const THREAD_VIEW_PARAM = "threadView"
 

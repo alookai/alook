@@ -1,7 +1,7 @@
 import type { CommunityChannelResource, MentionType } from "@alook/shared"
-import type { ChannelRefCandidate } from "@/lib/community/channel-ref-extension"
-import type { MentionContext } from "@/lib/community/mention-extension"
-import type { ComposerQuoteInput, QuoteChipJumpTarget } from "@/lib/community/message-selection-quote"
+import type { ChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
+import type { MentionContext } from "@/lib/community/messages/mention-extension"
+import type { ComposerQuoteInput, QuoteChipJumpTarget } from "@/lib/community/messages/message-selection-quote"
 import type { SendAttachment } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"
 

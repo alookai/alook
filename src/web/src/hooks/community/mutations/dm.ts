@@ -1,7 +1,7 @@
 "use client"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 
 import { useCallback } from "react"
 

@@ -31,7 +31,7 @@ import {
   READ_POSITION_READY_ATTR,
   THREAD_PARENT_SELECTOR,
   queryMessageBodyById,
-} from "@/lib/community/conversation-dom-contract"
+} from "@/lib/community/navigation/conversation-dom-contract"
 
 const READ_VISIBILITY_THRESHOLD = 0.2
 const READ_OBSERVER_THRESHOLDS = [0, 0.01, 0.02, 0.05, 0.1, READ_VISIBILITY_THRESHOLD]

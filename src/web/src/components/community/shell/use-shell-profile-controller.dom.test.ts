@@ -185,7 +185,7 @@ describe("useShellProfileController", () => {
   })
 
   it.each(["cold", "warm", "newer"])("keeps a null handle lookup avatar canonical with mode=%s", async mode => {
-    const { writeCommunityProfilePatches } = await import("@/lib/community/profile-seed")
+    const { writeCommunityProfilePatches } = await import("@/lib/community/social/profile-seed")
     const request = deferred<{ users: Array<{ id: string; name: string; discriminator: string; image: null; avatarVersion: number }> }>()
     mocks.query.mockImplementation((path: string) => path.startsWith("/api/community/users/search?") ? request.promise : new Promise(() => {}))
     const hook = await renderController()

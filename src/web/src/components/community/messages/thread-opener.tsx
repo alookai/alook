@@ -10,12 +10,12 @@ import {
   MessageBlockActionsContext,
   type MessageBlockActionsContextValue,
 } from "./message-block-action-bar"
-import type { BlockQuotePayload } from "@/lib/community/message-selection-quote"
-import { selectHtmlPreviews } from "@/lib/community/html-preview-markdown"
+import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
+import { selectHtmlPreviews } from "@/lib/community/media/html-preview-markdown"
 import { MessageAuthorLine } from "./message-author-line"
 import { formatMessageTime } from "@/lib/community/format-time"
 import { Skeleton } from "@/components/ui/skeleton"
-import { avatarInitial } from "@/lib/community/avatar"
+import { avatarInitial } from "@/lib/community/media/avatar"
 import { useMessage } from "@/hooks/community/use-message"
 import { tid } from "@/lib/community/testids"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"

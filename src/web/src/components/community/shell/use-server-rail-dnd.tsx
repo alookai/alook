@@ -5,7 +5,7 @@ import { useDrag, useDragLayer, useDragDropManager, useDrop } from "react-dnd"
 import { getEmptyImage } from "react-dnd-html5-backend"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useDndCancellation } from "../community-dnd"
-import { railTopLevel, railOperationAvailability, railInstructionIsAvailable, type RailContainer, type RailEntity, type RailInstruction, type RailState } from "@/lib/community/server-rail-model"
+import { railTopLevel, railOperationAvailability, railInstructionIsAvailable, type RailContainer, type RailEntity, type RailInstruction, type RailState } from "@/lib/community/navigation/server-rail-model"
 
 const RAIL_ITEM = "community/server-rail"
 type RailDrag = { entity: RailEntity; owner: object }

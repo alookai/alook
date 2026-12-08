@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { tid } from "@/lib/community/testids"
 import { communityKeys } from "@/lib/query-keys"
-import type { BotsResourceResponse } from "@/lib/community/bots"
-import type { MachineSummary, MachinesResponse } from "@/lib/community/machines"
+import type { BotsResourceResponse } from "@/lib/community/bots/bots"
+import type { MachineSummary, MachinesResponse } from "@/lib/community/bots/machines"
 import {
   nextOfflineAlertDelayMs,
   OFFLINE_MACHINE_ALERT_GRACE_MS,
@@ -28,8 +28,8 @@ vi.mock("@/hooks/use-hydrated-client", () => ({
 vi.mock("@/lib/community-db/projections", () => ({
   useOptionalCommunityDbRegistry: () => mocks.registry,
 }))
-vi.mock("@/lib/community/bots", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/lib/community/bots")>()
+vi.mock("@/lib/community/bots/bots", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/community/bots/bots")>()
   return {
     ...actual,
     botsOptions: () => ({

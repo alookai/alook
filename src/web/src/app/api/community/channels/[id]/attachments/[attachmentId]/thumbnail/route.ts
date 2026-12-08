@@ -6,7 +6,7 @@ import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
 import { authorizeAttachment } from "@/lib/community/server/attachment-authorization.server"
 import { ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "@/lib/community/storage"
-import { withR2Retry } from "@/lib/community/r2-retry"
+import { withR2Retry } from "@/lib/community/media/r2-retry"
 
 const log = createLogger({ service: "community-attachment-thumbnail-download" })
 

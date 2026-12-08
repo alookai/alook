@@ -4,7 +4,7 @@ import { persistQueryClientRestore } from "@tanstack/react-query-persist-client"
 import { createCommunityRestorePersister, createIdbPersister, clearPersistedCache, PERSIST_MAX_AGE_MS, shouldDehydrateCommunityQuery } from "@/lib/query-persister"
 import { discardCommunityRestoreReplacements, restoreCommunityCollections, publishCommunityForumFeed } from "@/lib/community-db/sync"
 import { channelResourceFixture, messageResourceFixture, forumFeedScenarioFixture } from "@/test/community-resource-fixtures"
-import { forumFeedWindow, normalizeThreadResources } from "@/lib/community/forum-feed-window"
+import { forumFeedWindow, normalizeThreadResources } from "@/lib/community/channels/forum-feed-window"
 import { CommunityChannelResourceSchema, CommunityResourceProfileSchema } from "@alook/shared"
 import { conversationEntryFromChannel, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { resourceBundleFixture, fullResourceBundleFixture, serverResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
@@ -17,12 +17,12 @@ import { conversationEntryFixture as fixture, dmConversationEntryFixture, forumC
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { registerCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, publishCommunityResourceBundle, publishCommunityMessages, ingestMessages, ingestReadStateSnapshot, publishAccountAttentionSnapshot } from "@/lib/community-db/sync"
-import { conversationEntryOptions, currentConversationReadState, publishConversationEntry } from "@/lib/community/conversation-entry"
+import { conversationEntryOptions, currentConversationReadState, publishConversationEntry } from "@/lib/community/navigation/conversation-entry"
 import { communityKeys } from "@/lib/query-keys"
-import { ConversationReadTimeoutError } from "@/lib/community/conversation-read"
+import { ConversationReadTimeoutError } from "@/lib/community/navigation/conversation-read"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { ConversationActivityContext } from "@/contexts/view-activity"
-import { reconcileWindow } from "@/lib/community/message-reconcile"
+import { reconcileWindow } from "@/lib/community/messages/message-reconcile"
 import { useConversationEntry } from "./use-conversation-entry"
 import { useChannelMetadata } from "./use-channel-metadata"
 import { useDmMessages, useMessages } from "./use-messages"
@@ -36,7 +36,7 @@ import { renderMessageListRow } from "@/components/community/messages/message-li
 import { confirmReadSurface, disposeReadCoordinator, getReadCoordinator, registerReadSurface, releaseReadSurface, submitReadIntentGeneration } from "./read-coordinator"
 import { disposeAccountReadStateReconciliation } from "@/lib/community/ws/read-state-reconciliation"
 import { PERSIST_BUSTER, readCommunityRestoredCollections } from "@/lib/query-persister"
-import { restoreConversationDisplayWindows } from "@/lib/community/restored-conversation-window"
+import { restoreConversationDisplayWindows } from "@/lib/community/navigation/restored-conversation-window"
 import { writeCommunityCollectionChanges } from "@/lib/community-db/write"
 
 const load = vi.hoisted(() => vi.fn())
@@ -1022,7 +1022,7 @@ describe("conversation entry return during accepted reading", () => {
   it("reads a qualified covering window when the accepted target survives only as a canonical entity", async () => {
     const owner = await readingOwner()
     const originalKey = communityKeys.channelMessagesWindow("c1", { mode: "anchor", anchor: "m30" })
-    const originalWindow = owner.client.getQueryData<import("@/lib/community/message-window").MessageWindowData>(originalKey)!
+    const originalWindow = owner.client.getQueryData<import("@/lib/community/messages/message-window").MessageWindowData>(originalKey)!
     const entryRead = deferred<ReturnType<typeof fixture>>()
     const originalLoad = load.getMockImplementation()!
     let view: ReturnType<typeof mountReadingEntry> | undefined

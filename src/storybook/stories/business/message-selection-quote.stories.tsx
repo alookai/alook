@@ -16,7 +16,7 @@ import {
   type BlockQuotePayload,
   type ComposerQuoteInput,
   type QuoteChipJumpTarget,
-} from "@/lib/community/message-selection-quote"
+} from "@/lib/community/messages/message-selection-quote"
 import type { Msg, ReplyTarget } from "@/lib/community/models/message"
 
 const STORY_CHANNEL_ID = "demo-general"

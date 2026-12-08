@@ -8,7 +8,7 @@ import { MessageShareDialog } from "@/components/community/messages/message-shar
 import { SHARE_CARD_WIDTH, ShareCard } from "@/components/community/messages/share-card"
 import { useSharePreviewScale } from "@/hooks/community/use-share-preview-scale"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
-import { applyHighlightToRange, clearHighlights, hasHighlights } from "@/lib/community/highlight-range"
+import { applyHighlightToRange, clearHighlights, hasHighlights } from "@/lib/community/messages/highlight-range"
 import type { Attachment, RenderMsg } from "@/lib/community/models/message"
 
 type ScenarioId = "single" | "thread" | "rich" | "images2" | "images3" | "images4" | "images6" | "richBlocks"

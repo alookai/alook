@@ -3,7 +3,7 @@ import { queries, PRESENCE_MEMBER_CAP, readOrStale } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON } from "@/lib/middleware/helpers"
-import { fetchUserPresence } from "@/lib/community/member-presence"
+import { fetchUserPresence } from "@/lib/community/social/member-presence"
 
 /**
  * Bulk online-status check for the caller's own friends.

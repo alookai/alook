@@ -9,7 +9,7 @@ import { prepareNativeD1BatchStatement } from "../../../../../shared/test/helper
 const state = vi.hoisted(() => ({ db: null as unknown, loseServerReceipt: false }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => state.db, getDb: () => state.db }))
 vi.mock("./fanout.server", () => ({ fanOutToServerMembers: vi.fn(), fanOutToUsers: vi.fn(), broadcastToUserSafe: vi.fn(), broadcastDeliveriesSafe: vi.fn(), fanOutToChannel: vi.fn() }))
-vi.mock("../bot-push", () => ({ pushBotEventToMachine: vi.fn(async () => ({ sent: 0 })) }))
+vi.mock("../bots/bot-push", () => ({ pushBotEventToMachine: vi.fn(async () => ({ sent: 0 })) }))
 vi.mock("./message-dispatcher.server", () => ({ dispatchCommittedMessage: vi.fn(async () => {}) }))
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: vi.fn(async () => ({ allowed: true })) }))
 import { runAutomationSetup } from "./automation-setup.server"

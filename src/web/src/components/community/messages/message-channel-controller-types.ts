@@ -1,7 +1,7 @@
 import type { CommunityUserCore } from "@/lib/community/models/people"
 import type { ReactNode } from "react"
 import type { MentionType, CommunityResourceProfile } from "@alook/shared"
-import type { BlockQuotePayload, ComposerQuoteInput, QuoteChipJumpTarget } from "@/lib/community/message-selection-quote"
+import type { BlockQuotePayload, ComposerQuoteInput, QuoteChipJumpTarget } from "@/lib/community/messages/message-selection-quote"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { ComposerSendMeta, SendAttachment } from "./composer"
 import type { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"

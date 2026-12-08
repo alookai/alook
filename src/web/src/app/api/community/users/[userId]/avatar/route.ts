@@ -5,7 +5,7 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
 import { writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
-import { getConditionalMediaResponse } from "@/lib/community/r2-conditional-media"
+import { getConditionalMediaResponse } from "@/lib/community/media/r2-conditional-media"
 import {
   ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
   buildUserAvatarKey,

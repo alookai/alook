@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
 import { ShellFrameView } from "./shell-frame-view"
 import { CommunitySessionPendingFrame } from "./community-session-pending-frame"
-import { normalizeCommunityHref, resolveCommunityCheckpointPlan, type CommunityCheckpointPlan, type CommunitySurface } from "@/lib/community/community-route"
+import { normalizeCommunityHref, resolveCommunityCheckpointPlan, type CommunityCheckpointPlan, type CommunitySurface } from "@/lib/community/navigation/community-route"
 import {
   COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE,
   COMMUNITY_SIDEBAR_MIN_WIDTH,

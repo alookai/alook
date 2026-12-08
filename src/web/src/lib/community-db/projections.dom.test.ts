@@ -40,7 +40,7 @@ import {
 } from "./sync"
 import { PERSIST_BUSTER, readCommunityRestoredCollections } from "@/lib/query-persister"
 import { canonicalChannelMembershipRow, canonicalChannelRow, profileSchema, serverMembershipKey, serverMembershipSchema, type AttentionScopeRow, type ChannelRow } from "./schema"
-import { writeCommunityProfilePatches } from "@/lib/community/profile-seed"
+import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { writeCommunityCollectionRows } from "./write"
 
 describe("community DB projections", () => {

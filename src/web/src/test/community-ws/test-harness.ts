@@ -24,7 +24,7 @@ import { getForumSidebarBase } from "@/hooks/community/use-forum-sidebar-threads
 import { useAccountAttention } from "@/hooks/community/use-account-attention"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import type { MessageInput } from "@/lib/community/models/message"
-import type { MessageStreamScope, MessageOverlayEvent } from "@/lib/community/message-stream"
+import type { MessageStreamScope, MessageOverlayEvent } from "@/lib/community/messages/message-stream"
 
 const communityApiFetch = vi.hoisted(() => vi.fn(async (...args: unknown[]) => {
   const url = args[0]

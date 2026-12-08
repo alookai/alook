@@ -11,7 +11,7 @@ import {
 } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { broadcastToUser } from "@/lib/broadcast"
-import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/machine-disconnect"
+import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/bots/machine-disconnect"
 import { pairingTokenPolicy } from "@/lib/middleware/community-pairing-token"
 
 const log = createLogger({ service: "community/daemon/activate" })

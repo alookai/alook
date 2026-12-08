@@ -50,7 +50,7 @@ vi.mock("@alook/shared", async (importOriginal) => {
 })
 vi.mock("@/lib/db", () => ({ getDb: () => ({}), getPrimaryDb: () => ({}) }))
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "owner-1", env: {} }))
-vi.mock("@/lib/community/bot-push", () => ({
+vi.mock("@/lib/community/bots/bot-push", () => ({
   pushBotEventToMachine: (...args: unknown[]) => mocks.push(...args),
 }))
 vi.mock("@/lib/community/server/fanout.server", () => ({

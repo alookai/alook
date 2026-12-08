@@ -5,7 +5,7 @@ import type { NavigationServer } from "@/lib/community/models/navigation"
 import { RailServerIcon } from "./rail-server-icon"
 import { RailFolderIcon } from "./rail-folder"
 import { useServerRailDrag, type RailDndController } from "./use-server-rail-dnd"
-import type { RailState } from "@/lib/community/server-rail-model"
+import type { RailState } from "@/lib/community/navigation/server-rail-model"
 import { tid } from "@/lib/community/testids"
 
 export function ServerRailDragPreview({ dnd, servers, folderNames, state, activeServerId }: {

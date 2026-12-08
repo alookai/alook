@@ -4,7 +4,7 @@ import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 import { useCallback, useEffect, useRef, type ComponentProps } from "react"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { prepareNavigationMetadata } from "@/lib/community/navigation-metadata"
+import { prepareNavigationMetadata } from "@/lib/community/navigation/navigation-metadata"
 
 const absentLifecycle = createStore({ active: true, generation: 0 })
 type Props = ComponentProps<"a"> & {

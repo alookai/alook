@@ -20,9 +20,9 @@ import { cacheStore } from "./query-cache-store"
 import { blobKeyFor } from "./persisted-account-identity"
 import { ApiError } from "./errors"
 import { communityKeys } from "./query-keys"
-import { isBotDirectoryWindowKey } from "./community/bot-directory-window"
-import { searchCommunityUsers } from "./community/user-search"
-import { retireBotDirectoryScopes, retireBotServerDirectories } from "./community/bot-directory-lifecycle"
+import { isBotDirectoryWindowKey } from "./community/bots/bot-directory-window"
+import { searchCommunityUsers } from "./community/social/user-search"
+import { retireBotDirectoryScopes, retireBotServerDirectories } from "./community/bots/bot-directory-lifecycle"
 import { clearPersistedCache, createCommunityRestorePersister, createIdbPersister, PERSIST_BUSTER, PERSIST_MAX_AGE_MS, shouldDehydrateCommunityQuery } from "./query-persister"
 
 const api = vi.hoisted(() => vi.fn())

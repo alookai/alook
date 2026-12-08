@@ -12,11 +12,11 @@ import {
 } from "@/lib/query-keys"
 
 import { reconcileForumSidebarNotifyMemberships } from "@/hooks/community/use-forum-sidebar-threads"
-import { clearAllTypingIndicators } from "@/lib/community/typing"
+import { clearAllTypingIndicators } from "@/lib/community/messages/typing"
 import { communityWsReconnectPolicies } from "@/lib/community/ws/registry"
 import { userProfileQueryFn } from "@/hooks/community/use-user-profile"
-import { reconcileFocusedMessageQueries } from "@/lib/community/message-reconcile"
-import { recoverActiveConversationEntries } from "@/lib/community/conversation-entry"
+import { reconcileFocusedMessageQueries } from "@/lib/community/messages/message-reconcile"
+import { recoverActiveConversationEntries } from "@/lib/community/navigation/conversation-entry"
 import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { reconcileNotificationSettings } from "@/hooks/community/use-notification-settings"
 import {

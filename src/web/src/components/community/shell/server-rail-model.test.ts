@@ -9,7 +9,7 @@ import {
   railStateErrors,
   visibleTopLevelServers,
   type RailState,
-} from "@/lib/community/server-rail-model"
+} from "@/lib/community/navigation/server-rail-model"
 
 function fixture(): RailState {
   return {

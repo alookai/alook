@@ -5,7 +5,7 @@ import { isPresenceOnline } from "@alook/shared"
 import { Label } from "@/components/ui/label"
 import { FieldLabel } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { machineName } from "@/lib/community/machine-name"
+import { machineName } from "@/lib/community/bots/machine-name"
 import { cn } from "@/lib/utils"
 
 export function BotMachineField({ machines, machineId, onChange, error, radioName = "bot-machine" }: {

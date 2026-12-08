@@ -22,7 +22,7 @@ import {
   saveVideoPreview,
   writeVideoMemoryDimensions,
   type VideoPreviewOwner,
-} from "@/lib/community/video-preview-cache"
+} from "@/lib/community/media/video-preview-cache"
 import { attachmentImageFrameStyle } from "./attachment-layout"
 import { AttachmentContextMenu } from "./attachment-context-menu"
 import "@videojs/react/video/neutral-skin.css"

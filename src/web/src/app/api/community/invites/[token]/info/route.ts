@@ -4,7 +4,7 @@ import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { queries } from "@alook/shared"
 import { canonicalUserImage, serverIconUrl } from "@/lib/community/storage"
-import { avatarInitial } from "@/lib/community/avatar"
+import { avatarInitial } from "@/lib/community/media/avatar"
 
 // How many member avatars the landing page previews. A small strip ("who's
 // already here") + the total count reads warmer than a bare number; the client

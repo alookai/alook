@@ -15,14 +15,14 @@ import { useCanonicalChannelsById, useCanonicalMessagesById, useCanonicalProfile
 import { captureCommunityLiveSnapshotToken, projectCommunityWsEventToDb, publishCommunityForumSidebar, publishCommunityForumFeed, publishCommunityForumTags, getCanonicalCommunityChannelMemberships, removeCanonicalCommunityChannelMembership } from "@/lib/community-db/sync"
 import { mapForumFeedPages } from "../use-forum-feed"
 import { useForumTags } from "../use-channel-panels"
-import { normalizeThreadResources, forumFeedWindow, forumFeedMatchesTags, type ForumFeedPage, type ForumFeedTransportPage } from "@/lib/community/forum-feed-window"
+import { normalizeThreadResources, forumFeedWindow, forumFeedMatchesTags, type ForumFeedPage, type ForumFeedTransportPage } from "@/lib/community/channels/forum-feed-window"
 import { getForumSidebarBase } from "../use-forum-sidebar-threads"
 import { applyForumPostUnitClientEffects } from "@/lib/community/ws/channel-scope-projection"
 import { useCreateForumThread, useUpdatePostTags, useDeleteForumThread } from "./forum"
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(), clearLastChannel: vi.fn() }))
 vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: vi.fn() }))
-vi.mock("@/lib/community/last-channel", () => ({ clearLastChannel: mocks.clearLastChannel, getLastChannel: () => null }))
+vi.mock("@/lib/community/navigation/last-channel", () => ({ clearLastChannel: mocks.clearLastChannel, getLastChannel: () => null }))
 beforeEach(() => { mocks.api.mockReset(); mocks.clearLastChannel.mockReset() })
 
 function deferred() {

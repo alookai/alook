@@ -1,4 +1,4 @@
-import { readUploadFormData, UploadTooLargeError } from "../upload-body"
+import { readUploadFormData, UploadTooLargeError } from "../media/upload-body"
 import { createHash } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
 import {
@@ -10,14 +10,14 @@ import {
   queries,
   createLogger,
 } from "@alook/shared"
-import { requireMessageBearingSurface, requireChildSurface } from "../channel-write-guard"
+import { requireMessageBearingSurface, requireChildSurface } from "../channels/channel-write-guard"
 import { isThread } from "@alook/shared"
 import { requireMessageSurfaceCommunicationAccess } from "./permissions.server"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
 import type { AuthContext } from "@/lib/middleware/auth"
-import { isInlineAttachmentContentType } from "../attachment-content-type"
-import { withR2Retry } from "../r2-retry"
+import { isInlineAttachmentContentType } from "../media/attachment-content-type"
+import { withR2Retry } from "../media/r2-retry"
 import {
   buildServerIconKey,
   buildUserAvatarObjectKey,

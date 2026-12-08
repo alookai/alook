@@ -6,8 +6,8 @@ import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { appendBotAuditEvent, useBotAuditLog, useBotPrivateEvents, UNOBSERVED_AUDIT_HEAD_LIMIT, type AuditEvent, type AuditLogPage } from "./use-bot-audit-log"
 import { communityKeys } from "@/lib/query-keys"
 import { ApiError } from "@/lib/errors"
-import { readBotDirectoryWindow } from "@/lib/community/bot-directory-window"
-import { retireBotDirectoryScopes } from "@/lib/community/bot-directory-lifecycle"
+import { readBotDirectoryWindow } from "@/lib/community/bots/bot-directory-window"
+import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 
 const mockApiFetch = vi.fn()

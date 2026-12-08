@@ -12,7 +12,7 @@ import {
   type StoredBotWebhook,
 } from "@alook/shared"
 import { wsDoFetch } from "@/lib/broadcast"
-import { pushBotEventToMachine } from "../bot-push"
+import { pushBotEventToMachine } from "../bots/bot-push"
 import { syncOwnerScheduleAlarm } from "./schedule.server"
 
 const SECRET_VERSION = "v1"

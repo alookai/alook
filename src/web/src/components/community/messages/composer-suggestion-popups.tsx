@@ -25,12 +25,12 @@ import {
   type ChannelRefCandidate,
   type ChannelRefCandidatePresentation,
   type ChannelRefPopupState,
-} from "@/lib/community/channel-ref-extension"
+} from "@/lib/community/messages/channel-ref-extension"
 import type {
   MentionCandidatePresentation,
   MentionItem,
   MentionPopupState,
-} from "@/lib/community/mention-extension"
+} from "@/lib/community/messages/mention-extension"
 
 import type { MentionCandidateSource } from "./composer-types"
 

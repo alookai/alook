@@ -20,10 +20,10 @@ import {
   flushComposerDraft,
   readComposerDraft,
   scheduleComposerDraftWrite,
-} from "@/lib/community/composer-draft"
-import { detectMentionType } from "@/lib/community/mention-extension"
-import { insertQuoteChip, resolveInferredQuoteReplyToId } from "@/lib/community/quote-chip-extension"
-import { buildPasteDom } from "@/lib/community/paste-plain-text"
+} from "@/lib/community/messages/composer-draft"
+import { detectMentionType } from "@/lib/community/messages/mention-extension"
+import { insertQuoteChip, resolveInferredQuoteReplyToId } from "@/lib/community/messages/quote-chip-extension"
+import { buildPasteDom } from "@/lib/community/messages/paste-plain-text"
 import {
   clipboardFiles,
   createComposerAttachmentInputHandlers,

@@ -25,7 +25,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { useBreakpoint, type Breakpoint } from "@/hooks/use-mobile"
 import { onEnterSubmit } from "@/lib/ime"
 import { tid } from "@/lib/community/testids"
-import { tagColorClassName, tagColorStyle } from "@/lib/community/tag-color"
+import { tagColorClassName, tagColorStyle } from "@/lib/community/channels/tag-color"
 import { cn } from "@/lib/utils"
 
 type ResolvedShell = Exclude<Breakpoint, "unknown">

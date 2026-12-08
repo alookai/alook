@@ -10,7 +10,7 @@ import {
 } from "@tanstack/react-query"
 import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
-import type { ChannelRefDirectory } from "@/lib/community/channel-ref"
+import type { ChannelRefDirectory } from "@/lib/community/messages/channel-ref"
 import {
   useChannelRefDirectoryProjection,
 } from "@/lib/community-db/projections"

@@ -4,7 +4,7 @@ import { queries, makeRuntimeConfig, resolveModelConfig, formatHandle } from "@a
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { pushAgentResetToMachine } from "@/lib/community/bot-push"
+import { pushAgentResetToMachine } from "@/lib/community/bots/bot-push"
 
 /**
  * Owner-triggered synchronous session reset.

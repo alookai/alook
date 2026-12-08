@@ -6,7 +6,7 @@ import { captureProductAnalytics, type ProductAnalyticsInput } from "@/lib/produ
 import { usePathname, useRouter } from "next/navigation"
 import { startCommunityOnboarding } from "@/lib/community-onboarding"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { resolveCommunityModulePlan } from "@/lib/community/community-route"
+import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 
 const SIGN_IN_COOKIE = "is_sign_in"
 const NEW_SIGNUP_COOKIE = "is_new_signup"

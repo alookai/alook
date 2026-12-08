@@ -22,8 +22,8 @@ const routerMocks = vi.hoisted(() => ({
 vi.mock("@/contexts/community/module-route", () => ({
   useCommunityRouter: () => ({ push: routerMocks.push, replace: routerMocks.replace }),
 }))
-vi.mock("@/lib/community/navigation", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/community/navigation")>()),
+vi.mock("@/lib/community/navigation/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/community/navigation/navigation")>()),
   useCommunityHistoryRouter: () => ({ push: routerMocks.push, replace: routerMocks.replace }),
 }))
 vi.mock("next/navigation", () => ({

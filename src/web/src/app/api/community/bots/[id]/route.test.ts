@@ -66,7 +66,7 @@ vi.mock("@alook/shared", async () => {
   }
 })
 
-vi.mock("@/lib/community/bot-push", () => ({
+vi.mock("@/lib/community/bots/bot-push", () => ({
   pushBotEventToMachine: (...a: unknown[]) => mockPushBotEventToMachine(...a),
   pushAgentModelSwitchToMachine: (...a: unknown[]) => mockPushAgentModelSwitchToMachine(...a),
   pushAgentProviderSwitchToMachine: (...a: unknown[]) => mockPushAgentProviderSwitchToMachine(...a),

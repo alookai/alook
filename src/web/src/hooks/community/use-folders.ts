@@ -11,7 +11,7 @@ import {
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import type { ServerRailEntry } from "@alook/shared"
-import { avatarInitial } from "@/lib/community/avatar"
+import { avatarInitial } from "@/lib/community/media/avatar"
 import type { CommunityFolder, FoldersResponse } from "@/lib/community/models/navigation"
 import {
   useServerRailStructure,

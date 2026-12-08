@@ -4,7 +4,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { useCallback, useContext, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
 import { toast } from "sonner"
-import { supportsSidebarThreads } from "@/lib/community/forum-sidebar"
+import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import { type CommunityRole as Role, type CommunityChannelIdentity } from "@alook/shared"
 import type { Category, NavigationChannel } from "@/lib/community/models/navigation"
 import { AddMembersDialog } from "@/components/community/members/add-members-dialog"
@@ -14,7 +14,7 @@ import type { ComposerProps } from "@/components/community/messages/composer"
 import { toastApiError } from "@/lib/api/client"
 import { isAbortError } from "@/lib/errors"
 import { ServerMemberContext, useMemoizedMemberNameResolver } from "@/hooks/community/server-member-context"
-import { readCommunityProfile } from "@/lib/community/profile-read"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import {
   useAddableMembers,
   useAddChannelMember,
@@ -29,7 +29,7 @@ import {
   useRemoveThreadParticipant,
 } from "@/hooks/community/use-thread-participants"
 import { useKickMember, useSetMemberRole } from "@/hooks/community/mutations"
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import { useCanonicalProfilesByUserId, useChannelRosterRows } from "@/lib/community-db/projections"
 
 type ChannelMentionCandidates = NonNullable<ComposerProps["mentionCandidates"]>

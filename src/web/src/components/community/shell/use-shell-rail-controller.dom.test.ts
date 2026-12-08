@@ -32,8 +32,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("sonner", () => ({ toast: mocks.toast }))
 vi.mock("@/lib/api/client", () => ({ toastApiError: mocks.toastApiError }))
 vi.mock("@/lib/perf/switch-mark", () => ({ markSwitch: mocks.markSwitch }))
-vi.mock("@/lib/community/eject-server", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/community/eject-server")>(),
+vi.mock("@/lib/community/channels/eject-server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/community/channels/eject-server")>(),
   markVoluntaryLeave: mocks.markVoluntaryLeave,
   pickPostEjectDestination: () => "/c/me",
 }))
@@ -58,12 +58,12 @@ vi.mock("@/stores/community", async (importOriginal) => ({
   useCommunityStore: (selector: (state: { currentServerId: string }) => unknown) =>
     selector({ currentServerId: "s1" }),
 }))
-vi.mock("@/lib/community/last-channel", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/community/last-channel")>(),
+vi.mock("@/lib/community/navigation/last-channel", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/community/navigation/last-channel")>(),
   getLastChannel: () => mocks.lastChannel.current,
 }))
-vi.mock("@/lib/community/last-me-location", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/community/last-me-location")>(),
+vi.mock("@/lib/community/navigation/last-me-location", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/community/navigation/last-me-location")>(),
   ME_ROOT: "/c/me",
   getLastMeLeaf: () => mocks.lastMeLeaf.current,
   pickMeLandingLocation: (leaf: string | null) => `/c/me/${leaf ?? "friends"}`,

@@ -4,7 +4,7 @@ import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle
 import { useQueryClient } from "@tanstack/react-query"
 import { useCallback, useMemo, useSyncExternalStore } from "react"
 import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
-import { beginCommunityProfileSeed } from "@/lib/community/profile-seed"
+import { beginCommunityProfileSeed } from "@/lib/community/social/profile-seed"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"

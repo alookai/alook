@@ -1,4 +1,4 @@
-import { selectUnreadPresentation } from "@/hooks/community/unread-presentation"
+import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
 
 export function RailIndicator({
   active,

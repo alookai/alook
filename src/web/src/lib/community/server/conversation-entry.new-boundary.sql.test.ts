@@ -3,13 +3,13 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/share
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
-import { resolveMessageTarget } from "../message-door"
-import { parseCommunityMessageWindow } from "../messages"
+import { resolveMessageTarget } from "../messages/message-door"
+import { parseCommunityMessageWindow } from "../messages/messages"
 import { readCommunityConversationEntry } from "./conversation-entry.server"
-import { currentConversationReadState, publishConversationEntry } from "../conversation-entry"
+import { currentConversationReadState, publishConversationEntry } from "../navigation/conversation-entry"
 import { decodeCommunityReadResponse } from "../read-response"
 import { writeCommunityConversationEntryRead } from "./read-contract.server"
-import type { MessageWindowData } from "../message-window"
+import type { MessageWindowData } from "../messages/message-window"
 
 const stores: ReturnType<typeof createCommunitySqliteDb>[] = []
 afterEach(() => { for (const store of stores) store.sqlite.close(); stores.length = 0 })

@@ -9,7 +9,7 @@ import {
   utcDayKeyDaysAgo,
   type Database,
 } from "@alook/shared"
-import type { BotTokenUsage } from "../bots"
+import type { BotTokenUsage } from "../bots/bots"
 import { canonicalUserImage } from "../storage"
 
 export function tokenUsageDayWindow(now: Date, timeZone: string | null | undefined): string[] {

@@ -1,4 +1,4 @@
-import { isCommunityApplicationPath } from "../community/application-route"
+import { isCommunityApplicationPath } from "../community/navigation/application-route"
 
 export const communityShellDirectory = "/community-shell/"
 const shellPath = /^\/community-shell\/([a-f0-9]{64})$/

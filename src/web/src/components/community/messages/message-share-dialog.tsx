@@ -16,22 +16,22 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { SHARE_CARD_WIDTH, ShareCard, type ShareProfilesMap } from "./share-card"
 import { useSharePreviewScale } from "@/hooks/community/use-share-preview-scale"
 import { tid } from "@/lib/community/testids"
-import { applyHighlightToRange, clearHighlights, hasHighlights } from "@/lib/community/highlight-range"
+import { applyHighlightToRange, clearHighlights, hasHighlights } from "@/lib/community/messages/highlight-range"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { useCanonicalProfilesByUserId } from "@/lib/community-db/projections"
-import { readCommunityProfile } from "@/lib/community/profile-read"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import {
   capturePreparedShareImage,
   prepareShareImageSession,
   ShareImageSessionError,
   type PreparedShareImageSession,
-} from "@/lib/community/share-image-session"
+} from "@/lib/community/media/share-image-session"
 import {
   DESKTOP_CLIPBOARD_MAX_BYTES,
   shareCardRenderErrorMessage,
   shareImageErrorMessage,
   writeShareCardToClipboard,
-} from "@/lib/community/share-image-export"
+} from "@/lib/community/media/share-image-export"
 
 export { shareCardRenderErrorMessage, writeShareCardToClipboard }
 
@@ -173,7 +173,7 @@ export function MessageShareDialog({ m, open, onClose }: {
       original()
       if (action === "copy") {
         if (mobileNative) {
-          const { copyMobileShareImage } = await import("@/lib/community/mobile-share-image")
+          const { copyMobileShareImage } = await import("@/lib/community/media/mobile-share-image")
           original()
           await copyMobileShareImage(blob, original)
         } else {
@@ -183,7 +183,7 @@ export function MessageShareDialog({ m, open, onClose }: {
         return { action, destination: null }
       }
       if (mobileNative) {
-        const { saveMobileShareImage } = await import("@/lib/community/mobile-share-image")
+        const { saveMobileShareImage } = await import("@/lib/community/media/mobile-share-image")
         original()
         const result = await saveMobileShareImage(blob, prepared.filename, original)
         original()

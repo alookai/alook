@@ -20,7 +20,7 @@ import {
   resolveCommunityModulePlan,
   resolveCommunityRoute,
   type CommunityCommittedFrame,
-} from "@/lib/community/community-route"
+} from "@/lib/community/navigation/community-route"
 import { communityKeys } from "@/lib/query-keys"
 
 import { useCommunityWsStore } from "@/stores/community/ws"
@@ -42,7 +42,7 @@ import { flushOwnerServerDeleteRouteCommit } from "@/lib/community/ws/scope-evic
 import {
   observeOwnerServerDeleteRouteCommit,
   registerOwnerServerDeleteRoute,
-} from "@/lib/community/eject-server"
+} from "@/lib/community/channels/eject-server"
 import { useNativeMobileBack } from "@/hooks/community/use-native-mobile-back"
 import {
   useRouteChannelProjection,

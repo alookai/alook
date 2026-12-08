@@ -4,8 +4,8 @@ import { fn } from "storybook/test"
 import { ComposerView } from "@/components/community/messages/composer-view"
 import { Button } from "@/components/ui/button"
 import type { PendingFile } from "@/hooks/use-file-attachments"
-import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/channel-ref-extension"
-import { EMPTY_MENTION_STATE } from "@/lib/community/mention-extension"
+import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/messages/channel-ref-extension"
+import { EMPTY_MENTION_STATE } from "@/lib/community/messages/mention-extension"
 import { BusinessFixtures } from "../../preview/business-fixtures"
 
 function createSamplePendingFiles(variant: "mixed" | "ratios"): PendingFile[] {

@@ -3,7 +3,7 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityMessageRea
 import { communityKeys } from "@/lib/query-keys"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { messageResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
-import { writeCommunityProfilePatches, communityUserProfilePatch } from "@/lib/community/profile-seed"
+import { writeCommunityProfilePatches, communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import { ingestMessages, retireCommunityChannelReading } from "@/lib/community-db/sync"
 import { findCachedMessage, messageQueryFn, prefetchCommunityMessage, prefetchCommunityLatestMessage } from "./use-message"
 

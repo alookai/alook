@@ -10,7 +10,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { retireCommunityChannelReading } from "@/lib/community-db/sync"
 import { ApiError } from "@/lib/errors"
 import { COMMUNITY_CONVERSATION_ANCHOR_MISSING } from "@alook/shared"
-import { ConversationReadTimeoutError } from "@/lib/community/conversation-read"
+import { ConversationReadTimeoutError } from "@/lib/community/navigation/conversation-read"
 import { useMessages, useDmMessages } from "./use-messages"
 
 const load = vi.hoisted(() => vi.fn())

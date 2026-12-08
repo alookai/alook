@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useSyncExternalStore, type RefObject } from "react"
-import { isDarkShareTheme } from "@/lib/community/share-sticker-frame"
+import { isDarkShareTheme } from "@/lib/community/media/share-sticker-frame"
 
 export type ShareStickerFrameSize = Readonly<{
   width: number

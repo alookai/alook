@@ -17,13 +17,13 @@ import {
   formatCodeLanguageLabel,
   resolveCodeFenceLanguage,
   type ShikiLanguage,
-} from "@/lib/community/attachment-presentation"
+} from "@/lib/community/media/attachment-presentation"
 import {
   highlightCode,
   MAX_CODE_HIGHLIGHT_LINES,
   type CodeHighlightResult,
   type CodeToken,
-} from "@/lib/community/code-highlight"
+} from "@/lib/community/messages/code-highlight"
 import { tid } from "@/lib/community/testids"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"

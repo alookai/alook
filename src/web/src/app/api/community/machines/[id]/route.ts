@@ -8,7 +8,7 @@ import type { CommunityWsEvent } from "@alook/shared"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { broadcastToUserSafe, fanOutToServerMembers } from "@/lib/community/server/fanout.server"
-import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/machine-disconnect"
+import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/bots/machine-disconnect"
 import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
 import { buildBotAvatarKey, isOwnedBotAvatarObjectKey } from "@/lib/community/storage"
 

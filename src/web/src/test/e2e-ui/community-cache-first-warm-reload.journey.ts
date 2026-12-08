@@ -13,7 +13,7 @@ import { expect, test, type CaseActors } from "./_fixtures/case-fixture"
 import { gotoAfterUserWsAuth } from "./_fixtures/actions"
 import { holdRoute } from "./_fixtures/held-route"
 import { waitForCommittedGeometry, waitForStableTail } from "./_fixtures/message-scroll-characterization"
-import type { MessageWindowData } from "@/lib/community/message-window"
+import type { MessageWindowData } from "@/lib/community/messages/message-window"
 
 import { tid } from "./_fixtures/testids"
 import type { CaseResources } from "./_fixtures/case-fixture"

@@ -4,7 +4,7 @@ import { act } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { ServerRail, ServerRailPending, ServerRailSkeleton } from "./server-rail"
 import { tid } from "@/lib/community/testids"
-import type { RailInstruction } from "@/lib/community/server-rail-model"
+import type { RailInstruction } from "@/lib/community/navigation/server-rail-model"
 import { resolveServerRailOverlayAction } from "./server-rail-actions"
 
 const mocks = vi.hoisted(() => ({

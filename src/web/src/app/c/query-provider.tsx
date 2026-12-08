@@ -34,14 +34,14 @@ import { bindAccountLocalStorageOwner } from "@/lib/community/account-local-stor
 import {
   queuePendingMobileSystemNotificationUnregistration,
   suspendMobileSystemNotificationRegistration,
-} from "@/lib/community/mobile-system-notification"
+} from "@/lib/community/notifications/mobile-system-notification"
 import { registerBusinessSchemaOwner } from "@/lib/business-schema-lifecycle"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { discardCommunityRestoreReplacements, restoreCommunityCollections } from "@/lib/community-db/sync"
-import { restoreConversationDisplayWindows } from "@/lib/community/restored-conversation-window"
+import { restoreConversationDisplayWindows } from "@/lib/community/navigation/restored-conversation-window"
 import { cacheTransaction } from "@/lib/query-cache-store"
-import { warmHtmlPreviewMemoryHeights } from "@/lib/community/html-preview-height-cache"
-import { warmVideoMemoryDimensions } from "@/lib/community/video-preview-cache"
+import { warmHtmlPreviewMemoryHeights } from "@/lib/community/media/html-preview-height-cache"
+import { warmVideoMemoryDimensions } from "@/lib/community/media/video-preview-cache"
 
 function createRestoreGate() {
   let release!: () => void

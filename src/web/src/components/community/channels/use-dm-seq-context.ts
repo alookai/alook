@@ -2,8 +2,8 @@
 
 import { useEffect } from "react"
 import { usePathname, useSearchParams } from "next/navigation"
-import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
-import { dmHref, removeCommunityParam } from "@/lib/community/community-route"
+import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
+import { dmHref, removeCommunityParam } from "@/lib/community/navigation/community-route"
 
 export function useDmSeqContext({
   dmId,

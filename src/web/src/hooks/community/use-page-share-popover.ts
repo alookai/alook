@@ -6,7 +6,7 @@ import {
   fetchPageShareState,
   updatePageShareState,
   type PageShareState,
-} from "@/lib/community/open-artifact"
+} from "@/lib/community/media/open-artifact"
 
 export function usePageSharePopover(pageId: string) {
   const [open, setOpen] = useState(false)

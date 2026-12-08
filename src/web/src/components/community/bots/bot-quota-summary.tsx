@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { runtimeLabel } from "@/lib/community/runtime-label"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { timeAgo } from "@/lib/time"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"

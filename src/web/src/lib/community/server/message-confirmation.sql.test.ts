@@ -3,7 +3,7 @@ import { NextRequest } from "next/server"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, CommunityMessagePostedSchema, queries } from "@alook/shared"
 import type { CommunityActorHandler } from "@/lib/middleware/community-actor"
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
-import { projectPostedMessage } from "../message-wire"
+import { projectPostedMessage } from "../messages/message-wire"
 
 const state = vi.hoisted(() => ({ db: null as unknown, dispatch: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getDb: () => state.db, getPrimaryDb: () => state.db }))

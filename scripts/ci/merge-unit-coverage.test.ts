@@ -92,7 +92,7 @@ describe("mergeIstanbulCoverageReports", () => {
   })
 
   it("merges location-aligned statements and branches when shards differ in branch IDs or environment-specific branches", () => {
-    const path = "/repo/src/web/src/lib/community/desktop-system-notification.ts"
+    const path = "/repo/src/web/src/lib/community/notifications/desktop-system-notification.ts"
     const locA = { start: { line: 10, column: 2 }, end: { line: 10, column: 20 } }
     const locB = { start: { line: 15, column: 2 }, end: { line: 15, column: 25 } }
     const locC = { start: { line: 20, column: 2 }, end: { line: 20, column: 30 } }

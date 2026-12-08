@@ -8,7 +8,7 @@ import type {
   conversationEntryOptions,
   currentConversationReadState,
   findConversationDisplayWindow,
-} from "@/lib/community/conversation-entry"
+} from "@/lib/community/navigation/conversation-entry"
 import type { ChannelRow } from "@/lib/community-db/schema"
 
 export type ConversationIntent = { href: string; resume?: boolean } | null | undefined

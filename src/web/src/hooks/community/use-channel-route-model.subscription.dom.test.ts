@@ -48,11 +48,11 @@ vi.mock("./use-community-ws", () => ({
   communityWsUnsubscribe: (...args: unknown[]) => mocks.unsubscribe(...args),
 }))
 vi.mock("@/lib/api/client", () => ({ toastApiError: vi.fn(), apiFetch: (...args: unknown[]) => mocks.load(...args) }))
-vi.mock("@/lib/community/last-channel", () => ({
+vi.mock("@/lib/community/navigation/last-channel", () => ({
   getLastChannel: () => mocks.lastChannel,
   clearLastChannel: (...args: unknown[]) => mocks.clearLastChannel(...args),
 }))
-vi.mock("@/lib/community/last-community-route", () => ({
+vi.mock("@/lib/community/navigation/last-community-route", () => ({
   COMMUNITY_COLD_ENTRY_FALLBACK: "/c/me/machines",
   consumeCommunityColdEntryFailure: (...args: unknown[]) => mocks.consumeColdEntryFailure(...args),
 }))

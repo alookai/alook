@@ -10,8 +10,8 @@ import { conversationEntryFixture, seedConversationEntry } from "@/test/conversa
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { installMessageScrollFixture, restoreMessageScrollFixture, resize, scrollFixture } from "@/test/message-scroll-fixture"
 import { useCommunityNavigationController } from "./use-community-navigation-controller"
-import { normalizeCommunityHref } from "@/lib/community/community-route"
-import { resolveCommunityLandingHref } from "@/lib/community/last-channel"
+import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
+import { resolveCommunityLandingHref } from "@/lib/community/navigation/last-channel"
 import { disposeReadCoordinator, getLocalReadingPosition } from "@/hooks/community/read-coordinator"
 import { disposeAccountReadStateReconciliation } from "@/lib/community/ws/read-state-reconciliation"
 
@@ -27,7 +27,7 @@ vi.mock("@/hooks/community/use-servers", () => ({ useServer: () => ({ server: nu
 vi.mock("@/components/community/members/channel-member-view-model", () => ({ useChannelMemberViewModel: () => ({ composerMembers: [], composerMentionCandidates: [], memberPanelProps: {}, manageMembersDialog: null, resolveUserName: (id: string) => id, myRole: "member" }) }))
 vi.mock("@/hooks/community/use-notification-settings", () => ({ useNotificationSettings: () => ({ channel: {} }) }))
 vi.mock("@/hooks/community/use-native-system-notifications", () => ({ useNativeSystemNotificationConversationDismissal: (...args: unknown[]) => mocks.dismiss(...args) }))
-vi.mock("@/lib/community/last-community-route", async original => ({ ...await original<typeof import("@/lib/community/last-community-route")>(), commitCommunityChannelRoute: (...args: unknown[]) => mocks.memory(...args) }))
+vi.mock("@/lib/community/navigation/last-community-route", async original => ({ ...await original<typeof import("@/lib/community/navigation/last-community-route")>(), commitCommunityChannelRoute: (...args: unknown[]) => mocks.memory(...args) }))
 vi.mock("@/hooks/community/use-channel-message-feed", async original => {
   const actual = await original<typeof import("@/hooks/community/use-channel-message-feed")>()
   return {...actual, useChannelMessageFeed: (options: Parameters<typeof actual.useChannelMessageFeed>[0]) => {

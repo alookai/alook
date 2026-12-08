@@ -8,7 +8,7 @@ import {
   scheduleSourceMessageQueryOptions,
   type ScheduleBoundMessageState,
   type ScheduleSourceMessageTarget,
-} from "@/lib/community/schedule"
+} from "@/lib/community/bots/schedule"
 
 const SCHEDULE_STALE_TIME_MS = 30_000
 

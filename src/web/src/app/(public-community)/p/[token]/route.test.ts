@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-import { OPEN_ARTIFACT_SANDBOX } from "@/lib/community/open-artifact-policy"
+import { OPEN_ARTIFACT_SANDBOX } from "@/lib/community/media/open-artifact-policy"
 import { tid } from "@/lib/community/testids"
 
 const mocks = vi.hoisted(() => ({

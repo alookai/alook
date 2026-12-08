@@ -15,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Slider, SliderControl, SliderTrack, SliderRange, SliderThumb } from "@/components/ui/slider"
 import { ICON_CROP_MIN_ZOOM, ICON_CROP_MAX_ZOOM, ICON_CROP_OUTPUT_SIZE } from "@alook/shared"
-import { getCroppedIconBlob, buildCroppedIconFile } from "@/lib/community/image-crop"
+import { getCroppedIconBlob, buildCroppedIconFile } from "@/lib/community/media/image-crop"
 
 /**
  * Shared crop/zoom dialog for server icons (square) and user/bot avatars

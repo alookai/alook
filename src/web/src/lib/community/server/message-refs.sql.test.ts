@@ -3,9 +3,9 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/share
 import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 import { resolveChannelRefTarget } from "./channel-ref-target.server"
 import { readCommunityConversationEntry } from "./conversation-entry.server"
-import { resolveMessageTarget } from "../message-door"
+import { resolveMessageTarget } from "../messages/message-door"
 import { readCommunityMessageWindow } from "./message-window.server"
-import { parseCommunityMessageWindow } from "../messages"
+import { parseCommunityMessageWindow } from "../messages/messages"
 import { writeCommunityConversationEntryRead, writeCommunityMessagesRead } from "./read-contract.server"
 import { decodeCommunityReadResponse } from "../read-response"
 

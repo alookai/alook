@@ -6,7 +6,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { OfficialServerBadge } from "../official-server-badge"
 import { CommunityNavigationLink } from "../shell/community-navigation-link"
-import { channelHref } from "@/lib/community/community-route"
+import { channelHref } from "@/lib/community/navigation/community-route"
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type ComponentProps, type MouseEvent } from "react"
 import { Link2, Settings, Users, Bell, ChevronDown, UserPlus, Plus } from "@/components/icons/lucide";
 import { CommunityDndProvider, useCommunityDndScrolling } from "../community-dnd"
@@ -30,7 +30,7 @@ import type { SettingsSection } from "@/components/community/settings/settings-t
 import type { ChannelType } from "@alook/shared"
 import { tid } from "@/lib/community/testids"
 import type { ForumSidebarThread } from "@/hooks/community/use-forum-sidebar-threads"
-import { selectUnreadPresentation } from "@/hooks/community/unread-presentation"
+import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
 import { ChannelUnreadIndicator } from "./channel-unread-indicator"
 import { ChannelRowFollowingBots } from "./channel-following-bots"
 import { ForumPostCountsStatus } from "./forum-post-count"

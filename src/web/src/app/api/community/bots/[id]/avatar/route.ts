@@ -5,7 +5,7 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { getConditionalMediaResponse } from "@/lib/community/r2-conditional-media"
+import { getConditionalMediaResponse } from "@/lib/community/media/r2-conditional-media"
 import { handleBotAvatarUpload } from "@/lib/community/server/upload.server"
 import {
   ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,

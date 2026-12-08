@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, type RefObject } from "react"
-import type { MessageRequest } from "@/lib/community/message-position"
+import type { MessageRequest } from "@/lib/community/messages/message-position"
 
 export function useNeighborhoodPageTrigger({
   scrollRef,

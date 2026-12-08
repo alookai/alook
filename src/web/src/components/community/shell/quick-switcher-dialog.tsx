@@ -33,15 +33,15 @@ import {
   useDmProjection,
   useOptionalCommunityDbRegistry,
 } from "@/lib/community-db/projections"
-import { avatarInitial } from "@/lib/community/avatar"
-import { channelHref, dmHref, serverRootHref } from "@/lib/community/community-route"
+import { avatarInitial } from "@/lib/community/media/avatar"
+import { channelHref, dmHref, serverRootHref } from "@/lib/community/navigation/community-route"
 import {
   canonicalCommunityLeafPathname,
   getRecentCommunityRoutes,
   recentCommunityRoutesKey,
   recordRecentCommunityRoute,
-} from "@/lib/community/last-community-route"
-import { readNavigationMemory, subscribeNavigationMemory } from "@/lib/community/navigation-memory"
+} from "@/lib/community/navigation/last-community-route"
+import { readNavigationMemory, subscribeNavigationMemory } from "@/lib/community/navigation/navigation-memory"
 import type { GroupDmMemberPreview } from "@/lib/community/models/people"
 import { cn } from "@/lib/utils"
 import styles from "./quick-switcher-dialog.module.css"

@@ -5,7 +5,7 @@ import {
   releaseVersionGte,
 } from "@alook/shared"
 import { getDb } from "@/lib/db"
-import { pushMachineUpdate } from "@/lib/community/bot-push"
+import { pushMachineUpdate } from "@/lib/community/bots/bot-push"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 

@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react"
 import { AppSurface } from "@/components/ui/app-surface"
-import { resolveCommunityModulePlan } from "@/lib/community/community-route"
+import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { tid } from "@/lib/community/testids"
 import { Shell } from "./shell"
 import { UnresolvedMainSkeleton } from "./unresolved-main-skeleton"

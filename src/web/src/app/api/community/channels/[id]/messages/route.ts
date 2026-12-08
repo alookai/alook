@@ -4,11 +4,11 @@ import { NextRequest, NextResponse } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { parseCommunityMessageWindow } from "@/lib/community/messages"
+import { parseCommunityMessageWindow } from "@/lib/community/messages/messages"
 import { readCommunityMessageWindow } from "@/lib/community/server/message-window.server"
 import { readCommunityConversationEntry } from "@/lib/community/server/conversation-entry.server"
 import { writeCommunityMessagesRead, writeCommunityConversationEntryRead } from "@/lib/community/server/read-contract.server"
-import { resolveMessageTarget } from "@/lib/community/message-door"
+import { resolveMessageTarget } from "@/lib/community/messages/message-door"
 import { handleHumanSend, handleBotSend } from "@/lib/community/server/message-send.server"
 
 // A bot addresses by ref-in-body; the path `[id]` is then a placeholder

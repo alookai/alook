@@ -8,7 +8,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { forumConversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { useForumFeed } from "./use-forum-feed"
 import { useUpdatePostTags } from "./mutations/forum"
-import type { ForumFeedTransportPage } from "@/lib/community/forum-feed-window"
+import type { ForumFeedTransportPage } from "@/lib/community/channels/forum-feed-window"
 import { communityKeys } from "@/lib/query-keys"
 
 const api = vi.hoisted(() => vi.fn())

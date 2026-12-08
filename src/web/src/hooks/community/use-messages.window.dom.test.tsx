@@ -7,7 +7,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { conversationEntryFixture as fixture, conversationEntryTarget as target } from "@/test/conversation-entry-fixtures"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { communityKeys } from "@/lib/query-keys"
-import { ConversationReadTimeoutError } from "@/lib/community/conversation-read"
+import { ConversationReadTimeoutError } from "@/lib/community/navigation/conversation-read"
 import { useMessages } from "./use-messages"
 import type { MessagesPage } from "@/lib/community/models/message"
 

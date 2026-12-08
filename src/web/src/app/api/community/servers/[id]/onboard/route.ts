@@ -11,7 +11,7 @@ import {
   WS_EVENTS,
 } from "@alook/shared"
 
-import { pushBotEventToMachine } from "@/lib/community/bot-push"
+import { pushBotEventToMachine } from "@/lib/community/bots/bot-push"
 import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 import { createCommunityMessage } from "@/lib/community/server/message-handler.server"
 import { ensureBotServerMember } from "@/lib/community/server/server-bot-join.server"

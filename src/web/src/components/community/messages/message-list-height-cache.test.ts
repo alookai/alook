@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
-import type { FlatItem } from "@/lib/community/message-list-items"
+import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import {
   clearMessageListHeightCache,
   estimateFlatItemSize,

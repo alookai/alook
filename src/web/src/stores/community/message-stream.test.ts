@@ -2,8 +2,8 @@
 import { createMessageStreamStore } from "./message-stream"
 const nativeStore = createMessageStreamStore()
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { MessageStreamScope } from "@/lib/community/message-stream"
-import { emptyMessageOverlay } from "@/lib/community/message-stream"
+import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
+import { emptyMessageOverlay } from "@/lib/community/messages/message-stream"
 const getMessageOverlay = (scope: MessageStreamScope) => nativeStore.get().entries.get(`${scope.kind}:${scope.id}`)?.state ?? emptyMessageOverlay()
 
 const channel = (id: string, serverId = "s1"): MessageStreamScope => ({ kind: "channel", id, serverId })

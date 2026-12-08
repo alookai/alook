@@ -36,9 +36,9 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
 
 // Presence is a bulk ws-do fan-out — mock the helper so the route test stays
 // unit-scoped. The set it returns drives each member's `online` boolean.
-vi.mock("@/lib/community/member-presence", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/community/member-presence")>(
-    "@/lib/community/member-presence",
+vi.mock("@/lib/community/social/member-presence", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/community/social/member-presence")>(
+    "@/lib/community/social/member-presence",
   )
   return {
     ...actual,

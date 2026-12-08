@@ -31,7 +31,7 @@ import { syncResendSignupContact } from "./resend-contacts"
 import {
   notificationDeviceInstallationIdSchema,
   PUSH_INSTALLATION_ID_HEADER,
-} from "@/lib/community/notification-device-schema"
+} from "@/lib/community/notifications/notification-device-schema"
 
 
 const log = createLogger({ service: "auth" })

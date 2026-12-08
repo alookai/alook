@@ -12,13 +12,13 @@ import { MentionRow } from "@/components/community/messages/composer-suggestion-
 import { ComposerPreview } from "@/components/community/messages/composer-preview";
 import { Message } from "@/components/community/messages/message";
 import { TypingIndicator } from "@/components/community/messages/typing-indicator";
-import type { MentionItem } from "@/lib/community/mention-extension";
+import type { MentionItem } from "@/lib/community/messages/mention-extension";
 import type { ForumThread, RenderMsg } from "@/lib/community/models/message";
 import type { Category } from "@/lib/community/models/navigation";
 import type { CommunityProfile, Member } from "@/lib/community/models/people";
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview";
-import { COMPOSER_ACCESSORY_ROW_HEIGHT_PX } from "@/lib/community/conversation-layout";
-import { MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/message-list-items";
+import { COMPOSER_ACCESSORY_ROW_HEIGHT_PX } from "@/lib/community/navigation/conversation-layout";
+import { MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/community/messages/message-list-items";
 import type { CSSProperties } from "react";
 import { DeferredDemo } from "./deferred-demo";
 import { TutorialServerShell } from "./server-demo";

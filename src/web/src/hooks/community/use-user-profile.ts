@@ -6,7 +6,7 @@ import { parseCommunityUserCardRead, type CommunityUserCardRead } from "@alook/s
 import { apiFetch } from "@/lib/api/client"
 import type { QueryFunctionContext } from "@tanstack/react-query"
 
-import { retireCommunityProfile } from "@/lib/community/profile-seed"
+import { retireCommunityProfile } from "@/lib/community/social/profile-seed"
 import { ApiError } from "@/lib/errors"
 import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 

@@ -1,7 +1,7 @@
 import { resourceBundleFixture } from "@/test/community-resource-fixtures"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
-import { currentConversationReadState } from "@/lib/community/conversation-entry"
+import { currentConversationReadState } from "@/lib/community/navigation/conversation-entry"
 import { captureCommunityLiveSnapshotToken, ingestReadStateSnapshot, publishCommunityConversationReadState } from "@/lib/community-db/sync"
 import { communityKeys } from "@/lib/query-keys"
 import { dispatchCommunityWsEvent } from "./registry"

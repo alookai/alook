@@ -14,7 +14,7 @@ import {
   type CommunityServerResource,
   type Database,
 } from "@alook/shared"
-import { parseChannelRefDestination, type ChannelRefResources, type ChannelRefTarget } from "../channel-ref"
+import { parseChannelRefDestination, type ChannelRefResources, type ChannelRefTarget } from "../messages/channel-ref"
 import { requireChannelAccess } from "./permissions.server"
 import { resolveTargetForMember } from "./resolve-ref.server"
 import { serverIconUrl } from "../storage"

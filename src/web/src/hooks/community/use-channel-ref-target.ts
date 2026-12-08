@@ -11,13 +11,13 @@ import {
   type ChannelRefAccessState,
   type ChannelRefResources,
   type ChannelRefTarget,
-} from "@/lib/community/channel-ref"
+} from "@/lib/community/messages/channel-ref"
 import {
   isChannelRefPointersKey,
   pruneChannelRefPointers,
   readLiveChannelRefTarget,
   resolveChannelRefFromCommunityDb,
-} from "@/lib/community/channel-ref-pointers"
+} from "@/lib/community/messages/channel-ref-pointers"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import {
   captureCommunityLiveSnapshotToken,

@@ -47,7 +47,7 @@ vi.mock("@alook/shared", async (importOriginal) => {
 })
 
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: mocks.checkRateLimit }))
-vi.mock("../message-door", () => ({ resolveMessageTarget: mocks.resolveMessageTarget }))
+vi.mock("../messages/message-door", () => ({ resolveMessageTarget: mocks.resolveMessageTarget }))
 vi.mock("./message-handler.server", () => ({
   createCommunityMessage: mocks.createCommunityMessage,
   getCommunityMessageReplay: mocks.getCommunityMessageReplay,

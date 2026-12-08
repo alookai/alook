@@ -2,14 +2,14 @@ import React from "react"
 import { act, fireEvent, waitFor } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { CodeHighlightResult } from "@/lib/community/code-highlight"
+import type { CodeHighlightResult } from "@/lib/community/messages/code-highlight"
 import { tid } from "@/lib/community/testids"
 import { CodePreview } from "./code-preview"
 import { CodeBlockSheetBody } from "./code-block-sheet"
 
 const highlightCodeMock = vi.hoisted(() => vi.fn())
 
-vi.mock("@/lib/community/code-highlight", () => ({
+vi.mock("@/lib/community/messages/code-highlight", () => ({
   MAX_CODE_HIGHLIGHT_LINES: 2_000,
   highlightCode: highlightCodeMock,
 }))

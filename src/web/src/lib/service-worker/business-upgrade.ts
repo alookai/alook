@@ -1,6 +1,6 @@
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared/business-schema-version"
-import { resolveCommunityModulePlan } from "../community/community-route"
-import { isCommunityApplicationPath } from "../community/application-route"
+import { resolveCommunityModulePlan } from "../community/navigation/community-route"
+import { isCommunityApplicationPath } from "../community/navigation/application-route"
 import { WEB_BUILD_ID } from "../web-build"
 
 export const BUSINESS_UPDATE_MARKER = "__alook_schema_update"

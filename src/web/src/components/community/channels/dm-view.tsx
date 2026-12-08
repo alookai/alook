@@ -6,15 +6,15 @@ import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQueryClient } from "@tanstack/react-query"
 import { usePathname, useSearchParams } from "next/navigation"
-import { parsePositiveSeqParam } from "@/lib/community/messages"
+import { parsePositiveSeqParam } from "@/lib/community/messages/messages"
 import { deriveThreadName, messagePreviewText, type MentionType } from "@alook/shared"
-import { dmHref } from "@/lib/community/community-route"
+import { dmHref } from "@/lib/community/navigation/community-route"
 import {
   buildTextSelectionQuote,
   formatQuoteSourceRef,
   type BlockQuotePayload,
   type QuoteChipJumpTarget,
-} from "@/lib/community/message-selection-quote"
+} from "@/lib/community/messages/message-selection-quote"
 
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
@@ -50,8 +50,8 @@ import {
 } from "@/stores/community"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import { tid } from "@/lib/community/testids"
-import { readCommunityProfile } from "@/lib/community/profile-read"
-import { makeUserNameResolver } from "@/lib/community/display-name"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
+import { makeUserNameResolver } from "@/lib/community/social/display-name"
 import { useDms } from "@/hooks/community/use-dms"
 import { useFriends } from "@/hooks/community/use-friends"
 import { useDmMessages } from "@/hooks/community/use-messages"
@@ -60,7 +60,7 @@ import { useMessageUnreadCount } from "@/hooks/community/use-message-unread-coun
 import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useChannelRefDirectory } from "@/hooks/community/use-channel-ref-directory"
-import { toChannelRefCandidate } from "@/lib/community/channel-ref-extension"
+import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
 import {
   useAddReactionApi,
   useCreateThread,
@@ -86,7 +86,7 @@ import {
   useCanonicalCommunityProfile, useChannelRosterRows, useRouteChannelProjection,
 } from "@/lib/community-db/projections"
 import { useNativeSystemNotificationConversationDismissal } from "@/hooks/community/use-native-system-notifications"
-import { commitCommunityChannelRoute } from "@/lib/community/last-community-route"
+import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
 import { useChannelMetadata } from "@/hooks/community/use-channel-metadata"
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 import { useDmSeqContext } from "./use-dm-seq-context"

@@ -9,7 +9,7 @@ import { ChannelDndScope, ChannelDropContainer } from "./channels/channel-dnd"
 import { SortableChannel } from "./channels/sortable-channel"
 import { SortableCategory } from "./channels/sortable-category"
 import { useChannelTree, type ChannelTreeDrop } from "./channels/use-channel-tree"
-import type { RailInstruction } from "@/lib/community/server-rail-model"
+import type { RailInstruction } from "@/lib/community/navigation/server-rail-model"
 import { tid } from "@/lib/community/testids"
 
 type Kind = "server" | "channel" | "category"

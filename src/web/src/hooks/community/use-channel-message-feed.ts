@@ -2,7 +2,7 @@
 
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { isConversationAccessError } from "@/lib/community/conversation-read"
+import { isConversationAccessError } from "@/lib/community/navigation/conversation-read"
 import { useMessageUnreadCount } from "./use-message-unread-count"
 import { useTimelineReadObserver } from "./use-read-observer"
 import { useMessages } from "./use-messages"

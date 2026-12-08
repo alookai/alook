@@ -4,7 +4,7 @@ import { act, fireEvent, mockElementGeometry, screen, waitFor } from "@/test/rea
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { CommunityRouteContext, type CommunityNavigationController } from "@/contexts/community/route-frame"
 import { MobilePageBackContext, type MobilePageBack } from "@/contexts/community/mobile-page-back"
-import { normalizeCommunityHref } from "@/lib/community/community-route"
+import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import { requestNativeBack } from "@/components/ui/native-back-layer"
 import { MobilePage } from "./mobile-page"
 import { MobilePageMotionContext } from "@/contexts/community/mobile-page-motion"

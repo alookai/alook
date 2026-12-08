@@ -1,7 +1,7 @@
 "use client"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 import { FORUM_SIDEBAR_MAX_PER_PARENT, FORUM_SIDEBAR_ACTIVE_WITHIN, FORUM_SIDEBAR_ACTIVITY_WINDOW_MS as SIDEBAR_ACTIVITY_WINDOW_MS, BUSINESS_SCHEMA_VERSION } from "@alook/shared"
-import { getServerDirectoryWindow } from "@/lib/community/server-directory-window"
+import { getServerDirectoryWindow } from "@/lib/community/channels/server-directory-window"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useMountedClock } from "@/hooks/use-mounted-clock"
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -37,8 +37,8 @@ type CommunityForumSidebarChannel,
 type CommunityForumSidebarOpener,
 } from "@/lib/community-db/sync"
 import { supportsSidebarThreads, forumSidebarActivityAt, forumSidebarCandidates, resolveSidebarThreadTitle, viewerNotifyChannelIds, compareForumSidebarThreads as compareThreads,
-  type ForumSidebarThread } from "@/lib/community/forum-sidebar"
-export type { ForumSidebarThread } from "@/lib/community/forum-sidebar"
+  type ForumSidebarThread } from "@/lib/community/channels/forum-sidebar"
+export type { ForumSidebarThread } from "@/lib/community/channels/forum-sidebar"
 
 export type SidebarThreadEnvelope = CommunityForumSidebarEnvelope
 

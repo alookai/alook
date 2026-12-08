@@ -1,7 +1,7 @@
 "use client"
 
 import { useLayoutEffect, useRef, type RefObject } from "react"
-import { playMessageArrivalMotion } from "@/lib/community/message-arrival-motion"
+import { playMessageArrivalMotion } from "@/lib/community/messages/message-arrival-motion"
 
 type InboxArrivalSnapshot = {
   channelId: string

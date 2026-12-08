@@ -7,4 +7,4 @@ export type {
   ScheduleRecurrenceSummary,
   ScheduleSourceMessageView,
   ScheduleViewMode,
-} from "@/lib/community/schedule"
+} from "@/lib/community/bots/schedule"

@@ -1,13 +1,13 @@
 "use client"
 
-import { getServerDirectoryWindow } from "@/lib/community/server-directory-window"
+import { getServerDirectoryWindow } from "@/lib/community/channels/server-directory-window"
 import { useCallback, useRef, useSyncExternalStore } from "react"
 import type { Breakpoint } from "@/hooks/use-mobile"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { lastChannelKey, resolveCommunityLandingHref } from "@/lib/community/last-channel"
-import { lastMeLocationKey } from "@/lib/community/last-me-location"
-import { readNavigationMemory, subscribeNavigationMemory } from "@/lib/community/navigation-memory"
+import { lastChannelKey, resolveCommunityLandingHref } from "@/lib/community/navigation/last-channel"
+import { lastMeLocationKey } from "@/lib/community/navigation/last-me-location"
+import { readNavigationMemory, subscribeNavigationMemory } from "@/lib/community/navigation/navigation-memory"
 
 type RailHrefsSnapshot = { homeHref: string; serverHrefs: Record<string, string> }
 

@@ -15,7 +15,7 @@ import { useAuthorMentionInsertion } from "@/components/community/messages/use-a
 import {
   MessageChannelController,
 } from "@/components/community/messages/message-channel-controller"
-import type { ComposerQuoteInput } from "@/lib/community/message-selection-quote"
+import type { ComposerQuoteInput } from "@/lib/community/messages/message-selection-quote"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"

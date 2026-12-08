@@ -1,7 +1,7 @@
 import { communityKeys } from "@/lib/query-keys"
 import { isSidebarFollowingBotsKey } from "@/hooks/community/use-channel-following-bots"
 import type { CommunityWsProjectionTransaction } from "./projection-transaction"
-import { channelRefTargetAffected, type ChannelRefTarget } from "@/lib/community/channel-ref"
+import { channelRefTargetAffected, type ChannelRefTarget } from "@/lib/community/messages/channel-ref"
 
 type ReferenceScope = { serverId?: string | null; channelId?: string }
 

@@ -1,4 +1,4 @@
-import { ShareImageSessionError } from "@/lib/community/share-image-session"
+import { ShareImageSessionError } from "@/lib/community/media/share-image-session"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Blob as NodeBlob } from "node:buffer"
 import React from "react"
@@ -29,7 +29,7 @@ const sessionMocks = vi.hoisted(() => ({
 vi.mock("@/lib/community-db/projections", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/community-db/projections")>(),
   useCanonicalProfilesByUserId: () => profileState.map,
 }))
-vi.mock("@/lib/community/share-image-session", () => {
+vi.mock("@/lib/community/media/share-image-session", () => {
   class ShareImageSessionError extends Error {
     constructor(
       readonly stage: "source" | "assets" | "fonts" | "freeze" | "rasterize",

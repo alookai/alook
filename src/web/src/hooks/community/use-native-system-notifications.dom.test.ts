@@ -9,8 +9,8 @@ import {
   useNativeSystemNotificationConversationDismissal,
   useNativeSystemNotifications,
 } from "./use-native-system-notifications"
-import type { DesktopSystemNotificationActivation } from "@/lib/community/system-notification-route"
-import { createNativeSystemNotificationDismissalQueue } from "@/lib/community/native-system-notification-dismissal"
+import type { DesktopSystemNotificationActivation } from "@/lib/community/notifications/system-notification-route"
+import { createNativeSystemNotificationDismissalQueue } from "@/lib/community/notifications/native-system-notification-dismissal"
 import { conversationEntryFixture, dmConversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 
@@ -47,9 +47,9 @@ vi.mock("@alook/shared", async () => {
     isMobile: () => hookMocks.mobile,
   }
 })
-vi.mock("@/lib/community/desktop-system-notification", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/community/desktop-system-notification")>(
-    "@/lib/community/desktop-system-notification",
+vi.mock("@/lib/community/notifications/desktop-system-notification", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/community/notifications/desktop-system-notification")>(
+    "@/lib/community/notifications/desktop-system-notification",
   )
   return {
     ...actual,
@@ -61,15 +61,15 @@ vi.mock("@/lib/community/desktop-system-notification", async () => {
     dismissDesktopSystemNotificationConversation: hookMocks.dismissConversation,
   }
 })
-vi.mock("@/lib/community/system-notification-route", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/community/system-notification-route")>(
-    "@/lib/community/system-notification-route",
+vi.mock("@/lib/community/notifications/system-notification-route", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/community/notifications/system-notification-route")>(
+    "@/lib/community/notifications/system-notification-route",
   )
   return { ...actual, revalidateDesktopSystemNotificationTarget: hookMocks.revalidate }
 })
-vi.mock("@/lib/community/mobile-system-notification", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/community/mobile-system-notification")>(
-    "@/lib/community/mobile-system-notification",
+vi.mock("@/lib/community/notifications/mobile-system-notification", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/community/notifications/mobile-system-notification")>(
+    "@/lib/community/notifications/mobile-system-notification",
   )
   return {
     ...actual,
@@ -89,7 +89,7 @@ vi.mock("@/lib/community/mobile-system-notification", async () => {
   }
 })
 
-import { normalizeCommunityHref } from "@/lib/community/community-route"
+import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import { CommunityRouteContext, type NativeNotificationConversationConsumer } from "@/components/community/shell/community-route-context"
 import type { CommunityNavigationController } from "@/components/community/shell/use-community-navigation-controller"
 const activation: DesktopSystemNotificationActivation = {

@@ -1,6 +1,6 @@
 "use client"
-import { createNotificationActivationDrain } from "@/lib/community/notification-activation-drain";
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import { createNotificationActivationDrain } from "@/lib/community/notifications/notification-activation-drain";
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react"
 
@@ -11,9 +11,9 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { isAbortError } from "@/lib/errors"
-import { normalizeCommunityHref, resolveCommunityModulePlan, type CommunityCommittedFrame } from "@/lib/community/community-route"
-import { conversationEntryOptions, type ConversationEntryResource } from "@/lib/community/conversation-entry"
-import { cachedConversationNavigationHref } from "@/lib/community/navigation-metadata"
+import { normalizeCommunityHref, resolveCommunityModulePlan, type CommunityCommittedFrame } from "@/lib/community/navigation/community-route"
+import { conversationEntryOptions, type ConversationEntryResource } from "@/lib/community/navigation/conversation-entry"
+import { cachedConversationNavigationHref } from "@/lib/community/navigation/navigation-metadata"
 import { useCommunityRouteFrame, type NativeNotificationConversationConsumer, type CommunityNavigationController } from "@/contexts/community/route-frame"
 import { isDesktop, isMobile } from "@alook/shared"
 import {
@@ -24,12 +24,12 @@ import {
   listenDesktopSystemNotificationActivations,
   peekDesktopSystemNotificationActivation,
   traceNotificationDiagnostic,
-} from "@/lib/community/desktop-system-notification"
+} from "@/lib/community/notifications/desktop-system-notification"
 import {
   systemNotificationHref,
   systemNotificationPathname,
   type DesktopSystemNotificationActivation,
-} from "@/lib/community/system-notification-route"
+} from "@/lib/community/notifications/system-notification-route"
 import {
   ackMobileSystemNotificationActivation,
   acknowledgeMobileSystemNotificationRegistration,
@@ -48,13 +48,13 @@ import {
   requestMobileSystemNotificationPermission,
   resumeMobileSystemNotificationRegistration,
   snapshotMobileSystemNotificationRegistration,
-} from "@/lib/community/mobile-system-notification"
+} from "@/lib/community/notifications/mobile-system-notification"
 import {
   createNativeSystemNotificationConversationDismissalQueue,
   createNativeSystemNotificationDismissalQueue,
   type NativeSystemNotificationConversation,
   type NativeSystemNotificationPlatform,
-} from "@/lib/community/native-system-notification-dismissal"
+} from "@/lib/community/notifications/native-system-notification-dismissal"
 
 export type RequestNativeConversationDismissal = (viewerUserId: string, target: NativeSystemNotificationConversation) => void
 const nativeRetryDelays = [1_000, 5_000, 30_000, 60_000] as const

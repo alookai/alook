@@ -5,8 +5,8 @@ vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return { ...actual, queries: { ...actual.queries, communityFriendship: { ...actual.queries.communityFriendship, hydrateApprovalsForDmMessages: creationMocks.approvals }, communityBotCreation: { hydrateCreationRequestsForDmMessages: creationMocks.hydrate }, communityAttachment: { listByMessageIds: creationMocks.attachments }, communityReaction: { listReactionsByMessageIds: creationMocks.reactions } } }
 })
-import { flattenMessageItems } from "../message-list-items"
-import { presentCanonicalMessage } from "../message-wire"
+import { flattenMessageItems } from "../messages/message-list-items"
+import { presentCanonicalMessage } from "../messages/message-wire"
 import { botCreationFixture } from "@/test/bot-creation-fixtures"
 import { readCommunityMessageResource, mapMessageForApi, mapMessageForWs, type MessagePayloadRow } from "./message-payload.server"
 

@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge"
 import { toast } from "sonner"
 import { copyTextToClipboard } from "@/lib/clipboard"
 import { cn } from "@/lib/utils"
-import { runtimeLabel, visibleRuntimes } from "@/lib/community/runtime-label"
+import { runtimeLabel, visibleRuntimes } from "@/lib/community/bots/runtime-label"
 import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
 
 const chipBase =

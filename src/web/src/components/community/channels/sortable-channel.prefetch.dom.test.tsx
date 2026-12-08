@@ -6,7 +6,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { channelResourceFixture, forumFeedScenarioFixture } from "@/test/community-resource-fixtures"
 import { communityKeys } from "@/lib/query-keys"
-import { forumFeedWindow, normalizeThreadResources, type ForumFeedPage } from "@/lib/community/forum-feed-window"
+import { forumFeedWindow, normalizeThreadResources, type ForumFeedPage } from "@/lib/community/channels/forum-feed-window"
 import {
   captureCommunityLiveSnapshotToken,
   projectCommunityWsEventToDb,

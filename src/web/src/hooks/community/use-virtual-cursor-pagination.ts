@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react"
 import type { VirtualItem } from "@tanstack/react-virtual"
-import type { MessageRequest } from "@/lib/community/message-position"
+import type { MessageRequest } from "@/lib/community/messages/message-position"
 
 export function useVirtualCursorPagination({
   virtualizer, count, enabled = true, hasMore, hasMoreAtStart, isFetching, isError,

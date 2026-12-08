@@ -15,7 +15,7 @@ import { useFolders } from "../use-folders"
 import { useServerRailCommit } from "./server-rail"
 import { ServerRail } from "@/components/community/shell/server-rail"
 import { tid } from "@/lib/community/testids"
-import type { RailInstruction } from "@/lib/community/server-rail-model"
+import type { RailInstruction } from "@/lib/community/navigation/server-rail-model"
 const api = vi.hoisted(() => vi.fn())
 const sdk = vi.hoisted(() => ({ session: { data: { user: { id: "A" } }, isPending: false, error: null } }))
 const ui = vi.hoisted(() => ({ options: null as { onDrop: (instruction: RailInstruction) => void; canStart: () => boolean } | null, announce: vi.fn(), frames: [] as FrameRequestCallback[] }))

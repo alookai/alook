@@ -4,7 +4,7 @@ import { CommunityModuleRouteContext, useCommunityRouter } from "@/contexts/comm
 import { useContext, useEffect } from "react"
 import { CommunityPendingFrame } from "@/components/community/shell/community-pending-frame"
 import { useCurrentUser } from "@/contexts/community/current-user"
-import { resolveCommunityColdEntryDestination } from "@/lib/community/last-community-route"
+import { resolveCommunityColdEntryDestination } from "@/lib/community/navigation/last-community-route"
 
 export default function CommunityIndex() {
   const router = useCommunityRouter()

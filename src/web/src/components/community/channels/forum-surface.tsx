@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useRef } from "react"
-import type { ConversationListScope } from "@/lib/community/conversation-qualification"
+import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import type { NewForumThread } from "./create-forum-thread"
@@ -14,7 +14,7 @@ import { useConversationEntry } from "@/hooks/community/use-conversation-entry"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import { useTimelineReadObserver } from "@/hooks/community/use-read-observer"
 import { useConversationActivity } from "@/contexts/view-activity"
-import { isConversationAccessError } from "@/lib/community/conversation-read"
+import { isConversationAccessError } from "@/lib/community/navigation/conversation-read"
 import { ConversationResolutionErrorFrame } from "./conversation-resolution-error-frame"
 
 type ForumSurfaceProps = {

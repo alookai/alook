@@ -6,7 +6,7 @@ import {
   MessageBlockActionsContext,
   type MessageBlockActionsContextValue,
 } from "./message-block-action-bar"
-import type { BlockQuotePayload } from "@/lib/community/message-selection-quote"
+import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import type { FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 

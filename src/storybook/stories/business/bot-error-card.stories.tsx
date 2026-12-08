@@ -5,7 +5,7 @@ import { Fixtures } from "../../../web/src/app/brand-visual/app-components"
 import { DateDivider, NewDivider } from "../../../web/src/components/community/dividers"
 import { BotErrorCard, BotErrorFoldRow } from "../../../web/src/components/community/messages/bot-error-card"
 import { Message } from "../../../web/src/components/community/messages/message"
-import { flattenMessageItems, MESSAGE_ROW_VERTICAL_PADDING_PX } from "../../../web/src/lib/community/message-list-items"
+import { flattenMessageItems, MESSAGE_ROW_VERTICAL_PADDING_PX } from "../../../web/src/lib/community/messages/message-list-items"
 import type { Msg } from "../../../web/src/lib/community/models/message"
 
 const withModelCard = buildBotErrorEmbed({

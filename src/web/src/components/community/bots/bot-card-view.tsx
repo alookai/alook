@@ -6,8 +6,8 @@ import { Card } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
 import { formatAwakeDuration } from "@/lib/community/format-time"
 import { tid } from "@/lib/community/testids"
-import { runtimeLabel } from "@/lib/community/runtime-label"
-import type { BotSummary } from "@/lib/community/bots"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
+import type { BotSummary } from "@/lib/community/bots/bots"
 import { PresenceStatus } from "../presence-status"
 
 type BotCardData = Pick<BotSummary, "id" | "name" | "image" | "runtime" | "modelName" | "modelObservation" | "lastRefreshContextAt">

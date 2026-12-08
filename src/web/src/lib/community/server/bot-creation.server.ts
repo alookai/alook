@@ -6,8 +6,8 @@ import {
   resolveModelConfig,
   type Database,
 } from "@alook/shared"
-import { pushBotEventToMachine } from "../bot-push"
-import { botGreetingWakePrompt } from "../bot-greeting-prompt"
+import { pushBotEventToMachine } from "../bots/bot-push"
+import { botGreetingWakePrompt } from "../bots/bot-greeting-prompt"
 
 export interface CompleteBotCreationOptions {
   /** Wake each created bot to send one brief greeting in its owner DM. Defaults to true. */

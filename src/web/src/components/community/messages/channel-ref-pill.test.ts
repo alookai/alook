@@ -2,7 +2,7 @@ import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, it, expect } from "vitest"
 import { ChannelPill } from "./inline-marks"
-import { parseChannelRefDestination } from "@/lib/community/channel-ref"
+import { parseChannelRefDestination } from "@/lib/community/messages/channel-ref"
 
 describe("ref destination normalization", () => {
   it("deduplicates message suffixes while keeping their display numbers", () => {

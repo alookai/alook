@@ -7,7 +7,7 @@ import { apiFetch } from "./client"
 import { ApiError, CommunityApiError, CommunityResourceError } from "@/lib/errors"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { conversationEntryFixture, seedConversationEntry } from "@/test/conversation-entry-fixtures"
-import { conversationEntryOptions } from "@/lib/community/conversation-entry"
+import { conversationEntryOptions } from "@/lib/community/navigation/conversation-entry"
 
 beforeEach(() => {
   lifecycle.businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))

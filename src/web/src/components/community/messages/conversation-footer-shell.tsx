@@ -2,12 +2,12 @@
 
 import { useAtom, useCreateAtom, type Atom } from "@tanstack/react-store";
 import { createContext, useCallback, useContext, useMemo, type HTMLAttributes, type ReactNode } from "react"
-import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/conversation-layout"
+import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/navigation/conversation-layout"
 import {
   COMPOSER_ACCESSORY_SLOT,
   CONVERSATION_FOOTER_SLOT,
   SELECTION_FOOTER_SLOT,
-} from "@/lib/community/conversation-dom-contract"
+} from "@/lib/community/navigation/conversation-dom-contract"
 import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { useConversationPresentation } from "@/contexts/view-activity"
 

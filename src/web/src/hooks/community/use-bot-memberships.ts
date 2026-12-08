@@ -2,13 +2,13 @@
 
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { COMMUNITY_BOT_ACTOR_HEADER, type CommunityCliChannelGroup } from "@alook/shared"
-import { extractRefServerHandle } from "@/lib/community/channel-ref"
+import { extractRefServerHandle } from "@/lib/community/messages/channel-ref"
 import { communityKeys } from "@/lib/query-keys"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
-import { beginBotDirectoryRead, captureBotDirectoryCommand, assertBotDirectoryCommandCurrent } from "@/lib/community/bot-directory-read"
-import { retireBotDirectoryScopes } from "@/lib/community/bot-directory-lifecycle"
-import type { BotReadProof } from "@/lib/community/bot-directory-window"
+import { beginBotDirectoryRead, captureBotDirectoryCommand, assertBotDirectoryCommandCurrent } from "@/lib/community/bots/bot-directory-read"
+import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
+import type { BotReadProof } from "@/lib/community/bots/bot-directory-window"
 import { ApiError } from "@/lib/errors"
 import type { Query } from "@tanstack/react-query"
 

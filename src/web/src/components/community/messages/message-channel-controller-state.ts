@@ -1,24 +1,24 @@
 "use client"
 import { createAtom, createStore, useAtom, useCreateAtom } from "@tanstack/react-store";
 import { formatHandle, messagePreviewText } from "@alook/shared"
-import { formatQuoteSourceRef, type QuoteChipJumpTarget } from "@/lib/community/message-selection-quote"
+import { formatQuoteSourceRef, type QuoteChipJumpTarget } from "@/lib/community/messages/message-selection-quote"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useQueryClient } from "@tanstack/react-query"
 
-import { readCommunityProfile } from "@/lib/community/profile-read"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { materializeIntent } from "@/lib/community/message-stream"
-import { presentCanonicalMessage } from "@/lib/community/message-wire"
+import { materializeIntent } from "@/lib/community/messages/message-stream"
+import { presentCanonicalMessage } from "@/lib/community/messages/message-wire"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { usePathname, useSearchParams } from "next/navigation"
-import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
+import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import type { MentionType } from "@alook/shared"
 
 import type { Msg } from "@/lib/community/models/message"
@@ -45,7 +45,7 @@ import {
   acceptChannelMessage,
   runAcceptedMessageIntent,
 } from "./message-channel-controller-send"
-import { channelHref, dmHref, removeCommunityParam } from "@/lib/community/community-route"
+import { channelHref, dmHref, removeCommunityParam } from "@/lib/community/navigation/community-route"
 import { THREAD_OPENER_HANDOFF_PARAM } from "@/hooks/community/thread-opener-read-handoff"
 import type {
   MessageChannelControllerProps,

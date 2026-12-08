@@ -1,6 +1,6 @@
-import { clearPendingComposerDrafts } from "./composer-draft"
-import { lastCommunityRouteKey } from "./last-community-route"
-import { resetNavigationMemoryCache } from "./navigation-memory"
+import { clearPendingComposerDrafts } from "./messages/composer-draft"
+import { lastCommunityRouteKey } from "./navigation/last-community-route"
+import { resetNavigationMemoryCache } from "./navigation/navigation-memory"
 
 export const LOCAL_STORAGE_OWNER_KEY = "community:localStorageOwner"
 

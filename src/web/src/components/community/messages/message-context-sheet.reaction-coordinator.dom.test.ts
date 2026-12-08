@@ -7,7 +7,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { publishCommunityMessages, captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
-import { conversationListScopeKey } from "@/lib/community/conversation-qualification"
+import { conversationListScopeKey } from "@/lib/community/navigation/conversation-qualification"
 import { communityKeys } from "@/lib/query-keys"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 

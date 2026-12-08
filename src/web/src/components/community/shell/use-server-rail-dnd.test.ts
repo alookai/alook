@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { RailState } from "@/lib/community/server-rail-model"
+import type { RailState } from "@/lib/community/navigation/server-rail-model"
 import { railInstructionAt } from "./use-server-rail-dnd"
 
 const railState: RailState = {

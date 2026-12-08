@@ -26,7 +26,7 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable"
 import type { Breakpoint } from "@/hooks/use-mobile"
-import type { CommunitySurface } from "@/lib/community/community-route"
+import type { CommunitySurface } from "@/lib/community/navigation/community-route"
 import { cn } from "@/lib/utils"
 import {
   COMMUNITY_RAIL_WIDTH,

@@ -3,7 +3,7 @@ import {
   OPEN_ARTIFACT_FRAME_ALLOW,
   OPEN_ARTIFACT_HOST_PROTOCOL,
   OPEN_ARTIFACT_SANDBOX,
-} from "../open-artifact-policy"
+} from "../media/open-artifact-policy"
 import { tid } from "../testids"
 
 const ALOOK_HOME_URL = "https://alook.ai"

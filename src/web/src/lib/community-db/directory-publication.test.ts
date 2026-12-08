@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest"
 import { createCommunityDbRegistry, registerCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { ingestMessages, ingestServerDetail, projectCommunityWsEventToDb, completeCommunityPublication } from "./sync"
 import { readCommunityCollectionRow, writeCommunityCollectionChanges } from "./write"
-import { recordServerDirectoryWindow, reconcileExistingServerDirectoryWindows } from "@/lib/community/server-directory-window"
+import { recordServerDirectoryWindow, reconcileExistingServerDirectoryWindows } from "@/lib/community/channels/server-directory-window"
 import { communityKeys } from "@/lib/query-keys"
 import { channelResourceFixture, messageResourceFixture, serverResourceFixture } from "@/test/community-resource-fixtures"
 

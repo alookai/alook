@@ -30,7 +30,7 @@ import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip"
 import { Skeleton } from "@/components/ui/skeleton"
 import { CommunityNavigationLink } from "./community-navigation-link"
-import { serverRootHref } from "@/lib/community/community-route"
+import { serverRootHref } from "@/lib/community/navigation/community-route"
 import { SortableServer } from "./sortable-server"
 import { RailFolder } from "./rail-folder"
 import { ServerRailDragPreview } from "./server-rail-drag-preview"
@@ -45,7 +45,7 @@ import {
   type RailEntity,
   type RailInstruction,
   type RailState,
-} from "@/lib/community/server-rail-model"
+} from "@/lib/community/navigation/server-rail-model"
 import { RailEndDropTarget, RailFolderGapDropTarget, useServerRailDnd } from "./use-server-rail-dnd"
 import { useServerRailCommit } from "@/hooks/community/mutations"
 import { useServerRailActiveTab, type RailActiveTabGeometry } from "@/hooks/community/use-server-rail-active-tab"

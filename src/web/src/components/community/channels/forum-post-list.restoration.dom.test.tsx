@@ -3,7 +3,7 @@ import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { ForumPostList } from "./forum-post-list"
 import type { ForumThread } from "@/lib/community/models/message"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
-import { captureChannelMetadataToken, type ConversationListScope } from "@/lib/community/conversation-qualification"
+import { captureChannelMetadataToken, type ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 import { installMessageScrollFixture, restoreMessageScrollFixture, resize, runFrames, scrollFixture } from "@/test/message-scroll-fixture"
 
 beforeEach(installMessageScrollFixture)

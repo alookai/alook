@@ -6,8 +6,8 @@ import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 import { canonicalUserImage } from "@/lib/community/storage"
-import { isBotActivityActive } from "@/lib/community/bot-activity-status"
-import type { ChannelFollowingBot } from "@/lib/community/bots"
+import { isBotActivityActive } from "@/lib/community/bots/bot-activity-status"
+import type { ChannelFollowingBot } from "@/lib/community/bots/bots"
 
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const channelId = ctx.params?.id

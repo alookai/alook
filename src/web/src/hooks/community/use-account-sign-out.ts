@@ -10,7 +10,7 @@ import { retireCommunityAccount } from "@/lib/community/account-cache-lifecycle"
 import {
   queuePendingMobileSystemNotificationUnregistration,
   suspendMobileSystemNotificationRegistration,
-} from "@/lib/community/mobile-system-notification"
+} from "@/lib/community/notifications/mobile-system-notification"
 
 export function useAccountSignOut() {
   const queryClient = useQueryClient()

@@ -20,7 +20,7 @@ vi.mock("@alook/shared", async (original) => {
     communityReadState: { ...actual.queries.communityReadState, getReadState: m.read },
   } }
 })
-vi.mock("../message-door", () => ({ resolveMessageTarget: m.resolve }))
+vi.mock("../messages/message-door", () => ({ resolveMessageTarget: m.resolve }))
 vi.mock("./message-handler.server", () => ({ createCommunityMessage: m.create, getCommunityMessageReplay: m.replay }))
 vi.mock("./create-channels.server", () => ({ createMessageWithThread: m.forum }))
 vi.mock("./fanout.server", () => ({ broadcastToUserSafe: vi.fn() }))

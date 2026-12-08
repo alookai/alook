@@ -1,4 +1,4 @@
-vi.mock("@/lib/community/machine-disconnect", () => ({ forceCloseCommunityMachinesByDoNames: vi.fn(async () => {}) }))
+vi.mock("@/lib/community/bots/machine-disconnect", () => ({ forceCloseCommunityMachinesByDoNames: vi.fn(async () => {}) }))
 vi.mock("@/lib/broadcast", () => ({ broadcastToUser: vi.fn(async () => {}) }))
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type Stripe from "stripe"
@@ -6,9 +6,9 @@ import type { Database } from "@alook/shared"
 const mocked = vi.hoisted(() => ({ getBilling: vi.fn(), getEffectivePlan: vi.fn(), getDefaultPlan: vi.fn(), applyBillingPlan: vi.fn(), getUserInternal: vi.fn(), getBotOwnedBy: vi.fn(), getCatalog: vi.fn(), push: vi.fn(), presence: vi.fn() }))
 vi.mock("@alook/shared", () => ({ queries: { billing: mocked, user: mocked, communityBot: mocked } }))
 vi.mock("./catalog", () => ({ getCatalog: mocked.getCatalog }))
-vi.mock("@/lib/community/bot-push", () => ({ pushBotEventToMachine: mocked.push }))
+vi.mock("@/lib/community/bots/bot-push", () => ({ pushBotEventToMachine: mocked.push }))
 vi.mock("@/lib/community/server/fanout.server", () => ({ fanOutPresenceUpdate: mocked.presence }))
-import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/machine-disconnect"
+import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/bots/machine-disconnect"
 import { currentSubscription, notifyDeactivated, reconcileBilling } from "./reconcile"
 
 const db = {} as Database

@@ -6,7 +6,7 @@ import {
   parseTrustedShellMessage,
   type OpenArtifactSavedState,
   type OpenArtifactThemeScheme,
-} from "@/lib/community/open-artifact-policy"
+} from "@/lib/community/media/open-artifact-policy"
 import { readComputedEmbedTheme } from "@/lib/theme/embed-theme"
 import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry"
 

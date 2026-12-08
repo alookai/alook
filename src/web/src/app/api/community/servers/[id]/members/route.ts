@@ -13,10 +13,10 @@ import {
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
 import { requireChannelAccess, requireServerMember } from "@/lib/community/server/permissions.server"
 import { addOwnedBotToServer } from "@/lib/community/server/server-bot-join.server"
-import { parseBoundedInt, parseMemberCursor, buildMemberPaginatedResponse } from "@/lib/community/messages"
-import { encodeMemberSearchCursor, parseMemberSearchCursor } from "@/lib/community/member-search-cursor"
-import { mapMemberForApi } from "@/lib/community/member-payload"
-import { fetchOnlineUserIds, toMemberStatus } from "@/lib/community/member-presence"
+import { parseBoundedInt, parseMemberCursor, buildMemberPaginatedResponse } from "@/lib/community/messages/messages"
+import { encodeMemberSearchCursor, parseMemberSearchCursor } from "@/lib/community/social/member-search-cursor"
+import { mapMemberForApi } from "@/lib/community/social/member-payload"
+import { fetchOnlineUserIds, toMemberStatus } from "@/lib/community/social/member-presence"
 
 /**
  * Bot server resolution is member-scoped and returns404 for inaccessible

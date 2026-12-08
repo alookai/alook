@@ -24,11 +24,11 @@ vi.mock("better-auth/client/plugins", () => ({
   lastLoginMethodClient: vi.fn((cfg: unknown) => ({ __plugin: "lastLoginMethodClient", cfg })),
 }))
 
-vi.mock("@/lib/community/desktop-system-notification", () => ({
+vi.mock("@/lib/community/notifications/desktop-system-notification", () => ({
   clearDesktopSystemNotificationsForViewer: mocks.clearDesktop,
 }))
 
-vi.mock("@/lib/community/mobile-system-notification", () => ({
+vi.mock("@/lib/community/notifications/mobile-system-notification", () => ({
   clearMobileSystemNotificationsForViewer: mocks.clearMobile,
   readPendingMobileSystemNotificationUnregistration: mocks.readPending,
   resumeMobileSystemNotificationRegistration: mocks.resume,
@@ -36,7 +36,7 @@ vi.mock("@/lib/community/mobile-system-notification", () => ({
   unregisterCurrentMobileSystemNotification: mocks.unregister,
 }))
 
-import { PUSH_INSTALLATION_ID_HEADER } from "@/lib/community/notification-device-schema"
+import { PUSH_INSTALLATION_ID_HEADER } from "@/lib/community/notifications/notification-device-schema"
 import { signOut } from "./auth-client"
 
 beforeEach(() => {

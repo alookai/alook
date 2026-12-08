@@ -22,7 +22,7 @@ import {
   assertCommunityLiveSnapshotTokenCurrent,
 } from "@/lib/community-db/sync"
 import type { CommunityFreshQueryProof } from "@/lib/community-db/sync"
-import { normalizeThreadResources, projectThread } from "@/lib/community/forum-feed-window"
+import { normalizeThreadResources, projectThread } from "@/lib/community/channels/forum-feed-window"
 import { type CommunityThreadsRead, type CommunityChannelResource, type CommunityMessageResource } from "@alook/shared"
 import type { ChannelRow } from "@/lib/community-db/schema"
 import { forumTagsReadSchema, type ForumTagsSnapshot } from "@/lib/community/page-list-persistence"

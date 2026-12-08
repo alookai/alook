@@ -8,11 +8,11 @@ import { MessageImageAttachment } from "./message-image-attachment"
 import { MessageImageStack } from "./message-image-stack"
 import { groupVisibleAttachments } from "./message-image-stack-layout"
 import { RemoteContentImage, RemoteIdentityImage } from "@/components/remote-image/remote-image"
-import { avatarInitial } from "@/lib/community/avatar"
+import { avatarInitial } from "@/lib/community/media/avatar"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import type { Attachment, FileAttachment, ImagePreview, RenderMsg } from "@/lib/community/models/message"
-import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
+import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 
 export function MessageEmbedList({
   message,

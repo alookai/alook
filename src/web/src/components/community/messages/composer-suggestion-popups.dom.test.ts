@@ -35,11 +35,11 @@ import {
 import {
   EMPTY_CHANNEL_REF_STATE,
   type ChannelRefPopupState,
-} from "@/lib/community/channel-ref-extension"
+} from "@/lib/community/messages/channel-ref-extension"
 import {
   EMPTY_MENTION_STATE,
   type MentionPopupState,
-} from "@/lib/community/mention-extension"
+} from "@/lib/community/messages/mention-extension"
 
 function rect(top: number, left = 40): DOMRect {
   return {

@@ -1,7 +1,7 @@
 import React, { useCallback, useLayoutEffect, useRef } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
-import type { FlatItem } from "@/lib/community/message-list-items"
+import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import {
   clearMessageListHeightCache,
   getCachedItemSize,

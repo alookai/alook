@@ -5,7 +5,7 @@ import { createElement, type PropsWithChildren } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
-import { CONVERSATION_READ_TIMEOUT_MS } from "@/lib/community/conversation-read"
+import { CONVERSATION_READ_TIMEOUT_MS } from "@/lib/community/navigation/conversation-read"
 import { communityKeys } from "@/lib/query-keys"
 import {
   createCommunityDbRegistry,

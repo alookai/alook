@@ -6,7 +6,7 @@ import { CURRENT_COMMUNITY_FIXTURE_HEADERS, communityFixtureFetch, confirmCommun
 import { gotoAfterUserWsAuth, openServer } from "./_fixtures/actions"
 import { WEB_URL } from "./_setup/paths"
 import type { UserKey } from "./_setup/users"
-import { lastChannelKey } from "@/lib/community/last-channel"
+import { lastChannelKey } from "@/lib/community/navigation/last-channel"
 
 test.describe("server switch pending checkpoint", () => {
   type HeldServer = {

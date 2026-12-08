@@ -22,7 +22,7 @@ vi.mock("@/components/community/shell/community-pending-frame", () => ({
     })
   ),
 }))
-vi.mock("@/lib/community/last-community-route", () => ({
+vi.mock("@/lib/community/navigation/last-community-route", () => ({
   resolveCommunityColdEntryDestination: (args: unknown) => mocks.resolve(args),
 }))
 

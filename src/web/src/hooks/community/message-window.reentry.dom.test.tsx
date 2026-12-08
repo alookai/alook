@@ -7,10 +7,10 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { dmConversationEntryFixture } from "@/test/conversation-entry-fixtures"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { communityKeys } from "@/lib/query-keys"
-import type { MessageWindowData } from "@/lib/community/message-window"
-import { currentConversationReadState } from "@/lib/community/conversation-entry"
+import type { MessageWindowData } from "@/lib/community/messages/message-window"
+import { currentConversationReadState } from "@/lib/community/navigation/conversation-entry"
 import { useDmMessages } from "./use-messages"
-import { reconcileWindow } from "@/lib/community/message-reconcile"
+import { reconcileWindow } from "@/lib/community/messages/message-reconcile"
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 

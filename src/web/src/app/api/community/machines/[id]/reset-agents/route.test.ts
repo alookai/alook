@@ -9,7 +9,7 @@ const { mockGetMachineByIdForUser, mockListBotsForMachine, mockPushBatchResetToM
 
 vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: () => ctx?.actor ?? "owner_1" }))
-vi.mock("@/lib/community/bot-push", () => ({ pushBatchResetToMachine: mockPushBatchResetToMachine }))
+vi.mock("@/lib/community/bots/bot-push", () => ({ pushBatchResetToMachine: mockPushBatchResetToMachine }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMachine: { getMachineByIdForUser: mockGetMachineByIdForUser },
   communityBot: { listBotsForMachine: mockListBotsForMachine },

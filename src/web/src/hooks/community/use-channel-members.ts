@@ -1,6 +1,6 @@
 "use client"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
 
@@ -17,8 +17,8 @@ import { getMemberReadState, useCanonicalProfilesProjection, useServerMemberProj
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, publishCommunityChannelMembersSnapshot, publishCommunityMembersSnapshot, retireCommunityChannelReading, setCanonicalCommunityChannelMember } from "@/lib/community-db/sync"
 import { channelMembershipKey, type ChannelMembershipRow } from "@/lib/community-db/schema"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
-import { beginCommunityProfileSeed, communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/profile-seed"
-import { readCommunityProfile } from "@/lib/community/profile-read"
+import { beginCommunityProfileSeed, communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
 import { useCommunityMutationOrigin } from "./community-origin"
 import { useCommunityViewSource } from "./use-community-view-source"
 import { SEARCH_DEBOUNCE_MS } from "./use-server-members"

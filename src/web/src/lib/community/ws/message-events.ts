@@ -19,14 +19,14 @@ import {
   isForumSidebarParent,
   patchForumSidebarActivityExact,
 } from "@/hooks/community/use-forum-sidebar-threads"
-import { clearTypingIndicator, typingScopeKey } from "@/lib/community/typing"
+import { clearTypingIndicator, typingScopeKey } from "@/lib/community/messages/typing"
 import type { CommunityWsHandlerContext } from "@/lib/community/ws/handler-context"
-import { appendContiguousTailMessageToWindow, scheduleFocusedMessageGapRepair } from "@/lib/community/message-reconcile"
+import { appendContiguousTailMessageToWindow, scheduleFocusedMessageGapRepair } from "@/lib/community/messages/message-reconcile"
 import { armInboxReadReservationCandidate } from "@/hooks/community/inbox-read-reservation"
 import {
   approvalProfilePatches,
   writeCommunityProfilePatches,
-} from "@/lib/community/profile-seed"
+} from "@/lib/community/social/profile-seed"
 
 import {
   invalidateChannelFollowingBots,
@@ -38,7 +38,7 @@ import {
   applyBotFollowUpdateToCache,
   touchFollowingBotActivityInCache,
 } from "@/hooks/community/use-channel-following-bots"
-import { channelMetadataOptions } from "@/lib/community/channel-metadata"
+import { channelMetadataOptions } from "@/lib/community/channels/channel-metadata"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
 
 function warmLiveForumChildOwner(

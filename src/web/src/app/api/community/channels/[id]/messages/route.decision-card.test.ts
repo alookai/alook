@@ -31,7 +31,7 @@ vi.mock("@/lib/middleware/community-actor", () => ({
     resolve: async () => ({ context: { env: { DB: {} }, actor: currentActor } }),
   }),
 }))
-vi.mock("@/lib/community/message-door", () => ({
+vi.mock("@/lib/community/messages/message-door", () => ({
   resolveMessageTarget: async () => ({ ok: true, value: { target: currentTarget } }),
 }))
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: true }) }))

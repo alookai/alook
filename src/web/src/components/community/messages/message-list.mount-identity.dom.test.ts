@@ -5,10 +5,10 @@ import { ConversationFooterShell, ConversationFooterSlotProvider } from "./conve
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { installMessageScrollFixture, restoreMessageScrollFixture, resize, runFrames, scrollFixture, bodyTop } from "@/test/message-scroll-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
-import { captureChannelMetadataToken } from "@/lib/community/conversation-qualification"
-import type { ConversationListScope } from "@/lib/community/conversation-qualification"
+import { captureChannelMetadataToken } from "@/lib/community/navigation/conversation-qualification"
+import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 import { tid } from "@/lib/community/testids"
-import type { MessageRequestResult } from "@/lib/community/message-position"
+import type { MessageRequestResult } from "@/lib/community/messages/message-position"
 
 vi.mock("@/hooks/use-mobile", () => ({ useBreakpoint: () => "desktop" }))
 vi.mock("./message-row", () => ({ MessageRow: () => React.createElement("div") }))

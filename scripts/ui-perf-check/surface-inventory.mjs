@@ -11,7 +11,7 @@ export const COMMUNITY_OVERLAY_ROOTS = [
 ]
 
 export const APP_ROUTER_ROOT = 'src/web/src/app'
-export const COMMUNITY_ROUTE_FILE = 'src/web/src/lib/community/community-route.ts'
+export const COMMUNITY_ROUTE_FILE = 'src/web/src/lib/community/navigation/community-route.ts'
 export const DEFAULT_MANIFEST_PATH = fileURLToPath(
   new URL('./surface-coverage-manifest.json', import.meta.url),
 )

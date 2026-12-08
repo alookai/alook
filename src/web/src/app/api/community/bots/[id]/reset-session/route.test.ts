@@ -20,7 +20,7 @@ const {
 vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: () => ctx?.actor ?? "owner_1" }))
 vi.mock("@/lib/broadcast", () => ({ broadcastToUser: mockBroadcastToUser }))
-vi.mock("@/lib/community/bot-push", () => ({ pushAgentResetToMachine: mockPushAgentResetToMachine }))
+vi.mock("@/lib/community/bots/bot-push", () => ({ pushAgentResetToMachine: mockPushAgentResetToMachine }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityBot: { getBotOwnedBy: mockGetBotOwnedBy, getBotWakeContext: mockGetBotWakeContext, touchBotRefreshContext: mockTouchBotRefreshContext },
   communityBotAuditLog: { insertBotAuditSessionReset: mockInsertBotAuditSessionReset },

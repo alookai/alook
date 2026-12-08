@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { communityKeys } from "@/lib/query-keys"
 import { captureCommunityLiveSnapshotToken, publishCommunityConversationReadState } from "@/lib/community-db/sync"
-import { currentConversationReadState } from "@/lib/community/conversation-entry"
+import { currentConversationReadState } from "@/lib/community/navigation/conversation-entry"
 import { disposeAccountReadStateReconciliation, projectReadStateEnvelope, reconcileAccountReadState } from "./read-state-reconciliation"
 
 const apiFetch = vi.hoisted(() => vi.fn())

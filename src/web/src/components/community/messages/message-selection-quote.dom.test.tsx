@@ -15,7 +15,7 @@ import {
   type BlockQuotePayload,
   type QuotableMessageSnapshot,
   type QuoteChipJumpTarget,
-} from "@/lib/community/message-selection-quote"
+} from "@/lib/community/messages/message-selection-quote"
 import { ChannelPill, MentionPill, ServerPill } from "./inline-marks"
 import { ConversationFooterShell, ConversationFooterSlotProvider } from "./conversation-footer-shell"
 import { MessageList } from "./message-list"

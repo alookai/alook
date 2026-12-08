@@ -8,7 +8,7 @@ vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMachine: { getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args) },
 }))
-vi.mock("@/lib/community/bot-push", () => ({
+vi.mock("@/lib/community/bots/bot-push", () => ({
   pushMachineUpdate: (...args: unknown[]) => mockPushMachineUpdate(...args),
 }))
 vi.mock("@/lib/middleware/auth", () => ({

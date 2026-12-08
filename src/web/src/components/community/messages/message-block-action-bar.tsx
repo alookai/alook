@@ -4,7 +4,7 @@ import { createContext, useContext, useRef, useState, type MouseEventHandler, ty
 import { Tooltip, TooltipContent } from "@/components/ui/tooltip"
 import { useIsShareImage } from "@/components/remote-image/share-image-context"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
-import type { BlockQuotePayload } from "@/lib/community/message-selection-quote"
+import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import { cn } from "@/lib/utils"
 
 export type MessageBlockActionsContextValue =

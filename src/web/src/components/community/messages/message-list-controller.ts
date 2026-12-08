@@ -3,13 +3,13 @@
 import { createStore, useAtom, useCreateAtom, useSelector } from "@tanstack/react-store";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { RenderMsg } from "@/lib/community/models/message"
-import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping } from "@/lib/community/message-list-items"
+import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping } from "@/lib/community/messages/message-list-items"
 import { useConversationScroll, type NewDividerVisibility, type VirtualizerScrollBridge } from "@/hooks/community/use-conversation-scroll"
 import { useNeighborhoodPageTrigger } from "@/hooks/community/use-neighborhood-page-trigger"
 import { useInitialPositionTransition } from "./initial-position-transition"
 import type { ResolvedMessageListProps } from "./message-list-types"
 import { hashKey } from "@tanstack/react-query"
-import { messageRailTailPaddingEnd } from "@/lib/community/conversation-layout"
+import { messageRailTailPaddingEnd } from "@/lib/community/navigation/conversation-layout"
 import {
   MESSAGE_ID_SELECTOR,
   findFirstIndexedRowBelow,
@@ -17,8 +17,8 @@ import {
   findMessageRowsContainer,
   queryMessageBodyById,
   rowMessageBody,
-} from "@/lib/community/conversation-dom-contract"
-import { messageScrollBehavior } from "@/lib/community/message-scroll-behavior"
+} from "@/lib/community/navigation/conversation-dom-contract"
+import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-behavior"
 import { isReadRectVisible } from "@/hooks/community/use-read-observer"
 import { useLatestRef } from "@/hooks/use-latest-ref"
 import { useConversationFooterSlot } from "./conversation-footer-shell"

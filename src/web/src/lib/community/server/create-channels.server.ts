@@ -15,9 +15,9 @@ import {
   type Database,
 } from "@alook/shared"
 import { fanOutToServerMembers, fanOutToChannel } from "@/lib/community/server/fanout.server"
-import { createWithCollisionPolicy } from "@/lib/community/create-collision"
+import { createWithCollisionPolicy } from "@/lib/community/channels/create-collision"
 import { requireServerMember, requireChannelMember } from "@/lib/community/server/permissions.server"
-import { requireMessageBearingSurface } from "@/lib/community/channel-write-guard"
+import { requireMessageBearingSurface } from "@/lib/community/channels/channel-write-guard"
 import { guardDmOpen } from "@/lib/community/server/dm-guard.server"
 import { createCommunityMessage, type IncomingMessageBody } from "@/lib/community/server/message-handler.server"
 import { nanoid } from "nanoid"

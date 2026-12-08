@@ -4,7 +4,7 @@ import { type OwnerServerDeleteRouteToken } from "@/stores/community/server-ejec
 import { createContext, useContext, type RefObject } from "react"
 import type { useRouter } from "next/navigation"
 import type { Breakpoint } from "@/hooks/use-mobile"
-import type { CommunityCommittedFrame } from "@/lib/community/community-route"
+import type { CommunityCommittedFrame } from "@/lib/community/navigation/community-route"
 
 
 export type CommunityNavigationController = {

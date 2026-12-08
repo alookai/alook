@@ -26,7 +26,7 @@ import { BotAuditActiveRow, BotAuditPreview } from "./bot-audit-preview"
 import {
   isBotActivityActive,
   isBotActivityRunning,
-} from "@/lib/community/bot-activity-status"
+} from "@/lib/community/bots/bot-activity-status"
 
 const globalCss = staticContractInput0
 

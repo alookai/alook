@@ -8,7 +8,7 @@ import {
   appendComposerAttachmentSession,
   readComposerAttachmentSession,
   resetComposerAttachmentSessionsForTest,
-} from "../lib/community/composer-attachment-session"
+} from "../lib/community/messages/composer-attachment-session"
 
 // The image decoder is tested separately; this suite owns preparation lifetimes.
 const prepareCommunityImageMock = vi.fn()

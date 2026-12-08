@@ -2,7 +2,7 @@
 
 import { useSelector } from "@tanstack/react-store"
 import { useCommunityRuntime } from "./runtime"
-import type { MessageStreamScope } from "@/lib/community/message-stream"
+import type { MessageStreamScope } from "@/lib/community/messages/message-stream"
 import { EMPTY_STORED, messageScopeKey } from "./message-stream-store"
 
 export { createMessageStreamStore } from "./message-stream-store"

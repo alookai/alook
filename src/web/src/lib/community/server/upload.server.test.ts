@@ -1,4 +1,4 @@
-vi.mock("../upload-body", () => ({ readUploadFormData: (req: Request) => req.formData(), UploadTooLargeError: class extends Error {} }))
+vi.mock("../media/upload-body", () => ({ readUploadFormData: (req: Request) => req.formData(), UploadTooLargeError: class extends Error {} }))
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 import { structuredJpegFixture } from "@/test/fixtures/media"
@@ -811,7 +811,7 @@ it("rejects a string thumbnail before writing storage", async () => {
   expect(put).not.toHaveBeenCalled()
 })
 
-import { UploadTooLargeError } from "../upload-body"
+import { UploadTooLargeError } from "../media/upload-body"
 it.each([[new UploadTooLargeError(), 413], [new Error("malformed"), 400]] as const)("maps multipart reader failure to status %s %s without R2 writes", async (error, status) => {
   const request = new NextRequest("http://localhost/upload", { method: "POST" })
   request.formData = async () => { throw error }

@@ -6,7 +6,7 @@ import { ConversationResolutionErrorFrame } from "@/components/community/channel
 import { FriendsPage } from "@/components/community/social/friends-page"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
-import { findCachedActiveDmId } from "@/lib/community/dm-cache"
+import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
 import { useFriends } from "@/hooks/community/use-friends"
 import { useUiHandlers } from "@/stores/community"
 import {

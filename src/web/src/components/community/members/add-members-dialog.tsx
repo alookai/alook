@@ -10,7 +10,7 @@ import {
   measureCommunityVirtualizerElement,
   observeCommunityVirtualizerRect,
 } from "@/hooks/community/virtualizer-react-options"
-import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import type React from "react"
 import { memo, useCallback, useMemo, useRef } from "react"
 import { Search, Loader2 } from "@/components/icons/lucide";
@@ -26,7 +26,7 @@ import {
   resolvePeoplePickerViewState,
   type PeoplePickerAsyncState,
 } from "../people-picker"
-import { displayName } from "@/lib/community/display-name"
+import { displayName } from "@/lib/community/social/display-name"
 import { toastApiError } from "@/lib/api/client"
 
 export type AddableCandidate = {

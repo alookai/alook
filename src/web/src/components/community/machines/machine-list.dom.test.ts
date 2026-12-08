@@ -1,7 +1,7 @@
 import React from "react"
 import { useCommunityNavigationController } from "@/components/community/shell/use-community-navigation-controller"
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
-import { normalizeCommunityHref } from "@/lib/community/community-route"
+import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import { renderToString } from "react-dom/server"
 import { render as renderNative } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"

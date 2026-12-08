@@ -10,7 +10,7 @@ import {
   type AccountAttentionSnapshot,
 } from "@alook/shared"
 import { isAbortError } from "@/lib/errors"
-import { conversationReadRetryPolicy } from "@/lib/community/conversation-read"
+import { conversationReadRetryPolicy } from "@/lib/community/navigation/conversation-read"
 import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import {

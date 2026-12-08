@@ -1,6 +1,6 @@
 "use client"
 
-import { searchCommunityUsers } from "@/lib/community/user-search"
+import { searchCommunityUsers } from "@/lib/community/social/user-search"
 import { useCommunityPreviewProfiles } from "@/stores/community/profile-preview"
 
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -36,8 +36,8 @@ import type { OpenProfile } from "@/components/community/social/profile-types"
 import { isSelfBotFriendship, isPresenceOffline, MIN_SEARCH_LENGTH } from "@alook/shared"
 import { useCanonicalProfilesProjection } from "@/lib/community-db/projections"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { readCommunityProfile } from "@/lib/community/profile-read"
-import { actionableIncomingRequests, compactRequestCount } from "@/lib/community/friend-requests"
+import { readCommunityProfile } from "@/lib/community/social/profile-read"
+import { actionableIncomingRequests, compactRequestCount } from "@/lib/community/social/friend-requests"
 import { useFriendRequestActionState } from "@/hooks/community/use-friend-request-action-state"
 import { useDebouncedValue } from "@/hooks/use-debounced-value"
 import {

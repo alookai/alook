@@ -6,7 +6,7 @@ import {
 } from "@alook/shared"
 import { DEMO_MESSAGES, DEMO_PROFILES } from "@/components/home/landing-interactive-shell-data"
 import type { PinsResponse } from "@/hooks/community/use-channel-panels"
-import type { ChannelRefDirectory } from "@/lib/community/channel-ref"
+import type { ChannelRefDirectory } from "@/lib/community/messages/channel-ref"
 
 export const fixtureViewer = "demo-gus"
 export const fixtureServerId = "demo-studio"

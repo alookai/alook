@@ -1,4 +1,4 @@
-import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/conversation-layout"
+import { CONVERSATION_TAIL_SPACE_PX } from "@/lib/community/navigation/conversation-layout"
 import type { Locator, Page, Request, Response, TestInfo } from "@playwright/test"
 import { CommunityConversationEntryReadSchema, CommunityMessagesReadSchema, communityReadSchemas } from "@alook/shared"
 import { test, expect, type CaseActors } from "./_fixtures/case-fixture"

@@ -6,10 +6,10 @@ import { useCommunityServerRoute } from "@/components/community/shell/community-
 import { useEffect, useRef } from "react"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 import { CommunityPendingFrame } from "./community-pending-frame"
-import { serverRootHref } from "@/lib/community/community-route"
+import { serverRootHref } from "@/lib/community/navigation/community-route"
 import { useServer } from "@/hooks/community/use-servers"
 import { useBreakpoint } from "@/hooks/use-mobile"
-import { getLastChannel, resolveCommunityLandingHref } from "@/lib/community/last-channel"
+import { getLastChannel, resolveCommunityLandingHref } from "@/lib/community/navigation/last-channel"
 
 export default function ServerDefaultPage() {
   const { serverId } = useCommunityServerRoute()

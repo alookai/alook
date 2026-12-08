@@ -45,7 +45,7 @@ import {
   describePageType,
   fetchPageViewerToken,
   type AlookPageOpenTarget,
-} from "@/lib/community/open-artifact"
+} from "@/lib/community/media/open-artifact"
 import { useOpenArtifactShellBridge } from "@/hooks/community/use-open-artifact-shell-bridge"
 import { usePageSharePopover } from "@/hooks/community/use-page-share-popover"
 import { useFlipMorph } from "@/hooks/use-flip-morph"
@@ -55,7 +55,7 @@ import {
   OPEN_ARTIFACT_SANDBOX,
   verifyOpenArtifactEmbedUrl,
   type OpenArtifactThemeScheme,
-} from "@/lib/community/open-artifact-policy"
+} from "@/lib/community/media/open-artifact-policy"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 

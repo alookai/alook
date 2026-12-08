@@ -1,8 +1,8 @@
 "use client"
 
 import { createContext, useCallback, useContext, useLayoutEffect, useRef, type RefObject } from "react"
-import { playMessageArrivalMotion, playMessageMotion } from "@/lib/community/message-arrival-motion"
-import type { FlatItem } from "@/lib/community/message-list-items"
+import { playMessageArrivalMotion, playMessageMotion } from "@/lib/community/messages/message-arrival-motion"
+import type { FlatItem } from "@/lib/community/messages/message-list-items"
 import type { Reaction } from "@/lib/community/models/message"
 
 const UPDATE_DURATION_MS = 150

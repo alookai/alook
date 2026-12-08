@@ -4,7 +4,7 @@ import { useMemo } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
 import { useChannelReadStateProjection } from "@/lib/community-db/projections"
-import { resolveUnreadMessageCount } from "@/lib/community/message-read-projection"
+import { resolveUnreadMessageCount } from "@/lib/community/messages/message-read-projection"
 import { getLocalReadingPosition, getReadCoordinator } from "./read-coordinator"
 
 export function useMessageUnreadCount(input: {

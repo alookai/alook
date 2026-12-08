@@ -5,7 +5,7 @@ import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
 
-import { normalizeCommunityHref } from "@/lib/community/community-route"
+import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 import { useBotListController } from "../bots/bot-list-controller"
 import type { BotSummary } from "@/hooks/community/use-bots"
 import { CommunityInviteCard } from "../social/community-invite-card"

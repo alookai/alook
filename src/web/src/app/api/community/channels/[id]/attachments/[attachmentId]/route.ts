@@ -7,11 +7,11 @@ import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { withPrivateMediaCache } from "@/lib/middleware/private-media-cache"
 import { authorizeAttachment } from "@/lib/community/server/attachment-authorization.server"
 import { ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "@/lib/community/storage"
-import { resolveAttachmentPresentation, resolveMediaContentType } from "@/lib/community/attachment-presentation"
-import { isInlineAttachmentContentType } from "@/lib/community/attachment-content-type"
-import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "@/lib/community/html-preview-policy"
-import { HTML_PREVIEW_CSP, HtmlPreviewValidationError, prepareHtmlPreview, readHtmlPreview } from "@/lib/community/html-attachment-preview"
-import { withR2Retry } from "@/lib/community/r2-retry"
+import { resolveAttachmentPresentation, resolveMediaContentType } from "@/lib/community/media/attachment-presentation"
+import { isInlineAttachmentContentType } from "@/lib/community/media/attachment-content-type"
+import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "@/lib/community/media/html-preview-policy"
+import { HTML_PREVIEW_CSP, HtmlPreviewValidationError, prepareHtmlPreview, readHtmlPreview } from "@/lib/community/media/html-attachment-preview"
+import { withR2Retry } from "@/lib/community/media/r2-retry"
 
 const log = createLogger({ service: "community-attachments-download" })
 

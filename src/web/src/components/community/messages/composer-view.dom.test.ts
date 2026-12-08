@@ -59,8 +59,8 @@ import {
 import type { PendingFile } from "@/hooks/use-file-attachments"
 import {
   EMPTY_CHANNEL_REF_STATE,
-} from "@/lib/community/channel-ref-extension"
-import { EMPTY_MENTION_STATE } from "@/lib/community/mention-extension"
+} from "@/lib/community/messages/channel-ref-extension"
+import { EMPTY_MENTION_STATE } from "@/lib/community/messages/mention-extension"
 import { tid } from "@/lib/community/testids"
 
 function baseProps(

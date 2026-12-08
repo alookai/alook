@@ -3,9 +3,9 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER, type CommunityConve
 import { channelResourceFixture, messageResourceFixture, profileResourceFixture } from "@/test/community-resource-fixtures"
 import { writeCommunityChannelRead, writeCommunityMessagesRead, writeCommunityConversationEntryRead } from "./read-contract.server"
 import { decodeCommunityReadResponse } from "../read-response"
-import { parseCommunityMessageWindow } from "../messages"
+import { parseCommunityMessageWindow } from "../messages/messages"
 import { mapMessageForWs } from "./message-payload.server"
-import { projectCommunityMessageCreate } from "../message-wire"
+import { projectCommunityMessageCreate } from "../messages/message-wire"
 import { communityKeys } from "@/lib/query-keys"
 
 const channel = channelResourceFixture({ id: "channel", type: "dm", serverId: null, name: null })

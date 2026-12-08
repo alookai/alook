@@ -2,10 +2,10 @@
 import { useMemo } from "react"
 import { useQuery, type UseQueryResult, type UseQueryOptions } from "@tanstack/react-query"
 import { isPresenceOnline } from "@alook/shared"
-import { machinesOptions, machineObservationsOptions, type MachinesResponse, type MachineSummary } from "@/lib/community/machines"
-export type { MachineBackendQuota, MachineSummary, MachinesResponse } from "@/lib/community/machines"
+import { machinesOptions, machineObservationsOptions, type MachinesResponse, type MachineSummary } from "@/lib/community/bots/machines"
+export type { MachineBackendQuota, MachineSummary, MachinesResponse } from "@/lib/community/bots/machines"
 
-export { replaceMachines } from "@/lib/community/machines"
+export { replaceMachines } from "@/lib/community/bots/machines"
 
 const EMPTY_MACHINES: readonly MachineSummary[] = Object.freeze([])
 

@@ -4,7 +4,7 @@ import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/sh
 import { CommunityReadErrorSchema } from "@alook/shared/community-resources"
 import { LOCAL_MACHINE_ID_HEADER } from "@alook/shared/community-cli-contract"
 import { communityReadTarget, decodeCommunityReadResponse } from "@/lib/community/read-response"
-import { getLocalBridgeHeader, pushLocalWakesBestEffort } from "@/lib/community/desktop-local-bridge"
+import { getLocalBridgeHeader, pushLocalWakesBestEffort } from "@/lib/community/notifications/desktop-local-bridge"
 import { createStore } from "@tanstack/store";
 import { ApiError, CommunityApiError, CommunityResourceError, type CommunityApiErrorPayload, UnauthorizedError, isAbortError } from "@/lib/errors";
 

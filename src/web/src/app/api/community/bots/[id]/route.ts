@@ -27,7 +27,7 @@ import {
   pushAgentModelSwitchToMachine,
   pushAgentProviderSwitchToMachine,
   pushAgentRuntimeConfigUpdateToMachine,
-} from "@/lib/community/bot-push"
+} from "@/lib/community/bots/bot-push"
 import { fanOutProfileUpdate, fanOutToServerMembers } from "@/lib/community/server/fanout.server"
 import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
 

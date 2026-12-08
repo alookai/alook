@@ -635,15 +635,15 @@ function isCustomDividerBranch(tokens, { hasInlineHeight, hasInlineWidth }) {
 }
 
 const LEGACY_MESSAGE_ROUTE_ALLOWLIST = new Set([
-  "src/web/src/lib/community/community-route.ts",
+  "src/web/src/lib/community/navigation/community-route.ts",
   "src/web/src/components/community/messages/message-route.tsx",
-  "src/web/src/lib/community/mobile-system-notification.ts",
+  "src/web/src/lib/community/notifications/mobile-system-notification.ts",
 ]);
 
 const CANONICAL_REF_PARSER_ALLOWLIST = new Set([
   "src/shared/src/community/cli-contract.ts",
   "src/shared/src/lib/chat-syntax-plugin.ts",
-  "src/web/src/lib/community/channel-ref.ts",
+  "src/web/src/lib/community/messages/channel-ref.ts",
   "src/web/src/lib/community/server/resolve-ref.server.ts",
 ]);
 
@@ -1245,7 +1245,7 @@ const alookPlugin = {
             context.report({
               node,
               message:
-                'Do not reference `CHANNEL_REF_RE` directly outside canonical ref modules. Use helpers from `@/lib/community/channel-ref` or `@alook/shared`.',
+                'Do not reference `CHANNEL_REF_RE` directly outside canonical ref modules. Use helpers from `@/lib/community/messages/channel-ref` or `@alook/shared`.',
             });
           },
           CallExpression(node) {

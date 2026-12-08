@@ -1,22 +1,22 @@
 import { profileResourceFixture } from "@/test/community-resource-fixtures"
 import { messageProfilesFixture } from "@/test/community-resource-fixtures"
 import { dmConversationEntryFixture, forumConversationEntryFixture, conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
-import { publishConversationEntry } from "@/lib/community/conversation-entry"
+import { publishConversationEntry } from "@/lib/community/navigation/conversation-entry"
 import { dmListRowFixture, categoryResourceFixture, serverRailResponseFixture, serverResourceFixture, messageSeedFixture, channelResourceFixture, messageResourceFixture, fullResourceBundleFixture, resourceBundleFixture, serverDirectoryFixture } from "@/test/community-resource-fixtures"
 import { seedCommunityAttentionScope } from "@/test/community-query-owner"
-import { normalizeThreadResources } from "@/lib/community/forum-feed-window"
-import { projectPostedMessage } from "@/lib/community/message-wire"
+import { normalizeThreadResources } from "@/lib/community/channels/forum-feed-window"
+import { projectPostedMessage } from "@/lib/community/messages/message-wire"
 import { QueryClient } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, WS_EVENTS, validateCommunityWsEvent, CommunityChannelResourceSchema, AccountAttentionSnapshotSchema, CommunityMessageResourceSchema, type CommunityWsEvent } from "@alook/shared"
 import { communityKeys } from "@/lib/query-keys"
 import { canonicalChannelRow, serverMembershipKey } from "./schema"
 import { rememberMessageAccessScope } from "./message-access-scope"
-import { getLastChannel, setLastChannel } from "@/lib/community/last-channel"
+import { getLastChannel, setLastChannel } from "@/lib/community/navigation/last-channel"
 import {
   getLastMeLeaf,
   setLastMeLocation,
-} from "@/lib/community/last-me-location"
+} from "@/lib/community/navigation/last-me-location"
 import {
   createCommunityDbRegistry,
   getCommunityDbRegistry,
@@ -26,11 +26,11 @@ import {
 import { publishCommunityResourceBundle, publishCommunityForumFeed, ingestDms, ingestAttentionSnapshot, ingestMessages, ingestReadStateSnapshot, publishCommunityConversationReadState, ingestServerDetail, ingestServers, captureCommunityLiveSnapshotToken, getCanonicalCommunityTypingMembership, publishCommunityMembersSnapshot, publishCommunityChannelMembersSnapshot, setCanonicalCommunityChannelMember, clearAttentionOptimistically, clearAttentionScopeOptimistically, commitAttentionOptimisticSnapshot, markDecisionCardDismissedOptimistically, markDecisionCardRespondedOptimistically, patchCanonicalCommunityMessage, publishCommunityDmSummary, publishCommunityMessages, publishCommunityChannelDirectory, publishCommunityChannelMetadata, publishCommunityServerFields, publishCommunityChannelFields, publishCommunityLiveSnapshot as publishCommunityLiveSnapshotWithProof, publishAccountAttentionSnapshot, projectCommunityWsEventToDb, purgeCommunityChannel, purgeCommunityServer, retireCommunityChannelReading, removeCanonicalCommunityChannelMembership, removeAttentionItemsOptimistically, restoreAttentionOptimisticSnapshot, restoreDecisionCardDismissedOptimistically, restoreDecisionCardRespondedOptimistically, type CommunityLiveSnapshot } from "./sync"
 
 
-import { writeCommunityProfilePatches } from "@/lib/community/profile-seed"
+import { writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { decodeCommunityReadResponse } from "@/lib/community/read-response"
 
 import { writeCommunityCollectionRows } from "./write"
-import { applyTypingIndicator } from "@/lib/community/typing"
+import { applyTypingIndicator } from "@/lib/community/messages/typing"
 
 const pendingApproval = { friendshipId: "friendship", status: "pending" as const, waitingOn: null, otherProfile: { id: "approval", name: "Approval", discriminator: "0004", image: null, avatarVersion: 1 }, botProfile: { id: "bot", name: "Bot", discriminator: "0005", image: null, avatarVersion: 1 } }
 
@@ -3267,7 +3267,7 @@ it.each(["warm", "cold", "normal"])("retains newer profile and status domains wh
 })
 
 it("does not let a message dependency seed fence an already in-flight valid HTTP profile read", async () => {
-  const { beginCommunityProfileSeed } = await import("@/lib/community/profile-seed")
+  const { beginCommunityProfileSeed } = await import("@/lib/community/social/profile-seed")
   const db = await registry()
   const token = captureCommunityLiveSnapshotToken(db.queryClient)
   const before = beginCommunityProfileSeed(db).revision

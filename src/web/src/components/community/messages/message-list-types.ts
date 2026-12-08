@@ -1,10 +1,10 @@
 import type { ReactNode } from "react"
-import type { BlockQuotePayload } from "@/lib/community/message-selection-quote"
+import type { BlockQuotePayload } from "@/lib/community/messages/message-selection-quote"
 import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"
 import type { PrivateEventItem } from "@/lib/community/private-events"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import type { MessageNeighborhood, MessagePositionState, MessageRequest } from "@/lib/community/message-position"
-import type { ConversationListScope } from "@/lib/community/conversation-qualification"
+import type { MessageNeighborhood, MessagePositionState, MessageRequest } from "@/lib/community/messages/message-position"
+import type { ConversationListScope } from "@/lib/community/navigation/conversation-qualification"
 import type { EntityKind } from "@/lib/community/models/navigation"
 import type { CommunityConversationEntryRead } from "@alook/shared"
 

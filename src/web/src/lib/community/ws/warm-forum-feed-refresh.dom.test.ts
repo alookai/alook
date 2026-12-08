@@ -23,14 +23,14 @@ import {
   forumFeedWindow,
   normalizeThreadResources,
   type ForumFeedPage,
-} from "@/lib/community/forum-feed-window"
+} from "@/lib/community/channels/forum-feed-window"
 import {
   captureCommunityLiveSnapshotToken,
   publishCommunityChannelMembersSnapshot,
   publishCommunityForumFeed,
 } from "@/lib/community-db/sync"
 import { WARM_FORUM_FEED_REFRESH_DEBOUNCE_MS } from "@/hooks/community/use-forum-feed"
-import { assessConversationScope } from "@/lib/community/conversation-entry"
+import { assessConversationScope } from "@/lib/community/navigation/conversation-entry"
 
 function feedTransport(ids: string[]) {
   return forumFeedScenarioFixture("forum_1", {

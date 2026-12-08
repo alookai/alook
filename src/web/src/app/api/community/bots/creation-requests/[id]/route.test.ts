@@ -33,7 +33,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityDm: { createOrGetDM: (...args: unknown[]) => mocks.createOrGetDM(...args) },
   communityBot: { getBotWakeContext: (...args: unknown[]) => mocks.getBotWakeContext(...args) },
 }))
-vi.mock("@/lib/community/bot-push", () => ({ pushBotEventToMachine: (...args: unknown[]) => mocks.push(...args) }))
+vi.mock("@/lib/community/bots/bot-push", () => ({ pushBotEventToMachine: (...args: unknown[]) => mocks.push(...args) }))
 vi.mock("@/lib/community/server/fanout.server", () => ({ broadcastToUserSafe: (...args: unknown[]) => mocks.broadcast(...args) }))
 
 import { PATCH } from "./route"

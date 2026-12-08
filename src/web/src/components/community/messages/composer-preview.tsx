@@ -2,8 +2,8 @@
 
 import { useRef, type ReactNode } from "react"
 import { ComposerView } from "./composer-view"
-import { EMPTY_MENTION_STATE } from "@/lib/community/mention-extension"
-import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/channel-ref-extension"
+import { EMPTY_MENTION_STATE } from "@/lib/community/messages/mention-extension"
+import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/messages/channel-ref-extension"
 
 const ignore = () => {}
 

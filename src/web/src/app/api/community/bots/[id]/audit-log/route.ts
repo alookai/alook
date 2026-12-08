@@ -4,7 +4,7 @@ import { queries } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { parseAuditLogPayload } from "@/lib/community/audit-log-payload"
+import { parseAuditLogPayload } from "@/lib/community/bots/audit-log-payload"
 
 const DEFAULT_LIMIT = 50
 const MAX_LIMIT = 100

@@ -5,14 +5,14 @@ import { afterEach, describe, expect, it } from "vitest"
 import {
   buildCommunityChannelRefExtension,
   EMPTY_CHANNEL_REF_STATE,
-} from "@/lib/community/channel-ref-extension"
+} from "@/lib/community/messages/channel-ref-extension"
 import {
   buildCommunityMentionExtension,
   EMPTY_MENTION_STATE,
-} from "@/lib/community/mention-extension"
-import { migrateLegacyComposerDraft } from "@/lib/community/composer-draft"
-import { buildPasteDom } from "@/lib/community/paste-plain-text"
-import { insertQuoteChip, resolveInferredQuoteReplyToId } from "@/lib/community/quote-chip-extension"
+} from "@/lib/community/messages/mention-extension"
+import { migrateLegacyComposerDraft } from "@/lib/community/messages/composer-draft"
+import { buildPasteDom } from "@/lib/community/messages/paste-plain-text"
+import { insertQuoteChip, resolveInferredQuoteReplyToId } from "@/lib/community/messages/quote-chip-extension"
 import {
   composerDocumentExtensions,
   hasSendableContent,

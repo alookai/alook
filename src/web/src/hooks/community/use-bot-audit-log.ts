@@ -1,5 +1,5 @@
 "use client"
-import { fetchBotDirectory } from "@/lib/community/bot-directory-read"
+import { fetchBotDirectory } from "@/lib/community/bots/bot-directory-read"
 
 import { useMemo } from "react"
 import {

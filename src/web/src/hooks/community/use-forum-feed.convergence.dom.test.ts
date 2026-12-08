@@ -5,10 +5,10 @@ import { type QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
-import { normalizeThreadResources, type ForumFeedTransportPage } from "@/lib/community/forum-feed-window"
+import { normalizeThreadResources, type ForumFeedTransportPage } from "@/lib/community/channels/forum-feed-window"
 import { communityKeys } from "@/lib/query-keys"
 import { forumConversationEntryFixture } from "@/test/conversation-entry-fixtures"
-import { conversationEntryOptions, publishConversationEntry } from "@/lib/community/conversation-entry"
+import { conversationEntryOptions, publishConversationEntry } from "@/lib/community/navigation/conversation-entry"
 import { captureCommunityLiveSnapshotToken, publishCommunityForumFeed } from "@/lib/community-db/sync"
 import { handleChildChannelCreate } from "@/lib/community/ws/structure-tree-events"
 import { runCommunityWsProjectionTransaction } from "@/lib/community/ws/projection-transaction"
@@ -24,7 +24,7 @@ vi.mock("@/lib/api/client", () => ({
 vi.mock("./use-conversation-entry", async original => {
   const actual = await original<typeof import("./use-conversation-entry")>()
   const { useQueryClient } = await import("@tanstack/react-query")
-  const { findConversationDisplayWindow, getQualifiedConversationScope, currentConversationReadState } = await import("@/lib/community/conversation-entry")
+  const { findConversationDisplayWindow, getQualifiedConversationScope, currentConversationReadState } = await import("@/lib/community/navigation/conversation-entry")
   return { ...actual, useConversationResource: (target: Parameters<typeof getQualifiedConversationScope>[1]) => {
     const client = useQueryClient()
     const scope = getQualifiedConversationScope(client, target)

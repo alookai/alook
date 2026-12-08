@@ -23,9 +23,9 @@ async function signOutOriginal(assertOriginal: () => void, args: Parameters<type
   try { accountId = currentSessionViewer() ?? undefined } catch { accountId = undefined }
   const lease = beginSessionSignOut(assertActive)
   const [desktopNotifications, mobileNotifications, deviceSchema] = await Promise.all([
-    import("@/lib/community/desktop-system-notification"),
-    import("@/lib/community/mobile-system-notification"),
-    import("@/lib/community/notification-device-schema"),
+    import("@/lib/community/notifications/desktop-system-notification"),
+    import("@/lib/community/notifications/mobile-system-notification"),
+    import("@/lib/community/notifications/notification-device-schema"),
   ])
   mobileNotifications.suspendMobileSystemNotificationRegistration()
   try {

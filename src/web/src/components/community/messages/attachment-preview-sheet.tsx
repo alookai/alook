@@ -21,7 +21,7 @@ import {
   MAX_PDF_ATTACHMENT_PREVIEW_BYTES,
   MAX_TEXT_ATTACHMENT_PREVIEW_BYTES,
   resolveAttachmentPresentation,
-} from "@/lib/community/attachment-presentation"
+} from "@/lib/community/media/attachment-presentation"
 import {
   fileDownloadStatusText,
   useFileDownload,

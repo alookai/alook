@@ -26,14 +26,14 @@ vi.mock("@tiptap/pm/model", () => ({
   DOMParser: { fromSchema: vi.fn() },
 }))
 
-vi.mock("@/lib/community/mention-extension", () => ({
+vi.mock("@/lib/community/messages/mention-extension", () => ({
   buildCommunityMentionExtension: vi.fn(() => ({ options: { suggestion: { pluginKey: {} } } })),
   detectMentionType: vi.fn(() => undefined),
   EMPTY_MENTION_STATE: { items: [], selectedIndex: 0, command: null, getRect: null },
   rankMentionItems: vi.fn(() => []),
 }))
 
-vi.mock("@/lib/community/channel-ref-extension", () => ({
+vi.mock("@/lib/community/messages/channel-ref-extension", () => ({
   buildCommunityChannelRefExtension: vi.fn(() => ({ options: { suggestion: { pluginKey: {} } } })),
   EMPTY_CHANNEL_REF_STATE: { items: [], selectedIndex: 0, command: null, getRect: null },
   rankChannelRefItems: vi.fn(() => []),
@@ -60,8 +60,8 @@ vi.mock("./composer-schema", () => ({
   serializeComposerTextWithoutQuotes: (...args: unknown[]) =>
     mocks.serializeDocument(...args),
 }))
-vi.mock("@/lib/community/message-send-input", async (importOriginal) => ({
-  ...await importOriginal<typeof import("@/lib/community/message-send-input")>(),
+vi.mock("@/lib/community/messages/message-send-input", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/community/messages/message-send-input")>(),
   sendNonce: () => "nonce_collision",
 }))
 

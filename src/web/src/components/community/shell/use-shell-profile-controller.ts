@@ -1,6 +1,6 @@
 "use client"
 
-import { searchCommunityUsers } from "@/lib/community/user-search"
+import { searchCommunityUsers } from "@/lib/community/social/user-search"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { useCommunityRuntime } from "@/stores/community/runtime"
@@ -8,8 +8,8 @@ import { useCommunityRuntime } from "@/stores/community/runtime"
 
 import { useCallback, useLayoutEffect, useMemo, useRef, type ComponentProps } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { findCachedActiveDmId } from "@/lib/community/dm-cache"
-import { resolveCommunityModulePlan } from "@/lib/community/community-route"
+import { findCachedActiveDmId } from "@/lib/community/channels/dm-cache"
+import { resolveCommunityModulePlan } from "@/lib/community/navigation/community-route"
 import { useCanonicalCommunityProfile, useChannelRosterRows } from "@/lib/community-db/projections"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { usePathname, useSearchParams } from "next/navigation"
@@ -21,9 +21,9 @@ import { communityKeys } from "@/lib/query-keys"
 import { userProfileQueryFn, PROFILE_STALE_TIME_MS } from "@/hooks/community/use-user-profile"
 
 
-import { acquireIconCropSource, type IconCropSource } from "@/lib/community/image-crop"
+import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
-import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
+import type { AlookPageOpenTarget } from "@/lib/community/media/open-artifact"
 import type {
   OwnerProfileRef,
   Profile,

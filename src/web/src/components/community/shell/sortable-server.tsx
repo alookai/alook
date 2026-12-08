@@ -23,11 +23,11 @@ import { RailServerIcon } from "./rail-server-icon"
 import { RailFolderIcon } from "./rail-folder"
 import { tid } from "@/lib/community/testids";
 import type { NavigationServer } from "@/lib/community/models/navigation"
-import type { RailOperation } from "@/lib/community/server-rail-model"
+import type { RailOperation } from "@/lib/community/navigation/server-rail-model"
 import { RailDndBinding, type RailDndController } from "./use-server-rail-dnd"
 
 import { CommunityNavigationLink } from "./community-navigation-link"
-import { serverRootHref } from "@/lib/community/community-route"
+import { serverRootHref } from "@/lib/community/navigation/community-route"
 import { useDndContextMenu } from "../use-dnd-context-menu"
 
 type SortableServerProps = {

@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { queries } from "@alook/shared"
-import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/machine-disconnect"
+import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/bots/machine-disconnect"
 import { broadcastToUser } from "@/lib/broadcast"
 import { fanOutPresenceUpdate } from "@/lib/community/server/fanout.server"
 import { notifyDisconnectedMachines } from "./reconcile"
-vi.mock("@/lib/community/machine-disconnect", () => ({ forceCloseCommunityMachinesByDoNames: vi.fn(async () => {}) }))
+vi.mock("@/lib/community/bots/machine-disconnect", () => ({ forceCloseCommunityMachinesByDoNames: vi.fn(async () => {}) }))
 vi.mock("@/lib/broadcast", () => ({ broadcastToUser: vi.fn(async () => {}) }))
 vi.mock("@/lib/community/server/fanout.server", () => ({ fanOutPresenceUpdate: vi.fn(async () => {}) }))
-vi.mock("@/lib/community/bot-push", () => ({ pushBotEventToMachine: vi.fn() }))
+vi.mock("@/lib/community/bots/bot-push", () => ({ pushBotEventToMachine: vi.fn() }))
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return { ...actual, queries: { ...actual.queries,

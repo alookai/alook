@@ -9,14 +9,14 @@ import {
   invalidateHtmlPreviewHeightMemoryCache,
   readHtmlPreviewMemoryHeight,
   saveHtmlPreviewHeight,
-} from "@/lib/community/html-preview-height-cache"
-import * as htmlPreviewCache from "@/lib/community/html-preview-height-cache"
+} from "@/lib/community/media/html-preview-height-cache"
+import * as htmlPreviewCache from "@/lib/community/media/html-preview-height-cache"
 import {
   captureVideoPreviewOwner,
   invalidateVideoMemoryDimensionsCache,
   readVideoMemoryDimensions,
   saveVideoPreview,
-} from "@/lib/community/video-preview-cache"
+} from "@/lib/community/media/video-preview-cache"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { HtmlAttachmentPreview } from "@/components/community/messages/html-attachment-preview"

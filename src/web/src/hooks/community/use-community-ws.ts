@@ -8,7 +8,7 @@ import { bindCommunityTransport, useCommunityRuntime, type CommunityRuntime } fr
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useSelector } from "@tanstack/react-store"
-import { cancelMessageRepairs } from "@/lib/community/message-reconcile"
+import { cancelMessageRepairs } from "@/lib/community/messages/message-reconcile"
 import {
   useUserWs,
   type UserWsConnectionPhase,

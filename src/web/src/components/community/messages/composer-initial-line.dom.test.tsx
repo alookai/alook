@@ -5,8 +5,8 @@ import StarterKit from "@tiptap/starter-kit"
 import { describe, expect, it } from "vitest"
 import { render, act } from "@/test/react-dom-harness"
 import { ComposerView, type ComposerViewProps } from "./composer-view"
-import { EMPTY_MENTION_STATE } from "@/lib/community/mention-extension"
-import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/channel-ref-extension"
+import { EMPTY_MENTION_STATE } from "@/lib/community/messages/mention-extension"
+import { EMPTY_CHANNEL_REF_STATE } from "@/lib/community/messages/channel-ref-extension"
 
 function props(editor: Editor | null): ComposerViewProps {
   return {

@@ -1,7 +1,7 @@
 "use client"
 
 import type { MachineSummary } from "@/hooks/community/use-machines"
-import { machineName } from "@/lib/community/machine-name"
+import { machineName } from "@/lib/community/bots/machine-name"
 import { tid } from "@/lib/community/testids"
 import {
   AlertDialog,

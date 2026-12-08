@@ -4,7 +4,7 @@ import { queries, makeRuntimeConfig, resolveModelConfig, formatHandle } from "@a
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { pushBatchResetToMachine } from "@/lib/community/bot-push"
+import { pushBatchResetToMachine } from "@/lib/community/bots/bot-push"
 
 /**
  * Dispatch confirms daemon receipt of the batch, not completion of each reset.

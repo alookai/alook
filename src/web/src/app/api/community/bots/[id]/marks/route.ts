@@ -4,7 +4,7 @@ import { queries, withD1Retry } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
-import { avatarInitial } from "@/lib/community/avatar"
+import { avatarInitial } from "@/lib/community/media/avatar"
 import { canonicalUserImage } from "@/lib/community/storage"
 
 const MARKS_LIMIT = 50

@@ -11,10 +11,10 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
-import type { BotSummary } from "@/lib/community/bots"
-import type { MachineSummary } from "@/lib/community/machines"
+import type { BotSummary } from "@/lib/community/bots/bots"
+import type { MachineSummary } from "@/lib/community/bots/machines"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { runtimeLabel } from "@/lib/community/runtime-label"
+import { runtimeLabel } from "@/lib/community/bots/runtime-label"
 import { DEMO_PROFILES } from "./landing-interactive-shell-data"
 
 // Static preview of every built-in backend in agent-driver/src/registry.ts. Keep this fixture in the

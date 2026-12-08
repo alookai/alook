@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useSyncExternalStore } from "react"
-import { forumTagSelectionKey, readForumTagSelection } from "@/lib/community/forum-tag-selection"
+import { forumTagSelectionKey, readForumTagSelection } from "@/lib/community/channels/forum-tag-selection"
 
 export function useStoredForumTag(channelId: string | null) {
   const read = useCallback(() => {

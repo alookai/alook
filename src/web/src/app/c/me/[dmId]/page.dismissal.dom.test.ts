@@ -67,8 +67,8 @@ vi.mock("@/hooks/community/use-channel-metadata", async importOriginal => {
     status: mockHistory.status, revoked: mockHistory.revoked, retry: mockHistory.retryMetadata, retrying: mockHistory.retryingMetadata,
     data: { readProof: mockHistory.allowed ? {} : undefined } })}
 })
-vi.mock("@/lib/community/channel-metadata", () => ({ isChannelMetadataTokenCurrent: () => true }))
-vi.mock("@/lib/community/last-community-route", () => ({ commitCommunityChannelRoute: mockCommitRoute }))
+vi.mock("@/lib/community/channels/channel-metadata", () => ({ isChannelMetadataTokenCurrent: () => true }))
+vi.mock("@/lib/community/navigation/last-community-route", () => ({ commitCommunityChannelRoute: mockCommitRoute }))
 vi.mock("@/components/community/avatar", () => ({ Avatar: () => null }))
 vi.mock("@/components/community/messages/message-list", () => ({ MessageList: ({ loading }: { loading: boolean }) => React.createElement("div", { "data-testid": loading ? "history-pending" : "history-body" }) }))
 vi.mock("@/components/community/messages/message-context-sheet", () => ({
@@ -89,8 +89,8 @@ vi.mock("@/stores/community", async (importOriginal) => ({ ...await importOrigin
   useTypingNamesForScope: () => ({}),
 }))
 vi.mock("@/lib/community/testids", () => ({ tid: { dmBlockedNotice: "dm-blocked" } }))
-vi.mock("@/lib/community/profile-read", () => ({ readCommunityProfile: vi.fn() }))
-vi.mock("@/lib/community/display-name", () => ({
+vi.mock("@/lib/community/social/profile-read", () => ({ readCommunityProfile: vi.fn() }))
+vi.mock("@/lib/community/social/display-name", () => ({
   makeUserNameResolver: () => (userId: string) => userId,
 }))
 vi.mock("@/hooks/community/use-dms", () => ({ useDms: () => mockDms }))
@@ -130,7 +130,7 @@ vi.mock("@/hooks/community/use-channel-ref-directory", () => ({
     refetch: vi.fn(),
   }),
 }))
-vi.mock("@/lib/community/channel-ref-extension", () => ({ toChannelRefCandidate: vi.fn() }))
+vi.mock("@/lib/community/messages/channel-ref-extension", () => ({ toChannelRefCandidate: vi.fn() }))
 vi.mock("@/hooks/community/mutations", () => ({
   useAddReactionApi: () => vi.fn(),
   useToggleReactionApi: () => vi.fn(),

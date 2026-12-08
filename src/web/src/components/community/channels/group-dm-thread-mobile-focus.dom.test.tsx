@@ -28,8 +28,8 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => mocks.searchParams,
   useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
 }))
-vi.mock("@/lib/community/navigation", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/community/navigation")>()),
+vi.mock("@/lib/community/navigation/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/community/navigation/navigation")>()),
   useCommunityHistoryRouter: () => ({ push: mocks.push, replace: mocks.replace }),
 }))
 vi.mock("@/hooks/use-mobile", () => ({
@@ -187,7 +187,7 @@ vi.mock("@/hooks/community/use-server-panels", () => ({
 
 import { DmRoute } from "./dm-route"
 import { DmView } from "./dm-view"
-import { normalizeCommunityHref } from "@/lib/community/community-route"
+import { normalizeCommunityHref } from "@/lib/community/navigation/community-route"
 
 function routeContextValue(href: string) {
   return {

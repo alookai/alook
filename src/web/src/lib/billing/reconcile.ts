@@ -2,9 +2,9 @@ import { queries, type Database, type BillingSubscription, type ResolvedProductP
 import type Stripe from "stripe"
 import { assertStripeMode, BillingError, stripeId } from "./client"
 import { getCatalog } from "./catalog"
-import { pushBotEventToMachine } from "@/lib/community/bot-push"
+import { pushBotEventToMachine } from "@/lib/community/bots/bot-push"
 import { fanOutPresenceUpdate } from "@/lib/community/server/fanout.server"
-import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/machine-disconnect"
+import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/bots/machine-disconnect"
 import { broadcastToUser } from "@/lib/broadcast"
 
 type Catalog = Awaited<ReturnType<typeof getCatalog>>

@@ -33,9 +33,9 @@ vi.mock("@/hooks/community/use-servers", () => ({
 vi.mock("@/hooks/use-mobile", () => ({
   useBreakpoint: () => mocks.breakpoint.current,
 }))
-vi.mock("@/lib/community/last-channel", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/community/last-channel")>(
-    "@/lib/community/last-channel",
+vi.mock("@/lib/community/navigation/last-channel", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/community/navigation/last-channel")>(
+    "@/lib/community/navigation/last-channel",
   )
   return {
     ...actual,

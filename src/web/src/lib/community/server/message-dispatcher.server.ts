@@ -28,9 +28,9 @@ import {
   getInFlightCommittedDispatch,
   setInFlightCommittedDispatch,
   type InFlightCommittedDispatch,
-} from "../committed-dispatch-cache"
+} from "../messages/committed-dispatch-cache"
 
-import { groupAttachments } from "../messages"
+import { groupAttachments } from "../messages/messages"
 
 const log = createLogger({ service: "committed-message-dispatcher" })
 const DIRECT_WAKE_MACHINE_CONCURRENCY = 6

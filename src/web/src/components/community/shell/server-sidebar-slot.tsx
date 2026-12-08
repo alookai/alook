@@ -1,7 +1,7 @@
 "use client"
 
 import { ConversationResolutionErrorFrame } from "../channels/conversation-resolution-error-frame"
-import { getServerDirectoryWindow } from "@/lib/community/server-directory-window"
+import { getServerDirectoryWindow } from "@/lib/community/channels/server-directory-window"
 import { readCommunityServerRailServers } from "@/lib/community-db/server-rail"
 import { useAtom, useCreateAtom, useSelector } from "@tanstack/react-store";
 import { getCommunityRuntime } from "@/stores/community/runtime"
@@ -9,7 +9,7 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import { usePathname, useSearchParams } from "next/navigation"
-import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation"
+import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
@@ -24,13 +24,13 @@ import {
   serverModalMarkerCleanupHref,
   resolveCommunityModulePlan,
   normalizeCommunityHref,
-} from "@/lib/community/community-route"
+} from "@/lib/community/navigation/community-route"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { ForumPostCountsProvider } from "@/components/community/channels/forum-post-count"
 import { ServerFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { ChannelSidebarRevealBoundary } from "@/components/community/channels/channel-sidebar-tree-owner"
 import { useServerSettingsEditor } from "@/components/community/settings/server-settings-editor"
-import { acquireIconCropSource, type IconCropSource } from "@/lib/community/image-crop"
+import { acquireIconCropSource, type IconCropSource } from "@/lib/community/media/image-crop"
 
 const ServerSettings = dynamic(
   () => import("@/components/community/settings/server-settings").then((m) => m.ServerSettings),
@@ -41,7 +41,7 @@ const ImageCropDialog = dynamic(
   { loading: () => null },
 )
 import type { SettingsSection } from "@/components/community/settings/settings-types"
-import { supportsSidebarThreads } from "@/lib/community/forum-sidebar"
+import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import { canManageServer, notifLevelDisplay, type ChannelType } from "@alook/shared"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import {
@@ -56,12 +56,12 @@ import {
   consumeVoluntaryLeave,
   isOwnerServerDeleteRouteProtected,
   runAuthoritativeServerEject,
-} from "@/lib/community/eject-server"
+} from "@/lib/community/channels/eject-server"
 import {
   clearLastChannel,
   getLastChannel,
   pickServerLandingHref,
-} from "@/lib/community/last-channel"
+} from "@/lib/community/navigation/last-channel"
 import { communityKeys } from "@/lib/query-keys"
 import { usePresence } from "@/hooks/community/use-server-panels"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"

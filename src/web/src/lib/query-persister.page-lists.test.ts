@@ -1,7 +1,7 @@
 import { CommunityChannelResourceSchema, CommunityResourceProfileSchema } from "@alook/shared"
 import { conversationEntryFromChannel, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { messageWindowPage } from "@/lib/community/models/message"
-import { messageWindowOptions, type MessageWindowData } from "@/lib/community/message-window"
+import { messageWindowOptions, type MessageWindowData } from "@/lib/community/messages/message-window"
 import "fake-indexeddb/auto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { dehydrate, InfiniteQueryObserver, QueryClient } from "@tanstack/react-query"
@@ -11,14 +11,14 @@ import { channelResourceFixture, forumFeedScenarioFixture, fullResourceBundleFix
 import { createCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, discardCommunityRestoreReplacements, publishCommunityForumFeed, publishCommunityFriendships, publishCommunityResourceBundle, restoreCommunityCollections } from "@/lib/community-db/sync"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
-import { forumFeedWindow, normalizeThreadResources } from "@/lib/community/forum-feed-window"
+import { forumFeedWindow, normalizeThreadResources } from "@/lib/community/channels/forum-feed-window"
 import { readPageListWindow } from "@/lib/community/page-list-persistence"
-import { restoreConversationDisplayWindows } from "@/lib/community/restored-conversation-window"
+import { restoreConversationDisplayWindows } from "@/lib/community/navigation/restored-conversation-window"
 import { communityKeys } from "./query-keys"
 import { cacheStore } from "./query-cache-store"
 import { blobKeyFor } from "./persisted-account-identity"
 import { clearPersistedCache, createCommunityRestorePersister, createIdbPersister, PERSIST_BUSTER, PERSIST_MAX_AGE_MS, shouldDehydrateCommunityQuery } from "./query-persister"
-import { conversationEntryOptions, currentConversationReadState, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationScope } from "./community/conversation-entry"
+import { conversationEntryOptions, currentConversationReadState, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationScope } from "./community/navigation/conversation-entry"
 
 const load = vi.hoisted(() => vi.fn())
 vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import("@/lib/api/client")>(), apiFetch: (...args: unknown[]) => load(...args) }))

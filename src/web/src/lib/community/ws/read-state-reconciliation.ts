@@ -6,7 +6,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { projectReadCoordinatorSnapshot } from "@/hooks/community/read-coordinator-snapshot-projection"
 import { beginCommunityCommandRevision, assertCommunityLiveSnapshotTokenCurrent, captureCommunityLiveSnapshotToken, publishCommunityLiveSnapshot } from "@/lib/community-db/sync"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
-import { conversationReadRetryPolicy, isConversationAccessError } from "@/lib/community/conversation-read"
+import { conversationReadRetryPolicy, isConversationAccessError } from "@/lib/community/navigation/conversation-read"
 import { isAbortError } from "@/lib/errors"
 import { accountAttentionMatchesReadState, reconcileAccountAttention } from "@/hooks/community/use-account-attention"
 

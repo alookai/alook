@@ -1,7 +1,7 @@
 "use client"
 
 import { createContext, createElement, useMemo, type ReactNode } from "react"
-import { displayName, UNAVAILABLE_MEMBER } from "@/lib/community/display-name"
+import { displayName, UNAVAILABLE_MEMBER } from "@/lib/community/social/display-name"
 import { useServerMemberBase, type UseServerMembersBase } from "./use-server-members"
 
 type SharedServerMemberState = {
