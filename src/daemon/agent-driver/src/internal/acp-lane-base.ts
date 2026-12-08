@@ -52,7 +52,7 @@ type PendingAcpRequest<TPrompt extends AcpBasePromptRequest> =
   | PendingCall
   | PendingPrompt<TPrompt>;
 
-interface RpcRequest {
+interface PendingRpcRequest {
   readonly id: number;
   readonly promise: Promise<unknown>;
 }
@@ -337,7 +337,7 @@ export abstract class AcpLaneBase<
     ).promise;
   }
 
-  protected request(method: string, params: JsonRecord, timeoutMs?: number): RpcRequest {
+  protected request(method: string, params: JsonRecord, timeoutMs?: number): PendingRpcRequest {
     const id = ++this.requestSequence;
     let resolve!: (result: unknown) => void;
     let reject!: (error: Error) => void;

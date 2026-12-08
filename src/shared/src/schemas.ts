@@ -805,7 +805,7 @@ export const HostBotAuditEventFrameSchema = z.object({
     }
   }
 });
-export type HostBotAuditEventFrame = z.infer<typeof HostBotAuditEventFrameSchema>;
+export type HostBotAuditEventWireFrame = z.infer<typeof HostBotAuditEventFrameSchema>;
 
 export const BotAuditEventAckFrameSchema = z.strictObject({
   type: z.literal("bot_audit_event_ack"),

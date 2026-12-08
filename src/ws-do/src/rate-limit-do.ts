@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers"
-import { AUTOMATION_PERMISSION_LIMITS } from "@alook/shared"
+import { AUTOMATION_PERMISSION_LIMITS, type RateLimitResult } from "@alook/shared"
 
 // One DO per policy/key keeps admission atomic. Automation uses rolling windows;
 // general policies use caller-supplied fixed windows.
@@ -10,10 +10,6 @@ const STATE_KEY = "state"
 const AUTOMATION_KEY = "automation"
 const AUTOMATION_HOUR_MS = 3_600_000
 const AUTOMATION_DAY_MS = 24 * AUTOMATION_HOUR_MS
-
-export type RateLimitResult =
-  | { allowed: true }
-  | { allowed: false; retryAfterSec: number }
 
 export class RateLimitDurableObject extends DurableObject<Env> {
   private async scheduleCleanupAlarm(

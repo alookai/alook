@@ -3,18 +3,11 @@ import path from "node:path";
 import type { RecentContextDiscoveryData, RecentContextDiscoveryRequest } from "../../contract.js";
 import {
   collectJsonlFileCandidates,
-  type JsonlScanOptions,
+  type JsonlRecentContextDependencies,
   readFirstLine,
   RecentContextCollector,
 } from "../../internal/recent-context.js";
 import { tryParseJsonRecord } from "../../internal/utils.js";
-
-interface PiRecentContextDependencies {
-  readonly sessionsRoot?: string;
-  readonly readHeader?: (filePath: string) => Promise<string | null>;
-  readonly readDirectory?: JsonlScanOptions["readDirectory"];
-  readonly statPath?: JsonlScanOptions["statPath"];
-}
 
 function expandTildePath(value: string): string {
   if (value === "~") return homedir();
@@ -24,7 +17,7 @@ function expandTildePath(value: string): string {
 
 export async function discoverPiRecentContext(
   request: RecentContextDiscoveryRequest,
-  dependencies: PiRecentContextDependencies = {},
+  dependencies: JsonlRecentContextDependencies = {},
 ): Promise<RecentContextDiscoveryData> {
   const collector = new RecentContextCollector(request, "supported");
   if (collector.satisfied) return collector.result();
