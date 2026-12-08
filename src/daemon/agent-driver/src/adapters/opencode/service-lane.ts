@@ -2,6 +2,7 @@ import { messageModelObservation } from "../../internal/model-observation.js";
 import { randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createServer } from "node:net";
+import type { JsonRecord } from "../../internal/acp-lane-base.js";
 import type {
   AdapterEvent,
   AdapterLaunchContext,
@@ -27,8 +28,6 @@ const RECONNECT_DELAY_MS = 100;
 const ACTIVE_POLL_MS = 50;
 const PORT_ATTEMPTS = 3;
 const HISTORY_PAGE_LIMIT = 100;
-
-type JsonRecord = Record<string, unknown>;
 
 interface ServiceIdentity {
   readonly generation: number;

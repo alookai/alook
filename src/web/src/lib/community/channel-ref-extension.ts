@@ -2,7 +2,7 @@ import Mention from "@tiptap/extension-mention"
 import type { Editor } from "@tiptap/react"
 import { PluginKey } from "@tiptap/pm/state"
 import { formatHandle } from "@alook/shared"
-import { createSuggestionBridge } from "@/lib/community/suggestion-bridge"
+import { createSuggestionBridge, type SuggestionBridgePopupState } from "@/lib/community/suggestion-bridge"
 
 export type ChannelRefCandidate = {
   id: string
@@ -43,13 +43,7 @@ export function toChannelRefCommandProps(item: ChannelRefCandidate): ChannelRefC
   }
 }
 
-export interface ChannelRefPopupState {
-  items: ChannelRefCandidate[]
-  query?: string
-  selectedIndex: number
-  command: ((props: ChannelRefCommandProps) => void) | null
-  getRect: (() => DOMRect | null) | null
-}
+export type ChannelRefPopupState = SuggestionBridgePopupState<ChannelRefCandidate, ChannelRefCommandProps>
 
 export type ChannelRefCandidatePresentation = {
   status: "loading" | "ready" | "empty" | "error"

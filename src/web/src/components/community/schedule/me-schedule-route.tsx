@@ -21,7 +21,7 @@ import {
 } from "./schedule-date"
 import type {
   ScheduleActor,
-  ScheduleSourceMessage,
+  ScheduleSourceMessageView,
   ScheduleViewMode,
 } from "./schedule-types"
 import { ScheduleWorkspace } from "./schedule-workspace"
@@ -117,7 +117,7 @@ export default function MeSchedulePage() {
   )
 
   const handleOpenSource = useCallback(
-    (sourceMessage: ScheduleSourceMessage) => {
+    (sourceMessage: ScheduleSourceMessageView) => {
       if (!sourceMessage.accessible || !sourceMessage.channelId) return
       const seq = sourceMessage.seq ?? undefined
       handlers.cancelPendingNavigation?.()

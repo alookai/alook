@@ -10,12 +10,12 @@ import type { CommunityResourceProfileReader } from "./resource-profiles.server"
 
 type Db = ReturnType<typeof getDb>
 
-export type MessageScope = { channelId: string; isDm?: boolean; isForum?: boolean; contract?: CommunityContract }
+export type EnrichMessageScope = { channelId: string; isDm?: boolean; isForum?: boolean; contract?: CommunityContract }
 
 export async function enrichMessages(
   db: Db,
   userId: string,
-  scope: MessageScope,
+  scope: EnrichMessageScope,
   items: Array<Parameters<typeof mapMessageForApi>[0] & { channelId: string }>,
   readProfiles?: CommunityResourceProfileReader,
 ): Promise<{ messages: CommunityMessageResource[]; profiles: CommunityResourceProfile[]; relatedMessages: CommunityMessageResource[]; latestSeq: number }> {

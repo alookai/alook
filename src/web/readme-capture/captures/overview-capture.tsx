@@ -9,7 +9,7 @@ import { CommunityPreviewNavigation } from "@/components/community/shell/communi
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 import { LandingShellMotion } from "@/components/home/landing-shell-motion"
 import type { RenderMsg } from "@/lib/community/models/message"
-import type { Category, Server } from "@/lib/community/models/navigation"
+import type { Category, NavigationServer } from "@/lib/community/models/navigation"
 import type { CommunityProfile, DM } from "@/lib/community/models/people"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 
@@ -24,7 +24,7 @@ const OVERVIEW_PROFILES = new Map<string, CommunityProfile>([
   ["ov-claudette", { id: "ov-claudette", name: "Claudette", discriminator: "5211", avatar: "avatar:beam:Claudette", presence: "online" }],
 ])
 
-const OVERVIEW_SERVERS: Server[] = [
+const OVERVIEW_SERVERS: NavigationServer[] = [
   { id: "ov-studio", name: "Studio", initial: "S", active: true, unread: false, mentions: 0, isOwner: true, icon: null },
   { id: "ov-home", name: "Home", initial: "H", active: false, unread: false, mentions: 0, isOwner: false, icon: null },
   { id: "ov-alook", name: "Alook", initial: "A", active: false, unread: true, mentions: 2, isOwner: true, icon: null },

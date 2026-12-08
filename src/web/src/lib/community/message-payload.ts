@@ -6,17 +6,17 @@ import { readCommunityResourceProfiles, type CommunityResourceProfileReader } fr
 import { canonicalUserImage } from "@/lib/community/storage"
 import { projectMessageWireType } from "@/lib/community/message-wire-type"
 import { groupAttachments, groupReactions } from "./messages"
+import type { Reaction } from "./models/message"
 
-export type MessageRow = Pick<Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInScope>>[number],
+export type MessagePayloadRow = Pick<Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInScope>>[number],
   "id" | "authorId" | "authorName" | "authorImage" | "authorAvatarVersion" | "mentionType" | "replyToId" | "seq" | "createdAt"> & { content: string | null; type: string | null; embeds: unknown; clientNonce?: string | null; friendshipId?: string | null }
 
-type ReplyIdentity = Pick<MessageRow, "id" | "authorId" | "authorName">
+type ReplyIdentity = Pick<MessagePayloadRow, "id" | "authorId" | "authorName">
 
-type UiReaction = NonNullable<CommunityMessageResource["reactions"]>[number]
 type ReplyPreview = NonNullable<CommunityMessageResource["replyTo"]>
 type ThreadPreview = NonNullable<CommunityMessageResource["thread"]>
 
-function coreFields(row: MessageRow, replyMap: ReadonlyMap<string, ReplyIdentity>) {
+function coreFields(row: MessagePayloadRow, replyMap: ReadonlyMap<string, ReplyIdentity>) {
   return {
     ...projectMessageWireType(row.type),
     replyTo: resolveReply(row, replyMap),
@@ -45,7 +45,7 @@ function coreFields(row: MessageRow, replyMap: ReadonlyMap<string, ReplyIdentity
  * upstream, or actually deleted), we return the `{ deleted: true }` sentinel
  * so the client renders "reply to [deleted]" without leaking data.
  */
-function resolveReply(row: MessageRow, replyMap: ReadonlyMap<string, ReplyIdentity>): ReplyPreview | undefined {
+function resolveReply(row: MessagePayloadRow, replyMap: ReadonlyMap<string, ReplyIdentity>): ReplyPreview | undefined {
   if (!row.replyToId) return undefined
   const target = replyMap.get(row.replyToId)
   if (!target) return { id: row.replyToId, authorName: "Deleted user", deleted: true }
@@ -61,7 +61,7 @@ export type ApiMessageContext = {
   relatedMessages?: CommunityMessageResource[]
   replyMap: ReadonlyMap<string, ReplyIdentity>
   attachmentsByMessage: Record<string, CommunityMessageAttachment[] | undefined>
-  reactionsByMessage: Record<string, UiReaction[] | undefined>
+  reactionsByMessage: Record<string, Reaction[] | undefined>
   /** Optional: only channel GET surfaces a thread child; DM/thread don't. */
   threadByMessageId?: Map<string, ThreadPreview>
   /** Optional: only the DM messages route hydrates friend-approval cards. */
@@ -72,7 +72,7 @@ export type ApiMessageContext = {
   dismissedQuestionMessageIds?: ReadonlySet<string>
 }
 
-type MessageContextOptions = { skipEmpty?: boolean; rootReactions?: boolean; rootMessages?: readonly (Pick<MessageRow, "id" | "type" | "friendshipId"> & { channelId?: string })[] }
+type MessageContextOptions = { skipEmpty?: boolean; rootReactions?: boolean; rootMessages?: readonly (Pick<MessagePayloadRow, "id" | "type" | "friendshipId"> & { channelId?: string })[] }
 
 async function hydrateDecisionCardRespondersByChannel(
   db: Database,
@@ -105,7 +105,7 @@ async function loadReactionsByMessage(
   db: Database,
   messageIds: string[],
   userId: string,
-): Promise<Record<string, UiReaction[] | undefined>> {
+): Promise<Record<string, Reaction[] | undefined>> {
   if (messageIds.length === 0) return {}
   if (typeof queries.communityReaction.summarizeReactionsByMessageIds === "function") {
     return queries.communityReaction.summarizeReactionsByMessageIds(db, messageIds, userId)
@@ -118,7 +118,7 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
   const [attachments, rootReactionsByMessage, replyRows] = await Promise.all([
     options.skipEmpty && !ids.length ? Promise.resolve([]) : queries.communityAttachment.listByMessageIds(db, ids),
     options.rootReactions === false || options.skipEmpty && !ids.length
-      ? Promise.resolve<Record<string, UiReaction[] | undefined>>({})
+      ? Promise.resolve<Record<string, Reaction[] | undefined>>({})
       : loadReactionsByMessage(db, ids, userId),
     readReplies(),
   ])
@@ -129,7 +129,7 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
   const questionCardIds = cardRows.filter(row => row.type === DECISION_CARD_MESSAGE_TYPE).map(row => row.id)
   const [replyAttachments, replyReactionsByMessage, approvalByMessageId, botCreationByMessageId, serverSetupByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds] = await Promise.all([
     relatedIds.length ? queries.communityAttachment.listByMessageIds(db, relatedIds) : Promise.resolve([]),
-    relatedIds.length ? loadReactionsByMessage(db, relatedIds, userId) : Promise.resolve<Record<string, UiReaction[] | undefined>>({}),
+    relatedIds.length ? loadReactionsByMessage(db, relatedIds, userId) : Promise.resolve<Record<string, Reaction[] | undefined>>({}),
     cardRows.some(row => row.friendshipId) ? queries.communityFriendship.hydrateApprovalsForDmMessages(db, cardRows.filter(row => row.friendshipId).map(row => row.id), userId) : Promise.resolve(new Map<string, FriendApprovalPayload>()),
     cardRows.some(row => row.type === "bot_creation_request") ? queries.communityBotCreation.hydrateCreationRequestsForDmMessages(db, cardRows.filter(row => row.type === "bot_creation_request").map(row => row.id), userId) : Promise.resolve(new Map<string, BotCreationPayload>()),
     cardRows.some(row => row.type === "server_setup_request") ? queries.communityServerSetup.hydrateServerSetupRequestsForDmMessages(db, cardRows.filter(row => row.type === "server_setup_request").map(row => row.id), userId) : Promise.resolve(new Map<string, ServerSetupPayload>()),
@@ -137,7 +137,7 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
     questionCardIds.length > 0 ? queries.communityInbox.listDismissedQuestionMessageIdsForUser(db, userId, questionCardIds) : Promise.resolve(undefined),
   ])
   const attachmentsByMessage = groupAttachments([...attachments, ...replyAttachments])
-  const reactionsByMessage: Record<string, UiReaction[] | undefined> = { ...rootReactionsByMessage, ...replyReactionsByMessage }
+  const reactionsByMessage: Record<string, Reaction[] | undefined> = { ...rootReactionsByMessage, ...replyReactionsByMessage }
   return (channelId: string): ApiMessageContext => {
     const replyMap = new Map(replies.filter(reply => reply.channelId === channelId).map(reply => [reply.id, reply]))
     const context: ApiMessageContext = { viewerId: userId, attachmentsByMessage, reactionsByMessage, replyMap, approvalByMessageId, botCreationByMessageId, serverSetupByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds }
@@ -171,12 +171,12 @@ export async function readCommunityMessageResource(db: Database, userId: string,
 // in message-wire-type so cross-scope feeds (Mentions/Marked) use the exact
 // same DB-to-wire normalization as channel message responses.
 
-export function mapMessageForApi(row: MessageRow, ctx: ApiMessageContext, contract: number = BUSINESS_SCHEMA_VERSION, channelId?: string) {
+export function mapMessageForApi(row: MessagePayloadRow, ctx: ApiMessageContext, contract: number = BUSINESS_SCHEMA_VERSION, channelId?: string) {
   if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Message resource protocol mismatch")
   return mapMessageResource(row, ctx, channelId, row.authorId === ctx.viewerId ? row.clientNonce ?? null : null)
 }
 
-function mapMessageResource(row: MessageRow, ctx: Omit<ApiMessageContext, "viewerId">, channelId: string | undefined, clientNonce: string | null) {
+function mapMessageResource(row: MessagePayloadRow, ctx: Omit<ApiMessageContext, "viewerId">, channelId: string | undefined, clientNonce: string | null) {
   const checkedResponders = row.type === DECISION_CARD_MESSAGE_TYPE && ctx.respondedUserIdsByMessageId?.has(row.id)
     ? (ctx.respondedUserIdsByMessageId.get(row.id) ?? []).filter((uid) => uid !== row.authorId)
     : undefined
@@ -203,7 +203,7 @@ function mapMessageResource(row: MessageRow, ctx: Omit<ApiMessageContext, "viewe
   })
 }
 
-export async function mapPostedMessageForApi(db: Database, channelId: string, row: MessageRow, contract: number = BUSINESS_SCHEMA_VERSION) {
+export async function mapPostedMessageForApi(db: Database, channelId: string, row: MessagePayloadRow, contract: number = BUSINESS_SCHEMA_VERSION) {
   if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Posted message protocol mismatch")
   return readCommunityMessageResource(db, row.authorId, { ...row, channelId }, contract, { rootReactions: false })
 }
@@ -216,7 +216,7 @@ export type WsMessageContext = {
   serverSetup?: ServerSetupPayload
 }
 
-export function mapMessageForWs(row: MessageRow, ctx: WsMessageContext, contract: number = BUSINESS_SCHEMA_VERSION, channelId?: string) {
+export function mapMessageForWs(row: MessagePayloadRow, ctx: WsMessageContext, contract: number = BUSINESS_SCHEMA_VERSION, channelId?: string) {
   if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Message resource protocol mismatch")
   return mapMessageResource(row, {
     replyMap: ctx.replyMap, attachmentsByMessage: { [row.id]: ctx.resourceAttachments }, reactionsByMessage: {},

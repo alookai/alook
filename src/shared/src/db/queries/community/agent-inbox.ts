@@ -424,14 +424,7 @@ async function resolveReplyRefs(
  * the caller treats it as `notice_channel_unresolvable` (ack/skip) rather
  * than waking an agent with a bogus ref it can't `inboxPull` against.
  */
-export type UnreadNoticeChannelHint = {
-  id: string;
-  name: string | null;
-  type: string | null;
-  serverId: string | null;
-  parentChannelId: string | null;
-  parentMessageId: string | null;
-};
+export type UnreadNoticeChannelHint = PrefetchedScopeChannel;
 
 export async function resolveUnreadNoticeChannel(
   db: Database,

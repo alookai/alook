@@ -9,7 +9,7 @@ import { forumSidebarWindowComplete, type ForumSidebarWindow } from "@/lib/commu
 
 import { createContext, createElement, useContext, useEffect, useMemo, useCallback, useSyncExternalStore, type Context, type ReactNode } from "react"
 import { ApplicationOwnerProvider, createApplicationOwner } from "@/lib/application-owner"
-import { DbProvider, and, eq, inArray, isNull, useLiveQuery, type WhereCallback, type ContextFromSource } from "@tanstack/react-db"
+import { DbProvider, and, eq, inArray, isNull, useLiveQuery } from "@tanstack/react-db"
 import { createStore, useSelector } from "@tanstack/react-store"
 import { CommunityRuntimeProvider } from "@/stores/community/runtime"
 import { serverRailTopOrder, sortServerRailRows, notifLevelDisplay } from "@alook/shared"
@@ -18,13 +18,13 @@ import { avatarInitial } from "@/lib/community/avatar"
 import { readCommunityProfile } from "@/lib/community/profile-read"
 import { formatGroupDmDisplayName, type CommunityProfile, type DM, type GroupDmMemberPreview } from "@/lib/community/models/people"
 import { sortDmsByActivity } from "@/lib/community/dm-order"
-import type { Category, CommunityFolder, Server } from "@/lib/community/models/navigation"
+import type { Category, CommunityFolder, NavigationServer } from "@/lib/community/models/navigation"
 import type { Msg } from "@/lib/community/models/message"
 import { presentCanonicalMessage } from "@/lib/community/message-wire"
 import type { CommunityMessageResource } from "@alook/shared"
 import type { ChannelRefDirectory } from "@/lib/community/channel-ref"
 import type { CommunityDbRegistry } from "./collections"
-import { communityCollectionQuery, communityJoinedMessagesQuery } from "./queries"
+import { communityCollectionQuery, communityJoinedMessagesQuery, type CollectionWhere } from "./queries"
 import { useCommunityPreviewProfiles } from "@/stores/community/profile-preview"
 
 import type {
@@ -97,8 +97,6 @@ export function CommunityDbProvider({
         createElement(CommunityRuntimeProvider, { value: { runtime: registry.runtime } }, children))),
   )
 }
-
-type CollectionWhere<N extends CommunityCollectionName> = WhereCallback<ContextFromSource<{ row: CommunityDbRegistry["collections"][N] }>>
 
 function useProjectionRecovery(registry: CommunityDbRegistry | null, result: {
   isLoadingError: boolean
@@ -206,7 +204,7 @@ export function useServerRailStructure() {
   return useMemo(() => {
     if (!registry || !servers || allowedServerIdsKey === undefined) return undefined
     const allowed = new Set(allowedServerIdsKey === "" ? [] : allowedServerIdsKey.split("\0"))
-    const sortedServers: Server[] = servers
+    const sortedServers: NavigationServer[] = servers
       .map((server, fallbackPosition) => ({ server, fallbackPosition }))
       .sort((left, right) => (
         (left.server.position ?? left.fallbackPosition)

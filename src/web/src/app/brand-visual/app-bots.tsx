@@ -28,7 +28,7 @@ import { BotPiiPlayground } from "@/components/community/bots/bot-pii-playground
 import { BugReportDialog } from "@/components/community/bots/bug-report-dialog"
 import { MachineQuotaSummary } from "@/components/community/bots/bot-quota-summary"
 import { BotActiveSummary } from "@/components/community/bots/bot-active-summary"
-import type { BotPlanSummary, BotSummary, BotTokenUsage } from "@/hooks/community/use-bots"
+import type { BotCapacitySummary, BotSummary, BotTokenUsage } from "@/hooks/community/use-bots"
 import type { MachineBackendQuota, MachineSummary } from "@/hooks/community/use-machines"
 import type { BugReportPhase } from "@/hooks/community/use-bot-bug-report"
 import type { AuditEvent } from "@/hooks/community/use-bot-audit-log"
@@ -247,7 +247,7 @@ const BOT: BotSummary = {
   avatarVersion: 0, machineId: "m-mac", runtime: "claude", modelName: "claude-opus-5-5", reasoningEffort: "high", runtimeConfigRevision: 3,
   isActive: true, presence: "online", lastRefreshContextAt: iso(60 * 17), usage: USAGE,
 }
-const PLAN: BotPlanSummary = { isFounder: false, plan: { id: "plus", displayName: "Plus" }, limit: 5, ownedCount: 4, activeCount: 3 }
+const PLAN: BotCapacitySummary = { isFounder: false, plan: { id: "plus", displayName: "Plus" }, limit: 5, ownedCount: 4, activeCount: 3 }
 
 const AUDIT: AuditEvent[] = ([
   ["wake_trigger", { channel: "/Studio#4012/design-review", seq: 412, senderHandle: "@gus#1813", reason: "mention" }, 42],

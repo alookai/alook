@@ -1,6 +1,7 @@
 "use client"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 
 import { useCallback } from "react"
 
@@ -9,7 +10,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 
 import { communityKeys } from "@/lib/query-keys"
 
-export type CreateOrGetDmArgs = { userId: string; assertActive?: (() => void) & { signal: AbortSignal } }
+export type CreateOrGetDmArgs = { userId: string; assertActive?: ActiveViewGuard }
 export type CreateOrGetDmResult = { conversation: { id: string } }
 
 export function useCreateOrGetDm() {

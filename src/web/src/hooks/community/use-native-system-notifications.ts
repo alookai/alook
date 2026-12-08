@@ -1,5 +1,6 @@
 "use client"
 import { createNotificationActivationDrain } from "@/lib/community/notification-activation-drain";
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react"
 
@@ -55,10 +56,9 @@ import {
   type NativeSystemNotificationPlatform,
 } from "@/lib/community/native-system-notification-dismissal"
 
-type OriginalView = (() => void) & { signal: AbortSignal }
 export type RequestNativeConversationDismissal = (viewerUserId: string, target: NativeSystemNotificationConversation) => void
 const nativeRetryDelays = [1_000, 5_000, 30_000, 60_000] as const
-function nativeCommand<T>(client: QueryClient, key: readonly unknown[], original: OriginalView, load: () => Promise<T>, retry = false) {
+function nativeCommand<T>(client: QueryClient, key: readonly unknown[], original: ActiveViewGuard, load: () => Promise<T>, retry = false) {
   original()
   return client.getMutationCache().build<T, Error, void, unknown>(client, { mutationKey: key, gcTime: 0,
     scope: { id: JSON.stringify(key) },
@@ -67,7 +67,7 @@ function nativeCommand<T>(client: QueryClient, key: readonly unknown[], original
     mutationFn: async () => { original(); const result = await load(); original(); return result },
   }).execute(undefined)
 }
-async function nativeRead<T>(client: QueryClient, key: readonly unknown[], original: OriginalView, load: (options: { signal: AbortSignal; assertActive: () => void }) => Promise<T>, retry = false) {
+async function nativeRead<T>(client: QueryClient, key: readonly unknown[], original: ActiveViewGuard, load: (options: { signal: AbortSignal; assertActive: () => void }) => Promise<T>, retry = false) {
   original()
   const token = captureCommunityLiveSnapshotToken(client)
   const options = { queryKey: key, gcTime: 0, staleTime: 0,
@@ -110,7 +110,7 @@ function drainNativeSystemNotificationConversationDismissals(
   viewerUserId: string,
   queue: ReturnType<typeof createNativeSystemNotificationConversationDismissalQueue>,
   client: QueryClient,
-  original: OriginalView,
+  original: ActiveViewGuard,
 ) {
   for (const { target, revision } of queue.pending(platform, viewerUserId)) {
     const key = ["community", "native-conversation-dismiss", platform, viewerUserId, conversationKey(target)]
@@ -141,7 +141,7 @@ function queueNativeSystemNotificationConversationDismissal(
   target: NativeSystemNotificationConversation,
   queue: ReturnType<typeof createNativeSystemNotificationConversationDismissalQueue>,
   client: QueryClient,
-  original: OriginalView,
+  original: ActiveViewGuard,
 ) {
   const queued = queue.queue(platform, viewerUserId, target)
   traceNotificationDiagnostic("queue.write", { platform, viewerUserId, dismissalTarget: target, queued })
@@ -252,7 +252,7 @@ function dismissPendingNativeSystemNotification(
   dismissal: ReturnType<typeof createNativeSystemNotificationDismissalQueue>,
   dismiss: (notificationId: string) => Promise<void>,
   client: QueryClient,
-  original: OriginalView,
+  original: ActiveViewGuard,
 ) {
   const notificationId = dismissal.peek(platform, viewerUserId, pathname)
   if (!notificationId) return
@@ -278,7 +278,7 @@ export type DesktopSystemNotificationActivationDeps = {
 function prewarmNotificationConversation(
   client: QueryClient,
   viewerUserId: string,
-  original: OriginalView,
+  original: ActiveViewGuard,
   target: {
     channelId: string
     serverId: string | null

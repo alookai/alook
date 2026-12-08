@@ -1,4 +1,5 @@
 import { z } from "zod"
+import type { AlookPageEmbed } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { ApiError, CommunityResourceError } from "@/lib/errors"
 import { normalizeAllowedOrigin, type OpenArtifactSavedState } from "./open-artifact-policy"
@@ -30,7 +31,7 @@ const AlookPageEmbedSchema = z.object({
   title: z.string().trim().min(1),
 })
 
-export type AlookPageEmbed = z.infer<typeof AlookPageEmbedSchema>
+export type { AlookPageEmbed } from "@alook/shared"
 
 export type AlookPageOpenTarget = AlookPageEmbed & {
   sourceMessageId?: string

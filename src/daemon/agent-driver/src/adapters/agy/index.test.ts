@@ -27,7 +27,17 @@ beforeEach(() => {
 const roots: string[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
-function fixture(options: { resume?: string; listedCwd?: string; confirm?: boolean; auth?: boolean; version?: string; pollMs?: number; hangClose?: boolean } = {}) {
+function fixture(options: {
+  resume?: string;
+  listedCwd?: string | null;
+  confirm?: boolean;
+  auth?: boolean;
+  resumeError?: string;
+  hasSessionDb?: boolean;
+  version?: string;
+  pollMs?: number;
+  hangClose?: boolean;
+} = {}) {
   const directory = mkdtempSync(join(tmpdir(), "agy-acp-"));
   roots.push(directory);
   let child!: FakeAcpProcess;
@@ -56,8 +66,12 @@ function fixture(options: { resume?: string; listedCwd?: string; confirm?: boole
         case "initialize": respond(message, { protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: options.version ?? "1.5.17" },
           agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, list: {}, close: {} } } }); break;
         case "session/new":
-        case "session/resume": if (options.auth) fail(message, -32000, "Authentication required"); else respond(message, session); break;
-        case "session/list": respond(message, { sessions: [{ sessionId: session.sessionId, cwd: options.listedCwd ?? directory }] }); break;
+        case "session/resume":
+          if (options.auth) fail(message, -32000, "Authentication required");
+          else if (message.method === "session/resume" && options.resumeError) fail(message, -32603, options.resumeError);
+          else respond(message, session);
+          break;
+        case "session/list": fail(message, -32603, "unexpected session/list during agy resume"); break;
         case "session/set_config_option": {
           const option = message.params?.configId === "model" ? model : effort;
           option.currentValue = String(message.params?.value);
@@ -77,7 +91,20 @@ function fixture(options: { resume?: string; listedCwd?: string; confirm?: boole
     standingPrompt: "standing instructions", prompt: "first",
     config: { runtimeConfig: { model: { kind: "default" } } },
   });
-  const lane = new AgyAcpLane({ spawn: async () => ({ process }) }, ctx, { handshakeTimeoutMs: 100, activityPollMs: options.pollMs });
+  const readSessionWorkspaces = options.listedCwd === null
+    ? async () => null
+    : async () => [options.listedCwd ?? directory];
+  const hasSessionDatabase = () => options.hasSessionDb ?? false;
+  const lane = new AgyAcpLane(
+    { spawn: async () => ({ process, stateHome: directory }) },
+    ctx,
+    {
+      handshakeTimeoutMs: 100,
+      activityPollMs: options.pollMs,
+      readSessionWorkspaces,
+      hasSessionDatabase,
+    },
+  );
   const events: AdapterEvent[] = [];
   lane.on("runtime_event", (event) => events.push(event));
   return { directory, child, process, requests, prompts, respond, fail, update, ctx, lane, events };
@@ -89,10 +116,15 @@ describe("Antigravity CLI native ACP", () => {
     const f = fixture({ resume: "saved" });
     const alias = join(f.directory, "alias");
     symlinkSync(f.directory, alias, "junction");
-    const lane = new AgyAcpLane({ spawn: async () => ({ process: f.process }) }, { ...f.ctx, workingDirectory: alias });
+    const lane = new AgyAcpLane(
+      { spawn: async () => ({ process: f.process, stateHome: f.directory }) },
+      { ...f.ctx, workingDirectory: alias },
+      { readSessionWorkspaces: async () => [f.directory] },
+    );
     try {
       expect(await lane.start({ text: "resumed", sessionId: "saved" })).toMatchObject({ ok: true });
       expect(f.requests.filter(request => request.method === "session/resume")).toHaveLength(1);
+      expect(f.requests.some(request => request.method === "session/list")).toBe(false);
     } finally { await lane.stop(); }
   });
 
@@ -480,12 +512,20 @@ describe("Antigravity CLI native ACP", () => {
     } finally { clearTimeout(keepAlive); await lane.stop(); }
   });
 
-  it("verifies the saved directory and uses native resume without replay or systemPrompt append", async () => {
+  it("verifies the saved directory locally and uses native resume without session/list, replay, or systemPrompt append", async () => {
     const f = fixture({ resume: "saved" });
     try {
       expect(await f.lane.start({ text: "continue", sessionId: "saved" })).toMatchObject({ ok: true });
-      expect(f.requests.map((message) => message.method)).toEqual(["initialize", "session/list", "session/resume", "session/prompt"]);
+      expect(f.requests.map((message) => message.method)).toEqual(["initialize", "session/resume", "session/prompt"]);
       expect(f.requests.find((message) => message.method === "session/resume")?.params?._meta).toBeUndefined();
+    } finally { await f.lane.stop(); }
+  });
+
+  it("resumes directly without session/list when conversation_summaries has no entry", async () => {
+    const f = fixture({ resume: "saved", listedCwd: null });
+    try {
+      expect(await f.lane.start({ text: "continue", sessionId: "saved" })).toMatchObject({ ok: true });
+      expect(f.requests.map((message) => message.method)).toEqual(["initialize", "session/resume", "session/prompt"]);
     } finally { await f.lane.stop(); }
   });
 
@@ -493,8 +533,32 @@ describe("Antigravity CLI native ACP", () => {
     const f = fixture({ resume: "saved", listedCwd: "/different" });
     try {
       expect(await f.lane.start({ text: "continue", sessionId: "saved" })).toMatchObject({ ok: false, reason: "reset_required" });
-      expect(f.requests.some((message) => message.method === "session/resume" || message.method === "session/new")).toBe(false);
+      expect(f.requests.some((message) => message.method === "session/resume" || message.method === "session/new" || message.method === "session/list")).toBe(false);
     } finally { await f.lane.stop(); }
+  });
+
+  it("maps agy Failed to read session to reset_required only when the session db is absent", async () => {
+    const missing = fixture({
+      resume: "missing-id",
+      listedCwd: null,
+      resumeError: "Failed to read session missing-id; retry, or load it with session/load",
+      hasSessionDb: false,
+    });
+    try {
+      expect(await missing.lane.start({ text: "continue", sessionId: "missing-id" })).toMatchObject({ ok: false, reason: "reset_required" });
+      expect(missing.requests.some((message) => message.method === "session/list")).toBe(false);
+    } finally { await missing.lane.stop(); }
+
+    const transient = fixture({
+      resume: "existing-id",
+      listedCwd: null,
+      resumeError: "Failed to read session existing-id; retry, or load it with session/load",
+      hasSessionDb: true,
+    });
+    try {
+      await expect(transient.lane.start({ text: "continue", sessionId: "existing-id" })).rejects.toThrow("Failed to read session existing-id");
+      expect(transient.requests.some((message) => message.method === "session/list")).toBe(false);
+    } finally { await transient.lane.stop(); }
   });
 
   it.each(["original", "latest", "both"])("settles one loop usage from %s response and resets at the next turn", async (position) => {

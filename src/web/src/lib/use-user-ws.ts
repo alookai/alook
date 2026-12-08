@@ -11,10 +11,10 @@ import {
   isCommunityEventCandidate,
   isCommunityEventType,
   isUserWsConnectionPong,
+  type CommunityBrowserEventFailureReason,
   type CommunityWsEvent,
 } from "@alook/shared"
 import {
-  type CommunityWsFrameDropReason,
   type CommunityWsLifecycleRecoveryTrigger,
 } from "@/lib/community/ws-connection-types"
 import { isLocalServiceEnvironment, WS_DO_PORT_DEFAULT } from "@/lib/utils"
@@ -117,7 +117,7 @@ function runLifecycleCallback(
 }
 
 function reportDroppedFrame(
-  reason: CommunityWsFrameDropReason,
+  reason: CommunityBrowserEventFailureReason,
   value?: Record<string, unknown>,
   byteCount?: number,
 ) {

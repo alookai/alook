@@ -1,5 +1,6 @@
 "use client"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 
 import { useMutation, useQueryClient, type Query } from "@tanstack/react-query"
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
@@ -16,10 +17,9 @@ import {
   patchChannelMemberKickWindows,
 } from "../use-channel-members"
 
-type MemberView = (() => void) & { signal: AbortSignal }
-export type SetMemberRoleArgs = { serverId: string; memberId: string; role: CommunityRole; assertActive?: MemberView }
-export type KickMemberArgs = { serverId: string; memberId: string; assertActive?: MemberView }
-type AddOwnedBotToServerArgs = { serverId: string; userId: string; assertActive?: MemberView }
+export type SetMemberRoleArgs = { serverId: string; memberId: string; role: CommunityRole; assertActive?: ActiveViewGuard }
+export type KickMemberArgs = { serverId: string; memberId: string; assertActive?: ActiveViewGuard }
+type AddOwnedBotToServerArgs = { serverId: string; userId: string; assertActive?: ActiveViewGuard }
 
 function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") {
   const origin = useCommunityMutationOrigin(), queryClient = useQueryClient()

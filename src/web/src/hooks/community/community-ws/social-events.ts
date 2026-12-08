@@ -9,7 +9,7 @@ import {
   type CommunityMentionCreate,
   type CommunityInboxChanged,
   type CommunityReadStateAdvanced,
-  type CommunityWsEvent,
+  type CommunityUnreadBump,
 } from "@alook/shared"
 import type { SocialEventContext } from "@/hooks/community/community-ws/handler-context"
 import {
@@ -110,11 +110,6 @@ export function handleInboxChanged(
   }
   applyReadStateEnvelope(event, context)
 }
-
-type CommunityUnreadBump = Extract<
-  CommunityWsEvent,
-  { type: "community:unread.bump" }
->
 
 // Mute-gated on the server (only recipients whose effective level
 // delivers get this), so the sidebar unread dot flips ONLY here — a

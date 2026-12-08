@@ -14,7 +14,7 @@ import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, C
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { DropLine } from "../drop-line"
 import { tid } from "@/lib/community/testids"
-import type { Channel } from "@/lib/community/models/navigation"
+import type { NavigationChannel } from "@/lib/community/models/navigation"
 import { selectUnreadPresentation } from "@/hooks/community/unread-presentation"
 import { prefetchStaleForumFeed } from "@/hooks/community/use-forum-feed"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
@@ -25,7 +25,7 @@ export function hasChannelMenu(h: { onEdit?: unknown; onManageMembers?: unknown;
   return !!(h.onEdit || h.onManageMembers || h.onDelete || h.onRequestDelete)
 }
 
-export const PendingChannelRow = memo(function PendingChannelRow({ ch }: { ch: Channel }) {
+export const PendingChannelRow = memo(function PendingChannelRow({ ch }: { ch: NavigationChannel }) {
   return (
     <div
       aria-disabled
@@ -52,16 +52,16 @@ export const SortableChannel = memo(function SortableChannel({
   onManageMembers,
   canReorder = true,
 }: {
-  ch: Channel
+  ch: NavigationChannel
   categoryId?: string
   muted?: boolean
   href?: string
   active: boolean
   onClick: (channelId: string) => void
-  onEdit?: (channel: Channel, categoryId?: string) => void
+  onEdit?: (channel: NavigationChannel, categoryId?: string) => void
   onDelete?: (channelId: string) => void
-  onRequestDelete?: (channel: Channel) => void
-  onManageMembers?: (channel: Channel) => void
+  onRequestDelete?: (channel: NavigationChannel) => void
+  onManageMembers?: (channel: NavigationChannel) => void
   canReorder?: boolean
 }) {
   const [confirmingDelete, setConfirmingDelete] = useAtom(useCreateAtom(false))

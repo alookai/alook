@@ -9,6 +9,7 @@ import { SiApple, SiGithub, SiGoogle } from "@icons-pack/react-simple-icons"
 import { Loader2 } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { Field } from "@/components/ui/field"
+import type { NativeOauthHandle } from "@/hooks/use-native-oauth"
 import { signIn } from "@/lib/auth-client"
 import { type LoginMethod } from "@/lib/last-login-method"
 import {
@@ -28,13 +29,6 @@ const messages = {
   apple_update_required: "Update Alook to continue with Apple. GitHub, Google, and email still work.",
 } as const
 
-export type SocialSignInNativeHandle = {
-  view: NativeOauthView | null
-  lastProvider: NativeOauthProvider
-  start: (provider: NativeOauthProvider, redirectPath: string) => void
-  cancel: () => void
-}
-
 export function SocialSignIn({
   postLoginUrl,
   appleEnabled = false,
@@ -44,7 +38,7 @@ export function SocialSignIn({
   postLoginUrl: string
   appleEnabled?: boolean
   lastUsedMethod?: LoginMethod | null
-  nativeOauth?: SocialSignInNativeHandle
+  nativeOauth?: NativeOauthHandle
 }) {
   const controller = useRef<ReturnType<typeof createNativeOauthController> | null>(null)
   const [localNative, setLocalNative] = useAtom(useCreateAtom<NativeOauthView | null>(null))

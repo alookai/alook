@@ -2,9 +2,9 @@ import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/compone
 import { ArrowRight } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { tid } from "@/lib/community/testids"
-import type { BotPlanSummary } from "@/hooks/community/use-bots"
+import type { BotCapacitySummary } from "@/hooks/community/use-bots"
 
-export function BotActiveSummary({ summary, isFounder = false, onViewPlan }: { summary: BotPlanSummary | null; isFounder?: boolean; onViewPlan?: () => void }) {
+export function BotActiveSummary({ summary, isFounder = false, onViewPlan }: { summary: BotCapacitySummary | null; isFounder?: boolean; onViewPlan?: () => void }) {
   const active = summary?.activeCount ?? 0
   const total = summary?.ownedCount ?? 0
   const limit = summary?.limit ?? 0

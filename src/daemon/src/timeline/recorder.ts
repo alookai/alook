@@ -35,7 +35,7 @@ import type {
   TimelineTrackedWriteResult,
 } from "./timeline.js";
 import type { Message } from "../server/contract.js";
-import { formatAgentMessages, type AgentMessage } from "../util/agentMessage.js";
+import { formatAgentMessages, type FormattedAgentMessage } from "../util/agentMessage.js";
 import type { ContextTimelineEntry, SystemEntryType } from "./types.js";
 
 const MAX_AGENT_RESPONSE_BYTES = 65_536;
@@ -374,7 +374,7 @@ export function createTimelineRecorder(opts: TimelineRecorderOptions): TimelineR
     state.pendingSinceMs ??= now().getTime();
     state.pendingMode = state.handle ? "handle" : "fallback";
   };
-  const appendOwnerless = (agentId: string, messages: AgentMessage[]): void => {
+  const appendOwnerless = (agentId: string, messages: FormattedAgentMessage[]): void => {
     if (messages.length === 0) return;
     const dir = dirFor(agentId);
     if (!prepareTimelineDirectory(dir)) return;

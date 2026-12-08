@@ -5,27 +5,27 @@ import {
   type MessageOverlayEvent,
   type MessageOverlayIds,
   emptyMessageOverlay,
-  type MessageScope,
+  type MessageStreamScope,
   type NewOutboxIntent,
   type OutboxRetryPayload,
   type CanonicalMessage,
 } from "@/lib/community/message-stream"
 
-type ScopeEntry = { scope: MessageScope; state: MessageOverlayIds }
+type ScopeEntry = { scope: MessageStreamScope; state: MessageOverlayIds }
 
 type MessageStreamStoreState = {
   entries: ReadonlyMap<string, ScopeEntry>
   nextOrdinal: number
-  accept: (scope: MessageScope, intent: Omit<NewOutboxIntent, "localOrdinal">) => boolean
-  dispatch: (scope: MessageScope, event: MessageOverlayEvent) => void
-  getRetryPayload: (scope: MessageScope, nonce: string) => OutboxRetryPayload | undefined
-  removeScope: (scope: MessageScope) => void
+  accept: (scope: MessageStreamScope, intent: Omit<NewOutboxIntent, "localOrdinal">) => boolean
+  dispatch: (scope: MessageStreamScope, event: MessageOverlayEvent) => void
+  getRetryPayload: (scope: MessageStreamScope, nonce: string) => OutboxRetryPayload | undefined
+  removeScope: (scope: MessageStreamScope) => void
   removeServer: (serverId: string) => void
   resetAll: () => void
 }
 export const EMPTY_STORED = emptyMessageOverlay()
 
-export function messageScopeKey(scope: Pick<MessageScope, "kind" | "id">): string {
+export function messageScopeKey(scope: Pick<MessageStreamScope, "kind" | "id">): string {
   return `${scope.kind}:${scope.id}`
 }
 

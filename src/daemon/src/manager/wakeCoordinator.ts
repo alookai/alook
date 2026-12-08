@@ -26,7 +26,7 @@ interface ActiveAdmission {
   whileActive: boolean;
 }
 
-interface AgentState {
+interface WakeAgentState {
   active: boolean;
   admitting: boolean;
   activeAdmission: ActiveAdmission | null;
@@ -44,7 +44,7 @@ interface AgentState {
  * lanes.
  */
 export class WakeCoordinator {
-  private readonly agents = new Map<string, AgentState>();
+  private readonly agents = new Map<string, WakeAgentState>();
 
   async run(
     command: WakeCommand,
@@ -224,7 +224,7 @@ export class WakeCoordinator {
     }
   }
 
-  private agent(agentId: string): AgentState {
+  private agent(agentId: string): WakeAgentState {
     let state = this.agents.get(agentId);
     if (!state) {
       state = {
@@ -243,7 +243,7 @@ export class WakeCoordinator {
     return state;
   }
 
-  private nextPending(state: AgentState): WakeCommand | null {
+  private nextPending(state: WakeAgentState): WakeCommand | null {
     let next: ScopeState | null = null;
     for (const scope of state.scopes.values()) {
       if (scope.desiredSeq <= Math.max(scope.modelSeenSeq, scope.admittedSeq)) continue;
@@ -317,7 +317,7 @@ export class WakeCoordinator {
     if (dispatchError) throw dispatchError;
   }
 
-  private rememberReplacement(state: AgentState, command: WakeCommand): void {
+  private rememberReplacement(state: WakeAgentState, command: WakeCommand): void {
     const failedOrActiveLaunchId = state.activeAdmission?.launchId ?? state.failedAdmissionLaunchId;
     if (!failedOrActiveLaunchId || command.launchId === failedOrActiveLaunchId) return;
     const scope = state.scopes.get(command.unreadNotice.channel);
@@ -329,7 +329,7 @@ export class WakeCoordinator {
     if (state.failedAdmissionLaunchId) state.retryAfterFailure = command;
   }
 
-  private async retryFailedAdmission(agentId: string, state: AgentState): Promise<void> {
+  private async retryFailedAdmission(agentId: string, state: WakeAgentState): Promise<void> {
     if (state.admitting || state.activeAdmission) return;
     const replacement = state.retryAfterFailure;
     state.retryAfterFailure = null;
@@ -338,7 +338,7 @@ export class WakeCoordinator {
     await this.admit(agentId, replacement);
   }
 
-  private finishObservedAdmission(state: AgentState): boolean {
+  private finishObservedAdmission(state: WakeAgentState): boolean {
     const admission = state.activeAdmission;
     if (!admission?.acknowledged || !admission.observed) return false;
     this.releaseUnobservedCoverage(state, admission);
@@ -346,7 +346,7 @@ export class WakeCoordinator {
     return true;
   }
 
-  private releaseUnobservedCoverage(state: AgentState, admission: ActiveAdmission): void {
+  private releaseUnobservedCoverage(state: WakeAgentState, admission: ActiveAdmission): void {
     for (const [channel, coverage] of admission.coverage) {
       const scope = state.scopes.get(channel);
       if (
@@ -358,7 +358,7 @@ export class WakeCoordinator {
     }
   }
 
-  private async reconcile(agentId: string, state: AgentState): Promise<void> {
+  private async reconcile(agentId: string, state: WakeAgentState): Promise<void> {
     if (state.admitting || state.activeAdmission || !state.dispatch) return;
     const next = this.nextPending(state);
     if (next) await this.admit(agentId, next);

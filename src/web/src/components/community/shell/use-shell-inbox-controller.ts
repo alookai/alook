@@ -12,7 +12,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { createElement, useCallback, useMemo, useRef, type ComponentProps } from "react"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelHref } from "@/lib/community/community-route"
-import type { InboxChannelReplyOptions, InboxReplyJumpTarget, InboxTodo, Marked, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
+import type { InboxChannelReplyOptions, InboxReplyJumpTarget, InboxTodo, Marked, UnreadChannel, UnreadChild, UnreadDm, UnreadServer } from "@/lib/community/models/inbox"
 import { dmSummaryFromInbox } from "@/lib/community/dm-cache"
 import { useInboxAttention, useInboxMarked } from "@/hooks/community/use-inbox"
 import { InboxUnreadMessages } from "./inbox-unread-messages"
@@ -53,8 +53,6 @@ import { publishCommunityDmSummary } from "@/lib/community-db/sync"
 import type { FileAttachment, ImagePreview } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
 
-type UnreadChannel = UnreadServer["channels"][number]
-type UnreadChild = UnreadChannel["children"][number]
 
 type Options = {
   router: ShellRouter

@@ -10,8 +10,6 @@ import {
   GA4_SESSION_ID_METADATA,
 } from "@/lib/analytics-consent-server"
 
-type BillingRow = NonNullable<Awaited<ReturnType<typeof queries.billing.getBilling>>>
-
 async function requireBillingOwner(db: Database, userId: string, founderAcknowledged = false) {
   const effective = await queries.billing.getEffectivePlan(db, userId)
   if (effective.isFounder && !founderAcknowledged) throw new BillingError("BILLING_FOUNDER_PROTECTED", 403)
@@ -29,7 +27,7 @@ export async function getBillingSummary(db: Database, stripe: () => Stripe, env:
   return { plan: effective.plan, isFounder: false, offers, subscription: row?.subscription ?? null }
 }
 
-async function sessionForAttempt(stripe: Stripe, env: Env, row: BillingRow) {
+async function sessionForAttempt(stripe: Stripe, env: Env, row: queries.billing.BillingRow) {
   const attempt = row.checkoutAttempt
   if (!attempt || !row.customerId) return null
   if (attempt.sessionId) {

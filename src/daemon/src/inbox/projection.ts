@@ -13,6 +13,9 @@
  * Generic daemon-side abstraction (host-neutral).
  */
 
+import type { InboxFlag } from "@alook/shared/community-cli-contract";
+export type { InboxFlag } from "@alook/shared/community-cli-contract";
+
 export interface InboxMessage {
   seq?: number;
   message_id?: string;
@@ -32,8 +35,6 @@ export interface InboxMessage {
   mention?: boolean;
   mentioned?: boolean;
 }
-
-export type InboxFlag = "thread" | "dm" | "task" | "mention";
 
 export interface InboxBucketSnapshot {
   target: string;

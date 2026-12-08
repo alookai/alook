@@ -2,11 +2,11 @@
 import { createMessageStreamStore } from "./message-stream"
 const nativeStore = createMessageStreamStore()
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import type { MessageScope } from "@/lib/community/message-stream"
+import type { MessageStreamScope } from "@/lib/community/message-stream"
 import { emptyMessageOverlay } from "@/lib/community/message-stream"
-const getMessageOverlay = (scope: MessageScope) => nativeStore.get().entries.get(`${scope.kind}:${scope.id}`)?.state ?? emptyMessageOverlay()
+const getMessageOverlay = (scope: MessageStreamScope) => nativeStore.get().entries.get(`${scope.kind}:${scope.id}`)?.state ?? emptyMessageOverlay()
 
-const channel = (id: string, serverId = "s1"): MessageScope => ({ kind: "channel", id, serverId })
+const channel = (id: string, serverId = "s1"): MessageStreamScope => ({ kind: "channel", id, serverId })
 
 function acceptedIntent(nonce: string, previewObjectUrl?: string) {
   return {

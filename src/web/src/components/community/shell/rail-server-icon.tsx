@@ -1,8 +1,8 @@
 import { OfficialServerBadge } from "../official-server-badge"
 import { ServerIcon } from "@/components/community/server-icon"
-import type { Server } from "@/lib/community/models/navigation"
+import type { NavigationServer } from "@/lib/community/models/navigation"
 
-export function RailServerIcon({ server, active }: { server: Server; active?: boolean }) {
+export function RailServerIcon({ server, active }: { server: NavigationServer; active?: boolean }) {
   return <>
     <ServerIcon data-rail-drag-preview id={server.id} name={server.name} initial={server.initial} icon={server.icon} fluid
       className={[

@@ -1,6 +1,6 @@
 import type {
   BotAuditEvent,
-  HostBotAuditEventFrame as SchemaHostBotAuditEventFrame,
+  HostBotAuditEventWireFrame,
   SessionErrorFrame,
 } from "./schemas";
 import { MachineRefreshCommandSchema } from "./machine-refresh-contract";
@@ -1126,7 +1126,7 @@ export type BotAuditEventPayload = Exclude<
   { kind: "model_changed" | "provider_changed" }
 >;
 
-export type HostBotAuditEventFrame = Omit<SchemaHostBotAuditEventFrame, "event"> & {
+export type HostBotAuditEventFrame = Omit<HostBotAuditEventWireFrame, "event"> & {
   event: BotAuditEventPayload;
 };
 
@@ -1780,7 +1780,7 @@ export const HostCommandSchema = z.discriminatedUnion("type", [
 // guard). Direction is `HostCommand extends infer` (not the reverse) because
 // the `z.unknown()` blobs make `infer` strictly WIDER than `HostCommand` —
 // `RuntimeConfig`/`UnreadNotice` are assignable to `unknown`, never the reverse.
-type _HostCommandSchemaCoversType =
+type HostCommandSchemaCoversType =
   [HostCommand] extends [z.infer<typeof HostCommandSchema>] ? true : never;
-const _hostCommandSchemaCoversType: _HostCommandSchemaCoversType = true;
-void _hostCommandSchemaCoversType;
+const hostCommandSchemaCoversType: HostCommandSchemaCoversType = true;
+void hostCommandSchemaCoversType;

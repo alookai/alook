@@ -22,8 +22,6 @@ import type { AuxiliaryWindowScope } from "@/lib/community/auxiliary-window-cont
 import { retireBotDirectoryScopes } from "@/lib/community/bot-directory-lifecycle"
 import { readBotDirectoryWindow } from "@/lib/community/bot-directory-window"
 
-export type AccountReadStateSnapshot = queries.communityReadState.AccountReadStateSnapshot
-
 type CollectionName = keyof CommunityDbRegistry["collections"]
 
 export type SnapshotIngestMode = "authoritative" | "merge"
@@ -655,7 +653,7 @@ export type CommunityLiveSnapshot =
   | { kind: "server-detail"; data: ServerDirectorySnapshot }
   | { kind: "folders"; data: FoldersResponse }
   | { kind: "dms"; data: DmsResponse }
-  | { kind: "read-state"; data: AccountReadStateSnapshot }
+  | { kind: "read-state"; data: queries.communityReadState.AccountReadStateSnapshot }
   | { kind: "notification-settings"; data: NotificationSettings }
 
 declare const communityLiveSnapshotTokenBrand: unique symbol

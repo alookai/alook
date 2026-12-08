@@ -1,6 +1,11 @@
 import type { LocalCommitResult } from "../memory/proxy.js";
 import type { PiiProxy } from "../pii/proxy.js";
 import type { ExternalSendResponse } from "../server/contract.js";
+import type {
+  LocalWakeBoundaryCounters,
+  LocalWakeIngressOutcome,
+} from "../server/wsControlChannel.js";
+import type { ChannelFollowMutation } from "./channelFollowWatchdog.js";
 import type { LocalMachineService } from "./localMachineService.js";
 import type { LocalSelfUploadCache, CachedSelfUploadAttachment } from "./localSelfUploadCache.js";
 
@@ -13,12 +18,7 @@ export interface LocalMemoryService {
 }
 
 export interface LocalChannelFollowService {
-  applyMutation: (input: {
-    agentId: string;
-    state: "following" | "unfollowed";
-    channel: string;
-    channelId?: string;
-  }) => void;
+  applyMutation: (input: ChannelFollowMutation) => void;
   onMessageSent?: (input: {
     agentId: string;
     channel?: string;
@@ -38,13 +38,10 @@ export interface LocalImService {
   >;
 }
 
-export interface LocalWakeCounters {
-  localWin: number;
-  wsWin: number;
-  localErr: number;
-}
-
-export type LocalWakeIngressResult = "accepted" | "suppressed" | "rejected";
+export type {
+  LocalWakeBoundaryCounters as LocalWakeCounters,
+  LocalWakeIngressOutcome as LocalWakeIngressResult,
+} from "../server/wsControlChannel.js";
 
 export interface DaemonLocalServices {
   machineId?: string;
@@ -55,7 +52,7 @@ export interface DaemonLocalServices {
   memory: LocalMemoryService;
   selfUploads: LocalSelfUploadCache;
   waitInFlightAcks?: (agentId: string) => Promise<void> | void;
-  wakeIngress: (frame: unknown) => Promise<LocalWakeIngressResult>;
-  getWakeCounters?: () => LocalWakeCounters;
+  wakeIngress: (frame: unknown) => Promise<LocalWakeIngressOutcome>;
+  getWakeCounters?: () => LocalWakeBoundaryCounters;
   recordLocalWakeError?: () => void;
 }

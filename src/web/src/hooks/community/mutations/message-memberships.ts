@@ -1,6 +1,7 @@
 "use client"
 
 import { useNativeMutationFacade } from "@/hooks/use-native-mutation-facade"
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 
 import { useCallback } from "react"
 import { useMutation, useQueryClient, type Query } from "@tanstack/react-query"
@@ -12,8 +13,7 @@ import { toastApiError } from "@/lib/api/client"
 import type { MarkMessageArgs, PinMessageArgs, UnmarkMessageArgs } from "./message-command-inputs"
 import type { Marked } from "@/lib/community/models/inbox"
 
-type OriginalView = (() => void) & { signal: AbortSignal }
-function current(assert?: OriginalView) { try { assert?.(); return true } catch { return false } }
+function current(assert?: ActiveViewGuard) { try { assert?.(); return true } catch { return false } }
 
 function usePinCommand(action: "pin" | "unpin") {
   const origin = useCommunityMutationOrigin(), client = useQueryClient()
@@ -42,7 +42,7 @@ function usePinCommand(action: "pin" | "unpin") {
 export function usePinMessage() { return usePinCommand("pin") }
 export function useUnpinMessage() { return usePinCommand("unpin") }
 
-function useMarkCommand<T extends { messageId: string; channelId?: string; assertActive?: OriginalView }>(marked: boolean) {
+function useMarkCommand<T extends { messageId: string; channelId?: string; assertActive?: ActiveViewGuard }>(marked: boolean) {
   const origin = useCommunityMutationOrigin(), client = useQueryClient()
   type Intent = T & { original: ReturnType<typeof origin.begin>["token"]; resources: Array<Query> }
   const native = useMutation<void, Error, Intent>({
@@ -98,7 +98,7 @@ export function useMarkMessage() { return useMarkCommand<MarkMessageArgs>(true) 
 export function useUnmarkMessage() { return useMarkCommand<UnmarkMessageArgs>(false) }
 export function useToggleMark() {
   const client = useQueryClient(), mark = useMarkMessage(), unmark = useUnmarkMessage()
-  return useCallback((channelId: string, messageId: string, assertActive?: OriginalView) => {
+  return useCallback((channelId: string, messageId: string, assertActive?: ActiveViewGuard) => {
     assertActive?.()
     const pending = client.getMutationCache().findAll({ mutationKey: ["community", "mark-command"], status: "pending", predicate: (mutation) => (mutation.state.variables as { messageId: string }).messageId === messageId }).at(-1)
     const marked = pending ? pending.options.mutationKey?.[2] === true : client.getQueryData<{ marked: boolean }>(communityKeys.messageMarked(messageId))?.marked ?? false

@@ -2,17 +2,9 @@ import type { QueryClient } from "@tanstack/react-query"
 import type { CommunityRuntime } from "@/stores/community/runtime"
 import type { CommunityWsProjectionTransaction } from "@/hooks/community/community-ws/projection-transaction"
 import type { CommunityWsEvent, CommunityContract } from "@alook/shared"
+import type { CommunityWsSubscription } from "@/lib/community/ws-connection-types"
 
-export type Subscription = {
-
-  channelId?: string
-
-  secondaryChannelId?: string
-  // The focused DM's channel id. A DM is a channel now; this slot keeps its
-  // name only to mark "the focused channel is a DM" so the handler routes its
-  // events into the `dmMessages` cache and the `dm:` typing scope.
-  dmConversationId?: string
-}
+export type { CommunityWsSubscription } from "@/lib/community/ws-connection-types"
 
 export type UseCommunityWsOptions = {
   communityContract?: CommunityContract
@@ -25,7 +17,7 @@ export type CommunityWsDispatchContext = {
   queryClient: QueryClient
   communityStore: CommunityRuntime["ui"]
   wsStore: CommunityRuntime["ws"]
-  sub: Subscription
+  sub: CommunityWsSubscription
   viewerUserIdRef: { current: string | null }
   matchesFocus: (event: { channelId?: string }) => boolean
   onMachineOnline?: () => void

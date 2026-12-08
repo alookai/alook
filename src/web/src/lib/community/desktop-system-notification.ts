@@ -3,9 +3,10 @@ import {
   isDesktop,
   tauriInvoke,
   type CommunityMessageCreate,
-  type CommunityWsEvent,
+  type CommunityUnreadBump,
 } from "@alook/shared"
 import type { QueryClient } from "@tanstack/react-query"
+import type { TauriWindow } from "@/lib/native-window-lifecycle"
 import { channelMetadataOptions } from "@/lib/community/channel-metadata"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent } from "@/lib/community-db/sync"
@@ -15,8 +16,6 @@ import {
   type DesktopSystemNotificationActivation,
   type DesktopSystemNotificationTarget,
 } from "./system-notification-route"
-
-type CommunityUnreadBump = Extract<CommunityWsEvent, { type: "community:unread.bump" }>
 
 export function traceNotificationDiagnostic(stage: string, data: Record<string, unknown>) {
   if (process.env.NODE_ENV !== "development"
@@ -210,11 +209,6 @@ export async function showDesktopSystemNotification(
     return
   }
   await tauriInvoke("desktop_system_notification_show", { candidate })
-}
-
-type TauriChannel = { onmessage: (value: unknown) => void }
-type TauriWindow = Window & {
-  __TAURI__?: { core?: { Channel?: new () => TauriChannel } }
 }
 
 export async function listenDesktopSystemNotificationActivations(

@@ -7,7 +7,7 @@ export const MAX_LIVE_MESSAGE_DELTAS = 500
 
 export type { CanonicalMessage } from "@/lib/community/models/message"
 
-export type MessageScope =
+export type MessageStreamScope =
   | { kind: "channel"; id: string; serverId: string }
   | { kind: "dm"; id: string }
 

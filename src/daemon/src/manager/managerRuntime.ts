@@ -1,4 +1,8 @@
-import { BOT_AUDIT_TEXT_MAX_BYTES, type AgentModelReport } from "@alook/shared";
+import {
+  BOT_AUDIT_TEXT_MAX_BYTES,
+  type AgentActivityState,
+  type AgentModelReport,
+} from "@alook/shared";
 import { MEMORY_MAINTENANCE_PROMPT } from "./memoryMaintenancePrompt.js";
 import {
   reduceManager,
@@ -44,7 +48,7 @@ import type { TimelineTurnOwner } from "../timeline/recorder.js";
 import type { Message } from "../server/contract.js";
 import { mergeTypingChannelScopes, type TypingChannelScope } from "./typingScopeTracker.js";
 const SESSION_STOP_GRACE_MS = 2_000;
-export type AgentActivityState = "idle" | "starting" | "running" | "stopping";
+export type { AgentActivityState } from "@alook/shared";
 export type DaemonAgentSession = AgentSession<BuiltinBackendSpecs, BuiltinBackendId>;
 export type RuntimeConfigUpdateResult = "applied" | "acknowledged" | "deferred" | "saved_for_start" | "stale" | "idempotent";
 export type PreparedUnreadDelivery =
@@ -133,16 +137,9 @@ interface TraceRecordBase {
   nowMs: number;
   timeIso: string;
 }
-interface TraceSpanMetadata {
-  traceTurnId: string;
-  daemonTurnOrdinal: number;
-  spawnOrdinal: number;
-  turnOrdinal: number;
-  launchIdSnapshot: string | null;
-}
 export type ManagerFsmTraceEvent = ManagerEvent["type"] | "root_work" | "turn_end";
 
-interface FsmTraceRecord extends TraceRecordBase, Partial<TraceSpanMetadata> {
+interface FsmTraceRecord extends TraceRecordBase, Partial<ActiveTurnSpan> {
   recordKind: "fsm";
   event: ManagerFsmTraceEvent;
   status: AgentStatus;
@@ -188,7 +185,7 @@ interface FsmTraceRecord extends TraceRecordBase, Partial<TraceSpanMetadata> {
   terminationSemantics?: TraceTerminationSemantics;
 }
 type TurnSpanTraceRecord = TraceRecordBase &
-  TraceSpanMetadata &
+  ActiveTurnSpan &
   (
     | { recordKind: "turn_span"; event: "turn_begin" }
     | {

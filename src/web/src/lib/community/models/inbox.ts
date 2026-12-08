@@ -93,7 +93,7 @@ export type Marked = {
 }
 
 // A single unread child thread nested under its parent channel.
-type UnreadChild = {
+export type UnreadChild = {
   channelId: string
   channelName: string
   // Raw stored channel type — drives the inbox entity icon (thread →
@@ -121,24 +121,26 @@ type UnreadForumOpener = UnreadChild & {
 // "Unreads" — channels with unread messages, grouped by server. Each channel
 // may carry `children` (unread child threads) rendered as indented
 // sub-rows; a parent can appear solely to host unread children.
+export type UnreadChannel = {
+  channelId: string
+  channelName: string
+  // Raw stored channel type — drives the inbox entity icon so a forum
+  // channel shows the forum glyph, not a generic hash.
+  type?: EntityKind
+  lastMessageAt: string
+  lastUnreadSeq?: number
+  unreadCount?: number
+  mentionCount: number
+  hasDirectUnread?: boolean
+  children: UnreadChild[]
+  forumOpeners?: UnreadForumOpener[]
+}
+
 export type UnreadServer = {
   serverId: string
   serverName: string
   serverIcon?: string | null
-  channels: Array<{
-    channelId: string
-    channelName: string
-    // Raw stored channel type — drives the inbox entity icon so a forum
-    // channel shows the forum glyph, not a generic hash.
-    type?: EntityKind
-    lastMessageAt: string
-    lastUnreadSeq?: number
-    unreadCount?: number
-    mentionCount: number
-    hasDirectUnread?: boolean
-    children: UnreadChild[]
-    forumOpeners?: UnreadForumOpener[]
-  }>
+  channels: UnreadChannel[]
 }
 
 // "Unreads" — DMs with unread messages, rendered as a flat sibling section

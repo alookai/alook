@@ -1,15 +1,8 @@
-export type CommunityWsFrameDropReason =
-  | "oversized"
-  | "invalid-json"
-  | "non-object"
-  | "missing-type"
-  | "wrong-family"
-  | "unknown-community-type"
-  | "invalid-payload"
-  | "invalid-target"
-  | "too-many-targets"
-  | "pre-auth-frame"
-  | "duplicate-auth-ok"
+export type CommunityWsSubscription = {
+  channelId?: string
+  secondaryChannelId?: string
+  dmConversationId?: string
+}
 
 export type CommunityWsReconcilePolicy =
   | "focused-messages"

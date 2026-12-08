@@ -191,6 +191,7 @@ it.each(["logout", "switch"] as const)("retires the restored account on %s and r
     state.fetch.mockResolvedValue({ conversations: [] })
     await act(async () => confirm("replacement"))
     await waitFor(() => expect(registry.accountId).toBe("replacement"))
+    await waitFor(() => expect(registry.restoration.get().captured).toBe(true))
   }
   await waitFor(() => expect(view.queryByTestId(tid.dmRow("cached-dm"))).toBeNull())
   expect(old.runtime.lifecycle.get().active).toBe(false)

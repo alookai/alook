@@ -4,7 +4,7 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { useLayoutEffect, useState, type ComponentProps } from "react"
 import { canManageServer, isForum, USE_SERVER_DEFAULT } from "@alook/shared"
 import { toastApiError } from "@/lib/api/client"
-import type { Channel } from "@/lib/community/models/navigation"
+import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { ServerDetail } from "@/hooks/community/use-servers"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { useSetChannelNotif } from "@/hooks/community/mutations"
@@ -40,7 +40,7 @@ export function ThreadSplitParentSurface({
   serverId: string
   serverParam: string
   server: ServerDetail | null | undefined
-  channel: Channel
+  channel: NavigationChannel
   viewer: { id: string; name: string; discriminator?: string; avatar: string }
   onNavigateParent?: () => void
   channelRefCandidates: ComposerProps["channelRefCandidates"]

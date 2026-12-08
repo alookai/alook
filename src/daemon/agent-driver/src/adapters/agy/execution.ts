@@ -1,11 +1,11 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 type Row = { idx: number; data: string; has_children: number };
-type Database = { prepare(sql: string): { all(...params: unknown[]): unknown[] }; close(): void };
-type Sqlite = { DatabaseSync: new(path: string, options: { readOnly: boolean }) => Database };
+type SqliteStatementDb = { prepare(sql: string): { all(...params: unknown[]): unknown[] }; close(): void };
+type Sqlite = { DatabaseSync: new(path: string, options: { readOnly: boolean }) => SqliteStatementDb };
 type Checkpoint = { index: number; executionId: string | null; lastStepIndex: number };
 type NativeExecutionOutcome = "success" | "interrupted" | "failed";
 type NativeExecutionTerminal = { readonly outcome: NativeExecutionOutcome; readonly errorMessage?: string };
@@ -27,6 +27,7 @@ export type NativeChildConversationProgress = {
 
 export const MIN_AGY_VERSION: AgySemver = [1, 5, 1];
 const MAX_CHILD_PROGRESS_ROWS = 64;
+const NATIVE_SESSION_ID_PATTERN = /^[a-zA-Z0-9_-]{1,100}$/;
 
 let cachedClientInfo: { readonly name: string; readonly title: string; readonly version: string } | undefined;
 
@@ -94,7 +95,7 @@ export function resolveAgyUsageProfile(version: string): AgyUsageProfile | undef
   return undefined;
 }
 
-function readConversationSummaryColumns(db: Database): Set<string> {
+function readConversationSummaryColumns(db: SqliteStatementDb): Set<string> {
   const rows = db.prepare("PRAGMA table_info(conversation_summaries)").all() as Array<{ name?: unknown }>;
   const columns = new Set<string>();
   for (const row of rows) {
@@ -251,7 +252,7 @@ export class NativeExecutionReader {
   }
 }
 
-export async function openNativeExecutionDatabase(path: string, loadBuiltin: () => Promise<Sqlite> = async () => { const module = "node:sqlite"; return await import(module) as Sqlite; }): Promise<Database> {
+export async function openNativeExecutionDatabase(path: string, loadBuiltin: () => Promise<Sqlite> = async () => { const module = "node:sqlite"; return await import(module) as Sqlite; }): Promise<SqliteStatementDb> {
   let sqlite: Sqlite;
   try { sqlite = await loadBuiltin(); }
   catch (cause) {
@@ -266,6 +267,44 @@ export async function queryExecutionRows(path: string, after?: number, afterStep
   const query = `SELECT idx,hex(substr(data,1,1048577)) AS data,${after === undefined ? "(SELECT EXISTS(SELECT 1 FROM steps WHERE idx<0 AND has_subtrajectory=1))" : `(SELECT EXISTS(SELECT 1 FROM steps WHERE idx>${afterStep} AND has_subtrajectory=1))`} AS has_children FROM executor_metadata ${after === undefined ? "ORDER BY idx DESC LIMIT 1" : `WHERE idx>${after} ORDER BY idx LIMIT ${maxRows}`}`;
   const db = await openDatabase(path);
   try { return db.prepare(query).all() as Row[]; } finally { db.close(); }
+}
+
+export function hasNativeSessionDatabase(home: string, sessionId: string): boolean {
+  if (!NATIVE_SESSION_ID_PATTERN.test(sessionId)) return false;
+  return existsSync(join(home, "antigravity-cli", "conversations", `${sessionId}.db`));
+}
+
+export async function readNativeSessionWorkspaces(
+  home: string,
+  sessionId: string,
+  openDatabase = openNativeExecutionDatabase,
+): Promise<readonly string[] | null> {
+  if (!NATIVE_SESSION_ID_PATTERN.test(sessionId)) {
+    throw new Error("Invalid native session identity");
+  }
+  const summaryDbPath = join(home, "antigravity-cli", "conversation_summaries.db");
+  let db: SqliteStatementDb;
+  try { db = await openDatabase(summaryDbPath); }
+  catch { return null; }
+  try {
+    const columns = readConversationSummaryColumns(db);
+    if (!columns.has("conversation_id") || !columns.has("workspace_uris")) return null;
+    const rows = db.prepare(
+      "SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ? LIMIT 1",
+    ).all(sessionId) as Array<{ workspace_uris?: unknown }>;
+    const raw = rows[0]?.workspace_uris;
+    if (typeof raw !== "string" || !raw.trim()) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return null;
+    const workspaces = parsed
+      .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+      .map((entry) => entry.trim());
+    return workspaces.length > 0 ? workspaces : null;
+  } catch {
+    return null;
+  } finally {
+    db.close();
+  }
 }
 
 export class NativeSessionActivityReader {
@@ -292,7 +331,7 @@ export class NativeSessionActivityReader {
 
   async childProgress(): Promise<readonly NativeChildConversationProgress[] | null> {
     if (!isAgyVersionAtLeast(this.version, [1, 5, 16], 2)) return null;
-    let db: Database;
+    let db: SqliteStatementDb;
     try { db = await this.openDatabase(this.path); }
     catch { return null; }
     try {

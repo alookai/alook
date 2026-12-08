@@ -1,4 +1,5 @@
 import type { RuntimeReasoningCatalog } from "../../contract.js";
+import type { JsonRecord } from "../../internal/acp-lane-base.js";
 import type { SpawnedProcessHandle } from "../../internal/adapter.js";
 import { createLineStdoutHandler, runBoundedDiscoveryProcess, type DiscoveryProcessControl, type DiscoveryProcessDependencies } from "../../internal/discovery-process.js";
 import { spawnAgentProcess } from "../../internal/killTree.js";
@@ -15,8 +16,6 @@ const CATALOG_PROBE_TIMEOUT_MS = 15_000;
 const CATALOG_PROBE_OUTPUT_MAX_BYTES = 1024 * 1024;
 const MODEL_DISPLAY_NAME_MAX = 256;
 const MODEL_OPTION_NESTING_MAX = 16;
-
-type JsonRecord = Record<string, unknown>;
 
 function normalizeDisplayName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;

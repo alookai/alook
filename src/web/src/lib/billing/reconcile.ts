@@ -8,12 +8,11 @@ import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/machine-di
 import { broadcastToUser } from "@/lib/broadcast"
 
 type Catalog = Awaited<ReturnType<typeof getCatalog>>
-type BillingRow = NonNullable<Awaited<ReturnType<typeof queries.billing.getBilling>>>
 export type BillingReconcileResult = "applied" | "verified_already_applied" | "ignored"
 
 const terminal = new Set(["canceled", "unpaid", "incomplete_expired"])
 
-export async function currentSubscription(stripe: Stripe, env: Env, row: BillingRow) {
+export async function currentSubscription(stripe: Stripe, env: Env, row: queries.billing.BillingRow) {
   if (!row.customerId) return null
   const customer = await stripe.customers.retrieve(row.customerId)
   if (customer.deleted) {
@@ -109,7 +108,7 @@ async function paidInvoiceFor(stripe: Stripe, subscription: Stripe.Subscription)
   return invoices.data[0] ?? null
 }
 
-async function acknowledgedFounderSession(stripe: Stripe, env: Env, row: BillingRow, subscription: Stripe.Subscription) {
+async function acknowledgedFounderSession(stripe: Stripe, env: Env, row: queries.billing.BillingRow, subscription: Stripe.Subscription) {
   const attempt = row.checkoutAttempt!
   let session: Stripe.Checkout.Session | null = null
   if (attempt.sessionId) {

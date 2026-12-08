@@ -47,7 +47,7 @@ export type ScheduleActor = {
   avatarUrl?: string | null
 }
 
-export type ScheduleSourceMessage = {
+export type ScheduleSourceMessageView = {
   messageId: string
   accessible: boolean
   status?: ScheduleSourceMessageStatus | (string & {})
@@ -90,7 +90,7 @@ export type ScheduleEventItem = {
   endAt?: string | null
   timeZone: string
   recurrence: ScheduleRecurrenceSummary
-  sourceMessage: ScheduleSourceMessage
+  sourceMessage: ScheduleSourceMessageView
   lastExecution?: ScheduleExecutionSummary | null
 }
 
