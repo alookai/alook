@@ -13,7 +13,7 @@ import { TypewriterVisual } from "@/components/typewriter-visual";
 import { trackLandingCtaClicked } from "@/lib/analytics";
 import { GithubOutboundLink } from "@/components/github-outbound-link";
 import { HeroScrollCue } from "./hero-scroll-cue";
-import { AnimatedAlookLogo } from "@/components/community/shell/animated-alook-logo";
+import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo";
 
 export type HeroSecondaryCta =
   | { href: string; label: string; kind?: "link" }

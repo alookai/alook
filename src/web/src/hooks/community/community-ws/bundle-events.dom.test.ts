@@ -1,6 +1,6 @@
 import { conversationEntryFromChannel, seedConversationEntry } from "@/test/conversation-entry-fixtures"
 import { act } from "@/test/react-dom-harness"
-import { getCapturedRuntime, seedCanonicalStream, canonicalMessage } from "./test-harness"
+import { getCapturedRuntime, seedCanonicalStream, canonicalMessage } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   BUSINESS_SCHEMA_VERSION,
@@ -36,7 +36,7 @@ import {
   resetCommunityWsHarness,
   seedCanonicalForumSidebar,
   seedCanonicalThread,
-} from "./test-harness"
+} from "../../../test/community-ws/test-harness"
 import { getCanonicalCommunityChannels, getCanonicalCommunityMessages } from "@/lib/community-db/sync"
 import * as canonicalSync from "@/lib/community-db/sync"
 import { useCommunityStore } from "@/stores/community"

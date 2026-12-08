@@ -267,21 +267,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/blog/src/components/blog-image-zoom.tsx",
-      "application": "Blog",
-      "candidates": [
-        "BlogImageZoom"
-      ],
-      "kind": "direct",
-      "examples": [
-        {
-          "story": "blog-image-zoom--default",
-          "region": "Image trigger and native enlarged-image dialog"
-        }
-      ],
-      "reason": "The story mounts the zoom component with an image; runtime interaction and focus still require browser checks."
-    },
-    {
       "source": "src/web/blog/src/components/blog/blog-code-block.tsx",
       "application": "Blog",
       "candidates": [
@@ -325,6 +310,21 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/blog/src/components/blog/blog-image-zoom.tsx",
+      "application": "Blog",
+      "candidates": [
+        "BlogImageZoom"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "blog-image-zoom--default",
+          "region": "Image trigger and native enlarged-image dialog"
+        }
+      ],
+      "reason": "The story mounts the zoom component with an image; runtime interaction and focus still require browser checks."
     },
     {
       "source": "src/web/blog/src/components/blog/blog-mid-callout.tsx",
@@ -388,6 +388,26 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/blog/src/components/blog/deferred-blog-failure.tsx",
+      "application": "Blog",
+      "candidates": [
+        "BlogFailureBoundary",
+        "DeferredBlogError",
+        "DeferredBlogNotFound",
+        "FailedContent",
+        "FailureText",
+        "MissingContent"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "blog-components--error",
+          "region": "Actual deferred failure content; Not found is separate"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/blog/src/components/company-introductions.tsx",
       "application": "Blog",
       "candidates": [
@@ -428,26 +448,6 @@
         {
           "story": "blog-components--roles",
           "region": "Actual role table and original agent avatar component"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/blog/src/components/deferred-blog-failure.tsx",
-      "application": "Blog",
-      "candidates": [
-        "BlogFailureBoundary",
-        "DeferredBlogError",
-        "DeferredBlogNotFound",
-        "FailedContent",
-        "FailureText",
-        "MissingContent"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "blog-components--error",
-          "region": "Actual deferred failure content; Not found is separate"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -1012,23 +1012,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/app/c/QueryProvider.tsx",
-      "application": "Web",
-      "candidates": [
-        "CommunityDbRuntime",
-        "QueryProvider",
-        "ScopedQueryProvider"
-      ],
-      "kind": "environment",
-      "examples": [
-        {
-          "story": "web-pages-community-shell--bots-empty",
-          "region": "Actual ShellFrame/module visual output; session-pending story supplies the pre-auth view"
-        }
-      ],
-      "reason": "Authenticated IndexedDB persistence, restoration and account retirement owner. The workbench deliberately uses the existing isolated preview Fixtures instead; QueryProvider itself is not mounted or accepted."
-    },
-    {
       "source": "src/web/src/app/c/[...path]/page.tsx",
       "application": "Web",
       "candidates": [
@@ -1203,6 +1186,23 @@
         }
       ],
       "reason": "Next route placeholder returns null. Community root resolution and painted module output belong to the original component routes."
+    },
+    {
+      "source": "src/web/src/app/c/query-provider.tsx",
+      "application": "Web",
+      "candidates": [
+        "CommunityDbRuntime",
+        "QueryProvider",
+        "ScopedQueryProvider"
+      ],
+      "kind": "environment",
+      "examples": [
+        {
+          "story": "web-pages-community-shell--bots-empty",
+          "region": "Actual ShellFrame/module visual output; session-pending story supplies the pre-auth view"
+        }
+      ],
+      "reason": "Authenticated IndexedDB persistence, restoration and account retirement owner. The workbench deliberately uses the existing isolated preview Fixtures instead; QueryProvider itself is not mounted or accepted."
     },
     {
       "source": "src/web/src/app/compare/[slug]/page.tsx",
@@ -1815,7 +1815,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/brand/alook-loading/AlookLoading.tsx",
+      "source": "src/web/src/components/brand/alook-loading/alook-loading.tsx",
       "application": "Web",
       "candidates": [
         "AlookLoading"
@@ -1830,7 +1830,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/brand/alook-loading/BotArtwork.tsx",
+      "source": "src/web/src/components/brand/alook-loading/bot-artwork.tsx",
       "application": "Web",
       "candidates": [
         "BlueFace",
@@ -1849,7 +1849,7 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/brand/alook-loading/LoadingFrame.tsx",
+      "source": "src/web/src/components/brand/alook-loading/loading-frame.tsx",
       "application": "Web",
       "candidates": [
         "LoadingFrame"
@@ -1859,6 +1859,36 @@
         {
           "story": "web-foundations-alook-loading--animated",
           "region": "Original loading animation; paused example"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/brand/alook-logo-mark.tsx",
+      "application": "Web",
+      "candidates": [
+        "AlookLogoMark"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-message--markdown",
+          "region": "Inline Alook link badge in actual message markdown renderer"
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/brand/animated-alook-logo.tsx",
+      "application": "Web",
+      "candidates": [
+        "AnimatedAlookLogo"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-pages-public-pages--community-demo",
+          "region": "Actual rail home logo animation"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -2684,6 +2714,22 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/create-forum-thread.tsx",
+      "application": "Web",
+      "candidates": [
+        "CreateForumThread",
+        "ForumThreadAddMenu"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-conversation-surfaces--forum",
+          "region": "New post: original forum title/composer view; create command remains an explicit fixture error"
+        }
+      ],
+      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
     },
     {
       "source": "src/web/src/components/community/channels/create-group-dm-dialog.tsx",
@@ -3729,22 +3775,6 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/create-forum-thread.tsx",
-      "application": "Web",
-      "candidates": [
-        "CreateForumThread",
-        "ForumThreadAddMenu"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-conversation-surfaces--forum",
-          "region": "New post: original forum title/composer view; create command remains an explicit fixture error"
-        }
-      ],
-      "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
-    },
-    {
       "source": "src/web/src/components/community/messages/decision-card.tsx",
       "application": "Web",
       "candidates": [
@@ -4507,21 +4537,6 @@
       "reason": "The story mounts the original Message component, which renders MessageCell directly through CurrentMessageCell. Runtime layout and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/messages/send-stroke-rounded-icon.tsx",
-      "application": "Web",
-      "candidates": [
-        "SendStrokeRoundedIcon"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-conversation-surfaces--text-channel",
-          "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
       "source": "src/web/src/components/community/messages/server-ref-pill.tsx",
       "application": "Web",
       "candidates": [
@@ -4851,10 +4866,11 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/onboarding/onboarding-select-dialog.preview.tsx",
+      "source": "src/web/src/components/community/onboarding/onboarding-select-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "OnboardingSelectDialogPreview"
+        "OnboardingSelectDialog",
+        "OptionIcon"
       ],
       "kind": "composition",
       "examples": [
@@ -4866,11 +4882,10 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
-      "source": "src/web/src/components/community/onboarding/onboarding-select-dialog.tsx",
+      "source": "src/web/src/components/community/onboarding/onboarding-select-preview.tsx",
       "application": "Web",
       "candidates": [
-        "OnboardingSelectDialog",
-        "OptionIcon"
+        "OnboardingSelectDialogPreview"
       ],
       "kind": "composition",
       "examples": [
@@ -5347,36 +5362,6 @@
         {
           "story": "web-business-product-compositions--user-and-server-settings",
           "region": "UserSettings/ServerSettings tabs; launch category/new-category/create-server dialogs. Account and automation commands remain local fixture failures."
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/shell/alook-logo-mark.tsx",
-      "application": "Web",
-      "candidates": [
-        "AlookLogoMark"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-business-message--markdown",
-          "region": "Inline Alook link badge in actual message markdown renderer"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/components/community/shell/animated-alook-logo.tsx",
-      "application": "Web",
-      "candidates": [
-        "AnimatedAlookLogo"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-public-pages--community-demo",
-          "region": "Actual rail home logo animation"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -8731,6 +8716,21 @@
       "reason": "The story imports this actual adapted icon through its existing product alias. Rendering and hover/action acceptance require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/icons/send-stroke-rounded-icon.tsx",
+      "application": "Web",
+      "candidates": [
+        "SendStrokeRoundedIcon"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-conversation-surfaces--text-channel",
+          "region": "Original text conversation: message rows/menu/reactions, real composer and suggestion/accessory layers. Open the applicable menu/compose control; local command failures remain explicit."
+        }
+      ],
+      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
       "source": "src/web/src/components/logo.tsx",
       "application": "Web",
       "candidates": [
@@ -9822,12 +9822,6 @@
   ],
   "stories": [
     {
-      "id": "blog-image-zoom--default",
-      "title": "Blog/Image Zoom",
-      "name": "Default",
-      "source": "src/storybook/stories/blog-image-zoom.stories.tsx"
-    },
-    {
       "id": "blog-article-byline--published",
       "title": "Blog/Article byline",
       "name": "Published",
@@ -9940,6 +9934,12 @@
       "title": "Blog/Components",
       "name": "Error",
       "source": "src/storybook/stories/blog/components.stories.tsx"
+    },
+    {
+      "id": "blog-image-zoom--default",
+      "title": "Blog/Image Zoom",
+      "name": "Default",
+      "source": "src/storybook/stories/blog/image-zoom.stories.tsx"
     },
     {
       "id": "blog-pages--index",

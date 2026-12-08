@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCallback, useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react"
-import { useLatestRef } from "@/hooks/community/use-latest-ref"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 
 export type ImageView = { scale: number; x: number; y: number }
 type Point = { x: number; y: number }

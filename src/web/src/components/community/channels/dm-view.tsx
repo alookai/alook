@@ -48,7 +48,7 @@ import type { OpenProfile } from "@/components/community/social/profile-types"
 import {
   useUiHandlers,
 } from "@/stores/community"
-import { useLatestRef } from "@/hooks/community/use-latest-ref"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import { tid } from "@/lib/community/testids"
 import { readCommunityProfile } from "@/lib/community/profile-read"
 import { makeUserNameResolver } from "@/lib/community/display-name"

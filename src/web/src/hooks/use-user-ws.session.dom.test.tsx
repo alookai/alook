@@ -4,7 +4,7 @@ import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 
 const backend = vi.hoisted(() => { const fetch = vi.fn(); vi.stubGlobal("fetch", fetch); return fetch })
 
-import { authClient } from "./auth-client"
+import { authClient } from "../lib/auth-client"
 import { useUserWs } from "./use-user-ws"
 
 class SessionSocket {

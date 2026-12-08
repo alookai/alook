@@ -2,7 +2,7 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { act, fireEvent } from "@/test/react-dom-harness"
 import { ANALYTICS_CONSENT_CHANGE_EVENT } from "@/lib/analytics-consent"
 import * as funnel from "@/lib/community/funnel-analytics"
-import { getCapturedRuntime, getCommunityApiFetchMock } from "./community-ws/test-harness"
+import { getCapturedRuntime, getCommunityApiFetchMock } from "../../test/community-ws/test-harness"
 import { QueryObserver } from "@tanstack/react-query"
 import { communityKeys } from "@/lib/query-keys"
 import { reconcileFocusedMessageQueries } from "@/lib/community/message-reconcile"
@@ -26,7 +26,7 @@ import {
   resetHookInstance,
   setStableSend,
   useUserWsCallCount,
-} from "./community-ws/test-harness"
+} from "../../test/community-ws/test-harness"
 import {
   COMMUNITY_WS_FAILED_AFTER_MS,
 } from "./community-ws/connection-status"

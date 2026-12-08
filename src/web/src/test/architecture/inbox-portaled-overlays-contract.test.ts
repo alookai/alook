@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest"
 
 const SRC_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const COMMUNITY_COMPONENTS_DIR = path.join(SRC_ROOT, "components/community")
-const DISMISS_HOOK_PATH = path.join(SRC_ROOT, "hooks/use-inbox-outside-dismiss.ts")
+const DISMISS_HOOK_PATH = path.join(SRC_ROOT, "hooks/community/use-inbox-outside-dismiss.ts")
 
 /**
  * Non-interactive `document.body` portals that can never receive clicks or block

@@ -11,7 +11,7 @@ import rehypeSanitize, { defaultSchema, type Options as SanitizeSchema } from "r
 import { harden } from "rehype-harden"
 import type { PluggableList } from "unified"
 import { chatSyntaxHandlers } from "@/lib/community/chat-syntax-plugin"
-import { CHAT_REMARK_PLUGINS } from "@/lib/community/chat-markdown"
+import { CHAT_REMARK_PLUGINS } from "@alook/shared/chat-markdown"
 import {
   extractInviteTokens,
   MD_ALLOWED_TAGS,

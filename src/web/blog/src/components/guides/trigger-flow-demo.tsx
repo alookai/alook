@@ -3,7 +3,7 @@
 import { motion, useReducedMotion } from "motion/react";
 import { BOT_WEBHOOK_PROVIDER_META, type BotWebhookProvider } from "@alook/shared";
 import { AgentAvatar } from "@/components/avatar";
-import { AnimatedAlookLogo } from "@/components/community/shell/animated-alook-logo";
+import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo";
 import {
   ArrowDown,
   ArrowLeft,

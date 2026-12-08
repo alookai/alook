@@ -1,7 +1,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
-import { LoadingFrame } from "./LoadingFrame"
+import { LoadingFrame } from "./loading-frame"
 import { DURATION } from "./motion"
 
 describe("LoadingFrame loop boundary", () => {

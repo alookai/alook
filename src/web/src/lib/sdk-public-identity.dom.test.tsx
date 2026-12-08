@@ -20,7 +20,7 @@ const user = (id: string) => ({ id, name: id, email: `${id}@example.test`, email
 const session = () => selected ? { user: user(selected), session: { id: `session-${selected}`, token: "fixture", userId: selected, expiresAt: "2026-10-20T00:00:00.000Z", createdAt: now, updatedAt: now } } : null
 let auth: typeof import("./auth-client")
 let Application: typeof import("./application-owner")
-let Community: typeof import("@/app/c/QueryProvider")
+let Community: typeof import("@/app/c/query-provider")
 let registry: CommunityDbRegistry
 const owners: Record<string, import("./application-owner").ApplicationOwner> = {}
 const restoring: Record<string, boolean> = {}
@@ -37,7 +37,7 @@ beforeAll(async () => {
   installSessionTransport()
   auth = await import("./auth-client")
   Application = await import("./application-owner")
-  Community = await import("@/app/c/QueryProvider")
+  Community = await import("@/app/c/query-provider")
 })
 afterAll(() => { vi.unstubAllGlobals(); for (const owner of Object.values(owners)) owner.queryClient.clear() })
 function Probe() { const owner = Application.useApplicationOwner(); const kind = owner.userId; const pending = useIsRestoring(); useLayoutEffect(() => { owners[kind] = owner; restoring[kind] = pending }); return <output>{owner.userId}</output> }

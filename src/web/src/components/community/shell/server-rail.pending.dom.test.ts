@@ -48,7 +48,7 @@ vi.mock("./rail-folder", () => ({
   },
 }))
 vi.mock("./rail-icon", () => ({ RailIcon: () => null }))
-vi.mock("./animated-alook-logo", () => ({ AnimatedAlookLogo: () => null }))
+vi.mock("../../brand/animated-alook-logo", () => ({ AnimatedAlookLogo: () => null }))
 vi.mock("../settings/create-server-dialog", () => ({ CreateServerDialog: () => null }))
 vi.mock("@/components/ui/skeleton", () => ({
   Skeleton: (props: Record<string, unknown>) => createElement("div", {

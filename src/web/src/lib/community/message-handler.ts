@@ -23,7 +23,7 @@ import { getInFlightCommittedDispatch } from "./committed-dispatch-cache"
 import { attachmentThumbnailUrl, attachmentUrl } from "./storage"
 import { broadcastToUserSafe, fanOutToChannel } from "./fanout"
 
-import { extractChatMentionHandles } from "./chat-markdown"
+import { extractChatMentionHandles } from "@alook/shared/chat-markdown"
 
 const log = createLogger({ service: "community-message-handler" })
 

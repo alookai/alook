@@ -1,4 +1,4 @@
-import { AnimatedAlookLogo } from "@/components/community/shell/animated-alook-logo";
+import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo";
 import { RailIcon } from "@/components/community/shell/rail-icon";
 import { Smile } from "lucide-react";
 import { Bell, ChevronDown, Inbox, Plus, Settings, UsersRound } from "@/components/icons/lucide";

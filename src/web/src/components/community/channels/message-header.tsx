@@ -1,7 +1,7 @@
 import type { ReactNode } from "react"
 import { ChevronLeft } from "@/components/icons/lucide";
 import { IconButton } from "@/components/ui/icon-button"
-import { useHydratedClient } from "@/components/community/shell/use-hydrated-client"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { cn } from "@/lib/utils"
 import { Skeleton } from "@/components/ui/skeleton"
 import { tid } from "@/lib/community/testids"

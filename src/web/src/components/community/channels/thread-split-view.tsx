@@ -2,7 +2,7 @@
 
 import { useCallback, useLayoutEffect, useRef, type CSSProperties, type ReactNode, type RefCallback, type RefObject } from "react"
 import { useDefaultLayout, type GroupImperativeHandle, type Layout, type LayoutChangedMeta } from "react-resizable-panels"
-import { useHydratedClient } from "@/components/community/shell/use-hydrated-client"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import { useSplitPanelRevealMotion } from "@/hooks/use-surface-continuity-motion"
 import {
   ResizableHandle,

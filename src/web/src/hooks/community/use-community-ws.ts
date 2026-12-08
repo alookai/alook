@@ -12,7 +12,7 @@ import { cancelMessageRepairs } from "@/lib/community/message-reconcile"
 import {
   useUserWs,
   type UserWsConnectionPhase,
-} from "@/lib/use-user-ws"
+} from "@/hooks/use-user-ws"
 
 import {
   noteCommunityWsDisconnect,

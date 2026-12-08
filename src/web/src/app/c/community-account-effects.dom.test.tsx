@@ -11,7 +11,7 @@ const state = vi.hoisted(() => ({
 }))
 vi.mock("@/lib/auth-session", () => ({ useSession: () => state.session, authClient: { signOut: vi.fn() } }))
 vi.mock("next/navigation", () => ({ usePathname: () => "/c/me/machines", useSearchParams: () => new URLSearchParams(), useRouter: () => ({ replace: state.replace }), notFound: vi.fn() }))
-vi.mock("@/components/community/shell/use-hydrated-client", () => ({ useHydratedClient: () => true }))
+vi.mock("@/hooks/use-hydrated-client", () => ({ useHydratedClient: () => true }))
 vi.mock("@/lib/persisted-account-identity", async original => ({ ...await original<typeof import("@/lib/persisted-account-identity")>(), capturePersistedAccountIdentity: async () => ({ id: "cached-a" }) }))
 vi.mock("@/lib/query-persister", async original => ({ ...await original<typeof import("@/lib/query-persister")>(), readPersistedAccountIdentity: async () => ({ id: "cached-a", email: "a@example.test" }) }))
 vi.mock("@/components/community/shell/community-account-pending-frame", () => ({ CommunityAccountPendingFrame: () => <div>Loading</div> }))

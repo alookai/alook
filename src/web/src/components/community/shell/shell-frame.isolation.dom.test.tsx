@@ -44,7 +44,7 @@ vi.mock("@/hooks/use-mobile", () => ({
   useIsMobile: () => false,
 }))
 
-vi.mock("./use-hydrated-client", () => ({
+vi.mock("@/hooks/use-hydrated-client", () => ({
   useHydratedClient: () => true,
 }))
 

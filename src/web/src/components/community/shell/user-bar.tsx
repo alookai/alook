@@ -28,10 +28,10 @@ import {
 import { UserBarExtensionDrawer } from "./user-bar-extension-drawer"
 import { UserBarExtensionSlot } from "./user-bar-extension-slot"
 import { UserBarPopover } from "./user-bar-popover"
-import { useHydratedClient } from "./use-hydrated-client"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
 import styles from "./user-bar.module.css"
+import { USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
 import {
-  USER_BAR_INTERACTIVE_SELECTOR,
   type UserBarExtensionKind,
   type UserBarUpdatePhase,
   type UserBarUpdateState,

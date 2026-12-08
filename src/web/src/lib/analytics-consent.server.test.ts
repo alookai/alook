@@ -8,7 +8,7 @@ import {
   parseGaSessionId,
   readCheckoutAnalyticsConsent,
   verifyAnalyticsConsentProof,
-} from "./analytics-consent-server"
+} from "./analytics-consent.server"
 
 const SECRET = "test-consent-signing-secret"
 const NOW = Date.UTC(2026, 8, 17, 4, 0, 0)

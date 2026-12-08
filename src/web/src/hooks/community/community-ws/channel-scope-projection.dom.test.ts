@@ -1,5 +1,5 @@
 import { serverDirectoryFixture, channelResourceFixture, currentCommunityEventFixture } from "@/test/community-resource-fixtures"
-import { getCapturedRuntime } from "./test-harness"
+import { getCapturedRuntime } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryClient } from "@tanstack/react-query"
 import type { CommunityWsEvent } from "@alook/shared"
@@ -24,7 +24,7 @@ import {
   mountHook,
   resetCommunityWsHarness,
   seedCanonicalThread,
-} from "./test-harness"
+} from "../../../test/community-ws/test-harness"
 
 beforeEach(resetCommunityWsHarness)
 afterEach(cleanupCommunityWsHarness)

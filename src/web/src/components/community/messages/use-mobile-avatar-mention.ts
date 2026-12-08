@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react"
 import type React from "react"
-import { useLatestRef } from "@/hooks/community/use-latest-ref"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import { movedBeyondLongPressTolerance } from "./mobile-message-gesture"
 
 const AVATAR_MENTION_LONG_PRESS_MS = 500

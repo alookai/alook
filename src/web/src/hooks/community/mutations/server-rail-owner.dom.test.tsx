@@ -5,7 +5,7 @@ import React from "react"
 import { useQueryClient, QueryClient, type QueryKey } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, render, screen, waitFor } from "@/test/react-dom-harness"
-import { QueryProvider } from "@/app/c/QueryProvider"
+import { QueryProvider } from "@/app/c/query-provider"
 import { clearAllPersistedCaches } from "@/lib/query-persister"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { projectCommunityWsEventToDb } from "@/lib/community-db/sync"
@@ -26,7 +26,7 @@ vi.mock("@tanstack/react-query-devtools", () => ({ ReactQueryDevtools: () => nul
 vi.mock("@/components/community/shell/use-server-rail-dnd", () => ({ RailEndDropTarget: () => null, RailFolderGapDropTarget: () => null, useServerRailDrag: () => ({ entity: null, offset: null }), useServerRailDnd: (options: typeof ui.options) => { ui.options = options; return { cancel: () => {} } } }))
 vi.mock("@/components/community/shell/sortable-server", () => ({ SortableServer: ({ server }: { server: { id: string; name: string } }) => <button data-testid={tid.serverIcon(server.id)}>{server.name}</button> }))
 vi.mock("@/components/community/shell/rail-folder", () => ({ RailFolder: ({ folderId, open, onToggle }: { folderId: string; open: boolean; onToggle: () => void }) => <button data-testid={tid.serverRailFolder(folderId)} aria-expanded={open} onClick={onToggle}>{folderId}</button> }))
-vi.mock("@/components/community/shell/animated-alook-logo", () => ({ AnimatedAlookLogo: () => null }))
+vi.mock("@/components/brand/animated-alook-logo", () => ({ AnimatedAlookLogo: () => null }))
 vi.mock("@/components/community/settings/create-server-dialog", () => ({ CreateServerDialog: () => null }))
 vi.mock("@/components/ui/tooltip", () => ({ Tooltip: ({ children }: { children: React.ReactNode }) => children, TooltipTrigger: ({ children }: { children: React.ReactNode }) => children, TooltipContent: () => null }))
 const servers = ["a", "b", "c"].map((id) => ({ id, name: id.toUpperCase(), discriminator: "0001", ownerId: "A", role: "member", icon: null }))

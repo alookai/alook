@@ -1,6 +1,6 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type RefObject } from "react"
-import { useLatestRef } from "@/hooks/community/use-latest-ref"
+import { useLatestRef } from "@/hooks/use-latest-ref"
 import { MESSAGE_ID_SELECTOR } from "@/lib/community/conversation-dom-contract"
 import {
   resolveIframeSelectionQuote,

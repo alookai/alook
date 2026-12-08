@@ -22,7 +22,7 @@ const mocks = vi.hoisted(() => ({
   popoverOpen: false,
 }))
 
-vi.mock("./use-hydrated-client", () => ({
+vi.mock("@/hooks/use-hydrated-client", () => ({
   useHydratedClient: () => mocks.hydrated,
 }))
 vi.mock("@/lib/community-db/projections", () => ({

@@ -106,7 +106,7 @@ vi.mock("@/components/ui/resizable", () => {
   const Panel = ({ children }: { children: ReactNode }) => createElement("div", null, children)
   return { ResizablePanelGroup: Panel, ResizablePanel: Panel, ResizableHandle: () => null }
 })
-vi.mock("./use-hydrated-client", () => ({ useHydratedClient: () => true }))
+vi.mock("@/hooks/use-hydrated-client", () => ({ useHydratedClient: () => true }))
 vi.mock("./use-community-navigation-controller", async (importOriginal) => {
   const original = await importOriginal<typeof import("./use-community-navigation-controller")>()
   const { useCommunityNavigationController } = original

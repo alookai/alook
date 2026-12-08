@@ -43,7 +43,7 @@ import {
 } from "./composer-suggestion-popups"
 import type { ComposerReplyTarget, MentionCandidateSource } from "./composer-types"
 import { ComposerSendButton } from "./composer-send-button"
-import { useHydratedClient } from "@/components/community/shell/use-hydrated-client"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
 
 const COMPOSER_OUTER_CLASS =
   "relative pl-[var(--community-composer-inline-start)] pr-[var(--community-composer-inline-end)] pb-3 pt-0"

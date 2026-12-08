@@ -63,7 +63,7 @@ vi.mock("react-resizable-panels", () => ({
     }
   },
 }))
-vi.mock("./use-hydrated-client", () => ({
+vi.mock("@/hooks/use-hydrated-client", () => ({
   useHydratedClient: () => mocks.hydratedClient.current,
 }))
 vi.mock("@/hooks/use-mobile", () => ({

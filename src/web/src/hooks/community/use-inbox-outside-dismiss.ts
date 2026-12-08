@@ -1,6 +1,17 @@
 import { useEffect, useRef } from "react"
 import { tid } from "@/lib/community/testids"
-import { USER_BAR_INTERACTIVE_SELECTOR } from "@/components/community/shell/user-bar-extension-state"
+
+export const USER_BAR_INTERACTIVE_SELECTOR = [
+  "button:not(:disabled)",
+  "a[href]",
+  "input:not(:disabled)",
+  "select:not(:disabled)",
+  "textarea:not(:disabled)",
+  "[contenteditable='true']",
+  "[role='button']",
+  "[role='link']",
+  "[tabindex]:not([tabindex='-1'])",
+].join(",")
 
 const SWALLOW_AFTER_RELEASE_MS = 450
 const SWALLOW_HELD_MAX_MS = 4000

@@ -4,8 +4,8 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { act } from "@/test/react-dom-harness"
 import { readCurrentCommunityChannelMeta } from "@/stores/community/runtime"
-import { seedCanonicalFocusedChannel } from "./test-harness"
-import { getCapturedRuntime, seedCanonicalStream, seedCanonicalMessages, canonicalMessage, seedCanonicalServer, canonicalRegistry, mountCanonicalHook } from "./test-harness"
+import { seedCanonicalFocusedChannel } from "../../../test/community-ws/test-harness"
+import { getCapturedRuntime, seedCanonicalStream, seedCanonicalMessages, canonicalMessage, seedCanonicalServer, canonicalRegistry, mountCanonicalHook } from "../../../test/community-ws/test-harness"
 import { useServerRailProjection, useServerTreeProjection } from "@/lib/community-db/projections"
 import { mapForumFeedPages } from "@/hooks/community/use-forum-feed"
 import { normalizeThreadResources, forumFeedWindow } from "@/lib/community/forum-feed-window"
@@ -42,7 +42,7 @@ import {
   resetCommunityWsHarness,
   resetHookMemoization,
   seedCanonicalForumSidebar,
-} from "./test-harness"
+} from "../../../test/community-ws/test-harness"
 import { getCanonicalCommunityChannels } from "@/lib/community-db/sync"
 
 function forumFeedTransportFixture(rows: Array<{ id: string; opener: string; tags: string[] }>) {

@@ -1,7 +1,7 @@
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
-import { AlookLoading } from "./AlookLoading"
+import { AlookLoading } from "./alook-loading"
 
 describe("AlookLoading playback lifecycle", () => {
   let frames: Map<number, FrameRequestCallback>

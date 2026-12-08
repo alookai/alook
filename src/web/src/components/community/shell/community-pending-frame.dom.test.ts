@@ -2,7 +2,7 @@ import { createElement } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { render, screen } from "@/test/react-dom-harness"
 
-vi.mock("@/components/brand/alook-loading/AlookLoading", () => ({
+vi.mock("@/components/brand/alook-loading/alook-loading", () => ({
   AlookLoading: () => null,
 }))
 

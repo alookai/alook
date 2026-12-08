@@ -17,7 +17,7 @@ vi.mock("@alook/shared", async () => {
     isTauri: () => mocks.tauri,
   }
 })
-vi.mock("./use-hydrated-client", () => ({
+vi.mock("@/hooks/use-hydrated-client", () => ({
   useHydratedClient: () => mocks.hydrated,
 }))
 vi.mock("@/hooks/community/mutations", () => ({
@@ -31,7 +31,7 @@ vi.mock("./use-server-rail-dnd", () => ({
 }))
 vi.mock("./sortable-server", () => ({ SortableServer: () => null }))
 vi.mock("./rail-folder", () => ({ RailFolder: () => null }))
-vi.mock("./animated-alook-logo", () => ({ AnimatedAlookLogo: () => null }))
+vi.mock("../../brand/animated-alook-logo", () => ({ AnimatedAlookLogo: () => null }))
 vi.mock("../settings/create-server-dialog", () => ({ CreateServerDialog: () => null }))
 vi.mock("@/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: ReactNode }) => children,

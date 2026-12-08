@@ -7,7 +7,7 @@ import {
   WS_CONNECTION_VALIDATION_TIMEOUT_MS,
   WS_FOREGROUND_SENTINEL_INTERVAL_MS,
   WS_FOREGROUND_SUSPENSION_GAP_MS,
-} from "../../lib/use-user-ws"
+} from "../../hooks/use-user-ws"
 
 test("mobile foreground proof is exact, bounded, and recovers through one current generation", async ({ caseActors }, testInfo) => {
   test.setTimeout(240_000)

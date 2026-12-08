@@ -6,7 +6,7 @@ import { useUiHandlers } from "@/stores/community"
 import { useCommunityModuleLocation } from "@/contexts/community/module-route"
 
 const OnboardingSelectDialogPreview = dynamic(
-  () => import("@/components/community/onboarding/onboarding-select-dialog.preview").then((m) => m.OnboardingSelectDialogPreview),
+  () => import("@/components/community/onboarding/onboarding-select-preview").then((m) => m.OnboardingSelectDialogPreview),
   { loading: () => null },
 )
 

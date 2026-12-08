@@ -1,7 +1,7 @@
 import { messageProfilesFixture } from "@/test/community-resource-fixtures"
 /// <reference types="../../../../../ws-do/src/env" />
 import { resetCommunityWsHarness, cleanupCommunityWsHarness, mountHook, seedCanonicalThread, capturedOnMessage,
-  canonicalRegistry, canonicalMessage, hasCanonicalChannelNotify } from "./test-harness"
+  canonicalRegistry, canonicalMessage, hasCanonicalChannelNotify } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, COMMUNITY_DELIVERY_OPERATION_ID_HEADER, createLogger, decodeCommunityBrowserEvent, encodeCommunityBrowserEvent,
   deriveCommunityDeliveryOperationId, encodePreparedCommunityBrowserEventBatch, serializeMessageDeliveryBatch, type MessageDeliveryBatch } from "@alook/shared"

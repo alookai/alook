@@ -5,11 +5,11 @@ import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { seedCommunityAttentionScope } from "@/test/community-query-owner"
 import { conversationEntryFixture, conversationEntryFromChannel } from "@/test/conversation-entry-fixtures"
 import type { MessageWindowData } from "@/lib/community/message-window"
-import { canonicalMessage } from "./test-harness"
+import { canonicalMessage } from "../../../test/community-ws/test-harness"
 import { readCurrentCommunityChannelMeta } from "@/stores/community/runtime"
 import { act } from "@/test/react-dom-harness"
-import { seedCanonicalFocusedChannel } from "./test-harness"
-import { getCapturedRuntime, seedCanonicalStream, mountCanonicalHook } from "./test-harness"
+import { seedCanonicalFocusedChannel } from "../../../test/community-ws/test-harness"
+import { getCapturedRuntime, seedCanonicalStream, mountCanonicalHook } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { QueryObserver } from "@tanstack/react-query"
 import { ApiError } from "@/lib/errors"
@@ -40,7 +40,7 @@ import {
   resetCommunityWsHarness,
   seedCanonicalForumSidebar,
   seedCanonicalThread,
-} from "./test-harness"
+} from "../../../test/community-ws/test-harness"
 
 const entryKey = (serverId: string | null, channelId: string) => channelMetadataOptions(capturedQueryClient, serverId, channelId).queryKey
 
@@ -351,7 +351,7 @@ describe("useCommunityWs — member events", () => {
     } satisfies CommunityMemberUpdate))
     expect(capturedQueryClient.getQueryData<{ pages: Array<{ members: Array<{ userId: string }> }> }>(current)?.pages[0]?.members.map((member) => member.userId)).toEqual(["u_remaining"])
     expect(capturedQueryClient.getQueryData(other)).toBe(otherBefore)
-    const registry = (await import("./test-harness")).canonicalRegistry!
+    const registry = (await import("../../../test/community-ws/test-harness")).canonicalRegistry!
     expect([...registry.collections.serverMemberships.values()].find((row) => row.serverId === "srv_1" && row.userId === "u_remaining")?.role).toBe("admin")
     expect([...registry.collections.serverMemberships.values()].find((row) => row.serverId === "srv_2" && row.userId === "u_remaining")?.role).toBe("member")
   })

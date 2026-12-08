@@ -28,7 +28,7 @@ import {
   type ComposerHandle,
   type ComposerProps,
   type SendAttachment,
-} from "./composer"
+} from "../messages/composer"
 import type { Member } from "@/lib/community/models/people"
 import { useUploadFile } from "@/hooks/community/mutations/uploads"
 import { zipUploadResultsWithDimensions } from "@/lib/community/attachment-upload"

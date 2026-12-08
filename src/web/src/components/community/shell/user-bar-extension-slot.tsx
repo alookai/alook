@@ -8,9 +8,8 @@ import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { COMMUNITY_USER_BAR_HEIGHT_CSS } from "./shell-frame-geometry"
-import { installInboxOutsideDismissGuard } from "@/hooks/use-inbox-outside-dismiss"
+import { installInboxOutsideDismissGuard, USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
 import {
-  USER_BAR_INTERACTIVE_SELECTOR,
   type UserBarExtensionKind,
   type UserBarUpdateState,
 } from "./user-bar-extension-state"

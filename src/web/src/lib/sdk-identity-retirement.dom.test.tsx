@@ -6,7 +6,7 @@ import { get, set } from "idb-keyval"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, waitFor } from "@/test/react-dom-harness"
 import { PublicQueryProvider, useApplicationOwner, type ApplicationOwner } from "./application-owner"
-import { QueryProvider } from "@/app/c/QueryProvider"
+import { QueryProvider } from "@/app/c/query-provider"
 import { PERSIST_BUSTER, clearAllPersistedCaches, createIdbPersister } from "./query-persister"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./community-db/collections"
 const sdk = vi.hoisted(() => ({ session: { data: { user: { id: "A" } } as { user: { id: string } } | null, isPending: false, error: null } }))

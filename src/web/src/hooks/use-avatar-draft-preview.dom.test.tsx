@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest"
 import { renderHook } from "@/test/react-dom-harness"
 import { useAvatarDraftPreview } from "./use-avatar-draft-preview"
-import type { AvatarDraft } from "./model"
+import type { AvatarDraft } from "../lib/avatar/model"
 
 it("releases a retained photo exactly on replacement/reset or final parent unmount", () => {
   const original = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL")

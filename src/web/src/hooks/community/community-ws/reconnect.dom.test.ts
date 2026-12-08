@@ -1,9 +1,9 @@
 import { currentCommunityEventFixture, dmListRowFixture, messageResourceFixture, forumSidebarEnvelopeFixture, serverDirectoryFixture } from "@/test/community-resource-fixtures"
-import { seedCanonicalFocusedChannel } from "./test-harness"
+import { seedCanonicalFocusedChannel } from "../../../test/community-ws/test-harness"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { ingestMessages, ingestServerDetail } from "@/lib/community-db/sync"
 import { ApiError } from "@/lib/errors"
-import { getCapturedRuntime } from "./test-harness"
+import { getCapturedRuntime } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createCommunityDbRegistry } from "@/lib/community-db/collections"
 import { QueryClient, QueryObserver } from "@tanstack/react-query"
@@ -21,7 +21,7 @@ import {
   resetHookMemoization,
   resetCommunityWsHarness,
   unmountHook,
-} from "./test-harness"
+} from "../../../test/community-ws/test-harness"
 
 
 

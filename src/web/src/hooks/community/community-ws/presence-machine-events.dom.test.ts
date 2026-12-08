@@ -2,7 +2,7 @@ import { currentCommunityEventFixture, profileResourceFixture } from "@/test/com
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/profile-seed"
 import { act } from "react"
-import { getCapturedRuntime } from "./test-harness"
+import { getCapturedRuntime } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type {
   CommunityBotAuditEvent,
@@ -23,7 +23,7 @@ import {
   mountHook,
   resetCommunityWsHarness,
   capturedUseUserWsOptions,
-} from "./test-harness"
+} from "../../../test/community-ws/test-harness"
 
 beforeEach(resetCommunityWsHarness)
 afterEach(cleanupCommunityWsHarness)

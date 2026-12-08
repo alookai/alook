@@ -4,13 +4,13 @@ import { useState, type ReactNode, type RefObject } from "react"
 import { Popover, PopoverPortal, PopoverPositioner, PopoverPopup } from "@/components/ui/popover"
 import { tid } from "@/lib/community/testids"
 import { useProfileSecondaryPosition } from "@/components/community/social/profile-secondary-position"
-import { useUserBarMorph } from "@/hooks/use-user-bar-morph"
+import { useUserBarMorph } from "@/hooks/community/use-user-bar-morph"
 import {
   hasOpenInboxChildOverlay,
   isInboxOutsideDismissExempt,
   useInboxOutsideDismiss,
-} from "@/hooks/use-inbox-outside-dismiss"
-import { USER_BAR_INTERACTIVE_SELECTOR } from "./user-bar-extension-state"
+} from "@/hooks/community/use-inbox-outside-dismiss"
+import { USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
 
 export function UserBarPopover({ open = true, anchor, children, companion, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape, dismissSuspended = false }: {
   open?: boolean

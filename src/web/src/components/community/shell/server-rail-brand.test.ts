@@ -6,7 +6,7 @@ describe("ServerRail Home brand mark", () => {
   it("uses the animated 40px mark with a consistent navigation label", () => {
     const source = rawContractInput0
 
-    expect(source).toContain('import { AnimatedAlookLogo } from "./animated-alook-logo"')
+    expect(source).toContain('import { AnimatedAlookLogo } from "../../brand/animated-alook-logo"')
     expect(source).toContain('<AnimatedAlookLogo className="size-10" characterOnly={characterOnly} />')
     expect(source).toContain('aria-label="Home"')
     expect(source).toContain('data-testid={tid.homeButton}')

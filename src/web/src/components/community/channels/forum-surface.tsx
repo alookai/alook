@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef } from "react"
 import type { ConversationListScope } from "@/lib/community/conversation-qualification"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import type { NewForumThread } from "../messages/create-forum-thread"
+import type { NewForumThread } from "./create-forum-thread"
 import type { ComposerProps } from "../messages/composer"
 import type { ForumThread } from "@/lib/community/models/message"
 import type { Member } from "@/lib/community/models/people"

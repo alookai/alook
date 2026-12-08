@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { verifyAnalyticsConsentProof } from "@/lib/analytics-consent-server"
+import { verifyAnalyticsConsentProof } from "@/lib/analytics-consent.server"
 
 const mocks = vi.hoisted(() => ({
   env: { BETTER_AUTH_SECRET: "route-consent-signing-secret", DB: {} },

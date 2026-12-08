@@ -1,4 +1,4 @@
-import { artworkByFace, type FaceKind } from "./BotArtwork";
+import { artworkByFace, type FaceKind } from "./bot-artwork";
 import { motionAt, smooth } from "./motion";
 const bots: {
   face: FaceKind;

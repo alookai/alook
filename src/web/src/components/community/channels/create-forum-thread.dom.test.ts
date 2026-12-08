@@ -13,7 +13,7 @@ import { createCommunityQueryOwner } from "@/test/community-query-owner"
 const uploadMock = vi.hoisted(() => vi.fn())
 const composerCapture = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }))
 
-vi.mock("./composer", () => ({
+vi.mock("../messages/composer", () => ({
   Composer: (props: Record<string, unknown>) => {
     composerCapture.current = props
     return createElement("div", {

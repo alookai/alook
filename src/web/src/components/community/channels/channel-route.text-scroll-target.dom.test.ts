@@ -122,7 +122,7 @@ const {
   },
 }))
 
-vi.mock("@/components/brand/alook-loading/AlookLoading", () => ({
+vi.mock("@/components/brand/alook-loading/alook-loading", () => ({
   AlookLoading: () => null,
 }))
 

@@ -1,7 +1,7 @@
 "use client";
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react";
-import { LoadingFrame } from "./LoadingFrame";
+import { LoadingFrame } from "./loading-frame";
 import { DURATION, REDUCED_MOTION_FRAME } from "./motion";
 export type AlookLoadingProps = {
   size?: number;

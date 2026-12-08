@@ -52,7 +52,7 @@ import { cn } from "@/lib/utils"
 import { readCommunityProfile } from "@/lib/community/profile-read"
 import { avatarInitial } from "@/lib/community/avatar"
 import { flattenMessageItems } from "@/lib/community/message-list-items"
-import { useInboxCardExit } from "@/hooks/use-inbox-card-exit"
+import { useInboxCardExit } from "@/hooks/community/use-inbox-card-exit"
 import { useInboxCardScrollMemory } from "@/hooks/community/use-inbox-card-scroll-memory"
 import styles from "./community-inbox-popover.module.css"
 import {

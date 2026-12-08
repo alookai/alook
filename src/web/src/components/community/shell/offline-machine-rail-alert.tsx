@@ -12,7 +12,7 @@ import { machineName } from "@/lib/community/machine-name"
 import { tid } from "@/lib/community/testids"
 import { timeAgo } from "@/lib/time"
 import { useCommunityPreviewNavigation } from "./community-preview-navigation"
-import { useHydratedClient } from "./use-hydrated-client"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
 
 function formatOfflineBotCount(count: number): string {
   return count === 1 ? "1 bot offline" : `${count} bots offline`
