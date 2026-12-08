@@ -8,7 +8,7 @@ import {
   mountHook,
   resetCommunityWsHarness,
   seedCanonicalServer,
-} from "../../../test/community-ws-harness"
+} from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { InfiniteData } from "@tanstack/react-query"
 import type { CommunityChildChannelCreate, CommunityChildChannelUpdate } from "@alook/shared"

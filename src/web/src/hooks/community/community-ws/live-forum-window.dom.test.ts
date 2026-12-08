@@ -1,6 +1,6 @@
 import { forumSidebarEnvelopeFixture, channelResourceFixture, messageResourceFixture } from "@/test/community-resource-fixtures"
 import { canonicalRegistry, capturedOnMessage, capturedQueryClient, cleanupCommunityWsHarness, getCommunityApiFetchMock, hasCanonicalChannelNotify,
-  mountCanonicalHook, mountHook, resetCommunityWsHarness, seedCanonicalForumSidebar } from "../../../test/community-ws-harness"
+  mountCanonicalHook, mountHook, resetCommunityWsHarness, seedCanonicalForumSidebar } from "../../../test/community-ws/test-harness"
 import { act } from "@/test/react-dom-harness"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { BUSINESS_SCHEMA_VERSION, communityBrowserEventBatchType, deriveCommunityDeliveryOperationId, encodeCommunityBrowserEventBatchForContract, prepareCommunityDeliveryEvents, type CommunityWsEvent } from "@alook/shared"

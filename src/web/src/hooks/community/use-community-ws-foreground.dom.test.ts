@@ -1,13 +1,13 @@
 import { messageReadPageFixture } from "@/test/community-resource-fixtures"
 import { messageResourceFixture, currentCommunityEventFixture, forumSidebarEnvelopeFixture } from "@/test/community-resource-fixtures"
-import { getCapturedRuntime } from "../../test/community-ws-harness"
+import { getCapturedRuntime } from "../../test/community-ws/test-harness"
 import { act } from "@/test/react-dom-harness"
 import { conversationEntryFixture, conversationEntryTarget } from "@/test/conversation-entry-fixtures"
 import { conversationEntryOptions, publishConversationEntry } from "@/lib/community/conversation-entry"
 import { captureCommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import { ConversationReadTimeoutError } from "@/lib/community/conversation-read"
 import { useMessages } from "./use-messages"
-import { canonicalRegistry } from "../../test/community-ws-harness"
+import { canonicalRegistry } from "../../test/community-ws/test-harness"
 import { FOREGROUND_RECONCILE_DEDUP_WINDOW_MS, reconcileCommunityWsReconnect } from "./community-ws/reconnect"
 import { communityWsReconnectPolicies } from "./community-ws/registry"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -31,7 +31,7 @@ import {
   resetHookMemoization,
   unmountHook,
   seedCanonicalMessages,
-} from "../../test/community-ws-harness"
+} from "../../test/community-ws/test-harness"
 
 const subscriptions: Array<() => void> = []
 const message = (channelId: string, id: string, seq = 1) => messageResourceFixture({

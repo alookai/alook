@@ -1,4 +1,4 @@
-import { getCapturedRuntime, capturedQueryClient, resetCommunityWsHarness, cleanupCommunityWsHarness } from "../../../test/community-ws-harness"
+import { getCapturedRuntime, capturedQueryClient, resetCommunityWsHarness, cleanupCommunityWsHarness } from "../../../test/community-ws/test-harness"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { TYPING_INDICATOR_TIMEOUT_MS } from "@alook/shared"
 import { useCommunityStore } from "@/stores/community"

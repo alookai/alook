@@ -139,7 +139,7 @@ function ownerWrapper({ children }: { children: ReactNode }) {
 }
 
 export async function mountHook(options?: { viewerUserId?: string | null } & Record<string, unknown>) {
-  const mod = await import("../hooks/community/use-community-ws")
+  const mod = await import("@/hooks/community/use-community-ws")
   await act(async () => {
     if (renderedHook) renderedHook.rerender(options)
     else {
@@ -154,7 +154,7 @@ export async function mountHook(options?: { viewerUserId?: string | null } & Rec
 }
 
 export async function mountAdditionalHook(options?: Parameters<typeof mountHook>[0]) {
-  const mod = await import("../hooks/community/use-community-ws")
+  const mod = await import("@/hooks/community/use-community-ws")
   const hook = renderHook((props) => mod.useCommunityWs(props), { initialProps: options, wrapper: ownerWrapper })
   additionalHooks.push(hook)
   return hook.result.current

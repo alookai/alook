@@ -7,7 +7,7 @@ import {
   getCommunityApiFetchMock,
   mountHook,
   resetCommunityWsHarness,
-} from "@/test/community-ws-harness"
+} from "@/test/community-ws/test-harness"
 import React, { type PropsWithChildren } from "react"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { act, render, waitFor } from "@/test/react-dom-harness"
