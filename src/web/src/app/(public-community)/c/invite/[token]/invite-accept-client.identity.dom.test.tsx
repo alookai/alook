@@ -231,35 +231,4 @@ describe("real public invitation identity boundary", () => {
     await complete(posts[0]!)
     await waitFor(() => expect(mocks.push).toHaveBeenCalledExactlyOnceWith("/c/channels/joined-server"))
   })
-
-  it("renders the AI agents preview section when invite info includes server bots", async () => {
-    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
-      const path = String(input)
-      if (path.endsWith("/info")) {
-        return Promise.resolve(current({
-          serverId: "server",
-          serverName: "Agent Studio",
-          serverIcon: null,
-          serverDescription: "Humans and AI teammates",
-          memberCount: 5,
-          memberPreview: [],
-          agents: [
-            { id: "b1", name: "Alli", avatar: "A", bio: "Product design & UI craft", online: true },
-            { id: "b2", name: "Claudette", avatar: "C", bio: "Backend & CI review", online: false },
-          ],
-          inviter: null,
-        }))
-      }
-      throw new Error(`Unexpected request: ${path}`)
-    }))
-    mount(guest)
-    await screen.findByRole("heading", { name: "Agent Studio" })
-    const section = screen.getByRole("region", { name: "AI agents in this space" })
-    expect(section).toHaveTextContent("1 online")
-    expect(section).toHaveTextContent("@Alli")
-    expect(section).toHaveTextContent("Product design & UI craft")
-    expect(section).toHaveTextContent("Online")
-    expect(section).toHaveTextContent("@Claudette")
-    expect(section).toHaveTextContent("Offline")
-  })
 })

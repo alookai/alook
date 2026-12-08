@@ -13,6 +13,7 @@ import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { ProviderLogo } from "@/components/provider-logo"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
 import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
@@ -56,33 +57,32 @@ export function buildPairCommand(machineKey: string, machineId?: string, daemonV
 
 function renderSecurityBoundaryStrip() {
   return (
-    <div
-      data-slot="machine-security-boundary"
-      className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
-    >
-      <Shield aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground/75" />
-      <span>
-        Open-source{" "}
-        <a
-          href="https://github.com/alookai/alook"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-foreground underline underline-offset-3 hover:opacity-80"
-        >
-          @alook/daemon
-        </a>
-        {" · No automatic local file sync · Optional local PII filters ("}
-        <a
-          href="/security"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-foreground underline underline-offset-3 hover:opacity-80"
-        >
-          Security
-        </a>
-        {")."}
-      </span>
-    </div>
+    <Card size="sm" data-slot="machine-security-boundary" className="min-w-0 bg-muted/25 py-2.5">
+      <CardContent className="flex min-w-0 items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+        <Shield aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground/75" />
+        <span className="min-w-0">
+          Open-source{" "}
+          <a
+            href="https://github.com/alookai/alook"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-foreground underline underline-offset-3 hover:opacity-80"
+          >
+            @alook/daemon
+          </a>
+          {" · No automatic local file sync · Optional local PII filters ("}
+          <a
+            href="/security"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-foreground underline underline-offset-3 hover:opacity-80"
+          >
+            Security
+          </a>
+          {")."}
+        </span>
+      </CardContent>
+    </Card>
   )
 }
 

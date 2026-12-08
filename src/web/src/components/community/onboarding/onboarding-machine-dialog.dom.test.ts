@@ -139,7 +139,7 @@ describe("OnboardingMachineDialog", () => {
     expect(input.onChooseAnotherHarness).toHaveBeenCalledOnce()
   })
 
-  it("exposes actionable mobile Email laptop link and Explore demo first buttons", () => {
+  it("exposes mobile Explore demo first button", () => {
     mocks.apiFetch.mockReturnValue(new Promise(() => undefined))
     const onExploreDemo = vi.fn()
     const view = render(React.createElement(OnboardingMachineDialog, {
@@ -147,11 +147,6 @@ describe("OnboardingMachineDialog", () => {
       onExploreDemo,
       previewCommand: "npx --yes @alook/daemon@latest daemon start --machine-key preview-key",
     }))
-
-    const mailLink = view.getByRole("link", { name: /Email laptop link/i, hidden: true })
-    expect(mailLink.getAttribute("href")).toContain("mailto:")
-    expect(mailLink.getAttribute("href")).toContain("alook.ai%2Fc%2Fme%2Fmachines")
-    expect(mailLink.getAttribute("href")).not.toContain("preview-key")
 
     fireEvent.click(view.getByRole("button", { name: "Explore demo first", hidden: true }))
     expect(onExploreDemo).toHaveBeenCalledOnce()

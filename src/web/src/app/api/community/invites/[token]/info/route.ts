@@ -5,15 +5,11 @@ import { getDb } from "@/lib/db"
 import { queries } from "@alook/shared"
 import { canonicalUserImage, serverIconUrl } from "@/lib/community/storage"
 import { avatarInitial } from "@/lib/community/avatar"
-import { fetchOnlineUserIds } from "@/lib/community/member-presence"
 
 // How many member avatars the landing page previews. A small strip ("who's
 // already here") + the total count reads warmer than a bare number; the client
 // summarizes the rest as "+N" from `memberCount`.
 const MEMBER_PREVIEW_LIMIT = 5
-// How many AI agents to highlight on the invite preview so visitors immediately
-// see who works in this space without turning the preview into a full roster.
-const AGENT_PREVIEW_LIMIT = 4
 
 // Viewable logged-in OR anonymous — the invite landing page loads before any
 // login (preview-first journey), so `optionalAuthPolicy` never 401s on a missing
@@ -67,40 +63,6 @@ export const GET = withAuth(optionalAuthPolicy, async (_req, ctx) => {
     avatarVersion: m.userAvatarVersion,
   }))
 
-  // AI agent preview — bots in the server are shared workspace participants
-  // rather than private personal rosters, so surfacing up to 4 agents (online
-  // first, with their public bio) shows visitors what AI teammates are ready
-  // in the space before joining, while keeping human names strictly omitted.
-  const botMembers = members.filter((m) => m.userIsBot === true)
-  let agents: {
-    id: string
-    name: string
-    avatar: string
-    avatarVersion: number | null | undefined
-    bio: string
-    online: boolean
-  }[] = []
-  if (botMembers.length > 0) {
-    const botIds = botMembers.map((m) => m.userId)
-    const [botProfiles, onlineBotIds] = await Promise.all([
-      queries.communityUserProfile.getProfilesByUserIds(db, botIds),
-      fetchOnlineUserIds(ctx.env, botIds, "invite-info-agent-presence"),
-    ])
-    const profileByBotId = new Map(botProfiles.map((p) => [p.userId, p]))
-    const orderedBots = [...botMembers].sort(
-      (a, b) => Number(onlineBotIds.has(b.userId)) - Number(onlineBotIds.has(a.userId)),
-    )
-    agents = orderedBots.slice(0, AGENT_PREVIEW_LIMIT).map((m) => ({
-      id: m.userId,
-      name: m.userName,
-      avatar: canonicalUserImage(m.userId, m.userImage, m.userAvatarVersion)
-        ?? avatarInitial(m.userName),
-      avatarVersion: m.userAvatarVersion,
-      bio: profileByBotId.get(m.userId)?.aboutMe?.trim() ?? "",
-      online: onlineBotIds.has(m.userId),
-    }))
-  }
-
   return writeJSON({
     serverId: invite.serverId,
     serverName: server.name,
@@ -108,7 +70,6 @@ export const GET = withAuth(optionalAuthPolicy, async (_req, ctx) => {
     serverDescription: server.description ?? "",
     memberCount,
     memberPreview,
-    agents,
     inviter: inviter
       ? {
           id: inviter.id,

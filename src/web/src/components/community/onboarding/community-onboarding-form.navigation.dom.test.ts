@@ -355,9 +355,7 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(preview).toBeInTheDocument()
     const iframe = preview.querySelector("iframe")
     expect(iframe).toHaveAttribute("src", "/demo")
-    const mailLink = screen.getByRole("link", { name: /Email link for my computer/i })
-    expect(mailLink.getAttribute("href")).toContain("mailto:")
-    expect(mailLink.getAttribute("href")).toContain("alook.ai%2Fc%2Fme%2Fmachines")
+    expect(screen.getByRole("button", { name: "Enter Alook" })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole("button", { name: "Connect my computer" }))
     expect(screen.queryByTestId("onboarding-explore-preview")).not.toBeInTheDocument()

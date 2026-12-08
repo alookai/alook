@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useMutation } from "@tanstack/react-query"
 import { AUTOMATION_PERMISSION_LIMITS, isPresenceOnline, type AutomationAccessCodeCreateResponse, type AutomationPermissionPolicy } from "@alook/shared"
-import { ArrowRight, Check, CircleHelp, Copy, Loader2, Mail, RefreshCw, Shield, Smartphone } from "@/components/icons/lucide"
+import { ArrowRight, Check, CircleHelp, Copy, Loader2, RefreshCw, Shield, Smartphone } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover"
 import { PromptCopyPreview } from "@/components/ui/prompt-copy-preview"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -49,9 +50,6 @@ function buildOnboardingAgentPrompt(input: { baseUrl: string; harness: string; c
     `Access code (1h): ${input.secret}`,
   ].join("\n")
 }
-
-const MOBILE_LAPTOP_MAILTO =
-  "mailto:?subject=Connect%20Alook%20on%20my%20computer&body=Open%20https%3A%2F%2Falook.ai%2Fc%2Fme%2Fmachines%20on%20your%20computer%20to%20connect%20your%20AI%20agent%20to%20Alook."
 
 export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, onExploreDemo, onExit, onConnected, onPromptCopied, previewPrompt }: {
   harness: string
@@ -213,27 +211,22 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
               : `Paste into ${harnessLabel} — Alook opens your assistant automatically.`}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground sm:hidden">
-          <div className="flex items-center gap-2 text-foreground">
-            <Smartphone aria-hidden="true" className="size-3.5 shrink-0" />
-            <span className="font-medium">On mobile right now?</span>
-          </div>
-          <p>Send yourself a link to connect your computer later, or preview a live room first.</p>
-          <div className="flex flex-wrap gap-2">
-            <a
-              href={MOBILE_LAPTOP_MAILTO}
-              className={buttonVariants({ variant: "outline", size: "sm", className: "h-9 gap-1.5" })}
-            >
-              <Mail aria-hidden="true" className="size-3.5" />
-              Email laptop link
-            </a>
+        <Card size="sm" className="min-w-0 bg-muted/35 sm:hidden">
+          <CardContent className="flex min-w-0 flex-col gap-2.5 text-xs leading-relaxed text-muted-foreground">
+            <div className="flex items-center gap-2 text-foreground">
+              <Smartphone aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="font-medium">On mobile right now?</span>
+            </div>
+            <p>Open Alook on your computer to finish connecting your agent, or preview a live room first.</p>
             {onExploreDemo ? (
-              <Button type="button" variant="secondary" size="sm" className="h-9" onClick={() => leave(onExploreDemo)}>
-                Explore demo first
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="secondary" size="sm" className="h-9 max-w-full" onClick={() => leave(onExploreDemo)}>
+                  Explore demo first
+                </Button>
+              </div>
             ) : null}
-          </div>
-        </div>
+          </CardContent>
+        </Card>
         {waiting && !codeExpired && !pairExpired ? <div ref={waitingStatus} tabIndex={-1} data-testid="onboarding-agent-waiting" role="status" className="flex flex-col gap-3 rounded-lg bg-muted/40 px-3.5 py-3 text-sm text-muted-foreground outline-none">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="flex items-center gap-2.5 text-foreground">
@@ -297,30 +290,32 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
                 </PopoverContent>
               </Popover>
             </div>
-            <div className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-              <Shield aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground/75" />
-              <span>
-                Open-source{" "}
-                <a
-                  href="https://github.com/alookai/alook"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-foreground underline underline-offset-3 hover:opacity-80"
-                >
-                  @alook/daemon
-                </a>
-                {" · No automatic local file sync · Optional local PII filters ("}
-                <a
-                  href="/security"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-foreground underline underline-offset-3 hover:opacity-80"
-                >
-                  Security
-                </a>
-                {")."}
-              </span>
-            </div>
+            <Card size="sm" className="min-w-0 bg-muted/25 py-2.5">
+              <CardContent className="flex min-w-0 items-start gap-2 text-xs leading-relaxed text-muted-foreground">
+                <Shield aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground/75" />
+                <span className="min-w-0">
+                  Open-source{" "}
+                  <a
+                    href="https://github.com/alookai/alook"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-foreground underline underline-offset-3 hover:opacity-80"
+                  >
+                    @alook/daemon
+                  </a>
+                  {" · No automatic local file sync · Optional local PII filters ("}
+                  <a
+                    href="/security"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-foreground underline underline-offset-3 hover:opacity-80"
+                  >
+                    Security
+                  </a>
+                  {")."}
+                </span>
+              </CardContent>
+            </Card>
           </> : failed || isError || codeExpired || pairExpired || needsConnection ? <div className="space-y-3">
             <p role="alert" className="text-sm text-destructive">{codeExpired || pairExpired ? "This setup code expired. Refresh to get a new one." : needsConnection ? "Your computer went offline. Refresh to reconnect it." : "Couldn’t prepare the prompt. Try again, or switch to Manual."}</p>
             <Button type="button" variant="outline" size="lg" disabled={pending} onClick={() => { if (isError) void refetch(); else void generate() }}><RefreshCw aria-hidden className="size-4" />Try again</Button>

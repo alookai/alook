@@ -10,19 +10,13 @@ const mockGetServer = vi.fn()
 const mockCountMembers = vi.fn()
 const mockListMembers = vi.fn()
 const mockGetUsersByIds = vi.fn()
-const mockGetProfilesByUserIds = vi.fn()
-const mockFetchOnlineUserIds = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
-vi.mock("@/lib/community/member-presence", () => ({
-  fetchOnlineUserIds: (...a: unknown[]) => mockFetchOnlineUserIds(...a),
-}))
 
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityInvite: { getInviteByToken: (...a: unknown[]) => mockGetInviteByToken(...a) },
   communityServer: { getServer: (...a: unknown[]) => mockGetServer(...a) },
   communityMember: { countMembers: (...a: unknown[]) => mockCountMembers(...a), listMembers: (...a: unknown[]) => mockListMembers(...a) },
-  communityUserProfile: { getProfilesByUserIds: (...a: unknown[]) => mockGetProfilesByUserIds(...a) },
   user: { getUsersByIds: (...a: unknown[]) => mockGetUsersByIds(...a) },
 }))
 
@@ -74,8 +68,6 @@ describe("GET /api/community/invites/[token]/info", () => {
     mockCountMembers.mockResolvedValue(3)
     mockListMembers.mockResolvedValue([])
     mockGetUsersByIds.mockResolvedValue([{ id: "u_inviter", name: "Gus", image: null }])
-    mockGetProfilesByUserIds.mockResolvedValue([])
-    mockFetchOnlineUserIds.mockResolvedValue(new Set())
   })
 
   it("returns memberCount resolved via countMembers", async () => {
@@ -171,40 +163,5 @@ describe("GET /api/community/invites/[token]/info", () => {
     const res = await GET(req(), ctx())
     const body = await res.json() as { serverIcon: string | null }
     expect(body.serverIcon).toBe("/api/community/servers/s1/icon?v=server-icon%2Fs1%2Fabc")
-  })
-
-  it("previews up to 4 AI agents sorted online-first with public bios while keeping human names private", async () => {
-    mockListMembers.mockResolvedValue([
-      { userId: "h1", userName: "Secret Human", userImage: null, userIsBot: false },
-      { userId: "b1", userName: "OfflineBot", userImage: null, userIsBot: true },
-      { userId: "b2", userName: "Alli", userImage: "user-avatar/b2", userIsBot: true },
-      { userId: "b3", userName: "Claudette", userImage: null, userIsBot: true },
-      { userId: "b4", userName: "Evan", userImage: null, userIsBot: true },
-      { userId: "b5", userName: "ExtraBot", userImage: null, userIsBot: true },
-    ])
-    mockGetProfilesByUserIds.mockResolvedValue([
-      { userId: "b2", aboutMe: "  THE DESIGNER  " },
-      { userId: "b3", aboutMe: "Staff engineer" },
-      { userId: "b1", aboutMe: "Nightly jobs" },
-    ])
-    mockFetchOnlineUserIds.mockResolvedValue(new Set(["b2", "b4"]))
-
-    const res = await GET(req(), ctx())
-    expect(res.status).toBe(200)
-    const body = await res.json() as {
-      memberPreview: { id: string; avatar: string }[]
-      agents: { id: string; name: string; avatar: string; bio: string; online: boolean }[]
-    }
-
-    expect(body.agents).toHaveLength(4)
-    expect(body.agents.map((a) => [a.id, a.name, a.online, a.bio])).toEqual([
-      ["b2", "Alli", true, "THE DESIGNER"],
-      ["b4", "Evan", true, ""],
-      ["b1", "OfflineBot", false, "Nightly jobs"],
-      ["b3", "Claudette", false, "Staff engineer"],
-    ])
-    expect(body.agents.some((a) => a.id === "h1")).toBe(false)
-    expect(body.memberPreview[0]).toEqual({ id: "h1", avatar: "S" })
-    expect(body.memberPreview[0]).not.toHaveProperty("name")
   })
 })

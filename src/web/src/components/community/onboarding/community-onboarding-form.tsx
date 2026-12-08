@@ -25,10 +25,11 @@ import {
 } from "@/lib/community-onboarding"
 
 import { IconButton } from "@/components/ui/icon-button"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Mail, Monitor, X } from "@/components/icons/lucide"
+import { Monitor, X } from "@/components/icons/lucide"
 import { Dialog as SetupDialog } from "@base-ui/react/dialog"
 import { AppEdgeFade, appBackdropClassName } from "@/components/ui/app-edge-fade"
 import { StepSlide } from "@/components/ui/step-slide"
@@ -55,9 +56,6 @@ import { OnboardingModelDialog } from "./onboarding-model-dialog"
 function harnessLabel(value?: string) {
   return ONBOARDING_HARNESSES.find((option) => option.value === value)?.label ?? "your AI agent"
 }
-
-const LAPTOP_REMINDER_MAILTO =
-  "mailto:?subject=Connect%20Alook%20on%20my%20computer&body=Open%20https%3A%2F%2Falook.ai%2Fc%2Fme%2Fmachines%20on%20your%20computer%20to%20connect%20your%20AI%20agent%20to%20Alook."
 
 function CommunityOnboardingSteps({
   exploreMode,
@@ -192,35 +190,26 @@ function CommunityOnboardingSteps({
             See how a shared room works
           </h2>
           <p className="text-sm leading-relaxed text-muted-foreground">
-            Explore an interactive room with people and AI agents now, or send yourself a link to connect your computer later.
+            Explore an interactive room with people and AI agents now, and connect your computer whenever you&apos;re ready.
           </p>
         </div>
-        <div className="overflow-hidden rounded-xl border border-border bg-background">
+        <Card className="min-w-0 bg-background py-0">
           <iframe
             src="/demo"
             title="Interactive Alook workspace preview"
             className="block h-80 w-full border-0 sm:h-112"
           />
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <a
-              href={LAPTOP_REMINDER_MAILTO}
-              className={buttonVariants({ variant: "outline", size: "sm", className: "h-10 gap-1.5 sm:h-9" })}
-            >
-              <Mail className="size-3.5" aria-hidden="true" />
-              Email link for my computer
-            </a>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="h-10 text-muted-foreground hover:text-foreground sm:h-9"
-              onClick={() => skipCommunityOnboarding(communityRuntime)}
-            >
-              Enter Alook
-            </Button>
-          </div>
+        </Card>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-10 text-muted-foreground hover:text-foreground sm:h-9"
+            onClick={() => skipCommunityOnboarding(communityRuntime)}
+          >
+            Enter Alook
+          </Button>
           <Button
             type="button"
             size="sm"

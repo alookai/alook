@@ -21,15 +21,6 @@ import { Avatar } from "@/components/community/avatar"
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { tid } from "@/lib/community/testids"
 
-type InviteAgentPreview = {
-  id: string
-  name: string
-  avatar: string
-  avatarVersion?: number | null
-  bio?: string
-  online?: boolean
-}
-
 type InviteInfo = {
   serverId: string
   serverName: string
@@ -37,7 +28,6 @@ type InviteInfo = {
   serverDescription: string
   memberCount: number
   memberPreview: { id: string; avatar: string }[]
-  agents?: InviteAgentPreview[]
   inviter: { id: string; name: string; avatar: string } | null
 }
 
@@ -215,64 +205,6 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
           <Avatar label={info.inviter.avatar} seed={info.inviter.id} size={20} />
           <span className="font-medium text-foreground">{info.inviter.name}</span>
         </div>
-      )}
-
-      {info?.agents && info.agents.length > 0 && (
-        <section
-          aria-label="AI agents in this space"
-          className="mt-5 w-full rounded-xl border border-border/60 bg-card/70 p-3 text-left"
-        >
-          <div className="flex items-center justify-between gap-2 pb-2">
-            <span className="text-xs font-medium text-muted-foreground">AI agents in this space</span>
-            {(() => {
-              const onlineCount = info.agents.filter((agent) => agent.online).length
-              return onlineCount > 0 ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-approval-pass dark:text-status-online">
-                  <span aria-hidden="true" className="size-1.5 rounded-full bg-status-online" />
-                  {onlineCount} online
-                </span>
-              ) : (
-                <span className="text-xs text-muted-foreground">
-                  {info.agents.length} {info.agents.length === 1 ? "agent" : "agents"}
-                </span>
-              )
-            })()}
-          </div>
-          <ul className="flex flex-col divide-y divide-border/50">
-            {info.agents.map((agent) => (
-              <li key={agent.id} className="flex items-center gap-2.5 py-2 first:pt-0 last:pb-0">
-                <div className="relative shrink-0">
-                  <Avatar label={agent.avatar} seed={agent.id} size={28} />
-                  <span
-                    aria-hidden="true"
-                    className={
-                      agent.online
-                        ? "absolute right-0 bottom-0 size-2 rounded-full bg-status-online ring-2 ring-card"
-                        : "absolute right-0 bottom-0 size-2 rounded-full bg-status-offline ring-2 ring-card"
-                    }
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-foreground">@{agent.name}</span>
-                    <span
-                      className={
-                        agent.online
-                          ? "shrink-0 text-xs text-approval-pass dark:text-status-online"
-                          : "shrink-0 text-xs text-muted-foreground"
-                      }
-                    >
-                      {agent.online ? "Online" : "Offline"}
-                    </span>
-                  </div>
-                  {agent.bio ? (
-                    <p className="truncate text-xs text-muted-foreground">{agent.bio}</p>
-                  ) : null}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
       )}
 
       <Button className="mt-6 h-11 w-full rounded-xl text-base" onClick={handleJoin} disabled={!canJoin || joining}>
