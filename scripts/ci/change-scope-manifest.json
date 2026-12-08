@@ -241,6 +241,30 @@
       "integration_suites": [
         "daemon"
       ]
+    },
+    {
+      "root": "src/web/src/lib/community/public-page-html.server.ts",
+      "linux_suites": [
+        "page-host"
+      ]
+    },
+    {
+      "root": "src/web/src/app/(public-community)/p/[token]",
+      "linux_suites": [
+        "page-host"
+      ]
+    },
+    {
+      "root": "src/web/src/lib/community/page-viewer.server.ts",
+      "linux_suites": [
+        "page-host"
+      ]
+    },
+    {
+      "root": "src/web/src/components/community/messages/open-artifact-sheet.tsx",
+      "linux_suites": [
+        "page-host"
+      ]
     }
   ],
   "ui": {

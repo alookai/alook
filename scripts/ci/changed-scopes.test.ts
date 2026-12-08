@@ -703,6 +703,14 @@ describe("canonical execution plan", () => {
     expect(integration.jobs.e2e).toBe(true)
     expect(integration.jobs.static_checks).toBe(false)
 
+    const webPageHtml = plan(["src/web/src/lib/community/public-page-html.server.ts"])
+    expect(webPageHtml.suites.linux).toEqual(["page-host"])
+    expect(webPageHtml.jobs.test_linux).toBe(true)
+
+    const webPageSheet = plan(["src/web/src/components/community/messages/open-artifact-sheet.tsx"])
+    expect(webPageSheet.suites.linux).toEqual(["page-host"])
+    expect(webPageSheet.jobs.test_linux).toBe(true)
+
     const undeclared = plan(["tests/integration/future/case.test.ts"])
     expect(undeclared.full).toBe(true)
     expect(undeclared.full_reason).toBe("unknown_path")

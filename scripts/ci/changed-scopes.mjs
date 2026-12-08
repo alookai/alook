@@ -347,9 +347,14 @@ export function validateScopeManifest(manifest, options = {}) {
     throw new Error("path suite roots must be unique")
   }
   for (const entry of manifest.path_suites) {
-    for (const suite of entry.integration_suites) {
+    for (const suite of entry.integration_suites ?? []) {
       if (!manifest.suites.integration.includes(suite)) {
         throw new Error(`unknown path integration suite: ${suite}`)
+      }
+    }
+    for (const suite of entry.linux_suites ?? []) {
+      if (!manifest.suites.linux.includes(suite)) {
+        throw new Error(`unknown path linux suite: ${suite}`)
       }
     }
   }
@@ -624,11 +629,15 @@ export function buildExecutionPlan(inputChanges, options = {}) {
   const testSuites = packageSets(testedPackages)
   for (const kind of ["windows", "integration", "linux"]) suites[kind] = testSuites[kind]
   const coverage = coverageSets(testedPackages)
+  const matchedPathSuites = manifest.path_suites
+    .filter((entry) => paths.some((path) => pathWithin(path, normalizePath(entry.root))))
   suites.integration = sorted([
     ...suites.integration,
-    ...manifest.path_suites
-      .filter((entry) => paths.some((path) => pathWithin(path, normalizePath(entry.root))))
-      .flatMap((entry) => entry.integration_suites),
+    ...matchedPathSuites.flatMap((entry) => entry.integration_suites ?? []),
+  ])
+  suites.linux = sorted([
+    ...suites.linux,
+    ...matchedPathSuites.flatMap((entry) => entry.linux_suites ?? []),
   ])
   if (full) {
     suites.unit = sorted([...suites.unit, "scripts/ci"])
