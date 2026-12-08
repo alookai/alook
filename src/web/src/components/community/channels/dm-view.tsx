@@ -786,7 +786,8 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
           onTyping={handleTyping}
           replyingTo={replyTo ?? undefined}
           onCancelReply={() => setReplyTo(null)}
-          autoFocus={bp === "desktop"}
+          autoFocus={bp === "desktop" && !embedded}
+          deferEditorMount={bp === "mobile" || embedded}
           draftKey={`dm/${dmId}`}
         />
       )}

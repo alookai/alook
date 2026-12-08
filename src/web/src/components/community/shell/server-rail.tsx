@@ -209,9 +209,11 @@ function ServerRailContent({
   const dragSnapshotAtom = useCreateAtom<RailState | null>(null)
   const [preview, setPreview] = useAtom(useCreateAtom<RailInstruction | null>(null))
   const [dragSource, setDragSource] = useAtom(useCreateAtom<RailEntity | null>(null))
+  const [dragMinHeight, setDragMinHeight] = useAtom(useCreateAtom<number | null>(null))
   const [createOpen, setCreateOpen] = useAtom(useCreateAtom(false))
   const navRef = useRef<HTMLElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const itemsRef = useRef<HTMLDivElement>(null)
   useCommunityDndScrolling(scrollRef, "community/server-rail")
   const serverActivationRef = useRef({ onServer, onServerNavigate, onOpenSettings, onOpenInvitePopover })
   const railMutation = useServerRailCommit()
@@ -364,6 +366,8 @@ function ServerRailContent({
     canStart: () => !isPreview && !railMutation.isCommandPending(),
     onDragStart: (source) => {
       dragSnapshotAtom.set(() => cloneRailState(renderState))
+      const currentHeight = itemsRef.current?.offsetHeight ?? 0
+      setDragMinHeight(currentHeight > 0 ? currentHeight : null)
       setDragSource(source)
     },
     onPreview: (instruction) => {
@@ -372,11 +376,13 @@ function ServerRailContent({
     onDrop: (instruction) => {
       const before = dragSnapshotAtom.get() ?? cloneRailState(renderState)
       dragSnapshotAtom.set(() => null)
+      setDragMinHeight(null)
       setDragSource(null)
       applyInstruction(instruction, before)
     },
     onCancel: () => {
       dragSnapshotAtom.set(() => null)
+      setDragMinHeight(null)
       setDragSource(null)
     },
   })
@@ -435,7 +441,12 @@ function ServerRailContent({
     />
   )
   const items = serverListPending ? <ServerRailSkeleton /> : railTopLevel(renderState).length === 0 ? null : (
-    <div className="flex w-full flex-col items-center gap-2">
+    <div
+      ref={itemsRef}
+      data-slot="community-server-rail-items"
+      className="flex w-full flex-col items-center gap-2"
+      style={dragMinHeight ? { minHeight: `${dragMinHeight}px` } : undefined}
+    >
       {railTopLevel(renderState).map((entry, index, entries) => {
         if (entry.kind === "server") {
           const server = serverById.get(entry.id)

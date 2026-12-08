@@ -241,6 +241,15 @@ async function seedDataset(baseUrl, root) {
   const serverBCh = serverB.channels.find(c => c.name === 'perf-large')
 
   const smallMsgs = await seedMessages(smallCh.id, 25, [owner, peer1, peer2])
+  const latestSmallMsg = [...smallMsgs].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0)).at(-1)
+  if (latestSmallMsg?.id) {
+    // Mark the cold-boot probe channel already read so `/c/channels/*` cold-boot
+    // API counting does not race with an async auto-read `PUT /read` +
+    // `read-state`/`attention` reconciliation cycle.
+    await owner.req('PUT', `/api/community/channels/${smallCh.id}/read`, {
+      lastReadMessageId: latestSmallMsg.id,
+    })
+  }
   const largeMsgs = await seedMessages(largeCh.id, 50, [owner, peer1, peer2])
   await seedMessages(betaCh.id, 50, [owner, peer1, peer2])
   await seedMessages(serverBCh.id, 50, [owner, peer1, peer2])

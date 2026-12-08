@@ -65,7 +65,7 @@ describe("adaptive navigation cutover contracts", () => {
     const dmPage = readSource("./dm-view.tsx")
     const threadSurface = readSource("./thread-channel-surface.tsx")
 
-    expect(dmPage).toContain('autoFocus={bp === "desktop"}')
+    expect(dmPage).toContain('autoFocus={bp === "desktop" && !embedded}')
     expect(threadSurface).toContain('autoFocus={breakpoint === "desktop"}')
   })
 })

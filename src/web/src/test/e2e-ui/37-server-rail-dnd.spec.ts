@@ -300,15 +300,20 @@ async function dragUntilNativeDrop(
   source: Locator,
   target: Locator,
   hasCommitted: () => boolean,
+  targetPosition: { x: number; y: number } = { x: 28, y: 34 },
 ): Promise<void> {
+  await page.evaluate(() => {
+    const events = Reflect.get(window, "__railDragEvents") as string[] | undefined
+    events?.splice(0)
+  })
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await source.dragTo(target, {
-      targetPosition: { x: 28, y: 34 },
+      targetPosition,
       force: true,
     })
     await page.waitForTimeout(250)
     const dropped = await page.evaluate(() => (
-      (Reflect.get(window, "__railDragEvents") as string[]).includes("drop")
+      ((Reflect.get(window, "__railDragEvents") as string[] | undefined) ?? []).includes("drop")
     ))
     // A commit without our capture listener seeing `drop` should still fail
     // the assertions below, but it must never trigger a second PATCH.
@@ -740,7 +745,13 @@ test("server rail keeps scroll separate from React DnD native and touch drag", a
   try {
     const beforePending = railRequests.length
     expect(await readFolderIds()).toEqual([firstFolderId, secondFolderId])
-    await secondFolder.dragTo(firstFolder, { targetPosition: { x: 22, y: 4 } })
+    await dragUntilNativeDrop(
+      page,
+      secondFolder,
+      firstFolder,
+      () => railRequests.length > beforePending,
+      { x: 22, y: 4 },
+    )
     await expect.poll(() => railRequests.length).toBe(beforePending + 1)
 
     const existingFolder = page.locator(`[data-testid^="${tid.serverRailFolder("")}"]`).first()
