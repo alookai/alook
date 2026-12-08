@@ -50,6 +50,7 @@ import { useOpenArtifactShellBridge } from "@/hooks/community/use-open-artifact-
 import { usePageSharePopover } from "@/hooks/community/use-page-share-popover"
 import { useFlipMorph } from "@/hooks/use-flip-morph"
 import {
+  normalizeAllowedOrigin,
   OPEN_ARTIFACT_FRAME_ALLOW,
   OPEN_ARTIFACT_SANDBOX,
   verifyOpenArtifactEmbedUrl,
@@ -317,6 +318,7 @@ function OpenArtifactSheetSurface({
   })
   const sheetRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLIFrameElement>(null)
+  const submittedFormKeyRef = useRef<string | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
 
   useFlipMorph(sheetRef, fullscreen, open)
@@ -363,15 +365,38 @@ function OpenArtifactSheetSurface({
     return verifyOpenArtifactEmbedUrl(tokenQuery.data.embedUrl, tokenQuery.data.allowedOrigins)
   }, [tokenQuery.data, tokenQuery.isFetching])
 
+  const verifiedDirectOpen = useMemo(() => {
+    if (!tokenQuery.data || tokenQuery.isFetching) return null
+    if (!tokenQuery.data.openAction || !tokenQuery.data.openAssertion) return null
+    const checked = verifyOpenArtifactEmbedUrl(tokenQuery.data.openAction, tokenQuery.data.allowedOrigins)
+    if (!checked.ok) return null
+    return { action: checked.url, assertion: tokenQuery.data.openAssertion }
+  }, [tokenQuery.data, tokenQuery.isFetching])
+
   const verifiedOrigin = verifiedEmbed?.ok ? verifiedEmbed.origin : null
   const verifiedUrl = verifiedEmbed?.ok ? verifiedEmbed.url : null
+  const contentPreconnectOrigin = tokenQuery.data?.contentOrigin
+    ? normalizeAllowedOrigin(tokenQuery.data.contentOrigin)
+    : null
   if (verifiedOrigin) {
     preconnect(verifiedOrigin)
+  }
+  if (contentPreconnectOrigin) {
+    preconnect(contentPreconnectOrigin)
   }
   const errorInfo = !tokenQuery.isFetching && tokenQuery.isError
     ? classifyPageViewerError(tokenQuery.error)
     : null
   const bridgeResetKey = verifiedUrl ? `${verifiedUrl}#${retryNonce}` : null
+  const directFrameName = `alook-page-frame-${openNonce}-${retryNonce}`
+  const directSubmitKey = verifiedDirectOpen
+    ? `${directFrameName}:${verifiedDirectOpen.action}:${verifiedDirectOpen.assertion}`
+    : null
+  const submitDirectOpenForm = useCallback((form: HTMLFormElement | null) => {
+    if (!form || !directSubmitKey || submittedFormKeyRef.current === directSubmitKey) return
+    submittedFormKeyRef.current = directSubmitKey
+    form.submit()
+  }, [directSubmitKey])
 
   const { shellReady, fallbackRevealed, savedState, bootstrapError } = useOpenArtifactShellBridge({
     frameRef,
@@ -618,9 +643,10 @@ function OpenArtifactSheetSurface({
             )}
             <iframe
               ref={frameRef}
+              name={verifiedDirectOpen ? directFrameName : undefined}
               title={page.title}
               data-testid={tid.openArtifactFrame}
-              src={verifiedUrl}
+              src={verifiedDirectOpen ? undefined : verifiedUrl}
               sandbox={OPEN_ARTIFACT_SANDBOX}
               allow={OPEN_ARTIFACT_FRAME_ALLOW}
               referrerPolicy="no-referrer"
@@ -630,6 +656,17 @@ function OpenArtifactSheetSurface({
                 contentVisible ? "opacity-100" : "opacity-0",
               )}
             />
+            {verifiedDirectOpen && (
+              <form
+                ref={submitDirectOpenForm}
+                method="POST"
+                target={directFrameName}
+                action={verifiedDirectOpen.action}
+                hidden
+              >
+                <input type="hidden" name="assertion" value={verifiedDirectOpen.assertion} />
+              </form>
+            )}
           </>
         )}
       </div>

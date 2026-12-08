@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { createHmac, randomBytes } from "node:crypto";
 import { test } from "vitest";
 import { alookUserId } from "./plugin.mjs";
 import { filterAlookActions, validateAlookActionCall } from "./actions.mjs";
-import { allowContentEmbedding, allowShellEmbedding, embedOrigins, handlePageHostRequest, isAllowedAppOriginRoute, pageSessionCookie, adaptSessionResponse } from "./host.mjs";
+import { allowContentEmbedding, allowShellEmbedding, embedOrigins, handlePageHostRequest, isAllowedAppOriginRoute, pageSessionCookie, adaptSessionResponse, verifyOpenAssertion } from "./host.mjs";
 
 const id = "art_1234567890abcdef";
 const app = "http://localhost:8795";
@@ -422,4 +423,109 @@ test("operate endpoint filters actions and rejects cloud-unsupported action call
   assert.ok(validateAlookActionCall("sheets", "widget", { verb: "create", codeFile: "/tmp/w.js" }));
   assert.equal(validateAlookActionCall("sheets", "export", { csv: true }), null);
   assert.equal(validateAlookActionCall("page", "info", {}), null);
+});
+
+function signAssertion(payload, secret = serviceKey) {
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+  const sig = createHmac("sha256", secret).update(encoded).digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+test("content-origin CORS OPTIONS preflights short-circuit at the edge for appOrigin without hitting upstream or DO", async () => {
+  const f = fixture();
+  let upstreamCalls = 0;
+  f.site.fetch = async () => { upstreamCalls++; return new Response("upstream", { status: 200 }); };
+  const ok = await f.run(new Request("https://art-1234567890abcdef.alook.page/docs/tok/_api/doc/session", {
+    method: "OPTIONS",
+    headers: { origin: app },
+  }));
+  assert.equal(ok.status, 204);
+  assert.equal(ok.headers.get("access-control-allow-origin"), app);
+  assert.equal(ok.headers.get("access-control-max-age"), "86400");
+  assert.equal(upstreamCalls, 0);
+
+  const foreign = await f.run(new Request("https://art-1234567890abcdef.alook.page/docs/tok/_api/doc/session", {
+    method: "OPTIONS",
+    headers: { origin: "https://evil.invalid" },
+  }));
+  assert.equal(foreign.status, 200);
+  assert.equal(upstreamCalls, 1);
+});
+
+test("POST /alook/open/:id validates signed assertions, renders Shell directly in 1 hop, warms DO, and rejects replays or wrong origins", async () => {
+  const f = fixture();
+  f.artifacts.set(id, { id, type: "docs", title: "Direct Doc", ownerUser: alookUserId("reader"), trashedAt: null });
+  const warmed = [];
+  const primed = [];
+  f.site.access.prime = (...args) => { primed.push(args); };
+  f.site.room = (artifactId) => ({
+    warm: async (userId, role) => { warmed.push([artifactId, userId, role]); },
+    refresh: async () => {},
+  });
+  f.site.renderDirectShell = async (_ctx, input) => {
+    f.calls.push(["renderDirectShell", input]);
+    return new Response(`<html>${input.artifact.title}</html>`, {
+      status: 200,
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self'; frame-ancestors 'none'",
+        "x-frame-options": "DENY",
+        ...(input.setCookie ? { "set-cookie": input.setCookie } : {}),
+      },
+    });
+  };
+  const pending = [];
+  const runWithCtx = (req) => handlePageHostRequest(req, f.env, { waitUntil: (p) => pending.push(p) }, f.deps);
+  const assertion = signAssertion({
+    v: 1,
+    artifactId: id,
+    subject: "reader",
+    name: "Reader",
+    role: "editor",
+    origin: app,
+    nonce: randomBytes(18).toString("base64url"),
+    exp: Date.now() + 60_000,
+  });
+
+  const wrongOrigin = await runWithCtx(new Request(`${app}/alook/open/${id}`, {
+    method: "POST",
+    headers: { origin: "https://evil.invalid", "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ assertion }),
+  }));
+  assert.equal(wrongOrigin.status, 403);
+
+  const ok = await runWithCtx(new Request(`${app}/alook/open/${id}`, {
+    method: "POST",
+    headers: { origin: parent, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ assertion }),
+  }));
+  assert.equal(ok.status, 200);
+  assert.equal(await ok.text(), "<html>Direct Doc</html>");
+  assert.match(ok.headers.get("set-cookie"), /HttpOnly/);
+  assert.match(ok.headers.get("content-security-policy"), /frame-ancestors http:\/\/localhost:3000/);
+  assert.equal(ok.headers.get("x-frame-options"), null);
+  assert.equal(f.calls.filter(([kind]) => kind === "exchange").length, 0);
+  assert.equal(primed.length, 1);
+  await Promise.all(pending);
+  assert.deepEqual(warmed, [[id, alookUserId("reader"), "editor"]]);
+
+  const replay = await runWithCtx(new Request(`${app}/alook/open/${id}`, {
+    method: "POST",
+    headers: { origin: parent, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ assertion }),
+  }));
+  assert.equal(replay.status, 403);
+  assert.match(await replay.text(), /bootstrap_error/);
+
+  const expired = signAssertion({
+    v: 1,
+    artifactId: id,
+    subject: "reader",
+    name: "Reader",
+    role: "viewer",
+    origin: app,
+    nonce: randomBytes(18).toString("base64url"),
+    exp: Date.now() - 1_000,
+  });
+  assert.equal(verifyOpenAssertion(expired, serviceKey, app, id), null);
 });

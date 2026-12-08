@@ -19,14 +19,14 @@ export async function POST(req: NextRequest) {
   const result = hash ? await queries.communityPage.consumePageViewerTicket(db, hash, origin, new Date().toISOString()) : null
   if (!result) return NextResponse.json({ error: "Invalid viewer ticket" }, { status: 404, headers: { "Cache-Control": "private, no-store" } })
   if (result.kind === "public") {
-    return NextResponse.json({ subject: result.subject, name: result.name, pageId: result.page.id, artifactId: result.page.artifactId }, {
+    return NextResponse.json({ subject: result.subject, name: result.name, role: "viewer", pageId: result.page.id, artifactId: result.page.artifactId }, {
       headers: { "Cache-Control": "private, no-store" },
     })
   }
   const resolvedUser = (result as { user?: { id: string; name: string } | null }).user
     ?? await queries.user.getUserPublic(db, result.userId)
   if (!resolvedUser) return NextResponse.json({ error: "Invalid viewer ticket" }, { status: 404 })
-  return NextResponse.json({ subject: resolvedUser.id, name: resolvedUser.name, pageId: result.page.id, artifactId: result.page.artifactId }, {
+  return NextResponse.json({ subject: resolvedUser.id, name: resolvedUser.name, ...(result.page.ownerUserId === resolvedUser.id ? { role: "editor" } : {}), pageId: result.page.id, artifactId: result.page.artifactId }, {
     headers: { "Cache-Control": "private, no-store" },
   })
 }

@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -462,6 +462,49 @@ try {
     });
     assert.equal(blockedPdfExport.status, 400);
     console.log("Real Docs type-server blocks agent wake, reports agent unavailable, and filters cloud actions: PASS");
+    const docsChecksBefore = checks;
+    const directPayload = Buffer.from(JSON.stringify({
+      v: 1,
+      artifactId,
+      subject: "native-reader",
+      name: "Native reader",
+      role: "editor",
+      origin: app,
+      nonce: randomBytes(18).toString("base64url"),
+      exp: Date.now() + 60_000,
+    }), "utf8").toString("base64url");
+    const directAssertion = `${directPayload}.${createHmac("sha256", key).update(directPayload).digest("base64url")}`;
+    const directRes = await mf.dispatchFetch(`${app}/alook/open/${artifactId}`, {
+      method: "POST",
+      headers: { origin: parent, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ assertion: directAssertion }).toString(),
+    });
+    assert.equal(directRes.status, 200, await directRes.clone().text());
+    assert.ok(directRes.headers.get("set-cookie")?.includes("oa_session="));
+    const directHtml = await directRes.text();
+    assert.ok(directHtml.includes("embedHosts"), "Direct Shell HTML must inline embedHosts");
+    assert.ok(directHtml.includes("history.replaceState"), "Direct Shell HTML must normalize pathname");
+    assert.equal(checks, docsChecksBefore, "1-hop POST /alook/open must skip redundant /access callbacks");
+    const preflightRes = await mf.dispatchFetch(new URL("_api/doc/session", docsInner), {
+      method: "OPTIONS",
+      headers: { origin: app },
+    });
+    assert.equal(preflightRes.status, 204);
+    assert.equal(preflightRes.headers.get("access-control-max-age"), "86400");
+    assert.equal(preflightRes.headers.get("access-control-allow-origin"), app);
+    const docsHtmlRes = await mf.dispatchFetch(docsInner);
+    assert.equal(docsHtmlRes.status, 200);
+    const docsHtml = await docsHtmlRes.text();
+    assert.ok(docsHtml.includes(`${app}/_open-artifact/editors/_shared/assets/`), "Hosted editor HTML must use shared appOrigin asset base");
+    artifactId = "art_native1234567890";
+    const pageInnerRes = await mf.dispatchFetch(inner);
+    assert.equal(pageInnerRes.status, 200);
+    const pageInnerHtml = await pageInnerRes.text();
+    assert.equal(pageInnerHtml.includes("comments.js"), false, "type:page shell.html must strip dead comments.js");
+    assert.equal(pageInnerHtml.includes("comments.css"), false, "type:page shell.html must strip dead comments.css");
+    assert.ok(pageInnerHtml.includes("window.__FRAME_SESSION="), "type:page shell.html must inline FrameSession");
+    assert.match(pageInnerHtml, /\/_open-artifact\/frame\/[0-9a-f]+\/shell\.js/);
+    console.log("Real Worker 1-hop POST /alook/open, edge OPTIONS 204, shared editor asset origin, and fast type:page shell: PASS");
   }
   if (process.env.KEEP_NATIVE_PAGE_HOST !== "1") {
     artifactId = "art_native1234567890"; allowed = true;

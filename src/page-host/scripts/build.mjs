@@ -36,8 +36,9 @@ export function alookPluginFetch(env: ProductEnv): typeof fetch | undefined {
 });
 function patchSiteCore(text) {
   text = replaceOnce(text, "import { startCloudflarePlugins, type PluginModules }", "import { alookPluginFetch, startCloudflarePlugins, type PluginModules }");
+  text = replaceOnce(text, "  signPageToken,", "  signPageToken,\n  shellBoot,\n  inlineBoot,\n  builtPage,\n  SHELL_BOOT_PLACEHOLDER,\n  type ArtifactRole,\n  type Principal,");
   text = replaceOnce(text, "vars: stringVars(env),\n        modules:", "vars: stringVars(env),\n        fetch: alookPluginFetch(env),\n        modules:");
-  return replaceOnce(text,
+  text = replaceOnce(text,
 `  async scheduled(): Promise<void> {
     if (this.configError) return;
     const catalog = await this.ready();
@@ -55,13 +56,54 @@ function patchSiteCore(text) {
     await plugins?.idle();
     if (sessions || codes || trashed) this.#log(\`upkeep: purged \${sessions} expired session(s), \${codes} device code(s), \${trashed} artifact(s) from the trash\`);
   }`,
-`  async scheduled(): Promise<void> {
+`  #alookEmbedHosts(): string[] | undefined {
+    try {
+      const parsed = JSON.parse(String((this.env as Record<string, unknown>).ALOOK_EMBED_ORIGINS ?? ''));
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : undefined;
+    } catch { return undefined; }
+  }
+
+  async renderDirectShell(exec: ExecutionContext, input: {
+    artifact: ArtifactRow;
+    principal: Principal;
+    role: ArtifactRole;
+    embedHosts?: string[];
+    setCookie?: string;
+    preconnect?: string | null;
+  }): Promise<Response> {
+    const services = this.services(exec);
+    const plugins = this.plugins;
+    const ctx: AppCtx = {
+      config: this.config,
+      catalog: this.catalog,
+      now: this.#now,
+      log: this.#log,
+      ...services,
+      ...(plugins ? { plugins, waitUntil: (promise: Promise<unknown>) => exec.waitUntil(promise) } : {}),
+    };
+    const boot = await shellBoot(ctx, input.artifact, input.principal, input.role);
+    const hosts = input.embedHosts ?? this.#alookEmbedHosts();
+    if (hosts && boot.cloud) (boot.cloud as Record<string, unknown>).embedHosts = hosts;
+    let html = inlineBoot(await ctx.shellHtml(), SHELL_BOOT_PLACEHOLDER, boot);
+    const shellUrlPath = \`/a/\${input.artifact.id}\`;
+    const replaceScript = \`<script>try{if(location.pathname!==\${JSON.stringify(shellUrlPath)})history.replaceState(null,'',\${JSON.stringify(shellUrlPath)});}catch{}</script>\`;
+    const preconnectTag = input.preconnect ? \`<link rel="preconnect" href="\${input.preconnect}">\` : '';
+    html = html.replace('<head>', \`<head>\${preconnectTag}\${replaceScript}\`);
+    return builtPage(html, this.config, input.artifact.id, {
+      headers: input.setCookie ? { 'set-cookie': input.setCookie } : {},
+    });
+  }
+
+  async scheduled(): Promise<void> {
     if (this.configError) return;
     const catalog = await this.ready();
     const sessions = await catalog.purgeExpiredSessions();
     await this.plugins?.idle();
     if (sessions) this.#log(\`upkeep: purged \${sessions} expired session(s)\`);
   }`);
+  return replaceOnce(text,
+    "      ...(this.pluginRegistry ? { pluginDescriptions: () => this.pluginRegistry!.describe() } : {}),",
+    "      ...(this.pluginRegistry ? { pluginDescriptions: () => this.pluginRegistry!.describe() } : {}),\n      ...(this.#alookEmbedHosts() ? { alookEmbedHosts: this.#alookEmbedHosts() } : {}),");
 }
 patch("packages/host-cloudflare/src/site.ts", patchSiteCore);
 function patchWorkerCore(text) {
@@ -84,6 +126,7 @@ function patchWorkerCore(text) {
     const alookId = request.headers.get('x-open-artifact-artifact') ?? (isRoomCall(request) ? new URL(request.url).searchParams.get('id') : null);
     if (this.#error`);
   text = replaceOnce(text, "      return handleRoomCall(this.#room, {", "      const response = await handleRoomCall(this.#room, {");
+  text = replaceOnce(text, "        refresh: (room, id) => host.refresh(room, id),", "        refresh: (room, id) => host.refresh(room, id),\n        warm: (id, userId, role) => host.warm(id, userId, role),");
   text = replaceOnce(text, "      }, request);\n    }\n    return this.#room.fetch(request);", "      }, request);\n      this.#alookWatchAccess(alookId);\n      return response;\n    }\n    const response = await this.#room.fetch(request);\n    this.#alookWatchAccess(alookId);\n    return response;");
   return text;
 }
@@ -124,6 +167,9 @@ patch("packages/host-cloudflare/src/frames.ts", text => {
     case 'commenter':
       return { level: 'view', canComment: false };`);
   text = replaceOnce(text,
+    "    return {\n      file: (name): FrameFile | null => {",
+    "    return {\n      base: build.base,\n      file: (name): FrameFile | null => {");
+  text = replaceOnce(text,
     "        core.onComments = () => this.#touchComments();",
     "        core.onComments = null;");
   return replaceOnce(text,
@@ -134,9 +180,69 @@ patch("packages/type-server/src/server.ts", text => {
   text = replaceOnce(text,
     "if (!isTypeName(type) || !hosted.has(type)) throw new HttpError(404, 'not_found', 'Not found.');",
     "if (type !== '_shared' && (!isTypeName(type) || !hosted.has(type))) throw new HttpError(404, 'not_found', 'Not found.');");
-  return replaceOnce(text,
+  text = replaceOnce(text,
     "inside(resolve(editorDir(type), 'assets'), file)",
     "inside(resolve(options.assetsDir, 'editors/_shared/assets'), file)");
+  return replaceOnce(text,
+    "      const page = withStableAssets(html, artifact.type);",
+    "      const stable = withStableAssets(html, artifact.type);\n      const page = hosting?.appOrigin ? stable.replace(/(\\s(?:src|href)=[\"'])\\/_open-artifact\\/editors\\/_shared\\/assets\\//g, `$1${hosting.appOrigin}/_open-artifact/editors/_shared/assets/`) : stable;");
+});
+patch("packages/host-cloudflare/src/fs/assets.ts", text => {
+  text = replaceOnce(text,
+    "  private readonly base: string;",
+    "  private readonly base: string;\n  private readonly cache = new Map<string, Promise<Uint8Array | null>>();");
+  return replaceOnce(text,
+`  async readAsync(rel: string): Promise<Uint8Array | null> {
+    const url = new URL(rel.split('/').map(encodeURIComponent).join('/'), this.base.endsWith('/') ? this.base : this.base + '/');
+    const response = await this.fetcher(new Request(url));
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return null;
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw fsError('EIO', 'open', rel, undefined, \`asset fetch answered \${response.status}\`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    this.fetched++;
+    this.bytes += bytes.length;
+    return bytes;
+  }`,
+`  readAsync(rel: string): Promise<Uint8Array | null> {
+    let pending = this.cache.get(rel);
+    if (!pending) {
+      pending = (async () => {
+        const url = new URL(rel.split('/').map(encodeURIComponent).join('/'), this.base.endsWith('/') ? this.base : this.base + '/');
+        const response = await this.fetcher(new Request(url));
+        if (response.status === 404) {
+          await response.body?.cancel();
+          return null;
+        }
+        if (!response.ok) {
+          await response.body?.cancel();
+          throw fsError('EIO', 'open', rel, undefined, \`asset fetch answered \${response.status}\`);
+        }
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        this.fetched++;
+        this.bytes += bytes.length;
+        return bytes;
+      })();
+      this.cache.set(rel, pending);
+      pending.catch(() => { if (this.cache.get(rel) === pending) this.cache.delete(rel); });
+    }
+    return pending;
+  }`);
+});
+patch("packages/host-cloudflare/src/room-calls.ts", text => {
+  text = replaceOnce(text,
+    "  refresh(room: ArtifactRoom, artifactId: string): Promise<{ dropped: number }>;",
+    "  refresh(room: ArtifactRoom, artifactId: string): Promise<{ dropped: number }>;\n  warm?(artifactId: string, userId: string, role: 'editor' | 'viewer'): Promise<void>;");
+  text = replaceOnce(text,
+    "      case 'refresh':\n        await room.ready(id);\n        return Response.json(await host.refresh(room, id));",
+    "      case 'refresh':\n        await room.ready(id);\n        return Response.json(await host.refresh(room, id));\n      case 'warm': {\n        await room.ready(id);\n        const body = (await request.json().catch(() => null)) as { userId?: unknown; role?: unknown } | null;\n        if (typeof body?.userId === 'string' && (body.role === 'editor' || body.role === 'viewer')) {\n          await host.warm?.(id, body.userId, body.role);\n        }\n        return Response.json({ ok: true });\n      }");
+  return replaceOnce(text,
+    "  async refresh(): Promise<{ dropped: number }> {\n    return (await this.call('refresh', { method: 'POST' })).json() as Promise<{ dropped: number }>;\n  }",
+    "  async refresh(): Promise<{ dropped: number }> {\n    return (await this.call('refresh', { method: 'POST' })).json() as Promise<{ dropped: number }>;\n  }\n  async warm(userId: string, role: 'editor' | 'viewer'): Promise<void> {\n    await (await this.call('warm', { method: 'POST', json: { userId, role } })).body?.cancel();\n  }");
 });
 patch("packages/host-cloudflare/src/room-host.ts", text => {
   text = replaceOnce(text,
@@ -217,6 +323,27 @@ patch("packages/host-cloudflare/src/room-host.ts", text => {
 `      async people() {
         return [];
       },`);
+  text = replaceOnce(text,
+    "  refresh(room: RoomConnections, artifactId: string): Promise<{ dropped: number }>;",
+    "  refresh(room: RoomConnections, artifactId: string): Promise<{ dropped: number }>;\n  warm(artifactId: string, userId: string, role: ArtifactRole): Promise<void>;");
+  text = replaceOnce(text,
+`    invalidate,
+    async refresh(room, id) {`,
+`    invalidate,
+    async warm(id, userId, role) {
+      const [artifact, stamp, user] = await Promise.all([
+        catalog.getArtifact(id),
+        catalog.accessStamp(),
+        catalog.getUser(userId),
+      ]);
+      if (!artifact || artifact.trashedAt !== null || !user || user.disabledAt !== null) return;
+      const ref: PrincipalRef = { kind: 'user', id: user.id };
+      const principal = { kind: 'user' as const, id: user.id, name: user.name, siteRole: user.siteRole };
+      access.prime(id, ref, role, artifact, stamp.epoch, principal, stamp.generation);
+      const key = \`\${id}\\n\${refKey(ref)}\`;
+      memo.set(key, { value: { role, principal, artifact, epoch: stamp.epoch }, until: now().getTime() + maxAgeMs });
+    },
+    async refresh(room, id) {`);
   return replaceOnce(text,
 `    idle: (id) => {
       presence.clear();
@@ -319,6 +446,22 @@ function patchAccessPrevious(text) {
 }
 patch("packages/host/src/core/authz/access.ts", text => {
   text = patchAccessPrevious(text);
+  text = replaceOnce(text,
+    "  invalidate(artifactId?: string): void {",
+    `  prime(artifactId: string, ref: PrincipalRef, role: ArtifactRole, artifact: ArtifactRow, epoch: number, principal: Principal, generation = 1): void {
+    const at = this.#now().getTime();
+    let entry = this.#entries.get(artifactId);
+    if (!entry || entry.grantsVersion !== artifact.grantsVersion || entry.epoch !== epoch || entry.generation !== generation) {
+      entry = { grantsVersion: artifact.grantsVersion, epoch, generation, roles: new Map() };
+      this.#entries.set(artifactId, entry);
+    }
+    const until = at + this.#maxAgeMs;
+    entry.roles.set(refKey(ref), { value: { role, principal, artifact }, until });
+    const pluginKey = \`\${artifact.id}\\n\${refKey(ref)}\\n-\`;
+    this.#pluginAnswers.set(pluginKey, { role, until, generation, grantsVersion: artifact.grantsVersion });
+  }
+
+  invalidate(artifactId?: string): void {`);
   return replaceOnce(text,
     "    const computed = await computeAccess(this.#catalog, this.#config, artifactId, ref, now, this.#options);",
     "    const computed = plugins ? { access: null, artifact, changesAt: null, principal: (await loadPrincipal(this.#catalog, this.#config, ref)) ?? undefined, role: null } : await computeAccess(this.#catalog, this.#config, artifactId, ref, now, this.#options);");
@@ -460,7 +603,7 @@ patch("packages/host/src/core/app/views.ts", (text) => {
     agentName: DEFAULT_AGENT_NAME,
     userName: owner?.name ?? 'Owner',
     version: ctx.version,
-    cloud: { ...cloudAccount(ctx, principal, shellPath(artifact.id)), role, settings: { ...artifact.settings }, agent: { state: 'none', name: DEFAULT_AGENT_NAME } },
+    cloud: { ...cloudAccount(ctx, principal, shellPath(artifact.id)), role, settings: { ...artifact.settings }, agent: { state: 'none', name: DEFAULT_AGENT_NAME }, ...((ctx as { alookEmbedHosts?: string[] }).alookEmbedHosts ? { embedHosts: (ctx as { alookEmbedHosts?: string[] }).alookEmbedHosts } : {}) },
   };
 }`);
 }, patchViewsPrevious);
@@ -761,6 +904,167 @@ patch("packages/design-system-editor/src/components/PreviewFrame.tsx", (text) =>
 patch("packages/shell/src/shell/broker.ts", text => replaceOnce(text,
   "  const target = backendFor(base.toString(), post);\n  const ns = await namespaceOf(target, cap as CapabilityName);",
   "  const target = backendFor(base.toString(), post);\n  post({ openArtifact: 'cap_ack', id: `want:${cap}` });\n  const ns = await namespaceOf(target, cap as CapabilityName);"));
+patch("packages/shell/src/shell/bridge.ts", text => replaceOnce(text,
+`  void declaredHosts().then((hosts) => {
+    const verdict = hostVerdict(origin, hosts);
+    if (verdict === 'refused') return;
+    const host = hostOf(message, origin, verdict === 'declared');
+    if (host) acceptHost(host);
+  });`,
+`  const inlineHosts = (useShell.getState().boot?.cloud as { embedHosts?: unknown } | undefined)?.embedHosts;
+  const applyHosts = (hosts: readonly string[] | null): void => {
+    const verdict = hostVerdict(origin, hosts);
+    if (verdict === 'refused') return;
+    const host = hostOf(message, origin, verdict === 'declared');
+    if (host) acceptHost(host);
+  };
+  if (Array.isArray(inlineHosts)) applyHosts(inlineHosts.filter((h): h is string => typeof h === 'string'));
+  else void declaredHosts().then(applyHosts);`));
+patch("packages/docs-editor/src/app/doc-client.ts", text => {
+  text = replaceOnce(text,
+    "  private renewing: Promise<boolean> | null = null;",
+    "  private renewing: Promise<boolean> | null = null;\n  private streamSeen = false;");
+  text = replaceOnce(text,
+`  static async start(doc: DocCapability): Promise<DocClient> {
+    const client = new DocClient(doc, await doc.session());
+    client.stopFrames = doc.onFrame(frame => client.heard(frame));
+    return client;
+  }`,
+`  static async start(doc: DocCapability): Promise<DocClient> {
+    let client: DocClient | null = null;
+    let sawStreamBeforeReady = false;
+    const pendingFrames: DocFrame[] = [];
+    const stopFrames = doc.onFrame(frame => {
+      if (client) { client.heard(frame); return; }
+      if (frame.kind === 'stream') sawStreamBeforeReady = true;
+      else pendingFrames.push(frame);
+    });
+    const started = await doc.session();
+    client = new DocClient(doc, started);
+    client.streamSeen = sawStreamBeforeReady;
+    client.stopFrames = stopFrames;
+    for (const frame of pendingFrames) client.heard(frame);
+    return client;
+  }`);
+  return replaceOnce(text,
+`      case 'stream':
+        void this.reconnected();
+        return;`,
+`      case 'stream':
+        if (!this.streamSeen) { this.streamSeen = true; return; }
+        void this.reconnected();
+        return;`);
+});
+patch("packages/docs-editor/src/comments/index.ts", text => replaceOnce(text,
+  "  if (!current || started) return;",
+  "  if (!current || started || !current.comments) return;"));
+patch("packages/runtime/src/local-provider.ts", text => replaceOnce(text,
+  "        peers: async () => (await json<PeersResponse>(API.peers)).peers,",
+  "        peers: (() => { let inflight: Promise<Peer[]> | null = null; return () => (inflight ??= json<PeersResponse>(API.peers).then((r) => r.peers).finally(() => { inflight = null; })); })(),"));
+patch("packages/server-sdk/src/frame/env.ts", text => replaceOnce(text,
+  "  file(name: string): FrameFile | null;",
+  "  readonly base?: string;\n  file(name: string): FrameFile | null;"));
+patch("packages/server-sdk/src/frame/client/shell.html", text => {
+  text = replaceOnce(text, '<link rel="stylesheet" href="comments.css">\n', '');
+  return replaceOnce(text, '<script src="comments.js" defer></script>\n', '');
+});
+patch("packages/server-sdk/src/frame/client/shell.ts", text => replaceOnce(text,
+`    try {
+      const r = await fetch(api('session'), { credentials: 'same-origin' });
+      if (!r.ok) throw new Error(\`HTTP \${r.status}\`);
+      session = (await r.json()) as FrameSession;
+    } catch (error) {`,
+`    try {
+      const preloaded = (window as unknown as { __FRAME_SESSION?: FrameSession }).__FRAME_SESSION;
+      if (preloaded && typeof preloaded === 'object') {
+        session = preloaded;
+      } else {
+        const r = await fetch(api('session'), { credentials: 'same-origin' });
+        if (!r.ok) throw new Error(\`HTTP \${r.status}\`);
+        session = (await r.json()) as FrameSession;
+      }
+    } catch (error) {`));
+patch("packages/server-sdk/src/frame/core.ts", text => {
+  text = replaceOnce(text,
+    "import { randomBytes } from 'node:crypto';",
+    "import { createHash, randomBytes } from 'node:crypto';");
+  text = replaceOnce(text,
+    "`<script src=\"${RUNTIME_SRC}\"></script>`;",
+    "`<script src=\"${this.env.client.base ? `${this.env.client.base}runtime.js` : RUNTIME_SRC}\"></script>`;");
+  return replaceOnce(text,
+`    if (name === 'shell.html') {
+      return sendFile(req, this.env.client.file(name), 'text/html; charset=utf-8', false, {
+        'Content-Security-Policy': [
+          "default-src 'none'",
+          "script-src 'self'",
+          "style-src 'self' 'unsafe-inline'",
+          "img-src 'self' data: blob:",
+          // The comment views' font (Inter) is inlined as data: URLs in comments.css.
+          "font-src 'self' data:",
+          ["connect-src 'self'", ...this.env.origins.connectSrc].join(' '),
+          // CSP host sources cannot spell an id with '_', so: any artifact origin on this server's port.
+          \`frame-src \${this.env.origins.frameSrc}\`,
+          "base-uri 'none'",
+          "form-action 'none'",
+        ].join('; '),
+        // The page frame sets its own \`referrerpolicy="origin"\`, so the page's origin still sees who framed it.
+        'Referrer-Policy': 'no-referrer',
+      });
+    }`,
+`    if (name === 'shell.html') {
+      const base = this.env.client.base;
+      const source = this.env.client.file(name);
+      if (!source || !base) {
+        return sendFile(req, source, 'text/html; charset=utf-8', false, {
+          'Content-Security-Policy': [
+            "default-src 'none'",
+            "script-src 'self'",
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data: blob:",
+            "font-src 'self' data:",
+            ["connect-src 'self'", ...this.env.origins.connectSrc].join(' '),
+            \`frame-src \${this.env.origins.frameSrc}\`,
+            "base-uri 'none'",
+            "form-action 'none'",
+          ].join('; '),
+          'Referrer-Policy': 'no-referrer',
+        });
+      }
+      const viewer = this.viewerOf(req);
+      const initialSession = this.session(viewer);
+      const safe = (v: unknown): string => JSON.stringify(v).replace(/[<\\u2028\\u2029]/g, (c) => \`\\\\u\${c.charCodeAt(0).toString(16).padStart(4, '0')}\`);
+      const inlineCode = \`window.__FRAME_SESSION=\${safe(initialSession)};\`;
+      const inlineHash = \`'sha256-\${createHash('sha256').update(inlineCode).digest('base64')}'\`;
+      const preconnect = initialSession.contentOrigin ? \`<link rel="preconnect" href="\${initialSession.contentOrigin}">\` : '';
+      const rawHtml = Buffer.from(source.body).toString('utf8')
+        .replace('href="shell.css"', \`href="\${base}shell.css"\`)
+        .replace('src="shell.js"', \`src="\${base}shell.js"\`)
+        .replace('<head>', \`<head>\${preconnect}<script>\${inlineCode}</script>\`);
+      const body = Buffer.from(rawHtml, 'utf8');
+      return {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': body.length,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': [
+            "default-src 'none'",
+            \`script-src 'self' \${inlineHash}\`,
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data: blob:",
+            "font-src 'self' data:",
+            ["connect-src 'self'", ...this.env.origins.connectSrc].join(' '),
+            \`frame-src \${this.env.origins.frameSrc}\`,
+            "base-uri 'none'",
+            "form-action 'none'",
+          ].join('; '),
+          'Referrer-Policy': 'no-referrer',
+        },
+        body: req.method === 'HEAD' ? null : body,
+      };
+    }`);
+});
 patch("packages/runtime/src/client.ts", text => replaceOnce(text,
   "  const timeoutMs = options.timeoutMs ?? 10_000;",
   "  const timeoutMs = options.timeoutMs ?? 15_000;"));
@@ -863,6 +1167,8 @@ patch("deploy/cloudflare/build.mjs", (text) => {
     [
       "    '/_open-artifact/editors/_shared/assets/*',",
       "    '  Cache-Control: public, max-age=31536000, immutable',",
+      "    '  Access-Control-Allow-Origin: *',",
+      "    '  Cross-Origin-Resource-Policy: cross-origin',",
       "    '/_open-artifact/editors/_shared/assets/chart-frame.txt',",
       "    '  ! Cache-Control',",
       "    '  Cache-Control: no-store',",

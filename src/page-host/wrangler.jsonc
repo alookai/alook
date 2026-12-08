@@ -26,7 +26,12 @@
     { "pattern": "page.alook.ai", "custom_domain": true },
     { "pattern": "*.alook.page/*", "zone_name": "alook.page" }
   ],
-  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": { "enabled": true, "invocation_logs": false, "head_sampling_rate": 1, "persist": true },
+    "traces": { "enabled": true, "head_sampling_rate": 1 }
+  },
   "triggers": { "crons": ["17 * * * *"] },
   "vars": {
     "OA_APP_ORIGIN": "https://page.alook.ai",

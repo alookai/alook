@@ -93,7 +93,7 @@ describe("Page viewer authentication", () => {
     mocks.consume.mockResolvedValueOnce({ kind: "public", page, subject: "public:0123456789abcdef01234567", name: "Guest" })
     const pubResponse = await exchange(request(body, mocks.env.ALOOK_PAGE_SERVICE_KEY))
     expect(pubResponse.status).toBe(200)
-    expect(await pubResponse.json()).toEqual({ subject: "public:0123456789abcdef01234567", name: "Guest", pageId: "page", artifactId: "art_page" })
+    expect(await pubResponse.json()).toEqual({ subject: "public:0123456789abcdef01234567", name: "Guest", role: "viewer", pageId: "page", artifactId: "art_page" })
     mocks.consume.mockResolvedValue(null)
     expect((await exchange(request(body, mocks.env.ALOOK_PAGE_SERVICE_KEY))).status).toBe(404)
   })

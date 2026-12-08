@@ -1,5 +1,6 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { queries, type Database } from "@alook/shared"
+import { pageAccessRole } from "./page-access.server"
 
 const PAGE_VIEWER_TTL_MS = 60_000
 
@@ -78,7 +79,65 @@ function buildEmbedUrl(origin: string, artifactId: string, ticket: string): stri
   return url.href
 }
 
-export async function issuePageViewer(db: Database, pageId: string, userId: string, origin: string, nowMs = Date.now(), sourceMessageId?: string) {
+function buildOpenActionUrl(origin: string, artifactId: string): string {
+  return new URL(`/alook/open/${encodeURIComponent(artifactId)}`, origin).href
+}
+
+function pageContentOrigin(origin: string, artifactId: string, publicShareOrigin?: string): string | null {
+  try {
+    const shareOrigin = pageHostOrigin(publicShareOrigin)
+    if (shareOrigin) {
+      const shareUrl = new URL(shareOrigin)
+      if (!isLoopbackHostname(shareUrl.hostname)) {
+        return `${shareUrl.protocol}//${artifactId.replace("_", "-")}.${shareUrl.hostname}`
+      }
+    }
+    const hostUrl = new URL(origin)
+    if (hostUrl.hostname === "page.alook.ai") {
+      return `https://${artifactId.replace("_", "-")}.alook.page`
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function signPageOpenAssertion(
+  secret: string | undefined,
+  input: {
+    artifactId: string
+    subject: string
+    name: string
+    role: "editor" | "viewer"
+    origin: string
+    nowMs?: number
+  },
+): string | null {
+  if (!secret || Buffer.byteLength(secret) < 32) return null
+  const nowMs = input.nowMs ?? Date.now()
+  const payload = Buffer.from(JSON.stringify({
+    v: 1,
+    artifactId: input.artifactId,
+    subject: input.subject,
+    name: input.name.slice(0, 256),
+    role: input.role,
+    origin: input.origin,
+    nonce: randomBytes(18).toString("base64url"),
+    exp: nowMs + PAGE_VIEWER_TTL_MS,
+  }), "utf8").toString("base64url")
+  const sig = createHmac("sha256", secret).update(payload).digest("base64url")
+  return `${payload}.${sig}`
+}
+
+export async function issuePageViewer(
+  db: Database,
+  pageId: string,
+  userId: string,
+  origin: string,
+  nowMs = Date.now(),
+  sourceMessageId?: string,
+  options?: { serviceKey?: string; publicShareOrigin?: string },
+) {
   const linkedPage = await queries.communityPage.getReadablePage(db, pageId, userId, sourceMessageId)
   const ownedPage = !linkedPage && !sourceMessageId
     ? await queries.communityPage.getOwnedPage(db, pageId, userId)
@@ -88,6 +147,29 @@ export async function issuePageViewer(db: Database, pageId: string, userId: stri
   const token = randomBytes(32).toString("base64url")
   const hash = pageTicketHash(token)!
   const expiresAt = new Date(nowMs + PAGE_VIEWER_TTL_MS).toISOString()
+  const contentOrigin = pageContentOrigin(origin, page.artifactId, options?.publicShareOrigin)
+
+  const canSignDirect = Boolean(options?.serviceKey && Buffer.byteLength(options.serviceKey) >= 32 && typeof queries.user?.getUserPublic === "function")
+  const [viewerUser, resolvedRole] = canSignDirect
+    ? await Promise.all([
+        queries.user.getUserPublic(db, userId),
+        page.ownerUserId === userId
+          ? Promise.resolve<"editor">("editor")
+          : pageAccessRole(db, page.artifactId, userId).catch(() => null),
+      ])
+    : [null, null]
+
+  const openAssertion = canSignDirect && viewerUser && (resolvedRole === "editor" || resolvedRole === "viewer")
+    ? signPageOpenAssertion(options!.serviceKey, {
+        artifactId: page.artifactId,
+        subject: viewerUser.id,
+        name: viewerUser.name,
+        role: resolvedRole,
+        origin,
+        nowMs,
+      })
+    : null
+
   await queries.communityPage.createPageViewerTicket(db, {
     hash,
     kind: "user",
@@ -100,31 +182,56 @@ export async function issuePageViewer(db: Database, pageId: string, userId: stri
   })
   return {
     embedUrl: buildEmbedUrl(origin, page.artifactId, token),
+    ...(openAssertion ? { openAction: buildOpenActionUrl(origin, page.artifactId), openAssertion } : {}),
+    ...(contentOrigin ? { contentOrigin } : {}),
     allowedOrigins: [origin],
     expiresAt,
     canManageShare: page.ownerUserId === userId,
   }
 }
 
-export async function issuePublicPageViewer(db: Database, shareToken: string, origin: string, nowMs = Date.now()) {
+export async function issuePublicPageViewer(
+  db: Database,
+  shareToken: string,
+  origin: string,
+  nowMs = Date.now(),
+  options?: { serviceKey?: string; publicShareOrigin?: string; skipLegacyTicket?: boolean },
+) {
   const page = await queries.communityPage.getPageByPublicShareToken(db, shareToken)
   if (!page || !page.publicShareToken) return null
-  const token = randomBytes(32).toString("base64url")
-  const hash = pageTicketHash(token)!
+  const publicTokenHash = await queries.communityPage.publicShareTokenHash(page.publicShareToken)
   const expiresAt = new Date(nowMs + PAGE_VIEWER_TTL_MS).toISOString()
-  await queries.communityPage.createPageViewerTicket(db, {
-    hash,
-    kind: "public",
-    publicTokenHash: await queries.communityPage.publicShareTokenHash(page.publicShareToken),
-    pageId: page.id,
+  const contentOrigin = pageContentOrigin(origin, page.artifactId, options?.publicShareOrigin)
+  const openAssertion = signPageOpenAssertion(options?.serviceKey, {
+    artifactId: page.artifactId,
+    subject: `public:${publicTokenHash}`,
+    name: "Guest",
+    role: "viewer",
     origin,
-    expiresAt,
-    now: new Date(nowMs).toISOString(),
+    nowMs,
   })
+  let embedUrl = buildOpenActionUrl(origin, page.artifactId)
+  if (!options?.skipLegacyTicket || !openAssertion) {
+    const token = randomBytes(32).toString("base64url")
+    const hash = pageTicketHash(token)!
+    await queries.communityPage.createPageViewerTicket(db, {
+      hash,
+      kind: "public",
+      publicTokenHash,
+      pageId: page.id,
+      origin,
+      expiresAt,
+      now: new Date(nowMs).toISOString(),
+    })
+    embedUrl = buildEmbedUrl(origin, page.artifactId, token)
+  }
   return {
     title: page.title,
     type: page.type,
-    embedUrl: buildEmbedUrl(origin, page.artifactId, token),
+    artifactId: page.artifactId,
+    embedUrl,
+    ...(openAssertion ? { openAction: buildOpenActionUrl(origin, page.artifactId), openAssertion } : {}),
+    ...(contentOrigin ? { contentOrigin } : {}),
     allowedOrigins: [origin],
     expiresAt,
   }

@@ -492,4 +492,38 @@ describe("OpenArtifactSheet", () => {
     })
     expect(retriedFrame.className).toContain("opacity-100")
   })
+
+  it("uses 1-hop POST form boot when openAction and openAssertion are present and sends host_hello once on shell_hello", async () => {
+    const submitSpy = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {})
+    vi.spyOn(apiClient, "apiFetch").mockResolvedValue({
+      embedUrl: "https://oa.alook.ai/alook/open/art_direct#ticket=fallback",
+      openAction: "https://oa.alook.ai/alook/open/art_direct",
+      openAssertion: "payload.signature",
+      contentOrigin: "https://art-direct.alook.page",
+      allowedOrigins: ["https://oa.alook.ai"],
+      expiresAt: "2026-11-27T13:00:00Z",
+    })
+
+    renderCommunity(
+      <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
+    )
+
+    const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
+    expect(frame.getAttribute("src")).toBeNull()
+    expect(frame.getAttribute("name")).toMatch(/^alook-page-frame-/)
+    expect(submitSpy).toHaveBeenCalledTimes(1)
+
+    const postMessage = vi.fn()
+    const fakeWindow = { postMessage } as unknown as Window
+    Object.defineProperty(frame, "contentWindow", { value: fakeWindow, configurable: true })
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent("message", {
+        origin: "https://oa.alook.ai",
+        source: fakeWindow,
+        data: { openArtifact: "shell_hello", version: "1", protocol: 1, artifact: "p", id: "art_direct", title: "Deck", type: "slides" },
+      }))
+    })
+    expect(postMessage).toHaveBeenCalledTimes(1)
+  })
 })
