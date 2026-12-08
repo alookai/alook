@@ -276,4 +276,69 @@ describe("mergeUnitShardDirectory", () => {
     expect(readFileSync(join(outBlobsDir, "unit-shard-1.blob"), "utf8")).toBe("s1-a1")
     expect(readFileSync(join(outBlobsDir, "unit-shard-2.blob"), "utf8")).toBe("fresh-s2-a2")
   })
+
+  it("handles actions/download-artifact flattening a single matching 1-shard artifact into shardsDir root", () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-merge-1shard-flat-"))
+    tempDirs.push(dir)
+    const changed = emailWorkerChanged
+    const plan = makeEmailWorkerPlan()
+    const f1 = { project: "email-worker-node", file: "src/email-worker/src/index.test.ts" }
+    const f2 = { project: "email-worker-runtime", file: "src/email-worker/test-runtime/worker.runtime.test.ts" }
+
+    mkdirSync(join(dir, ".ci"), { recursive: true })
+    mkdirSync(join(dir, "coverage"), { recursive: true })
+    mkdirSync(join(dir, ".vitest-reports"), { recursive: true })
+    writeFileSync(join(dir, ".ci/unit-execution-shard-1.json"), JSON.stringify(
+      shardReceipt({ index: 1, total: 1, planHash: plan.plan_hash, totalSelected: 2, files: [f1, f2] }),
+    ))
+    writeFileSync(join(dir, "coverage/coverage-final.json"), JSON.stringify({
+      [changed]: istanbulFile(changed, { "0": 1, "1": 2 }, { "0": 1 }, {}),
+    }))
+    writeFileSync(join(dir, ".vitest-reports/unit-shard-1.blob"), "single-shard-blob")
+
+    const outReceipt = join(dir, "out/unit-execution.json")
+    const outCoverage = join(dir, "out/coverage-final.json")
+    const outBlobsDir = join(dir, "out/blobs")
+    const summary = mergeUnitShardDirectory({
+      shardsDir: dir,
+      expectedShards: 1,
+      plan,
+      outputReceipt: outReceipt,
+      outputCoverage: outCoverage,
+      outputBlobsDir: outBlobsDir,
+      runId: "48023309344",
+      maxAttempt: 1,
+    })
+
+    expect(summary).toEqual({ shards: 1, selectedFiles: 2, coverageFiles: 1 })
+    expect(JSON.parse(readFileSync(outCoverage, "utf8"))[changed].s).toEqual({ "0": 1, "1": 2 })
+    expect(readFileSync(join(outBlobsDir, "unit-shard-1.blob"), "utf8")).toBe("single-shard-blob")
+  })
+
+  it("still rejects foreign runId directories when expectedShards is 1", () => {
+    const dir = mkdtempSync(join(tmpdir(), "alook-merge-1shard-foreign-"))
+    tempDirs.push(dir)
+    const changed = emailWorkerChanged
+    const plan = makeEmailWorkerPlan()
+    const f1 = { project: "email-worker-node", file: "src/email-worker/src/index.test.ts" }
+    const foreignDir = join(dir, "unit-shard-99999999999-1-1")
+    mkdirSync(join(foreignDir, ".ci"), { recursive: true })
+    mkdirSync(join(foreignDir, "coverage"), { recursive: true })
+    writeFileSync(join(foreignDir, ".ci/unit-execution-shard-1.json"), JSON.stringify(
+      shardReceipt({ index: 1, total: 1, planHash: plan.plan_hash, totalSelected: 1, files: [f1] }),
+    ))
+    writeFileSync(join(foreignDir, "coverage/coverage-final.json"), JSON.stringify({
+      [changed]: istanbulFile(changed, { "0": 1, "1": 1 }, { "0": 1 }, {}),
+    }))
+
+    expect(() => mergeUnitShardDirectory({
+      shardsDir: dir,
+      expectedShards: 1,
+      plan,
+      outputReceipt: join(dir, "out/unit-execution.json"),
+      outputCoverage: join(dir, "out/coverage-final.json"),
+      runId: "48023309344",
+      maxAttempt: 1,
+    })).toThrow(/expected 1 unit shard receipt\(s\), found 0/)
+  })
 })
