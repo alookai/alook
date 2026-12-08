@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest"
 import {
+  canManageServerMember,
   isMessageBearingSurface,
   isChannelType,
   CHANNEL_TRAITS,
@@ -148,5 +149,28 @@ describe("visibility axis helpers", () => {
     expect(visibilityIsDmParticipant(null)).toBe(false)
     expect(visibilityIsDmParticipant(undefined)).toBe(false)
     expect(visibilityIsDmParticipant("bogus")).toBe(false)
+  })
+})
+
+describe("canManageServerMember", () => {
+  it("denies non-managers regardless of target role", () => {
+    expect(canManageServerMember({ actorRole: "member", targetRole: "member", actorUserId: "u1", targetUserId: "u2" })).toBe(false)
+    expect(canManageServerMember({ actorRole: undefined, targetRole: "member", actorUserId: "u1", targetUserId: "u2" })).toBe(false)
+  })
+
+  it("denies managing self or the server owner", () => {
+    expect(canManageServerMember({ actorRole: "owner", targetRole: "owner", actorUserId: "u1", targetUserId: "u1" })).toBe(false)
+    expect(canManageServerMember({ actorRole: "admin", targetRole: "admin", actorUserId: "u1", targetUserId: "u1" })).toBe(false)
+    expect(canManageServerMember({ actorRole: "admin", targetRole: "owner", actorUserId: "u1", targetUserId: "u2" })).toBe(false)
+  })
+
+  it("allows admins to manage members, but not peer admins", () => {
+    expect(canManageServerMember({ actorRole: "admin", targetRole: "member", actorUserId: "u1", targetUserId: "u2" })).toBe(true)
+    expect(canManageServerMember({ actorRole: "admin", targetRole: "admin", actorUserId: "u1", targetUserId: "u2" })).toBe(false)
+  })
+
+  it("allows the owner to manage both admins and members", () => {
+    expect(canManageServerMember({ actorRole: "owner", targetRole: "admin", actorUserId: "u1", targetUserId: "u2" })).toBe(true)
+    expect(canManageServerMember({ actorRole: "owner", targetRole: "member", actorUserId: "u1", targetUserId: "u2" })).toBe(true)
   })
 })

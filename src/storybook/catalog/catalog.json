@@ -6047,7 +6047,8 @@
         "ImageCropDialog",
         "ServerSettings",
         "ServerSidebar",
-        "ServerSidebarSlot"
+        "ServerSidebarSlot",
+        "SettingsNotifications"
       ],
       "kind": "composition",
       "examples": [

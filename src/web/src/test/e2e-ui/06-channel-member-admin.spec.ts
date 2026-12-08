@@ -175,7 +175,7 @@ test.describe("channel & member admin", () => {
     await expect(page.getByTestId(tid.channelRow(privateId))).toHaveCount(0)
   })
 
-  test("ordinary members cannot open admin settings or access the admin list", async ({ caseActors }) => {
+  test("ordinary members can adjust personal notifications but cannot open admin settings or access the admin list", async ({ caseActors }) => {
     const actors = await caseActors(["alice", "bob"])
     const { asUser } = actors
     const { serverId, channelId } = await prepareCase1(actors)
@@ -183,8 +183,19 @@ test.describe("channel & member admin", () => {
     const { page } = await asUser("bob")
     await page.goto(`/c/channels/${serverId}/${channelId}`)
     await expect(page.getByTestId(tid.composerInput)).toBeVisible()
+
+    // Rail context menu hides admin Server settings and exposes personal Notification Settings.
     await page.getByTestId(tid.serverIcon(serverId)).click({ button: "right" })
-    await page.getByTestId(tid.serverSettingsOpen).click()
+    await expect(page.getByTestId(tid.serverSettingsOpen)).toHaveCount(0)
+    await expect(page.getByTestId(tid.serverNotificationsOpen)).toBeVisible()
+    await page.getByTestId(tid.serverNotificationsOpen).click()
+    await expect(page.getByTestId(tid.serverNotificationsDialog)).toBeVisible()
+    await page.keyboard.press("Escape")
+    await expect(page.getByTestId(tid.serverNotificationsDialog)).toHaveCount(0)
+
+    // Direct ?settings=1 navigation still cannot open Server Settings for a non-admin.
+    await page.goto(`/c/channels/${serverId}/${channelId}?settings=1`)
+    await expect(page.getByTestId(tid.composerInput)).toBeVisible()
     await expect(page.getByTestId(tid.settingsShell)).toHaveCount(0)
     await expect(page.getByTestId(tid.settingsTab("channels"))).toHaveCount(0)
     const result = await confirmCommunityFixtureApiResponse(page.request.get(`/api/community/servers/${serverId}/channels/admin`, { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS }))

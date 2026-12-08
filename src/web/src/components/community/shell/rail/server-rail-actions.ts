@@ -1,6 +1,6 @@
 import { communityServerId } from "@/lib/community/navigation/community-route"
 
-export type ServerRailOverlay = "settings" | "invite"
+export type ServerRailOverlay = "settings" | "invite" | "notifications"
 
 export type ServerRailOverlayAction =
   | { kind: "open-active" }

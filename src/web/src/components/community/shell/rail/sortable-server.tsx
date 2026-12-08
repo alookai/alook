@@ -39,6 +39,7 @@ type SortableServerProps = {
   onLeave?: () => void;
   onOpenSettings?: () => void;
   onOpenInvitePopover?: () => void;
+  onOpenNotifications?: () => void;
   inFolder?: boolean;
   dragging?: boolean;
   preview?: RailOperation | null;
@@ -56,7 +57,8 @@ function SortableServerImpl({
   onLeave,
   onOpenSettings,
   onOpenInvitePopover,
-  inFolder,
+  onOpenNotifications,
+  inFolder: _inFolder,
   dragging: isDragActive,
   preview,
   combineWith,
@@ -148,14 +150,22 @@ function SortableServerImpl({
               Invite to Server
             </ContextMenuItem>
           )}
-          <ContextMenuItem onClick={onOpenSettings} data-testid={tid.serverSettingsOpen}>
-            Server settings
-          </ContextMenuItem>
-          {!server.isOwner && !inFolder && (
+          {onOpenNotifications && (
+            <ContextMenuItem onClick={onOpenNotifications} data-testid={tid.serverNotificationsOpen}>
+              Notification Settings
+            </ContextMenuItem>
+          )}
+          {onOpenSettings && (
+            <ContextMenuItem onClick={onOpenSettings} data-testid={tid.serverSettingsOpen}>
+              Server settings
+            </ContextMenuItem>
+          )}
+          {!server.isOwner && onLeave && (
             <>
               <ContextMenuSeparator />
               <ContextMenuItem
                 onClick={() => setConfirmLeave(true)}
+                data-testid={tid.serverLeave}
                 className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive"
               >
                 Leave server
@@ -220,6 +230,7 @@ export function serverPropsEqual(prev: SortableServerProps, next: SortableServer
     a.unread === b.unread &&
     a.mentions === b.mentions &&
     a.isOwner === b.isOwner &&
+    a.role === b.role &&
     prev.href === next.href &&
     prev.navigationDisabled === next.navigationDisabled &&
     prev.active === next.active &&
@@ -236,6 +247,7 @@ export function serverPropsEqual(prev: SortableServerProps, next: SortableServer
     !!prev.onLeave === !!next.onLeave &&
     !!prev.onOpenSettings === !!next.onOpenSettings &&
     !!prev.onOpenInvitePopover === !!next.onOpenInvitePopover &&
+    !!prev.onOpenNotifications === !!next.onOpenNotifications &&
     prev.dragDescriptionId === next.dragDescriptionId
   );
 }

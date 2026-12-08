@@ -3,4 +3,9 @@ export type SettingsSection =
   | "channels"
   | "members"
   | "invites"
-  | "notifications"
+
+export function serverNotificationSettingsDescription(serverName?: string) {
+  return serverName
+    ? `Only affects you and your bots in ${serverName}. Other members manage their own notifications.`
+    : "Only affects you and your bots in this server. Other members manage their own notifications."
+}

@@ -67,7 +67,9 @@ vi.mock("@/lib/perf/switch-mark", () => ({ markSwitch: vi.fn() }))
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ children }: { children: React.ReactNode }) => children,
   DialogContent: ({ children }: { children: React.ReactNode }) => children,
+  DialogDescription: ({ children }: { children: React.ReactNode }) => children,
   DialogHeader: ({ children }: { children: React.ReactNode }) => children,
+  DialogTitle: ({ children }: { children: React.ReactNode }) => children,
   DialogFooter: ({ children }: { children: React.ReactNode }) => children,
 }))
 vi.mock("@/components/community/channels/sidebar/use-channel-tree", () => ({
@@ -119,6 +121,7 @@ vi.mock("@/components/community/settings/server-settings", () => ({
     mocks.deleteServerAction.current = onDeleteServer
     return null
   },
+  SettingsNotifications: () => null,
 }))
 vi.mock("@/components/community/image-crop-dialog", () => ({ ImageCropDialog: () => null }))
 vi.mock("@/lib/community/media/image-crop", () => ({ validateIconSourceFile: () => ({ ok: true }) }))
@@ -219,6 +222,7 @@ vi.mock("@/hooks/community/mutations", async () => {
   const mutation = () => ({ mutate: vi.fn(), mutateAsync: vi.fn() })
   return {
     useCreateChannel: mutation,
+    useLeaveServer: mutation,
     useRenameChannel: mutation,
     useDeleteChannel: mutation,
     useCreateCategory: mutation,

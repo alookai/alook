@@ -308,7 +308,7 @@ describe("community route", () => {
     )
   })
 
-  it.each(["settings", "invite"])(
+  it.each(["settings", "invite", "notifications"])(
     "consumes a mobile server-root %s marker without waiting for a channel redirect",
     (marker) => {
       expect(
@@ -337,7 +337,7 @@ describe("community route", () => {
   it("cleans desktop modal markers after reaching a channel route", () => {
     expect(
       serverModalMarkerCleanupHref(
-        "/c/channels/server_1/channel_1?settings=1&invite=1",
+        "/c/channels/server_1/channel_1?settings=1&invite=1&notifications=1",
         {
           breakpoint: "desktop",
           hasChannel: true,

@@ -36,6 +36,7 @@ type Options = Pick<
   | "activeServerId"
   | "onOpenActiveServerSettings"
   | "onOpenActiveServerInvite"
+  | "onOpenActiveServerNotifications"
 > & {
   navigation: CommunityNavigationController
   queryClient: QueryClient
@@ -55,6 +56,7 @@ export function useShellRailController({
   projectedActiveServerId,
   onOpenActiveServerSettings,
   onOpenActiveServerInvite,
+  onOpenActiveServerNotifications,
   accountId,
 }: Options) {
   const communityDb = useOptionalCommunityDbRegistry()
@@ -186,6 +188,18 @@ export function useShellRailController({
     if (action.kind === "open-active") onOpenActiveServerInvite?.()
     else navigation.push(action.href)
   }, [activeServerId, navigation, onOpenActiveServerInvite])
+  const onOpenNotifications = useCallback((id?: string) => {
+    if (!id) return
+    const action = resolveServerRailOverlayAction({
+      targetServerId: id,
+      activeServerId,
+      overlay: "notifications",
+      hasActiveOpener: !!onOpenActiveServerNotifications,
+      publishedHref: navigation.publishedHref,
+    })
+    if (action.kind === "open-active") onOpenActiveServerNotifications?.()
+    else navigation.push(action.href)
+  }, [activeServerId, navigation, onOpenActiveServerNotifications])
   const navigate = useCallback((serverId: string, channelId?: string, options?: { seq?: number }) => {
     markSwitch(channelId ? "channel" : "server", channelId ?? serverId)
     if (channelId) {
@@ -216,6 +230,7 @@ export function useShellRailController({
       onLeaveServer: hasLiveServers ? onLeaveServer : undefined,
       onOpenSettings: hasLiveServers ? onOpenSettings : undefined,
       onOpenInvitePopover: hasLiveServers ? onOpenInvitePopover : undefined,
+      onOpenNotifications: hasLiveServers ? onOpenNotifications : undefined,
     },
     onOpenMachines,
     navigate,

@@ -65,3 +65,48 @@ it("preserves disabled header nodes, retires an open menu and restores only qual
   expect(inviteButton).toBeEnabled()
   expect(view.queryByRole("menu")).toBeNull()
 })
+
+it("lets ordinary members open Notification Settings and Leave server from the server header menu", async () => {
+  const { client, registry } = await createCommunityQueryOwner()
+  const openNotifications = vi.fn()
+  const leaveServer = vi.fn()
+  function MemberSidebar() {
+    const tree = useChannelTree([])
+    return (
+      <ChannelSidebar
+        tree={tree}
+        serverName="Member server"
+        serverId="srv_member"
+        activeChannel=""
+        setActiveChannel={vi.fn()}
+        isAdmin={false}
+        onOpenNotifications={openNotifications}
+        onLeaveServer={leaveServer}
+      />
+    )
+  }
+  const view = render(
+    <CommunityTestProvider client={client} registry={registry}>
+      <CurrentUserProvider initialUser={{ id: "viewer", email: "viewer@example.test", name: "Viewer", avatar: "V" }}>
+        <MemberSidebar />
+      </CurrentUserProvider>
+    </CommunityTestProvider>,
+  )
+  const user = setupUser()
+  const title = view.getByRole("button", { name: "Member server" })
+  expect(title).toBeEnabled()
+  await user.click(title)
+  expect(await view.findByRole("menuitem", { name: "Notification Settings" })).toBeVisible()
+  expect(await view.findByRole("menuitem", { name: "Leave server" })).toBeVisible()
+  expect(view.queryByRole("menuitem", { name: "Overview" })).toBeNull()
+  expect(view.queryByRole("menuitem", { name: "Create channel" })).toBeNull()
+
+  await user.click(view.getByRole("menuitem", { name: "Notification Settings" }))
+  expect(openNotifications).toHaveBeenCalledTimes(1)
+
+  await user.click(title)
+  await user.click(await view.findByRole("menuitem", { name: "Leave server" }))
+  expect(view.getByText("Leave Member server?")).toBeInTheDocument()
+  await user.click(view.getByRole("button", { name: "Leave server" }))
+  expect(leaveServer).toHaveBeenCalledTimes(1)
+})

@@ -34,6 +34,30 @@ export function isServerOwner(role?: string | null): boolean {
   return role === ROLES.OWNER
 }
 
+/**
+ * Whether an actor may change a target member's server role or kick them.
+ *   - Actor must be owner or admin (`canManageServer`).
+ *   - Nobody may manage themselves (use leave instead of kick; no self-demote).
+ *   - Nobody may manage the server owner.
+ *   - Only the server owner may manage another admin (prevents peer-admin demote/kick).
+ */
+export function canManageServerMember(input: {
+  actorRole?: string | null
+  targetRole?: string | null
+  actorUserId?: string | null
+  targetUserId?: string | null
+}): boolean {
+  if (!canManageServer(input.actorRole)) return false
+  if (input.actorUserId && input.targetUserId && input.actorUserId === input.targetUserId) {
+    return false
+  }
+  if (isServerOwner(input.targetRole)) return false
+  if (canManageServer(input.targetRole) && !isServerOwner(input.actorRole)) {
+    return false
+  }
+  return true
+}
+
 // Private content requires creator/access membership; server role gives no bypass.
 export function canSeePrivateChannel(input: {
   isCreator: boolean

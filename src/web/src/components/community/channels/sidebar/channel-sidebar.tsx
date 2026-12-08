@@ -8,7 +8,7 @@ import { OfficialServerBadge } from "../../official-server-badge"
 import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { channelHref } from "@/lib/community/navigation/community-route"
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type ComponentProps, type MouseEvent } from "react"
-import { Link2, Settings, Users, Bell, ChevronDown, UserPlus, Plus } from "@/components/icons/lucide";
+import { Link2, Settings, Users, Bell, ChevronDown, UserPlus, Plus, LogOut } from "@/components/icons/lucide";
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
 import { ChannelDndScope, ChannelDropContainer, useChannelDragActive } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from "@/components/ui/context-menu"
@@ -76,6 +76,7 @@ type Dialog =
   | { kind: "manage-members"; channelId: string; channelName: string }
   | { kind: "delete-channel"; channelId: string; channelName: string }
   | { kind: "delete-category"; categoryId: string; categoryName: string }
+  | { kind: "leave-server" }
   | null
 
 export type ChannelSidebarProps = {
@@ -86,6 +87,8 @@ export type ChannelSidebarProps = {
   setActiveChannel: (id: string) => void
   noHeader?: boolean
   onOpenSettings?: (section?: SettingsSection) => void
+  onOpenNotifications?: () => void
+  onLeaveServer?: () => void
   isAdmin?: boolean
   reorderPending?: boolean
   currentUserId?: string
@@ -109,7 +112,7 @@ export type ChannelSidebarProps = {
 }
 
 function ChannelSidebarContent({
-  tree, serverName, official, activeChannel, setActiveChannel, noHeader, onOpenSettings,
+  tree, serverName, official, activeChannel, setActiveChannel, noHeader, onOpenSettings, onOpenNotifications, onLeaveServer,
   isAdmin = true, reorderPending = false, currentUserId, onBlockedCreate, mutedChannels, serverMuted,
   onCreateChannel, onCreateCategory, onDeleteChannel, onDeleteCategory,
   onUpdateCategory, onRenameChannel, onReorderCategories, onReorderChannels,
@@ -121,12 +124,13 @@ function ChannelSidebarContent({
   useCommunityDndScrolling(scrollRef, "community/channel-tree")
   const menuActionsRef = useRef<ContextMenuPrimitive.Root.Actions | null>(null)
   const headerMenuActionsRef = useRef<MenuPrimitive.Root.Actions | null>(null)
+  const hasHeaderMenu = Boolean(onOpenNotifications || onOpenSettings || isAdmin || onLeaveServer)
   useEffect(() => {
-    if (!onOpenSettings) {
+    if (!hasHeaderMenu) {
       headerMenuActionsRef.current?.close()
       headerMenuActionsRef.current?.unmount()
     }
-  }, [onOpenSettings])
+  }, [hasHeaderMenu])
   useEffect(() => {
     if (!isAdmin) {
       menuActionsRef.current?.close()
@@ -477,26 +481,43 @@ function ChannelSidebarContent({
       {!noHeader && (
         <header className="relative flex h-12 items-center gap-1 border-b border-border/40 px-2">
           <OfficialServerBadge official={official} className="absolute left-1 top-0.5 z-1" />
-          <DropdownMenu disabled={!onOpenSettings && !isAdmin} actionsRef={headerMenuActionsRef}>
-            <DropdownMenuTrigger disabled={!onOpenSettings && !isAdmin} className="flex h-11 min-w-0 max-w-full items-center gap-2 rounded-md px-2 enabled:hover:bg-accent disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-auto sm:py-1">
+          <DropdownMenu disabled={!hasHeaderMenu} actionsRef={headerMenuActionsRef}>
+            <DropdownMenuTrigger disabled={!hasHeaderMenu} className="flex h-11 min-w-0 max-w-full items-center gap-2 rounded-md px-2 enabled:hover:bg-accent disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:h-auto sm:py-1">
               <span data-slot="community-sidebar-server-name" className="min-w-0 truncate pr-1 font-brand text-[1.75rem] leading-none font-bold">{serverName || "\u00a0"}</span>
               <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
             </DropdownMenuTrigger>
-            {(onOpenSettings || isAdmin) && (
-              <DropdownMenuContent align="start" className="w-48">
+            {hasHeaderMenu && (
+              <DropdownMenuContent align="start" className="w-52">
+                {onOpenNotifications && (
+                  <DropdownMenuItem onClick={onOpenNotifications} data-testid={tid.serverNotificationsOpen}>
+                    <Bell className="size-4" /> Notification Settings
+                  </DropdownMenuItem>
+                )}
                 {onOpenSettings && (
                   <>
+                    {onOpenNotifications && <DropdownMenuSeparator />}
                     <DropdownMenuItem onClick={() => onOpenSettings("overview")} data-testid={tid.serverSettingsOpen}><Settings className="size-4" /> Overview</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => onOpenSettings("members")}><Users className="size-4" /> Members</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => onOpenSettings("invites")}><Link2 className="size-4" /> Invites</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => onOpenSettings("notifications")}><Bell className="size-4" /> Notifications</DropdownMenuItem>
                   </>
                 )}
                 {isAdmin && (
                   <>
-                    {onOpenSettings && <DropdownMenuSeparator />}
+                    {(onOpenNotifications || onOpenSettings) && <DropdownMenuSeparator />}
                     <DropdownMenuItem onClick={() => requestCreateChannel(noneCatId)}><Plus className="size-4" /> Create channel</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => setDialog({ kind: "create-category" })}><Plus className="size-4" /> Create category</DropdownMenuItem>
+                  </>
+                )}
+                {onLeaveServer && (
+                  <>
+                    {(onOpenNotifications || onOpenSettings || isAdmin) && <DropdownMenuSeparator />}
+                    <DropdownMenuItem
+                      onClick={() => setDialog({ kind: "leave-server" })}
+                      data-testid={tid.serverLeave}
+                      className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive"
+                    >
+                      <LogOut className="size-4" /> Leave server
+                    </DropdownMenuItem>
                   </>
                 )}
               </DropdownMenuContent>
@@ -614,6 +635,20 @@ function ChannelSidebarContent({
             const targetId = dialog.categoryId
             setDialog(null)
             onDeleteCategory?.(targetId)
+          }}
+        />
+      )}
+      {dialog?.kind === "leave-server" && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => { if (!open) setDialog(null) }}
+          title={`Leave ${serverName}?`}
+          description="You won't see this server's channels anymore, and you'll need a new invite to come back."
+          confirmLabel="Leave server"
+          confirmVariant="destructive"
+          onConfirm={() => {
+            setDialog(null)
+            onLeaveServer?.()
           }}
         />
       )}

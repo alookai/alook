@@ -6,11 +6,12 @@ import { useCallback, useEffect, useRef } from "react"
 import { toast } from "sonner"
 import type { ServerSettingsEditor } from "./server-settings-editor"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { Link2, Settings, Users, Bell, Trash2, X, Shield, Search, Camera, Hash } from "@/components/icons/lucide";
+import { Link2, Settings, Users, Trash2, X, Shield, Search, Camera, Hash } from "@/components/icons/lucide";
 import {
-  isServerOwner,
+  canManageServerMember,
   NOTIF_LEVELS,
   notifLevelDisplay,
+  ROLES,
   type CommunityRole as Role,
 } from "@alook/shared"
 import { ConfirmDialog, UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
@@ -59,11 +60,11 @@ function capitalize(s: string): string {
 
 export function ServerSettings({
   section, setSection, onClose, guardClose = true, serverId, serverName, serverIcon,
-  isAdmin = false,
+  isAdmin = false, isOwner = false, myRole, currentUserId,
   members, membersLoading, membersLoadingMore, membersHasMore, membersTotal, onLoadMoreMembers, onSearchMembers,
   membersKnown = true, membersFailed, membersRefreshing, onRetryMembers,
   onOpenProfile,
-  onKickMember, onSetRole, onRevokeInvite, onCopyInvite, onDeleteServer, onUploadIcon, editor, captureSaveFeedback, notifLevel, onSetNotifLevel,
+  onKickMember, onSetRole, onRevokeInvite, onCopyInvite, onDeleteServer, onUploadIcon, editor, captureSaveFeedback,
 }: {
   section: SettingsSection
   setSection: (s: SettingsSection) => void
@@ -73,6 +74,9 @@ export function ServerSettings({
   serverName: string
   serverIcon?: string | null
   isAdmin?: boolean
+  isOwner?: boolean
+  myRole?: Role
+  currentUserId?: string
   members: Member[]
   membersLoading?: boolean
   membersKnown?: boolean
@@ -93,8 +97,6 @@ export function ServerSettings({
   onUploadIcon?: () => void
   editor: ServerSettingsEditor
   captureSaveFeedback: () => () => void
-  notifLevel?: string
-  onSetNotifLevel?: (l: string) => void
 }) {
   const [confirmDelete, setConfirmDelete] = useAtom(useCreateAtom(false))
   const standaloneCloseGuard = useUnsavedCloseGuard({
@@ -103,6 +105,8 @@ export function ServerSettings({
     onClose,
   })
   const visibleSection = section === "channels" && !isAdmin ? "overview" : section
+  const actorRole: Role = myRole ?? (isOwner ? ROLES.OWNER : isAdmin ? ROLES.ADMIN : ROLES.MEMBER)
+  const canDeleteServer = isOwner && Boolean(onDeleteServer)
 
   // Invites are low-frequency, admin-only panel data. Fetch them only when
   // their tab is open, never on settings mount or via WS.
@@ -116,19 +120,20 @@ export function ServerSettings({
     { value: "members", label: "Members", icon: Users },
     ...(isAdmin ? [{ value: "channels" as const, label: "Channels", icon: Hash }] : []),
     { value: "invites", label: "Invites", icon: Link2 },
-    { value: "notifications", label: "Notifications", icon: Bell },
   ]
   return (
     <>
-      <ConfirmDialog
-        open={confirmDelete}
-        onOpenChange={setConfirmDelete}
-        title={`Delete "${serverName}"?`}
-        description="This cannot be undone. All channels, messages, and members will be permanently removed."
-        confirmLabel="Delete Server"
-        confirmVariant="destructive"
-        onConfirm={() => { setConfirmDelete(false); onDeleteServer?.() }}
-      />
+      {canDeleteServer && (
+        <ConfirmDialog
+          open={confirmDelete}
+          onOpenChange={setConfirmDelete}
+          title={`Delete "${serverName}"?`}
+          description="This cannot be undone. All channels, messages, and members will be permanently removed."
+          confirmLabel="Delete Server"
+          confirmVariant="destructive"
+          onConfirm={() => { setConfirmDelete(false); onDeleteServer?.() }}
+        />
+      )}
       <SettingsShell
         value={visibleSection}
         onValueChange={setSection}
@@ -137,14 +142,13 @@ export function ServerSettings({
         tabs={nav}
         onClose={guardClose ? () => standaloneCloseGuard.requestClose() : onClose}
       >
-        <SettingsShellPanel value="overview"><SettingsOverview key={serverId} serverId={serverId} serverIcon={serverIcon} onUploadIcon={onUploadIcon} editor={editor} captureSaveFeedback={captureSaveFeedback} onRequestDelete={() => setConfirmDelete(true)} /></SettingsShellPanel>
+        <SettingsShellPanel value="overview"><SettingsOverview key={serverId} serverId={serverId} serverIcon={serverIcon} onUploadIcon={onUploadIcon} editor={editor} captureSaveFeedback={captureSaveFeedback} onRequestDelete={canDeleteServer ? () => setConfirmDelete(true) : undefined} /></SettingsShellPanel>
         {isAdmin && section === "channels" && <SettingsShellPanel value="channels" fill><ServerSettingsChannels key={serverId} serverId={serverId} /></SettingsShellPanel>}
-        <SettingsShellPanel value="members" className="h-full"><SettingsMembers members={members} loading={membersLoading} known={membersKnown} failed={membersFailed} retrying={membersRefreshing} onRetry={onRetryMembers} loadingMore={membersLoadingMore} hasMore={membersHasMore} total={membersTotal} onLoadMore={onLoadMoreMembers} onSearch={onSearchMembers} onOpenProfile={onOpenProfile} onKickMember={onKickMember} onSetRole={onSetRole} /></SettingsShellPanel>
+        <SettingsShellPanel value="members" className="h-full"><SettingsMembers members={members} myRole={actorRole} currentUserId={currentUserId} loading={membersLoading} known={membersKnown} failed={membersFailed} retrying={membersRefreshing} onRetry={onRetryMembers} loadingMore={membersLoadingMore} hasMore={membersHasMore} total={membersTotal} onLoadMore={onLoadMoreMembers} onSearch={onSearchMembers} onOpenProfile={onOpenProfile} onKickMember={onKickMember} onSetRole={onSetRole} /></SettingsShellPanel>
         <SettingsShellPanel value="invites" fill>{invitesFailed && invites.length === 0 ? <ConversationResolutionErrorFrame as="div" title="Could not load invites." retrying={invitesFetching} onRetry={() => { void retryInvites() }} /> : <>
           {(invitesQuery.refreshFailed || invitesFailed) && <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground"><span>Could not {invitesKnown ? "refresh" : "load"} invites.</span><Button variant="ghost" size="sm" disabled={invitesFetching} onClick={() => { void retryInvites() }}>Retry</Button></div>}
           <SettingsInvites invites={invites} loading={invitesLoading} onRevokeInvite={invitesQuery.observed && onRevokeInvite ? code => { if (invitesQuery.isCurrentRead()) onRevokeInvite(code) } : undefined} onCopyInvite={invitesQuery.observed && onCopyInvite ? code => { if (invitesQuery.isCurrentRead()) onCopyInvite(code) } : undefined} />
         </>}</SettingsShellPanel>
-        <SettingsShellPanel value="notifications"><SettingsNotifications serverId={serverId} level={notifLevel} onSetLevel={onSetNotifLevel} /></SettingsShellPanel>
       </SettingsShell>
       {guardClose && (editor.dirty || standaloneCloseGuard.confirmOpen) ? (
         <UnsavedChangesDialog
@@ -212,23 +216,27 @@ function SettingsOverview({ serverId, serverIcon, onUploadIcon, editor, captureS
         </div>
       </section>
 
-      <section className="space-y-4">
-        <h2 className="text-base font-medium tracking-tight text-destructive">Danger Zone</h2>
-        {/* Unframed — the red heading + destructive button carry the signal;
-            the extra border/box just added weight. */}
-        <p className="text-sm leading-6 text-muted-foreground">
-          Deleting this server is permanent and cannot be undone. All channels, messages, and members will be permanently removed.
-        </p>
-        <Button variant="destructive" onClick={onRequestDelete}><Trash2 className="size-4" /> Delete Server</Button>
-      </section>
+      {onRequestDelete && (
+        <section className="space-y-4">
+          <h2 className="text-base font-medium tracking-tight text-destructive">Danger Zone</h2>
+          {/* Unframed — the red heading + destructive button carry the signal;
+              the extra border/box just added weight. */}
+          <p className="text-sm leading-6 text-muted-foreground">
+            Deleting this server is permanent and cannot be undone. All channels, messages, and members will be permanently removed.
+          </p>
+          <Button variant="destructive" onClick={onRequestDelete}><Trash2 className="size-4" /> Delete Server</Button>
+        </section>
+      )}
     </div>
   )
 }
 
 const SETTINGS_ROW_HEIGHT = 68
 
-export function SettingsMembers({ members, loading, known, failed, retrying, onRetry, loadingMore, hasMore, total, onLoadMore, onSearch, onOpenProfile, onKickMember, onSetRole }: {
+export function SettingsMembers({ members, myRole = ROLES.OWNER, currentUserId, loading, known, failed, retrying, onRetry, loadingMore, hasMore, total, onLoadMore, onSearch, onOpenProfile, onKickMember, onSetRole }: {
   members: Member[]
+  myRole?: Role
+  currentUserId?: string
   loading?: boolean
   known: boolean
   failed?: boolean
@@ -299,7 +307,14 @@ export function SettingsMembers({ members, loading, known, failed, retrying, onR
           items={members}
           virtualizer={rowVirtualizer}
           rowRole="listitem"
-          renderItem={(m) => (
+          renderItem={(m) => {
+            const canManageTarget = canManageServerMember({
+              actorRole: myRole,
+              targetRole: m.role,
+              actorUserId: currentUserId,
+              targetUserId: m.userId,
+            })
+            return (
             <div className="pb-2">
               <div className="flex items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-accent/40">
                 <button onClick={(e) => onOpenProfile?.(m.name, e, undefined, m.userId)} className="grid size-11 shrink-0 place-items-center rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:size-8">
@@ -309,8 +324,8 @@ export function SettingsMembers({ members, loading, known, failed, retrying, onR
                   <div className="truncate text-[15px] font-medium">{m.name}</div>
                   <div className="text-xs text-muted-foreground">{capitalize(m.role)}</div>
                 </div>
-                {isServerOwner(m.role) ? (
-                  <Badge variant="secondary" className="gap-1"><Shield className="size-3.5" /> Owner</Badge>
+                {!canManageTarget ? (
+                  <Badge variant="secondary" className="gap-1"><Shield className="size-3.5" /> {capitalize(m.role)}</Badge>
                 ) : (
                   <DropdownMenu>
                     <DropdownMenuTrigger
@@ -333,12 +348,13 @@ export function SettingsMembers({ members, loading, known, failed, retrying, onR
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}
-                {m.role !== "owner" && (
+                {canManageTarget && (
                   <IconButton disabled={!onKickMember} variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" tooltip="Remove member" onClick={() => setRemovingMember(m)}><Trash2 className="size-4" /></IconButton>
                 )}
               </div>
             </div>
-          )}
+            )
+          }}
         />
         {hasMore && (
           <div ref={sentinelRef} className="py-2">
@@ -412,7 +428,17 @@ function SettingsInvites({ invites, loading, onRevokeInvite, onCopyInvite }: {
   )
 }
 
-export function SettingsNotifications({ serverId, level, onSetLevel }: { serverId: string; level?: string; onSetLevel?: (l: string) => void }) {
+export function SettingsNotifications({
+  serverId,
+  level,
+  onSetLevel,
+  showDescription = true,
+}: {
+  serverId: string
+  level?: string
+  onSetLevel?: (l: string) => void
+  showDescription?: boolean
+}) {
   const { bots } = useBots()
   const [botId, setBotId] = useAtom(useCreateAtom<string | null>(null))
   const botSetting = useBotNotificationSetting(botId, { kind: "server", id: serverId })
@@ -457,9 +483,11 @@ export function SettingsNotifications({ serverId, level, onSetLevel }: { serverI
   }
   return (
     <div className="w-full space-y-2">
-      <div className="mb-3 text-sm text-muted-foreground">
-        {botId ? `When ${botDisplayName} wakes up in this server` : "Default notifications for this server"}
-      </div>
+      {(showDescription || botId) && (
+        <div className="mb-3 text-sm text-muted-foreground">
+          {botId ? `When ${botDisplayName} wakes up in this server` : "Your personal alerts for this server. Other members manage their own notifications."}
+        </div>
+      )}
       {bots.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-1" aria-label="Notification actor">
           <Button size="sm" variant={botId === null ? "secondary" : "ghost"} onClick={() => setBotId(null)}>You</Button>
@@ -471,7 +499,7 @@ export function SettingsNotifications({ serverId, level, onSetLevel }: { serverI
       {botId && botSetting.isError && (
         <ConversationResolutionErrorFrame as="div" title={botSetting.forbidden ? "This bot cannot access this server." : "Could not refresh bot notifications."} retrying={botSetting.isFetching} onRetry={() => { void botSetting.refetch() }} />
       )}
-      <RadioGroup value={selectedLevel} aria-label="Default server notifications" onValueChange={(value) => {
+      <RadioGroup value={selectedLevel} aria-label={botId ? `Notifications for ${botDisplayName}` : "Your server notifications"} onValueChange={(value) => {
         const choice = levels.find((item) => item.value === value)
         if (choice) update(choice.value, choice.raw)
       }}>

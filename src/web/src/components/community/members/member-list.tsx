@@ -31,6 +31,7 @@ import type { MemberManageContext } from "@/components/community/members/member-
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import {
   canManageServer,
+  canManageServerMember,
   isPresenceOffline,
   isPresenceOnline,
   isServerOwner,
@@ -183,6 +184,7 @@ export function MemberList({
   onAddMember,
   manageContext,
   myRole,
+  currentUserId,
   onOpenProfile,
   onSetRole,
   onKick,
@@ -211,6 +213,7 @@ export function MemberList({
   // Role/Kick menu. Presence of this prop switches the row menu.
   manageContext?: MemberManageContext
   myRole?: Role
+  currentUserId?: string
   onOpenProfile?: OpenProfile
   onSetRole?: (memberId: string, role: Role) => void
   onKick?: (memberId: string, assert?: ActiveViewGuard) => Promise<unknown> | void
@@ -386,6 +389,8 @@ export function MemberList({
                 <MemberRow
                   mem={item.member}
                   canManage={canManage}
+                  myRole={myRole}
+                  currentUserId={currentUserId}
                   showDiscriminator={duplicateNames.has(item.member.name.toLowerCase())}
                   onOpenProfile={onOpenProfile}
                   onSetRole={onSetRole}
@@ -417,16 +422,33 @@ export function MemberList({
   )
 }
 
-// True when the row has at least one right-click action (role change / kick). Owners
-// can't be managed, so their row — and any row for a non-manager — skips the ContextMenu
-// wrapper rather than opening an empty popover strip.
-export function hasMemberMenu(canManage: boolean, role: Role) {
-  return canManage && role !== "owner"
+// True when the row has at least one right-click action (role change / kick).
+// Enforces the server role hierarchy: non-managers, self, owners, and peer admins
+// (when the viewer is not the owner) skip the ContextMenu wrapper rather than
+// exposing actions the server will reject.
+export function hasMemberMenu(
+  canManage: boolean,
+  role: Role,
+  actor?: { role?: Role; userId?: string },
+  targetUserId?: string,
+) {
+  if (!canManage) return false
+  if (actor) {
+    return canManageServerMember({
+      actorRole: actor.role ?? ROLES.OWNER,
+      targetRole: role,
+      actorUserId: actor.userId,
+      targetUserId,
+    })
+  }
+  return role !== "owner"
 }
 
 function MemberRow({
   mem,
   canManage,
+  myRole,
+  currentUserId,
   showDiscriminator,
   onOpenProfile,
   onSetRole,
@@ -436,6 +458,8 @@ function MemberRow({
 }: {
   mem: Member
   canManage: boolean
+  myRole?: Role
+  currentUserId?: string
   // True when another member currently in the list shares this name
   // (case-insensitive) — mirrors the @-mention popover's disambiguation
   // rule (see `rankMentionItems`) so the two surfaces agree on when a
@@ -512,7 +536,7 @@ function MemberRow({
     )
   }
 
-  if (!hasMemberMenu(canManage && !!(onSetRole || onKick), mem.role)) return button
+  if (!hasMemberMenu(canManage && !!(onSetRole || onKick), mem.role, { role: myRole, userId: currentUserId }, mem.userId)) return button
   return (
     <ContextMenu>
       <ContextMenuTrigger render={button} />

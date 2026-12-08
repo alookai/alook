@@ -74,6 +74,18 @@ describe("hasMemberMenu", () => {
     expect(hasMemberMenu(true, "member")).toBe(true)
     expect(hasMemberMenu(true, "admin")).toBe(true)
   })
+
+  it("enforces role hierarchy and excludes self when actor context is provided", () => {
+    // Admin cannot manage self, peer admin, or owner — only members.
+    expect(hasMemberMenu(true, "admin", { role: "admin", userId: "u_admin" }, "u_admin")).toBe(false)
+    expect(hasMemberMenu(true, "admin", { role: "admin", userId: "u_admin" }, "u_admin2")).toBe(false)
+    expect(hasMemberMenu(true, "owner", { role: "admin", userId: "u_admin" }, "u_owner")).toBe(false)
+    expect(hasMemberMenu(true, "member", { role: "admin", userId: "u_admin" }, "u_mem")).toBe(true)
+    // Owner can manage admins and members, but not self/owner.
+    expect(hasMemberMenu(true, "owner", { role: "owner", userId: "u_owner" }, "u_owner")).toBe(false)
+    expect(hasMemberMenu(true, "admin", { role: "owner", userId: "u_owner" }, "u_admin")).toBe(true)
+    expect(hasMemberMenu(true, "member", { role: "owner", userId: "u_owner" }, "u_mem")).toBe(true)
+  })
 })
 
 describe("member action identity contract", () => {

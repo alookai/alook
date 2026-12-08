@@ -59,6 +59,7 @@ export function ShellFrame(props: ShellFrameProps) {
     extraDialogs,
     onOpenActiveServerSettings,
     onOpenActiveServerInvite,
+    onOpenActiveServerNotifications,
     ownerDeleteRouteScope,
   } = props
   const notificationConsumer = useRef<NativeNotificationConversationConsumer | null>(null)
@@ -162,6 +163,7 @@ const [committedFrame, setCommittedFrame] = useAtom(useCreateAtom(initialCommitt
     projectedActiveServerId,
     onOpenActiveServerSettings,
     onOpenActiveServerInvite,
+    onOpenActiveServerNotifications,
     accountId: currentUser.id,
   })
   const profile = useShellProfileController({

@@ -54,6 +54,7 @@ export type CommunityPanelProps = {
   onSetRole?: (memberId: string, role: Role) => void
   onKickMember?: (memberId: string) => Promise<unknown> | void
   myRole?: Role
+  currentUserId?: string
   onJumpToMessage?: (seq: number) => void
 }
 
@@ -142,6 +143,7 @@ function renderCommunityPanelBody({
   onSetRole,
   onKickMember,
   myRole,
+  currentUserId,
   onJumpToMessage,
 }: CommunityPanelProps, profilesByUserId: ReadonlyMap<string, CommunityProfile>) {
   if (kind === "members") {
@@ -162,6 +164,7 @@ function renderCommunityPanelBody({
         onAddMember={onAddMember}
         manageContext={manageContext}
         myRole={myRole}
+        currentUserId={currentUserId}
         onOpenProfile={onOpenProfile}
         onSetRole={onSetRole}
         onKick={onKickMember}

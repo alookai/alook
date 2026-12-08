@@ -115,6 +115,48 @@ describe("PATCH /api/community/servers/[id]/members/[memberId]", () => {
     expect(mockUpdateRole).not.toHaveBeenCalled()
   })
 
+  it("returns 403 when an admin tries to demote another admin (prevents demote-then-kick escalation)", async () => {
+    mockGetMemberById.mockResolvedValue({
+      id: "mem_target",
+      serverId: "srv_1",
+      userId: "u_other_admin",
+      role: "admin",
+      userName: "Other Admin",
+      userEmail: "a2@x.com",
+      userImage: null,
+    })
+    const res = await PATCH(patchReq({ role: "member" }), ctx)
+    expect(res.status).toBe(403)
+    expect(mockUpdateRole).not.toHaveBeenCalled()
+  })
+
+  it("allows the owner to demote an admin to member", async () => {
+    mockGetMember.mockResolvedValue({
+      id: "mem_owner",
+      serverId: "srv_1",
+      userId: "u_admin",
+      role: "owner",
+    })
+    mockGetMemberById.mockResolvedValue({
+      id: "mem_target",
+      serverId: "srv_1",
+      userId: "u_other_admin",
+      role: "admin",
+      userName: "Other Admin",
+      userEmail: "a2@x.com",
+      userImage: null,
+    })
+    mockUpdateRole.mockResolvedValue({
+      id: "mem_target",
+      serverId: "srv_1",
+      userId: "u_other_admin",
+      role: "member",
+    })
+    const res = await PATCH(patchReq({ role: "member" }), ctx)
+    expect(res.status).toBe(200)
+    expect(mockUpdateRole).toHaveBeenCalledWith(expect.anything(), "mem_target", "member")
+  })
+
   it("returns 400 when caller tries to change their own role (self-guard fires before getMemberById)", async () => {
     // Caller row: same id as the target param
     mockGetMember.mockResolvedValue({

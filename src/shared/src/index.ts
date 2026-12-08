@@ -471,6 +471,7 @@ export {
 } from "./lib/community-notification-copy";
 export {
   canManageServer,
+  canManageServerMember,
   isServerOwner,
   canSeePrivateChannel,
   isAssignableRole,
