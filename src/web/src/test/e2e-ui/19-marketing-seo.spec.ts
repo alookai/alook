@@ -422,7 +422,7 @@ for (const width of [1440, 390]) {
     await expect.poll(contactLayout).toEqual(direct)
     await page.goto("/pricing")
     const contact = page.getByRole("link", { name: "Contact us", exact: true })
-    await expect(page.getByRole("heading", { name: "Free", exact: true }).locator("..").getByRole("button")).not.toHaveText("Loading…")
+    await expect(page.getByRole("heading", { name: "Free", exact: true }).locator("..").getByRole("button")).toBeEnabled()
     await expect(contact).toBeInViewport()
     await expect(async () => {
       const box = await contact.boundingBox()
@@ -460,7 +460,8 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("main").getByRole("alert")).toContainText("Couldn't load plans")
       const freeButton = page.getByRole("heading", { name: "Free", exact: true }).locator("..").getByRole("button")
       await expect(freeButton).toBeDisabled()
-      await expect(freeButton).toHaveText("Loading…")
+      await expect(freeButton).toHaveText("Start free")
+      await expect(freeButton).toHaveAttribute("aria-busy", "true")
       await expect(contact).toBeInViewport()
       await expect.poll(() => sessionCaptured).toBe(true)
       expect(sessionStatus).toBe(200)
@@ -470,7 +471,9 @@ for (const width of [1440, 390]) {
       await contact.focus()
       expect(await originalContact.evaluate(node => node === document.activeElement)).toBe(true)
       releaseSession()
-      await expect(freeButton).not.toHaveText("Loading…")
+      await expect(freeButton).not.toHaveAttribute("aria-busy")
+      await expect(freeButton).toHaveText("Start free")
+      await expect(freeButton).toBeDisabled()
       expect(await originalContact.evaluate(node => node.isConnected)).toBe(true)
       expect(await contact.evaluate((node, original) => node === original, originalContact)).toBe(true)
       expect(await originalContact.evaluate(node => node === document.activeElement)).toBe(true)
@@ -838,5 +841,49 @@ test("homepage initial scrollY=0 load stays within deterministic network and tra
       cdp.off("Network.requestWillBeSent", onRequest)
       cdp.off("Network.loadingFinished", onFinished)
     }
+  }
+})
+
+test("homepage hero trust strip and interactive demo typing indicator keep clean non-overlapping geometry", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport)
+    await page.goto("/")
+
+    const trustStrip = page.getByText("Keep your existing Claude Code, Codex & Cursor · Runs locally on your machine · Free to start")
+    await expect(trustStrip).toBeVisible()
+    const trustBox = await trustStrip.boundingBox()
+    expect(trustBox).not.toBeNull()
+    expect(trustBox!.y + trustBox!.height).toBeLessThanOrEqual(viewport.height)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width)
+
+    const workspace = page.locator("#workspace")
+    await workspace.scrollIntoViewIfNeeded()
+    const demoFrame = page.frameLocator("#workspace iframe")
+    const accessorySlot = demoFrame.locator('[data-slot="community-composer-accessory-slot"]')
+    if (viewport.width < 640) {
+      await demoFrame.getByRole("button", { name: /general/i }).first().click()
+    }
+    await expect(accessorySlot).toBeVisible({ timeout: 15_000 })
+    await expect(accessorySlot).toContainText("Alli")
+
+    const overlap = await demoFrame.locator('[data-slot="community-conversation-surface"]').evaluate((surface) => {
+      const slot = surface.querySelector<HTMLElement>('[data-slot="community-composer-accessory-slot"]')
+      const scrollViewport = surface.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')
+      if (!slot || !scrollViewport) return null
+      const slotRect = slot.getBoundingClientRect()
+      const viewportRect = scrollViewport.getBoundingClientRect()
+      return {
+        slotTop: slotRect.top,
+        viewportBottom: viewportRect.bottom,
+        slotPosition: getComputedStyle(slot).position,
+      }
+    })
+    expect(overlap).not.toBeNull()
+    expect(overlap!.slotPosition).toBe("static")
+    expect(overlap!.viewportBottom).toBeLessThanOrEqual(overlap!.slotTop + 1)
   }
 })

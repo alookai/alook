@@ -4,7 +4,7 @@ import PricingClient from "./pricing-client"
 export const metadata = buildPublicPageMetadata({
   title: "Pricing — Free, Studio & House Plans — Alook",
   description:
-    "Compare Alook Free, Studio, and House plans for active bots and online machines. Bring your own AI models and agent runtimes.",
+    "Compare Alook Free, Studio, and House plans for your bots and machines. No model markup — bring your existing Claude Code, Codex, or Cursor subscriptions.",
   path: "/pricing",
 });
 

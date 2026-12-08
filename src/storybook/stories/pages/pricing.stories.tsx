@@ -12,7 +12,7 @@ const catalog: PublicPricing = {
   ],
 }
 function PricingExample({ state = "ready" }: { state?: "ready" | "loading" | "error" }) {
-  const controller: PricingController = { catalog: state === "ready" ? catalog : undefined, offer: (plan) => state === "ready" ? catalog.offers.find((offer) => offer.plan.id === plan) : undefined, disabled: () => state !== "ready", label: () => state === "loading" ? "Loading…" : "Choose plan", choose: fn(), message: "Local preview data; amounts are examples.", error: state === "error" ? "Could not load plans." : null, retry: fn() }
+  const controller: PricingController = { catalog: state === "ready" ? catalog : undefined, offer: (plan) => state === "ready" ? catalog.offers.find((offer) => offer.plan.id === plan) : undefined, busy: state === "loading", disabled: () => state !== "ready", label: (plan) => plan === "free" ? "Start free" : `Choose ${plan === "studio" ? "Studio" : "House"}`, choose: fn(), message: "Local preview data; amounts are examples.", error: state === "error" ? "Could not load plans." : null, retry: fn() }
   return <PricingFrame><PricingDetails controller={controller} /></PricingFrame>
 }
 const meta = { title: "Web/Pages/Pricing", component: PricingExample, tags: ["autodocs", "ai-generated"], parameters: { layout: "fullscreen" }, args: { state: "ready" }, argTypes: { state: { control: "select", options: ["ready", "loading", "error"] } } } satisfies Meta<typeof PricingExample>

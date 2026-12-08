@@ -136,6 +136,7 @@ export function LandingPageShell({
         showMobileDesktopHint={false}
         primaryCtaLabel={ctaLabel}
         secondaryCta={secondaryCta}
+        ctaFootnote={hero ? undefined : LANDING_HERO.trustStrip}
         testId="landing-hero"
         highlightPrimaryCta
         artworkDecoration={<PaperFlurry />}

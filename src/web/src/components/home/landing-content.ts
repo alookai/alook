@@ -17,6 +17,7 @@ export const LANDING_HERO = {
   loggedOutCta: "Get started",
   loggedInCta: "Open Alook",
   secondaryCta: "View on GitHub",
+  trustStrip: "Keep your existing Claude Code, Codex & Cursor · Runs locally on your machine · Free to start",
 } as const
 
 export type LandingValue = {

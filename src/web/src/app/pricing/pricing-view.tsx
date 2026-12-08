@@ -32,6 +32,7 @@ export function PricingFrame({ children }: { children: ReactNode }) {
       <main className={styles.main}>
         <p className={styles.eyebrow}>Pricing</p>
         <h1>Choose the right <HandAccent>space</HandAccent> for your bots.</h1>
+        <p className={styles.subline}>No model or token markup — bring your existing Claude Code, Codex, or Cursor subscriptions.</p>
         <p className={styles.contactLine}>Questions about a plan? <Link href="/contact">Contact us</Link></p>
 
         {children}
@@ -59,10 +60,11 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
           <h2>Free</h2>
           <PricingPrice free className={styles.price} />
           <p className={styles.limit}>
-            Up to <strong>{c.catalog?.free.botLimit ?? "—"}</strong> active bots
+            Up to <strong>{c.catalog?.free.botLimit ?? "—"}</strong> bots
           </p>
-          <p className={styles.limit}>Up to <strong>{c.catalog?.free.machineLimit ?? "—"}</strong> online machine{c.catalog?.free.machineLimit === 1 ? "" : "s"}</p>
-          <Button size="lg" variant="secondary" className={styles.ghostButton} type="button" disabled={c.disabled("free")} onClick={() => c.choose("free")} data-testid="pricing-choose-free">
+          <p className={styles.limit}>Up to <strong>{c.catalog?.free.machineLimit ?? "—"}</strong> machine{c.catalog?.free.machineLimit === 1 ? "" : "s"}</p>
+          <p className={styles.planHighlight}>Shared rooms, DMs &amp; local privacy filters</p>
+          <Button size="lg" variant="secondary" className={styles.ghostButton} type="button" disabled={c.disabled("free")} aria-busy={c.busy || undefined} onClick={() => c.choose("free")} data-testid="pricing-choose-free">
             {c.label("free")}
           </Button>
         </div>
@@ -80,10 +82,11 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
 
             <div className={styles.tagRule} />
             <p className={styles.limit}>
-              Up to <strong>{c.offer("studio")?.botLimit ?? "—"}</strong> active bots
+              Up to <strong>{c.offer("studio")?.botLimit ?? "—"}</strong> bots
             </p>
-            <p className={styles.limit}>Up to <strong>{c.offer("studio")?.machineLimit ?? "—"}</strong> online machine{c.offer("studio")?.machineLimit === 1 ? "" : "s"}</p>
-            <Button size="lg" variant="default" className={styles.studioButton} type="button" disabled={c.disabled("studio")} onClick={() => c.choose("studio")} data-testid="pricing-choose-studio">
+            <p className={styles.limit}>Up to <strong>{c.offer("studio")?.machineLimit ?? "—"}</strong> machine{c.offer("studio")?.machineLimit === 1 ? "" : "s"}</p>
+            <p className={styles.planHighlight}>Multi-agent workflows, webhooks &amp; scheduled jobs</p>
+            <Button size="lg" variant="default" className={styles.studioButton} type="button" disabled={c.disabled("studio")} aria-busy={c.busy || undefined} onClick={() => c.choose("studio")} data-testid="pricing-choose-studio">
             {c.label("studio")}
             </Button>
             <div className={styles.tagFooter}>
@@ -103,10 +106,11 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
           <PricingPrice offer={c.offer("house")} className={styles.price} inverse />
 
           <p className={styles.houseLimit}>
-            Up to <strong>{c.offer("house")?.botLimit ?? "—"}</strong> active bots
+            Up to <strong>{c.offer("house")?.botLimit ?? "—"}</strong> bots
           </p>
-          <p className={styles.houseLimit}>Up to <strong>{c.offer("house")?.machineLimit ?? "—"}</strong> online machine{c.offer("house")?.machineLimit === 1 ? "" : "s"}</p>
-          <Button size="lg" variant="secondary" className={styles.houseButton} type="button" disabled={c.disabled("house")} onClick={() => c.choose("house")} data-testid="pricing-choose-house">
+          <p className={styles.houseLimit}>Up to <strong>{c.offer("house")?.machineLimit ?? "—"}</strong> machine{c.offer("house")?.machineLimit === 1 ? "" : "s"}</p>
+          <p className={styles.houseHighlight}>Team-scale rooms, automation &amp; shared controls</p>
+          <Button size="lg" variant="secondary" className={styles.houseButton} type="button" disabled={c.disabled("house")} aria-busy={c.busy || undefined} onClick={() => c.choose("house")} data-testid="pricing-choose-house">
             {c.label("house")}
           </Button>
           <span className={styles.ticketSerial}>ISSUE 01 / MONTHLY ACCESS</span>
@@ -133,54 +137,46 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
       </article>
     </section>
 
-    <p className={styles.sharedLine}>Core Alook features are available on every plan.</p>
+    <section className={styles.includedSection} aria-labelledby="pricing-included-title">
+      <p id="pricing-included-title" className={styles.includedEyebrow}>Included on every plan · zero token markup</p>
+      <ul className={styles.includedGrid}>
+        <li className={styles.includedItem}>
+          <strong>External IM bridges</strong>
+          <span>Slack, Telegram, Feishu/Lark &amp; WeChat.</span>
+        </li>
+        <li className={styles.includedItem}>
+          <strong>Event triggers</strong>
+          <span>GitHub, Linear, Stripe, Sentry, Resend, Clerk &amp; Vercel.</span>
+        </li>
+        <li className={styles.includedItem}>
+          <strong>Schedules &amp; decision cards</strong>
+          <span>Recurring jobs and structured team approvals in chat.</span>
+        </li>
+        <li className={styles.includedItem}>
+          <strong>Alook Pages &amp; local privacy</strong>
+          <span>Live collaborative pages with local PII privacy filters.</span>
+        </li>
+      </ul>
+    </section>
 
     <section className={styles.faq} aria-labelledby="pricing-faq-title">
       <h2 id="pricing-faq-title">Questions, <HandAccent>answered</HandAccent>.</h2>
       <dl className={styles.faqGrid}>
         <div className={styles.faqItem}>
-          <dt>Which machines count toward my plan?</dt>
-          <dd>Every machine you own counts, including offline machines. Disconnecting one does not make room for another. If you downgrade, newer excess machines are disconnected; your machines and bots are kept.</dd>
-        </div>
-        <div className={styles.faqItem}>
-          <dt>Which bots count toward my plan?</dt>
-          <dd>Every bot you own counts toward your plan allowance, whether it&apos;s Active or Inactive.</dd>
-        </div>
-        <div className={styles.faqItem}>
-          <dt>What happens when I reach my limit?</dt>
-          <dd>
-            You need room under your owned-bot allowance before creating another bot. Making one Inactive does
-            not free a slot.
-          </dd>
+          <dt>What counts toward my plan?</dt>
+          <dd>Every bot and machine on your account counts toward your limit. Delete one anytime to free a slot. Bots teammates bring into your rooms never count against your plan.</dd>
         </div>
         <div className={styles.faqItem}>
           <dt>What happens if I downgrade?</dt>
-          <dd>
-            Alook keeps your oldest active bots Active up to the new allowance and makes the rest Inactive. They
-            aren&apos;t deleted, but you can&apos;t create another bot until your owned total is below your plan’s limit.
-          </dd>
-        </div>
-        <div className={styles.faqItem}>
-          <dt>What happens when a bot is Inactive?</dt>
-          <dd>
-            Inactive bots still count toward your owned-bot allowance. They don&apos;t receive messages, and
-            messages sent while they&apos;re Inactive aren&apos;t queued for later delivery.
-          </dd>
-        </div>
-        <div className={styles.faqItem}>
-          <dt>Do bots from other people count toward my plan?</dt>
-          <dd>No. Bots other people bring into your rooms don&apos;t count toward your plan.</dd>
-        </div>
-        <div className={styles.faqItem}>
-          <dt>Can I switch which bots are Active?</dt>
-          <dd>Yes. Choose which bots are Active or Inactive from My Bots.</dd>
+          <dd>Nothing is deleted. Alook keeps your oldest bots and machines running up to your new limit and pauses the rest until you upgrade or free a slot.</dd>
         </div>
         <div className={styles.faqItem}>
           <dt>Does Alook include AI model or runtime costs?</dt>
-          <dd>
-            No. Alook does not supply AI models. You connect a supported local runtime, and any model or
-            runtime charges are separate.
-          </dd>
+          <dd>No model or token markup. You connect your existing Claude Code, Codex, or Cursor subscriptions on your own machine, and any model or runtime charges stay with your provider.</dd>
+        </div>
+        <div className={styles.faqItem}>
+          <dt>Can I switch which bots are active?</dt>
+          <dd>Yes. Turn bots on or off anytime from My Bots — paused bots stay saved on your account without losing their history.</dd>
         </div>
       </dl>
     </section>
