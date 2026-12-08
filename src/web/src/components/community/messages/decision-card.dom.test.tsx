@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs"
+import { dirname, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { act, fireEvent, render } from "@/test/react-dom-harness"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeAll, describe, expect, it, vi } from "vitest"
@@ -553,6 +556,65 @@ describe("DecisionCard", () => {
       "Pick rollout details: Today",
       expect.any(String),
     )
+    view.unmount()
+  })
+
+  it("renders the sliding TabsIndicator before TabsTrigger buttons with explicit stacking order and safe 2D translate in Technostalgia CSS", () => {
+    const view = render(
+      <DecisionCard
+        embedded
+        card={sampleCard()}
+        messageId="m_tabs_layer"
+        authorId="bot_evan"
+        viewerUserId="u_gus"
+        onSubmit={async () => ({ replyToId: "m_tabs_layer" })}
+      />,
+    )
+
+    const tabsList = view.container.querySelector<HTMLElement>('[data-slot="tabs-list"]')!
+    expect(tabsList).not.toBeNull()
+    const directSlots = Array.from(tabsList.children).map((child) => child.getAttribute("data-slot"))
+    expect(directSlots).toEqual(["tabs-indicator", "tabs-trigger", "tabs-trigger"])
+
+    const indicator = tabsList.querySelector<HTMLElement>('[data-slot="tabs-indicator"]')!
+    expect(indicator.className).toContain("pointer-events-none")
+    expect(indicator.className).toContain("z-0")
+
+    const timingTab = view.getByTestId(tid.decisionCardTab("timing"))
+    const targetsTab = view.getByTestId(tid.decisionCardTab("targets"))
+    for (const tab of [timingTab, targetsTab]) {
+      expect(tab.className).toContain("relative")
+      expect(tab.className).toContain("z-1")
+    }
+
+    // Switching tabs preserves indicator-before-trigger DOM order and trigger stacking classes
+    fireEvent.click(targetsTab)
+    expect(Array.from(tabsList.children).map((child) => child.getAttribute("data-slot"))).toEqual([
+      "tabs-indicator",
+      "tabs-trigger",
+      "tabs-trigger",
+    ])
+    expect(targetsTab).toHaveAttribute("data-active")
+
+    const technostalgiaCss = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "../../brand/technostalgia.module.css"),
+      "utf8",
+    )
+    const indicatorBlock = technostalgiaCss.match(/\.theme \[data-slot="tabs-indicator"\]\s*\{([^}]*)\}/)?.[1] ?? ""
+    expect(indicatorBlock).toMatch(/position:\s*absolute/)
+    expect(indicatorBlock).toMatch(/z-index:\s*0/)
+    expect(indicatorBlock).toMatch(/transform:\s*translate\(var\(--active-tab-left\),\s*var\(--active-tab-top\)\)/)
+    expect(indicatorBlock).not.toMatch(/translate3d\(/)
+
+    const triggerStackBlock = technostalgiaCss.match(/\.theme \[data-slot="tabs-trigger"\]\s*\{([^}]*z-index:\s*1[^}]*)\}/)?.[1] ?? ""
+    expect(triggerStackBlock).toMatch(/position:\s*relative/)
+    expect(triggerStackBlock).toMatch(/z-index:\s*1/)
+
+    const darkActiveTriggerBlock = technostalgiaCss.match(
+      /\.theme\[data-tn-mode="dark"\] \[data-slot="tabs-trigger"\]\[data-active\],\s*\[data-tn-mode="dark"\] \.theme \[data-slot="tabs-trigger"\]\[data-active\]\s*\{([^}]*color:[^}]*)\}/,
+    )?.[1] ?? ""
+    expect(darkActiveTriggerBlock).toMatch(/color:\s*#f2f5ff/)
+
     view.unmount()
   })
 })

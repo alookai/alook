@@ -33,6 +33,20 @@ const metricsTableMarkdown = [
   "| Month to date | 346 | 22 | 6.36% | $3.93 | $86.43 | 1 | 1.9x |",
 ].join("\n")
 
+const shortOneLineQuoteMarkdown = "> Ship it today."
+
+const shortTwoLineQuoteMarkdown = [
+  "> First short line.",
+  "> Second slightly wider line.",
+].join("  \n")
+
+const shortMultiLineQuoteMarkdown = [
+  "> Line 1",
+  "> Line 2 is slightly wider",
+  "> Line 3 triggers collapse",
+  "> Line 4 reveals on expand",
+].join("  \n")
+
 const longQuoteMarkdown = [
   "> First line of a quoted specification explaining how block actions stay out of the way on both desktop and mobile viewports.",
   "> Second line continuing the rationale for keeping headers, code lines, and quoted prose completely unobstructed.",
@@ -158,6 +172,29 @@ export const Table: Story = {
             </tr>
           </tbody>
         </table>
+      </div>
+    </div>
+  ),
+}
+
+export const Blockquotes: Story = {
+  render: () => (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1">
+        <div className="text-xs font-medium text-muted-foreground">Short single-line quote</div>
+        <MessageBody messageId="sb-bq-short-1" text={shortOneLineQuoteMarkdown} />
+      </div>
+      <div className="flex flex-col gap-1">
+        <div className="text-xs font-medium text-muted-foreground">Short two-line quote (no collapse)</div>
+        <MessageBody messageId="sb-bq-short-2" text={shortTwoLineQuoteMarkdown} />
+      </div>
+      <div className="flex flex-col gap-1">
+        <div className="text-xs font-medium text-muted-foreground">Short multi-line quote (3+ lines, collapses with inline toggle)</div>
+        <MessageBody messageId="sb-bq-short-multi" text={shortMultiLineQuoteMarkdown} />
+      </div>
+      <div className="flex flex-col gap-1">
+        <div className="text-xs font-medium text-muted-foreground">Long multi-line quote (wraps at max width)</div>
+        <MessageBody messageId="sb-bq-long" text={longQuoteMarkdown} />
       </div>
     </div>
   ),
