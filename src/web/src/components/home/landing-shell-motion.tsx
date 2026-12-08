@@ -1705,12 +1705,12 @@ function ProviderScene({ snapshot }: { snapshot: SceneSnapshot }) {
       if (!target) return
       const bodyRect = body.getBoundingClientRect()
       const targetRect = target.getBoundingClientRect()
+      const scale = body.offsetHeight > 0 && bodyRect.height > 0 ? bodyRect.height / body.offsetHeight : 1
       body.scrollTo({
         top:
           body.scrollTop +
-          targetRect.top -
-          bodyRect.top -
-          (body.clientHeight - targetRect.height) / 2,
+          (targetRect.top - bodyRect.top) / scale -
+          (body.clientHeight - targetRect.height / scale) / 2,
         behavior: "smooth",
       })
     })

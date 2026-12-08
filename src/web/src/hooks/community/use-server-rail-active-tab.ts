@@ -38,6 +38,9 @@ function measureActiveTab(
   const navRect = nav.getBoundingClientRect()
   if (navRect.height <= 0) return null
 
+  const scaleX = nav.offsetWidth > 0 && navRect.width > 0 ? navRect.width / nav.offsetWidth : 1
+  const scaleY = nav.offsetHeight > 0 && navRect.height > 0 ? navRect.height / nav.offsetHeight : 1
+
   let boxRect = iconBox.getBoundingClientRect()
   let effectiveTop = boxRect.top
 
@@ -51,7 +54,7 @@ function measureActiveTab(
     if (boxRect.height <= 0) {
       boxRect = headerRect
       effectiveTop = headerRect.top
-    } else if (headerRect.height > 0 && boxRect.bottom > drawerRect.bottom + 1) {
+    } else if (headerRect.height > 0 && boxRect.bottom > drawerRect.bottom + scaleY) {
       effectiveTop = Math.min(boxRect.top, Math.max(headerRect.top, drawerRect.bottom - boxRect.height))
     }
   }
@@ -59,16 +62,17 @@ function measureActiveTab(
   if (boxRect.height <= 0) return null
 
   const kind = target.dataset.railActiveTabTarget ?? "server"
-  const top = snapDevicePixel(effectiveTop - navRect.top - TAB_PADDING)
-  const left = snapDevicePixel(Math.max(0, boxRect.left - navRect.left - TAB_PADDING))
-  const height = snapDevicePixel(boxRect.height + TAB_PADDING * 2)
+  const top = snapDevicePixel((effectiveTop - navRect.top) / scaleY - TAB_PADDING)
+  const left = snapDevicePixel(Math.max(0, (boxRect.left - navRect.left) / scaleX - TAB_PADDING))
+  const height = snapDevicePixel(boxRect.height / scaleY + TAB_PADDING * 2)
   const flushTop = kind === "home"
 
   let visible = true
   if (scrollEl && scrollEl.contains(target)) {
     const scrollRect = scrollEl.getBoundingClientRect()
     const effectiveBottom = effectiveTop + boxRect.height
-    visible = effectiveBottom > scrollRect.top + 8 && effectiveTop < scrollRect.bottom - 8
+    const margin = 8 * scaleY
+    visible = effectiveBottom > scrollRect.top + margin && effectiveTop < scrollRect.bottom - margin
   }
 
   return { top, left, height, flushTop, visible, kind }

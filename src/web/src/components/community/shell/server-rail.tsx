@@ -66,7 +66,7 @@ function ServerRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry }) 
       style={{
         left: `${geometry.left}px`,
         height: `${geometry.height}px`,
-        transform: `translate3d(0, ${geometry.top}px, 0)`,
+        transform: `translateY(${geometry.top}px)`,
         opacity: geometry.visible ? 1 : 0,
       }}
     >
@@ -111,7 +111,7 @@ function ServerRailFrame({
       data-alook="server-rail"
       aria-label={ariaLabel}
       aria-hidden={ariaHidden || undefined}
-      className="group/rail relative flex min-h-0 w-14 shrink-0 flex-col items-center overflow-visible pt-3"
+      className="group/rail isolate relative flex min-h-0 w-14 shrink-0 flex-col items-center overflow-visible pt-3"
     >
       {activeTab && <ServerRailActiveTab geometry={activeTab} />}
       <div className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2">

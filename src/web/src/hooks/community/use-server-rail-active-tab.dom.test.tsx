@@ -161,4 +161,68 @@ describe("useServerRailActiveTab", () => {
     })
     expect(latest).toMatchObject({ top: 116, left: 4, height: 48, visible: true, animate: true })
   })
+
+  it("normalizes active-tab geometry back to local CSS pixels inside transform-scaled ancestors", () => {
+    let latest: RailActiveTabGeometry | null = null
+
+    function Harness({ active }: { active: "home" | "s1" }) {
+      const navRef = useRef<HTMLElement>(null)
+      const scrollRef = useRef<HTMLDivElement>(null)
+      latest = useServerRailActiveTab({
+        navRef,
+        scrollRef,
+        activeKey: active,
+      })
+      return (
+        <nav ref={navRef} data-testid="nav">
+          <div data-rail-active-tab-target={active === "home" ? "home" : undefined}>
+            <div data-rail-active-tab-box="" data-testid="box-home" />
+          </div>
+          <div ref={scrollRef} data-testid="scroll">
+            <div data-rail-active-tab-target={active === "s1" ? "server" : undefined}>
+              <div data-rail-active-tab-box="" data-testid="box-s1" />
+            </div>
+          </div>
+        </nav>
+      )
+    }
+
+    const view = render(<Harness active="s1" />)
+    const nav = view.getByTestId("nav")
+    const scroll = view.getByTestId("scroll")
+    const boxHome = view.getByTestId("box-home")
+    const boxServer = view.getByTestId("box-s1")
+
+    Object.defineProperty(nav, "offsetWidth", { configurable: true, value: 56 })
+    Object.defineProperty(nav, "offsetHeight", { configurable: true, value: 660 })
+
+    const applyScale = (scale: number) => {
+      const originTop = 240
+      const originLeft = 24
+      vi.spyOn(nav, "getBoundingClientRect").mockReturnValue(rect(originTop, originLeft, 56 * scale, 660 * scale))
+      vi.spyOn(scroll, "getBoundingClientRect").mockReturnValue(rect(originTop + 60 * scale, originLeft, 56 * scale, 600 * scale))
+      vi.spyOn(boxHome, "getBoundingClientRect").mockReturnValue(rect(originTop + 12 * scale, originLeft + 8 * scale, 40 * scale, 40 * scale))
+      vi.spyOn(boxServer, "getBoundingClientRect").mockReturnValue(rect(originTop + 72 * scale, originLeft + 8 * scale, 40 * scale, 40 * scale))
+    }
+
+    // Simulate mobile landing feature stage (342 / 1120 ≈ 0.305x):
+    // without scale normalization this used to squash onto Home at top≈18, height≈20.
+    applyScale(0.305)
+    act(() => {
+      window.dispatchEvent(new Event("resize"))
+    })
+    expect(latest).toMatchObject({ top: 68, left: 4, height: 48, flushTop: false, visible: true })
+
+    // Combined stage scale + camera zoom (0.305 * 1.6 = 0.488x) stays locked in local CSS coordinates.
+    applyScale(0.305 * 1.6)
+    act(() => {
+      window.dispatchEvent(new Event("resize"))
+    })
+    expect(latest).toMatchObject({ top: 68, left: 4, height: 48, flushTop: false, visible: true })
+
+    // Home active (e.g. Free and local / Persistent Memory tabs) also keeps full 48px height when scaled.
+    applyScale(0.305)
+    view.rerender(<Harness active="home" />)
+    expect(latest).toMatchObject({ top: 8, left: 4, height: 48, flushTop: true, visible: true })
+  })
 })
