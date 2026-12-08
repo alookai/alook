@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { realpathSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { isolatedRepositoryGitEnvironment } from "./repository-git.mjs"
 import { validatePlanEnvelope } from "./validate-execution-plan.mjs"
@@ -20,6 +21,16 @@ export function taskEnvironment(root = ROOT) {
 }
 
 function invokeTurbo(args, { root, stdio, environment }) {
+  const localTurbo = process.platform === "win32" ? null : join(root, "node_modules", ".bin", "turbo")
+  if (localTurbo && existsSync(localTurbo)) {
+    return spawnSync(localTurbo, args, {
+      cwd: root,
+      env: environment,
+      stdio,
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    })
+  }
   return spawnSync("pnpm", ["exec", "turbo", ...args], {
     cwd: root,
     env: environment,

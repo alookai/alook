@@ -535,14 +535,19 @@ for (const width of [1440, 390]) {
 }
 
 
-for (const width of [1440, 1024, 820, 768, 640, 639, 390, 320]) {
-  test(`landing gallery preserves order, responsive geometry, and keyboard selection at ${width}px`, async ({ page }) => {
-    await page.emulateMedia({ reducedMotion: "reduce" })
+test("landing gallery preserves order, responsive geometry, and keyboard selection across viewports", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto("/")
+  const order = await page.locator("#workspace, #use-cases, #testimonials, #product").evaluateAll(elements => elements.map(element => element.id))
+  expect(order).toEqual(["workspace", "use-cases", "testimonials", "product"])
+  await expect(page.getByRole("heading", { name: "Imagine your team and friends here" })).toHaveCount(1)
+
+  for (const width of [1440, 1024, 820, 768, 640, 639, 390, 320]) {
     await page.setViewportSize({ width, height: 900 })
-    await page.goto("/")
-    const order = await page.locator("#workspace, #use-cases, #testimonials, #product").evaluateAll(elements => elements.map(element => element.id))
-    expect(order).toEqual(["workspace", "use-cases", "testimonials", "product"])
-    await expect(page.getByRole("heading", { name: "Imagine your team and friends here" })).toHaveCount(1)
+    await page.evaluate(() => new Promise<void>((resolveValue) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolveValue()))
+    }))
     const tabs = page.getByRole("tablist", { name: "Features" }).getByRole("tab")
     await tabs.first().scrollIntoViewIfNeeded()
     await expect(tabs).toHaveCount(5)
@@ -624,8 +629,8 @@ for (const width of [1440, 1024, 820, 768, 640, 639, 390, 320]) {
     await tabs.last().press("Home")
     await expect(tabs.first()).toBeFocused()
     await expect(tabs.first()).toHaveAttribute("aria-selected", "true")
-  })
-}
+  }
+})
 
 
 test("landing gallery mobile playback scales the complete original scene", async ({ page }) => {

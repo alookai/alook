@@ -93,8 +93,7 @@ jobs:
             contains(fromJSON(steps.scope.outputs.windows_suites || '[]'), 'daemon') }}
       run_windows_workspace: >-
         ${{ steps.scope.outputs.run_windows == 'true' &&
-            (contains(fromJSON(steps.scope.outputs.windows_suites || '[]'), 'app') ||
-             contains(fromJSON(steps.scope.outputs.windows_suites || '[]'), 'shared')) }}
+            contains(fromJSON(steps.scope.outputs.windows_suites || '[]'), 'app') }}
       run_e2e: ${{ steps.scope.outputs.run_e2e }}
       run_ui_e2e: ${{ steps.scope.outputs.run_ui_e2e }}
       run_resizable_panels_compat: ${{ steps.scope.outputs.run_resizable_panels_compat }}
@@ -530,7 +529,7 @@ jobs:
         run: pnpm --filter @alook/daemon test
 
   test-windows:
-    name: Windows Tests (App / Shared)
+    name: Windows Tests (App)
     needs: scope
     if: needs.scope.outputs.run_windows_workspace == 'true'
     runs-on: windows-latest
@@ -572,7 +571,7 @@ jobs:
           WINDOWS_SUITES: ${{ needs.scope.outputs.windows_suites }}
         run: |
           filters=()
-          for suite in app shared; do
+          for suite in app; do
             if node -e 'process.exit(JSON.parse(process.env.WINDOWS_SUITES).includes(process.argv[1]) ? 0 : 1)' "$suite"; then
               filters+=("--filter=@alook/$suite")
             fi

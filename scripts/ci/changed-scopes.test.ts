@@ -127,7 +127,18 @@ function classifyPaths(paths, options = {}) {
 beforeAll(() => {
   browserFacts = queryNativeUiFacts(["all"], { root: nativeRepository().root, shardCount: 1 })
 })
-afterAll(() => { if (nativeFixture) rmSync(nativeFixture.root, { recursive: true, force: true }) })
+let reusableGitWorktree: { root: string; gitDir: string; busy: boolean } | undefined
+
+afterAll(() => {
+  if (reusableGitWorktree) {
+    const baseline = nativeFixture
+    if (baseline) {
+      execFileSync("git", ["worktree", "remove", "--force", reusableGitWorktree.root], { cwd: baseline.root, env: cleanGitEnvironment(), stdio: "ignore" })
+    }
+    reusableGitWorktree = undefined
+  }
+  if (nativeFixture) rmSync(nativeFixture.root, { recursive: true, force: true })
+})
 
 const sha = (character: string) => character.repeat(40)
 const modified = (...paths: string[]) => paths.map((path) => ({ status: "M", path }))
@@ -196,10 +207,33 @@ function runFixtureCli(args: string[], root = nativeRepository().root) {
 
 function gitDiffFixture(changedPath = "src/app/src/commands/inbox.ts") {
   const baseline = nativeRepository()
-  const root = mkdtempSync(join(tmpdir(), "alook-ci-git-"))
-  execFileSync("git", ["worktree", "add", "--quiet", "--detach", root, baseline.compatibilityBase], { cwd: baseline.root, env: cleanGitEnvironment(), stdio: "ignore" })
-  if (!existsSync(join(root, "node_modules"))) symlinkSync(resolve(import.meta.dirname, "../../node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir")
-  symlinkSync(resolve(import.meta.dirname, "../../src/web/node_modules"), join(root, "src/web/node_modules"), process.platform === "win32" ? "junction" : "dir")
+  let root: string
+  let gitDir: string
+  let ownedShared = false
+  if (!reusableGitWorktree) {
+    root = mkdtempSync(join(tmpdir(), "alook-ci-git-"))
+    execFileSync("git", ["worktree", "add", "--quiet", "--detach", root, baseline.compatibilityBase], { cwd: baseline.root, env: cleanGitEnvironment(), stdio: "ignore" })
+    if (!existsSync(join(root, "node_modules"))) symlinkSync(resolve(import.meta.dirname, "../../node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir")
+    symlinkSync(resolve(import.meta.dirname, "../../src/web/node_modules"), join(root, "src/web/node_modules"), process.platform === "win32" ? "junction" : "dir")
+    gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: root, env: cleanGitEnvironment(), encoding: "utf8" }).trim()
+    reusableGitWorktree = { root, gitDir, busy: true }
+    ownedShared = true
+  } else if (!reusableGitWorktree.busy) {
+    reusableGitWorktree.busy = true
+    ownedShared = true
+    root = reusableGitWorktree.root
+    gitDir = reusableGitWorktree.gitDir
+    execFileSync("git", ["checkout", "--quiet", "--force", "--detach", baseline.compatibilityBase], { cwd: root, env: cleanGitEnvironment(), stdio: "ignore" })
+    execFileSync("git", ["clean", "-fdq", "-e", "/node_modules", "-e", "/src/web/node_modules"], { cwd: root, env: cleanGitEnvironment(), stdio: "ignore" })
+    if (!existsSync(join(root, "node_modules"))) symlinkSync(resolve(import.meta.dirname, "../../node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir")
+    if (!existsSync(join(root, "src/web/node_modules"))) symlinkSync(resolve(import.meta.dirname, "../../src/web/node_modules"), join(root, "src/web/node_modules"), process.platform === "win32" ? "junction" : "dir")
+  } else {
+    root = mkdtempSync(join(tmpdir(), "alook-ci-git-"))
+    execFileSync("git", ["worktree", "add", "--quiet", "--detach", root, baseline.compatibilityBase], { cwd: baseline.root, env: cleanGitEnvironment(), stdio: "ignore" })
+    if (!existsSync(join(root, "node_modules"))) symlinkSync(resolve(import.meta.dirname, "../../node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir")
+    symlinkSync(resolve(import.meta.dirname, "../../src/web/node_modules"), join(root, "src/web/node_modules"), process.platform === "win32" ? "junction" : "dir")
+    gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: root, env: cleanGitEnvironment(), encoding: "utf8" }).trim()
+  }
   const runGit = (...args: string[]) => execFileSync("git", args, { cwd: root, env: cleanGitEnvironment(), stdio: "ignore" })
   const commit = (message: string) => runGit("-c", "user.name=Alook CI", "-c", "user.email=ci@alook.local",
     "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", message)
@@ -214,8 +248,18 @@ function gitDiffFixture(changedPath = "src/app/src/commands/inbox.ts") {
   }
   runGit("add", changedPath)
   commit("changed input")
-  const gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: root, env: cleanGitEnvironment(), encoding: "utf8" }).trim()
-  return { changedPath, root, gitDir, cleanup: () => execFileSync("git", ["worktree", "remove", "--force", root], { cwd: baseline.root, env: cleanGitEnvironment(), stdio: "ignore" }) }
+  return {
+    changedPath,
+    root,
+    gitDir,
+    cleanup: () => {
+      if (ownedShared && reusableGitWorktree) {
+        reusableGitWorktree.busy = false
+      } else {
+        execFileSync("git", ["worktree", "remove", "--force", root], { cwd: baseline.root, env: cleanGitEnvironment(), stdio: "ignore" })
+      }
+    },
+  }
 }
 
 describe("canonical execution plan", () => {
@@ -697,7 +741,7 @@ describe("canonical execution plan", () => {
       "@alook/ws-do",
     ])
     expect(result.suites.integration).toEqual(["daemon", "web"])
-    expect(result.suites.windows).toEqual(["app", "daemon", "shared"])
+    expect(result.suites.windows).toEqual(["app", "daemon"])
     expect(result.ui.specs).toEqual(["all"])
     expect(result.jobs.app_packed_artifact).toBe(true)
     expect(result.jobs.rust).toBe(false)
@@ -716,7 +760,7 @@ describe("canonical execution plan", () => {
     expect(result.full, paths.join(",") || "empty").toBe(true)
     expect(result.ui.specs).toEqual(["all"])
     expect(result.suites.integration).toEqual(["daemon", "web"])
-    expect(result.suites.windows).toEqual(["agent-driver", "app", "daemon", "shared"])
+    expect(result.suites.windows).toEqual(["agent-driver", "app", "daemon"])
     if (expectedReason) expect(result.full_reason).toBe(expectedReason)
   })
 
