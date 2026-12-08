@@ -1,7 +1,8 @@
 import React from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { tid } from "@/lib/community/testids"
-import { act, fireEvent, render, mockElementGeometry, type RenderResult } from "@/test/react-dom-harness"
+import { act, fireEvent, mockElementGeometry, waitFor, type RenderResult } from "@/test/react-dom-harness"
+import { renderCommunity as render } from "@/test/community-owner-harness"
 
 vi.mock("@/components/ui/dialog", () => ({
   Dialog: ({ children, onOpenChange }: {
@@ -654,6 +655,62 @@ describe("ImageLightbox", () => {
 
     fireEvent.click(frame.parentElement!, { clientX: 120, clientY: 40 })
     expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it("restores native image callout/selection, preserves stationary long-press holds, and does not close after contextmenu", async () => {
+    const { frame, original, renderer, onClose } = await readyPreview(800, 600)
+    const thumbnail = image(renderer, tid.imageLightboxThumbnail)
+
+    expect(original).toHaveClass("select-auto", "[-webkit-touch-callout:default]")
+    expect(thumbnail).toHaveClass("select-auto", "[-webkit-touch-callout:default]")
+    expect(original.style.userSelect).toBe("auto")
+    expect(frame).toHaveAttribute("data-native-context-menu", "true")
+
+    pointer(frame, "pointerdown", 1, 300, 250)
+    pointer(frame, "pointermove", 1, 303, 252)
+    expect(original.style.transform).toBe("translate(0px, 0px) scale(1)")
+
+    const context = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 303, clientY: 252 })
+    fireEvent(original, context)
+    expect(context.defaultPrevented).toBe(false)
+
+    pointer(frame, "pointerup", 1, 303, 252)
+    fireEvent.click(frame, { clientX: 120, clientY: 120 })
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it("downloads the active lightbox image from the toolbar and updates across gallery navigation", async () => {
+    const createObjectUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:lightbox-image")
+    const revokeObjectUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {})
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {})
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(new Uint8Array([137, 80, 78, 71]), {
+      status: 200,
+      headers: { "content-type": "image/png" },
+    }))
+    try {
+      const { renderer } = renderLightbox({ ...gallery[0], images: gallery })
+      const downloadBtn = renderer.getByRole("button", { name: "Download first" })
+
+      fireEvent.click(downloadBtn)
+      await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1))
+      expect(fetchMock).toHaveBeenCalledWith("/a", expect.objectContaining({ credentials: "same-origin" }))
+      expect(anchorClick.mock.contexts[0]).toMatchObject({ href: "blob:lightbox-image", download: "first" })
+
+      fireEvent.click(renderer.getByRole("button", { name: "Next image" }))
+      const nextDownloadBtn = renderer.getByRole("button", { name: "Download second" })
+
+      fireEvent.click(nextDownloadBtn)
+      await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(2))
+      expect(fetchMock).toHaveBeenCalledWith("/b", expect.objectContaining({ credentials: "same-origin" }))
+      expect(anchorClick.mock.contexts[1]).toMatchObject({ href: "blob:lightbox-image", download: "second" })
+      expect(createObjectUrl).toHaveBeenCalledTimes(2)
+      expect(revokeObjectUrl).not.toHaveBeenCalled()
+    } finally {
+      createObjectUrl.mockRestore()
+      revokeObjectUrl.mockRestore()
+      anchorClick.mockRestore()
+      fetchMock.mockRestore()
+    }
   })
 
 })

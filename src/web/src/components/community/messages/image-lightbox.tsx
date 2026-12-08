@@ -3,13 +3,16 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react"
+import { toast } from "sonner"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
+import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
-import { ChevronLeftIcon, ChevronRightIcon, MinusIcon, PlusIcon, RotateCcwIcon, XIcon } from "@/components/icons/lucide";
+import { ChevronLeftIcon, ChevronRightIcon, CircleCheck, Download, Loader2, MinusIcon, PlusIcon, RefreshCw, RotateCcwIcon, XIcon } from "@/components/icons/lucide";
 import type { ImagePreview } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
+import { fileDownloadStatusText, useFileDownload } from "@/lib/file-download"
 import {
   type ImageDimensions,
   isPointInsidePaintedImage,
@@ -60,6 +63,9 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
     activePointersRef.current.clear()
     gestureRef.current = null
   }, [])
+  const download = useFileDownload({ url: image.originalUrl, name: image.name })
+  const downloading = download.state.status === "downloading"
+  const downloadStatus = fileDownloadStatusText(download.state)
   const { frameRef, view, reset, zoomIn, zoomOut, handlers } = useImageLightboxZoom(originalReady, {
     disableFitTouchPan: Boolean(onNavigate),
     onInteractionReset: clearRootInteraction,
@@ -76,6 +82,9 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
     maxWidth: dimensions?.width,
     maxHeight: dimensions?.height,
     transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
+    WebkitTouchCallout: "default" as const,
+    WebkitUserSelect: "auto" as const,
+    userSelect: "auto" as const,
   }
 
   useLightboxFlight({
@@ -137,6 +146,14 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
     }
   }
 
+  function handleRootContextMenu() {
+    activePointersRef.current.clear()
+    if (gestureRef.current) {
+      gestureRef.current.suppressClose = true
+      gestureRef.current.swipe = false
+    }
+  }
+
   function handleBackdropClick(event: MouseEvent<HTMLDivElement>) {
     const gesture = gestureRef.current
     gestureRef.current = null
@@ -186,6 +203,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
       onPointerUpCapture={handleRootPointerEnd}
       onPointerCancelCapture={handleRootPointerEnd}
       onLostPointerCaptureCapture={handleRootPointerEnd}
+      onContextMenuCapture={handleRootContextMenu}
       onClick={handleBackdropClick}
     >
       <div
@@ -197,6 +215,33 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
         <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Zoom out" disabled={!originalReady} onClick={zoomOut}><MinusIcon /></IconButton>
         <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Fit image" disabled={!originalReady || (view.scale === 1 && view.x === 0 && view.y === 0)} onClick={reset}><RotateCcwIcon /></IconButton>
         <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" tooltip="Zoom in" disabled={!originalReady} onClick={zoomIn}><PlusIcon /></IconButton>
+        <Separator orientation="vertical" aria-hidden className="mx-0.5 h-5 data-vertical:self-auto" />
+        <IconButton
+          variant="ghost"
+          size="icon"
+          className="size-11 sm:size-9"
+          aria-label={downloading ? `Cancel download ${image.name}` : `Download ${image.name}`}
+          aria-busy={downloading}
+          tooltip={downloading ? "Cancel download" : downloadStatus ?? "Download"}
+          onClick={() => {
+            if (downloading) {
+              download.cancel()
+              return
+            }
+            void download.start((result) => {
+              if (result.status === "error") toast.error(fileDownloadStatusText(result))
+            })
+          }}
+        >
+          {downloading
+            ? <Loader2 className="animate-spin motion-reduce:animate-none" />
+            : (download.state.status === "saved" || download.state.status === "started")
+              ? <CircleCheck />
+              : download.state.status === "error"
+                ? <RefreshCw />
+                : <Download />}
+        </IconButton>
+        <span role="status" className="sr-only">{downloadStatus}</span>
         <IconButton variant="ghost" size="icon" className="size-11 sm:size-9" aria-label="Close image preview" tooltip="Close" onClick={onClose}><XIcon /></IconButton>
       </div>
       <div
@@ -238,7 +283,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
               style={imageStyle}
               onLoad={onThumbnailLoad}
               onError={onThumbnailError}
-              className={`absolute inset-0 m-auto size-full rounded-lg object-contain ${thumbnailReady && !originalReady ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"}`}
+              className={`absolute inset-0 m-auto size-full select-auto rounded-lg object-contain [-webkit-touch-callout:default] ${thumbnailReady && !originalReady ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"}`}
             />
           )}
           {originalStatus !== "error" && (
@@ -254,7 +299,7 @@ function PreviewFrame({ image, onClose, onNavigate, focusOnMount, registerCloseR
               style={imageStyle}
               onLoad={onOriginalLoad}
               onError={onOriginalError}
-              className={`absolute inset-0 m-auto size-full rounded-lg object-contain ${originalReady ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"}`}
+              className={`absolute inset-0 m-auto size-full select-auto rounded-lg object-contain [-webkit-touch-callout:default] ${originalReady ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"}`}
             />
           )}
         </div>

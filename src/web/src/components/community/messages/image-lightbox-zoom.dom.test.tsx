@@ -102,4 +102,47 @@ describe("useImageLightboxZoom", () => {
     firePointer(frame, "pointermove", 3, "mouse", 280, 150)
     expect(frame.dataset.x).toBe("0")
   })
+
+  it("defers single-finger touch pointer capture and pan until movement exceeds 6px, then pans from the original touch point", () => {
+    const { getByTestId } = render(<ZoomHarness />)
+    const frame = getByTestId("frame")
+    mockFrameBounds(frame, 400, 300)
+    const captures = new Set<number>()
+    frame.setPointerCapture = vi.fn((id: number) => { captures.add(id) })
+    frame.hasPointerCapture = vi.fn((id: number) => captures.has(id))
+    frame.releasePointerCapture = vi.fn((id: number) => { captures.delete(id) })
+
+    firePointer(frame, "pointerdown", 1, "touch", 200, 150)
+    firePointer(frame, "pointermove", 1, "touch", 203, 154)
+    expect(frame.setPointerCapture).not.toHaveBeenCalled()
+    expect(frame.dataset.x).toBe("0")
+    expect(frame.dataset.y).toBe("0")
+
+    firePointer(frame, "pointermove", 1, "touch", 260, 180)
+    expect(frame.setPointerCapture).toHaveBeenCalledWith(1)
+    expect(frame.dataset.x).toBe("60")
+    expect(frame.dataset.y).toBe("30")
+
+    firePointer(frame, "pointerup", 1, "touch", 260, 180)
+    expect(frame.releasePointerCapture).toHaveBeenCalledWith(1)
+  })
+
+  it("clears active touch pointers and releases capture on contextmenu without cancelling native behavior", () => {
+    const { getByTestId } = render(<ZoomHarness />)
+    const frame = getByTestId("frame")
+    mockFrameBounds(frame, 400, 300)
+    const captures = new Set<number>()
+    frame.setPointerCapture = vi.fn((id: number) => { captures.add(id) })
+    frame.hasPointerCapture = vi.fn((id: number) => captures.has(id))
+    frame.releasePointerCapture = vi.fn((id: number) => { captures.delete(id) })
+
+    firePointer(frame, "pointerdown", 1, "touch", 200, 150)
+    const context = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 200, clientY: 150 })
+    fireEvent(frame, context)
+
+    expect(context.defaultPrevented).toBe(false)
+    firePointer(frame, "pointermove", 1, "touch", 320, 220)
+    expect(frame.dataset.x).toBe("0")
+    expect(frame.dataset.y).toBe("0")
+  })
 })
