@@ -10,7 +10,10 @@ import {
   type ReactNode,
 } from "react"
 import { flushSync } from "react-dom"
-import { isSystemSwipeStart } from "@/components/ui/swipe-gesture-policy"
+import {
+  hasHorizontalScrollableAncestor,
+  isSystemSwipeStart,
+} from "@/components/ui/swipe-gesture-policy"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import styles from "./community-inbox-popover.module.css"
@@ -38,22 +41,6 @@ function hasActiveSelection(target: EventTarget | null): boolean {
 function isInteractiveSwipeExclusion(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   return Boolean(target.closest("input, textarea, select, [contenteditable='true'], [data-swipe-ignore]"))
-}
-
-function hasHorizontalScrollableAncestor(target: EventTarget | null, boundary: HTMLElement | null): boolean {
-  let node = target instanceof HTMLElement ? target : null
-  while (node && node !== boundary) {
-    const style = node.ownerDocument.defaultView?.getComputedStyle(node)
-    if (
-      style
-      && (style.overflowX === "auto" || style.overflowX === "scroll")
-      && node.scrollWidth > node.clientWidth + 1
-    ) {
-      return true
-    }
-    node = node.parentElement
-  }
-  return false
 }
 
 function prefersReducedMotion(): boolean {

@@ -152,12 +152,20 @@ export function useImageLightboxZoom(
     const after = [...pointers.current.values()]
     const oldMidpoint = midpoint(before)
     const newMidpoint = midpoint(after)
+    if (before.length === 1) {
+      apply({
+        scale: currentView.current.scale,
+        x: currentView.current.x + newMidpoint.x - oldMidpoint.x,
+        y: currentView.current.y + newMidpoint.y - oldMidpoint.y,
+      })
+      return
+    }
     const bounds = event.currentTarget.getBoundingClientRect()
     const anchor = {
       x: oldMidpoint.x - bounds.left - bounds.width / 2,
       y: oldMidpoint.y - bounds.top - bounds.height / 2,
     }
-    const ratio = before.length === 2 ? distance(after) / Math.max(1, distance(before)) : 1
+    const ratio = distance(after) / Math.max(1, distance(before))
     const next = zoomAt(currentView.current, currentView.current.scale * ratio, anchor)
     apply({ ...next, x: next.x + newMidpoint.x - oldMidpoint.x, y: next.y + newMidpoint.y - oldMidpoint.y })
   }
@@ -170,6 +178,11 @@ export function useImageLightboxZoom(
     if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId)
     }
+  }
+
+  const onLostPointerCapture = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return
+    onPointerEnd(event)
   }
 
   const onContextMenu = (event: MouseEvent<HTMLDivElement>) => {
@@ -209,7 +222,7 @@ export function useImageLightboxZoom(
       onPointerMove,
       onPointerUp: onPointerEnd,
       onPointerCancel: onPointerEnd,
-      onLostPointerCapture: onPointerEnd,
+      onLostPointerCapture,
       onContextMenu,
       onKeyDown,
       onDoubleClick: (event: MouseEvent<HTMLDivElement>) => {

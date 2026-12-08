@@ -11,7 +11,7 @@ describe("restored machine observations", () => {
     const onStop = vi.fn()
     const view = render(<MachineCard machine={{ ...stable, status: "online" }} onDelete={() => {}} onReconnect={() => {}} onRefresh={onRefresh} onUpdate={onUpdate} onStop={onStop} />)
     fireEvent.click(view.getByRole("button", { name: "Machine actions" }))
-    fireEvent.click(await view.findByRole("menuitem", { name: "Restart & reload…" }))
+    fireEvent.click(await view.findByRole("menuitem", { name: "Restart…" }))
     expect(onRefresh).toHaveBeenCalledOnce()
     expect(onUpdate).not.toHaveBeenCalled()
     expect(onStop).not.toHaveBeenCalled()
@@ -31,24 +31,26 @@ describe("restored machine observations", () => {
     expect(action).not.toHaveBeenCalled()
   })
 
-  it("shows Stop only online and disables it during dispatch", async () => {
+  it("shows Stop only online (without Reconnect) and disables it during dispatch", async () => {
     const onStop = vi.fn()
     const view = render(<MachineCard machine={{ ...stable, status: "online" }} onDelete={() => {}} onReconnect={() => {}} onStop={onStop} />)
     fireEvent.click(view.getByRole("button", { name: "Machine actions" }))
+    expect(view.queryByRole("menuitem", { name: "Reconnect…" })).toBeNull()
     fireEvent.click(await view.findByRole("menuitem", { name: "Disconnect…" }))
     expect(onStop).toHaveBeenCalledOnce()
     view.rerender(<MachineCard machine={{ ...stable, status: "online" }} onDelete={() => {}} onReconnect={() => {}} onStop={onStop} stopping />)
     fireEvent.click(view.getByRole("button", { name: "Machine actions" }))
     expect(await view.findByRole("menuitem", { name: "Disconnecting…" })).toHaveAttribute("aria-disabled", "true")
+    expect(view.queryByRole("menuitem", { name: "Reconnect…" })).toBeNull()
     view.unmount()
   })
 
-  it.each(["offline", undefined] as const)("omits Stop when status is %s", async status => {
+  it.each(["offline", undefined] as const)("omits Stop and Restart when status is %s and shows Reconnect", async status => {
     const view = render(<MachineCard machine={{ ...stable, status }} onDelete={() => {}} onReconnect={() => {}} onStop={() => {}} />)
     fireEvent.click(view.getByRole("button", { name: "Machine actions" }))
     await view.findByRole("menuitem", { name: "Reconnect…" })
     expect(view.queryByRole("menuitem", { name: "Disconnect…" })).toBeNull()
-    expect(view.queryByRole("menuitem", { name: "Restart & reload…" })).toBeNull()
+    expect(view.queryByRole("menuitem", { name: "Restart…" })).toBeNull()
   })
 
   it("shows the stable card and unknown observations until live data arrives", () => {

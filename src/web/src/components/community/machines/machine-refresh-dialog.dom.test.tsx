@@ -19,8 +19,9 @@ describe("Machine Refresh confirmation", () => {
   it("confirms the selected machine after explaining the running-bot interruption", () => {
     const onConfirm = vi.fn()
     const view = render(<MachineRefreshDialog machine={machine} onOpenChange={() => {}} onConfirm={onConfirm} />)
+    expect(view.getByRole("alertdialog")).toHaveTextContent("Restart Work computer?")
     expect(view.getByRole("alertdialog")).toHaveTextContent("Active bots will pause briefly and reconnect automatically.")
-    fireEvent.click(view.getByRole("button", { name: "Restart & reload" }))
+    fireEvent.click(view.getByRole("button", { name: "Restart" }))
     expect(onConfirm).toHaveBeenCalledExactlyOnceWith(machine)
   })
 })

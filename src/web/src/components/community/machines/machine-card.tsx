@@ -160,7 +160,7 @@ export function MachineCard({
                 onClick={onRefresh}
                 disabled={refreshing || stopping}
               >
-                {refreshing ? "Restarting…" : "Restart & reload…"}
+                {refreshing ? "Restarting…" : "Restart…"}
               </DropdownMenuItem>
             )}
             {onUpdate && (
@@ -172,14 +172,17 @@ export function MachineCard({
                 Install update…
               </DropdownMenuItem>
             )}
-            {isOnline && onStop && (
-              <DropdownMenuItem data-testid={tid.machineStop(machine.id)} onClick={onStop} disabled={stopping || refreshing}>
-                {stopping ? "Disconnecting…" : "Disconnect…"}
+            {isOnline ? (
+              onStop && (
+                <DropdownMenuItem data-testid={tid.machineStop(machine.id)} onClick={onStop} disabled={stopping || refreshing}>
+                  {stopping ? "Disconnecting…" : "Disconnect…"}
+                </DropdownMenuItem>
+              )
+            ) : (
+              <DropdownMenuItem onClick={onReconnect} disabled={refreshing}>
+                Reconnect…
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem onClick={onReconnect} disabled={refreshing}>
-              Reconnect…
-            </DropdownMenuItem>
             <DropdownMenuItem onClick={onDelete} disabled={refreshing} className="text-destructive">
               Delete
             </DropdownMenuItem>

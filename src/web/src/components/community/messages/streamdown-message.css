@@ -422,6 +422,7 @@
 [data-community-message-body] [data-streamdown="table-wrapper"]>div:last-child,
 [data-community-message-body] [data-streamdown="code-block-body"] {
   --message-scroll-fade-size: min(12%, 1.5rem);
+  overscroll-behavior-x: contain;
 }
 
 [data-community-message-body] [data-scroll-fade-y="top"] {
