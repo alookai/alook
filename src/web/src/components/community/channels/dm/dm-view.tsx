@@ -17,7 +17,7 @@ import {
 } from "@/lib/community/messages/message-selection-quote"
 
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { toast } from "sonner"
@@ -39,6 +39,7 @@ import {
   type ComposerHandle,
   type SendAttachment,
 } from "@/components/community/messages/composer/composer"
+import { useAuthorMentionInsertion } from "@/components/community/messages/use-author-mention-insertion"
 import type { ComposerSendMeta } from "@/components/community/messages/composer/composer-types"
 import { ConversationSurface } from "../conversation-surface"
 import { useConversationFollowingBots } from "../channel-following-bots"
@@ -231,6 +232,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
   } = dmFeed
   const conversationActive = useConversationActivity()
   const sendAllowed = historyAllowed && (isGroupDm || !!peerId) && !navigationBlocked
+  const inputActive = conversationActive && (dmBlocked || !navigationBlocked)
   const messages = useMemo(() => historyAllowed ? fetchedMessages : [], [fetchedMessages, historyAllowed])
   const ownedBotId = historyAllowed
     && peerId
@@ -421,7 +423,22 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     }
   }, [friends, resolveGroupMemberName, currentUser.id, currentUser.name, dm])
 
-  const composerRef = useRef<ComposerHandle>(null)
+  const resolveFallbackAuthorProfile = useCallback(
+    (authorId: string) => getCommunityDbRegistry(queryClient)?.collections.profiles.get(authorId),
+    [queryClient],
+  )
+  const {
+    composerRef,
+    resolveAuthorMentionText,
+    insertMentionText,
+  } = useAuthorMentionInsertion({
+    members: isGroupDm ? group.composerMembers : [],
+    viewerUserId: currentUser.id,
+    resolveFallbackProfile: isGroupDm ? resolveFallbackAuthorProfile : undefined,
+  })
+  const insertComposerQuote = useCallback((quote: Parameters<ComposerHandle["insertQuote"]>[0]) => {
+    composerRef.current?.insertQuote(quote)
+  }, [composerRef])
   const messagesRef = useLatestRef(messages)
   const sendAllowedRef = useLatestRef(sendAllowed)
 
@@ -450,13 +467,13 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         sourceSeq: m.seq ?? null,
         sourceChannelId: dmId,
       })
-      if (quote) composerRef.current?.insertQuote(quote)
+      if (quote) insertComposerQuote(quote)
     },
     onQuoteBlock: (id: string, block: BlockQuotePayload) => {
       const m = messagesRef.current.find((x) => x.id === id)
       if (!m || m.failed) return
       const sourceRef = formatQuoteSourceRef({ kind: "dm", seq: m.seq })
-      composerRef.current?.insertQuote({
+      insertComposerQuote({
         messageId: m.id,
         kind: block.kind,
         preview: block.preview,
@@ -494,7 +511,7 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
     onPreviewAttachment: (attachment: FileAttachment) => {
       uiHandlers.previewAttachment?.(attachment)
     },
-  }), [toggleReaction, dmId, currentUser.id, addReaction, messagesRef, setReplyTo, toggleMark, sendAllowedRef, retryDmMessage, sendView, communityRuntime.messageStream.actions, uiHandlers])
+  }), [toggleReaction, dmId, currentUser.id, addReaction, messagesRef, setReplyTo, insertComposerQuote, toggleMark, sendAllowedRef, retryDmMessage, sendView, communityRuntime.messageStream.actions, uiHandlers])
 
   const sendDmDecisionReply = useCallback(async (
     messageId: string,
@@ -713,8 +730,8 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         onToggleReaction: dmBlocked ? undefined : messageActions.onToggleReaction,
         onReact: dmBlocked ? undefined : messageActions.onReact,
         onReply: dmBlocked ? undefined : messageActions.onReply,
-        onQuote: dmBlocked || !sendAllowed ? undefined : messageActions.onQuote,
-        onQuoteBlock: dmBlocked || !sendAllowed ? undefined : messageActions.onQuoteBlock,
+        onQuote: !inputActive || dmBlocked || !sendAllowed ? undefined : messageActions.onQuote,
+        onQuoteBlock: !inputActive || dmBlocked || !sendAllowed ? undefined : messageActions.onQuoteBlock,
         onSubmitDecisionCard: sendAllowed ? sendDmDecisionReply : undefined,
         onCopy: messageActions.onCopy,
         onMark: dmBlocked ? undefined : messageActions.onMark,
@@ -724,15 +741,19 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
         onPreviewAttachment: messageActions.onPreviewAttachment,
         onOpenProfile: openProfile,
         resolveUserName,
+        resolveAuthorMentionText: isGroupDm ? resolveAuthorMentionText : undefined,
+        onInsertMentionText: isGroupDm ? insertMentionText : undefined,
         onScrollRoot: setScrollRootEl,
         scrollToMessageId: scrollTargetId,
         onScrollTargetConsumed: consumeScrollTarget,
+        onUserTakeover: dmFeed.onUserTakeover,
         viewerUserId: currentUser.id,
         active: routeCommitted,
         positioningActive: true,
         localSubmitVersion,
         unreadCount,
         typingScope,
+        embedded,
         hero: isGroupDm ? (
           <GroupDmHero group={group} />
         ) : dm ? <DmHero dm={dm} onOpenProfile={openProfile} /> : <>
@@ -744,7 +765,9 @@ export function DmView({ dmId, routeCommitted = true, embedded = false, onOpenTh
       footerProps={{
         "data-onboarding-target": "dm-composer",
         "data-onboarding-name": displayName,
+        inert: !inputActive,
       }}
+      inputActive={inputActive}
       footer={dmBlocked ? (
         <div
           data-testid={tid.dmBlockedNotice}

@@ -3672,4 +3672,42 @@ describe("revision tracking and typing membership lookup", () => {
       memberPreviewIds: ["viewer", "u2", "u3"],
     })
   })
+
+  it("retains confirmed thread summary when a single-message read omits thread", async () => {
+    const db = await registry()
+    const thread = {
+      id: "th-1",
+      name: "Follow up",
+      messageCount: 2,
+      lastReplyAt: "2026-10-08T00:05:00.000Z",
+      participants: [{ id: "peer", name: "Peer", avatar: null, avatarVersion: 0 }],
+    }
+    const base = {
+      id: "opener-1",
+      channelId: "c1",
+      type: "chat" as const,
+      authorId: "peer",
+      clientNonce: "nonce-1",
+      seq: 5,
+      content: "Thread opener",
+    }
+
+    ingestMessages(db, "c1", messageSeedFixture("c1", [{ ...base, thread }]))
+    expect(db.collections.messages.get("opener-1")?.thread).toEqual(thread)
+
+    // Single-message read (e.g. ThreadOpener GET /messages/:id) omits `thread`.
+    ingestMessages(db, "c1", messageSeedFixture("c1", [base]))
+    expect(db.collections.messages.get("opener-1")?.thread).toEqual(thread)
+
+    // Revoked/deleted thread must not be resurrected by an incomplete read.
+    db.runtime.ws.actions.revokeChannelAccess(null, thread.id)
+    ingestMessages(db, "c1", messageSeedFixture("c1", [base]))
+    expect(db.collections.messages.get("opener-1")?.thread).toBeUndefined()
+
+    // Re-seed and verify a different author does not inherit the previous thread summary.
+    db.runtime.ws.actions.rememberChannelAccess(null, thread.id, "c1")
+    ingestMessages(db, "c1", messageSeedFixture("c1", [{ ...base, thread }]))
+    ingestMessages(db, "c1", messageSeedFixture("c1", [{ ...base, authorId: "other" }]))
+    expect(db.collections.messages.get("opener-1")?.thread).toBeUndefined()
+  })
 })

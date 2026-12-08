@@ -584,7 +584,7 @@ function useMessageRowView({
             )}
 
             {m.thread && !compact && onOpenThread && (
-              <div className="-mt-1.5 mb-1.5 flex w-full min-w-0 items-start gap-1">
+              <div className="-mt-1.5 flex w-full min-w-0 items-start gap-1">
                 <span
                   aria-hidden="true"
                   className="ml-1 h-3.5 w-3 shrink-0 rounded-bl-md border-b-2 border-l-2 border-border/80"

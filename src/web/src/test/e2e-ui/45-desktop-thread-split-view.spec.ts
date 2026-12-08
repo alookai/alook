@@ -592,4 +592,152 @@ test.describe("desktop thread split view", () => {
     await expect(activeScroller).toBeVisible({ timeout: 20_000 })
     await expectNoRowOverlap(activeScroller, 6)
   })
+
+  test("returns from thread split view to full-width parent at bottom without jumping or dropping the thread pill", async ({ caseActors }) => {
+    test.setTimeout(120_000)
+
+    const actors = await caseActors(["alice"])
+    const { asUser } = actors
+    const { seedChannel, seedMessage, seedServer, seedThread } = actors.seed
+    const serverId = await seedServer("alice", `Thread return ${Date.now()}`)
+    const channelId = await seedChannel("alice", serverId, "return-zero-jump")
+
+    let openerId = ""
+    for (let i = 0; i < 30; i += 1) {
+      const id = await seedMessage(
+        "alice",
+        channelId,
+        `Return message ${i}: ${"Long message content that wraps differently between split and full-width layouts. ".repeat(2)}`,
+      )
+      if (i === 27) openerId = id
+    }
+    const threadId = await seedThread("alice", openerId, "Return thread")
+    await seedMessage("alice", threadId, "Return thread reply 1")
+    await seedMessage("alice", threadId, "Return thread reply 2")
+
+    const { page } = await asUser("alice")
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(`/c/channels/${serverId}/${channelId}`)
+
+    const scroller = page.getByTestId(tid.messageScroller)
+    const threadPill = page.getByTestId(tid.threadIndicator(openerId))
+    await expect(scroller).toBeVisible({ timeout: 20_000 })
+    await expect(threadPill).toBeVisible({ timeout: 20_000 })
+    await expect(threadPill).toContainText("2 replies")
+
+    await expect.poll(async () => scroller.evaluate((el) => ({
+      scrollTop: el.scrollTop,
+      distanceFromBottom: Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop),
+      width: el.clientWidth,
+    })), { timeout: 20_000 }).toMatchObject({
+      scrollTop: expect.any(Number),
+    })
+
+    const baseline = await scroller.evaluate((el) => ({
+      width: el.clientWidth,
+      scrollTop: el.scrollTop,
+      distanceFromBottom: Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop),
+    }))
+    expect(baseline.scrollTop).toBeGreaterThan(200)
+    expect(baseline.distanceFromBottom).toBeLessThanOrEqual(4)
+
+    // Open thread split view and let both panes settle at split width.
+    await threadPill.click()
+    const shell = page.getByTestId(tid.threadSplit)
+    const parent = page.getByTestId(tid.threadSplitParent)
+    const thread = page.getByTestId(tid.threadSplitPanel)
+    await expect(shell).toHaveAttribute("data-layout", "split", { timeout: 20_000 })
+    await expect(thread.getByText("Return thread reply 2", { exact: false })).toBeVisible({ timeout: 20_000 })
+    await expect.poll(async () => parent.getByTestId(tid.messageScroller).evaluate((el) => el.clientWidth), {
+      timeout: 20_000,
+    }).toBeLessThan(baseline.width - 200)
+
+    // Start a per-frame RAF probe before closing the thread split view.
+    const pillTestId = tid.threadIndicator(openerId)
+    const scrollerTestId = tid.messageScroller
+    const splitTestId = tid.threadSplit
+    await page.evaluate(({ pillTid, scrollerTid, splitTid }) => {
+      type Sample = {
+        scrollTop: number
+        scrollHeight: number
+        clientHeight: number
+        distanceFromBottom: number
+        opacity: number
+        pillPresent: boolean
+      }
+      const samples: Sample[] = []
+      let stopped = false
+      let rafId = 0
+      const tick = () => {
+        if (stopped) return
+        if (!document.querySelector(`[data-testid="${splitTid}"][data-layout="split"]`)) {
+          const el = document.querySelector<HTMLElement>(`[data-testid="${scrollerTid}"]`)
+          if (el && el.clientWidth > 0 && el.scrollHeight > el.clientHeight + 50) {
+            const style = getComputedStyle(el)
+            samples.push({
+              scrollTop: el.scrollTop,
+              scrollHeight: el.scrollHeight,
+              clientHeight: el.clientHeight,
+              distanceFromBottom: Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop),
+              opacity: Number.parseFloat(style.opacity || "1"),
+              pillPresent: document.querySelector(`[data-testid="${pillTid}"]`) !== null,
+            })
+          }
+        }
+        rafId = requestAnimationFrame(tick)
+      }
+      rafId = requestAnimationFrame(tick)
+      ;(window as unknown as Record<string, unknown>).__stopThreadReturnProbe = () => {
+        stopped = true
+        cancelAnimationFrame(rafId)
+        return samples
+      }
+    }, { pillTid: pillTestId, scrollerTid: scrollerTestId, splitTid: splitTestId })
+
+    await page.getByTestId(tid.threadSplitClose).click()
+    await page.waitForURL(`/c/channels/${serverId}/${channelId}`)
+    await expect(scroller).toBeVisible({ timeout: 20_000 })
+    await expect(threadPill).toBeVisible({ timeout: 20_000 })
+    await expect(threadPill).toContainText("2 replies")
+
+    // Let several animation frames settle after returning to full width.
+    await page.evaluate(() => new Promise<void>((resolve) => {
+      let remaining = 12
+      const step = () => {
+        remaining -= 1
+        if (remaining <= 0) resolve()
+        else requestAnimationFrame(step)
+      }
+      requestAnimationFrame(step)
+    }))
+
+    const samples = await page.evaluate(() => {
+      const stop = (window as unknown as Record<string, () => Array<{
+        scrollTop: number
+        scrollHeight: number
+        clientHeight: number
+        distanceFromBottom: number
+        opacity: number
+        pillPresent: boolean
+      }>>).__stopThreadReturnProbe
+      return stop ? stop() : []
+    })
+
+    const revealedSamples = samples.filter((s) => s.opacity > 0.5)
+    expect(revealedSamples.length).toBeGreaterThan(0)
+    for (const sample of revealedSamples) {
+      expect(sample.scrollTop).toBeGreaterThan(100)
+      expect(sample.distanceFromBottom).toBeLessThanOrEqual(24)
+      expect(sample.pillPresent).toBe(true)
+    }
+
+    const settled = await scroller.evaluate((el) => ({
+      width: el.clientWidth,
+      scrollTop: el.scrollTop,
+      distanceFromBottom: Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop),
+    }))
+    expect(settled.width).toBeGreaterThanOrEqual(baseline.width - 4)
+    expect(settled.scrollTop).toBeGreaterThan(200)
+    expect(settled.distanceFromBottom).toBeLessThanOrEqual(4)
+  })
 })

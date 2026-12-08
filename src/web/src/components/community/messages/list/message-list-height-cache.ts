@@ -36,12 +36,17 @@ export type ObservedScrollRect = {
   width: number
   height: number
   innerWidth: number
+  exact?: boolean
 }
 
 const MAX_OBSERVED_SCROLL_RECT_SCOPES = 32
 const scopeCache = new Map<string, ScopeHeightEntry>()
 const observedScrollRectByScope = new Map<string, ObservedScrollRect>()
 let lastObservedScrollRect: ObservedScrollRect | null = null
+
+function scopeBucketKey(scopeKey: string, widthBucket: number): string {
+  return `${scopeKey}\0${widthBucket}`
+}
 
 function getCurrentWindowInnerWidth(): number {
   return typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 0
@@ -51,15 +56,20 @@ export function getInitialObservedScrollRect(scopeKey: string): ObservedScrollRe
   const innerWidth = getCurrentWindowInnerWidth()
   const scoped = observedScrollRectByScope.get(scopeKey)
   if (scoped && scoped.innerWidth === innerWidth) {
-    return scoped
+    return { ...scoped, exact: true }
   }
   if (lastObservedScrollRect && lastObservedScrollRect.innerWidth === innerWidth) {
-    return lastObservedScrollRect
+    return { ...lastObservedScrollRect, exact: false }
   }
   return null
 }
 
-export function recordObservedScrollRect(scopeKey: string, width: number, height: number): void {
+export function recordObservedScrollRect(
+  scopeKey: string,
+  width: number,
+  height: number,
+  options?: { updateFallback?: boolean },
+): void {
   const roundedWidth = Math.round(width)
   const roundedHeight = Math.round(height)
   if (roundedWidth <= 0 || roundedHeight <= 0) return
@@ -68,7 +78,9 @@ export function recordObservedScrollRect(scopeKey: string, width: number, height
     height: roundedHeight,
     innerWidth: getCurrentWindowInnerWidth(),
   }
-  lastObservedScrollRect = entry
+  if (options?.updateFallback !== false && !scopeKey.endsWith(":embedded")) {
+    lastObservedScrollRect = entry
+  }
   observedScrollRectByScope.delete(scopeKey)
   observedScrollRectByScope.set(scopeKey, entry)
   while (observedScrollRectByScope.size > MAX_OBSERVED_SCROLL_RECT_SCOPES) {
@@ -85,9 +97,9 @@ export function normalizeViewportWidthBucket(viewportWidth?: number): number {
   return Math.floor(effective / HEIGHT_CACHE_WIDTH_BUCKET_PX) * HEIGHT_CACHE_WIDTH_BUCKET_PX
 }
 
-function touchScope(scopeKey: string, entry: ScopeHeightEntry): ScopeHeightEntry {
-  scopeCache.delete(scopeKey)
-  scopeCache.set(scopeKey, entry)
+function touchScope(cacheKey: string, entry: ScopeHeightEntry): ScopeHeightEntry {
+  scopeCache.delete(cacheKey)
+  scopeCache.set(cacheKey, entry)
   while (scopeCache.size > MAX_HEIGHT_CACHE_SCOPES) {
     const oldest = scopeCache.keys().next().value
     if (oldest === undefined) break
@@ -104,16 +116,16 @@ function resolveFontScale(fontScale?: number): number {
 }
 
 function getOrCreateScope(scopeKey: string, widthBucket: number, fontScale: number): ScopeHeightEntry {
-  const existing = scopeCache.get(scopeKey)
+  const cacheKey = scopeBucketKey(scopeKey, widthBucket)
+  const existing = scopeCache.get(cacheKey)
   if (existing) {
-    if (existing.widthBucket !== widthBucket || existing.fontScale !== fontScale) {
+    if (existing.fontScale !== fontScale) {
       existing.heights.clear()
-      existing.widthBucket = widthBucket
       existing.fontScale = fontScale
     }
-    return touchScope(scopeKey, existing)
+    return touchScope(cacheKey, existing)
   }
-  return touchScope(scopeKey, { widthBucket, fontScale, heights: new Map() })
+  return touchScope(cacheKey, { widthBucket, fontScale, heights: new Map() })
 }
 
 export function getCachedItemSize(
@@ -122,13 +134,13 @@ export function getCachedItemSize(
   viewportWidth?: number,
   fontScale?: number,
 ): number | undefined {
-  const existing = scopeCache.get(scopeKey)
-  if (!existing) return undefined
   const bucket = normalizeViewportWidthBucket(viewportWidth)
   const scale = resolveFontScale(fontScale)
-  if (existing.widthBucket !== bucket || existing.fontScale !== scale) {
+  const cacheKey = scopeBucketKey(scopeKey, bucket)
+  const existing = scopeCache.get(cacheKey)
+  if (!existing) return undefined
+  if (existing.fontScale !== scale) {
     existing.heights.clear()
-    existing.widthBucket = bucket
     existing.fontScale = scale
     return undefined
   }
@@ -136,7 +148,7 @@ export function getCachedItemSize(
   if (value === undefined) return undefined
   existing.heights.delete(itemKey)
   existing.heights.set(itemKey, value)
-  touchScope(scopeKey, existing)
+  touchScope(cacheKey, existing)
   return value
 }
 

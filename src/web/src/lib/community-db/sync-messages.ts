@@ -14,10 +14,20 @@ import { type CommunityFreshQueryProof, type CommunityLiveSnapshotToken, afterCa
 
 function effectiveMessageResource(registry: CommunityDbRegistry, resource: CommunityMessageResource) {
   const previous = readCommunityCollectionRow(registry, "messages", resource.id)
-  const retainReply = previous?.channelId === resource.channelId
-    && previous.authorId === resource.authorId && previous.clientNonce === resource.clientNonce
+  const sameMessage = previous?.channelId === resource.channelId && previous.authorId === resource.authorId
+  const retainReply = sameMessage
+    && previous.clientNonce === resource.clientNonce
     && previous.replyToId === resource.replyToId && resource.replyToId !== null && !("replyTo" in resource)
-  return retainReply && previous.replyTo ? messageSchema.parse({ ...resource, replyTo: previous.replyTo }) : resource
+  const retainThread = sameMessage
+    && previous.thread !== undefined
+    && resource.thread === undefined
+    && !registry.runtime.ws.actions.isChannelAccessRevoked(previous.thread.id)
+  if (!retainReply && !retainThread) return resource
+  return messageSchema.parse({
+    ...resource,
+    ...(retainReply && previous.replyTo ? { replyTo: previous.replyTo } : {}),
+    ...(retainThread ? { thread: previous.thread } : {}),
+  })
 }
 
 export function getCanonicalCommunityMessageResources(queryClient: QueryClient, messages: readonly unknown[], window?: object, additionalProfiles?: readonly string[]) {

@@ -23,7 +23,7 @@ type MessageListHeightCacheAdapter = {
   recordMeasuredItemSize: (scopeKey: string, itemKey: string, size: number, viewportWidth?: number) => void
   resolveItemSize: (scopeKey: string, item: FlatItem, viewportWidth?: number) => number
   getCachedItemSize?: (scopeKey: string, itemKey: string, viewportWidth?: number) => number | undefined
-  getInitialObservedScrollRect?: (scopeKey: string) => { width: number; height: number } | null
+  getInitialObservedScrollRect?: (scopeKey: string) => { width: number; height: number; exact?: boolean } | null
   recordObservedScrollRect?: (scopeKey: string, width: number, height: number) => void
 }
 
@@ -55,6 +55,9 @@ export function createVirtualizerBridgeProxy(): VirtualizerBridgeProxy {
       live?.setTransientPinKeys(keys)
     },
     hasWarmObservedRect: () => live?.hasWarmObservedRect?.() ?? false,
+    syncObservedRect: (width, height) => {
+      live?.syncObservedRect?.(width, height)
+    },
   }
 }
 
@@ -139,6 +142,7 @@ export function useMessageListVirtualizer({
     const observed = heightCache.getInitialObservedScrollRect?.(scopeKey) ?? null
     return {
       hasObserved: observed !== null,
+      exact: observed !== null && observed.exact !== false,
       rect: observed ? { width: observed.width, height: observed.height } : MESSAGE_LIST_INITIAL_RECT,
       widthBucket: observed ? heightCache.normalizeViewportWidthBucket(observed.width) : undefined,
     }
@@ -154,7 +158,7 @@ export function useMessageListVirtualizer({
   // directly from `initialRect` + `initialOffset`, and `syncLayout` positions
   // the scroller before paint.
   const [scrollElementAttached, setScrollElementAttached] = useState(() => {
-    if (!deferWarmScrollAttach || !initialObserved.hasObserved || hasInitialPositionTarget || initialObserved.widthBucket === undefined) {
+    if (!deferWarmScrollAttach || !initialObserved.hasObserved || !initialObserved.exact || hasInitialPositionTarget || initialObserved.widthBucket === undefined) {
       return true
     }
     const getCached = heightCache.getCachedItemSize
@@ -475,6 +479,7 @@ export function useMessageListVirtualizer({
       const shouldSyncZeroFromDeferredAttach = deferredScrollAttachRef.current
         && instance.scrollOffset !== null
         && instance.scrollOffset > 0.5
+        && !(scrollBridgeControlRef.current?.isInitialTailPending?.())
       if (
         scrollEl
         && (scrollEl.scrollTop > 0 || shouldSyncZeroFromDeferredAttach)
@@ -916,6 +921,23 @@ export function useMessageListVirtualizer({
         setExplicitTransientPins((prev) => (areStringArraysEqual(prev, next) ? prev : next))
       },
       hasWarmObservedRect: () => initialObserved.hasObserved && typeof ResizeObserver !== "undefined",
+      syncObservedRect: (width, height) => {
+        if (width <= 0 || height <= 0) return
+        heightCacheRef.current.recordObservedScrollRect?.(scopeKeyRef.current, width, height)
+        const nextBucket = heightCacheRef.current.normalizeViewportWidthBucket(width)
+        const prevBucket = viewportWidthBucketRef.current
+        if (prevBucket !== nextBucket) {
+          viewportWidthBucketRef.current = nextBucket
+          setScrollElementAttached(true)
+          setViewportWidthBucket((prev) => {
+            if (prev === nextBucket) {
+              setRemeasureRevision((rev) => rev + 1)
+              return prev
+            }
+            return nextBucket
+          })
+        }
+      },
     }
     bridgeProxy.attach(liveBridge)
     return () => {

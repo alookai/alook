@@ -1730,4 +1730,16 @@ describe("Message selected-text menu focus", () => {
     expect(view.queryByTestId(tid.botTriggerApprove)).toBeNull()
   })
 
+  it("renders the thread pill wrapper without extra bottom margin", () => {
+    const view = mount({
+      m: baseMsg({
+        content: "Thread spacing check",
+        thread: { id: "th3", messageCount: 2, lastReplyAt: "2026-06-01T12:05:00Z" },
+      }),
+    })
+    const pill = view.getByTestId(tid.threadIndicator("m1"))
+    expect(pill.parentElement?.className).toContain("-mt-1.5")
+    expect(pill.parentElement?.className).not.toContain("mb-1.5")
+  })
+
 })

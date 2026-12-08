@@ -38,24 +38,35 @@ import type {
   ServerRow,
 } from "./schema"
 
+const projectedCanonicalMessageCache = new WeakMap<MessageRow, WeakMap<ChannelRow, CommunityMessageResource>>()
+
 function projectedCanonicalMessage(message: MessageRow, child?: ChannelRow): CommunityMessageResource {
-  return {
+  if (!child) return message
+  let byChild = projectedCanonicalMessageCache.get(message)
+  const cached = byChild?.get(child)
+  if (cached) return cached
+  const fallbackThread = message.thread?.id === child.id ? message.thread : undefined
+  const projected: CommunityMessageResource = {
     ...message,
-    ...(child ? {
-      thread: {
-        id: child.id,
-        name: child.name ?? "",
-        messageCount: child.messageCount ?? 0,
-        lastReplyAt: child.lastMessageAt ?? undefined,
-        tags: child.tags,
-        firstMessageId: child.firstMessageId,
-        ...(message.thread?.id === child.id && message.thread.participants !== undefined
-          ? { participants: message.thread.participants }
-          : {}),
-        participantCount: child.participantCount,
-      },
-    } : {}),
+    thread: {
+      id: child.id,
+      name: child.name ?? fallbackThread?.name ?? "",
+      messageCount: child.messageCount ?? fallbackThread?.messageCount ?? 0,
+      lastReplyAt: child.lastMessageAt ?? fallbackThread?.lastReplyAt ?? undefined,
+      tags: child.tags ?? fallbackThread?.tags,
+      firstMessageId: child.firstMessageId ?? fallbackThread?.firstMessageId,
+      ...(fallbackThread?.participants !== undefined
+        ? { participants: fallbackThread.participants }
+        : {}),
+      participantCount: child.participantCount ?? fallbackThread?.participantCount,
+    },
   }
+  if (!byChild) {
+    byChild = new WeakMap()
+    projectedCanonicalMessageCache.set(message, byChild)
+  }
+  byChild.set(child, projected)
+  return projected
 }
 
 function projectedMessage(message: MessageRow, child?: ChannelRow, reply?: MessageRow): Msg {

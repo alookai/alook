@@ -1086,4 +1086,88 @@ describe("community DB projections", () => {
       client.clear()
     }
   })
+
+  it("keeps projected canonical message and thread references stable across remounts and preserves thread fields", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const registry = createCommunityDbRegistry(client, "viewer")
+    await registry.preload()
+    const threadMeta = {
+      id: "th-1",
+      name: "Thread Alpha",
+      messageCount: 2,
+      lastReplyAt: "2026-10-08T00:05:00.000Z",
+      participants: [{ id: "peer", name: "Peer", avatar: null, avatarVersion: 0 }],
+    }
+    await writeCommunityCollectionRows(registry, "channels", [
+      canonicalChannelRow({
+        id: "c1",
+        serverId: "s1",
+        name: "general",
+        type: "text",
+        topic: "",
+        position: 0,
+        creatorId: "viewer",
+        parentChannelId: null,
+        parentMessageId: null,
+        categoryId: null,
+        archived: false,
+        messageCount: 2,
+        createdAt: "2026-10-08T00:00:00.000Z",
+        lastMessageAt: "2026-10-08T00:05:00.000Z",
+      }),
+      canonicalChannelRow({
+        id: "th-1",
+        serverId: "s1",
+        name: "Thread Alpha",
+        type: "thread",
+        topic: "",
+        position: 0,
+        creatorId: "peer",
+        parentChannelId: "c1",
+        parentMessageId: "m1",
+        categoryId: null,
+        archived: false,
+        messageCount: 2,
+        createdAt: "2026-10-08T00:01:00.000Z",
+        lastMessageAt: "2026-10-08T00:05:00.000Z",
+      }),
+    ], (row) => row.id)
+    ingestMessages(registry, "c1", messageSeedFixture("c1", [
+      { id: "m1", seq: 1, type: "chat", authorId: "peer", content: "Opener", thread: threadMeta },
+      { id: "m2", seq: 2, type: "chat", authorId: "peer", content: "Plain message" },
+    ]))
+
+    const wrapper = ({ children }: { children: ReactNode }) => React.createElement(
+      QueryClientProvider,
+      { client },
+      React.createElement(CommunityDbProvider, { registry }, children),
+    )
+
+    const firstMount = renderHook(() => useMessageWindowProjection("c1", ["m1", "m2"], []), { wrapper })
+    try {
+      await waitFor(() => expect(firstMount.result.current.status).toBe("ready"))
+      const firstM1 = firstMount.result.current.canonicalMessages?.[0]
+      const firstM2 = firstMount.result.current.canonicalMessages?.[1]
+      expect(firstM1?.thread).toMatchObject({ id: "th-1", messageCount: 2, name: "Thread Alpha" })
+      expect(firstM2).toBe(registry.collections.messages.get("m2"))
+      firstMount.unmount()
+
+      // Remounting after returning from a thread reuses the exact projected object references.
+      const secondMount = renderHook(() => useMessageWindowProjection("c1", ["m1", "m2"], []), { wrapper })
+      try {
+        await waitFor(() => expect(secondMount.result.current.status).toBe("ready"))
+        const secondM1 = secondMount.result.current.canonicalMessages?.[0]
+        const secondM2 = secondMount.result.current.canonicalMessages?.[1]
+        expect(secondM1).toBe(firstM1)
+        expect(secondM1?.thread).toBe(firstM1?.thread)
+        expect(secondM2).toBe(firstM2)
+      } finally {
+        secondMount.unmount()
+      }
+    } finally {
+      firstMount.unmount()
+      await registry.cleanup()
+      client.clear()
+    }
+  })
 })

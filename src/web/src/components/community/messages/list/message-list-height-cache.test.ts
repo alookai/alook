@@ -69,7 +69,7 @@ describe("message-list-height-cache", () => {
     expect(getCachedItemSize("chan-1", "msg:extra", 640)).toBe(95)
   })
 
-  it("invalidates cached heights when viewport width crosses a 16px width bucket", () => {
+  it("isolates cached heights per (scopeKey, widthBucket) without wiping other widths", () => {
     expect(HEIGHT_CACHE_WIDTH_BUCKET_PX).toBe(16)
     expect(normalizeViewportWidthBucket(640)).toBe(640)
     expect(normalizeViewportWidthBucket(655)).toBe(640)
@@ -78,9 +78,14 @@ describe("message-list-height-cache", () => {
     recordMeasuredItemSize("chan-1", "msg:1", 132.4, 642)
     expect(getCachedItemSize("chan-1", "msg:1", 654)).toBe(133)
 
-    // Crossing the 16px bucket invalidates the scope's cached entries.
+    // Crossing the 16px bucket misses the new width bucket while keeping the previous width bucket warm.
     expect(getCachedItemSize("chan-1", "msg:1", 656)).toBeUndefined()
-    expect(getCachedItemSize("chan-1", "msg:1", 642)).toBeUndefined()
+    expect(getCachedItemSize("chan-1", "msg:1", 642)).toBe(133)
+
+    // Split/narrow width measurements coexist with full-width measurements for the same scope.
+    recordMeasuredItemSize("chan-1", "msg:1", 180, 512)
+    expect(getCachedItemSize("chan-1", "msg:1", 512)).toBe(180)
+    expect(getCachedItemSize("chan-1", "msg:1", 642)).toBe(133)
 
     // Non-positive or non-finite measurements are ignored.
     recordMeasuredItemSize("chan-1", "msg:bad-zero", 0, 656)
@@ -177,12 +182,18 @@ describe("message-list-height-cache", () => {
     expect(getInitialObservedScrollRect("chan-a")).toBeNull()
 
     recordObservedScrollRect("chan-a", 912.4, 670.2)
-    expect(getInitialObservedScrollRect("chan-a")).toMatchObject({ width: 912, height: 670 })
-    expect(getInitialObservedScrollRect("chan-b")).toMatchObject({ width: 912, height: 670 })
+    expect(getInitialObservedScrollRect("chan-a")).toMatchObject({ width: 912, height: 670, exact: true })
+    expect(getInitialObservedScrollRect("chan-b")).toMatchObject({ width: 912, height: 670, exact: false })
 
-    recordObservedScrollRect("thread-1", 460, 670)
-    expect(getInitialObservedScrollRect("chan-a")).toMatchObject({ width: 912, height: 670 })
-    expect(getInitialObservedScrollRect("thread-1")).toMatchObject({ width: 460, height: 670 })
+    // Embedded scopes and scoped-only panes record their own rect without poisoning the global fallback.
+    recordObservedScrollRect("chan-a:embedded", 460, 670)
+    expect(getInitialObservedScrollRect("chan-a:embedded")).toMatchObject({ width: 460, height: 670, exact: true })
+    expect(getInitialObservedScrollRect("chan-b")).toMatchObject({ width: 912, height: 670, exact: false })
+
+    recordObservedScrollRect("thread-1", 460, 670, { updateFallback: false })
+    expect(getInitialObservedScrollRect("chan-a")).toMatchObject({ width: 912, height: 670, exact: true })
+    expect(getInitialObservedScrollRect("thread-1")).toMatchObject({ width: 460, height: 670, exact: true })
+    expect(getInitialObservedScrollRect("chan-b")).toMatchObject({ width: 912, height: 670, exact: false })
 
     for (let i = 0; i < MAX_HEIGHT_CACHE_SCOPES + 4; i += 1) {
       recordObservedScrollRect(`scope-rect-${i}`, 800 + i, 600)
