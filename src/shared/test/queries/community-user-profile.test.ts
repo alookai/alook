@@ -3,6 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { afterEach, beforeEach, describe, it, expect } from "vitest";
 import * as profileQueries from "../../src/db/queries/community/user-profile";
 import type { Database } from "../../src/db";
+import { createMigratedDb } from "../helpers/migrated-db";
 
 function createDatabase() {
   const sqlite = new Sqlite(":memory:");
@@ -233,6 +234,79 @@ describe("updateProfile", () => {
       });
       expectForeignProfile(store.sqlite, foreign);
     });
+  });
+});
+
+describe("updateBotProfileAboutMe", () => {
+  it("atomically upserts community_user_profile.about_me and mirrors community_bot_binding.instruction while preserving banner/status", async () => {
+    const { sqlite, db } = createMigratedDb();
+    try {
+      sqlite.prepare(`
+        INSERT INTO user (id, name, email, createdAt, updatedAt, isBot, ownerUserId, discriminator) VALUES
+          ('owner_1', 'Owner', 'owner@example.com', '2026-01-01', '2026-01-01', 0, NULL, '0001'),
+          ('bot_1', 'Helper', 'bot1@example.com', '2026-01-01', '2026-01-01', 1, 'owner_1', '0100'),
+          ('bot_2', 'NoProfile', 'bot2@example.com', '2026-01-01', '2026-01-01', 1, 'owner_1', '0101')
+      `).run();
+      sqlite.prepare(`
+        INSERT INTO community_machine (id, user_id, display_name, hostname, platform, arch, available_runtimes, status, created_at, updated_at)
+        VALUES ('machine_1', 'owner_1', 'Laptop', 'host', 'darwin', 'arm64', '[]', 'online', '2026-01-01', '2026-01-01')
+      `).run();
+      sqlite.prepare(`
+        INSERT INTO community_bot_binding (user_id, machine_id, runtime, instruction, created_at) VALUES
+          ('bot_1', 'machine_1', 'codex-cli', 'old instruction', '2026-01-01'),
+          ('bot_2', 'machine_1', 'codex-cli', 'other instruction', '2026-01-01')
+      `).run();
+      sqlite.prepare(`
+        INSERT INTO community_user_profile (user_id, about_me, banner_color, status_emoji, status_text)
+        VALUES ('bot_1', 'old bio', '#123456', '🛠️', 'Working')
+      `).run();
+
+      const updated = await profileQueries.updateBotProfileAboutMe(db, "bot_1", "new CLI bio");
+      expect(updated).toEqual({
+        userId: "bot_1",
+        aboutMe: "new CLI bio",
+        bannerColor: "#123456",
+        statusEmoji: "🛠️",
+        statusText: "Working",
+      });
+      expect(sqlite.prepare("SELECT about_me, banner_color, status_emoji, status_text FROM community_user_profile WHERE user_id='bot_1'").get()).toEqual({
+        about_me: "new CLI bio",
+        banner_color: "#123456",
+        status_emoji: "🛠️",
+        status_text: "Working",
+      });
+      expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_1'").get()).toEqual({
+        instruction: "new CLI bio",
+      });
+      // Unrelated bot untouched.
+      expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_2'").get()).toEqual({
+        instruction: "other instruction",
+      });
+
+      // Missing profile row: inserts profile and mirrors instruction.
+      const inserted = await profileQueries.updateBotProfileAboutMe(db, "bot_2", "created bio");
+      expect(inserted).toEqual({
+        userId: "bot_2",
+        aboutMe: "created bio",
+        bannerColor: null,
+        statusEmoji: null,
+        statusText: "",
+      });
+      expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_2'").get()).toEqual({
+        instruction: "created bio",
+      });
+
+      // Clearing bio clears both columns.
+      await profileQueries.updateBotProfileAboutMe(db, "bot_1", "");
+      expect(sqlite.prepare("SELECT about_me FROM community_user_profile WHERE user_id='bot_1'").get()).toEqual({
+        about_me: "",
+      });
+      expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_1'").get()).toEqual({
+        instruction: "",
+      });
+    } finally {
+      sqlite.close();
+    }
   });
 });
 

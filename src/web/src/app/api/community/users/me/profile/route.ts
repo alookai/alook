@@ -13,6 +13,7 @@ import { getAuth } from "@/lib/auth"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { fanOutProfileUpdate, fanOutStatusUpdate } from "@/lib/community/server/fanout.server"
+import { pushBotEventToMachine } from "@/lib/community/bots/bot-push"
 import { canonicalUserImage } from "@/lib/community/storage"
 import { readCommunitySelfProfile } from "@/lib/community/server/self-profile.server"
 
@@ -135,7 +136,33 @@ export const PATCH = withAuth(communityActorPolicy(), async (req: NextRequest, c
     }
   }
 
-  if (
+  let botPushTarget: {
+    machineId: string
+    ownerName: string
+    ownerDiscriminator: string
+  } | null = null
+
+  if (ctx.actor.kind === "bot" && data.aboutMe !== undefined) {
+    const botBinding = await queries.communityBot.getBotBindingWithOwner(db, userId)
+    if (botBinding?.isActive && botBinding.machineId) {
+      const botOwner = await queries.user.getUserPublic(db, botBinding.ownerUserId)
+      if (!botOwner) {
+        return writeError(
+          "bot owner not resolvable — refusing to push a bot update with unresolved ownership",
+          500,
+        )
+      }
+      botPushTarget = {
+        machineId: botBinding.machineId,
+        ownerName: botOwner.name,
+        ownerDiscriminator: botOwner.discriminator,
+      }
+    }
+  }
+
+  if (ctx.actor.kind === "bot" && data.aboutMe !== undefined) {
+    await queries.communityUserProfile.updateBotProfileAboutMe(db, userId, data.aboutMe)
+  } else if (
     data.aboutMe !== undefined ||
     data.bannerColor !== undefined ||
     data.statusEmoji !== undefined ||
@@ -168,6 +195,18 @@ export const PATCH = withAuth(communityActorPolicy(), async (req: NextRequest, c
     || data.bannerColor !== undefined
   ) {
     await fanOutProfileUpdate(canonical)
+  }
+
+  if (botPushTarget) {
+    await pushBotEventToMachine(ctx.env, botPushTarget.machineId, {
+      type: "bot:updated",
+      botId: userId,
+      name: canonical.name,
+      discriminator: canonical.discriminator,
+      description: canonical.aboutMe || undefined,
+      ownerName: botPushTarget.ownerName,
+      ownerDiscriminator: botPushTarget.ownerDiscriminator,
+    })
   }
 
   // Normalise the response shape — same as GET — so callers don't see

@@ -117,7 +117,7 @@ export async function listBotsForOwner(
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
       lastRefreshContextAt: user.lastRefreshContextAt,
-      description: communityBotBinding.instruction,
+      description: communityUserProfile.aboutMe,
       machineId: communityBotBinding.machineId,
       runtime: communityBotBinding.runtime,
       modelName: communityBotBinding.modelName,
@@ -131,6 +131,7 @@ export async function listBotsForOwner(
     .from(user)
     .innerJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
     .innerJoin(communityMachine, eq(communityMachine.id, communityBotBinding.machineId))
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
     .where(
       and(
         eq(user.isBot, true),
@@ -269,7 +270,7 @@ export async function getBotOwnedBy(
       createdAt: user.createdAt,
       updatedAt: user.updatedAt,
       lastRefreshContextAt: user.lastRefreshContextAt,
-      description: communityBotBinding.instruction,
+      description: communityUserProfile.aboutMe,
       machineId: communityBotBinding.machineId,
       runtime: communityBotBinding.runtime,
       modelName: communityBotBinding.modelName,
@@ -279,6 +280,7 @@ export async function getBotOwnedBy(
     })
     .from(user)
     .leftJoin(communityBotBinding, eq(communityBotBinding.userId, user.id))
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
     .where(
       and(
         eq(user.id, botId),
@@ -737,7 +739,7 @@ export async function findWakeCandidates(
       ownerUserId: user.ownerUserId,
       isBot: user.isBot,
       deletedAt: user.deletedAt,
-      instruction: communityBotBinding.instruction,
+      instruction: communityUserProfile.aboutMe,
       machineId: communityBotBinding.machineId,
       runtime: communityBotBinding.runtime,
       modelName: communityBotBinding.modelName,
@@ -747,6 +749,7 @@ export async function findWakeCandidates(
     })
     .from(communityBotBinding)
     .innerJoin(user, eq(user.id, communityBotBinding.userId))
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, communityBotBinding.userId))
     .leftJoin(communityReadState, and(eq(communityReadState.userId, communityBotBinding.userId), scopeCond))
     .where(
       and(
@@ -762,7 +765,7 @@ export async function findWakeCandidates(
       name: r.name,
       discriminator: r.discriminator,
       ownerUserId: r.ownerUserId ?? null,
-      instruction: r.instruction,
+      instruction: r.instruction ?? "",
       machineId: r.machineId,
       runtime: r.runtime,
       modelName: r.modelName ?? null,
@@ -861,7 +864,7 @@ export async function listBotsForMachine(
       id: user.id,
       name: user.name,
       discriminator: user.discriminator,
-      description: communityBotBinding.instruction,
+      description: communityUserProfile.aboutMe,
       ownerName: owner.name,
       ownerDiscriminator: owner.discriminator,
       runtime: communityBotBinding.runtime,
@@ -872,6 +875,7 @@ export async function listBotsForMachine(
     .from(communityBotBinding)
     .crossJoin(user)
     .innerJoin(owner, eq(owner.id, user.ownerUserId))
+    .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
     .where(
       and(
         eq(communityBotBinding.machineId, machineId),
@@ -1071,7 +1075,24 @@ export async function updateBot(
         image: user.image,
         avatarVersion: user.avatarVersion,
       });
-    const results = (await db.batch([s1, s2] as any)) as any[];
+    const profileUpsertSource = db
+      .select({
+        userId: communityBotBinding.userId,
+        aboutMe: sql<string>`${data.description}`.as("about_me"),
+        bannerColor: sql<string | null>`NULL`.as("banner_color"),
+        statusEmoji: sql<string | null>`NULL`.as("status_emoji"),
+        statusText: sql<string>`''`.as("status_text"),
+      })
+      .from(communityBotBinding)
+      .where(inArray(communityBotBinding.userId, ownerScopedIds));
+    const s3 = db
+      .insert(communityUserProfile)
+      .select(profileUpsertSource)
+      .onConflictDoUpdate({
+        target: communityUserProfile.userId,
+        set: { aboutMe: sql`excluded.about_me` },
+      });
+    const results = (await db.batch([s1, s2, s3] as any)) as any[];
     const bindingRows = Array.isArray(results?.[0]) ? results[0] : [];
     rows = Array.isArray(results?.[1]) ? results[1] : [];
     if (bindingRows.length === 0) rows = [];
@@ -1100,12 +1121,12 @@ export async function updateBot(
 
   let description = data.description ?? "";
   if (data.description === undefined) {
-    const bindingRows = await db
-      .select({ instruction: communityBotBinding.instruction })
-      .from(communityBotBinding)
-      .where(eq(communityBotBinding.userId, botId))
+    const profileRows = await db
+      .select({ aboutMe: communityUserProfile.aboutMe })
+      .from(communityUserProfile)
+      .where(eq(communityUserProfile.userId, botId))
       .limit(1);
-    description = bindingRows[0]?.instruction ?? "";
+    description = profileRows[0]?.aboutMe ?? "";
   }
 
   return {

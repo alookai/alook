@@ -1,10 +1,10 @@
 import Sqlite from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { updateBot } from "../../src/db/queries/community/bot";
+import { getBotOwnedBy, updateBot } from "../../src/db/queries/community/bot";
 import { prepareNativeBatchStatement } from "../helpers/native-batch-prepare";
 
-describe("bot owner instruction updates", () => {
+describe("bot owner bio unification updates", () => {
   let sqlite: Sqlite.Database;
   let db: ReturnType<typeof drizzle>;
 
@@ -33,11 +33,17 @@ describe("bot owner instruction updates", () => {
         runtime TEXT NOT NULL,
         instruction TEXT NOT NULL DEFAULT '',
         model_name TEXT,
+        reasoning_effort TEXT,
+        runtime_config_revision INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL
       );
       CREATE TABLE community_user_profile (
         user_id TEXT PRIMARY KEY,
-        about_me TEXT
+        about_me TEXT DEFAULT '',
+        banner_color TEXT,
+        status_emoji TEXT,
+        status_text TEXT DEFAULT ''
       );
     `);
     db = drizzle(sqlite);
@@ -61,23 +67,56 @@ describe("bot owner instruction updates", () => {
       VALUES ('bot_1', 'machine_1', 'codex', 'owner role', '2026-01-01')
     `).run();
     sqlite.prepare(`
-      INSERT INTO community_user_profile (user_id, about_me)
-      VALUES ('bot_1', 'public bio')
+      INSERT INTO community_user_profile (user_id, about_me, banner_color, status_emoji, status_text)
+      VALUES ('bot_1', 'public bio', '#123456', '🛠️', 'Working')
     `).run();
   });
 
   afterEach(() => sqlite.close());
 
-  it("updates owner-controlled instruction without rewriting public bio", async () => {
+  it("atomically updates community_user_profile.about_me and mirrors instruction while preserving banner/status", async () => {
     const result = await updateBot(db as never, "bot_1", "owner_1", { description: "new role" });
     expect(result?.description).toBe("new role");
     expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_1'").get())
       .toEqual({ instruction: "new role" });
-    expect(sqlite.prepare("SELECT about_me FROM community_user_profile WHERE user_id='bot_1'").get())
-      .toEqual({ about_me: "public bio" });
+    expect(sqlite.prepare(`
+      SELECT about_me, banner_color, status_emoji, status_text
+      FROM community_user_profile WHERE user_id='bot_1'
+    `).get()).toEqual({
+      about_me: "new role",
+      banner_color: "#123456",
+      status_emoji: "🛠️",
+      status_text: "Working",
+    });
   });
 
-  it("requires an owner-scoped binding before updating the user row", async () => {
+  it("inserts a community_user_profile row when missing and mirrors clearing to empty string", async () => {
+    sqlite.prepare("DELETE FROM community_user_profile WHERE user_id='bot_1'").run();
+
+    const updated = await updateBot(db as never, "bot_1", "owner_1", { description: "fresh bio" });
+    expect(updated?.description).toBe("fresh bio");
+    expect(sqlite.prepare("SELECT about_me FROM community_user_profile WHERE user_id='bot_1'").get())
+      .toEqual({ about_me: "fresh bio" });
+    expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_1'").get())
+      .toEqual({ instruction: "fresh bio" });
+
+    const cleared = await updateBot(db as never, "bot_1", "owner_1", { description: "" });
+    expect(cleared?.description).toBe("");
+    expect(sqlite.prepare("SELECT about_me FROM community_user_profile WHERE user_id='bot_1'").get())
+      .toEqual({ about_me: "" });
+    expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_1'").get())
+      .toEqual({ instruction: "" });
+  });
+
+  it("reads canonical about_me on name-only updateBot and getBotOwnedBy", async () => {
+    const updated = await updateBot(db as never, "bot_1", "owner_1", { name: "Renamed" });
+    expect(updated?.description).toBe("public bio");
+
+    const owned = await getBotOwnedBy(db as never, "bot_1", "owner_1");
+    expect(owned?.description).toBe("public bio");
+  });
+
+  it("requires an owner-scoped binding before updating user or community_user_profile", async () => {
     sqlite.prepare("DELETE FROM community_bot_binding WHERE user_id='bot_1'").run();
     const result = await updateBot(db as never, "bot_1", "owner_1", {
       name: "Renamed",
@@ -85,9 +124,11 @@ describe("bot owner instruction updates", () => {
     });
     expect(result).toBeNull();
     expect(sqlite.prepare("SELECT name FROM user WHERE id='bot_1'").get()).toEqual({ name: "Bot" });
+    expect(sqlite.prepare("SELECT about_me FROM community_user_profile WHERE user_id='bot_1'").get())
+      .toEqual({ about_me: "public bio" });
   });
 
-  it("keeps both statements owner-scoped", async () => {
+  it("keeps all three batch statements owner-scoped", async () => {
     const result = await updateBot(db as never, "bot_1", "owner_2", {
       name: "Stolen",
       description: "stolen role",
@@ -96,5 +137,16 @@ describe("bot owner instruction updates", () => {
     expect(sqlite.prepare("SELECT name FROM user WHERE id='bot_1'").get()).toEqual({ name: "Bot" });
     expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_1'").get())
       .toEqual({ instruction: "owner role" });
+    expect(sqlite.prepare("SELECT about_me FROM community_user_profile WHERE user_id='bot_1'").get())
+      .toEqual({ about_me: "public bio" });
+
+    // Also verify no profile row is inserted for an unowned bot missing a profile row.
+    sqlite.prepare("DELETE FROM community_user_profile WHERE user_id='bot_1'").run();
+    const missingProfileAttempt = await updateBot(db as never, "bot_1", "owner_2", {
+      description: "stolen role",
+    });
+    expect(missingProfileAttempt).toBeNull();
+    expect(sqlite.prepare("SELECT * FROM community_user_profile WHERE user_id='bot_1'").get())
+      .toBeUndefined();
   });
 });

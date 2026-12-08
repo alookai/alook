@@ -4,13 +4,17 @@ import { NextRequest } from "next/server"
 const getProfile = vi.fn()
 const getPublicProfileForViewer = vi.fn()
 const updateProfile = vi.fn()
+const updateBotProfileAboutMe = vi.fn()
+const getBotBindingWithOwner = vi.fn()
 const getUser = vi.fn()
+const getUserPublic = vi.fn()
 const listMemberServerIds = vi.fn()
 const getMemberships = vi.fn()
 const authApiUpdateUser = vi.fn()
 const fanOutToServerMembers = vi.fn()
 const fanOutStatusUpdate = vi.fn()
 const fanOutProfileUpdate = vi.fn()
+const pushBotEventToMachine = vi.fn()
 let actorKind: "human" | "bot" = "human"
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
@@ -26,9 +30,24 @@ vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutProfileUpdate: (...a: unknown[]) => fanOutProfileUpdate(...a),
 }))
 
+vi.mock("@/lib/community/bots/bot-push", () => ({
+  pushBotEventToMachine: (...a: unknown[]) => pushBotEventToMachine(...a),
+}))
+
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
-  communityUserProfile: { getProfile: (...a: unknown[]) => getProfile(...a), getPublicProfileForViewer: (...a: unknown[]) => getPublicProfileForViewer(...a), updateProfile: (...a: unknown[]) => updateProfile(...a) },
-  user: { getUserSelf: (...a: unknown[]) => getUser(...a) },
+  communityUserProfile: {
+    getProfile: (...a: unknown[]) => getProfile(...a),
+    getPublicProfileForViewer: (...a: unknown[]) => getPublicProfileForViewer(...a),
+    updateProfile: (...a: unknown[]) => updateProfile(...a),
+    updateBotProfileAboutMe: (...a: unknown[]) => updateBotProfileAboutMe(...a),
+  },
+  communityBot: {
+    getBotBindingWithOwner: (...a: unknown[]) => getBotBindingWithOwner(...a),
+  },
+  user: {
+    getUserSelf: (...a: unknown[]) => getUser(...a),
+    getUserPublic: (...a: unknown[]) => getUserPublic(...a),
+  },
   communityMember: { listMemberServerIds: (...a: unknown[]) => listMemberServerIds(...a), getMemberships: (...a: unknown[]) => getMemberships(...a) },
 }))
 
@@ -119,13 +138,30 @@ describe("PATCH /api/community/users/me/profile", () => {
     getMemberships.mockResolvedValue([])
     fanOutStatusUpdate.mockResolvedValue(undefined)
     fanOutProfileUpdate.mockResolvedValue(undefined)
+    pushBotEventToMachine.mockResolvedValue({ sent: 1 })
+    getBotBindingWithOwner.mockResolvedValue({
+      machineId: "m1",
+      runtime: "codex-cli",
+      ownerUserId: "u1",
+      name: "Bot",
+      discriminator: "4242",
+      isActive: true,
+    })
+    getUserPublic.mockResolvedValue({ id: "u1", name: "Owner", discriminator: "9999" })
     updateProfile.mockImplementation(async (_db, _u, data) => ({
       aboutMe: data.aboutMe ?? null,
       bannerColor: data.bannerColor ?? null,
       statusEmoji: data.statusEmoji ?? null,
       statusText: data.statusText ?? null,
     }))
+    updateBotProfileAboutMe.mockImplementation(async (_db, _u, aboutMe) => ({
+      aboutMe,
+      bannerColor: null,
+      statusEmoji: null,
+      statusText: "",
+    }))
     getPublicProfileForViewer.mockImplementation(async (_db, id: string) => {
+      const botAboutMe = updateBotProfileAboutMe.mock.calls.at(-1)?.[2]
       const data = updateProfile.mock.calls.at(-1)?.[2] ?? {}
       const rename = authApiUpdateUser.mock.calls.at(-1)?.[0]?.body?.name
       return {
@@ -134,7 +170,7 @@ describe("PATCH /api/community/users/me/profile", () => {
         discriminator: "4242",
         image: null,
         avatarVersion: 0,
-        aboutMe: data.aboutMe ?? "",
+        aboutMe: id === "b1" && botAboutMe !== undefined ? botAboutMe : (data.aboutMe ?? ""),
         bannerColor: data.bannerColor ?? null,
         statusEmoji: data.statusEmoji ?? null,
         statusText: data.statusText === undefined ? "" : data.statusText,
@@ -309,13 +345,90 @@ describe("PATCH /api/community/users/me/profile", () => {
     expect(fanOutStatusUpdate).toHaveBeenCalledWith("u1", "🎧", "Vibing", null)
   })
 
-  it("allows a bot to update only its own public bio", async () => {
+  it("allows an active bot to update its own bio, mirrors instruction, fans out profile, and pushes bot:updated", async () => {
     actorKind = "bot"
     const res = await PATCH(patchReq({ aboutMe: "bot bio" }), {} as never)
     expect(res.status).toBe(200)
-    expect(updateProfile).toHaveBeenCalledWith({}, "b1", { aboutMe: "bot bio" })
+    expect(updateBotProfileAboutMe).toHaveBeenCalledWith({}, "b1", "bot bio")
+    expect(updateProfile).not.toHaveBeenCalled()
     expect(authApiUpdateUser).not.toHaveBeenCalled()
     expect(fanOutStatusUpdate).not.toHaveBeenCalled()
+    expect(fanOutProfileUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "b1", aboutMe: "bot bio" }),
+    )
+    expect(pushBotEventToMachine).toHaveBeenCalledWith(
+      {},
+      "m1",
+      {
+        type: "bot:updated",
+        botId: "b1",
+        name: "Bot",
+        discriminator: "4242",
+        description: "bot bio",
+        ownerName: "Owner",
+        ownerDiscriminator: "9999",
+      },
+    )
+  })
+
+  it("clears a bot's bio with description: undefined in bot:updated", async () => {
+    actorKind = "bot"
+    const res = await PATCH(patchReq({ aboutMe: "" }), {} as never)
+    expect(res.status).toBe(200)
+    expect(updateBotProfileAboutMe).toHaveBeenCalledWith({}, "b1", "")
+    expect(pushBotEventToMachine).toHaveBeenCalledWith(
+      {},
+      "m1",
+      expect.objectContaining({
+        type: "bot:updated",
+        botId: "b1",
+        description: undefined,
+      }),
+    )
+  })
+
+  it("skips bot:updated push for an inactive bot while still mirroring bio and fanning out profile", async () => {
+    actorKind = "bot"
+    getBotBindingWithOwner.mockResolvedValue({
+      machineId: "m1",
+      runtime: "codex-cli",
+      ownerUserId: "u1",
+      name: "Bot",
+      discriminator: "4242",
+      isActive: false,
+    })
+
+    const res = await PATCH(patchReq({ aboutMe: "inactive bio" }), {} as never)
+
+    expect(res.status).toBe(200)
+    expect(updateBotProfileAboutMe).toHaveBeenCalledWith({}, "b1", "inactive bio")
+    expect(fanOutProfileUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "b1", aboutMe: "inactive bio" }),
+    )
+    expect(getUserPublic).not.toHaveBeenCalled()
+    expect(pushBotEventToMachine).not.toHaveBeenCalled()
+  })
+
+  it("returns 500 without writing when an active bot's owner cannot be resolved", async () => {
+    actorKind = "bot"
+    getUserPublic.mockResolvedValue(null)
+
+    const res = await PATCH(patchReq({ aboutMe: "blocked bio" }), {} as never)
+
+    expect(res.status).toBe(500)
+    expect(updateBotProfileAboutMe).not.toHaveBeenCalled()
+    expect(fanOutProfileUpdate).not.toHaveBeenCalled()
+    expect(pushBotEventToMachine).not.toHaveBeenCalled()
+  })
+
+  it("human aboutMe patch uses updateProfile without touching bot mirror or machine push", async () => {
+    actorKind = "human"
+    const res = await PATCH(patchReq({ aboutMe: "human bio" }), {} as never)
+    expect(res.status).toBe(200)
+    expect(updateProfile).toHaveBeenCalledWith({}, "u1", { aboutMe: "human bio" })
+    expect(updateBotProfileAboutMe).not.toHaveBeenCalled()
+    expect(getBotBindingWithOwner).not.toHaveBeenCalled()
+    expect(pushBotEventToMachine).not.toHaveBeenCalled()
   })
 
   it.each(["name", "bannerColor", "statusEmoji", "statusText"])(
@@ -325,7 +438,9 @@ describe("PATCH /api/community/users/me/profile", () => {
       const res = await PATCH(patchReq({ [field]: "blocked" }), {} as never)
       expect(res.status).toBe(403)
       expect(updateProfile).not.toHaveBeenCalled()
+      expect(updateBotProfileAboutMe).not.toHaveBeenCalled()
       expect(authApiUpdateUser).not.toHaveBeenCalled()
+      expect(pushBotEventToMachine).not.toHaveBeenCalled()
     },
   )
 })

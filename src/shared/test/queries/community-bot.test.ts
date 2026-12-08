@@ -149,6 +149,7 @@ describe("bot runtime-config read projections", () => {
     chain.select = vi.fn(() => chain)
     chain.from = vi.fn(() => chain)
     chain.innerJoin = vi.fn(() => chain)
+    chain.leftJoin = vi.fn(() => chain)
     chain.where = vi.fn(() => Promise.resolve(rows))
     return chain
   }
@@ -479,17 +480,26 @@ describe("listBotsForMachine", () => {
     sqlite.exec(`
       CREATE TABLE user (id TEXT, name TEXT, discriminator TEXT, isBot INTEGER, ownerUserId TEXT, deletedAt TEXT);
       CREATE TABLE community_bot_binding (user_id TEXT, machine_id TEXT, runtime TEXT, model_name TEXT, reasoning_effort TEXT, runtime_config_revision INTEGER, instruction TEXT, is_active INTEGER);
+      CREATE TABLE community_user_profile (user_id TEXT PRIMARY KEY, about_me TEXT);
       INSERT INTO user VALUES ('owner', 'Owner', '0001', 0, NULL, NULL),
         ('active', 'Active', '0002', 1, 'owner', NULL), ('inactive', 'Inactive', '0003', 1, 'owner', NULL),
         ('foreign', 'Foreign', '0004', 1, 'owner', NULL), ('deleted', 'Deleted', '0005', 1, 'owner', 'deleted');
-      INSERT INTO community_bot_binding VALUES ('active', 'machine', 'codex', NULL, NULL, 0, '', 1),
-        ('inactive', 'machine', 'codex', NULL, NULL, 0, '', 0), ('foreign', 'other-machine', 'codex', NULL, NULL, 0, '', 0),
+      INSERT INTO community_bot_binding VALUES ('active', 'machine', 'codex', NULL, NULL, 0, 'stale instruction', 1),
+        ('inactive', 'machine', 'codex', NULL, NULL, 0, 'stale inactive', 0), ('foreign', 'other-machine', 'codex', NULL, NULL, 0, '', 0),
         ('deleted', 'machine', 'codex', NULL, NULL, 0, '', 0);
+      INSERT INTO community_user_profile VALUES ('active', 'canonical bio');
     `)
     const db = drizzleSqlite(sqlite) as unknown as Parameters<typeof q.listBotsForMachine>[0]
     try {
-      expect((await q.listBotsForMachine(db, "machine")).map(bot => bot.id)).toEqual(["active"])
-      expect((await q.listBotsForMachine(db, "machine", { includeInactive: true })).map(bot => bot.id)).toEqual(["active", "inactive"])
+      const activeOnly = await q.listBotsForMachine(db, "machine")
+      expect(activeOnly.map(bot => ({ id: bot.id, description: bot.description }))).toEqual([
+        { id: "active", description: "canonical bio" },
+      ])
+      const withInactive = await q.listBotsForMachine(db, "machine", { includeInactive: true })
+      expect(withInactive.map(bot => ({ id: bot.id, description: bot.description }))).toEqual([
+        { id: "active", description: "canonical bio" },
+        { id: "inactive", description: "" },
+      ])
       sqlite.prepare("UPDATE user SET deletedAt = 'deleted' WHERE id = 'owner'").run()
       expect(await q.listBotsForMachine(db, "machine", { includeInactive: true })).toEqual([])
     } finally { sqlite.close() }
@@ -749,6 +759,28 @@ describe("native model observations", () => {
       expect(JSON.parse(stored().model_observation).model).toBe("served")
       sqlite.prepare("UPDATE community_bot_binding SET runtime='claude' WHERE user_id=?").run(botId)
       expect((await q.listBotsForOwner(db, "owner_1"))[0]?.modelObservation).toBeUndefined()
+    } finally { sqlite.close() }
+  })
+
+  it("reads bot bio from community_user_profile.about_me across listBotsForOwner and getBotOwnedBy", async () => {
+    const { sqlite, db } = createMigratedDatabase()
+    try {
+      const { botId } = await q.createBot(db, {
+        ownerId: "owner_1",
+        name: "bio-bot",
+        description: "initial bio",
+        machineId: "machine_1",
+        runtime: "codex-cli",
+      })
+      sqlite.prepare("UPDATE community_bot_binding SET instruction = 'stale instruction' WHERE user_id = ?").run(botId)
+      sqlite.prepare("UPDATE community_user_profile SET about_me = 'canonical bio' WHERE user_id = ?").run(botId)
+
+      expect((await q.listBotsForOwner(db, "owner_1")).find(bot => bot.id === botId)?.description).toBe("canonical bio")
+      expect((await q.getBotOwnedBy(db, botId, "owner_1"))?.description).toBe("canonical bio")
+
+      sqlite.prepare("DELETE FROM community_user_profile WHERE user_id = ?").run(botId)
+      expect((await q.listBotsForOwner(db, "owner_1")).find(bot => bot.id === botId)?.description).toBe("")
+      expect((await q.getBotOwnedBy(db, botId, "owner_1"))?.description).toBe("")
     } finally { sqlite.close() }
   })
 })
