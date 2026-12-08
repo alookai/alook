@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { ArrowUpRight, Check, Lock, Shield, Terminal, Users } from "@/components/icons/lucide"
+import { ArrowUpRight, Check, Lock, Shield, Terminal, Users } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
 import { GithubOutboundLink } from "@/components/github-outbound-link"
 import { LandingFooter } from "@/components/home/landing-footer"
