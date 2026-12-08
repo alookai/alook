@@ -356,7 +356,10 @@ export function selectUnitShardDirectories(shardsDir, { expectedShards, runId = 
     })
   }
 
-  if (runId === null && versioned.length === 0) {
+  // `actions/download-artifact` flattens a single matching artifact directly
+  // into `rootDir` (even with `merge-multiple: false`), so 1-shard runs on
+  // attempt 1 have no `unit-shard-<run>-<attempt>-<shard>` subdirectory.
+  if (versioned.length === 0 && (runId === null || expectedShards === 1)) {
     return [rootDir]
   }
 
