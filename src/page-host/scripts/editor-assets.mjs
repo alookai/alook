@@ -63,11 +63,20 @@ export async function shareEditorAssets(runtimeDirectory) {
   if (cli.split(before).length !== 2) throw new Error("Pinned local Sheets WASM loader changed");
   const after = `new URL(${JSON.stringify(`./editors/_shared/assets/${matches[0]}`)}, import.meta.url)`;
 
+  const workerBaseRe = /new Worker\(new URL\((["']\/_open-artifact\/editors\/_shared\/assets\/[^"']+["']),\s*import\.meta\.url\)/g;
   const staging = await mkdtemp(join(runtimeDirectory, ".shared-editors-"));
   try {
     for (const [name, path] of assets) {
       const target = join(staging, "assets", name);
       await mkdir(join(target, ".."), { recursive: true });
+      if (name.endsWith(".js")) {
+        const text = await readFile(path, "utf8");
+        const rewritten = text.replace(workerBaseRe, "new Worker(new URL($1,location.origin)");
+        if (rewritten !== text) {
+          await writeFile(target, rewritten, "utf8");
+          continue;
+        }
+      }
       await copyFile(path, target);
     }
     await rm(shared, { recursive: true, force: true });

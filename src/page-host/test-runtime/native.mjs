@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -41,6 +41,7 @@ try {
       OA_APP_ORIGIN: app, OA_CONTENT_ORIGIN: "http://{id}.content.oa-native.localhost:49126", OA_SIGNING_KEYS: randomBytes(32).toString("base64url"),
       OA_OWNER_KEY: randomBytes(32).toString("base64url"), OA_SIGNUP: "owners-only", OA_PUBLIC_ACCESS: "false", OA_TYPES_PUBLISH: "off",
       ALOOK_WEB_ORIGIN: parent, ALOOK_EMBED_ORIGINS: JSON.stringify([parent]), ALOOK_PAGE_SERVICE_KEY: key,
+      ALOOK_AUTHZ_MAX_AGE_MS: "2000", ALOOK_ACCESS_WATCH_MS: "2000",
       OA_PLUGINS: JSON.stringify([{ use: "alook", config: { origin: parent, secret: { env: "ALOOK_PAGE_SERVICE_KEY" } } }]),
     },
     d1Databases: { DB: "page-native-fixture" },
@@ -62,6 +63,9 @@ try {
             gate.entered();
             await gate.release;
             return Response.json({ role: gate.role });
+          }
+          if (allowed && sources.size > 0 && body.subject === "public:native-share-hash" && body.artifactId === artifactId) {
+            return Response.json({ role: "viewer" });
           }
           return Response.json({ role: allowed && sources.size > 0 && ["native-reader", "native-bot", "forwarding-bot"].includes(body.subject) && body.artifactId === artifactId ? "editor" : null });
         }
@@ -462,6 +466,128 @@ try {
     });
     assert.equal(blockedPdfExport.status, 400);
     console.log("Real Docs type-server blocks agent wake, reports agent unavailable, and filters cloud actions: PASS");
+    const docsChecksBefore = checks;
+    const directPayload = Buffer.from(JSON.stringify({
+      v: 1,
+      artifactId,
+      subject: "native-reader",
+      name: "Native reader",
+      role: "editor",
+      origin: app,
+      nonce: randomBytes(18).toString("base64url"),
+      exp: Date.now() + 60_000,
+    }), "utf8").toString("base64url");
+    const directAssertion = `${directPayload}.${createHmac("sha256", key).update(directPayload).digest("base64url")}`;
+    const directRes = await mf.dispatchFetch(`${app}/alook/open/${artifactId}`, {
+      method: "POST",
+      headers: { origin: parent, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ assertion: directAssertion }).toString(),
+    });
+    assert.equal(directRes.status, 200, await directRes.clone().text());
+    assert.ok(directRes.headers.get("set-cookie")?.includes("oa_session="));
+    const directHtml = await directRes.text();
+    assert.ok(directHtml.includes("embedHosts"), "Direct Shell HTML must inline embedHosts");
+    assert.ok(directHtml.includes("history.replaceState"), "Direct Shell HTML must normalize pathname");
+    assert.equal(checks, docsChecksBefore, "1-hop POST /alook/open must skip redundant /access callbacks");
+    const preflightRes = await mf.dispatchFetch(new URL("_api/doc/session", docsInner), {
+      method: "OPTIONS",
+      headers: { origin: app },
+    });
+    assert.equal(preflightRes.status, 204);
+    assert.equal(preflightRes.headers.get("access-control-max-age"), "86400");
+    assert.equal(preflightRes.headers.get("access-control-allow-origin"), app);
+    const docsHtmlRes = await mf.dispatchFetch(docsInner);
+    assert.equal(docsHtmlRes.status, 200);
+    const docsHtml = await docsHtmlRes.text();
+    assert.ok(docsHtml.includes(`${app}/_open-artifact/editors/_shared/assets/`), "Hosted editor HTML must use shared appOrigin asset base");
+    const editorPreloadMatch = /window\.__OA_PRELOAD__\s*=\s*(.*?);\(function\(\)/.exec(docsHtml);
+    assert.ok(editorPreloadMatch, "Hosted editor HTML must inline window.__OA_PRELOAD__ with cloud policy and session");
+    const editorPreload = JSON.parse(editorPreloadMatch[1]);
+    assert.equal(editorPreload.cloud, true);
+    assert.equal(editorPreload.skipPresence, false, "Authenticated editor must keep collaboration presence enabled");
+    assert.equal(editorPreload.docSession, undefined, "Authenticated editor must not inline read-only docSession");
+
+    const directMintRes = await mf.dispatchFetch(`${app}/alook/direct-open/${artifactId}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ subject: "public:native-share-hash", name: "Guest", role: "viewer" }),
+    });
+    assert.equal(directMintRes.status, 200, await directMintRes.clone().text());
+    const directMinted = await directMintRes.json();
+    assert.ok(directMinted.directUrl.endsWith("/index.html"), `Expected direct editor URL ending with /index.html, got ${directMinted.directUrl}`);
+    assert.equal(new URL(directMinted.directUrl).origin, directMinted.contentOrigin);
+    const publicInnerRes = await mf.dispatchFetch(directMinted.directUrl);
+    assert.equal(publicInnerRes.status, 200, await publicInnerRes.clone().text());
+    assert.ok(publicInnerRes.headers.get("content-security-policy")?.includes(parent), "Direct content HTML must allow embedding by Alook origin");
+    const publicInnerHtml = await publicInnerRes.text();
+    const preloadMatch = /window\.__OA_PRELOAD__\s*=\s*(.*?);\(function\(\)/.exec(publicInnerHtml);
+    assert.ok(preloadMatch, "Public read-only docs HTML must inline window.__OA_PRELOAD__");
+    const preloadData = JSON.parse(preloadMatch[1]);
+    assert.equal(preloadData.cloud, true);
+    assert.equal(preloadData.skipPresence, true);
+    assert.equal(preloadData.viewer?.role, "viewer");
+    assert.equal(preloadData.docSession?.sess, null);
+    assert.equal(preloadData.docSession?.writable, false);
+    assert.ok(preloadData.docRead?.tab && preloadData.docRead?.data?.doc, "Public read-only docs preload must inline first tab docRead");
+    {
+      const { createLocalProvider } = await import(pathToFileURL(resolve(root, "src/page-host/.cache/upstream/packages/runtime/src/index.ts")).href);
+      const savedWin = globalThis.window;
+      const savedLoc = globalThis.location;
+      const savedFetch = globalThis.fetch;
+      let fetchCalls = 0;
+      try {
+        globalThis.location = { href: directMinted.directUrl, origin: directMinted.contentOrigin };
+        globalThis.fetch = async () => { fetchCalls++; throw new Error("unexpected fetch during preloaded boot"); };
+        globalThis.window = { __OA_PRELOAD__: { ...preloadData, mayExport: false } };
+        const local = createLocalProvider({ base: directMinted.directUrl });
+        assert.equal(await local.get("room"), null);
+        assert.equal(await local.get("comments"), null);
+        assert.equal(await local.get("agent"), null);
+        assert.equal(await local.get("mcp"), null);
+        assert.equal(await local.get("assets"), null);
+        const dl = await local.get("downloads");
+        assert.equal(dl?.browser, true);
+        await assert.rejects(() => dl.check(), /download or export/);
+        const preloadedUser = await local.get("user");
+        assert.equal((await preloadedUser.me()).role, "viewer");
+        const preloadedDoc = await local.get("doc");
+        assert.deepEqual(await preloadedDoc.session(), preloadData.docSession);
+        assert.deepEqual(await preloadedDoc.read(preloadData.docRead.tab), preloadData.docRead.data);
+        assert.equal(fetchCalls, 0, "Direct zero-Shell public docs boot must perform 0 HTTP fetches before render");
+      } finally {
+        globalThis.fetch = savedFetch;
+        if (savedWin === undefined) delete globalThis.window; else globalThis.window = savedWin;
+        if (savedLoc === undefined) delete globalThis.location; else globalThis.location = savedLoc;
+      }
+    }
+    artifactId = "art_native1234567890";
+    const pageDirectRes = await mf.dispatchFetch(`${app}/alook/direct-open/${artifactId}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ subject: "public:native-share-hash", name: "Guest", role: "viewer" }),
+    });
+    assert.equal(pageDirectRes.status, 200, await pageDirectRes.clone().text());
+    const pageDirectMinted = await pageDirectRes.json();
+    const pageInnerRes = await mf.dispatchFetch(pageDirectMinted.directUrl);
+    assert.equal(pageInnerRes.status, 200);
+    assert.ok(pageInnerRes.headers.get("content-security-policy")?.includes(`frame-ancestors ${app} ${parent}`), "Direct type:page shell.html must set frame-ancestors for Alook");
+    const pageInnerHtml = await pageInnerRes.text();
+    assert.equal(pageInnerHtml.includes("comments.js"), false, "type:page shell.html must strip dead comments.js");
+    assert.equal(pageInnerHtml.includes("comments.css"), false, "type:page shell.html must strip dead comments.css");
+    assert.ok(pageInnerHtml.includes("window.__FRAME_SESSION="), "type:page shell.html must inline FrameSession");
+    assert.match(pageInnerHtml, /\/_open-artifact\/frame\/[0-9a-f]+\/shell\.js/);
+    const pageFrameSession = JSON.parse(/window\.__FRAME_SESSION=(.*?);<\/script>/.exec(pageInnerHtml)[1]);
+    assert.ok(pageFrameSession.contentOrigin, "type:page FrameSession must include opaque contentOrigin");
+    const opaquePageRes = await mf.dispatchFetch(`${pageFrameSession.contentOrigin}/_f/1/`, {
+      headers: { referer: `${new URL(pageDirectMinted.directUrl).origin}/`, "sec-fetch-dest": "iframe", "sec-fetch-site": "same-site" },
+    });
+    assert.equal(opaquePageRes.status, 200, await opaquePageRes.clone().text());
+    assert.equal(
+      opaquePageRes.headers.get("content-security-policy")?.includes("frame-ancestors") ?? false,
+      false,
+      "type:page opaque sandbox frame must not inject frame-ancestors that blocks its parent art-xxx shell",
+    );
+    console.log("Real Worker zero-Shell POST /alook/direct-open, zero-fetch local-provider preload, edge OPTIONS 204, shared editor assets, and fast type:page shell: PASS");
   }
   if (process.env.KEEP_NATIVE_PAGE_HOST !== "1") {
     artifactId = "art_native1234567890"; allowed = true;

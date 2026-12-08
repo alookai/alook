@@ -1,11 +1,89 @@
 import { Buffer } from "node:buffer";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { filterAlookActions, validateAlookActionCall } from "./actions.mjs";
 import { alookUserId, alookWebFetch } from "./plugin.mjs";
 
 const artifactIdPattern = /^art_[a-z0-9]{10,40}$/;
 const shellPathPattern = /^\/a\/art_[a-z0-9]{10,40}$/;
+const openAssertionNoncePattern = /^[A-Za-z0-9_-]{16,64}$/;
+const OPEN_ASSERTION_MAX_TTL_MS = 120_000;
+const usedAssertionNonces = new Map();
 const privateHeaders = { "cache-control": "private, no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
+
+export function verifyOpenAssertion(token, secret, expectedOrigin, expectedArtifactId, nowMs = Date.now()) {
+  if (typeof token !== "string" || token.length < 20 || token.length > 2048) return null;
+  if (typeof secret !== "string" || Buffer.byteLength(secret) < 32) return null;
+  const dot = token.indexOf(".");
+  if (dot <= 0 || dot !== token.lastIndexOf(".")) return null;
+  const encodedPayload = token.slice(0, dot);
+  const encodedSig = token.slice(dot + 1);
+  let givenSig;
+  try { givenSig = Buffer.from(encodedSig, "base64url"); } catch { return null; }
+  const expectedSig = createHmac("sha256", secret).update(encodedPayload).digest();
+  if (givenSig.length !== expectedSig.length || !timingSafeEqual(givenSig, expectedSig)) return null;
+  let payload;
+  try { payload = JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8")); } catch { return null; }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  if (payload.v !== 1 || payload.artifactId !== expectedArtifactId || payload.origin !== expectedOrigin) return null;
+  if (typeof payload.subject !== "string" || !payload.subject || payload.subject.length > 128) return null;
+  if (typeof payload.name !== "string" || payload.name.length > 256) return null;
+  if (payload.role !== "editor" && payload.role !== "viewer") return null;
+  if (typeof payload.nonce !== "string" || !openAssertionNoncePattern.test(payload.nonce)) return null;
+  if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp) || payload.exp <= nowMs || payload.exp > nowMs + OPEN_ASSERTION_MAX_TTL_MS) return null;
+  if (usedAssertionNonces.has(payload.nonce)) return null;
+  if (usedAssertionNonces.size >= 10_000) {
+    for (const [key, exp] of usedAssertionNonces) {
+      if (exp <= nowMs) usedAssertionNonces.delete(key);
+    }
+    if (usedAssertionNonces.size >= 10_000) usedAssertionNonces.delete(usedAssertionNonces.keys().next().value);
+  }
+  usedAssertionNonces.set(payload.nonce, payload.exp);
+  return { subject: payload.subject, name: payload.name, role: payload.role, artifactId: payload.artifactId };
+}
+
+function edgeCorsPreflight(request, appOrigin) {
+  if (request.method !== "OPTIONS" || request.headers.get("origin") !== appOrigin) return null;
+  return new Response(null, {
+    status: 204,
+    headers: {
+      "access-control-allow-origin": appOrigin,
+      "access-control-allow-methods": "GET, POST",
+      "access-control-allow-headers": "content-type",
+      "access-control-expose-headers": "content-disposition, x-doc-export-notes",
+      "access-control-max-age": "86400",
+      "vary": "Origin",
+    },
+  });
+}
+
+function bootstrapErrorHtml(origins, message, status = 403, extra = {}) {
+  const nonce = randomBytes(18).toString("base64url");
+  const script = `try{if(window.parent&&window.parent!==window)window.parent.postMessage({openArtifact:'bootstrap_error',message:${JSON.stringify(message)}},'*');}catch{}document.body.textContent=${JSON.stringify(message)};`;
+  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Alook Page</title><body><script nonce="${nonce}">${script}</script>`;
+  return new Response(html, {
+    status,
+    headers: {
+      ...privateHeaders,
+      ...extra,
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors ${origins.join(" ")}`,
+    },
+  });
+}
+
+async function readOpenAssertion(request) {
+  const contentType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  const bytes = await bodyBytes(request, 4096);
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  if (contentType === "application/x-www-form-urlencoded") {
+    return new URLSearchParams(text).get("assertion");
+  }
+  if (contentType === "application/json") {
+    const parsed = JSON.parse(text);
+    return typeof parsed?.assertion === "string" ? parsed.assertion : null;
+  }
+  return null;
+}
 
 export function isAllowedAppOriginRoute(method, pathname) {
   if (method === "GET" && shellPathPattern.test(pathname)) return true;
@@ -29,17 +107,24 @@ export function embedOrigins(value) {
   }))];
 }
 
-export function allowContentEmbedding(response, appOrigin, origins) {
+export function allowContentEmbedding(response, appOrigin, origins, hostname = "") {
   const csp = response.headers.get("content-security-policy");
   if (!csp) return response;
   let changed = false;
+  let hasFrameAncestors = false;
   const directives = csp.split(";").map((value) => value.trim()).filter(Boolean).map((directive) => {
     if (!/^frame-ancestors\s+/i.test(directive)) return directive;
+    hasFrameAncestors = true;
     const tokens = directive.split(/\s+/).slice(1);
     if (!tokens.includes(appOrigin)) return directive;
     changed = true;
     return `frame-ancestors ${[...new Set([...tokens, ...origins])].join(" ")}`;
   });
+  const isOpaquePageHost = typeof hostname === "string" && hostname.split(".")[0].includes("--");
+  if (!hasFrameAncestors && !isOpaquePageHost && response.headers.get("content-type")?.includes("text/html") && directives.some((d) => /^frame-src\s+/i.test(d))) {
+    directives.push(`frame-ancestors ${[...new Set([appOrigin, ...origins])].join(" ")}`);
+    changed = true;
+  }
   if (!changed) return response;
   const headers = new Headers(response.headers);
   headers.set("content-security-policy", directives.join("; "));
@@ -183,10 +268,89 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
   try {
     const origins = embedOrigins(env.ALOOK_EMBED_ORIGINS);
     if (url.origin !== site.config.appOrigin) {
-      return allowContentEmbedding(await site.fetch(request, ctx), site.config.appOrigin, origins);
+      const preflight = edgeCorsPreflight(request, site.config.appOrigin);
+      if (preflight) return preflight;
+      return allowContentEmbedding(await site.fetch(request, ctx), site.config.appOrigin, origins, url.hostname);
+    }
+    const directOpen = /^\/alook\/direct-open\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
+    if (directOpen && request.method === "POST") {
+      if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
+      const started = performance.now();
+      const timings = [];
+      sessionTiming = () => [...timings, `alook_direct;dur=${Math.max(0, performance.now() - started).toFixed(1)}`].join(", ");
+      const measure = async (name, action) => {
+        const phaseStarted = performance.now();
+        try { return await action(); }
+        finally { timings.push(`${name};dur=${Math.max(0, performance.now() - phaseStarted).toFixed(1)}`); }
+      };
+      const body = await bodyJson(request, 4096);
+      const subject = typeof body.subject === "string" ? body.subject : "";
+      const name = typeof body.name === "string" ? body.name.slice(0, 256) : "";
+      const role = body.role === "editor" || body.role === "viewer" ? body.role : null;
+      if (!subject || subject.length > 128 || !role) return json({ error: "Invalid direct open request" }, 400);
+      const catalog = await measure("oa_catalog", () => site.ready());
+      const [user, artifact] = await measure("oa_lookup", () => Promise.all([
+        ensureUser(catalog, subject, name),
+        catalog.getArtifact(directOpen[1]),
+      ]));
+      if (!artifact || artifact.trashedAt !== null) return json({ error: "Page not found" }, 404, { "server-timing": sessionTiming() });
+      const principal = { kind: "user", id: user.id, name: user.name, siteRole: user.siteRole ?? "member" };
+      const warm = site.room?.(artifact.id)?.warm?.(user.id, role)?.catch?.(() => {});
+      if (warm) ctx?.waitUntil?.(warm);
+      const minted = await measure("oa_mint", () => site.mintDirectPageUrl(ctx, { artifact, principal, role }));
+      return json({
+        directUrl: minted.directUrl,
+        contentOrigin: minted.contentOrigin,
+        artifactId: artifact.id,
+        type: artifact.type,
+      }, 200, { "server-timing": sessionTiming() });
     }
     const open = /^\/alook\/open\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
     if (open && request.method === "GET") return bootstrap(open[1], origins, { contentOrigin: site.config.contentOrigin, shellHtml: site.build?.shellHtml });
+    if (open && request.method === "POST") {
+      const requestOrigin = request.headers.get("origin");
+      if (!requestOrigin || !origins.includes(requestOrigin)) return json({ error: "Forbidden" }, 403);
+      const started = performance.now();
+      const timings = [];
+      sessionTiming = () => [...timings, `alook_open;dur=${Math.max(0, performance.now() - started).toFixed(1)}`].join(", ");
+      const measure = async (name, action) => {
+        const phaseStarted = performance.now();
+        try { return await action(); }
+        finally { timings.push(`${name};dur=${Math.max(0, performance.now() - phaseStarted).toFixed(1)}`); }
+      };
+      let assertion = null;
+      try { assertion = await readOpenAssertion(request); } catch { assertion = null; }
+      const verified = verifyOpenAssertion(assertion, env.ALOOK_PAGE_SERVICE_KEY, url.origin, open[1]);
+      if (!verified) return bootstrapErrorHtml(origins, "This Page could not be opened. Return to Alook and try again.", 403, { "server-timing": sessionTiming() });
+      const catalog = await measure("oa_catalog", () => site.ready());
+      const [user, artifact, epoch] = await measure("oa_lookup", () => Promise.all([
+        ensureUser(catalog, verified.subject, verified.name.slice(0, 256)),
+        catalog.getArtifact(open[1]),
+        typeof catalog.siteEpoch === "function" ? catalog.siteEpoch() : Promise.resolve(1),
+      ]));
+      if (!artifact || artifact.trashedAt !== null) {
+        return bootstrapErrorHtml(origins, "This Page could not be opened. Return to Alook and try again.", 404, { "server-timing": sessionTiming() });
+      }
+      const principal = { kind: "user", id: user.id, name: user.name, siteRole: user.siteRole ?? "member" };
+      site.access?.prime?.(artifact.id, { kind: "user", id: user.id }, verified.role, artifact, epoch, principal);
+      const warm = site.room?.(artifact.id)?.warm?.(user.id, verified.role)?.catch?.(() => {});
+      if (warm) ctx?.waitUntil?.(warm);
+      const cookie = await measure("oa_session", () => startSession(user, request, { catalog, config: site.config, now: () => new Date(), log: () => {} }));
+      const setCookie = pageSessionCookie(cookie, url.origin);
+      const preconnect = contentPreconnectOrigin(site.config.contentOrigin, artifact.id);
+      const shellResponse = await measure("oa_shell", () => site.renderDirectShell(ctx, {
+        artifact,
+        principal,
+        role: verified.role,
+        embedHosts: origins,
+        setCookie,
+        preconnect,
+      }));
+      const framed = allowShellEmbedding(shellResponse, origins);
+      const headers = new Headers(framed.headers);
+      headers.set("server-timing", sessionTiming());
+      return new Response(framed.body, { status: framed.status, statusText: framed.statusText, headers });
+    }
     if (url.pathname === "/api/open-artifact.embed" && request.method === "GET") return json({ hosts: origins });
     if (url.pathname === "/alook/session" && request.method === "POST") {
       if (request.headers.get("origin") !== url.origin || !request.headers.get("content-type")?.startsWith("application/json")) return json({ error: "Forbidden" }, 403);
@@ -208,6 +372,10 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
       if (typeof identity.subject !== "string" || !identity.subject || identity.subject.length > 128 || typeof identity.name !== "string" || identity.artifactId !== body.artifactId) return json({ error: "Invalid Page identity" }, 403, { "server-timing": sessionTiming() });
       const catalog = await catalogPromise;
       const user = await measure("oa_user", () => ensureUser(catalog, identity.subject, identity.name.slice(0, 256)));
+      if (identity.role === "editor" || identity.role === "viewer") {
+        const warm = site.room?.(body.artifactId)?.warm?.(user.id, identity.role)?.catch?.(() => {});
+        if (warm) ctx?.waitUntil?.(warm);
+      }
       const cookie = await measure("oa_session", () => startSession(user, request, { catalog, config: site.config, now: () => new Date(), log: () => {} }));
       return json({ ok: true }, 200, { "set-cookie": pageSessionCookie(cookie, url.origin), "server-timing": sessionTiming() });
     }

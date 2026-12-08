@@ -14,7 +14,19 @@ export const POST = withAuth(humanAuthPolicy, async (req, ctx) => {
   const raw = await readBoundedJsonRequest(req, 2048)
   const body = AlookPageSourceSchema.safeParse(raw.ok ? raw.value : null)
   if (!body.success) return NextResponse.json({ error: "Invalid Page source" }, { status: 400 })
-  const result = await issuePageViewer(getPrimaryDb(ctx.env.DB), ctx.params!.id!, ctx.userId, origin, Date.now(), body.data.sourceMessageId)
+  const result = await issuePageViewer(
+    getPrimaryDb(ctx.env.DB),
+    ctx.params!.id!,
+    ctx.userId,
+    origin,
+    Date.now(),
+    body.data.sourceMessageId,
+    {
+      serviceKey: ctx.env.ALOOK_PAGE_SERVICE_KEY,
+      publicShareOrigin: ctx.env.ALOOK_PUBLIC_SHARE_ORIGIN,
+      pageHost: ctx.env.ALOOK_PAGE_HOST,
+    },
+  )
   return NextResponse.json(result ?? { error: "Page not found" }, {
     status: result ? 200 : 404, headers: { "Cache-Control": "private, no-store" },
   })

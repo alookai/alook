@@ -54,6 +54,7 @@ export function useOpenArtifactShellBridge({
     ...EMPTY_BRIDGE_STATE,
   })
   const themeSchemeRef = useRef(themeScheme)
+  const lastHelloRef = useRef<{ sessionKey: string; scheme: OpenArtifactThemeScheme } | null>(null)
 
   useEffect(() => {
     themeSchemeRef.current = themeScheme
@@ -79,10 +80,13 @@ export function useOpenArtifactShellBridge({
     })
   }, [])
 
-  const postHostHello = useCallback((origin: string, scheme: OpenArtifactThemeScheme) => {
+  const postHostHello = useCallback((origin: string, scheme: OpenArtifactThemeScheme, targetSessionKey?: string) => {
     const frame = frameRef.current
     if (!frame?.contentWindow) return
     const embed = readComputedEmbedTheme(frame, scheme === "dark")
+    if (targetSessionKey) {
+      lastHelloRef.current = { sessionKey: targetSessionKey, scheme }
+    }
     frame.contentWindow.postMessage(
       buildOpenArtifactHostHello(scheme, {
         packId: embed.themeId,
@@ -107,7 +111,7 @@ export function useOpenArtifactShellBridge({
             shellHelloReceived: true,
             bootstrapError: null,
           }))
-          postHostHello(verifiedOrigin, themeSchemeRef.current)
+          postHostHello(verifiedOrigin, themeSchemeRef.current, sessionKey)
           break
         case "shell_ready":
           updateSessionState(sessionKey, () => ({
@@ -164,12 +168,15 @@ export function useOpenArtifactShellBridge({
   ])
 
   useEffect(() => {
-    if (!open || !verifiedOrigin || !active.shellHelloReceived) return
-    postHostHello(verifiedOrigin, themeScheme)
-    const onPackChange = () => postHostHello(verifiedOrigin, themeScheme)
+    if (!open || !verifiedOrigin || !sessionKey || !active.shellHelloReceived) return
+    const last = lastHelloRef.current
+    if (!last || last.sessionKey !== sessionKey || last.scheme !== themeScheme) {
+      postHostHello(verifiedOrigin, themeScheme, sessionKey)
+    }
+    const onPackChange = () => postHostHello(verifiedOrigin, themeScheme, sessionKey)
     window.addEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
     return () => window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
-  }, [active.shellHelloReceived, open, postHostHello, themeScheme, verifiedOrigin])
+  }, [active.shellHelloReceived, open, postHostHello, sessionKey, themeScheme, verifiedOrigin])
 
   return {
     shellReady: active.shellReady,

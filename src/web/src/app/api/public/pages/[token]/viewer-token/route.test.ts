@@ -50,7 +50,10 @@ describe("Anonymous public Page viewer-token route", () => {
     expect(body).toEqual({
       title: "Public Launch Brief",
       type: "docs",
+      artifactId: "art_public123456",
       embedUrl: expect.stringMatching(/^https:\/\/pages\.example\.invalid\/alook\/open\/art_public123456#ticket=[A-Za-z0-9_-]{43}$/),
+      openAction: "https://pages.example.invalid/alook/open/art_public123456",
+      openAssertion: expect.stringMatching(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/),
       allowedOrigins: ["https://pages.example.invalid"],
       expiresAt: expect.any(String),
     })

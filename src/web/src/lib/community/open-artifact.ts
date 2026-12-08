@@ -39,6 +39,10 @@ export type AlookPageOpenTarget = AlookPageEmbed & {
 
 const PageViewerTokenResponseSchema = z.object({
   embedUrl: z.string().trim().min(1),
+  directUrl: z.string().trim().min(1).optional(),
+  openAction: z.string().trim().min(1).optional(),
+  openAssertion: z.string().trim().min(1).optional(),
+  contentOrigin: z.string().trim().min(1).optional(),
   allowedOrigins: z.array(z.string()),
   expiresAt: z.string().trim().min(1),
   canManageShare: z.boolean().optional(),
@@ -53,16 +57,6 @@ const PageShareStateSchema = z.object({
 })
 
 export type PageShareState = z.infer<typeof PageShareStateSchema>
-
-const PublicPageViewerTokenResponseSchema = z.object({
-  title: z.string().trim().min(1),
-  type: z.string().trim().min(1),
-  embedUrl: z.string().trim().min(1),
-  allowedOrigins: z.array(z.string()),
-  expiresAt: z.string().trim().min(1),
-})
-
-type PublicPageViewerTokenResponse = z.infer<typeof PublicPageViewerTokenResponseSchema>
 
 export function extractAlookPagesFromEmbeds(
   embeds: readonly unknown[] | undefined,
@@ -137,25 +131,6 @@ export async function updatePageShareState(
     },
   )
   return PageShareStateSchema.parse(data)
-}
-
-export async function fetchPublicPageViewerToken(
-  token: string,
-  options?: { signal?: AbortSignal },
-): Promise<PublicPageViewerTokenResponse> {
-  const response = await fetch(`/api/public/pages/${encodeURIComponent(token)}/viewer-token`, {
-    method: "POST",
-    credentials: "omit",
-    signal: options?.signal,
-  })
-  const raw = await response.json().catch(() => null)
-  if (!response.ok) {
-    const message = typeof raw === "object" && raw !== null && "error" in raw && typeof raw.error === "string"
-      ? raw.error
-      : "Could not open page"
-    throw new ApiError(message, response.status)
-  }
-  return PublicPageViewerTokenResponseSchema.parse(raw)
 }
 
 export type PageViewerErrorKind = "unauthenticated" | "revoked" | "unavailable" | "error"
