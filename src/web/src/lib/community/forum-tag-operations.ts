@@ -8,12 +8,11 @@ import {
   WS_EVENTS,
 } from "@alook/shared"
 import type { Database } from "@alook/shared"
+import type { CommunityOperationResult } from "@/lib/community/create-channels"
 import { fanOutToChannel } from "@/lib/community/fanout"
 import { requireChannelAccess } from "@/lib/community/permissions"
 
-type OperationError = { ok: false; status: 400 | 401 | 403 | 404; error: string }
-type OperationOk<T> = { ok: true; value: T }
-type OperationResult<T> = OperationOk<T> | OperationError
+type OperationResult<T> = CommunityOperationResult<T, 400 | 401 | 403 | 404>
 
 function normalizeForumTags(raw: unknown): OperationResult<string[]> {
   if (!Array.isArray(raw)) {

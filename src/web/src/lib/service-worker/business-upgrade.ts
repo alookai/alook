@@ -24,9 +24,9 @@ try {
 } catch {}
 `
 
-type MessageTarget = { postMessage(message: unknown, transfer: Transferable[]): void }
+type WorkerPostMessageTarget = { postMessage(message: unknown, transfer: Transferable[]): void }
 
-export function probeBusinessIdentity(target: MessageTarget, type: string, timeout = 1500): Promise<BusinessDocumentIdentity | null> {
+export function probeBusinessIdentity(target: WorkerPostMessageTarget, type: string, timeout = 1500): Promise<BusinessDocumentIdentity | null> {
   return new Promise(resolve => {
     const channel = new MessageChannel()
     const finish = (identity: BusinessDocumentIdentity | null) => {
@@ -47,7 +47,7 @@ export function probeBusinessIdentity(target: MessageTarget, type: string, timeo
   })
 }
 
-export async function probeBusinessVersion(target: MessageTarget, type: string, timeout = 1500): Promise<number | null> {
+export async function probeBusinessVersion(target: WorkerPostMessageTarget, type: string, timeout = 1500): Promise<number | null> {
   return (await probeBusinessIdentity(target, type, timeout))?.schemaVersion ?? null
 }
 
@@ -71,7 +71,7 @@ export function businessUpdateUrl(href: string, version: number, buildId?: strin
   return url.href
 }
 
-export async function upgradeBusinessWindow(client: MessageTarget & { url: string; navigate(url: string): Promise<unknown> }, origin: string, force = false, explicitRetry = false, completion: "navigation" | "request" = "navigation"): Promise<boolean> {
+export async function upgradeBusinessWindow(client: WorkerPostMessageTarget & { url: string; navigate(url: string): Promise<unknown> }, origin: string, force = false, explicitRetry = false, completion: "navigation" | "request" = "navigation"): Promise<boolean> {
   const url = new URL(client.url)
   if (url.origin !== origin || !isBusinessDocumentPath(url.pathname)) return false
   if (!force) {

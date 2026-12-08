@@ -10,7 +10,6 @@ import { conversationReadRetryPolicy, isConversationAccessError } from "@/lib/co
 import { isAbortError } from "@/lib/errors"
 import { accountAttentionMatchesReadState, reconcileAccountAttention } from "@/hooks/community/use-account-attention"
 
-export type AccountReadStateSnapshot = queries.communityReadState.AccountReadStateSnapshot
 export type ReadStateEnvelope = Pick<CommunityInboxChanged, "revision" | "inboxChanged">
 
 class ReadStateRevisionPendingError extends Error {}
@@ -39,7 +38,7 @@ function accountReadStateOptions(queryClient: QueryClient, requestedRevision = -
       const url = typeof currentClock === "number" && currentClock > 0
         ? `/api/community/users/me/read-state?sinceRevision=${currentClock}`
         : "/api/community/users/me/read-state"
-      const snapshot = await apiFetch<AccountReadStateSnapshot>(url, communityRequestOptions(queryClient, requestToken, signal))
+      const snapshot = await apiFetch<queries.communityReadState.AccountReadStateSnapshot>(url, communityRequestOptions(queryClient, requestToken, signal))
       assertCommunityLiveSnapshotTokenCurrent(queryClient, token, signal)
       if (!original || queryClient.getQueryCache().get(original.queryHash) !== original) throw new DOMException("Read-state query retired", "AbortError")
       const publication = await publishCommunityLiveSnapshot(queryClient, {

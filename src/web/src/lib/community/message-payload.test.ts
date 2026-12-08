@@ -8,9 +8,9 @@ vi.mock("@alook/shared", async () => {
 import { flattenMessageItems } from "./message-list-items"
 import { presentCanonicalMessage } from "./message-wire"
 import { botCreationFixture } from "@/test/bot-creation-fixtures"
-import { readCommunityMessageResource, mapMessageForApi, mapMessageForWs, type MessageRow } from "./message-payload"
+import { readCommunityMessageResource, mapMessageForApi, mapMessageForWs, type MessagePayloadRow } from "./message-payload"
 
-const baseRow: MessageRow = {
+const baseRow: MessagePayloadRow = {
   id: "m1",
   authorId: "u_alice",
   authorAvatarVersion: 0,

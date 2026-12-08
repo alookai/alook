@@ -27,9 +27,9 @@ import { nanoid } from "nanoid"
  * anchor; DMs get-or-create by user-pair identity. Keep those key spaces distinct.
  */
 
-export type CreateChannelResult<T> =
+export type CommunityOperationResult<T, EStatus extends number = number> =
   | { ok: true; value: T }
-  | { ok: false; status: number; error: string }
+  | { ok: false; status: EStatus; error: string }
 
 export async function createServerChannelForUser(
   db: Database,
@@ -41,7 +41,7 @@ export async function createServerChannelForUser(
     categoryId?: unknown
     topic?: unknown
   },
-): Promise<CreateChannelResult<ReturnType<typeof communityChannelResourceFromStorage>>> {
+): Promise<CommunityOperationResult<ReturnType<typeof communityChannelResourceFromStorage>>> {
   const { serverId, actorUserId } = params
 
   const auth = await requireServerMember(db, serverId, actorUserId)
@@ -126,7 +126,7 @@ export async function createServerChannelForUser(
 export async function createDmForUser(
   db: Database,
   params: { actorUserId: string; peerUserId?: unknown },
-): Promise<CreateChannelResult<Awaited<ReturnType<typeof queries.communityDm.createOrGetDM>>>> {
+): Promise<CommunityOperationResult<Awaited<ReturnType<typeof queries.communityDm.createOrGetDM>>>> {
   if (!params.peerUserId || typeof params.peerUserId !== "string") {
     return { ok: false, status: 400, error: "userId is required" }
   }
@@ -155,7 +155,7 @@ export async function createDmForUser(
 export async function createThreadForUser(
   db: Database,
   params: { messageId: string; actorUserId: string; name?: unknown },
-): Promise<CreateChannelResult<Awaited<ReturnType<typeof queries.communityChannel.createChannel>>>> {
+): Promise<CommunityOperationResult<Awaited<ReturnType<typeof queries.communityChannel.createChannel>>>> {
   const { messageId, actorUserId } = params
 
   const message = await queries.communityMessage.getMessage(db, messageId)

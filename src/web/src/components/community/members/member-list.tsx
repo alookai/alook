@@ -27,7 +27,8 @@ import { hasStatus } from "../social/status-presets"
 import { tid } from "@/lib/community/testids"
 import type { Member } from "@/lib/community/models/people"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import type { MemberManageContext, MemberOriginalView } from "@/components/community/members/member-management-types"
+import type { MemberManageContext } from "@/components/community/members/member-management-types"
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 import {
   canManageServer,
   isPresenceOffline,
@@ -108,11 +109,11 @@ export function scrollMemberListElement<TScrollElement extends Element, TItemEle
   elementScroll(offset, options, instance)
 }
 
-type FlatItem =
+type MemberListFlatItem =
   | { kind: "header"; label: string; count: number; key: string }
   | { kind: "row"; member: Member; key: string }
 
-export function estimateMemberListItemSize(item: FlatItem | undefined): number {
+export function estimateMemberListItemSize(item: MemberListFlatItem | undefined): number {
   if (!item) return ROW_HEIGHT
   if (item.kind === "header") return HEADER_HEIGHT
   const { member } = item
@@ -155,8 +156,8 @@ export function computeDuplicateNames(members: Member[]): Set<string> {
   return dupes
 }
 
-function flattenGroups(members: Member[]): FlatItem[] {
-  const items: FlatItem[] = []
+function flattenGroups(members: Member[]): MemberListFlatItem[] {
+  const items: MemberListFlatItem[] = []
   for (const group of groupMembers(members)) {
     items.push({
       kind: "header",
@@ -212,7 +213,7 @@ export function MemberList({
   myRole?: Role
   onOpenProfile?: OpenProfile
   onSetRole?: (memberId: string, role: Role) => void
-  onKick?: (memberId: string, assert?: MemberOriginalView) => Promise<unknown> | void
+  onKick?: (memberId: string, assert?: ActiveViewGuard) => Promise<unknown> | void
 }) {
   const source = useCommunityViewSource("member-list:" + scopeId)
   const client = useQueryClient()
@@ -226,7 +227,7 @@ export function MemberList({
   const setQuery = (query: string) => ui.setState((state) => ({ ...state, query }))
   const kickTarget = members.find((member) => member.id === kickTargetId)
   const manageTarget = members.find((member) => member.id === manageConfirm?.memberId)
-  type Intent = { kind: "kick" | "leave" | "remove"; memberId: string; userId: string; work: (id: string, assert?: MemberOriginalView) => Promise<unknown> | void; assert: ReturnType<typeof source.capture> }
+  type Intent = { kind: "kick" | "leave" | "remove"; memberId: string; userId: string; work: (id: string, assert?: ActiveViewGuard) => Promise<unknown> | void; assert: ReturnType<typeof source.capture> }
   const command = useMutation({
     mutationKey: commandKey,
     gcTime: 0,

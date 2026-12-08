@@ -1,4 +1,4 @@
-import type { Category, Server } from "@/lib/community/models/navigation"
+import type { Category, NavigationServer } from "@/lib/community/models/navigation"
 import type { CommunityProfile, DM } from "@/lib/community/models/people"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { LANDING_HUMAN_AVATARS } from "./landing-human-avatars"
@@ -68,7 +68,7 @@ export const DEMO_PROFILES = new Map<string, CommunityProfile>(
 ] as [string, CommunityProfile][])
 DEMO_PROFILES.get("demo-gus")!.avatar = LANDING_HUMAN_AVATARS.gus
 
-export const DEMO_SERVERS: Server[] = [
+export const DEMO_SERVERS: NavigationServer[] = [
   {
     "id": "demo-studio",
     "name": "Alook",

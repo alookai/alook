@@ -24,7 +24,7 @@ import { getForumSidebarBase } from "@/hooks/community/use-forum-sidebar-threads
 import { useAccountAttention } from "@/hooks/community/use-account-attention"
 import { useCanonicalMessagesById } from "@/lib/community-db/projections"
 import type { MessageInput } from "@/lib/community/models/message"
-import type { MessageScope, MessageOverlayEvent } from "@/lib/community/message-stream"
+import type { MessageStreamScope, MessageOverlayEvent } from "@/lib/community/message-stream"
 
 const communityApiFetch = vi.hoisted(() => vi.fn(async (...args: unknown[]) => {
   const url = args[0]
@@ -228,7 +228,7 @@ export function seedCanonicalMessages(channelId: string, messages: MessageInput[
   act(() => ingestMessages(canonicalRegistry!, channelId, messageSeedFixture(channelId, messages)))
 }
 
-export function seedCanonicalStream(scope: MessageScope, event: MessageOverlayEvent) {
+export function seedCanonicalStream(scope: MessageStreamScope, event: MessageOverlayEvent) {
   if (event.type === "wsMessage") seedCanonicalMessages(scope.id, [event.message])
   act(() => getCapturedRuntime().messageStream.actions.dispatch(scope, event))
 }

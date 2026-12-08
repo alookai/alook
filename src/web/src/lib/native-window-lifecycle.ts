@@ -3,7 +3,7 @@ import { isMobile, tauriInvoke } from "@alook/shared/mode"
 type LifecycleEvent = "resumed" | "suspended"
 type LifecycleHandlers = { resumed: () => void; suspended: () => void }
 type TauriChannel = { onmessage: (payload?: unknown) => void }
-type LifecycleWindow = Window & {
+export type TauriWindow = Window & {
   __TAURI__?: { core?: { Channel?: new () => TauriChannel } }
 }
 type ListenResponse = { registrationId: number; suspended: boolean }
@@ -88,7 +88,7 @@ function failHub(): void {
 function startNativeChannel(): boolean {
   let ChannelCtor: (new () => TauriChannel) | undefined
   try {
-    ChannelCtor = (window as LifecycleWindow).__TAURI__?.core?.Channel
+    ChannelCtor = (window as TauriWindow).__TAURI__?.core?.Channel
   } catch {
     console.warn("[ws] native lifecycle bridge unavailable")
     return false

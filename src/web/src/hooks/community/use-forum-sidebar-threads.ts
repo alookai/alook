@@ -9,7 +9,7 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 
 import { useEffect,useMemo,useRef } from "react"
 import { QueryObserver,useQuery,useQueryClient,type QueryClient } from "@tanstack/react-query"
-import { CommunityForumSidebarEnvelopeSchema, type CommunityForumSidebarEnvelope, type CommunityResourceBundle, type CommunityChannelIdentity } from "@alook/shared"
+import { CommunityForumSidebarEnvelopeSchema, type CommunityForumSidebarEnvelope, type CommunityResourceBundle, type CommunityChannelIdentity, type queries } from "@alook/shared"
 import { apiFetch } from "@/lib/api/client"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
 import { communityKeys } from "@/lib/query-keys"
@@ -40,11 +40,6 @@ import { supportsSidebarThreads, forumSidebarActivityAt, forumSidebarCandidates,
   type ForumSidebarThread } from "@/lib/community/forum-sidebar"
 export type { ForumSidebarThread } from "@/lib/community/forum-sidebar"
 
-type ForumSidebarRetainedDisposition =
-  | "eligible"
-  | "opener-archived"
-  | "genuine-negative"
-
 export type SidebarThreadEnvelope = CommunityForumSidebarEnvelope
 
 export type ForumSidebarQueryData = {
@@ -66,7 +61,7 @@ export type NormalizedForumSidebarEnvelope = {
   resources: CommunityResourceBundle
   base: ForumSidebarQueryData
   retained: ForumSidebarThread | null
-  retainedDisposition: ForumSidebarRetainedDisposition | null
+  retainedDisposition: queries.communityThread.ForumSidebarRetainedDisposition | null
   channels: CommunityForumSidebarChannel[]
   openers: CommunityForumSidebarOpener[]
 }

@@ -18,7 +18,7 @@ import { canonicalMessageResource } from "@/lib/community-db/resources"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { useMessageOverlayLiveKey } from "@/stores/community/message-stream"
-import type { MessageScope } from "@/lib/community/message-stream"
+import type { MessageStreamScope } from "@/lib/community/message-stream"
 import { isChannelMetadataTokenCurrent } from "@/lib/community/conversation-qualification"
 import {
   assessConversationScope, conversationEntryOptions, currentConversationReadState, deriveLocalConversationNewBoundary, findConversationDisplayWindow, findConversationEntryWindow, getQualifiedConversationEntry, getQualifiedConversationScope,
@@ -459,7 +459,7 @@ export function useConversationEntry(target: ConversationEntryTarget | null) {
       }
     : null, [targetAnchorMessageId, targetAnchorSeq, targetChannelId, targetNewAfterSeq, targetServerId, targetTag])
   const { client, cachedResource, scope, currentPointer, windowDependencyToken, input, options: entryOptions, query, canonical, resource, canRead, displayWindowReady, windowReady, revoked, denied, anchorMissing } = useConversationResource(baseTarget, intent, "messages")
-  const streamScope = useMemo<MessageScope>(() => input.serverId === null
+  const streamScope = useMemo<MessageStreamScope>(() => input.serverId === null
     ? { kind: "dm", id: input.channelId }
     : { kind: "channel", id: input.channelId, serverId: input.serverId }, [input.channelId, input.serverId])
   const overlayLiveKey = useMessageOverlayLiveKey(streamScope)

@@ -85,12 +85,12 @@ export const GET = withAuth(communityActorPolicy(), async (req, ctx) => {
   )
 
   type MarkRow = Awaited<ReturnType<typeof queries.communityMessageMark.listMarksForUser>>[number]
-  type ChannelRow = Awaited<ReturnType<typeof queries.communityChannel.getChannelsByIds>>[number]
-  type ServerRow = Awaited<ReturnType<typeof queries.communityServer.getServersByIds>>[number]
+  type MarkChannelRecord = Awaited<ReturnType<typeof queries.communityChannel.getChannelsByIds>>[number]
+  type MarkServerRecord = Awaited<ReturnType<typeof queries.communityServer.getServersByIds>>[number]
   const { value: fetched, stale } = await readOrStale<{
     rows: MarkRow[]
-    channels: ChannelRow[]
-    servers: ServerRow[]
+    channels: MarkChannelRecord[]
+    servers: MarkServerRecord[]
   }>(
     async () => {
       // The Marked tab spans DMs as well as server channels. DM channels carry

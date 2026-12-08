@@ -3,20 +3,9 @@ import type React from "react"
 import type { FileAttachment, ImagePreview, ReplyTarget } from "@/lib/community/models/message"
 import type { AlookPageOpenTarget } from "@/lib/community/open-artifact"
 import type { CommunityOnboardingState } from "@/lib/community-onboarding"
+import type { CommunityWsSubscription } from "@/lib/community/ws-connection-types"
 
 // ── Types ────────────────────────────────────────────────────────────────────
-
-type CommunitySubscription = {
-  channelId?: string
-  // A second visible channel in desktop thread split view. This is never a
-  // second transport subscription: the user socket already receives both;
-  // it only tells the client projector that both mounted feeds are focused.
-  secondaryChannelId?: string
-  // The focused DM's channel id. A DM is a channel now; the slot name is kept
-  // only to distinguish "the focused channel is a DM" for the WS handler's
-  // cache-routing (see `use-community-ws.ts`).
-  dmConversationId?: string
-}
 
 export type CommunityUiHandlers = {
   previewImage?: (image: ImagePreview) => void
@@ -108,7 +97,7 @@ type CommunityStoreState = {
 
   // What the WS handler should treat as "focused" for setQueryData vs
   // invalidate routing.
-  subscription: CommunitySubscription
+  subscription: CommunityWsSubscription
 
   // UI-handler bridge — deep children register handlers, callers invoke
   // through the store rather than via prop drilling.
@@ -117,7 +106,7 @@ type CommunityStoreState = {
   // ── Actions ─────────────────────────────────────────────────────────────
   setCurrentServerId: (id: string | null) => void
   setCurrentChannelId: (id: string | null) => void
-  subscribe: (target: Pick<CommunitySubscription, "channelId" | "dmConversationId">) => void
+  subscribe: (target: Pick<CommunityWsSubscription, "channelId" | "dmConversationId">) => void
   claimSecondaryChannel: (owner: symbol, id: string) => void
   releaseSecondaryChannel: (owner: symbol) => void
   unsubscribe: () => void

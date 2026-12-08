@@ -4,6 +4,7 @@ import { COMMUNITY_CONTRACT_HEADER, BUSINESS_SCHEMA_VERSION, isMobile, isTauri, 
 import { SESSION_ACCOUNT_HEADER } from "@/lib/session-account"
 import { createStore } from "@tanstack/store"
 import { QueryClient } from "@tanstack/react-query"
+import type { TauriWindow } from "@/lib/native-window-lifecycle"
 
 export type MobileSystemNotificationPermission = "granted" | "denied" | "prompt"
 
@@ -258,11 +259,6 @@ export async function acknowledgeMobileSystemNotificationRegistration(
 ): Promise<void> {
   if (!isProviderToken(providerToken)) throw new Error("invalid_provider_token")
   await tauriInvoke("mobile_system_notification_acknowledge_registration", { providerToken })
-}
-
-type TauriChannel = { onmessage: (value: unknown) => void }
-type TauriWindow = Window & {
-  __TAURI__?: { core?: { Channel?: new () => TauriChannel } }
 }
 
 export async function listenMobileSystemNotificationSignals(

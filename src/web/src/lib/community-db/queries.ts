@@ -2,7 +2,7 @@ import { eq, inArray, type WhereCallback, type ContextFromSource } from "@tansta
 import type { CommunityDbRegistry } from "./collections"
 import type { CommunityCollectionName } from "./schema"
 
-type CollectionWhere<N extends CommunityCollectionName> = WhereCallback<ContextFromSource<{ row: CommunityDbRegistry["collections"][N] }>>
+export type CollectionWhere<N extends CommunityCollectionName> = WhereCallback<ContextFromSource<{ row: CommunityDbRegistry["collections"][N] }>>
 
 const registryIds = new WeakMap<CommunityDbRegistry, number>()
 let nextRegistryId = 1

@@ -1,4 +1,4 @@
-import { CommunityResourceBundleSchema, attachDecisionCardViewerDismissed, extractDecisionCardFromEmbeds, markDecisionCardViewerDismissed, AttentionIncludedSchema, type AccountAttentionSnapshot } from "@alook/shared"
+import { CommunityResourceBundleSchema, attachDecisionCardViewerDismissed, extractDecisionCardFromEmbeds, markDecisionCardViewerDismissed, AttentionIncludedSchema, type AccountAttentionSnapshot, type queries } from "@alook/shared"
 import type { Transaction } from "@tanstack/react-db"
 import { notifyManager, type QueryClient, type Query } from "@tanstack/react-query"
 import { createStore } from "@tanstack/store"
@@ -6,12 +6,12 @@ import type { NotificationSettings } from "@/lib/community/models/notification"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { canonicalChannelMembershipRow, notificationSettingKey, type AttentionItemRow, type AttentionScopeRow, type NotificationSettingRow, type ReadStateClockRow, type ReadStateRow } from "./schema"
-import { type AccountReadStateSnapshot, type CommunityFreshQueryProof, type CommunityLiveSnapshot, type CommunityLiveSnapshotPublication, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, isProtectedFromQueryWrite, patchRows, registerAttentionWriteHook, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof } from "./sync-internal"
+import { type CommunityFreshQueryProof, type CommunityLiveSnapshot, type CommunityLiveSnapshotPublication, type SnapshotIngestMode, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, collectionRows, deleteRows, isProtectedFromQueryWrite, patchRows, registerAttentionWriteHook, replaceRows, upsertRows, withCanonicalWriteContext, withCommunityQueryProof } from "./sync-internal"
 import { ingestCommunityResources, ingestDms, ingestFolders, ingestServerDetail, ingestServers, retireCanonicalFriendRequests } from "./sync-structure"
 
 export function ingestReadStateSnapshot(
   registry: CommunityDbRegistry,
-  snapshot: AccountReadStateSnapshot,
+  snapshot: queries.communityReadState.AccountReadStateSnapshot,
 ) {
   const existingRows = collectionRows(registry, "readStates")
   const previousReads = new Map(existingRows.map(row => [row.channelId, row.lastReadSeq]))

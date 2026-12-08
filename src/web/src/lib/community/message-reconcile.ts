@@ -1,7 +1,7 @@
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION } from "@alook/shared"
 import { COMMUNITY_CONTRACT_HEADER, CommunityMessageResourceSchema, type CommunityMessageRefs } from "@alook/shared"
-import { CancelledError, hashKey, queryOptions, type InfiniteData, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
+import { CancelledError, hashKey, queryOptions, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
 import { apiFetchCommunity } from "@/lib/community/account-cache-lifecycle"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { channelMembershipKey } from "@/lib/community-db/schema"
@@ -12,20 +12,19 @@ import { ApiError, isAbortError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
 import { getCommunityRuntime } from "@/stores/community/runtime-owner"
 import { messageScopeKey } from "@/stores/community/message-stream-store"
-import { messageWindowPage, type CanonicalMessage, type MessageInput, type MessagesPage, type MessagesReadPage, type MessagesPageParam, type MessagesWindowPage } from "@/lib/community/models/message"
+import { messageWindowPage, type CanonicalMessage, type MessageInput, type MessagesPage, type MessagesReadPage, type MessagesPageParam, type MessagesWindowPage, type MessageWindowData } from "@/lib/community/models/message"
 import { buildMessagesUrl, messageWindowIdentity, viewportFillFetchMeta, type InitialMessageWindow } from "@/lib/community/message-window"
 
-type MessageCache = InfiniteData<MessagesWindowPage, MessagesPageParam>
 type GapRepairScope = { kind: "channel" | "dm"; scopeId: string; serverId?: string }
-function isMessageCache(value: unknown): value is MessageCache { return !!value && typeof value === "object" && Array.isArray((value as MessageCache).pages) && Array.isArray((value as MessageCache).pageParams) }
+function isMessageCache(value: unknown): value is MessageWindowData { return !!value && typeof value === "object" && Array.isArray((value as MessageWindowData).pages) && Array.isArray((value as MessageWindowData).pageParams) }
 function messagesKey(scope: GapRepairScope) { return scope.kind === "channel" ? communityKeys.channelMessages(scope.scopeId) : communityKeys.dmMessages(scope.scopeId) }
 function targetKey(key: QueryKey) { return [...key, "reconcile-target"] }
 function isWindowKey(key: QueryKey, initialMode?: "newest") {
   const identity = messageWindowIdentity(key)
   return identity !== undefined && (initialMode === undefined || identity.initial.mode === initialMode)
 }
-function latest(cache: MessageCache, includeWatermark = true) { return Math.max(0, ...cache.pages.flatMap((page) => [...page.messages.map((message) => message.seq ?? 0), ...(includeWatermark ? [page.latestSeq ?? 0] : [])])) }
-function cursor(cache: MessageCache) { return cache.pages.flatMap((page) => page.newestCursor ? [page.newestCursor] : []).sort().at(-1) ?? null }
+function latest(cache: MessageWindowData, includeWatermark = true) { return Math.max(0, ...cache.pages.flatMap((page) => [...page.messages.map((message) => message.seq ?? 0), ...(includeWatermark ? [page.latestSeq ?? 0] : [])])) }
+function cursor(cache: MessageWindowData) { return cache.pages.flatMap((page) => page.newestCursor ? [page.newestCursor] : []).sort().at(-1) ?? null }
 function mergePendingMessageRefs(pages: readonly MessagesReadPage[]): CommunityMessageRefs | undefined {
   const refPages = pages.flatMap((page) => page.refs ? [page.refs] : [])
   if (refPages.length === 0) return undefined
@@ -48,7 +47,7 @@ function url(scopeId: string, param: MessagesPageParam, tag: string | null) {
   return buildMessagesUrl(`/api/community/channels/${scopeId}/messages`, param, tag)
 }
 
-function mergeHistoryBoundary(cache: MessageCache, refreshed: MessagesPage): MessageCache {
+function mergeHistoryBoundary(cache: MessageWindowData, refreshed: MessagesPage): MessageWindowData {
   const boundary = cache.pages.at(-1)
   const cachedHasMoreOlder = boundary?.hasMoreOlder ?? boundary?.hasMore
   const hasMoreOlder = refreshed.hasMoreOlder ?? refreshed.hasMore
@@ -69,11 +68,11 @@ function mergeHistoryBoundary(cache: MessageCache, refreshed: MessagesPage): Mes
 }
 
 function mergeWindow(
-  cache: MessageCache,
+  cache: MessageWindowData,
   refreshed: MessagesPage,
   catchUp: MessagesPage[],
   initialMode?: InitialMessageWindow["mode"],
-): MessageCache {
+): MessageWindowData {
   if (!cache.pages.length) return cache
   cache = mergeHistoryBoundary(cache, refreshed)
   const incoming = new Map(messageWindowPage({ ...refreshed, messages: [refreshed, ...catchUp].flatMap((page) => page.messages) }).messages.map((message) => [message.id, message]))
@@ -103,7 +102,7 @@ function mergeWindow(
   return { ...cache, pages, pageParams }
 }
 
-function cachedCoverage(queryClient: QueryClient, scopeId: string, cache: MessageCache, refreshed: MessagesPage, target: number, tag: string | null) {
+function cachedCoverage(queryClient: QueryClient, scopeId: string, cache: MessageWindowData, refreshed: MessagesPage, target: number, tag: string | null) {
   if (tag !== null || !Number.isSafeInteger(target)) return
   const byId = new Map<string, MessageInput>(getCanonicalCommunityMessages(queryClient, scopeId).map(row => [row.id, row]))
   for (const message of refreshed.messages) {
@@ -262,7 +261,7 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
         let cached: MessagesPage | undefined
         let cachedCovered = 0
         const published = new Set<MessagesReadPage>()
-        const prefetch = async (current: MessageCache, refreshed: MessagesReadPage) => {
+        const prefetch = async (current: MessageWindowData, refreshed: MessagesReadPage) => {
           if (prefetched) return
           const required = Math.max(refreshed.latestSeq ?? 0, target())
           const coverage = cachedCoverage(queryClient, scopeId, current, refreshed, required, tag)
@@ -293,7 +292,7 @@ export function messageReconcileOptions(queryClient: QueryClient, scope: GapRepa
             for (const page of pending) published.add(page)
           }
           const initialMode = messageWindowIdentity(key)?.initial.mode
-          queryClient.setQueryData<MessageCache>(key, (cache) => isMessageCache(cache) ? mergeWindow(cache, refreshed, catchUp, initialMode) : cache)
+          queryClient.setQueryData<MessageWindowData>(key, (cache) => isMessageCache(cache) ? mergeWindow(cache, refreshed, catchUp, initialMode) : cache)
         }
         const current = originalQuery?.state.data
         if (!isMessageCache(current) || !current.pageParams[0]) return { latestSeq: 0 }
@@ -506,7 +505,7 @@ export function appendContiguousTailMessageToWindow(
     return false
   }
   const key = communityKeys.channelMessagesWindow(channelId, { mode: "newest" }, null)
-  const existing = queryClient.getQueryData<MessageCache>(key)
+  const existing = queryClient.getQueryData<MessageWindowData>(key)
   if (
     !isMessageCache(existing)
     || existing.pages.length === 0
@@ -517,7 +516,7 @@ export function appendContiguousTailMessageToWindow(
     return false
   }
   let appended = false
-  queryClient.setQueryData<MessageCache>(key, (cache) => {
+  queryClient.setQueryData<MessageWindowData>(key, (cache) => {
     if (
       !isMessageCache(cache)
       || cache.pages.length === 0

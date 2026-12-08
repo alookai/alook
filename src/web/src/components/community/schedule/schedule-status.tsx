@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils"
 import type {
   ScheduleOccurrenceRunStatus,
   ScheduleRecurrenceSummary,
-  ScheduleSourceMessage,
+  ScheduleSourceMessageView,
 } from "./schedule-types"
 import styles from "./schedule.module.css"
 
@@ -78,7 +78,7 @@ export function ScheduleSourceStatusBadge({
   runStatus,
   compact = false,
 }: {
-  source: ScheduleSourceMessage
+  source: ScheduleSourceMessageView
   runStatus?: ScheduleOccurrenceRunStatus | null
   compact?: boolean
 }) {
@@ -137,9 +137,9 @@ export function ScheduleSourceRefPill({
   testId,
   onOpenSource,
 }: {
-  source: ScheduleSourceMessage
+  source: ScheduleSourceMessageView
   testId?: string
-  onOpenSource?: (source: ScheduleSourceMessage) => void
+  onOpenSource?: (source: ScheduleSourceMessageView) => void
 }) {
   if (!source.accessible) return null
   const parts = parseDisplayRefParts(source.channelLabel)

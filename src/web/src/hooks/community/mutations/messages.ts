@@ -1,5 +1,5 @@
 "use client"
-import { type OriginalView, type SendMessageArgs, type SendMessageResult, type SendDmMessageArgs } from "@/lib/community/message-send-input"
+import { type ActiveViewGuard, type SendMessageArgs, type SendMessageResult, type SendDmMessageArgs } from "@/lib/community/message-send-input"
 import { completeCommunityPublication } from "@/lib/community-db/sync"
 
 import { CommunityChannelResourceSchema, type CommunityChannelResource, type MentionType } from "@alook/shared"
@@ -27,7 +27,7 @@ import {
   type PostedMessage,
 } from "@/lib/community/message-wire"
 
-import type { CanonicalMessage, MessageScope } from "@/lib/community/message-stream"
+import type { CanonicalMessage, MessageStreamScope } from "@/lib/community/message-stream"
 
 import {
   getForumSidebarBase,
@@ -64,7 +64,7 @@ import {
 } from "@/lib/community-db/sync"
 import { beginOptimisticInboxReplyClear } from "@/hooks/community/inbox-read-reservation"
 
-function sendMessageScope(input: SendMessageArgs | SendDmMessageArgs): MessageScope {
+function sendMessageScope(input: SendMessageArgs | SendDmMessageArgs): MessageStreamScope {
   if ("dmId" in input) return { kind: "dm", id: input.dmId }
   return input.serverId === null
     ? { kind: "dm", id: input.channelId }
@@ -77,7 +77,7 @@ export function getConfirmedSentMessage(
   original: ReturnType<ReturnType<typeof useCommunityMutationOrigin>["begin"]>["token"],
   channelId: string,
   nonce: string,
-  assertActive?: OriginalView,
+  assertActive?: ActiveViewGuard,
   assertCommand?: () => void,
 ): CanonicalMessage | undefined {
   if (isAbortError(error) || (error instanceof ApiError && error.status !== 0 && (error.status < 500 || error.status >= 600))) return
@@ -145,7 +145,7 @@ function runScopedSendFifo<T>(
   return run()
 }
 
-function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(_kind: MessageScope["kind"]) {
+function useSendScopedMessage<Args extends SendMessageArgs | SendDmMessageArgs>(_kind: MessageStreamScope["kind"]) {
   const origin = useCommunityMutationOrigin()
   const queryClient = useQueryClient()
   type Intent = Args & { original: ReturnType<typeof origin.begin>["token"] }
@@ -614,7 +614,7 @@ export { useToggleReactionApi, useAddReactionApi } from "./message-reactions"
 export { usePinMessage, useUnpinMessage, useMarkMessage, useUnmarkMessage, useToggleMark } from "./message-memberships"
 
 export type CreateThreadArgs = {
-  assertActive?: OriginalView
+  assertActive?: ActiveViewGuard
   serverId: string | null
   channelId: string // parent channel — used to invalidate the threads list
   messageId: string

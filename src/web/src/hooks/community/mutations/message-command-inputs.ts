@@ -1,7 +1,7 @@
-type OriginalView = (() => void) & { signal: AbortSignal }
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
 
 export type ReactionArgs = {
-  assertActive?: OriginalView
+  assertActive?: ActiveViewGuard
   serverId?: string
   channelId?: string
   dmId?: string
@@ -12,6 +12,6 @@ export type ReactionArgs = {
   onError?: (error: unknown) => void
 }
 
-export type PinMessageArgs = { channelId: string; messageId: string; assertActive?: OriginalView }
-export type MarkMessageArgs = { channelId: string; messageId: string; assertActive?: OriginalView }
-export type UnmarkMessageArgs = { messageId: string; assertActive?: OriginalView }
+export type PinMessageArgs = { channelId: string; messageId: string; assertActive?: ActiveViewGuard }
+export type MarkMessageArgs = { channelId: string; messageId: string; assertActive?: ActiveViewGuard }
+export type UnmarkMessageArgs = { messageId: string; assertActive?: ActiveViewGuard }

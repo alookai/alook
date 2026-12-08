@@ -2,7 +2,7 @@ import { sendNonce, tempMessageId, toAttachmentVm, type SendMessageArgs } from "
 import { zipUploadResultsWithDimensions, type UploadFileArgs, type UploadFileResult } from "@/lib/community/attachment-upload"
 import { toastApiError } from "@/lib/api/client"
 import type { CommunityRuntime } from "@/stores/community/runtime"
-import type { MessageScope } from "./message-stream"
+import type { MessageStreamScope } from "./message-stream"
 import type { SendAttachment } from "./models/message"
 import { toOptimisticReplyPreview } from "./reply-preview"
 
@@ -10,7 +10,7 @@ export function messageSendError(error: unknown): Error {
   return error instanceof Error ? error : new Error("Failed to send message")
 }
 
-export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageScope,
+export function acceptMessageIntent(runtime: CommunityRuntime, scope: MessageStreamScope,
   input: Pick<SendMessageArgs, "content" | "author" | "replyTo" | "nonce" | "mentionType"> & { attachments?: SendAttachment[] },
 ): string | undefined {
   if (!input.content && !input.attachments?.length) return undefined
@@ -53,7 +53,7 @@ export async function prepareMessageIntent<Target extends UploadFileArgs["target
   runtime, scope, nonce, assertOwner, assertActive, assertCommand, uploadFileAsync, target,
 }: {
   runtime: CommunityRuntime
-  scope: MessageScope
+  scope: MessageStreamScope
   nonce: string
   assertOwner: () => void
   assertActive?: UploadFileArgs["assertActive"]

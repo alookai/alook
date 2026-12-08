@@ -1,11 +1,11 @@
-export type ForumCreatedAtCursor = {
+export type ForumFeedCursor = {
   parentChannelId: string
   createdAt: string
   id: string
   tag: string | null
 }
 
-export function encodeForumCreatedAtCursor(cursor: ForumCreatedAtCursor): string {
+export function encodeForumCreatedAtCursor(cursor: ForumFeedCursor): string {
   const ascii = encodeURIComponent(JSON.stringify(cursor))
   return btoa(ascii).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")
 }
@@ -18,7 +18,7 @@ export function parseForumCreatedAtCursor(
   try {
     const base64 = raw.replaceAll("-", "+").replaceAll("_", "/")
     const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")
-    const value = JSON.parse(decodeURIComponent(atob(padded))) as Partial<ForumCreatedAtCursor>
+    const value = JSON.parse(decodeURIComponent(atob(padded))) as Partial<ForumFeedCursor>
     if (
       value.parentChannelId !== scope.parentChannelId
       || value.tag !== scope.tag

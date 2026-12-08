@@ -2,9 +2,9 @@
 
 import { useCallback, useMemo, useState } from "react"
 import { UNCATEGORIZED_CATEGORY_ID, type ChannelCategoryMove } from "@alook/shared"
-import type { Category, Channel } from "@/lib/community/models/navigation"
+import type { Category, NavigationChannel } from "@/lib/community/models/navigation"
 
-export type ChannelOrder = Record<string, Channel[]>
+export type ChannelOrder = Record<string, NavigationChannel[]>
 export type ChannelTreeEntity = { id: string; kind: "category" | "channel" }
 export type ChannelTreeDrop = {
   active: ChannelTreeEntity

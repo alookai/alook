@@ -19,6 +19,7 @@ InboxFriendRequest,
 InboxTodo,
 Marked,
 Mention,
+UnreadChannel,
 UnreadDm,
 UnreadServer,
 } from "@/lib/community/models/inbox"
@@ -55,7 +56,6 @@ function throwIfStale<T extends { stale?: boolean }>(value: T): T {
 
 const EMPTY_MARKED: readonly Marked[] = Object.freeze([])
 
-type ProjectedUnreadChannel = UnreadServer["channels"][number]
 
 /**
  * The account attention snapshot is the only source for the badge, Unreads,
@@ -95,7 +95,7 @@ export function useInboxAttention() {
   const projected = useMemo(() => {
     const scopesById = new Map(query.scopes.map((scope) => [scope.scopeId, scope]))
     const dmById = new Map((dmProjection ?? []).map((dm) => [dm.id, dm]))
-    const grouped = new Map<string, Map<string, ProjectedUnreadChannel>>()
+    const grouped = new Map<string, Map<string, UnreadChannel>>()
     const dms: UnreadDm[] = []
 
     for (const scope of query.scopes) {
@@ -142,7 +142,7 @@ export function useInboxAttention() {
         continue
       }
       if (!channel) continue
-      const serverChannels = grouped.get(scope.serverId) ?? new Map<string, ProjectedUnreadChannel>()
+      const serverChannels = grouped.get(scope.serverId) ?? new Map<string, UnreadChannel>()
       grouped.set(scope.serverId, serverChannels)
 
       if (scope.parentChannelId) {
@@ -194,7 +194,7 @@ export function useInboxAttention() {
       const parent = scope ? channelsById.get(scope.channelId) : undefined
       const child = channelsById.get(item.childChannelId)
       if (!scope?.serverId || !parent || child?.parentChannelId !== parent.id || child.parentMessageId !== item.messageId) continue
-      const serverChannels = grouped.get(scope.serverId) ?? new Map<string, ProjectedUnreadChannel>()
+      const serverChannels = grouped.get(scope.serverId) ?? new Map<string, UnreadChannel>()
       grouped.set(scope.serverId, serverChannels)
       const previous = serverChannels.get(parent.id)
       serverChannels.set(parent.id, {

@@ -26,7 +26,7 @@ import type {
   ScheduleBoundMessage,
   ScheduleBoundMessageState,
   ScheduleOccurrenceItem,
-  ScheduleSourceMessage,
+  ScheduleSourceMessageView,
 } from "./schedule-types"
 import styles from "./schedule.module.css"
 
@@ -138,9 +138,9 @@ function BoundMessageSection({
   boundMessage,
   onOpenSource,
 }: {
-  source: ScheduleSourceMessage
+  source: ScheduleSourceMessageView
   boundMessage?: ScheduleBoundMessageState
-  onOpenSource?: (source: ScheduleSourceMessage) => void
+  onOpenSource?: (source: ScheduleSourceMessageView) => void
 }) {
   const unavailable = !source.accessible || boundMessage?.status === "unavailable"
 
@@ -224,7 +224,7 @@ export function ScheduleDetailSheet({
   open: boolean
   onOpenChange: (open: boolean) => void
   boundMessage?: ScheduleBoundMessageState
-  onOpenSource?: (source: ScheduleSourceMessage) => void
+  onOpenSource?: (source: ScheduleSourceMessageView) => void
   onAskBot?: (botId: string, prompt?: string) => void
   askingBot?: boolean
 }) {

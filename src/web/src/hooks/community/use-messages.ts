@@ -11,7 +11,7 @@ import { useConversationTimeline } from "./use-conversation-timeline"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { useMessageWindowProjection } from "@/lib/community-db/projections"
 import { useMessageOverlayIds } from "@/stores/community/message-stream"
-import type { MessageScope } from "@/lib/community/message-stream"
+import type { MessageStreamScope } from "@/lib/community/message-stream"
 import { mergeTimelinePages } from "@/lib/community/conversation-timeline"
 import { messagePageForReading, messagePageNeighbors, messageWindowOptions, pageHasEvictedNewer, viewportFillFetchMeta, type InitialMessageWindow, type MessageWindowData } from "@/lib/community/message-window"
 import { contiguousWindowLatestSeq, conversationEntryOptions, deriveLocalConversationNewBoundary, findCachedMessageWindowContaining, knownConversationLatestSeq, type ConversationEntryResource, type findConversationEntryWindow } from "@/lib/community/conversation-entry"
@@ -64,8 +64,8 @@ type MessagesOpts = {
 }
 
 type ChannelMessagesOpts = MessagesOpts & { serverId: string | null }
-type DisplayWindow = NonNullable<ReturnType<typeof findConversationEntryWindow>>
-type PresentSelection = { attempt: number; pending: boolean; window: DisplayWindow | null; version: number; error: Error | null; request: MessageRequest | null; reading: { query: object; key: string } | null }
+type ConversationEntryWindow = NonNullable<ReturnType<typeof findConversationEntryWindow>>
+type PresentSelection = { attempt: number; pending: boolean; window: ConversationEntryWindow | null; version: number; error: Error | null; request: MessageRequest | null; reading: { query: object; key: string } | null }
 
 export function useMessages(channelId: string | null, opts: ChannelMessagesOpts) {
   return useMessageSurface(channelId, opts, opts.serverId)
@@ -122,7 +122,7 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     committed.current = owner
     return () => { if (committed.current === owner) committed.current = null }
   }, [owner])
-  const scope = useMemo<MessageScope>(() => serverId === null ? { kind: "dm", id: channelId ?? "__none__" }
+  const scope = useMemo<MessageStreamScope>(() => serverId === null ? { kind: "dm", id: channelId ?? "__none__" }
     : { kind: "channel", id: channelId ?? "__none__", serverId }, [channelId, serverId])
   const overlay = useMessageOverlayIds(scope)
   const references = useMemo(() => query.data ? mergeMessagesPages(query.data.pages) : [], [query.data])

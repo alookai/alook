@@ -9,13 +9,13 @@ import {
 import type { FileAttachment, ImagePreview, Msg } from "@/lib/community/models/message"
 import type { CommunityRuntime } from "@/stores/community/runtime"
 import { isAbortError } from "@/lib/errors"
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+import type { MessageStreamScope } from "@/lib/community/message-stream"
 import type {
   MessageActions,
   MessageUiHandlers,
   ReplyTarget,
 } from "./message-channel-controller-types"
-
-type ControllerMessageScope = import("@/lib/community/message-stream").MessageScope
 
 type MutationOptions = {
   onSuccess?: () => void
@@ -55,7 +55,7 @@ export function createMessageActions({
   runtime: CommunityRuntime
   actionContext: { get: () => MessageActionContext }
   getMessage: (id: string) => Msg | undefined
-  captureView: () => (() => void) & { signal: AbortSignal }
+  captureView: () => ActiveViewGuard
   serverId: string | null
   channelId: string
   viewerUserId: string
@@ -69,7 +69,7 @@ export function createMessageActions({
     messageId: string
     emoji: string
     userId: string
-    assertActive?: (() => void) & { signal: AbortSignal }
+    assertActive?: ActiveViewGuard
   }) => void
   addReactionApi: (input: {
     serverId?: string
@@ -78,25 +78,25 @@ export function createMessageActions({
     messageId: string
     emoji: string
     userId: string
-    assertActive?: (() => void) & { signal: AbortSignal }
+    assertActive?: ActiveViewGuard
   }) => void
   unpinMessageMutate: (
-    input: { channelId: string; messageId: string; assertActive?: (() => void) & { signal: AbortSignal } },
+    input: { channelId: string; messageId: string; assertActive?: ActiveViewGuard },
     options?: MutationOptions,
   ) => void
   pinMessageMutate: (
-    input: { channelId: string; messageId: string; assertActive?: (() => void) & { signal: AbortSignal } },
+    input: { channelId: string; messageId: string; assertActive?: ActiveViewGuard },
     options?: MutationOptions,
   ) => void
-  toggleMark: (channelId: string, messageId: string, assertActive?: (() => void) & { signal: AbortSignal }) => void
+  toggleMark: (channelId: string, messageId: string, assertActive?: ActiveViewGuard) => void
   createThreadAsync: (input: {
     serverId: string | null
     channelId: string
     messageId: string
     name: string
-    assertActive?: (() => void) & { signal: AbortSignal }
+    assertActive?: ActiveViewGuard
   }) => Promise<{ id: string }>
-  messageScope: ControllerMessageScope
+  messageScope: MessageStreamScope
   runAcceptedIntent: (nonce: string) => Promise<void>
 }): MessageActions {
   return {

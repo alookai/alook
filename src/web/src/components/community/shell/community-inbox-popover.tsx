@@ -32,6 +32,8 @@ import type {
   InboxUnreadMessagesInput,
   Marked,
   Mention,
+  UnreadChannel,
+  UnreadChild,
   UnreadDm,
   UnreadServer,
 } from "@/lib/community/models/inbox"
@@ -65,8 +67,6 @@ import {
 
 const EMPTY_MENTIONS: Mention[] = []
 
-type UnreadChannel = UnreadServer["channels"][number]
-type UnreadChild = UnreadChannel["children"][number]
 export type InboxTab = "unreads" | "marked"
 
 function InboxDeckCountPill({ count }: { count: number }) {

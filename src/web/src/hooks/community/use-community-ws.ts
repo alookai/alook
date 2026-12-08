@@ -32,7 +32,7 @@ import { reconcileAccountReadState } from "@/hooks/community/community-ws/read-s
 import { resumeReadCoordinator } from "@/hooks/community/read-coordinator"
 import type {
   CommunityWsDispatchContext,
-  Subscription,
+  CommunityWsSubscription,
   UseCommunityWsOptions,
 } from "@/hooks/community/community-ws/handler-context"
 import {
@@ -57,7 +57,7 @@ import { ANALYTICS_CONSENT_CHANGE_EVENT } from "@/lib/analytics-consent"
 import { drainCommunityFunnelEvents, drainInvitedHumanJoined } from "@/lib/community/funnel-analytics"
 
 export type {
-  Subscription,
+  CommunityWsSubscription,
   UseCommunityWsOptions,
 } from "@/hooks/community/community-ws/handler-context"
 
@@ -69,7 +69,7 @@ function hasCommunityFunnelTrigger(events: readonly CommunityWsEvent[]) {
 
 export function communityWsSubscribe(
   runtime: CommunityRuntime,
-  target: Pick<Subscription, "channelId" | "dmConversationId">,
+  target: Pick<CommunityWsSubscription, "channelId" | "dmConversationId">,
 ) {
   runtime.ui.actions.subscribe(target)
 }

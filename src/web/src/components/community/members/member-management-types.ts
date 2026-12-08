@@ -3,7 +3,8 @@
 // non-creator) / Remove (viewer is the unit creator, on other explicit members)
 // instead of the server-scoped Role/Kick menu. Remove is CREATOR-ONLY on every
 // unit (admins have no content privilege). The creator's own row is locked.
-export type MemberOriginalView = (() => void) & { signal: AbortSignal }
+import type { ActiveViewGuard } from "@/lib/community/message-send-input"
+
 export type MemberManageContext = {
   actionable?: boolean
   viewerUserId: string
@@ -19,6 +20,6 @@ export type MemberManageContext = {
   // Return a promise so the confirm dialog can show a loading state until the
   // remove settles. Resolved value is ignored (mutateAsync resolves to the API
   // payload) — the dialog only awaits settlement.
-  onLeave: (userId: string, assert?: MemberOriginalView) => Promise<unknown> | void
-  onRemove: (userId: string, assert?: MemberOriginalView) => Promise<unknown> | void
+  onLeave: (userId: string, assert?: ActiveViewGuard) => Promise<unknown> | void
+  onRemove: (userId: string, assert?: ActiveViewGuard) => Promise<unknown> | void
 }

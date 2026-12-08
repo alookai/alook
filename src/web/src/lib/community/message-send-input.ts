@@ -4,7 +4,7 @@ import type { UploadFileResult } from "./attachment-upload"
 import { presentMessageAttachment } from "./attachment-presentation"
 import { attachmentThumbnailUrl, attachmentUrl } from "./storage"
 
-export type OriginalView = (() => void) & { signal: AbortSignal }
+export type ActiveViewGuard = (() => void) & { signal: AbortSignal }
 
 // Derive id-addressed URLs so optimistic and canonical attachment views agree.
 export function toAttachmentVm(
@@ -29,7 +29,7 @@ export function sendNonce(): string {
 }
 
 export type SendMessageArgs = {
-  assertActive?: OriginalView
+  assertActive?: ActiveViewGuard
   assertCommand?: () => void
   serverId: string | null
   channelId: string

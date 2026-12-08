@@ -50,7 +50,7 @@ import { RailEndDropTarget, RailFolderGapDropTarget, useServerRailDnd } from "./
 import { useServerRailCommit } from "@/hooks/community/mutations"
 import { useServerRailActiveTab, type RailActiveTabGeometry } from "@/hooks/use-server-rail-active-tab"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import type { Server, CommunityFolder } from "@/lib/community/models/navigation"
+import type { NavigationServer, CommunityFolder } from "@/lib/community/models/navigation"
 import type { View } from "@/components/community/shell/shell-types"
 
 
@@ -176,7 +176,7 @@ function ServerRailContent({
   onOpenSettings,
   onOpenInvitePopover,
 }: {
-  servers: Server[]
+  servers: NavigationServer[]
   homeHref?: string
   serverHrefs?: Readonly<Record<string, string>>
   folders: CommunityFolder[]
@@ -384,9 +384,9 @@ function ServerRailContent({
 
   const dragging = (entity: RailEntity) => dragSource?.kind === entity.kind
     && dragSource.id === entity.id
-  const folderServers = (folderId: string): Server[] => (renderState.folders[folderId] ?? [])
+  const folderServers = (folderId: string): NavigationServer[] => (renderState.folders[folderId] ?? [])
     .map((serverId) => serverById.get(serverId))
-    .filter((server): server is Server => !!server)
+    .filter((server): server is NavigationServer => !!server)
 
   const activeTabKey = view === "dm" ? "home" : activeId
   const activeTabLayoutKey = `${expanded.join(",")}:${servers.length}:${folders.length}`
@@ -419,7 +419,7 @@ function ServerRailContent({
     </Tooltip>
   )
   const serverListPending = serversLoading && servers.length === 0 && folders.length === 0
-  const serverItem = (server: Server, inFolder = false, dndEnabled = true) => (
+  const serverItem = (server: NavigationServer, inFolder = false, dndEnabled = true) => (
     <SortableServer key={server.id} server={server}
       href={serverHrefs[server.id] ?? serverRootHref(server.id)}
       navigationDisabled={dragSource !== null}
