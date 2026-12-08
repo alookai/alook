@@ -1,5 +1,6 @@
 import { eq, and, ne, inArray, count, asc, or, gt, gte, isNull, notExists, sql } from "drizzle-orm";
 import {
+  communityBotChannelFollow,
   communityChannel,
   communityChannelMember,
   communityMessageMark,
@@ -17,6 +18,7 @@ import {
 import { escapeLikePattern } from "../../../lib/sql-like";
 import { canSeePrivateChannel, reachIsParticipantSet } from "../../../lib/community-roles";
 import { buildCreatorHandoffStatement, resolveChannelAccessContext } from "./channel";
+import { buildPruneServerRailStatement } from "./server-rail";
 import { isThreadParticipant } from "./thread";
 import { chunk, maxInParams } from "../chunk";
 import { jsonTextSet } from "../json-set";
@@ -76,6 +78,18 @@ export async function removeMemberAndOwnerBots(
         WHERE ${communityServerFolderItem.folderId} = ${communityServerFolder.id}
       )`,
     ));
+  const pruneServerRails = buildPruneServerRailStatement(db, removedUserIds, serverId);
+  const cleanupBotFollows = db
+    .delete(communityBotChannelFollow)
+    .where(and(
+      inArray(communityBotChannelFollow.botId, jsonTextSet(db, removedUserIds)),
+      eq(communityBotChannelFollow.serverId, serverId),
+    ))
+    .returning({
+      botId: communityBotChannelFollow.botId,
+      channelId: communityBotChannelFollow.channelId,
+      serverId: communityBotChannelFollow.serverId,
+    });
   const removeTarget = db
     .delete(communityServerMember)
     .where(
@@ -106,12 +120,21 @@ export async function removeMemberAndOwnerBots(
     handoffCreators,
     cleanupFolderItems,
     cleanupEmptyFolders,
+    pruneServerRails,
+    cleanupBotFollows,
     cleanupChannelMemberships,
     cleanupMessageMarks,
     removeTarget,
     removeBots,
   ] as any)) as any[];
-  return (results[5] as Array<typeof communityServerMember.$inferSelect>)[0] ?? null;
+  const removed = (results[7] as Array<typeof communityServerMember.$inferSelect>)[0] ?? null;
+  if (!removed) return null;
+  const removedBotFollows = (results[4] as Array<{
+    botId: string;
+    channelId: string;
+    serverId: string | null;
+  }>) ?? [];
+  return { ...removed, removedBotFollows };
 }
 
 export async function updateRole(db: Database, memberId: string, role: string) {

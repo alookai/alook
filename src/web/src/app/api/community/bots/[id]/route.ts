@@ -32,6 +32,7 @@ import {
 import {
   fanOutIdentityUpdate,
   fanOutProfileUpdate,
+  fanOutToChannel,
   fanOutToServerMembers,
 } from "@/lib/community/server/fanout.server"
 import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
@@ -352,13 +353,12 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {
   const before = await queries.communityBot.getBotOwnedBy(db, id, ctx.userId)
   if (!before) return writeError("bot not found", 404)
 
-  // Snapshot server memberships BEFORE the delete removes them, so we can fan
-  // out MEMBER_LEAVE per (server, botId) after the delete commits.
-  const priorMemberships = await queries.communityBot.listBotServerMemberships(
-    db,
-    id,
-    ctx.userId,
-  )
+  // Snapshot server memberships and channel follows BEFORE the delete removes
+  // them, so we can fan out MEMBER_LEAVE and BOT_FOLLOW_UPDATE after commit.
+  const [priorMemberships, priorFollows] = await Promise.all([
+    queries.communityBot.listBotServerMemberships(db, id, ctx.userId),
+    queries.communityBot.listBotChannelFollowTargets(db, id, ctx.userId),
+  ])
 
   let executionContext: ExecutionContext
   try {
@@ -389,6 +389,18 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {
       type: WS_EVENTS.MEMBER_LEAVE,
       serverId,
       userId: id,
+    })
+  }
+
+  const followUpdatedAt = new Date().toISOString()
+  for (const follow of priorFollows) {
+    void fanOutToChannel(follow.channelId, {
+      type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+      channelId: follow.channelId,
+      serverId: follow.serverId,
+      botId: id,
+      state: "unfollowed",
+      updatedAt: followUpdatedAt,
     })
   }
 

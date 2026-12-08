@@ -124,10 +124,15 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {
     })
   }
 
-  await fanOutToUsers(recipients, {
-    type: WS_EVENTS.SERVER_DELETE,
-    serverId,
-  })
+  await Promise.all([
+    fanOutToUsers(recipients, {
+      type: WS_EVENTS.SERVER_DELETE,
+      serverId,
+    }),
+    fanOutToUsers(recipients, {
+      type: WS_EVENTS.SERVER_RAIL_CHANGED,
+    }),
+  ])
 
   return new Response(null, { status: 204 })
 })

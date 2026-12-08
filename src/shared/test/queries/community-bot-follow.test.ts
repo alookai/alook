@@ -78,7 +78,7 @@ function seedFixture(sqlite: Sqlite.Database) {
 }
 
 describe("communityBotFollow queries (real migrations)", () => {
-  it("supports set, has, duplicate PK rejection, clear, and FK cascade on channel/bot delete", async () => {
+  it("supports set, has, idempotent upsert on duplicate PK, clear, and FK cascade on channel/bot delete", async () => {
     const { sqlite, db } = openMigratedSqlite()
     try {
       seedFixture(sqlite)
@@ -87,9 +87,14 @@ describe("communityBotFollow queries (real migrations)", () => {
       await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:01:00.000Z" })
       expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(true)
 
-      await expect(
-        q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:02:00.000Z" }),
-      ).rejects.toThrow(/UNIQUE constraint failed/)
+      await q.buildSetBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub", now: "2026-12-04T06:02:00.000Z" })
+      const upserted = sqlite
+        .prepare("SELECT created_at AS createdAt, updated_at AS updatedAt FROM community_bot_channel_follow WHERE bot_id = ? AND channel_id = ?")
+        .get("bot_1", "ch_pub") as { createdAt: string; updatedAt: string }
+      expect(upserted).toEqual({
+        createdAt: "2026-12-04T06:01:00.000Z",
+        updatedAt: "2026-12-04T06:02:00.000Z",
+      })
 
       await q.buildClearBotChannelFollowStatement(db, { botId: "bot_1", channelId: "ch_pub" })
       expect(await q.hasBotChannelFollow(db, { botId: "bot_1", channelId: "ch_pub" })).toBe(false)

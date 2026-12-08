@@ -16,7 +16,9 @@ const mockPushAgentProviderSwitchToMachine = vi.fn()
 const mockPushAgentRuntimeConfigUpdateToMachine = vi.fn()
 const mockLogError = vi.fn()
 const mockListBotServerMemberships = vi.fn()
+const mockListBotChannelFollowTargets = vi.fn()
 const mockSoftDeleteBot = vi.fn()
+const mockFanOutToChannel = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
 const mockFanOutProfileUpdate = vi.fn()
 const mockFanOutIdentityUpdate = vi.fn()
@@ -52,6 +54,7 @@ vi.mock("@alook/shared", async () => {
         updateBotRuntimeConfig: (...a: unknown[]) => mockUpdateBotRuntimeConfig(...a),
         getMachineForOwner: (...a: unknown[]) => mockGetMachineForOwner(...a),
         listBotServerMemberships: (...a: unknown[]) => mockListBotServerMemberships(...a),
+        listBotChannelFollowTargets: (...a: unknown[]) => mockListBotChannelFollowTargets(...a),
         softDeleteBot: (...a: unknown[]) => mockSoftDeleteBot(...a),
       },
       communityMachine: {
@@ -77,6 +80,7 @@ vi.mock("@/lib/broadcast", () => ({
   broadcastToUser: vi.fn(),
 }))
 vi.mock("@/lib/community/server/fanout.server", () => ({
+  fanOutToChannel: (...a: unknown[]) => mockFanOutToChannel(...a),
   fanOutToServerMembers: (...a: unknown[]) => mockFanOutToServerMembers(...a),
   fanOutProfileUpdate: (...a: unknown[]) => mockFanOutProfileUpdate(...a),
   fanOutIdentityUpdate: (...a: unknown[]) => mockFanOutIdentityUpdate(...a),
@@ -811,6 +815,8 @@ describe("DELETE /api/community/bots/[id]", () => {
       machineId: "mac1",
     })
     mockListBotServerMemberships.mockResolvedValue(["s1", "s2"])
+    mockListBotChannelFollowTargets.mockResolvedValue([])
+    mockFanOutToChannel.mockResolvedValue(undefined)
     mockSoftDeleteBot.mockResolvedValue(true)
     mockMediaDelete.mockResolvedValue(undefined)
     mockPushBotEventToMachine.mockResolvedValue(undefined)

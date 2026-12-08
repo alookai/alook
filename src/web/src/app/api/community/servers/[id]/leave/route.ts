@@ -1,9 +1,13 @@
-import { publishServerMemberLeaves } from "@/lib/community/server/fanout.server"
+import {
+  broadcastToUserSafe,
+  fanOutToChannel,
+  publishServerMemberLeaves,
+} from "@/lib/community/server/fanout.server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
-import { queries, isServerOwner, parseNameAndTag } from "@alook/shared"
+import { queries, isServerOwner, parseNameAndTag, WS_EVENTS } from "@alook/shared"
 
 import { requireServerMember } from "@/lib/community/server/permissions.server"
 
@@ -58,7 +62,24 @@ export const POST = withAuth(communityActorPolicy({ allowInactiveBot: true }), a
   )
   if (!removed) return writeError("member not found", 404)
 
-  await publishServerMemberLeaves(serverId, [userId, ...botIdsToCascade])
+  const updatedAt = new Date().toISOString()
+  const removedFollows = removed.removedBotFollows ?? []
+  await Promise.all([
+    publishServerMemberLeaves(serverId, [userId, ...botIdsToCascade]),
+    ...(ctx.actor.kind === "human"
+      ? [broadcastToUserSafe(userId, { type: WS_EVENTS.SERVER_RAIL_CHANGED })]
+      : []),
+    ...removedFollows.map((follow) =>
+      fanOutToChannel(follow.channelId, {
+        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+        channelId: follow.channelId,
+        serverId: follow.serverId,
+        botId: follow.botId,
+        state: "unfollowed",
+        updatedAt,
+      })
+    ),
+  ])
 
   return new Response(null, { status: 204 })
 })

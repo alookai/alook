@@ -140,11 +140,11 @@ describe("forum tag operations", () => {
 
     expect(result).toEqual({ ok: true, value: { tags: ["bug"], changed: true } })
     expect(mockAddTag).toHaveBeenCalledTimes(1)
-    expect(mockAddTag).toHaveBeenCalledWith({}, { messageId: "m1", channelId: "forum1", tag: "bug" })
+    expect(mockAddTag).toHaveBeenCalledWith({}, { messageId: "m1", channelId: "forum1", threadId: "thread1", tag: "bug" })
     expect(mockReplaceTags).not.toHaveBeenCalled()
     expect(mockFanOut).toHaveBeenCalledWith("forum1", expect.objectContaining({
       channelId: "thread1",
-      changes: { tags: ["bug", "existing"] },
+      changes: { tags: ["bug", "existing"], archived: false },
     }))
   })
 
@@ -170,7 +170,7 @@ describe("forum tag operations", () => {
       tags: ["missing"],
     })
     expect(result).toEqual({ ok: true, value: { tags: ["missing"], changed: false } })
-    expect(mockRemoveTag).toHaveBeenCalledWith({}, { messageId: "m1", tag: "missing" })
+    expect(mockRemoveTag).toHaveBeenCalledWith({}, { messageId: "m1", threadId: "thread1", tag: "missing" })
     expect(mockFanOut).not.toHaveBeenCalled()
   })
 
@@ -198,11 +198,12 @@ describe("forum tag operations", () => {
     expect(mockReplaceTags).toHaveBeenCalledWith({}, {
       messageId: "m1",
       channelId: "forum1",
+      threadId: "thread1",
       tags: ["keep", "new"],
     })
     expect(mockFanOut).toHaveBeenCalledWith("forum1", expect.objectContaining({
       channelId: "thread1",
-      changes: { tags: ["keep", "new"] },
+      changes: { tags: ["keep", "new"], archived: false },
     }))
   })
 
@@ -255,7 +256,7 @@ describe("forum tag operations", () => {
     })
     expect(removed).toEqual({ ok: true, value: { tags: ["old"], changed: true } })
     expect(mockFanOut).toHaveBeenCalledWith("forum1", expect.objectContaining({
-      changes: { tags: ["keep"] },
+      changes: { tags: ["keep"], archived: false },
     }))
 
     await expect(listForumTagsForActor({} as any, {

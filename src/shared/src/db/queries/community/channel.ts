@@ -3,6 +3,7 @@ import { sortServerRailRows } from "../../../community/server-rail";
 import { eq, and, asc, desc, exists, isNotNull, isNull, inArray, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 import {
+  communityBotChannelFollow,
   communityChannel,
   communityCategory,
   communityChannelMember,
@@ -862,7 +863,11 @@ export async function deleteChannelMemberAndChildParticipants(
   userId: string,
   opts?: { requireSurvivingHuman?: boolean },
 ): Promise<
-  | { status: "removed"; removed: typeof communityChannelMember.$inferSelect | { id: string; creatorId: string | null } }
+  | {
+      status: "removed";
+      removed: typeof communityChannelMember.$inferSelect | { id: string; creatorId: string | null };
+      removedFollows: Array<{ botId: string; channelId: string; serverId: string | null }>;
+    }
   | { status: "last-human" }
   | { status: "not-found" }
 > {
@@ -947,6 +952,23 @@ export async function deleteChannelMemberAndChildParticipants(
         ...(survivingHumanGuard ? [survivingHumanGuard] : []),
       ),
     );
+  const removeChannelBotFollows = db
+    .delete(communityBotChannelFollow)
+    .where(
+      and(
+        eq(communityBotChannelFollow.botId, userId),
+        or(
+          eq(communityBotChannelFollow.channelId, channelId),
+          inArray(communityBotChannelFollow.channelId, childIds),
+        ),
+        ...(survivingHumanGuard ? [survivingHumanGuard] : []),
+      ),
+    )
+    .returning({
+      botId: communityBotChannelFollow.botId,
+      channelId: communityBotChannelFollow.channelId,
+      serverId: communityBotChannelFollow.serverId,
+    });
   const stillMemberOrCreator = requireSurvivingHuman
     ? db
         .select({ id: communityChannel.id })
@@ -979,13 +1001,21 @@ export async function deleteChannelMemberAndChildParticipants(
     removeAccess,
     removeChildParticipants,
     removeChannelMarks,
+    removeChannelBotFollows,
     ...(stillMemberOrCreator ? [stillMemberOrCreator] : []),
   ] as any)) as any[];
   const removed = (results[1] as Array<typeof communityChannelMember.$inferSelect>)[0]
     ?? (results[0] as Array<{ id: string; creatorId: string | null }>)[0]
     ?? null;
-  if (removed) return { status: "removed", removed };
-  if (stillMemberOrCreator && (results[4] as Array<{ id: string }>).length > 0) {
+  if (removed) {
+    const removedFollows = (results[4] as Array<{
+      botId: string;
+      channelId: string;
+      serverId: string | null;
+    }>) ?? [];
+    return { status: "removed", removed, removedFollows };
+  }
+  if (stillMemberOrCreator && (results[5] as Array<{ id: string }>).length > 0) {
     return { status: "last-human" };
   }
   return { status: "not-found" };

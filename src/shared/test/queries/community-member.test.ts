@@ -77,6 +77,12 @@ describe("removeMemberAndOwnerBots", () => {
     cleanupStatement.where = vi.fn(() => cleanupStatement);
     const emptyFolderStatement: any = {};
     emptyFolderStatement.where = vi.fn(() => emptyFolderStatement);
+    const pruneRailStatement: any = {};
+    pruneRailStatement.set = vi.fn(() => pruneRailStatement);
+    pruneRailStatement.where = vi.fn(() => pruneRailStatement);
+    const botFollowsStatement: any = {};
+    botFollowsStatement.where = vi.fn(() => botFollowsStatement);
+    botFollowsStatement.returning = vi.fn(() => botFollowsStatement);
     const channelMembershipStatement: any = {};
     channelMembershipStatement.where = vi.fn(() => channelMembershipStatement);
     const messageMarkStatement: any = {};
@@ -88,11 +94,15 @@ describe("removeMemberAndOwnerBots", () => {
     botsStatement.where = vi.fn(() => botsStatement);
     const db: any = {
       select: vi.fn(() => createSelectMock([])),
-      update: vi.fn(() => handoffStatement),
+      update: vi
+        .fn()
+        .mockReturnValueOnce(handoffStatement)
+        .mockReturnValueOnce(pruneRailStatement),
       delete: vi
         .fn()
         .mockReturnValueOnce(cleanupStatement)
         .mockReturnValueOnce(emptyFolderStatement)
+        .mockReturnValueOnce(botFollowsStatement)
         .mockReturnValueOnce(targetStatement)
         .mockReturnValueOnce(channelMembershipStatement)
         .mockReturnValueOnce(messageMarkStatement)
@@ -101,6 +111,8 @@ describe("removeMemberAndOwnerBots", () => {
         [],
         { rowsAffected: 3 },
         { rowsAffected: 2 },
+        { rowsAffected: 1 },
+        [],
         { rowsAffected: 4 },
         { rowsAffected: 5 },
         [{ id: "mem_1" }],
@@ -114,12 +126,14 @@ describe("removeMemberAndOwnerBots", () => {
       "srv_1",
       "user_1",
       ["bot_1", "bot_2"],
-    )).resolves.toEqual({ id: "mem_1" });
+    )).resolves.toEqual({ id: "mem_1", removedBotFollows: [] });
 
     expect(db.batch).toHaveBeenCalledWith([
       handoffStatement,
       cleanupStatement,
       emptyFolderStatement,
+      pruneRailStatement,
+      botFollowsStatement,
       channelMembershipStatement,
       messageMarkStatement,
       targetStatement,

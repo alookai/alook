@@ -9,11 +9,13 @@ const mockGetMachineForOwner = vi.fn()
 const mockListBotsBoundToMachine = vi.fn()
 const mockGetBotOwnedBy = vi.fn()
 const mockListBotServerMemberships = vi.fn()
+const mockListBotChannelFollowTargets = vi.fn()
 const mockSoftDeleteBot = vi.fn()
 const mockRevokeCredentialsForMachine = vi.fn()
 const mockRevokeRunnerKeysForMachine = vi.fn()
 const mockDeleteMachineForUser = vi.fn()
 const mockForceCloseCommunityMachinesByDoNames = vi.fn()
+const mockFanOutToChannel = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
 const mockBroadcastToUserSafe = vi.fn()
 
@@ -24,7 +26,7 @@ vi.mock("@opennextjs/cloudflare", () => ({
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
-  communityBot: { getMachineForOwner: (...args: unknown[]) => mockGetMachineForOwner(...args), getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args), listBotsBoundToMachine: (...args: unknown[]) => mockListBotsBoundToMachine(...args), listBotServerMemberships: (...args: unknown[]) => mockListBotServerMemberships(...args), softDeleteBot: (...args: unknown[]) => mockSoftDeleteBot(...args) },
+  communityBot: { getMachineForOwner: (...args: unknown[]) => mockGetMachineForOwner(...args), getBotOwnedBy: (...args: unknown[]) => mockGetBotOwnedBy(...args), listBotsBoundToMachine: (...args: unknown[]) => mockListBotsBoundToMachine(...args), listBotServerMemberships: (...args: unknown[]) => mockListBotServerMemberships(...args), listBotChannelFollowTargets: (...args: unknown[]) => mockListBotChannelFollowTargets(...args), softDeleteBot: (...args: unknown[]) => mockSoftDeleteBot(...args) },
   communityMachine: { getMachineByIdForUser: (...args: unknown[]) => mockGetMachineByIdForUser(...args), revokeCredentialsForMachine: (...args: unknown[]) => mockRevokeCredentialsForMachine(...args), revokeRunnerKeysForMachine: (...args: unknown[]) => mockRevokeRunnerKeysForMachine(...args), deleteMachineForUser: (...args: unknown[]) => mockDeleteMachineForUser(...args) },
 }))
 
@@ -34,6 +36,7 @@ vi.mock("@/lib/community/bots/machine-disconnect", () => ({
 }))
 
 vi.mock("@/lib/community/server/fanout.server", () => ({
+  fanOutToChannel: (...args: unknown[]) => mockFanOutToChannel(...args),
   fanOutToServerMembers: (...args: unknown[]) => mockFanOutToServerMembers(...args),
   broadcastToUserSafe: (...args: unknown[]) => mockBroadcastToUserSafe(...args),
 }))
@@ -74,6 +77,8 @@ describe("DELETE /api/community/machines/[id]", () => {
       avatarObjectKey: null,
     }))
     mockListBotServerMemberships.mockResolvedValue([])
+    mockListBotChannelFollowTargets.mockResolvedValue([])
+    mockFanOutToChannel.mockResolvedValue(undefined)
     mockSoftDeleteBot.mockResolvedValue(true)
     mockRevokeCredentialsForMachine.mockResolvedValue({ doNames: ["do-1"] })
     mockRevokeRunnerKeysForMachine.mockResolvedValue(undefined)

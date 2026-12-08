@@ -1,6 +1,7 @@
 import { eq, and, inArray, asc, sql } from "drizzle-orm";
-import { communityMessage, communityMessageTag } from "../../community-schema";
+import { communityChannel, communityMessage, communityMessageTag } from "../../community-schema";
 import type { Database } from "../..";
+import { FORUM_ARCHIVE_TAG } from "../../../constants/community";
 import { chunk, D1_MAX_IN_PARAMS } from "../chunk";
 
 function resolvedTagChannelId(messageId: string, channelId?: string) {
@@ -9,12 +10,14 @@ function resolvedTagChannelId(messageId: string, channelId?: string) {
 
 // Idempotent add. UNIQUE(messageId, tag) makes re-adding the same tag a
 // no-op, so `onConflictDoNothing` keeps this safe to call twice without a
-// 409 round-trip (mirrors mark.ts's markMessage).
+// 409 round-trip (mirrors mark.ts's markMessage). When `threadId` is supplied
+// and `tag === FORUM_ARCHIVE_TAG`, atomically sync `community_channel.archived`
+// in the same D1 batch so archive state never drifts from the tag.
 export async function addMessageTag(
   db: Database,
-  data: { messageId: string; tag: string; channelId?: string }
+  data: { messageId: string; tag: string; channelId?: string; threadId?: string }
 ) {
-  await db
+  const insertTag = db
     .insert(communityMessageTag)
     .values({
       messageId: data.messageId,
@@ -24,13 +27,22 @@ export async function addMessageTag(
     .onConflictDoNothing({
       target: [communityMessageTag.messageId, communityMessageTag.tag],
     });
+  if (data.tag === FORUM_ARCHIVE_TAG && data.threadId) {
+    const syncArchived = db
+      .update(communityChannel)
+      .set({ archived: 1 })
+      .where(eq(communityChannel.id, data.threadId));
+    await db.batch([insertTag, syncArchived] as any);
+    return;
+  }
+  await insertTag;
 }
 
 export async function removeMessageTag(
   db: Database,
-  data: { messageId: string; tag: string }
+  data: { messageId: string; tag: string; threadId?: string }
 ) {
-  const [deleted] = await db
+  const deleteTag = db
     .delete(communityMessageTag)
     .where(
       and(
@@ -39,15 +51,28 @@ export async function removeMessageTag(
       )
     )
     .returning();
+  if (data.tag === FORUM_ARCHIVE_TAG && data.threadId) {
+    const syncUnarchived = db
+      .update(communityChannel)
+      .set({ archived: 0 })
+      .where(eq(communityChannel.id, data.threadId));
+    const results = (await db.batch([deleteTag, syncUnarchived] as any)) as unknown as [
+      Array<typeof communityMessageTag.$inferSelect>,
+      unknown,
+    ];
+    return results[0]?.[0] ?? null;
+  }
+  const [deleted] = await deleteTag;
   return deleted ?? null;
 }
 
 /** Atomically replace one message's complete tag set. The unconditional
- * delete and every wanted insert share one D1 batch, giving concurrent PUTs
+ * delete, every wanted insert, and (when `threadId` is supplied) the
+ * `community_channel.archived` sync share one D1 batch, giving concurrent PUTs
  * last-writer-wins set semantics and preventing half-replaced rows. */
 export async function replaceMessageTags(
   db: Database,
-  data: { messageId: string; tags: string[]; channelId?: string }
+  data: { messageId: string; tags: string[]; channelId?: string; threadId?: string }
 ) {
   const channelId = resolvedTagChannelId(data.messageId, data.channelId);
   const statements = [
@@ -55,6 +80,14 @@ export async function replaceMessageTags(
     ...data.tags.map((tag) =>
       db.insert(communityMessageTag).values({ messageId: data.messageId, channelId, tag })
     ),
+    ...(data.threadId
+      ? [
+          db
+            .update(communityChannel)
+            .set({ archived: data.tags.includes(FORUM_ARCHIVE_TAG) ? 1 : 0 })
+            .where(eq(communityChannel.id, data.threadId)),
+        ]
+      : []),
   ];
   await db.batch(statements as any);
 }

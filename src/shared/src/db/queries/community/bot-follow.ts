@@ -53,6 +53,13 @@ export function buildSetBotChannelFollowStatement(
       serverId: resolvedServerId,
       createdAt: now,
       updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [communityBotChannelFollow.botId, communityBotChannelFollow.channelId],
+      set: {
+        serverId: resolvedServerId,
+        updatedAt: now,
+      },
     });
 }
 

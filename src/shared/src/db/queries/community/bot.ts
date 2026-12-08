@@ -26,6 +26,7 @@ import {
   communityAgentRunnerKey,
 } from "../../community-machine-schema";
 import {
+  communityBotChannelFollow,
   communityServerMember,
   communityUserProfile,
   communityReadState,
@@ -919,6 +920,27 @@ export async function listBotServerMemberships(
   return rows.map((r) => r.serverId);
 }
 
+export async function listBotChannelFollowTargets(
+  db: Database,
+  botId: string,
+  ownerId: string,
+): Promise<Array<{ channelId: string; serverId: string | null }>> {
+  return db
+    .select({
+      channelId: communityBotChannelFollow.channelId,
+      serverId: communityBotChannelFollow.serverId,
+    })
+    .from(communityBotChannelFollow)
+    .innerJoin(user, eq(user.id, communityBotChannelFollow.botId))
+    .where(
+      and(
+        eq(communityBotChannelFollow.botId, botId),
+        eq(user.ownerUserId, ownerId),
+        eq(user.isBot, true),
+      ),
+    );
+}
+
 export async function listBotsBoundToMachine(
   db: Database,
   machineId: string,
@@ -1364,8 +1386,11 @@ export async function softDeleteBot(
   const s4 = db
     .delete(communityBotBinding)
     .where(inArray(communityBotBinding.userId, ownerScopedIds));
+  const s5 = db
+    .delete(communityBotChannelFollow)
+    .where(inArray(communityBotChannelFollow.botId, ownerScopedIds));
 
-  const results = (await db.batch([s1, s2, s3, s4] as any)) as any[];
+  const results = (await db.batch([s1, s2, s3, s4, s5] as any)) as any[];
   // With RETURNING, statement 1 returns an array of matched rows. Zero rows
   // means the predicate didn't match (cross-owner or already-tombstoned).
   const firstRows = Array.isArray(results?.[0]) ? results[0] : [];
