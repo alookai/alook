@@ -15,7 +15,7 @@ export function GeneratedAvatar({
   return (
     <span className={cn("inline-flex overflow-hidden align-middle", className)} style={{ width: size, height: size }}>
       <span
-        className="size-full [&>svg]:block [&>svg]:size-full"
+        className="flex size-full [&>svg]:block [&>svg]:size-full"
         dangerouslySetInnerHTML={{ __html: renderFaceSvg(seed, { motionParts }) }}
       />
     </span>

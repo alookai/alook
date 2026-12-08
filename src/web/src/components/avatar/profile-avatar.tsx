@@ -59,7 +59,7 @@ export function ProfileAvatar({
           profilePhoto
         />
       ) : resolved.kind === "beam" ? (
-        <span className="size-full overflow-hidden rounded-full">
+        <span className="flex size-full overflow-hidden rounded-full">
           <GeneratedAvatar seed={resolved.seed} size={size} className="size-full rounded-full" />
         </span>
       ) : (

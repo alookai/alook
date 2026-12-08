@@ -92,4 +92,34 @@ describe("ProfileAvatar", () => {
     expect(container.textContent).not.toContain(source)
     expect(markup).not.toContain(source)
   })
+
+  it("wraps small beam avatars in a flex container to prevent inline-strut vertical clipping", () => {
+    const { container, view } = render({
+      label: "Bot",
+      src: null,
+      seed: "bot_1",
+      size: 14,
+      "data-testid": "small-beam-avatar",
+    })
+    const frame = view.getByTestId("small-beam-avatar")
+    expect(frame.style.width).toBe("14px")
+    expect(frame.style.height).toBe("14px")
+    expect(frame.getAttribute("data-avatar-kind")).toBe("beam")
+
+    const beamWrapper = frame.firstElementChild as HTMLElement | null
+    expect(beamWrapper?.tagName).toBe("SPAN")
+    expect(beamWrapper?.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["flex", "size-full", "overflow-hidden", "rounded-full"]),
+    )
+
+    const generatedRoot = beamWrapper?.firstElementChild as HTMLElement | null
+    expect(generatedRoot?.style.width).toBe("14px")
+    expect(generatedRoot?.style.height).toBe("14px")
+
+    const svgHolder = generatedRoot?.firstElementChild as HTMLElement | null
+    expect(svgHolder?.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(["flex", "size-full", "[&>svg]:block", "[&>svg]:size-full"]),
+    )
+    expect(container.querySelector("svg")).not.toBeNull()
+  })
 })
