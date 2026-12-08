@@ -6,7 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { isPresenceOnline, isTauri } from "@alook/shared"
-import { Check, ChevronDown, CircleAlert, Copy } from "@/components/icons/lucide";
+import { Check, ChevronDown, CircleAlert, Copy, Mail, Smartphone } from "@/components/icons/lucide";
 import { toast } from "sonner"
 import { getCommunityRuntime } from "@/stores/community/runtime"
 
@@ -32,6 +32,9 @@ import { buildRuntimeFixPrompt } from "@/lib/community/fix-prompt"
 import { runtimeLabel, visibleRuntimes } from "@/lib/community/runtime-label"
 import { tid } from "@/lib/community/testids"
 
+const MOBILE_LAPTOP_MAILTO =
+  "mailto:?subject=Connect%20Alook%20on%20my%20computer&body=Open%20https%3A%2F%2Falook.ai%2Fc%2Fme%2Fmachines%20on%20your%20computer%20to%20connect%20your%20AI%20agent%20to%20Alook."
+
 export function OnboardingMachineDialog({
   open,
   harness,
@@ -41,6 +44,7 @@ export function OnboardingMachineDialog({
   onChooseAnotherHarness,
   onSwitchHarness,
   onManageMachines,
+  onExploreDemo,
   onExit,
   onAgentSetup,
   previewConnectedMachine,
@@ -54,6 +58,7 @@ export function OnboardingMachineDialog({
   onChooseAnotherHarness: () => void
   onSwitchHarness?: (harnessId: string) => void
   onManageMachines: () => void
+  onExploreDemo?: () => void
   onExit?: () => void
   onAgentSetup?: () => void
   previewConnectedMachine?: { id: string; hostname: string }
@@ -247,9 +252,27 @@ export function OnboardingMachineDialog({
 
         <div className="flex min-w-0 flex-col gap-4 px-4 pb-4 sm:px-6 sm:pb-6">
           {!unavailableMachine && !machineLimitReached ? (
-            <p className="rounded-lg bg-muted/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground sm:hidden">
-              On your phone? Open <span className="font-medium text-foreground">alook.ai</span> on your computer to run this command in Terminal.
-            </p>
+            <div className="flex flex-col gap-2.5 rounded-lg border border-border/60 bg-muted/40 p-3 text-xs leading-relaxed text-muted-foreground sm:hidden">
+              <div className="flex items-center gap-2 text-foreground">
+                <Smartphone aria-hidden="true" className="size-3.5 shrink-0" />
+                <span className="font-medium">On your phone?</span>
+              </div>
+              <p>Send yourself a link to connect your computer later, or explore a live room first.</p>
+              <div className="flex flex-wrap gap-2">
+                <a
+                  href={MOBILE_LAPTOP_MAILTO}
+                  className={buttonVariants({ variant: "outline", size: "sm", className: "h-9 gap-1.5" })}
+                >
+                  <Mail aria-hidden="true" className="size-3.5" />
+                  Email laptop link
+                </a>
+                {onExploreDemo ? (
+                  <Button type="button" variant="secondary" size="sm" className="h-9" onClick={onExploreDemo}>
+                    Explore demo first
+                  </Button>
+                ) : null}
+              </div>
+            </div>
           ) : null}
           {unavailableMachine ? (
             <section data-testid={tid.onboardingRuntimeUnavailable} className="flex flex-col gap-4" role="status">

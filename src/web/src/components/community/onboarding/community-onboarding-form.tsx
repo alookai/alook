@@ -25,9 +25,10 @@ import {
 } from "@/lib/community-onboarding"
 
 import { IconButton } from "@/components/ui/icon-button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { X } from "@/components/icons/lucide"
+import { Mail, Monitor, X } from "@/components/icons/lucide"
 import { Dialog as SetupDialog } from "@base-ui/react/dialog"
 import { AppEdgeFade, appBackdropClassName } from "@/components/ui/app-edge-fade"
 import { StepSlide } from "@/components/ui/step-slide"
@@ -55,7 +56,18 @@ function harnessLabel(value?: string) {
   return ONBOARDING_HARNESSES.find((option) => option.value === value)?.label ?? "your AI agent"
 }
 
-function CommunityOnboardingSteps() {
+const LAPTOP_REMINDER_MAILTO =
+  "mailto:?subject=Connect%20Alook%20on%20my%20computer&body=Open%20https%3A%2F%2Falook.ai%2Fc%2Fme%2Fmachines%20on%20your%20computer%20to%20connect%20your%20AI%20agent%20to%20Alook."
+
+function CommunityOnboardingSteps({
+  exploreMode,
+  onExploreDemo,
+  onReturnToConnect,
+}: {
+  exploreMode: boolean
+  onExploreDemo: () => void
+  onReturnToConnect: () => void
+}) {
   const communityRuntime = useCommunityRuntime()
   const pathname = usePathname()
   const currentUser = useCurrentUser()
@@ -172,6 +184,57 @@ function CommunityOnboardingSteps() {
 
   if (!state) return null
 
+  if (exploreMode) {
+    return (
+      <section data-testid="onboarding-explore-preview" className="flex flex-col gap-4 px-4 pt-2 pb-5 sm:px-6 sm:pb-6">
+        <div className="flex flex-col gap-1.5">
+          <h2 className="text-xl font-semibold tracking-tight text-foreground">
+            See how a shared room works
+          </h2>
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Explore an interactive room with people and AI agents now, or send yourself a link to connect your computer later.
+          </p>
+        </div>
+        <div className="overflow-hidden rounded-xl border border-border bg-background">
+          <iframe
+            src="/demo"
+            title="Interactive Alook workspace preview"
+            className="block h-80 w-full border-0 sm:h-112"
+          />
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={LAPTOP_REMINDER_MAILTO}
+              className={buttonVariants({ variant: "outline", size: "sm", className: "h-10 gap-1.5 sm:h-9" })}
+            >
+              <Mail className="size-3.5" aria-hidden="true" />
+              Email link for my computer
+            </a>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-10 text-muted-foreground hover:text-foreground sm:h-9"
+              onClick={() => skipCommunityOnboarding(communityRuntime)}
+            >
+              Enter Alook
+            </Button>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            className="h-10 gap-1.5 sm:h-9"
+            onClick={onReturnToConnect}
+          >
+            <Monitor className="size-3.5" aria-hidden="true" />
+            Connect my computer
+          </Button>
+        </div>
+      </section>
+    )
+  }
+
   if (state.stage === "harness") {
     return (
       <OnboardingSelectDialog
@@ -186,6 +249,8 @@ function CommunityOnboardingSteps() {
         onValueChange={setHarness}
         advanceOnSelect
         submitLabel="Continue"
+        secondaryLabel="On mobile? Explore demo first"
+        onSecondaryAction={onExploreDemo}
         onSubmit={(value) => {
           advanceCommunityOnboarding(communityRuntime, "harness", "machine", { harness: value, setupMode: supportsAgentSetup(value) ? "agent" : "manual" })
         }}
@@ -233,6 +298,7 @@ function CommunityOnboardingSteps() {
         void openButlerDm()
       }}
       onChooseAgent={() => { setHarness(""); recoverCommunityOnboardingHarness(communityRuntime) }}
+      onExploreDemo={onExploreDemo}
       onExit={() => skipCommunityOnboarding(communityRuntime)}
     />
   }
@@ -259,6 +325,7 @@ function CommunityOnboardingSteps() {
         onManageMachines={() => {
           skipCommunityOnboarding(communityRuntime)
         }}
+        onExploreDemo={onExploreDemo}
       />
     )
   }
@@ -303,31 +370,36 @@ function CommunityOnboardingSteps() {
 export function CommunityOnboardingForm() {
   const runtime = useCommunityRuntime()
   const state = useCommunityOnboarding()
+  const [exploreMode, setExploreMode] = useAtom(useCreateAtom(false))
   if (!state) return null
   const selected = Boolean(state.harness)
   const agentSetup = supportsAgentSetup(state.harness)
   const mode = state.setupMode === "agent" && agentSetup ? "agent" : "manual"
-  const switching = selected && ["machine", "model"].includes(state.stage)
+  const switching = !exploreMode && selected && ["machine", "model"].includes(state.stage)
   return <SetupDialog.Root open onOpenChange={(_open, details) => details.cancel()}>
     <SetupDialog.Portal>
     <SetupDialog.Backdrop data-slot="onboarding-backdrop" className={`fixed inset-0 z-50 ${appBackdropClassName}`}><AppEdgeFade /></SetupDialog.Backdrop>
     <div className="app-safe-viewport app-safe-overlay-viewport app-safe-portal-viewport pointer-events-none fixed z-50">
-    <SetupDialog.Popup aria-label="Set up Alook" data-testid="onboarding-surface" data-alook="onboarding-surface" className="pointer-events-auto fixed top-[max(1rem,12%)] left-1/2 z-50 flex max-h-[calc(100%-max(1rem,12%)-1rem)] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-popover text-foreground text-popover-foreground shadow-(--e2) outline-none">
+    <SetupDialog.Popup aria-label="Set up Alook" data-testid="onboarding-surface" data-alook="onboarding-surface" className={`pointer-events-auto fixed left-1/2 z-50 flex w-[calc(100%-2rem)] -translate-x-1/2 flex-col overflow-hidden rounded-xl bg-popover text-foreground text-popover-foreground shadow-(--e2) outline-none ${exploreMode ? "top-[max(1rem,6%)] max-h-[calc(100%-max(1rem,6%)-1rem)] max-w-4xl" : "top-[max(1rem,12%)] max-h-[calc(100%-max(1rem,12%)-1rem)] max-w-xl"}`}>
     <OnboardingSurface>
       {/* Title, mode switch and close live inside the card, on its top edge (QA #4). */}
       <header data-slot="onboarding-card-header" className="flex shrink-0 items-center justify-between gap-4 px-4 pt-2 sm:px-6">
-        {selected ? <Tabs value={mode} onValueChange={(value) => {
+        {selected && !exploreMode ? <Tabs value={mode} onValueChange={(value) => {
           if (switching && (value === "manual" || (value === "agent" && agentSetup)) && mode !== value) switchCommunityOnboardingSetup(runtime, value)
         }}>
           <TabsList aria-label="Setup method" className="scrollbar-none">
             {(["agent", "manual"] as const).map((value) => <TabsTrigger key={value} value={value} data-testid={`onboarding-mode-${value}`} disabled={!switching || (value === "agent" && !agentSetup)}>{value === "agent" ? "With agent" : "Manual"}</TabsTrigger>)}
           </TabsList>
-        </Tabs> : <span className="text-sm text-muted-foreground">Set up your first bot</span>}
+        </Tabs> : <span className="text-sm text-muted-foreground">{exploreMode ? "Interactive preview" : "Set up your first bot"}</span>}
         <IconButton type="button" variant="ghost" size="icon" tooltip="Exit setup" className="size-11 text-foreground" onClick={() => skipCommunityOnboarding(runtime)}><X aria-hidden className="size-4" /></IconButton>
       </header>
       <ScrollArea className="flex min-h-0 flex-1 flex-col" viewportClassName="min-h-0 flex-1">
-        <StepSlide testId="onboarding-step-transition" step={`${state.stage}-${mode}`} order={["harness", "machine", "model", "initializing"].indexOf(state.stage) * 2 + (mode === "manual" ? 1 : 0)}>
-          <CommunityOnboardingSteps />
+        <StepSlide testId="onboarding-step-transition" step={exploreMode ? "explore" : `${state.stage}-${mode}`} order={exploreMode ? 9 : ["harness", "machine", "model", "initializing"].indexOf(state.stage) * 2 + (mode === "manual" ? 1 : 0)}>
+          <CommunityOnboardingSteps
+            exploreMode={exploreMode}
+            onExploreDemo={() => setExploreMode(true)}
+            onReturnToConnect={() => setExploreMode(false)}
+          />
         </StepSlide>
       </ScrollArea>
     </OnboardingSurface>

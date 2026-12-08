@@ -196,6 +196,20 @@ export function OnboardingSelectDialog({
                   {description}
                 </DialogDescription>
               ) : null}
+              {advanceOnSelect && secondaryLabel && onSecondaryAction ? (
+                <div className="pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-9 rounded-full px-3.5 text-xs font-medium text-foreground"
+                    onClick={onSecondaryAction}
+                    disabled={busy}
+                  >
+                    {secondaryLabel}
+                  </Button>
+                </div>
+              ) : null}
             </div>
           </DialogHeader>
 
@@ -389,31 +403,33 @@ export function OnboardingSelectDialog({
             ) : null}
           </div>
 
-          {!advanceOnSelect && <DialogFooter className="m-0 rounded-none border-0 bg-transparent px-4 py-4 sm:px-6">
-            {secondaryLabel && onSecondaryAction ? (
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-11 sm:h-9"
-                onClick={onSecondaryAction}
-                disabled={busy}
-              >
-                {secondaryLabel}
-              </Button>
-            ) : null}
-            <Button
-              type="submit"
-              className="h-11 min-h-11 w-full sm:h-9 sm:min-h-9 sm:w-auto"
-              disabled={!canSubmit || locked}
-            >
-              {status === "loading" ? (
-                <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" />
-              ) : status === "success" ? (
-                <CheckIcon />
+          {!advanceOnSelect ? (
+            <DialogFooter className="m-0 rounded-none border-0 bg-transparent px-4 py-4 sm:px-6">
+              {secondaryLabel && onSecondaryAction ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="h-11 sm:h-9"
+                  onClick={onSecondaryAction}
+                  disabled={busy}
+                >
+                  {secondaryLabel}
+                </Button>
               ) : null}
-              {status === "loading" ? loadingLabel : submitLabel}
-            </Button>
-          </DialogFooter>}
+              <Button
+                type="submit"
+                className="h-11 min-h-11 w-full sm:h-9 sm:min-h-9 sm:w-auto"
+                disabled={!canSubmit || locked}
+              >
+                {status === "loading" ? (
+                  <LoaderCircleIcon className="animate-spin motion-reduce:animate-none" />
+                ) : status === "success" ? (
+                  <CheckIcon />
+                ) : null}
+                {status === "loading" ? loadingLabel : submitLabel}
+              </Button>
+            </DialogFooter>
+          ) : null}
         </form>
         </ScrollArea>
       </DialogContent>

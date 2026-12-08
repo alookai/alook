@@ -7,7 +7,7 @@ import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
-import { ChevronDown, CircleHelp, Copy, Loader2, RefreshCw, TerminalIcon } from "@/components/icons/lucide";
+import { ChevronDown, CircleHelp, Copy, Loader2, RefreshCw, Shield, TerminalIcon } from "@/components/icons/lucide";
 import { isDesktop, isTauri, tauriInvoke } from "@alook/shared"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { ProviderLogo } from "@/components/provider-logo"
@@ -35,9 +35,16 @@ const MachinePairMessageDiagram = dynamic(
 // the browser origin and local ws-do address so the command stays on the dev stack.
 // Only ever called once `pendingTokenId` is set, which happens from a
 // client-only effect — safe to touch `location` in the local branch.
-export function buildPairCommand(machineKey: string, machineId?: string): string {
+const SEMVER_VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
+function resolveDaemonTag(daemonVersion?: string | null): string {
+  const trimmed = daemonVersion?.trim()
+  return trimmed && SEMVER_VERSION_RE.test(trimmed) ? trimmed : "latest"
+}
+
+export function buildPairCommand(machineKey: string, machineId?: string, daemonVersion?: string | null): string {
   const isLocal = isLocalServiceEnvironment()
-  const bin = "npx --yes @alook/daemon@latest daemon"
+  const bin = `npx --yes @alook/daemon@${resolveDaemonTag(daemonVersion)} daemon`
   const action = machineId
     ? `reconnect --id ${machineId} --machine-key ${machineKey}`
     : `start --machine-key ${machineKey}`
@@ -45,6 +52,38 @@ export function buildPairCommand(machineKey: string, machineId?: string): string
   if (!isLocal) return command
   const { serverUrl, wsUrl } = pairEndpoints()
   return `${command} --server-url ${serverUrl} --ws-url ${wsUrl}`
+}
+
+function renderSecurityBoundaryStrip() {
+  return (
+    <div
+      data-slot="machine-security-boundary"
+      className="flex items-start gap-2 rounded-lg border border-border/60 bg-muted/25 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+    >
+      <Shield aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-foreground/75" />
+      <span>
+        Open-source{" "}
+        <a
+          href="https://github.com/alookai/alook"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-foreground underline underline-offset-3 hover:opacity-80"
+        >
+          @alook/daemon
+        </a>
+        {" · No automatic local file sync · Optional local PII filters ("}
+        <a
+          href="/security"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-foreground underline underline-offset-3 hover:opacity-80"
+        >
+          Security
+        </a>
+        {")."}
+      </span>
+    </div>
+  )
 }
 
 function pairEndpoints(): { serverUrl: string; wsUrl: string } {
@@ -77,6 +116,7 @@ export function PairMachineSheet({
   setPendingTokenId,
   connectedHostname,
   mode = { kind: "pair" },
+  daemonVersion = null,
   onLimitReached,
 }: {
   open: boolean
@@ -85,6 +125,7 @@ export function PairMachineSheet({
   setPendingTokenId: (tokenId: string | null) => void
   connectedHostname: string | null
   mode?: PairMachineSheetMode
+  daemonVersion?: string | null
   onLimitReached?: () => void
 }) {
   const isReconnect = mode.kind === "reconnect"
@@ -178,7 +219,7 @@ export function PairMachineSheet({
   const connectTimedOutActive = connectTimedOut && started && !connectedHostname
   const launchError = currentLaunch && launch.error && !(launch.error instanceof DOMException && launch.error.name === "AbortError")
     ? nativeErrorMessage(launch.error, "Couldn't start the local connector. Run the command below in a terminal instead.") : null
-  const command = pendingTokenId ? buildPairCommand(pendingTokenId, mode.kind === "reconnect" ? mode.machineId : undefined) : ""
+  const command = pendingTokenId ? buildPairCommand(pendingTokenId, mode.kind === "reconnect" ? mode.machineId : undefined, daemonVersion) : ""
   const copyCommand = async () => {
     if (!command) return
     const assert = source.capture()
@@ -322,6 +363,7 @@ export function PairMachineSheet({
                 onManualCopy={() => setPromptCopied(true)}
               />
             )}
+            {renderSecurityBoundaryStrip()}
           </section>
           <Step2
             ready={Boolean(command)}
@@ -605,6 +647,7 @@ function Step1({
               <Copy className="size-3.5" />
             </IconButton>
           </div>
+          {renderSecurityBoundaryStrip()}
           <div className="flex flex-col gap-1.5">
             <Button
               type="button"

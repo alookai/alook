@@ -250,4 +250,21 @@ describe("Agent Setup", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open Alook now" }))
     expect(input.onConnected).toHaveBeenCalledExactlyOnceWith({ earlyExit: true })
   })
+
+  it("renders actionable mobile links and inline security boundary cues", async () => {
+    const onExploreDemo = vi.fn()
+    render(<OnboardingAgentDialog {...props()} onExploreDemo={onExploreDemo} />)
+    await waitFor(() => expect(screen.getByRole("button", { name: "Copy prompt" })).toBeEnabled())
+
+    const mailLink = screen.getByRole("link", { name: /Email laptop link/i })
+    expect(mailLink.getAttribute("href")).toContain("mailto:")
+    expect(mailLink.getAttribute("href")).toContain("alook.ai%2Fc%2Fme%2Fmachines")
+    expect(mailLink.getAttribute("href")).not.toContain("fixture-pair")
+
+    expect(screen.getByText(/No automatic local file sync/)).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "Security" })).toHaveAttribute("href", "/security")
+
+    fireEvent.click(screen.getByRole("button", { name: "Explore demo first" }))
+    expect(onExploreDemo).toHaveBeenCalledOnce()
+  })
 })

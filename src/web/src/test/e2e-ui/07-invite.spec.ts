@@ -7,6 +7,8 @@ import {
 
 import { tid } from "./_fixtures/testids"
 import type { CaseActors } from "./_fixtures/case-fixture"
+import { connectMachine } from "./_fixtures/community-machine"
+import { enrollBot, prepareCase } from "./_fixtures/bot-profile-audit"
 
 test("an offline friend comes online through reconnect and receives the invite DM", async ({ caseActors }) => {
   test.setTimeout(120_000)
@@ -122,5 +124,58 @@ test.describe("invite accept", () => {
     await page.getByRole("button", { name: /join server/i }).first().click()
     await page.waitForURL(new RegExp(`/c/channels/${serverId}`), { timeout: 20_000, waitUntil: "commit" })
     await expect(page).toHaveURL(new RegExp(`/c/channels/${serverId}`))
+  })
+
+  test("invite preview shows server AI agents with online status while keeping human names private", async ({
+    caseActors,
+    caseResources,
+  }) => {
+    test.setTimeout(120_000)
+
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser, userName } = actors
+    const { seedServer, createInvite } = actors.seed
+    const { headersFor, pairMachine, createBot, joinBotToServer } = await prepareCase(actors, caseResources)
+
+    const suffix = Date.now().toString(36)
+    const serverId = await seedServer("alice", `Agent Crew ${suffix}`)
+    const inviteToken = await createInvite("alice", serverId)
+
+    const machine = await pairMachine()
+    const conn = connectMachine(machine.credential, caseResources, {
+      machineId: machine.machineId,
+      headers: headersFor("alice"),
+    })
+    await conn.opened
+
+    const botName = `DesignBot-${suffix}`
+    const botId = await createBot(machine.machineId, botName)
+    const botKey = await enrollBot(machine.credential, botId)
+    await joinBotToServer(botKey, botId, serverId)
+
+    const { page } = await asUser("bob")
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.emulateMedia({ colorScheme: "light" })
+    await page.goto(`/c/invite/${inviteToken}`)
+
+    const agentsCard = page.getByRole("region", { name: "AI agents in this space" })
+    await expect(agentsCard).toBeVisible({ timeout: 20_000 })
+    await expect(agentsCard).toContainText(`@${botName}`)
+    await expect(agentsCard).toContainText("Online")
+    await expect(agentsCard).not.toContainText(userName("alice"))
+
+    const captureDir = process.env.ALOOK_QA_SCREENSHOT_DIR?.trim()
+    if (captureDir) {
+      await page.screenshot({ path: `${captureDir}/invite-agents-desktop-light.png` })
+      await page.emulateMedia({ colorScheme: "dark" })
+      await page.waitForTimeout(150)
+      await page.screenshot({ path: `${captureDir}/invite-agents-desktop-dark.png` })
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.emulateMedia({ colorScheme: "light" })
+      await page.waitForTimeout(150)
+      await page.screenshot({ path: `${captureDir}/invite-agents-mobile-light.png` })
+    }
+
+    await conn.close()
   })
 })

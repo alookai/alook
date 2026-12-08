@@ -398,4 +398,39 @@ describe("portable pairing commands", () => {
       `npx --yes @alook/daemon@latest daemon reconnect --id test-machine --machine-key test-key${endpoints}`,
     )
   })
+
+  it("pins a valid semver daemonVersion and falls back to latest on invalid input", () => {
+    mocks.isLocalServiceEnvironment.mockReturnValue(false)
+    expect(buildPairCommand("test-key", undefined, "0.1.86")).toBe(
+      "npx --yes @alook/daemon@0.1.86 daemon start --machine-key test-key",
+    )
+    expect(buildPairCommand("test-key", "test-machine", "0.1.86-rc.1")).toBe(
+      "npx --yes @alook/daemon@0.1.86-rc.1 daemon reconnect --id test-machine --machine-key test-key",
+    )
+    expect(buildPairCommand("test-key", undefined, "0.1.86 && evil")).toBe(
+      "npx --yes @alook/daemon@latest daemon start --machine-key test-key",
+    )
+  })
+
+  it("renders inline security boundary cues and pins daemonVersion in PairMachineSheet", async () => {
+    mocks.isTauri.mockReturnValue(false)
+    mocks.isLocalServiceEnvironment.mockReturnValue(false)
+    const renderer = render(React.createElement(PairMachineSheet, {
+      open: true,
+      onOpenChange: vi.fn(),
+      pendingTokenId: "cmt_pinned_token",
+      setPendingTokenId: vi.fn(),
+      connectedHostname: null,
+      daemonVersion: "0.1.86",
+    }))
+
+    const promptBox = await renderer.findByRole("textbox", { name: "Prompt for your AI agent" })
+    expect(promptBox.textContent).toContain("@alook/daemon@0.1.86")
+    expect(renderer.getByText(/No automatic local file sync/)).toBeInTheDocument()
+    expect(renderer.getByRole("link", { name: "Security" })).toHaveAttribute("href", "/security")
+
+    fireEvent.click(renderer.getByRole("tab", { name: "Manual setup" }))
+    expect((await renderer.findByTestId(tid.machinePairCommand)).textContent).toContain("@alook/daemon@0.1.86")
+    expect(renderer.getByText(/Optional local PII filters/)).toBeInTheDocument()
+  })
 })
