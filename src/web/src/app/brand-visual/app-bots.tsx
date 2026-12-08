@@ -407,7 +407,7 @@ const WEBHOOKS = {
       machineName: "Gus's MacBook",
       machineOnline: true,
       daemonLastError: null,
-      eventFilter: null,
+      eventFilter: ["workflow_run.completed", "pull_request.opened"],
       instruction: "Inspect failing CI logs and summarize what broke.",
       enabled: true,
       lastTriggeredAt: iso(12),

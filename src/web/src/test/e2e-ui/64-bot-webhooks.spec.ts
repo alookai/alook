@@ -75,6 +75,8 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
   await expect(sheet.getByText("New GitHub trigger")).toBeVisible()
   await expect(sheet.getByTestId(tid.botWebhookRequireSecret)).not.toBeVisible()
   await sheet.getByTestId(tid.botWebhookNameInput).fill(`alook CI ${suffix}`)
+  await sheet.getByTestId(tid.botWebhookEventFilterToggle).click()
+  await sheet.getByTestId(tid.botWebhookEventFilterInput).fill("workflow_run.completed")
   const createResponsePromise = alice.page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
@@ -83,7 +85,8 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
   await sheet.getByTestId(tid.botWebhookSubmit).click()
   const createResponse = await createResponsePromise
   expect(createResponse.status()).toBe(201)
-  const createdBody = (await createResponse.json()) as { webhook: { id: string } }
+  const createdBody = (await createResponse.json()) as { webhook: { id: string; eventFilter: string[] | null } }
+  expect(createdBody.webhook.eventFilter).toEqual(["workflow_run.completed"])
   const webhookId = createdBody.webhook.id
 
   const credsPanel = sheet.getByTestId(tid.botWebhookCredentialsPanel)
@@ -92,6 +95,34 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
   const signingSecret = await credsPanel.getByTestId(tid.botWebhookSecretValue).inputValue()
   expect(webhookUrl).toContain("/api/webhooks/bot/")
   expect(signingSecret.length).toBeGreaterThan(10)
+
+  const inProgressPayload = JSON.stringify({
+    action: "in_progress",
+    repository: { full_name: "alookai/alook" },
+    sender: { login: "gusye" },
+    workflow_run: {
+      id: 42001,
+      name: "CI",
+      status: "in_progress",
+      conclusion: null,
+      head_branch: "feat/bot-webhooks",
+      head_sha: "abcdef1234567890",
+      html_url: "https://github.com/alookai/alook/actions/runs/42001",
+      pull_requests: [{ number: 1495 }],
+    },
+  })
+  const filteredResponse = await fetch(webhookUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-GitHub-Event": "workflow_run",
+      "X-GitHub-Delivery": `gh-delivery-in-progress-${suffix}`,
+      "X-Hub-Signature-256": signGitHubBody(signingSecret, inProgressPayload),
+    },
+    body: inProgressPayload,
+  })
+  expect(filteredResponse.status).toBe(200)
+  expect(await filteredResponse.json()).toEqual({ ok: true, ignored: "event_filtered" })
 
   const payload = JSON.stringify({
     action: "completed",
@@ -146,6 +177,11 @@ test("My Bots Triggers sheet separates IM and Webhooks tabs, delivers signed Git
 
   const webhookRow = sheet.getByTestId(tid.botWebhookCard(webhookId))
   await expect(webhookRow).toBeVisible()
+  await expect(webhookRow.getByTestId(tid.botWebhookEventFilters(webhookId))).toContainText("workflow_run.completed")
+
+  await sheet.getByTestId(tid.botWebhookEdit(webhookId)).click()
+  await expect(sheet.getByTestId(tid.botWebhookEventFilterInput)).toHaveValue("workflow_run.completed")
+  await sheet.getByRole("button", { name: "Cancel" }).click()
 
   await sheet.getByTestId(tid.botWebhookDeliveriesToggle(webhookId)).click()
   await expect(sheet.getByText(/alookai\/alook: CI failure/)).toBeVisible()

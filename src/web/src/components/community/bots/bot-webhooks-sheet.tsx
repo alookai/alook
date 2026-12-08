@@ -223,6 +223,56 @@ function parseAllowedSendersInput(raw: string): string[] {
   ]
 }
 
+function parseEventFilterInput(raw: string): string[] | null {
+  const entries = [
+    ...new Set(
+      raw
+        .split(/[\n,]+/)
+        .map((entry) => entry.trim())
+        .filter((entry) => entry.length > 0),
+    ),
+  ]
+  return entries.length > 0 ? entries : null
+}
+
+function eventFilterPlaceholder(provider: BotWebhookProvider): string {
+  switch (provider) {
+    case "github":
+      return "workflow_run.completed, pull_request.opened"
+    case "linear":
+      return "issue.create, comment.create"
+    case "sentry":
+      return "issue.created, event_alert"
+    case "stripe":
+      return "invoice.payment_failed, customer.subscription"
+    case "vercel":
+      return "deployment.error, deployment.created"
+    case "gitlab":
+      return "pipeline.failed, merge_request.open"
+    case "openai":
+      return "batch.completed, response.failed"
+    case "resend":
+      return "email.bounced, email.complained"
+    case "clerk":
+      return "user.created, organization.created"
+    case "polar":
+      return "order.created, subscription.canceled"
+    default:
+      return "deploy.failed, alert"
+  }
+}
+
+function eventFilterHint(provider: BotWebhookProvider): string {
+  switch (provider) {
+    case "github":
+      return "Comma or newline separated. Match exact events (workflow_run.completed) or a parent prefix (workflow_run). Leave empty to allow all."
+    case "stripe":
+      return "Comma or newline separated. Match exact events (invoice.payment_failed) or a parent prefix (invoice). Leave empty to allow all."
+    default:
+      return "Comma or newline separated. Match an exact event (event.action) or a parent prefix (event). Leave empty to allow all."
+  }
+}
+
 function StatusDotLabel({
   tone,
   label,
@@ -269,16 +319,19 @@ function DisclosureToggle({
   open,
   onToggle,
   label,
+  testId,
 }: {
   open: boolean
   onToggle: () => void
   label: string
+  testId?: string
 }) {
   return (
     <Button
       type="button"
       variant="ghost"
       size="sm"
+      data-testid={testId}
       aria-expanded={open}
       onClick={onToggle}
       className="-ml-2 h-11 w-fit gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:h-7"
@@ -1154,6 +1207,7 @@ function TriggerForm({
   const initialAccessPolicy: BotImAccessPolicy = webhook?.accessPolicy ?? defaultBotImAccessPolicy(provider)
   const initialAllowedSendersText = (webhook?.allowedSenders ?? []).join("\n")
   const initialRequireMentionInGroups = webhook?.requireMentionInGroups ?? true
+  const initialEventFilterText = (webhook?.eventFilter ?? []).join(", ")
 
   const [name, setName] = useAtom(useCreateAtom(defaultName))
   const [requireSecret, setRequireSecret] = useAtom(useCreateAtom(initialRequireSecret))
@@ -1172,10 +1226,16 @@ function TriggerForm({
   const [allowedSendersText, setAllowedSendersText] = useAtom(
     useCreateAtom(initialAllowedSendersText),
   )
+  const [eventFilterText, setEventFilterText] = useAtom(
+    useCreateAtom(initialEventFilterText),
+  )
   const [setupStepsOpen, setSetupStepsOpen] = useAtom(useCreateAtom(false))
   const [feishuSecurityOpen, setFeishuSecurityOpen] = useAtom(useCreateAtom(false))
   const [allowedSendersOpen, setAllowedSendersOpen] = useAtom(
     useCreateAtom(Boolean(initialAllowedSendersText.trim())),
+  )
+  const [eventFilterOpen, setEventFilterOpen] = useAtom(
+    useCreateAtom(!isIm && (Boolean(webhook) || initialEventFilterText.length > 0)),
   )
   const [requireMentionInGroups, setRequireMentionInGroups] = useAtom(
     useCreateAtom(initialRequireMentionInGroups),
@@ -1197,6 +1257,7 @@ function TriggerForm({
     feishuEncryptKey.length > 0 ||
     accessPolicy !== initialAccessPolicy ||
     allowedSendersText !== initialAllowedSendersText ||
+    (!isIm && eventFilterText !== initialEventFilterText) ||
     requireMentionInGroups !== initialRequireMentionInGroups
 
   useSyncUnsavedDirty(dirty && !pending, onDirtyChange)
@@ -1247,6 +1308,7 @@ function TriggerForm({
         const trimmedVerifyToken = feishuVerificationToken.trim()
         const trimmedEncryptKey = feishuEncryptKey.trim()
         const allowedSenders = isIm ? parseAllowedSendersInput(allowedSendersText) : undefined
+        const eventFilter = !isIm ? parseEventFilterInput(eventFilterText) : null
 
         if (!webhook && isIm) {
           if (provider === "telegram" && !trimmedBotToken) {
@@ -1291,6 +1353,7 @@ function TriggerForm({
         if (webhook) {
           const updatePayload: BotWebhookUpdateInput = {
             ...commonFields,
+            ...(!isIm && eventFilterText !== initialEventFilterText ? { eventFilter } : {}),
             ...((meta.secretMode === "external" || provider === "slack") && trimmedSecret.length > 0
               ? { signingSecret: trimmedSecret }
               : {}),
@@ -1323,7 +1386,7 @@ function TriggerForm({
           ...commonFields,
           provider,
           instruction: "",
-          eventFilter: null,
+          eventFilter,
           ...(provider === "slack" ? { signingSecret: trimmedSecret, botToken: trimmedBotToken } : {}),
           ...(provider === "telegram" ? { botToken: trimmedBotToken } : {}),
           ...(provider === "feishu" ? { feishuAppId: trimmedAppId, feishuAppSecret: trimmedAppSecret } : {}),
@@ -1601,6 +1664,39 @@ function TriggerForm({
             ? `Next: Alook creates a private link and key for you to paste into ${meta.label}.`
             : `Next: Alook creates a private link to paste into ${meta.label}, then you paste back the key ${meta.label} gives you.`}
         </p>
+      ) : null}
+
+      {!isIm ? (
+        <div className="flex flex-col gap-1.5">
+          <DisclosureToggle
+            open={eventFilterOpen}
+            onToggle={() => setEventFilterOpen((open) => !open)}
+            label="Filter events (optional)"
+            testId={tid.botWebhookEventFilterToggle}
+          />
+          {eventFilterOpen ? (
+            <div className="space-y-1.5 pt-1">
+              <Label htmlFor="bot-webhook-event-filter" className="text-xs text-muted-foreground">
+                Events to allow
+              </Label>
+              <Textarea
+                id="bot-webhook-event-filter"
+                data-testid={tid.botWebhookEventFilterInput}
+                rows={2}
+                value={eventFilterText}
+                onChange={(event) => setEventFilterText(event.target.value)}
+                placeholder={eventFilterPlaceholder(provider)}
+                autoComplete="off"
+                spellCheck={false}
+                disabled={pending}
+                className="font-mono text-xs"
+              />
+              <p className="text-xs leading-5 text-muted-foreground">
+                {eventFilterHint(provider)}
+              </p>
+            </div>
+          ) : null}
+        </div>
       ) : null}
 
       {isIm ? (
@@ -2337,6 +2433,27 @@ function BotWebhooksSheetContent({
                                   <p className="text-xs leading-5 text-muted-foreground">
                                     {triggerSubtitle(webhook)}
                                   </p>
+                                  {!isIm && webhook.eventFilter && webhook.eventFilter.length > 0 ? (
+                                    <div
+                                      data-testid={tid.botWebhookEventFilters(webhook.id)}
+                                      className="flex flex-wrap items-center gap-1 pt-0.5"
+                                    >
+                                      {webhook.eventFilter.slice(0, 3).map((eventName) => (
+                                        <Badge
+                                          key={eventName}
+                                          variant="secondary"
+                                          className="max-w-full truncate font-mono font-normal"
+                                        >
+                                          {eventName}
+                                        </Badge>
+                                      ))}
+                                      {webhook.eventFilter.length > 3 ? (
+                                        <span className="text-xs text-muted-foreground">
+                                          +{webhook.eventFilter.length - 3} more
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  ) : null}
                                   {webhook.connectionStatus === "error" && webhook.daemonLastError ? (
                                     <p className="text-xs leading-5 text-destructive">
                                       {webhook.daemonLastError}
