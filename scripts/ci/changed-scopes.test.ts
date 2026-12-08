@@ -412,7 +412,8 @@ describe("canonical execution plan", () => {
 
   it.each([
     ["src/web/src/components/community/shell/server-rail.tsx", "37-server-rail-dnd.spec.ts"],
-    ["src/web/src/hooks/use-server-rail-active-tab.ts", "40-account-unread-and-rail.spec.ts"],
+    ["src/web/src/hooks/community/use-server-rail-active-tab.ts", "40-account-unread-and-rail.spec.ts"],
+    ["src/web/src/components/community/channels/create-forum-thread.tsx", "09-forum-thread.spec.ts"],
     ["src/web/src/components/community/shell/community-shell-layout.tsx", "45-desktop-thread-split-view.spec.ts"],
     ["src/web/src/components/community/channels/dm-view.tsx", "65-group-dm.spec.ts"],
     ["src/web/src/components/community/bots/bot-list-card.tsx", "30-bot-lifecycle-audit-modal.spec.ts"],
@@ -1374,6 +1375,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(result.jobs.test_linux).toBe(true)
     expect(result.suites.ci_contracts).toEqual([
       "scripts/ci/exported-type-uniqueness-contract.test.ts",
+      "scripts/ci/filename-convention-contract.test.ts",
       "scripts/ci/native-oauth-desktop.test.ts",
       "scripts/ci/native-oauth-mobile.test.ts",
       "scripts/ci/workflow-contract.test.ts",
@@ -1397,6 +1399,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
     expect(cargoUpdate.jobs.blog_build).toBe(false)
     expect(cargoUpdate.suites.ci_contracts).toEqual([
       "scripts/ci/exported-type-uniqueness-contract.test.ts",
+      "scripts/ci/filename-convention-contract.test.ts",
       "scripts/ci/native-oauth-desktop.test.ts",
       "scripts/ci/native-oauth-mobile.test.ts",
       "scripts/ci/workflow-contract.test.ts",
@@ -1414,6 +1417,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/canonical-ref-contract.test.ts",
         "scripts/ci/community-architecture-contract.test.ts",
         "scripts/ci/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/filename-convention-contract.test.ts",
         "scripts/ci/web-view-effect-contract.test.ts",
       ],
     ],
@@ -1421,6 +1425,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       "src/web/blog/src/app/page.tsx",
       [
         "scripts/ci/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/filename-convention-contract.test.ts",
         "scripts/ci/web-view-effect-contract.test.ts",
       ],
     ],
@@ -1430,6 +1435,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/canonical-ref-contract.test.ts",
         "scripts/ci/d1-dynamic-bind-contract.test.ts",
         "scripts/ci/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/filename-convention-contract.test.ts",
       ],
     ],
     [
@@ -1437,6 +1443,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       [
         "scripts/ci/d1-mutation-primary-session-contract.test.ts",
         "scripts/ci/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/filename-convention-contract.test.ts",
         "scripts/ci/web-view-effect-contract.test.ts",
       ],
     ],
@@ -1447,6 +1454,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/community-architecture-contract.test.ts",
         "scripts/ci/d1-mutation-primary-session-contract.test.ts",
         "scripts/ci/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/filename-convention-contract.test.ts",
       ],
     ],
     [
@@ -1455,9 +1463,16 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/canonical-ref-contract.test.ts",
         "scripts/ci/eslint-deprecation.test.ts",
         "scripts/ci/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/filename-convention-contract.test.ts",
       ],
     ],
-    ["src/daemon/src/config.ts", ["scripts/ci/exported-type-uniqueness-contract.test.ts"]],
+    [
+      "src/daemon/src/config.ts",
+      [
+        "scripts/ci/exported-type-uniqueness-contract.test.ts",
+        "scripts/ci/filename-convention-contract.test.ts",
+      ],
+    ],
     ["README.md", []],
   ])("matches source-scanning CI contract tests incrementally for %s", (path, expectedContracts) => {
     const result = plan([path])
