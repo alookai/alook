@@ -306,7 +306,7 @@ jobs:
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           test -x "$sdkmanager"
           yes | "$sdkmanager" --licenses >/dev/null || [[ ${PIPESTATUS[1]} -eq 0 ]]
-          sdk_selection="$(node scripts/ci/android-toolchain.mjs)"
+          sdk_selection="$(node scripts/ci/release/android-toolchain.mjs)"
           sdk_components=()
           while IFS= read -r component; do sdk_components+=("$component"); done <<< "$sdk_selection"
           test "${#sdk_components[@]}" -eq 3
@@ -337,14 +337,14 @@ jobs:
       - name: Verify Android initialization and toolchain
         run: |
           git diff --exit-code -- src/desktop/src-tauri/gen/android
-          node scripts/ci/verify-android-project.mjs --project src/desktop/src-tauri/gen/android
+          node scripts/ci/release/verify-android-project.mjs --project src/desktop/src-tauri/gen/android
 
       - name: Prepare Android Firebase configuration
         env:
           ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
         run: |
           node --input-type=module <<'NODE'
-          import { prepareAndroidFirebase } from "./scripts/ci/prepare-android-firebase.mjs"
+          import { prepareAndroidFirebase } from "./scripts/ci/release/prepare-android-firebase.mjs"
           prepareAndroidFirebase(process.env.ANDROID_GOOGLE_SERVICES_JSON, "src/desktop/src-tauri/gen/android/app/google-services.json")
           NODE
 
@@ -504,7 +504,7 @@ jobs:
           echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $bundletool" | sha256sum --check --strict
           aab_path="$RUNNER_TEMP/Alook_${EXPECTED_VERSION}_android.aab"
           receipt_path="$RUNNER_TEMP/android-bundle-receipt.json"
-          python3 scripts/ci/verify-android-bundle.py \
+          python3 scripts/ci/release/verify-android-bundle.py \
             --bundle src/desktop/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab \
             --bundletool "$bundletool" \
             --version-name "$EXPECTED_VERSION" \
@@ -610,7 +610,7 @@ jobs:
         env:
           GOOGLE_PLAY_ACCESS_TOKEN: ${{ steps.play_auth.outputs.access_token }}
           BUNDLE_RECEIPT: ${{ steps.aab.outputs.receipt }}
-        run: node scripts/ci/upload-google-play.mjs "$BUNDLE_RECEIPT" "$RUNNER_TEMP/google-play-result.json"
+        run: node scripts/ci/release/upload-google-play.mjs "$BUNDLE_RECEIPT" "$RUNNER_TEMP/google-play-result.json"
 
       - name: Upload Google Play result receipt
         if: always() && (github.event_name == 'push' || inputs.play_upload == true)

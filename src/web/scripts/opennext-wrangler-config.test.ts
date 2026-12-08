@@ -3,7 +3,7 @@ import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
-import { lockedDependency, parsePnpmLock, projectDependencies } from "../../../scripts/ci/pnpm-lock.mjs"
+import { lockedDependency, parsePnpmLock, projectDependencies } from "../../../scripts/ci/runners/pnpm-lock.mjs"
 import { matchesWorkerFirst, parseRunWorkerFirstRules } from "./verify-blog-dry-run"
 
 type PackageJson = {

@@ -32,7 +32,7 @@ function makeTempProject() {
   writeFixtureFile(root, 'src/shared/test/queries/user.test.ts', 'export const fixture = 1\n')
   writeFixtureFile(root, 'src/web/migrations/0001_init.sql', 'CREATE TABLE user (id TEXT PRIMARY KEY);\n')
   writeFixtureFile(root, 'scripts/db-query-check/run.mjs', '// runner\n')
-  writeFixtureFile(root, 'scripts/ci/changed-scopes.mjs', '// scopes\n')
+  writeFixtureFile(root, 'scripts/ci/runners/changed-scopes.mjs', '// scopes\n')
   return root
 }
 

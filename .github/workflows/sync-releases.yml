@@ -26,4 +26,4 @@ jobs:
       - name: Build and push release manifest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node scripts/ci/sync-release-manifest.mjs
+        run: node scripts/ci/release/sync-release-manifest.mjs

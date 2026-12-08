@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync, execFileSync } from 'node:child_process'
-import { isDbQueryCheckPath } from '../ci/changed-scopes.mjs'
+import { isDbQueryCheckPath } from '../ci/runners/changed-scopes.mjs'
 import { inventoryQueries } from './inventory.mjs'
 import { Sqlite, migratedDatabase } from './analyze.mjs'
 import {

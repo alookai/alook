@@ -520,17 +520,17 @@
     "pnpm-workspace.yaml",
     "turbo.json",
     "vitest.config.mts",
-    "scripts/ci/assert-gate.mjs",
+    "scripts/ci/runners/assert-gate.mjs",
     "scripts/ci/change-scope-manifest.json",
-    "scripts/ci/changed-scopes.mjs",
-    "scripts/ci/repository-git.mjs",
-    "scripts/ci/characterization-guard.mjs",
-    "scripts/ci/e2e-shard-artifacts.mjs",
-    "scripts/ci/e2e-shards.mjs",
-    "scripts/ci/write-ui-fixture-env.mjs",
-    "scripts/ci/merge-unit-coverage.mjs",
-    "scripts/ci/verify-coverage-plan.mjs",
-    "scripts/ci/validate-execution-plan.mjs",
+    "scripts/ci/runners/changed-scopes.mjs",
+    "scripts/ci/runners/repository-git.mjs",
+    "scripts/ci/runners/characterization-guard.mjs",
+    "scripts/ci/runners/e2e-shard-artifacts.mjs",
+    "scripts/ci/runners/e2e-shards.mjs",
+    "scripts/ci/runners/write-ui-fixture-env.mjs",
+    "scripts/ci/runners/merge-unit-coverage.mjs",
+    "scripts/ci/runners/verify-coverage-plan.mjs",
+    "scripts/ci/runners/validate-execution-plan.mjs",
     "src/app/package.json",
     "src/daemon/agent-driver/package.json",
     "src/daemon/package.json",
@@ -543,7 +543,7 @@
     "tests/utils/package.json"
   ],
   "smoke_tests": [
-    "scripts/ci/assert-gate.test.ts",
+    "scripts/ci/runners/assert-gate.test.ts",
     "src/shared/test/queries/session-identity.test.ts",
     "src/web/src/app/api/community/channels/[id]/messages/route.atomic-replay.test.ts",
     "src/web/src/lib/session.test.ts",
@@ -551,19 +551,19 @@
   ],
   "ci_contract_tests": [
     {
-      "file": "scripts/ci/android-toolchain.test.ts",
+      "file": "scripts/ci/release/android-toolchain.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/gen/android/"
       ]
     },
     {
-      "file": "scripts/ci/artwork-manifest.test.ts",
+      "file": "scripts/ci/contracts/artwork-manifest.test.ts",
       "prefixes": [
         "src/web/app-store-capture/"
       ]
     },
     {
-      "file": "scripts/ci/canonical-ref-contract.test.ts",
+      "file": "scripts/ci/contracts/canonical-ref-contract.test.ts",
       "prefixes": [
         "src/shared/",
         "src/web/src/lib/community/",
@@ -574,13 +574,13 @@
       ]
     },
     {
-      "file": "scripts/ci/check-pr-hygiene.test.ts",
+      "file": "scripts/ci/runners/check-pr-hygiene.test.ts",
       "prefixes": [
         "src/daemon/src/pii/"
       ]
     },
     {
-      "file": "scripts/ci/community-architecture-contract.test.ts",
+      "file": "scripts/ci/contracts/community-architecture-contract.test.ts",
       "prefixes": [
         "src/web/src/components/community/",
         "src/web/src/lib/community/",
@@ -589,13 +589,13 @@
       ]
     },
     {
-      "file": "scripts/ci/d1-dynamic-bind-contract.test.ts",
+      "file": "scripts/ci/contracts/d1-dynamic-bind-contract.test.ts",
       "prefixes": [
         "src/shared/src/db/queries/"
       ]
     },
     {
-      "file": "scripts/ci/d1-mutation-primary-session-contract.test.ts",
+      "file": "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
       "prefixes": [
         "src/web/src/app/api/",
         "src/web/src/lib/community/",
@@ -603,7 +603,7 @@
       ]
     },
     {
-      "file": "scripts/ci/dev-registry-isolation.test.ts",
+      "file": "scripts/ci/contracts/dev-registry-isolation.test.ts",
       "prefixes": [
         "src/web/package.json",
         "src/ws-do/package.json",
@@ -612,19 +612,19 @@
       ]
     },
     {
-      "file": "scripts/ci/e2e-selector-contract.test.ts",
+      "file": "scripts/ci/contracts/e2e-selector-contract.test.ts",
       "prefixes": [
         "src/web/src/test/e2e-ui/"
       ]
     },
     {
-      "file": "scripts/ci/e2e-setup-work.test.ts",
+      "file": "scripts/ci/contracts/e2e-setup-work.test.ts",
       "prefixes": [
         "src/web/src/test/e2e-ui/_setup/"
       ]
     },
     {
-      "file": "scripts/ci/eslint-deprecation.test.ts",
+      "file": "scripts/ci/contracts/eslint-deprecation.test.ts",
       "prefixes": [
         "src/web/eslint.config.mjs",
         "src/web/tsconfig.eslint.json",
@@ -638,44 +638,44 @@
       ]
     },
     {
-      "file": "scripts/ci/exported-type-uniqueness-contract.test.ts",
+      "file": "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
       "prefixes": [
         "src/"
       ]
     },
     {
-      "file": "scripts/ci/filename-convention-contract.test.ts",
+      "file": "scripts/ci/contracts/filename-convention-contract.test.ts",
       "prefixes": [
         "src/"
       ]
     },
     {
-      "file": "scripts/ci/native-oauth-desktop.test.ts",
+      "file": "scripts/ci/contracts/native-oauth-desktop.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/"
       ]
     },
     {
-      "file": "scripts/ci/native-oauth-mobile.test.ts",
+      "file": "scripts/ci/contracts/native-oauth-mobile.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/",
         "src/web/auth/"
       ]
     },
     {
-      "file": "scripts/ci/sync-release-manifest.test.ts",
+      "file": "scripts/ci/release/sync-release-manifest.test.ts",
       "prefixes": [
         "src/web/src/lib/release-manifest.ts"
       ]
     },
     {
-      "file": "scripts/ci/verify-android-project.test.ts",
+      "file": "scripts/ci/release/verify-android-project.test.ts",
       "prefixes": [
         "src/desktop/src-tauri/gen/android/"
       ]
     },
     {
-      "file": "scripts/ci/web-view-effect-contract.test.ts",
+      "file": "scripts/ci/contracts/web-view-effect-contract.test.ts",
       "prefixes": [
         "src/web/src/components/",
         "src/web/src/app/",
@@ -684,7 +684,7 @@
       ]
     },
     {
-      "file": "scripts/ci/workflow-contract.test.ts",
+      "file": "scripts/ci/contracts/workflow-contract.test.ts",
       "prefixes": [
         "src/desktop/",
         "src/web/playwright.config.ts",

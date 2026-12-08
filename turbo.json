@@ -18,8 +18,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/scripts/ci/run-turbo.mjs",
-        "$TURBO_ROOT$/scripts/ci/repository-git.mjs"
+        "$TURBO_ROOT$/scripts/ci/runners/run-turbo.mjs",
+        "$TURBO_ROOT$/scripts/ci/runners/repository-git.mjs"
       ]
     },
     "test": {
@@ -533,8 +533,8 @@
         "app-store-capture/**",
         "$TURBO_ROOT$/src/daemon/package.json",
         "cloudflare-env.d.ts",
-        "$TURBO_ROOT$/scripts/ci/run-turbo.mjs",
-        "$TURBO_ROOT$/scripts/ci/repository-git.mjs",
+        "$TURBO_ROOT$/scripts/ci/runners/run-turbo.mjs",
+        "$TURBO_ROOT$/scripts/ci/runners/repository-git.mjs",
         ".dev.vars*",
         "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
@@ -606,8 +606,8 @@
         "!src/components/community/schedule/**",
         "src/contexts/**",
         "src/*.d.ts",
-        "$TURBO_ROOT$/scripts/ci/run-turbo.mjs",
-        "$TURBO_ROOT$/scripts/ci/repository-git.mjs",
+        "$TURBO_ROOT$/scripts/ci/runners/run-turbo.mjs",
+        "$TURBO_ROOT$/scripts/ci/runners/repository-git.mjs",
         ".dev.vars*",
         "blog/.dev.vars*",
         "src/app/favicon.ico",
@@ -665,8 +665,8 @@
         "auth/**",
         "src/lib/avatar/**",
         "cloudflare-env.d.ts",
-        "$TURBO_ROOT$/scripts/ci/run-turbo.mjs",
-        "$TURBO_ROOT$/scripts/ci/repository-git.mjs",
+        "$TURBO_ROOT$/scripts/ci/runners/run-turbo.mjs",
+        "$TURBO_ROOT$/scripts/ci/runners/repository-git.mjs",
         "auth/.dev.vars*",
         "!**/{node_modules,.next,.open-next,.wrangler,.turbo,dist,coverage}/**",
         "!**/{test-results,blob-report,e2e-service-logs,e2e-shard-manifest,.auth}/**",
@@ -741,8 +741,8 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/scripts/ci/run-turbo.mjs",
-        "$TURBO_ROOT$/scripts/ci/repository-git.mjs"
+        "$TURBO_ROOT$/scripts/ci/runners/run-turbo.mjs",
+        "$TURBO_ROOT$/scripts/ci/runners/repository-git.mjs"
       ]
     },
     "@alook/ws-do#test:runtime": {
@@ -864,8 +864,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/LICENSE",
-        "$TURBO_ROOT$/scripts/ci/run-turbo.mjs",
-        "$TURBO_ROOT$/scripts/ci/repository-git.mjs"
+        "$TURBO_ROOT$/scripts/ci/runners/run-turbo.mjs",
+        "$TURBO_ROOT$/scripts/ci/runners/repository-git.mjs"
       ],
       "outputs": [
         "dist/**",
@@ -879,8 +879,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/LICENSE",
-        "$TURBO_ROOT$/scripts/ci/run-turbo.mjs",
-        "$TURBO_ROOT$/scripts/ci/repository-git.mjs"
+        "$TURBO_ROOT$/scripts/ci/runners/run-turbo.mjs",
+        "$TURBO_ROOT$/scripts/ci/runners/repository-git.mjs"
       ],
       "outputs": [
         "dist/**",

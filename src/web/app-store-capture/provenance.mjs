@@ -4,7 +4,7 @@ import { isBuiltin } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import ts from "typescript"
-import { lockedDependency, parsePnpmLock, projectDependencies } from "../../../scripts/ci/pnpm-lock.mjs"
+import { lockedDependency, parsePnpmLock, projectDependencies } from "../../../scripts/ci/runners/pnpm-lock.mjs"
 
 const directory = path.dirname(fileURLToPath(import.meta.url))
 const webRoot = path.dirname(directory)
@@ -81,7 +81,7 @@ export function sourceInputs(initialFiles) {
 export function artworkInputHashes(files, roots, lockText = readFileSync(path.join(repositoryRoot, "pnpm-lock.yaml"), "utf8")) {
   const lock = parsePnpmLock(lockText)
   const projection = projectDependencies(lock, roots)
-  const inputs = Object.fromEntries([...new Set([...files, fileURLToPath(import.meta.url), path.join(repositoryRoot, "scripts/ci/pnpm-lock.mjs")])].sort().map(filename => [
+  const inputs = Object.fromEntries([...new Set([...files, fileURLToPath(import.meta.url), path.join(repositoryRoot, "scripts/ci/runners/pnpm-lock.mjs")])].sort().map(filename => [
     path.relative(repositoryRoot, filename).split(path.sep).join("/"), hash(readFileSync(filename)),
   ]))
   inputs["renderer:pnpm-dependencies"] = hash(JSON.stringify(projection))

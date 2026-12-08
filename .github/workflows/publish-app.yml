@@ -66,7 +66,7 @@ jobs:
 
       - name: Build app CLI
         if: steps.check.outputs.skip == 'false'
-        run: node scripts/ci/run-turbo.mjs run @alook/app#build
+        run: node scripts/ci/runners/run-turbo.mjs run @alook/app#build
 
       - name: Publish to npm (OIDC)
         if: steps.check.outputs.skip == 'false'
