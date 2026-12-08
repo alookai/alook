@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useSyncExternalStore } from "react"
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from "react"
 import { isTauri } from "@alook/shared/mode"
 import {
   KEYBOARD_GPU_LAYER_ATTR,
@@ -581,6 +581,35 @@ export function useNativeKeyboardOpen(): boolean {
     owner?.getVisualOpen ?? serverVisualOpen,
     serverVisualOpen,
   )
+}
+
+export function useKeyboardTransitionAttr(
+  ref: RefObject<HTMLElement | null>,
+  expanded: boolean,
+  attr = "data-inbox-keyboard-transitioning",
+): void {
+  const prevExpandedRef = useRef(expanded)
+  useLayoutEffect(() => {
+    const prev = prevExpandedRef.current
+    prevExpandedRef.current = expanded
+    const el = ref.current
+    if (!el || prev === expanded) return
+    el.setAttribute(attr, "true")
+    const rawDuration = typeof getComputedStyle === "function"
+      ? getComputedStyle(el).getPropertyValue("--alook-kb-duration").trim()
+      : ""
+    const parsedMs = Number.parseFloat(rawDuration)
+    const durationMs = Number.isFinite(parsedMs) && parsedMs >= 0
+      ? (rawDuration.endsWith("s") && !rawDuration.endsWith("ms") ? parsedMs * 1000 : parsedMs)
+      : 260
+    const timer = window.setTimeout(() => {
+      el.removeAttribute(attr)
+    }, Math.ceil(durationMs) + 40)
+    return () => {
+      window.clearTimeout(timer)
+      el.removeAttribute(attr)
+    }
+  }, [attr, expanded, ref])
 }
 
 export function NativeKeyboardSync() {

@@ -477,3 +477,50 @@ it("reclaims covered compact native-mobile UserBar clearance when legacy keyboar
   const slot = view.getByTestId(tid.userBarExtension)
   expect(slot.style.maxHeight).toContain("max(0px, calc(52px - var(--alook-keyboard-progress, 0px)))")
 })
+
+it("sets data-inbox-keyboard-transitioning only while mobile keyboard expansion toggles and clears it afterward", () => {
+  vi.useFakeTimers()
+  try {
+    const view = render(createElement(UserBarExtensionSlot, {
+      active: "inbox",
+      inbox: createElement("textarea", { "data-testid": "kb-input" }),
+      update: null,
+      eligibleMachines: [],
+      onDismiss: vi.fn(),
+      onRequestUpdate: vi.fn(),
+      presentation: "slot",
+    }))
+    const slot = view.getByTestId(tid.userBarExtension)
+    const input = view.getByTestId("kb-input")
+
+    // At rest before keyboard opens, no keyboard transition attribute is active.
+    expect(slot).not.toHaveAttribute("data-inbox-keyboard-transitioning")
+
+    // Focusing composer triggers keyboard expansion -> transition attribute active synchronously.
+    act(() => {
+      input.focus()
+    })
+    expect(slot).toHaveAttribute("data-inbox-keyboard-expanded", "true")
+    expect(slot).toHaveAttribute("data-inbox-keyboard-transitioning", "true")
+
+    // Once the keyboard duration elapses, the attribute clears so card switching stays instant.
+    act(() => {
+      vi.advanceTimersByTime(320)
+    })
+    expect(slot).toHaveAttribute("data-inbox-keyboard-expanded", "true")
+    expect(slot).not.toHaveAttribute("data-inbox-keyboard-transitioning")
+
+    // Blurring composer triggers keyboard collapse -> transition attribute turns on briefly then clears.
+    act(() => {
+      input.blur()
+    })
+    expect(slot).not.toHaveAttribute("data-inbox-keyboard-expanded")
+    expect(slot).toHaveAttribute("data-inbox-keyboard-transitioning", "true")
+    act(() => {
+      vi.advanceTimersByTime(320)
+    })
+    expect(slot).not.toHaveAttribute("data-inbox-keyboard-transitioning")
+  } finally {
+    vi.useRealTimers()
+  }
+})

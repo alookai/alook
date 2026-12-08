@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import React, { useState } from "react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import type { TiptapEditorHTMLElement } from "@tiptap/react"
@@ -717,5 +719,58 @@ describe("Inbox Unreads live reply stability", () => {
       matchMediaSpy.mockRestore()
       vi.useRealTimers()
     }
+  })
+
+  it("keeps deck commit z-index strictly aligned with post-commit idle order and scopes idle rear transitions to keyboard motion", () => {
+    const css = readFileSync(
+      resolve(import.meta.dirname, "community-inbox-popover.module.css"),
+      "utf8",
+    )
+
+    const extractZIndex = (selectorPattern: string): number => {
+      const escaped = selectorPattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      const match = css.match(new RegExp(`${escaped}\\s*\\{[^}]*z-index:\\s*(\\d+)`))
+      expect(match, `expected z-index rule for ${selectorPattern}`).not.toBeNull()
+      return Number(match![1])
+    }
+
+    // Idle resting order must be strictly ordered (no equal z-index tie-breaking by DOM order)
+    const idleZ = (slot: number) => extractZIndex(`.deckSlot[data-deck-slot="${slot}"]`)
+    expect(idleZ(0)).toBeGreaterThan(idleZ(1))
+    expect(idleZ(1)).toBeGreaterThan(idleZ(-1))
+    expect(idleZ(-1)).toBeGreaterThan(idleZ(2))
+    expect(idleZ(2)).toBeGreaterThan(idleZ(-2))
+    expect(idleZ(-2)).toBeGreaterThan(idleZ(3))
+    expect(idleZ(3)).toBeGreaterThan(idleZ(-3))
+
+    // During commit="next" (a=0->-1, b=1->0, c=2->1, d=3->2, prev=-1->-2, -2->-3),
+    // z-index order must already match post-commit idle order so b c a never flashes as b a c.
+    const nextZ = (slot: number) =>
+      extractZIndex(`.deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="${slot}"]`)
+    expect(nextZ(1)).toBeGreaterThan(nextZ(2))
+    expect(nextZ(2)).toBeGreaterThan(nextZ(0))
+    expect(nextZ(0)).toBeGreaterThan(nextZ(3))
+    expect(nextZ(3)).toBeGreaterThan(nextZ(-1))
+    expect(nextZ(-1)).toBeGreaterThan(nextZ(-2))
+    expect(nextZ(-2)).toBeGreaterThan(nextZ(-3))
+
+    // Symmetric parity for commit="prev" (-1->0, 0->1, -2->-1, 1->2, -3->-2, 2->3).
+    const prevZ = (slot: number) =>
+      extractZIndex(`.deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="${slot}"]`)
+    expect(prevZ(-1)).toBeGreaterThan(prevZ(0))
+    expect(prevZ(0)).toBeGreaterThan(prevZ(-2))
+    expect(prevZ(-2)).toBeGreaterThan(prevZ(1))
+    expect(prevZ(1)).toBeGreaterThan(prevZ(-3))
+    expect(prevZ(-3)).toBeGreaterThan(prevZ(2))
+    expect(prevZ(2)).toBeGreaterThan(prevZ(3))
+
+    // Idle rear-card keyboard transition must be scoped strictly to keyboard transitioning,
+    // never active on ordinary idle card-switch commits.
+    expect(css).toContain(
+      ':global([data-inbox-keyboard-transitioning="true"]) :where(.deckViewport[data-deck-phase="idle"]:not([data-deck-entering="true"])) .deckSlot:where(:not([data-deck-slot="0"]))',
+    )
+    expect(css).not.toMatch(
+      /^:where\(\.deckViewport\[data-deck-phase="idle"\]:not\(\[data-deck-entering="true"\]\)\)\s+\.deckSlot/m,
+    )
   })
 })

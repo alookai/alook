@@ -324,7 +324,7 @@
   will-change: transform;
 }
 
-:where(.deckViewport[data-deck-phase="idle"]:not([data-deck-entering="true"])) .deckSlot:where(:not([data-deck-slot="0"])) {
+:global([data-inbox-keyboard-transitioning="true"]) :where(.deckViewport[data-deck-phase="idle"]:not([data-deck-entering="true"])) .deckSlot:where(:not([data-deck-slot="0"])) {
   transition:
     transform var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1)),
     opacity var(--alook-kb-duration, 260ms) var(--alook-kb-easing, cubic-bezier(0.32, 0.72, 0, 1)),
@@ -338,7 +338,7 @@
 }
 
 .deckSlot[data-deck-slot="-3"] {
-  z-index: 5;
+  z-index: 4;
   transform: translate3d(
       calc(var(--fan-x3) * -1 + var(--deck-prev-p) * (var(--fan-x3) - var(--fan-x2))),
       calc(var(--fan-y3) - var(--deck-prev-p) * (var(--fan-y3) - var(--fan-y2))),
@@ -411,7 +411,7 @@
 }
 
 .deckSlot[data-deck-slot="1"] {
-  z-index: 20;
+  z-index: 22;
   transform: translate3d(
       calc(
         var(--fan-x1)
@@ -449,7 +449,7 @@
 }
 
 .deckSlot[data-deck-slot="2"] {
-  z-index: 10;
+  z-index: 12;
   transform: translate3d(
       calc(var(--fan-x2) - var(--deck-next-p) * (var(--fan-x2) - var(--fan-x1))),
       calc(var(--fan-y2) - var(--deck-next-p) * (var(--fan-y2) - var(--fan-y1))),
@@ -461,7 +461,7 @@
 }
 
 .deckSlot[data-deck-slot="3"] {
-  z-index: 5;
+  z-index: 6;
   transform: translate3d(
       calc(var(--fan-x3) - var(--deck-next-p) * (var(--fan-x3) - var(--fan-x2))),
       calc(var(--fan-y3) - var(--deck-next-p) * (var(--fan-y3) - var(--fan-y2))),
@@ -565,21 +565,25 @@
   z-index: 5;
 }
 
-/* On commit, incoming card rises cleanly in front while outgoing card tucks into the opposite fan */
+/* On commit, incoming card rises cleanly in front while z-index already matches post-commit slot parity (no pop on idle reset) */
 .deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="1"] {
   z-index: 35;
 }
 
-.deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="0"] {
+.deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="2"] {
   z-index: 22;
+}
+
+.deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="0"] {
+  z-index: 20;
   transform: translate3d(calc(var(--fan-x1) * -1), var(--fan-y1), 0)
     scale(var(--fan-s1))
     rotate(calc(var(--fan-r1) * -1));
   filter: brightness(var(--fan-b1));
 }
 
-.deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="2"] {
-  z-index: 20;
+.deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="3"] {
+  z-index: 12;
 }
 
 .deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="-1"] {
@@ -587,11 +591,11 @@
 }
 
 .deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="-2"] {
-  z-index: 5;
+  z-index: 4;
 }
 
 .deckViewport[data-deck-commit="next"] .deckSlot[data-deck-slot="-3"] {
-  z-index: 5;
+  z-index: 2;
 }
 
 .deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="-1"] {
@@ -610,8 +614,12 @@
   z-index: 20;
 }
 
+.deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="1"] {
+  z-index: 12;
+}
+
 .deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="-3"] {
-  z-index: 5;
+  z-index: 10;
   transform: translate3d(
       calc(var(--fan-x3) * -1 + var(--deck-prev-p) * (var(--fan-x3) - var(--fan-x2))),
       calc(var(--fan-y3) - var(--deck-prev-p) * (var(--fan-y3) - var(--fan-y2))),
@@ -622,12 +630,12 @@
   filter: brightness(calc(var(--fan-b3) + var(--deck-prev-p) * (var(--fan-b2) - var(--fan-b3))));
 }
 
-.deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="1"] {
-  z-index: 10;
+.deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="2"] {
+  z-index: 6;
 }
 
-.deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="2"] {
-  z-index: 5;
+.deckViewport[data-deck-commit="prev"] .deckSlot[data-deck-slot="3"] {
+  z-index: 2;
 }
 
 /* One-shot macOS Dock fan unfurl on open (rear cards fan out behind slot 0 as the stack pops from bottom-right) */
@@ -874,7 +882,7 @@
   .deckViewport,
   .deckDotsRow,
   .deckViewport[data-deck-phase="settling"] .deckSlot,
-  .deckViewport[data-deck-phase="idle"] .deckSlot:not([data-deck-slot="0"]),
+  :global([data-inbox-keyboard-transitioning="true"]) .deckViewport[data-deck-phase="idle"] .deckSlot:not([data-deck-slot="0"]),
   :global([data-alook-userbar-popover][data-closed]) .deckSlot,
   :global(.community-user-bar-drawer[data-ending-style]) .deckSlot {
     transition: none;
