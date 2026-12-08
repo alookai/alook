@@ -102,7 +102,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   if (willPush && !owner) {
     return writeError("bot owner not resolvable — refusing to push a bot update with unresolved ownership", 500)
   }
-  const publicProfile = nameChanged
+  const publicProfile = nameChanged || descriptionChanged
     ? await queries.communityUserProfile.getProfile(db, id)
     : null
 
@@ -113,12 +113,12 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   })
   if (!updated) return writeError("bot not found", 404)
 
-  if (nameChanged) {
+  if (nameChanged || descriptionChanged) {
     await fanOutProfileUpdate({
       id,
       name: updated.name,
       discriminator: updated.discriminator,
-      aboutMe: publicProfile?.aboutMe ?? "",
+      aboutMe: updated.description,
       bannerColor: publicProfile?.bannerColor ?? null,
       identity: {
         kind: "bot",

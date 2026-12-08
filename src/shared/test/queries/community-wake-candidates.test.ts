@@ -96,6 +96,9 @@ describe("findWakeCandidates", () => {
           instruction TEXT NOT NULL, model_name TEXT, reasoning_effort TEXT,
           runtime_config_revision INTEGER NOT NULL DEFAULT 0, is_active INTEGER NOT NULL
         );
+        CREATE TABLE community_user_profile (
+          user_id TEXT PRIMARY KEY, about_me TEXT DEFAULT ''
+        );
         CREATE TABLE community_channel (id TEXT PRIMARY KEY, type TEXT NOT NULL);
         CREATE TABLE community_message (
           id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, seq INTEGER NOT NULL, created_at TEXT NOT NULL
@@ -107,8 +110,10 @@ describe("findWakeCandidates", () => {
         );
         INSERT INTO user VALUES ('bot1', 'zoe', '0001', 'owner1', 1, NULL), ('bot_neighbor', 'other', '0002', 'owner2', 1, NULL);
         INSERT INTO community_bot_binding VALUES
-          ('bot1', 'm1', 'claude', 'Own triage', NULL, NULL, 0, 1),
-          ('bot_neighbor', 'm2', 'codex', 'Other triage', NULL, NULL, 0, 1);
+          ('bot1', 'm1', 'claude', 'Stale instruction', NULL, NULL, 0, 1),
+          ('bot_neighbor', 'm2', 'codex', 'Other stale', NULL, NULL, 0, 1);
+        INSERT INTO community_user_profile VALUES
+          ('bot1', 'Own triage');
         INSERT INTO community_channel VALUES ('dm1', 'dm'), ('c1', 'text');
         INSERT INTO community_message VALUES
           ('dm-7', 'dm1', 7, '2026-01-01T00:00:07.000Z'),
@@ -123,6 +128,20 @@ describe("findWakeCandidates", () => {
         .toEqual([]);
       expect(await findWakeCandidates(db, { recipients: ["bot1"], channelId: "c1", newSeq: 7 }))
         .toEqual([candidate]);
+      // Bot without a community_user_profile row falls back to empty instruction.
+      expect(await findWakeCandidates(db, { recipients: ["bot_neighbor"], channelId: "c1", newSeq: 7 }))
+        .toEqual([{
+          botUserId: "bot_neighbor",
+          name: "other",
+          discriminator: "0002",
+          ownerUserId: "owner2",
+          instruction: "",
+          machineId: "m2",
+          runtime: "codex",
+          modelName: null,
+          reasoningEffort: null,
+          runtimeConfigRevision: 0,
+        }]);
     } finally {
       sqlite.close();
     }

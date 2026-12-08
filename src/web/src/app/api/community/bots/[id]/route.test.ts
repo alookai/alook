@@ -142,11 +142,75 @@ describe("PATCH /api/community/bots/[id]", () => {
     const res = await PATCH(patchReq({ name: "New" }), ctx)
     expect(res.status).toBe(200)
     expect(mockUpdateBot).toHaveBeenCalled()
+    expect(mockFanOutProfileUpdate).toHaveBeenCalledWith({
+      id: "b1",
+      name: "New",
+      discriminator: "0001",
+      aboutMe: "new desc",
+      bannerColor: null,
+      identity: {
+        kind: "bot",
+        ownerProfile: { id: "u1" },
+      },
+    })
     expect(mockPushBotEventToMachine).toHaveBeenCalledWith(
       expect.anything(),
       "mac1",
       expect.objectContaining({ type: "bot:updated", name: "New", ownerName: "Owner" }),
     )
+  })
+
+  it("fans out the updated bio and preserves bannerColor when only description changes", async () => {
+    mockGetProfile.mockResolvedValue({ aboutMe: "stale pre-update bio", bannerColor: "#123456" })
+    mockUpdateBot.mockResolvedValue({
+      id: "b1", name: "Old", discriminator: "0001", description: "fresh bio", image: null,
+    })
+
+    const res = await PATCH(patchReq({ description: "fresh bio" }), ctx)
+
+    expect(res.status).toBe(200)
+    expect(mockGetProfile).toHaveBeenCalledWith(expect.anything(), "b1")
+    expect(mockFanOutProfileUpdate).toHaveBeenCalledWith({
+      id: "b1",
+      name: "Old",
+      discriminator: "0001",
+      aboutMe: "fresh bio",
+      bannerColor: "#123456",
+      identity: {
+        kind: "bot",
+        ownerProfile: { id: "u1" },
+      },
+    })
+    expect(mockPushBotEventToMachine).toHaveBeenCalledWith(
+      expect.anything(),
+      "mac1",
+      expect.objectContaining({
+        type: "bot:updated",
+        botId: "b1",
+        name: "Old",
+        description: "fresh bio",
+        ownerName: "Owner",
+      }),
+    )
+  })
+
+  it("fans out description changes for inactive bots without pushing bot:updated to the daemon", async () => {
+    mockGetBotOwnedBy.mockResolvedValue({
+      id: "b1", name: "Old", description: "old desc", machineId: "mac1", ownerUserId: "u1",
+      runtime: "claude", modelName: null, reasoningEffort: null, runtimeConfigRevision: 0,
+      isActive: false,
+    })
+    mockUpdateBot.mockResolvedValue({
+      id: "b1", name: "Old", discriminator: "0001", description: "updated inactive bio", image: null,
+    })
+
+    const res = await PATCH(patchReq({ description: "updated inactive bio" }), ctx)
+
+    expect(res.status).toBe(200)
+    expect(mockFanOutProfileUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "b1", aboutMe: "updated inactive bio" }),
+    )
+    expect(mockPushBotEventToMachine).not.toHaveBeenCalled()
   })
 
   it.each([
