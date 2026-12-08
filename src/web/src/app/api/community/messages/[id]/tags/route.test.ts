@@ -54,6 +54,7 @@ describe("PUT /api/community/messages/[id]/tags", () => {
     expect(mockReplaceTags).toHaveBeenCalledWith(expect.anything(), {
       messageId: "m1",
       channelId: "forum1",
+      threadId: "thread1",
       tags: ["keep", "new"],
     })
   })
@@ -70,6 +71,7 @@ describe("PUT /api/community/messages/[id]/tags", () => {
     expect(mockReplaceTags).toHaveBeenCalledWith(expect.anything(), {
       messageId: "m1",
       channelId: "forum1",
+      threadId: "thread1",
       tags: ["triage"],
     })
   })
@@ -104,13 +106,14 @@ describe("PUT /api/community/messages/[id]/tags", () => {
     expect(mockReplaceTags).toHaveBeenCalledWith(expect.anything(), {
       messageId: "m1",
       channelId: "forum1",
+      threadId: "thread1",
       tags,
     })
     expect(mockFanOutToChannel).toHaveBeenCalledWith("forum1", {
       type: "community:channel.child_update",
       parentChannelId: "forum1",
       channelId: "thread1",
-      changes: { tags },
+      changes: { tags, archived: true },
     })
   })
 

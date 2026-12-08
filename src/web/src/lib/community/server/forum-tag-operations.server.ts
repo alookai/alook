@@ -83,13 +83,14 @@ async function replaceAuthorizedTags(
   await queries.communityMessageTag.replaceMessageTags(db, {
     messageId: target.message.id,
     channelId: target.message.channelId,
+    threadId: target.threadId,
     tags,
   })
   void fanOutToChannel(target.message.channelId, {
     type: WS_EVENTS.CHILD_CHANNEL_UPDATE,
     parentChannelId: target.message.channelId,
     channelId: target.threadId,
-    changes: { tags },
+    changes: { tags, archived: tags.includes(FORUM_ARCHIVE_TAG) },
   })
   return { tags, changed: true }
 }
@@ -135,6 +136,7 @@ export async function mutateForumTagsForActor(
       await queries.communityMessageTag.addMessageTag(db, {
         messageId: input.messageId,
         channelId: target.value.message.channelId,
+        threadId: target.value.threadId,
         tag,
       })
     }
@@ -143,6 +145,7 @@ export async function mutateForumTagsForActor(
     for (const tag of requested.value) {
       const removed = await queries.communityMessageTag.removeMessageTag(db, {
         messageId: input.messageId,
+        threadId: target.value.threadId,
         tag,
       })
       changed ||= removed !== null
@@ -157,7 +160,7 @@ export async function mutateForumTagsForActor(
     type: WS_EVENTS.CHILD_CHANNEL_UPDATE,
     parentChannelId: target.value.message.channelId,
     channelId: target.value.threadId,
-    changes: { tags },
+    changes: { tags, archived: tags.includes(FORUM_ARCHIVE_TAG) },
   })
   return { ok: true, value: { tags: requested.value, changed: true } }
 }

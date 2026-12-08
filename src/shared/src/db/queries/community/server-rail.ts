@@ -1,6 +1,6 @@
-import { and, asc, eq, exists, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, lt, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import type { ServerRailProjection, ServerRailState } from "../../../community/server-rail";
+import type { ServerRailEntry, ServerRailProjection, ServerRailState } from "../../../community/server-rail";
 import {
   MAX_SERVER_RAIL_FOLDERS,
   serverRailTopOrder,
@@ -13,6 +13,7 @@ import {
   communityServerMember,
 } from "../../community-schema";
 import type { Database } from "../..";
+import { jsonTextSet } from "../json-set";
 
 export async function readServerRailSnapshot(
   db: Database,
@@ -346,4 +347,49 @@ export async function applyServerRailProjection(
 ): Promise<void> {
   const statements = buildServerRailWriteStatements(db, userId, projection);
   await db.batch(statements as any);
+}
+
+/**
+ * Prunes a removed server id and any deleted (no longer present) folder ids
+ * from `community_server_rail.entries` for the affected users inside the same
+ * D1 batch as server leave, kick, or delete.
+ */
+export function buildPruneServerRailStatement(
+  db: Database,
+  userIds: readonly string[],
+  removedServerId: string,
+  guard?: SQL<unknown>,
+) {
+  return db
+    .update(communityServerRail)
+    .set({
+      entries: sql<ServerRailEntry[]>`COALESCE(
+        (
+          SELECT json_group_array(json(rail_entry.value))
+          FROM json_each(${communityServerRail.entries}) AS rail_entry
+          WHERE NOT (
+            (
+              json_extract(rail_entry.value, '$.kind') = 'server'
+              AND json_extract(rail_entry.value, '$.id') = ${removedServerId}
+            )
+            OR (
+              json_extract(rail_entry.value, '$.kind') = 'folder'
+              AND NOT EXISTS (
+                SELECT 1
+                FROM ${communityServerFolder} AS existing_folder
+                WHERE existing_folder.id = json_extract(rail_entry.value, '$.id')
+                  AND +existing_folder.user_id = ${communityServerRail.userId}
+              )
+            )
+          )
+        ),
+        '[]'
+      )`,
+    })
+    .where(
+      and(
+        inArray(communityServerRail.userId, jsonTextSet(db, userIds)),
+        ...(guard ? [guard] : []),
+      ),
+    );
 }

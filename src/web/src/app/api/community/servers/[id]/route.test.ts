@@ -156,10 +156,13 @@ describe("DELETE /api/community/servers/[id]", () => {
     const res = await DELETE(deleteReq(), ctx)
 
     expect(res.status).toBe(204)
-    expect(order).toEqual(["recipients", "delete", "fanout"])
+    expect(order).toEqual(["recipients", "delete", "fanout", "fanout"])
     expect(mockFanOutToUsers).toHaveBeenCalledWith(["u1", "u2"], {
       type: "community:server.delete",
       serverId: "s1",
+    })
+    expect(mockFanOutToUsers).toHaveBeenCalledWith(["u1", "u2"], {
+      type: "community:server_rail.changed",
     })
   })
 
@@ -187,7 +190,13 @@ describe("DELETE /api/community/servers/[id]", () => {
 
     expect(res.status).toBe(204)
     expect(mockDeleteServerWithMedia).toHaveBeenCalledOnce()
-    expect(mockFanOutToUsers).toHaveBeenCalledOnce()
+    expect(mockFanOutToUsers).toHaveBeenCalledWith(["u1", "u2"], {
+      type: "community:server.delete",
+      serverId: "s1",
+    })
+    expect(mockFanOutToUsers).toHaveBeenCalledWith(["u1", "u2"], {
+      type: "community:server_rail.changed",
+    })
   })
 
   it("schedules strictly-owned icon cleanup after the winner and before fanout", async () => {
@@ -206,7 +215,7 @@ describe("DELETE /api/community/servers/[id]", () => {
     const res = await DELETE(deleteReq(), ctx)
 
     expect(res.status).toBe(204)
-    expect(order).toEqual(["delete", "cleanup", "fanout"])
+    expect(order).toEqual(["delete", "cleanup", "fanout", "fanout"])
     expect(mockDeleteServerWithMedia).toHaveBeenCalledWith(expect.anything(), {
       serverId: "s1",
       ownerId: "u1",

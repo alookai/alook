@@ -6,12 +6,16 @@ import {
   communityMessage,
   communityReadState,
   communityServer,
+  communityServerFolder,
+  communityServerFolderItem,
+  communityServerMember,
 } from "../../community-schema"
 import type { Database } from "../.."
 import { jsonTextSet } from "../json-set"
 import {
   type AccountReadStateRevisionByUser,
 } from "./read-state"
+import { buildPruneServerRailStatement } from "./server-rail"
 
 export type DeleteCommunityMediaResult = {
   deleted: boolean
@@ -209,7 +213,20 @@ async function deleteServerWithMediaAttempt(
         inArray(communityMention.messageId, scopedMessageIds),
       )),
   ] as const
-  const [impactedPointers, impactedMentions] = await Promise.all(impactedHumanQueries)
+  const [impactedPointers, impactedMentions, serverMemberRows] = await Promise.all([
+    ...impactedHumanQueries,
+    db
+      .select({ userId: communityServerMember.userId })
+      .from(communityServerMember)
+      .where(eq(communityServerMember.serverId, input.serverId)),
+  ])
+  const serverMemberUserIds = [...new Set(serverMemberRows.map((row) => row.userId))]
+  const serverGoneGuard = notExists(
+    db
+      .select({ id: communityServer.id })
+      .from(communityServer)
+      .where(eq(communityServer.id, input.serverId)),
+  )
   const currentImpactedUserIds = impactedHumanQueries[0].union(impactedHumanQueries[1]).as("current_impacted_humans")
   const impactedUserIds = [...new Set([
     ...impactedPointers,
@@ -249,6 +266,23 @@ async function deleteServerWithMediaAttempt(
     ))
     .returning({ id: communityServer.id, icon: communityServer.icon })
 
+  const cleanupEmptyFolders = serverMemberUserIds.length > 0
+    ? db
+        .delete(communityServerFolder)
+        .where(and(
+          inArray(communityServerFolder.userId, jsonTextSet(db, serverMemberUserIds)),
+          serverGoneGuard,
+          sql`NOT EXISTS (
+            SELECT 1
+            FROM ${communityServerFolderItem}
+            WHERE ${communityServerFolderItem.folderId} = ${communityServerFolder.id}
+          )`,
+        ))
+    : null
+  const pruneServerRails = serverMemberUserIds.length > 0
+    ? buildPruneServerRailStatement(db, serverMemberUserIds, input.serverId, serverGoneGuard)
+    : null
+
   const revisionIndex = 0
   const deleteIndex = impactedUserIds.length > 0 ? 1 : 0
   const results = (await db.batch([
@@ -260,6 +294,7 @@ async function deleteServerWithMediaAttempt(
         )]
       : []),
     deleteServer,
+    ...(cleanupEmptyFolders && pruneServerRails ? [cleanupEmptyFolders, pruneServerRails] : []),
   ] as any)) as unknown[]
   const deletedRows = results[deleteIndex] as Array<{ id: string; icon: string | null }>
   const deleted = deletedRows.length > 0

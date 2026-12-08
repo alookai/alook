@@ -12,6 +12,7 @@ const mockUpdateRole = vi.fn()
 const mockRemoveMemberAndOwnerBots = vi.fn()
 const mockListOwnerBotsInServer = vi.fn()
 const mockFanOut = vi.fn()
+const mockFanOutToChannel = vi.fn()
 const mockPublishLeaves = vi.fn(async (..._args: unknown[]) => {})
 const mockBroadcastToUserSafe = vi.fn()
 
@@ -24,6 +25,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
 
 vi.mock("@/lib/community/server/fanout.server", () => ({
   publishServerMemberLeaves: (...args: unknown[]) => mockPublishLeaves(...args),
+  fanOutToChannel: (...a: unknown[]) => mockFanOutToChannel(...a),
   fanOutToServerMembers: (...a: unknown[]) => mockFanOut(...a),
   broadcastToUserSafe: (...a: unknown[]) => mockBroadcastToUserSafe(...a),
 }))

@@ -240,6 +240,9 @@
     "key": "src/shared/src/db/queries/community/bot.ts:softDeleteBot:inArray:3"
   },
   {
+    "key": "src/shared/src/db/queries/community/bot.ts:softDeleteBot:inArray:4"
+  },
+  {
     "key": "src/shared/src/db/queries/community/bot.ts:updateBot:inArray:1"
   },
   {
@@ -268,6 +271,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:deleteChannelMemberAndChildParticipants:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:deleteChannelMemberAndChildParticipants:inArray:3"
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:filterChannelReadableUserIds:inArray:1"
@@ -325,6 +331,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/delete-media.ts:deleteServerWithMediaAttempt:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/delete-media.ts:deleteServerWithMediaAttempt:inArray:4"
   },
   {
     "key": "src/shared/src/db/queries/community/delete-media.ts:deleteServerWithMediaAttempt:notInArray:1"
@@ -474,6 +483,9 @@
     "key": "src/shared/src/db/queries/community/member.ts:removeMemberAndOwnerBots:inArray:5"
   },
   {
+    "key": "src/shared/src/db/queries/community/member.ts:removeMemberAndOwnerBots:inArray:6"
+  },
+  {
     "key": "src/shared/src/db/queries/community/members-resolver.ts:resolveScopeMembers:inArray:1"
   },
   {
@@ -580,6 +592,9 @@
   },
   {
     "key": "src/shared/src/db/queries/community/reliability.ts:pruneExpiredQueueDlqRecords:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/server-rail.ts:buildPruneServerRailStatement:inArray:1"
   },
   {
     "key": "src/shared/src/db/queries/community/server-rail.ts:clearAffectedFolderItemsStatement:inArray:1"

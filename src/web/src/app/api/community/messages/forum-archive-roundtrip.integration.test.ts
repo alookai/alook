@@ -1,0 +1,302 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { createMigratedDb } from "../../../../../../shared/test/helpers/migrated-db"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { NextRequest } from "next/server"
+import { queries, WS_EVENTS, type Database } from "@alook/shared"
+
+const fixture = vi.hoisted(() => ({
+  db: undefined as Database | undefined,
+  actorId: "u_owner_f3",
+}))
+
+const mockFanOutToChannel = vi.hoisted(() => vi.fn(async () => {}))
+const mockFanOutToServerMembers = vi.hoisted(() => vi.fn(async () => {}))
+const mockFanOutToUsers = vi.hoisted(() => vi.fn(async () => {}))
+const mockBroadcastDeliveriesSafe = vi.hoisted(() => vi.fn(async () => {}))
+
+vi.mock("@/lib/db", () => ({
+  getDb: () => fixture.db,
+  getPrimaryDb: () => fixture.db,
+}))
+
+vi.mock("@opennextjs/cloudflare", () => ({
+  getCloudflareContext: async () => ({
+    env: { DB: {} },
+    ctx: { waitUntil: (_p: Promise<unknown>) => {} },
+  }),
+}))
+
+vi.mock("@/lib/middleware/auth", () => ({
+  humanAuthPolicy: {
+    resolve: async () => ({
+      context: {
+        env: { DB: {} },
+        userId: fixture.actorId,
+        email: "owner@example.test",
+      },
+    }),
+  },
+}))
+
+vi.mock("@/lib/community/server/fanout.server", () => ({
+  fanOutToChannel: mockFanOutToChannel,
+  fanOutToServerMembers: mockFanOutToServerMembers,
+  fanOutToUsers: mockFanOutToUsers,
+  broadcastDeliveriesSafe: mockBroadcastDeliveriesSafe,
+}))
+
+import { PUT as PUT_TAGS } from "./[id]/tags/route"
+import { GET as GET_CHANNEL } from "../channels/[id]/route"
+import { mutateForumTagsForActor } from "@/lib/community/server/forum-tag-operations.server"
+
+const migration0145Sql = readFileSync(
+  resolve(import.meta.dirname, "../../../../../migrations/0145_sync_forum_archived_channel_flag.sql"),
+  "utf8",
+)
+
+function getForumUnarchivedCount(
+  sqlite: ReturnType<typeof createMigratedDb>["sqlite"],
+  serverId: string,
+  forumId: string,
+): number {
+  const row = sqlite
+    .prepare(
+      "SELECT unarchived_count FROM community_forum_post_count WHERE server_id = ? AND channel_id = ?",
+    )
+    .get(serverId, forumId) as { unarchived_count: number } | undefined
+  return row?.unarchived_count ?? 0
+}
+
+describe("Suite 3: Forum archive sync, post counts, and migration 0145 round-trip (real migrated SQLite)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("syncs community_channel.archived with FORUM_ARCHIVE_TAG across PUT/mutate, updates GET /channels, bot-follow, inbox, and keeps unarchived_count exact across deletes and migration 0145", async () => {
+    const { sqlite, db } = createMigratedDb()
+    try {
+      fixture.db = db
+      sqlite.exec(`
+        INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt, isBot, discriminator) VALUES
+          ('u_owner_f3', 'Owner', 'owner@example.test', 1, '2026-01-01', '2026-01-01', 0, '1001'),
+          ('u_reader_f3', 'Reader', 'reader@example.test', 1, '2026-01-01', '2026-01-01', 0, '1002');
+        INSERT INTO community_machine (id, user_id, display_name, hostname, platform, arch, available_runtimes, status, created_at, updated_at)
+        VALUES ('m_f3', 'u_owner_f3', 'Mac', 'mac.local', 'darwin', 'arm64', '["codex"]', 'online', '2026-01-01', '2026-01-01');
+      `)
+
+      const { botId } = await queries.communityBot.createBot(db, {
+        ownerId: "u_owner_f3",
+        name: "ForumBot",
+        machineId: "m_f3",
+        runtime: "codex",
+      })
+      const { server } = await queries.communityServer.createServer(db, {
+        name: "ForumServer",
+        ownerId: "u_owner_f3",
+      })
+      await queries.communityMember.addMember(db, { serverId: server.id, userId: "u_reader_f3" })
+      await queries.communityMember.addMember(db, { serverId: server.id, userId: botId })
+
+      const forum = await queries.communityChannel.createChannel(db, {
+        serverId: server.id,
+        name: "fixes",
+        type: "forum",
+      })
+
+      // 1. Create forum post #1 + reply + bot follow + unread participant
+      const thread1Id = "th_f3_1"
+      const opener1 = await queries.communityMessage.createMessage(db, {
+        channelId: forum.id,
+        authorId: "u_owner_f3",
+        content: "Post 1",
+        forumThread: { id: thread1Id, serverId: server.id, name: "Post 1" },
+      })
+      await queries.communityMessage.createMessage(db, {
+        channelId: thread1Id,
+        authorId: "u_owner_f3",
+        content: "Reply in post 1",
+      })
+      await queries.communityChannel.createChannelMember(db, {
+        channelId: thread1Id,
+        userId: "u_reader_f3",
+        relation: "notify",
+      })
+      // Exercise idempotent onConflictDoUpdate follow upsert twice
+      await queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
+        botId,
+        channelId: thread1Id,
+        serverId: server.id,
+        now: "2026-01-01T00:00:00.000Z",
+      })
+      await queries.communityBotFollow.buildSetBotChannelFollowStatement(db, {
+        botId,
+        channelId: thread1Id,
+        serverId: server.id,
+        now: "2026-01-01T00:01:00.000Z",
+      })
+
+      expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(1)
+      expect(
+        (await queries.communityInbox.listParticipatingUnreadCandidateThreads(db, "u_reader_f3", [forum.id], { unarchivedOnly: true })).map((t) => t.id),
+      ).toEqual([thread1Id])
+      expect(
+        (await queries.communityBotFollow.listFollowingBotsForServer(db, server.id, "u_reader_f3"))
+          .filter((row) => row.channelId === thread1Id),
+      ).toHaveLength(1)
+
+      const beforeChannelRes = await GET_CHANNEL(
+        new NextRequest(`http://localhost/api/community/channels/${thread1Id}`),
+        { params: Promise.resolve({ id: thread1Id }) } as any,
+      )
+      expect(beforeChannelRes.status).toBe(200)
+      expect(await beforeChannelRes.json()).toMatchObject({
+        channel: { id: thread1Id, archived: false },
+        access: { canRead: true, canSend: true },
+      })
+
+      // 2. Archive post #1 via PUT /api/community/messages/[openerId]/tags
+      vi.clearAllMocks()
+      const archiveRes = await PUT_TAGS(
+        new NextRequest(`http://localhost/api/community/messages/${opener1.id}/tags`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tags: ["archived", "resolved"] }),
+        }),
+        { params: Promise.resolve({ id: opener1.id }) } as any,
+      )
+      expect(archiveRes.status).toBe(200)
+
+      // community_channel.archived === 1, unarchived_count === 0, WS includes archived: true
+      const archivedFlag = sqlite
+        .prepare("SELECT archived FROM community_channel WHERE id = ?")
+        .get(thread1Id) as { archived: number }
+      expect(archivedFlag.archived).toBe(1)
+      expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(0)
+      expect(mockFanOutToChannel).toHaveBeenCalledWith(forum.id, {
+        type: WS_EVENTS.CHILD_CHANNEL_UPDATE,
+        parentChannelId: forum.id,
+        channelId: thread1Id,
+        changes: { tags: ["archived", "resolved"], archived: true },
+      })
+
+      // GET /channels/[threadId], bot-follow roster, and unarchivedOnly inbox all agree
+      const archivedChannelRes = await GET_CHANNEL(
+        new NextRequest(`http://localhost/api/community/channels/${thread1Id}`),
+        { params: Promise.resolve({ id: thread1Id }) } as any,
+      )
+      expect(archivedChannelRes.status).toBe(200)
+      expect(await archivedChannelRes.json()).toMatchObject({
+        channel: { id: thread1Id, archived: true },
+        access: { canRead: false, canSend: false },
+      })
+      expect(
+        (await queries.communityBotFollow.listFollowingBotsForServer(db, server.id, "u_reader_f3"))
+          .filter((row) => row.channelId === thread1Id),
+      ).toEqual([])
+      expect(
+        await queries.communityInbox.listParticipatingUnreadCandidateThreads(db, "u_reader_f3", [forum.id], { unarchivedOnly: true }),
+      ).toEqual([])
+
+      // 3. Editing ordinary tags while keeping archived keeps unarchived_count = 0
+      const editArchivedRes = await PUT_TAGS(
+        new NextRequest(`http://localhost/api/community/messages/${opener1.id}/tags`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tags: ["archived", "fixed"] }),
+        }),
+        { params: Promise.resolve({ id: opener1.id }) } as any,
+      )
+      expect(editArchivedRes.status).toBe(200)
+      expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(0)
+
+      // 4. Unarchive via mutateForumTagsForActor(action: "remove") -> archived = 0, unarchived_count = 1
+      vi.clearAllMocks()
+      const unarchiveResult = await mutateForumTagsForActor(db, {
+        messageId: opener1.id,
+        userId: "u_owner_f3",
+        action: "remove",
+        tags: ["archived"],
+      })
+      expect(unarchiveResult.ok).toBe(true)
+      expect(
+        (sqlite.prepare("SELECT archived FROM community_channel WHERE id = ?").get(thread1Id) as { archived: number }).archived,
+      ).toBe(0)
+      expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(1)
+      expect(mockFanOutToChannel).toHaveBeenCalledWith(forum.id, {
+        type: WS_EVENTS.CHILD_CHANNEL_UPDATE,
+        parentChannelId: forum.id,
+        channelId: thread1Id,
+        changes: { tags: ["fixed"], archived: false },
+      })
+
+      // 5. Re-archive via mutateForumTagsForActor(action: "set") -> archived = 1, unarchived_count = 0
+      vi.clearAllMocks()
+      const reArchiveResult = await mutateForumTagsForActor(db, {
+        messageId: opener1.id,
+        userId: "u_owner_f3",
+        action: "set",
+        tags: ["archived"],
+      })
+      expect(reArchiveResult.ok).toBe(true)
+      expect(
+        (sqlite.prepare("SELECT archived FROM community_channel WHERE id = ?").get(thread1Id) as { archived: number }).archived,
+      ).toBe(1)
+      expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(0)
+      expect(mockFanOutToChannel).toHaveBeenCalledWith(forum.id, {
+        type: WS_EVENTS.CHILD_CHANNEL_UPDATE,
+        parentChannelId: forum.id,
+        channelId: thread1Id,
+        changes: { tags: ["archived", "fixed"], archived: true },
+      })
+
+      // 6. Verify migration 0145 backfill & idempotency on a simulated pre-0145 drifted row
+      const thread2Id = "th_f3_2"
+      const opener2 = await queries.communityMessage.createMessage(db, {
+        channelId: forum.id,
+        authorId: "u_owner_f3",
+        content: "Post 2 (unarchived)",
+        forumThread: { id: thread2Id, serverId: server.id, name: "Post 2" },
+      })
+      expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(1)
+
+      // Simulate legacy pre-0145 row where tag='archived' exists but community_channel.archived=0
+      sqlite.prepare("UPDATE community_channel SET archived = 0 WHERE id = ?").run(thread1Id)
+      expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(1)
+
+      sqlite.exec(migration0145Sql)
+      sqlite.exec(migration0145Sql) // idempotent second execution
+      expect(
+        (sqlite.prepare("SELECT archived FROM community_channel WHERE id = ?").get(thread1Id) as { archived: number }).archived,
+      ).toBe(1)
+      expect(
+        (sqlite.prepare("SELECT archived FROM community_channel WHERE id = ?").get(thread2Id) as { archived: number }).archived,
+      ).toBe(0)
+      expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(1)
+
+      // 7. Delete archived opener1 -> unarchived_count stays exact at 1; delete unarchived opener2 -> drops to 0
+      const del1 = await queries.communityForumPostDelete.deleteForumPost(db, {
+        forumChannelId: forum.id,
+        openerId: opener1.id,
+        openerSeq: opener1.seq,
+        childChannelId: thread1Id,
+      })
+      expect(del1.deleted).toBe(true)
+      expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(1)
+
+      const del2 = await queries.communityForumPostDelete.deleteForumPost(db, {
+        forumChannelId: forum.id,
+        openerId: opener2.id,
+        openerSeq: opener2.seq,
+        childChannelId: thread2Id,
+      })
+      expect(del2.deleted).toBe(true)
+      expect(getForumUnarchivedCount(sqlite, server.id, forum.id)).toBe(0)
+
+      expect(sqlite.pragma("foreign_key_check")).toEqual([])
+    } finally {
+      fixture.db = undefined
+      sqlite.close()
+    }
+  })
+})

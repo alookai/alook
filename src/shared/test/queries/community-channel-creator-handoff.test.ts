@@ -113,7 +113,7 @@ describe("community channel creator handoff", () => {
       db,
       "private-channel",
       "actor",
-    )).resolves.toEqual({ status: "removed", removed: { id: "private-channel", creatorId: "successor" } });
+    )).resolves.toEqual({ status: "removed", removed: { id: "private-channel", creatorId: "successor" }, removedFollows: [] });
   });
 
   it("returns not-found when a private non-creator has no access row", async () => {

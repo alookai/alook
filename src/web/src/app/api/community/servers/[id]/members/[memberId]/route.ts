@@ -1,4 +1,9 @@
-import { publishServerMemberLeaves } from "@/lib/community/server/fanout.server"
+import {
+  broadcastToUserSafe,
+  fanOutToChannel,
+  fanOutToServerMembers,
+  publishServerMemberLeaves,
+} from "@/lib/community/server/fanout.server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
@@ -13,7 +18,6 @@ import {
   ASSIGNABLE_ROLES,
   WS_EVENTS,
 } from "@alook/shared"
-import { fanOutToServerMembers } from "@/lib/community/server/fanout.server"
 import { requireServerAdmin } from "@/lib/community/server/permissions.server"
 
 export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
@@ -110,7 +114,24 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {
   )
   if (!removed) return writeError("member not found", 404)
 
-  await publishServerMemberLeaves(serverId, [target.userId, ...botIdsToCascade])
+  const updatedAt = new Date().toISOString()
+  const removedFollows = removed.removedBotFollows ?? []
+  await Promise.all([
+    publishServerMemberLeaves(serverId, [target.userId, ...botIdsToCascade]),
+    ...(!targetIsBot
+      ? [broadcastToUserSafe(target.userId, { type: WS_EVENTS.SERVER_RAIL_CHANGED })]
+      : []),
+    ...removedFollows.map((follow) =>
+      fanOutToChannel(follow.channelId, {
+        type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+        channelId: follow.channelId,
+        serverId: follow.serverId,
+        botId: follow.botId,
+        state: "unfollowed",
+        updatedAt,
+      })
+    ),
+  ])
 
   return new Response(null, { status: 204 })
 })

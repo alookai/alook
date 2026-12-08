@@ -7,7 +7,11 @@ import { projectMachineBackends, queries, WS_EVENTS } from "@alook/shared"
 import type { CommunityWsEvent } from "@alook/shared"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
-import { broadcastToUserSafe, fanOutToServerMembers } from "@/lib/community/server/fanout.server"
+import {
+  broadcastToUserSafe,
+  fanOutToChannel,
+  fanOutToServerMembers,
+} from "@/lib/community/server/fanout.server"
 import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/bots/machine-disconnect"
 import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
 import { buildBotAvatarKey, isOwnedBotAvatarObjectKey } from "@/lib/community/storage"
@@ -53,8 +57,10 @@ export const DELETE = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) =>
     for (const bot of bots) {
       const before = await queries.communityBot.getBotOwnedBy(db, bot.id, ctx.userId)
       if (!before) continue
-      const priorMemberships =
-        await queries.communityBot.listBotServerMemberships(db, bot.id, ctx.userId)
+      const [priorMemberships, priorFollows] = await Promise.all([
+        queries.communityBot.listBotServerMemberships(db, bot.id, ctx.userId),
+        queries.communityBot.listBotChannelFollowTargets(db, bot.id, ctx.userId),
+      ])
       const deleted = await queries.communityBot.softDeleteBot(db, bot.id, ctx.userId)
       if (!deleted) continue
       if (
@@ -69,6 +75,17 @@ export const DELETE = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) =>
           type: WS_EVENTS.MEMBER_LEAVE,
           serverId,
           userId: bot.id,
+        })
+      }
+      const followUpdatedAt = new Date().toISOString()
+      for (const follow of priorFollows) {
+        void fanOutToChannel(follow.channelId, {
+          type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+          channelId: follow.channelId,
+          serverId: follow.serverId,
+          botId: bot.id,
+          state: "unfollowed",
+          updatedAt: followUpdatedAt,
         })
       }
     }
