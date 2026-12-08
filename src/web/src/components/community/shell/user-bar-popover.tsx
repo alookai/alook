@@ -11,6 +11,7 @@ import {
   useInboxOutsideDismiss,
 } from "@/hooks/community/use-inbox-outside-dismiss"
 import { USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
+import inboxStyles from "./community-inbox-popover.module.css"
 
 export function UserBarPopover({ open = true, anchor, children, companion, inbox, modeKey, dismissNonce = 0, onDismiss, onEscape, dismissSuspended = false }: {
   open?: boolean
@@ -129,11 +130,20 @@ export function UserBarPopover({ open = true, anchor, children, companion, inbox
             role="presentation"
             data-alook-userbar-popover=""
             data-inbox={displayed.inbox ? "true" : undefined}
-            className={`relative max-w-[calc(var(--app-safe-width)-1rem)] border-0 bg-transparent p-0 shadow-none ${displayed.inbox ? "pointer-events-none w-[28.5rem] origin-[77%_100%]" : "w-80 origin-bottom-left"} ${displayed.companion && !ready ? "overflow-hidden" : "overflow-visible"}`}
+            className={`relative max-w-[calc(var(--app-safe-width)-1rem)] border-0 bg-transparent p-0 shadow-none ${displayed.inbox ? "pointer-events-none w-[28.5rem]" : "w-80 origin-bottom-left"} ${displayed.companion && !ready ? "overflow-hidden" : "overflow-visible"}`}
             initialFocus={() => cardRef.current?.querySelector<HTMLElement>(`[data-testid="${tid.userBarExtension}"]`) ?? false}
             finalFocus={false}
           >
-            <div ref={bindCardRef} className={displayed.inbox ? "pointer-events-none origin-[77%_100%]" : "origin-bottom-left"}>{displayed.children}</div>
+            {displayed.inbox && (
+              <div aria-hidden="true" data-slot="inbox-backdrop" className={inboxStyles.cardHalo} />
+            )}
+            <div
+              ref={bindCardRef}
+              data-alook-userbar-card=""
+              className={displayed.inbox ? "pointer-events-none origin-bottom" : "origin-bottom-left"}
+            >
+              {displayed.children}
+            </div>
             {displayed.companion && (
               <div
                 ref={previewRef}

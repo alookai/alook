@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
-import { registerNativeKeyboardSettle, useNativeKeyboard, type KeyboardSettleEvent, type OverlayGpuKeyboardPacket } from "./use-native-keyboard"
+import { registerNativeKeyboardSettle, useNativeKeyboard, useNativeKeyboardOpen, type KeyboardSettleEvent, type OverlayGpuKeyboardPacket } from "./use-native-keyboard"
 
 const originalAndroid = Object.getOwnPropertyDescriptor(window, "__alookNativeBridge")
 const original = Object.getOwnPropertyDescriptor(window, "webkit")
@@ -11,6 +11,8 @@ afterEach(() => {
   document.documentElement.style.removeProperty("--alook-keyboard-bottom")
   document.documentElement.style.removeProperty("--alook-kb-translate-y")
   document.documentElement.style.removeProperty("--alook-kb-transition")
+  document.documentElement.style.removeProperty("--alook-kb-duration")
+  document.documentElement.style.removeProperty("--alook-kb-easing")
   document.documentElement.style.removeProperty("--app-safe-area-bottom")
   document.documentElement.removeAttribute("data-alook-kb-animating")
   if (originalAndroid) Object.defineProperty(window, "__alookNativeBridge", originalAndroid)
@@ -538,6 +540,59 @@ it("handles mid-dismiss re-open, mid-expand shrink FLIP, transitionend dedupe, o
   } finally {
     layer.remove()
     unregister()
+    view.unmount()
+    if (originalWidth) Object.defineProperty(window, "innerWidth", originalWidth)
+  }
+})
+
+it("flips useNativeKeyboardOpen and projects timing vars at t=0 of overlay-gpu open and close animations", async () => {
+  const originalWidth = Object.getOwnPropertyDescriptor(window, "innerWidth")
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 400 })
+  document.documentElement.style.setProperty("--app-safe-area-bottom", "34px")
+  install(async () => overlayPacket({ sequence: 0 }))
+  const view = renderHook(() => ({
+    keyboard: useNativeKeyboard(),
+    open: useNativeKeyboardOpen(),
+  }))
+  try {
+    await waitFor(() => expect(view.result.current.keyboard).toEqual({ bottomInset: 0, viewportWidth: 400, mode: "overlay-gpu" }))
+    expect(view.result.current.open).toBe(false)
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent("alook:keyboard-change", {
+        detail: overlayPacket({ targetInset: 334, durationMs: 250, easing: "cubic-bezier(0.32, 0.72, 0, 1)", phase: "animating", sequence: 1 }),
+      }))
+    })
+    expect(view.result.current.open).toBe(true)
+    expect(view.result.current.keyboard).toEqual({ bottomInset: 0, viewportWidth: 400, mode: "overlay-gpu" })
+    expect(document.documentElement.style.getPropertyValue("--alook-kb-duration")).toBe("250ms")
+    expect(document.documentElement.style.getPropertyValue("--alook-kb-easing")).toBe("cubic-bezier(0.32, 0.72, 0, 1)")
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent("alook:keyboard-change", {
+        detail: overlayPacket({ targetInset: 334, durationMs: 0, phase: "settled", sequence: 2 }),
+      }))
+    })
+    expect(view.result.current.open).toBe(true)
+    expect(view.result.current.keyboard).toEqual({ bottomInset: 334, viewportWidth: 400, mode: "overlay-gpu" })
+
+    act(() => {
+      window.dispatchEvent(new CustomEvent("alook:keyboard-change", {
+        detail: overlayPacket({ targetInset: 0, durationMs: 220, easing: "ease-out", phase: "animating", sequence: 3 }),
+      }))
+    })
+    expect(view.result.current.open).toBe(false)
+    expect(view.result.current.keyboard).toEqual({ bottomInset: 334, viewportWidth: 400, mode: "overlay-gpu" })
+    expect(document.documentElement.style.getPropertyValue("--alook-kb-duration")).toBe("220ms")
+    expect(document.documentElement.style.getPropertyValue("--alook-kb-easing")).toBe("ease-out")
+
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pagehide"))
+    })
+    expect(view.result.current.open).toBe(false)
+    expect(document.documentElement.style.getPropertyValue("--alook-kb-duration")).toBe("")
+    expect(document.documentElement.style.getPropertyValue("--alook-kb-easing")).toBe("")
+  } finally {
     view.unmount()
     if (originalWidth) Object.defineProperty(window, "innerWidth", originalWidth)
   }

@@ -1,5 +1,6 @@
 "use client"
 
+import { memo } from "react"
 import { botErrorActivityHref, formatBotErrorFixPrompt, type BotErrorEmbed } from "@alook/shared"
 import { Check, ChevronRight, CircleAlert, Copy } from "@/components/icons/lucide"
 import { IconButton } from "@/components/ui/icon-button"
@@ -204,20 +205,26 @@ function foldGutterStyle(avatarSize: number): { width: number } | undefined {
   return avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined
 }
 
-export function BotErrorFoldRow({
+export const BotErrorFoldRow = memo(function BotErrorFoldRow({
   count,
   expanded,
   collapseAll = false,
   dateRangeLabel,
   avatarSize = 40,
+  groupId,
+  memberIds,
   onToggle,
+  onToggleGroup,
 }: {
   count: number
   expanded: boolean
   collapseAll?: boolean
   dateRangeLabel?: string
   avatarSize?: number
-  onToggle: () => void
+  groupId?: string
+  memberIds?: readonly string[]
+  onToggle?: () => void
+  onToggleGroup?: (groupId: string, memberIds?: readonly string[]) => void
 }) {
   const noun = count === 1 ? "error" : "errors"
   const qualifier = collapseAll ? "" : " earlier"
@@ -239,7 +246,10 @@ export function BotErrorFoldRow({
       <button
         type="button"
         data-testid={tid.botErrorFold}
-        onClick={onToggle}
+        onClick={() => {
+          if (onToggleGroup && groupId !== undefined) onToggleGroup(groupId, memberIds)
+          else onToggle?.()
+        }}
         aria-expanded={expanded}
         className="inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 text-left text-xs leading-none text-muted-foreground transition-colors duration-150 hover:border-foreground/20 hover:bg-muted/75 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
@@ -266,4 +276,4 @@ export function BotErrorFoldRow({
       </button>
     </div>
   )
-}
+})

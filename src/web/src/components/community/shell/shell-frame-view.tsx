@@ -180,8 +180,8 @@ export function ShellFrameView({
   const { runningBots } = useRunningOwnedBots()
   const inboxActive = userBarExtension.active === "inbox"
   const inboxElement = useMemo(() => (
-    inboxActive ? <InboxPopover {...inbox.popoverProps} surface="extension" /> : null
-  ), [inboxActive, inbox.popoverProps])
+    inboxActive ? <InboxPopover {...inbox.popoverProps} surface="extension" showBackdrop={breakpoint !== "desktop"} /> : null
+  ), [breakpoint, inboxActive, inbox.popoverProps])
   const user = useMemo(() => ({
     id: profile.currentUser.id,
     name: profile.currentUser.name,

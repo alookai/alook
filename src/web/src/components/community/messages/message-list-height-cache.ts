@@ -208,16 +208,21 @@ export function estimateFlatItemSize(
   if (item.kind === "leading") return item.hidden ? 0 : 120
   if (item.kind === "trailing") return 56
   if (item.kind === "divider") return item.dateLabel ? 32 : 24
-  if (item.kind === "private_event" || item.kind === "private_event_fold" || item.kind === "bot_error_fold") {
+  if (item.kind === "private_event" || item.kind === "private_event_fold") {
     const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
     const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
-    return Math.ceil(28 * scale) + padTop + padBottom
+    return Math.round(20 * scale) + padTop + padBottom
+  }
+  if (item.kind === "bot_error_fold") {
+    const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
+    const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
+    return Math.round(24 * scale) + padTop + padBottom
   }
 
   const { m } = item
   const padTop = item.paddingTop ?? MESSAGE_ROW_VERTICAL_PADDING_PX
   const padBottom = item.paddingBottom ?? MESSAGE_ROW_VERTICAL_PADDING_PX
-  if (m.type !== "chat") return Math.ceil(28 * scale) + padTop + padBottom
+  if (m.type !== "chat") return Math.round(20 * scale) + padTop + padBottom
 
   const effectiveWidth = viewportWidth && Number.isFinite(viewportWidth) && viewportWidth > 0
     ? viewportWidth

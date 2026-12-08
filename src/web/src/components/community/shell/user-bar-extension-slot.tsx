@@ -4,9 +4,10 @@ import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } f
 import { CircleAlert, Download, LoaderCircle } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import type { MachineSummary } from "@/hooks/community/use-machines"
-import { useNativeKeyboard } from "@/hooks/use-native-keyboard"
+import { useNativeKeyboard, useNativeKeyboardOpen } from "@/hooks/use-native-keyboard"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
+import styles from "./community-inbox-popover.module.css"
 import { COMMUNITY_USER_BAR_HEIGHT_CSS } from "./shell-frame-geometry"
 import { installInboxOutsideDismissGuard, USER_BAR_INTERACTIVE_SELECTOR } from "@/hooks/community/use-inbox-outside-dismiss"
 import {
@@ -61,13 +62,25 @@ export function UserBarExtensionSlot({
   const generatedId = useId()
   const ref = useRef<HTMLDivElement>(null)
   const keyboard = useNativeKeyboard()
+  const keyboardOpen = useNativeKeyboardOpen()
   const [composerFocused, setComposerFocused] = useState(false)
+  const overlayGpuKeyboard = keyboard?.mode === "overlay-gpu"
   const mobileInboxActive = presentation === "slot" && active === "inbox" && interactive
-  const mobileKeyboardExpanded = mobileInboxActive && ((keyboard?.bottomInset ?? 0) > 0 || composerFocused)
+  const mobileKeyboardExpanded = mobileInboxActive && (
+    overlayGpuKeyboard
+      ? keyboardOpen
+      : (keyboardOpen || (keyboard?.bottomInset ?? 0) > 0 || composerFocused)
+  )
   const popupClearance = `var(--app-popup-user-bar-clearance, ${COMMUNITY_USER_BAR_HEIGHT_CSS})`
-  const slotClearance = `max(0px, calc(${userBarHeightCss} - var(--alook-keyboard-progress, 0px)))`
+  const effectiveKbProgress = overlayGpuKeyboard
+    ? "max(var(--alook-keyboard-progress, 0px), var(--alook-kb-visual-progress, 0px))"
+    : "var(--alook-keyboard-progress, 0px)"
+  const slotClearance = `max(0px, calc(${userBarHeightCss} - ${effectiveKbProgress}))`
   const slotBoundedHeight = `min(28rem, max(0px, calc(var(--app-overlay-safe-height) - ${slotClearance})))`
-  const mobileInboxSafeHeight = `max(0px, calc(var(--app-overlay-safe-height) - ${slotClearance} - 0.5rem))`
+  const inFlightKbInset = "max(0px, calc(var(--alook-kb-visual-progress, 0px) - var(--alook-kb-layout-progress, 0px)))"
+  const mobileInboxSafeHeight = overlayGpuKeyboard
+    ? `max(0px, calc(var(--app-overlay-safe-height) - ${inFlightKbInset} - ${slotClearance} - 0.5rem))`
+    : `max(0px, calc(var(--app-overlay-safe-height) - ${slotClearance} - 0.5rem))`
   const mobileInboxBoundedHeight = mobileKeyboardExpanded
     ? mobileInboxSafeHeight
     : `min(calc(var(--app-native-window-height, 100lvh) * 0.75), ${mobileInboxSafeHeight})`
@@ -160,6 +173,7 @@ export function UserBarExtensionSlot({
       className={cn(
         "relative min-h-0 origin-bottom outline-none",
         unframedInbox && "pointer-events-none flex flex-col justify-end overflow-visible border-0 bg-transparent shadow-none",
+        presentation === "slot" && active === "inbox" && styles.mobileInboxSlot,
         !unframed && "overflow-hidden border-border/40 bg-popover text-popover-foreground shadow-(--e2)",
         !unframed && (presentation === "popup"
           ? "rounded-xl border"

@@ -127,6 +127,7 @@ export const UserBar = memo(function UserBar({ breakpoint, user, onOpenProfile, 
       onDismissOutside={extension.onDismiss}
       onRequestUpdate={extension.onRequestUpdate}
       interactive={mobile}
+      animate={mobile}
       dismissSuspended={extension.dismissSuspended}
       presentation={mobile ? "slot" : "popup"}
       userBarHeightCss={userBarHeightCss}

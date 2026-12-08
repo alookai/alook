@@ -275,10 +275,17 @@ describe("UserBar Inbox switching", () => {
     } else {
       expect(dialog.closest(".community-user-bar-drawer")).toBeNull()
       expect(dialog.closest(`[data-testid="${tid.userBar}"]`)).toBeNull()
+      const popover = dialog.closest('[data-alook-userbar-popover]')
+      expect(popover).not.toBeNull()
       expect(dialog.closest('[data-slot="popover-content"]')).not.toBeNull()
       expect(dialog).toHaveAttribute("data-presentation", "popup")
       expect(renderer.getByTestId(tid.userBar).querySelector('[data-slot="community-user-bar-base"]')).toHaveClass("rounded-xl")
-      expect(dialog.className).toContain("fade-in")
+      expect(dialog.className).not.toContain("fade-in")
+      const cardWrap = dialog.closest('[data-alook-userbar-card]')
+      const backdrop = popover?.querySelector(':scope > [data-slot="inbox-backdrop"]')
+      expect(cardWrap).not.toBeNull()
+      expect(backdrop).not.toBeNull()
+      expect(cardWrap?.contains(backdrop ?? null)).toBe(false)
     }
   })
 

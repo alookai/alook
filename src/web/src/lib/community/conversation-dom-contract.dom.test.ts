@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   MESSAGE_ID_ATTR,
   MESSAGE_ROW_INDEX_ATTR,
@@ -84,12 +84,14 @@ describe("conversation DOM contract helpers", () => {
     msgWrapper.append(msgRow)
     expect(rowMessageBody(msgWrapper)).toBe(msgBody)
 
-    for (const prefix of ["rail:leading", "date:2026-11-29", "new:m2", "divider:m2"]) {
+    for (const prefix of ["rail:leading", "date:2026-11-29", "new:m2", "divider:m2", "pe:ev1", "private-event-fold:g1", "bot-error-fold:e1"]) {
       const nonMsgWrapper = document.createElement("div")
       const nonMsgRow = document.createElement("div")
       nonMsgRow.dataset.messageRowKey = prefix
       nonMsgWrapper.append(nonMsgRow)
+      const spy = vi.spyOn(nonMsgWrapper, "querySelector")
       expect(rowMessageBody(nonMsgWrapper)).toBeNull()
+      expect(spy).not.toHaveBeenCalled()
     }
   })
 

@@ -1,5 +1,6 @@
 "use client"
 
+import { memo, useMemo } from "react"
 import { CalendarDays, ChevronRight, InfoIcon, Link2, MessageSquare, MessagesSquare, Pencil, UserMinus, UserPlus, Users } from "@/components/icons/lucide"
 import { WebhookProviderIcon } from "@/components/community/bots/webhook-provider-icon"
 import { formatMessageTime } from "@/lib/community/format-time"
@@ -25,7 +26,7 @@ function PrivateEventIcon({
     return (
       <span
         data-private-event-provider={provider}
-        className="inline-flex shrink-0 text-foreground/80 opacity-60 saturate-50"
+        className="inline-flex shrink-0 text-foreground/80 opacity-55"
       >
         <WebhookProviderIcon provider={provider} className="size-3.5 shrink-0" />
       </span>
@@ -66,7 +67,7 @@ function gutterStyle(avatarSize: number): { width: number } | undefined {
   return avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined
 }
 
-export function MutedSystemEventRow({
+export const MutedSystemEventRow = memo(function MutedSystemEventRow({
   event,
   avatarSize = 40,
 }: {
@@ -77,7 +78,10 @@ export function MutedSystemEventRow({
   const summary = event.summary.trim()
   const showSource = Boolean(source && source.toLowerCase() !== summary.toLowerCase())
   const repeatCount = event.repeatCount && event.repeatCount > 1 ? event.repeatCount : null
-  const timeLabel = event.createdAt ? formatMessageTime(event.createdAt) : ""
+  const timeLabel = useMemo(
+    () => (event.createdAt ? formatMessageTime(event.createdAt) : ""),
+    [event.createdAt],
+  )
 
   return (
     <div
@@ -118,18 +122,22 @@ export function MutedSystemEventRow({
       </div>
     </div>
   )
-}
+})
 
-export function MutedSystemEventFoldRow({
+export const MutedSystemEventFoldRow = memo(function MutedSystemEventFoldRow({
   count,
   expanded,
   avatarSize = 40,
+  groupId,
   onToggle,
+  onToggleGroup,
 }: {
   count: number
   expanded: boolean
   avatarSize?: number
-  onToggle: () => void
+  groupId?: string
+  onToggle?: () => void
+  onToggleGroup?: (groupId: string) => void
 }) {
   const noun = count === 1 ? "event" : "events"
   const label = expanded
@@ -150,7 +158,10 @@ export function MutedSystemEventFoldRow({
       ) : null}
       <button
         type="button"
-        onClick={onToggle}
+        onClick={() => {
+          if (onToggleGroup && groupId !== undefined) onToggleGroup(groupId)
+          else onToggle?.()
+        }}
         aria-expanded={expanded}
         className="-mx-1 flex h-5 min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
@@ -161,4 +172,4 @@ export function MutedSystemEventFoldRow({
       </button>
     </div>
   )
-}
+})

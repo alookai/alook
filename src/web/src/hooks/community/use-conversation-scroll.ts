@@ -1026,6 +1026,7 @@ function createScrollEngine(
     },
     attachDom(root: HTMLDivElement) {
       const getState = (): ScrollState => state
+      let readingAnchorRetryCount = 0
       const flushScrollBookkeeping = () => {
         if (scrollBookkeepingRafId !== null) {
           window.cancelAnimationFrame(scrollBookkeepingRafId)
@@ -1046,8 +1047,15 @@ function createScrollEngine(
         if (shouldReportReading) {
           const resolvedAnchor = anchor ?? captureVisibleAnchor(root, props.items, props.viewportInsetEnd, props.virtualizerBridge)
           if (resolvedAnchor && props.virtualizerBridge && !queryMessageBodyById(root, resolvedAnchor.anchorId)) {
-            scheduleScrollBookkeeping(true, true)
+            if (readingAnchorRetryCount < 2) {
+              readingAnchorRetryCount += 1
+              scheduleScrollBookkeeping(true, true)
+            } else {
+              readingAnchorRetryCount = 0
+              reportReadingMessage(false, resolvedAnchor)
+            }
           } else {
+            readingAnchorRetryCount = 0
             reportReadingMessage(false, resolvedAnchor)
           }
         }
@@ -1062,6 +1070,7 @@ function createScrollEngine(
         })
       }
       const onScroll = () => {
+        readingAnchorRetryCount = 0
         if (!props.visible || root.clientHeight <= 0) return
         const prevGeo = lastGeometry
         if (prevGeo && (prevGeo.clientHeight !== root.clientHeight || prevGeo.clientWidth !== root.clientWidth || prevGeo.tailPaddingEnd !== props.tailPaddingEnd)) {

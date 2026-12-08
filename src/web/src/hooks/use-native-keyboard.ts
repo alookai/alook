@@ -156,10 +156,17 @@ type ActiveTransition = {
 
 function createKeyboardOwner() {
   let snapshot: KeyboardSnapshot | null = null
+  let visualOpen = false
   const subscribers = new Set<() => void>()
+  const visualOpenSubscribers = new Set<() => void>()
   const settleListeners = new Set<(event: KeyboardSettleEvent) => void>()
   let dispose: (() => void) | undefined
   let revision = 0
+  const setVisualOpen = (next: boolean) => {
+    if (visualOpen === next) return
+    visualOpen = next
+    for (const subscriber of visualOpenSubscribers) subscriber()
+  }
   const settle = (next: KeyboardSnapshot | null) => {
     if (
       snapshot?.bottomInset === next?.bottomInset
@@ -177,7 +184,10 @@ function createKeyboardOwner() {
     root.style.removeProperty("--alook-kb-visual-progress")
     root.style.removeProperty("--alook-kb-translate-y")
     root.style.removeProperty("--alook-kb-transition")
+    root.style.removeProperty("--alook-kb-duration")
+    root.style.removeProperty("--alook-kb-easing")
     root.removeAttribute("data-alook-kb-animating")
+    setVisualOpen(false)
   }
   const start = () => {
     if (!isTauri()) return () => {}
@@ -246,6 +256,7 @@ function createKeyboardOwner() {
         for (const listener of settleListeners) listener(event)
       }
 
+      setVisualOpen(targetInset > 0)
       settle({ bottomInset: targetInset, viewportWidth, mode: "overlay-gpu" })
     }
 
@@ -316,9 +327,12 @@ function createKeyboardOwner() {
           sequence: packet.sequence,
         }
 
+        rootEl.style.setProperty("--alook-kb-duration", `${durationMs}ms`)
+        rootEl.style.setProperty("--alook-kb-easing", easing)
         rootEl.style.setProperty("--alook-kb-transition", `transform ${durationMs}ms ${easing}`)
         rootEl.style.setProperty("--alook-kb-visual-progress", `${effectiveTargetPx}px`)
         rootEl.style.setProperty("--alook-kb-translate-y", "0px")
+        setVisualOpen(effectiveTargetPx > 0)
       } else {
         if (Math.abs(effectiveTargetPx - settledEffectivePx) <= 0.01 && !activeTransition) {
           commitOverlaySettle(packet.targetInset, packet.viewportWidth, packet.sequence)
@@ -341,8 +355,11 @@ function createKeyboardOwner() {
         rootEl.setAttribute("data-alook-kb-animating", "true")
         rootEl.style.setProperty("--alook-kb-layout-progress", `${settledEffectivePx}px`)
         rootEl.style.setProperty("--alook-kb-visual-progress", `${effectiveTargetPx}px`)
+        rootEl.style.setProperty("--alook-kb-duration", `${durationMs}ms`)
+        rootEl.style.setProperty("--alook-kb-easing", easing)
         rootEl.style.setProperty("--alook-kb-transition", `transform ${durationMs}ms ${easing}`)
         rootEl.style.setProperty("--alook-kb-translate-y", `${deltaPx}px`)
+        setVisualOpen(effectiveTargetPx > 0)
       }
 
       clearSafetyTimer()
@@ -384,6 +401,7 @@ function createKeyboardOwner() {
             overlayMode = false
             const legacy = next as KeyboardSnapshot
             projectLayout(legacy.bottomInset, legacy.viewportWidth)
+            setVisualOpen(legacy.bottomInset > 0)
             settle({ bottomInset: legacy.bottomInset, viewportWidth: legacy.viewportWidth })
           } else {
             clearSafetyTimer()
@@ -425,6 +443,7 @@ function createKeyboardOwner() {
       overlayMode = false
       animating = detail.isAnimating === true
       projectLayout(detail.bottomInset, detail.viewportWidth)
+      setVisualOpen(detail.bottomInset > 0)
       if (animating) {
         if (!initialized) { initialized = true; settle({ bottomInset: 0, viewportWidth: detail.viewportWidth }) }
       } else {
@@ -487,14 +506,29 @@ function createKeyboardOwner() {
       settle(null)
     }
   }
+  const maybeDispose = () => {
+    if (subscribers.size === 0 && visualOpenSubscribers.size === 0) {
+      dispose?.()
+      dispose = undefined
+    }
+  }
   return {
     getSnapshot: () => snapshot,
+    getVisualOpen: () => visualOpen,
     subscribe: (callback: () => void) => {
       subscribers.add(callback)
       if (!dispose) dispose = start()
       return () => {
         subscribers.delete(callback)
-        if (subscribers.size === 0) { dispose?.(); dispose = undefined }
+        maybeDispose()
+      }
+    },
+    subscribeVisualOpen: (callback: () => void) => {
+      visualOpenSubscribers.add(callback)
+      if (!dispose) dispose = start()
+      return () => {
+        visualOpenSubscribers.delete(callback)
+        maybeDispose()
       }
     },
     subscribeSettle: (listener: (event: KeyboardSettleEvent) => void) => {
@@ -508,6 +542,7 @@ function createKeyboardOwner() {
 
 const owners = new WeakMap<Window, ReturnType<typeof createKeyboardOwner>>()
 const serverSnapshot = () => null
+const serverVisualOpen = () => false
 
 function getKeyboardOwner() {
   if (typeof window === "undefined") return null
@@ -537,6 +572,15 @@ export function useNativeKeyboardSettle(listener: (event: KeyboardSettleEvent) =
 export function useNativeKeyboard(): KeyboardSnapshot | null {
   const owner = getKeyboardOwner()
   return useSyncExternalStore(owner?.subscribe ?? (() => () => {}), owner?.getSnapshot ?? serverSnapshot, serverSnapshot)
+}
+
+export function useNativeKeyboardOpen(): boolean {
+  const owner = getKeyboardOwner()
+  return useSyncExternalStore(
+    owner?.subscribeVisualOpen ?? (() => () => {}),
+    owner?.getVisualOpen ?? serverVisualOpen,
+    serverVisualOpen,
+  )
 }
 
 export function NativeKeyboardSync() {
