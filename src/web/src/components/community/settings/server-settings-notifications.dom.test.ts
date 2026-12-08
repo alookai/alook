@@ -41,6 +41,8 @@ describe("SettingsNotifications server default", () => {
     const mentions = screen.getByRole("radio", { name: /Mentions only/ })
     expect(all).toHaveAttribute("aria-checked", "true")
     expect(mentions).toHaveAttribute("aria-checked", "false")
+    expect(screen.getByText("Only alert when someone mentions @you or replies")).toBeInTheDocument()
+    expect(screen.queryByText(/marks older unread/i)).toBeNull()
 
     await user.click(mentions)
     expect(onSetLevel).toHaveBeenCalledOnce()

@@ -489,11 +489,6 @@ export function SettingsNotifications({ serverId, level, onSetLevel }: { serverI
         </FieldLabel>
       ))}
       </RadioGroup>
-      <p className="pt-2 text-xs text-muted-foreground">
-        {botId
-          ? "Changing this marks older unread messages for this bot in this server as read."
-          : "Changing this marks older unread messages in this server as read."}
-      </p>
     </div>
   )
 }

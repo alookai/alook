@@ -61,7 +61,9 @@ function request(method: string, body?: unknown) {
 }
 
 describe("queue-worker queue consumer", () => {
-  const env = { DB: {} } as Env
+  const primarySession = { session: "first-primary" }
+  const mockWithSession = vi.fn(() => primarySession)
+  const env = { DB: { withSession: mockWithSession } } as unknown as Env
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -82,6 +84,8 @@ describe("queue-worker queue consumer", () => {
     )
 
     expect(mockExecuteQueueTask).not.toHaveBeenCalled()
+    expect(mockWithSession).toHaveBeenCalledWith("first-primary")
+    expect(mockCreateDb).toHaveBeenCalledWith(primarySession)
     expect(mockRecordQueueDlqMessage).toHaveBeenCalledTimes(3)
     expect(mockRecordQueueDlqMessage).toHaveBeenNthCalledWith(1, { database: true }, {
       id: "dlq-1",
@@ -144,7 +148,8 @@ describe("queue-worker queue consumer", () => {
 
     await handler.queue({ messages: [message] } as never, env)
 
-    expect(mockCreateDb).toHaveBeenCalledWith(env.DB)
+    expect(mockWithSession).toHaveBeenCalledWith("first-primary")
+    expect(mockCreateDb).toHaveBeenCalledWith(primarySession)
     expect(mockExecuteQueueTask).toHaveBeenCalledWith(
       { database: true },
       env,
@@ -286,7 +291,9 @@ describe("queue-worker queue consumer", () => {
 })
 
 describe("queue-worker development HTTP entrypoint", () => {
-  const env = { DB: {} } as Env
+  const primarySession = { session: "first-primary" }
+  const mockWithSession = vi.fn(() => primarySession)
+  const env = { DB: { withSession: mockWithSession } } as unknown as Env
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -299,6 +306,8 @@ describe("queue-worker development HTTP entrypoint", () => {
     const response = await handler.fetch!(request("POST", [botWake, mobilePush]), env)
 
     expect(response.status).toBe(202)
+    expect(mockWithSession).toHaveBeenCalledWith("first-primary")
+    expect(mockCreateDb).toHaveBeenCalledWith(primarySession)
     expect(mockExecuteQueueTask.mock.calls.map((call) => call[2])).toEqual([
       botWake,
       mobilePush,

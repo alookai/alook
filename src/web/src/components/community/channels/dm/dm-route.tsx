@@ -3,6 +3,7 @@
 import { useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { toast } from "sonner"
 import { notifLevelDisplay, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
+import type { ChannelNotifLevel } from "../channel-header"
 import { useCommunityHistoryRouter as useRouter } from "@/lib/community/navigation/navigation"
 import { DmView } from "./dm-view"
 import { DmRouteErrorFrame } from "./dm-route-error-frame"
@@ -114,9 +115,9 @@ function GroupDmThreadPane({
     uiHandlers.openProfile?.(name, event, discriminator, userId)
   }, [uiHandlers])
 
-  const notifLevel = (notifications.channel[threadId] ?? notifLevelDisplay("all")) as NotifLevel
-  const handleSetNotifLevel = useCallback((level: NotifLevel | typeof USE_SERVER_DEFAULT) => {
-    if (level === USE_SERVER_DEFAULT) return
+  const parentNotifLevel = (notifications.channel[parentGroupDmId] ?? notifLevelDisplay("all")) as NotifLevel
+  const notifLevel = (notifications.channel[threadId] ?? USE_SERVER_DEFAULT) as ChannelNotifLevel
+  const handleSetNotifLevel = useCallback((level: ChannelNotifLevel) => {
     setNotification.mutate({ channelId: threadId, level }, {
       onError: (error) => toastApiError(error, "Failed to update notification level"),
     })
@@ -140,6 +141,7 @@ function GroupDmThreadPane({
       canShowLeaveChannel={memberView.canShowLeaveChannel}
       onLeaveChannel={memberView.onLeaveChannel}
       notificationLevel={notifLevel}
+      inheritedNotificationLevel={parentNotifLevel}
       onSetNotificationLevel={handleSetNotifLevel}
       composerMembers={memberView.composerMembers}
       composerMentionCandidates={memberView.composerMentionCandidates}

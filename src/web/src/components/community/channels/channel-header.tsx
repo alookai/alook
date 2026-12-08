@@ -3,7 +3,7 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef, type ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
-import { Bell, BellOff, Pin, Users, MessagesSquare, ChevronLeft, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2, Lock } from "@/components/icons/lucide";
+import { AtSign, Bell, BellOff, Pin, Users, MessagesSquare, ChevronLeft, Pencil, MoreHorizontal, RotateCcw, LogOut, Trash2, Lock } from "@/components/icons/lucide";
 import { NOTIF_LEVELS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { Button } from "@/components/ui/button"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -98,7 +98,7 @@ export function ChannelHeaderSkeleton({
 export type ChannelNotifLevel = typeof USE_SERVER_DEFAULT | NotifLevel
 
 export function ChannelHeader({
-  channel, rightPanel, onToggle, notifLevel, onSetNotifLevel,
+  channel, rightPanel, onToggle, notifLevel, onSetNotifLevel, inheritedNotifLevel, defaultNotifLabel,
   kind = "text", server, mobileBack, mobileBackDisplay = "viewport", onBack, tools,
   onRename, onLeave, showLeave, onDissolve, leaveDescription, leaveDisabledReason,
   leadingIcon, badge, extraActions, allowFreeformRename, renameValue, renameTitle, noServerDefaultNotif,
@@ -114,6 +114,8 @@ export function ChannelHeader({
   onToggle: (k: Exclude<RightPanel, null>) => void
   notifLevel?: ChannelNotifLevel
   onSetNotifLevel?: (l: ChannelNotifLevel) => void
+  inheritedNotifLevel?: NotifLevel
+  defaultNotifLabel?: string
   onRename?: (name: string) => void | Promise<void>
   onLeave?: () => void | Promise<void>
   showLeave?: boolean
@@ -218,6 +220,8 @@ export function ChannelHeader({
             level={notifLevel ?? (noServerDefaultNotif ? "All Messages" : USE_SERVER_DEFAULT)}
             onSetLevel={onSetNotifLevel}
             includeServerDefault={!noServerDefaultNotif}
+            inheritedLevel={inheritedNotifLevel}
+            defaultLabel={defaultNotifLabel}
           />
           <ChannelOverflowMenu
             channel={channel}
@@ -413,28 +417,67 @@ function ServerCrumb({ id, name, icon, className = "" }: { id: string; name: str
   )
 }
 
-const CHANNEL_NOTIF_OPTIONS: { value: ChannelNotifLevel; label: string }[] = [
-  { value: USE_SERVER_DEFAULT, label: "Use server default" },
-  ...NOTIF_LEVELS.map((l) => ({ value: l.display, label: l.label })),
-]
-
 const MUTED_LEVEL: NotifLevel = NOTIF_LEVELS.find((l) => l.value === "nothing")!.display
+const MENTIONS_LEVEL: NotifLevel = NOTIF_LEVELS.find((l) => l.value === "mentions")!.display
 
-function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true }: {
+function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true, inheritedLevel, defaultLabel = "Use server default" }: {
   level: ChannelNotifLevel
   onSetLevel?: (l: ChannelNotifLevel) => void
   includeServerDefault?: boolean
+  inheritedLevel?: NotifLevel
+  defaultLabel?: string
 }) {
   const hoverCapable = useHoverCapable()
-  const isMuted = level === MUTED_LEVEL
-  const options = includeServerDefault
-    ? CHANNEL_NOTIF_OPTIONS
-    : CHANNEL_NOTIF_OPTIONS.filter((option) => option.value !== USE_SERVER_DEFAULT)
-  const unmuteTarget: ChannelNotifLevel = includeServerDefault ? USE_SERVER_DEFAULT : "All Messages"
+  const effectiveLevel: NotifLevel = level === USE_SERVER_DEFAULT
+    ? (inheritedLevel ?? "All Messages")
+    : level
+  const isMuted = effectiveLevel === MUTED_LEVEL
+  const isMentionsOnly = effectiveLevel === MENTIONS_LEVEL
+  const notifState = isMuted ? "muted" : isMentionsOnly ? "mentions" : "all"
+  const inheritedOption = inheritedLevel ? NOTIF_LEVELS.find((l) => l.display === inheritedLevel) : undefined
+  const options: { value: ChannelNotifLevel; label: string; hint?: string }[] = [
+    ...(includeServerDefault
+      ? [{
+          value: USE_SERVER_DEFAULT,
+          label: defaultLabel,
+          hint: inheritedOption ? `Currently: ${inheritedOption.label}` : undefined,
+        }]
+      : []),
+    ...NOTIF_LEVELS.map((l) => ({ value: l.display, label: l.label, hint: l.hint })),
+  ]
+  const unmuteTarget: ChannelNotifLevel = includeServerDefault && inheritedLevel !== MUTED_LEVEL
+    ? USE_SERVER_DEFAULT
+    : "All Messages"
+  const tooltipLabel = isMuted
+    ? "Channel notifications · Muted"
+    : isMentionsOnly
+      ? "Channel notifications · Mentions & replies"
+      : "Channel notifications · Every message"
   const triggerButton = (
-    <Button variant="ghost" size="icon-sm" className={`text-muted-foreground hover:text-foreground ${isMuted ? "text-destructive" : ""}`} aria-label="Channel notifications" />
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      data-notif-state={notifState}
+      className={isMuted ? "text-destructive hover:text-destructive" : isMentionsOnly ? "text-foreground" : "text-muted-foreground hover:text-foreground"}
+      aria-label="Channel notifications"
+    />
   )
-  const triggerIcon = isMuted ? <BellOff className="size-4" /> : <Bell className="size-4" />
+  const triggerIcon = isMuted ? (
+    <BellOff className="size-4" />
+  ) : isMentionsOnly ? (
+    <span className="relative inline-flex items-center justify-center">
+      <Bell className="size-4" />
+      <span
+        aria-hidden="true"
+        data-notif-indicator="mentions"
+        className="pointer-events-none absolute -right-1.5 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-background text-primary ring-1 ring-border/80"
+      >
+        <AtSign className="size-2.5" />
+      </span>
+    </span>
+  ) : (
+    <Bell className="size-4" />
+  )
   return (
     <DropdownMenu>
       {hoverCapable ? (
@@ -442,14 +485,14 @@ function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true }
           <DropdownMenuTrigger render={<TooltipTrigger render={triggerButton} />}>
             {triggerIcon}
           </DropdownMenuTrigger>
-          <TooltipContent>Channel notifications</TooltipContent>
+          <TooltipContent>{tooltipLabel}</TooltipContent>
         </Tooltip>
       ) : (
         <DropdownMenuTrigger render={triggerButton}>
           {triggerIcon}
         </DropdownMenuTrigger>
       )}
-      <DropdownMenuContent align="end" className="w-60">
+      <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuItem onClick={() => onSetLevel?.(isMuted ? unmuteTarget : MUTED_LEVEL)}>
           {isMuted ? <Bell className="size-4" /> : <BellOff className="size-4" />}
           {isMuted ? "Unmute channel" : "Mute channel"}
@@ -461,7 +504,10 @@ function ChannelNotifDropdown({ level, onSetLevel, includeServerDefault = true }
         >
           {options.map((n) => (
             <DropdownMenuRadioItem key={n.value} value={n.value} closeOnClick>
-              <span className="min-w-0 flex-1 text-sm">{n.label}</span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="text-sm">{n.label}</span>
+                {n.hint && <span className="text-xs text-muted-foreground">{n.hint}</span>}
+              </span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>

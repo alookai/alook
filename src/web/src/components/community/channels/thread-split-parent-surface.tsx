@@ -2,7 +2,7 @@
 
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useLayoutEffect, useState, type ComponentProps } from "react"
-import { canManageServer, isForum, USE_SERVER_DEFAULT } from "@alook/shared"
+import { canManageServer, isForum, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { toastApiError } from "@/lib/api/client"
 import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { ServerDetail } from "@/hooks/community/use-servers"
@@ -87,6 +87,7 @@ export function ThreadSplitParentSurface({
   const notifs = useNotificationSettings(false)
   const { mutate: setChannelNotif } = useSetChannelNotif()
   const notificationLevel = (notifs.channel[channel.id] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT
+  const inheritedNotificationLevel = notifs.server?.[serverId] as NotifLevel | undefined
   const setNotificationLevel = (level: ChannelNotifLevel) => {
     setChannelNotif({ channelId: channel.id, level }, {
       onError: (error) => toastApiError(error, "Failed to update notification level"),
@@ -118,6 +119,7 @@ export function ThreadSplitParentSurface({
           canShowLeaveChannel={members.canShowLeaveChannel}
           onLeaveChannel={members.onLeaveChannel}
           notificationLevel={notificationLevel}
+          inheritedNotificationLevel={inheritedNotificationLevel}
           onSetNotificationLevel={setNotificationLevel}
           composerMembers={members.composerMembers}
           composerMentionCandidates={members.composerMentionCandidates}
@@ -146,6 +148,7 @@ export function ThreadSplitParentSurface({
         canShowLeaveChannel={members.canShowLeaveChannel}
         onLeaveChannel={members.onLeaveChannel}
         notificationLevel={notificationLevel}
+        inheritedNotificationLevel={inheritedNotificationLevel}
         onSetNotificationLevel={setNotificationLevel}
         composerMembers={members.composerMembers}
         composerMentionCandidates={members.composerMentionCandidates}

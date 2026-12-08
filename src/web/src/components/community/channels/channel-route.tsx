@@ -19,7 +19,7 @@ import { useChannelMemberViewModel } from "@/components/community/members/channe
 import { ServerMemberProvider } from "@/hooks/community/server-member-context"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { canManageServer, USE_SERVER_DEFAULT } from "@alook/shared"
+import { canManageServer, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
 import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
 import { resolveChannelDisplayName } from "@/lib/community/channels/channel-display-name"
 import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
@@ -352,6 +352,11 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
   }, [currentServer])
   const notifs = useNotificationSettings(false)
   const channelNotif = notifs.channel
+  const serverDefaultNotif = notifs.server?.[serverId] as NotifLevel | undefined
+  const threadInheritedNotif = (
+    (currentChannelMeta?.parentChannelId ? channelNotif[currentChannelMeta.parentChannelId] : undefined)
+    ?? serverDefaultNotif
+  ) as NotifLevel | undefined
   const { mutate: setChannelNotif } = useSetChannelNotif()
 
   const navigateServerRoot = useCallback(() => {
@@ -437,6 +442,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
               canShowLeaveChannel={canShowLeaveChannel}
               onLeaveChannel={onLeaveChannel}
               notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
+              inheritedNotificationLevel={threadInheritedNotif}
               onSetNotificationLevel={setNotificationLevel}
               composerMembers={composerMembers}
               composerMentionCandidates={composerMentionCandidates}
@@ -487,6 +493,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
           canShowLeaveChannel={canShowLeaveChannel}
           onLeaveChannel={onLeaveChannel}
           notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
+          inheritedNotificationLevel={serverDefaultNotif}
           onSetNotificationLevel={setNotificationLevel}
           composerMembers={composerMembers}
           composerMentionCandidates={composerMentionCandidates}
@@ -513,6 +520,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
         canShowLeaveChannel={canShowLeaveChannel}
         onLeaveChannel={onLeaveChannel}
         notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
+        inheritedNotificationLevel={serverDefaultNotif}
         onSetNotificationLevel={setNotificationLevel}
         composerMembers={composerMembers}
         composerMentionCandidates={composerMentionCandidates}

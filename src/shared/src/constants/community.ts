@@ -123,7 +123,7 @@ export type NotificationLevelValue = typeof NOTIFICATION_LEVEL_VALUES[number]
 // (what the live UI already renders — so consolidating is zero visible change).
 export const NOTIF_LEVELS = [
   { value: "all", display: "All Messages", label: "Every message", hint: "Notify for every new message" },
-  { value: "mentions", display: "Only @mentions", label: "Mentions only", hint: "Notify when someone @s you" },
+  { value: "mentions", display: "Only @mentions", label: "Mentions only", hint: "Notify on @mentions and replies" },
   { value: "nothing", display: "Nothing", label: "Muted", hint: "No notifications, no badges" },
 ] as const satisfies readonly { value: NotificationLevelValue; display: string; label: string; hint: string }[]
 

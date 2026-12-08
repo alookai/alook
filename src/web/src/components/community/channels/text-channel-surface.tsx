@@ -5,6 +5,7 @@ import { useCallback, useContext, useEffect, type ComponentProps, type ReactNode
 import { CommunityRouteContext } from "@/contexts/community/route-frame"
 import { useBreakpoint } from "@/hooks/use-mobile"
 import { useChannelMessageFeed } from "@/hooks/community/use-channel-message-feed"
+import type { NotifLevel } from "@alook/shared"
 import { ChannelHeader, type ChannelNotifLevel } from "@/components/community/channels/channel-header"
 import { CommunityPanel } from "@/components/community/shell/community-panel"
 import type { ChannelMemberPanelProps } from "@/components/community/members/channel-member-view-model"
@@ -41,6 +42,7 @@ export function TextChannelSurface({
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
+  inheritedNotificationLevel,
   onSetNotificationLevel,
   composerMembers,
   composerMentionCandidates,
@@ -67,6 +69,7 @@ export function TextChannelSurface({
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
+  inheritedNotificationLevel?: NotifLevel
   onSetNotificationLevel: (level: ChannelNotifLevel) => void
   composerMembers: ComponentProps<typeof Composer>["members"]
   composerMentionCandidates: ComponentProps<typeof Composer>["mentionCandidates"]
@@ -148,6 +151,7 @@ export function TextChannelSurface({
               onToggle={togglePanel}
               extraActions={followingBots.toggle}
               notifLevel={notificationLevel}
+              inheritedNotifLevel={inheritedNotificationLevel}
               onSetNotifLevel={onSetNotificationLevel}
               mobileBack={onNavigateParent}
               isPrivate={isPrivate}
