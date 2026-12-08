@@ -3,12 +3,12 @@ import { NextResponse, type NextRequest } from "next/server"
 import { queries, createLogger } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, requireBot, type CommunityActor } from "@/lib/middleware/community-actor"
-import { resolveTargetForMember, resolveErrorResponse } from "@/lib/community/resolve-ref"
+import { resolveTargetForMember, resolveErrorResponse } from "@/lib/community/server/resolve-ref.server"
 import {
   requireChannelMember,
   requireDMCommunicationAccess,
-} from "@/lib/community/permissions"
-import { handleAttachmentUpload, runAttachmentUpload } from "@/lib/community/upload"
+} from "@/lib/community/server/permissions.server"
+import { handleAttachmentUpload, runAttachmentUpload } from "@/lib/community/server/upload.server"
 import { checkRateLimit } from "@/lib/rate-limit"
 
 const log = createLogger({ service: "community-attachments-upload" })

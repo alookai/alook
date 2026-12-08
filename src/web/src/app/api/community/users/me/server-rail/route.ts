@@ -7,7 +7,7 @@ import {
   queries,
   serverRailCommitRequestSchema,
 } from "@alook/shared"
-import { broadcastToUserSafe } from "@/lib/community/fanout"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"

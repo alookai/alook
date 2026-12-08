@@ -7,7 +7,7 @@ import {
   createDiagnosticUploadQueryPort,
   createDiagnosticUploadService,
   type DiagnosticUploadResult,
-} from "@/lib/community/diagnostic-upload";
+} from "@/lib/community/server/diagnostic-upload.server";
 
 import { DIAGNOSTIC_GZIP_MAX_BYTES } from "@alook/shared";
 

@@ -3,8 +3,8 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { queries } from "@alook/shared"
-import { requireServerMember } from "@/lib/community/permissions"
-import { readCommunityServerChannelRows } from "@/lib/community/server-directory.server"
+import { requireServerMember } from "@/lib/community/server/permissions.server"
+import { readCommunityServerChannelRows } from "@/lib/community/server/server-directory.server"
 
 export const GET = withAuth(humanAuthPolicy, async (_req, ctx) => {
   const serverId = ctx.params?.id

@@ -20,10 +20,10 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   user: { getUserPublic: async () => ({ name: "Owner", discriminator: "0001" }) },
   communityServerSetup: { submitServerSetupRequest: (...args: unknown[]) => mocks.submit(...args), getServerSetupRequest: (...args: unknown[]) => mocks.get(...args), decideServerSetupRequest: (...args: unknown[]) => mocks.decide(...args) },
 }))
-vi.mock("@/lib/community/message-dispatcher", () => ({ dispatchCommittedMessage: (...args: unknown[]) => mocks.dispatch(...args) }))
-vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: (...args: unknown[]) => mocks.broadcast(...args) }))
-vi.mock("@/lib/community/server-setup.server", async () => ({
-  ...(await vi.importActual<typeof import("@/lib/community/server-setup.server")>("@/lib/community/server-setup.server")),
+vi.mock("@/lib/community/server/message-dispatcher.server", () => ({ dispatchCommittedMessage: (...args: unknown[]) => mocks.dispatch(...args) }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ broadcastToUserSafe: (...args: unknown[]) => mocks.broadcast(...args) }))
+vi.mock("@/lib/community/server/server-setup.server", async () => ({
+  ...(await vi.importActual<typeof import("@/lib/community/server/server-setup.server")>("@/lib/community/server/server-setup.server")),
   completeServerSetupApproval: (...args: unknown[]) => mocks.complete(...args),
 }))
 

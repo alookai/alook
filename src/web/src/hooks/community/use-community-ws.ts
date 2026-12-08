@@ -19,22 +19,22 @@ import {
   reconcileCommunityForeground,
   reconcileCommunityWsReconnect,
   reconcileFocusedCommunityMessages,
-} from "@/hooks/community/community-ws/reconnect"
+} from "@/lib/community/ws/reconnect"
 import {
   hasCachedServerStatusQueries,
   reconcileServerSwitchStatus,
-} from "@/hooks/community/community-ws/server-switch-reconciliation"
+} from "@/lib/community/ws/server-switch-reconciliation"
 import {
   dispatchCommunityWsEvent,
   dispatchCommunityWsEvents,
-} from "@/hooks/community/community-ws/registry"
-import { reconcileAccountReadState } from "@/hooks/community/community-ws/read-state-reconciliation"
+} from "@/lib/community/ws/registry"
+import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { resumeReadCoordinator } from "@/hooks/community/read-coordinator"
 import type {
   CommunityWsDispatchContext,
   CommunityWsSubscription,
   UseCommunityWsOptions,
-} from "@/hooks/community/community-ws/handler-context"
+} from "@/lib/community/ws/handler-context"
 import {
   COMMUNITY_CONTRACT_VERSION,
   COMMUNITY_FOCUS_SET_EVENT,
@@ -52,14 +52,14 @@ import {
 import {
   createCommunityWsConnectionStatusController,
   type CommunityWsConnectionStatusController,
-} from "@/hooks/community/community-ws/connection-status"
+} from "@/lib/community/ws/connection-status"
 import { ANALYTICS_CONSENT_CHANGE_EVENT } from "@/lib/analytics-consent"
 import { drainCommunityFunnelEvents, drainInvitedHumanJoined } from "@/lib/community/funnel-analytics"
 
 export type {
   CommunityWsSubscription,
   UseCommunityWsOptions,
-} from "@/hooks/community/community-ws/handler-context"
+} from "@/lib/community/ws/handler-context"
 
 function hasCommunityFunnelTrigger(events: readonly CommunityWsEvent[]) {
   return events.some((event) => event.type === "community:machine.status"

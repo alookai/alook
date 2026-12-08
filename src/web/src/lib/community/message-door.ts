@@ -1,12 +1,12 @@
 import type { Database } from "@alook/shared"
-import { resolveTargetForMember, type TargetResolution } from "./resolve-ref"
+import { resolveTargetForMember, type TargetResolution } from "./server/resolve-ref.server"
 import {
   requireMessageSurfaceAccess,
   requireMessageSurfaceCommunicationAccess,
   type MessageSurfaceAccess,
-} from "./permissions"
+} from "./server/permissions.server"
 import { requireMessageBearingSurface } from "./channel-write-guard"
-import { type MessageTarget } from "./message-handler"
+import { type MessageTarget } from "./server/message-handler.server"
 
 /**
  * Door result. Unlike `permissions.Result` (whose status is 401|403|404 — the

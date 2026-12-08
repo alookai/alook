@@ -7,7 +7,7 @@ const mocked = vi.hoisted(() => ({ getBilling: vi.fn(), getEffectivePlan: vi.fn(
 vi.mock("@alook/shared", () => ({ queries: { billing: mocked, user: mocked, communityBot: mocked } }))
 vi.mock("./catalog", () => ({ getCatalog: mocked.getCatalog }))
 vi.mock("@/lib/community/bot-push", () => ({ pushBotEventToMachine: mocked.push }))
-vi.mock("@/lib/community/fanout", () => ({ fanOutPresenceUpdate: mocked.presence }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ fanOutPresenceUpdate: mocked.presence }))
 import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/machine-disconnect"
 import { currentSubscription, notifyDeactivated, reconcileBilling } from "./reconcile"
 

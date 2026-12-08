@@ -3,7 +3,7 @@ import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { parseCommunityReactionDetailsRead, queries } from "@alook/shared"
-import { authorizeReaction } from "@/lib/community/reaction-access"
+import { authorizeReaction } from "@/lib/community/server/reaction-access.server"
 import { parseBoundedInt } from "@/lib/community/messages"
 import { canonicalUserImage } from "@/lib/community/storage"
 

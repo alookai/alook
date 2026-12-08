@@ -17,7 +17,7 @@ const mockFanOutToServerMembers = vi.fn()
 const mockResolveBotActor = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToServerMembers: (...a: unknown[]) => mockFanOutToServerMembers(...a),
 }))
 vi.mock("@/lib/middleware/community-agent-runner-auth", () => ({

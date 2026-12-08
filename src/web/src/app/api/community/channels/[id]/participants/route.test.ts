@@ -25,7 +25,7 @@ const {
 
 vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
-vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: mockBroadcastToUserSafe, fanOutToUsers: mockFanOutToUsers }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ broadcastToUserSafe: mockBroadcastToUserSafe, fanOutToUsers: mockFanOutToUsers }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityChannel: { resolveChannelAccessContext: mockResolveChannelAccessContext, getChannelForMember: mockGetChannelForMember },
   communityMembersResolver: { resolveChannelContentRecipientUserIds: mockResolveChannelContentRecipientUserIds, resolveScopeMemberUserIds: mockResolveScopeMemberUserIds },

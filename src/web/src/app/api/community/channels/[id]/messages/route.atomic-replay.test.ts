@@ -24,10 +24,10 @@ vi.mock("@/lib/middleware/community-agent-runner-auth", () => ({
   resolveOwnedBotActor: async () => ({ kind: "bot", actor: { botUserId: "author" } }),
 }))
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: true }) }))
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastToUserSafe: vi.fn(), fanOutToChannel: vi.fn(), fanOutToServerMembers: vi.fn(),
 }))
-vi.mock("@/lib/community/message-dispatcher", () => ({ dispatchCommittedMessage: vi.fn() }))
+vi.mock("@/lib/community/server/message-dispatcher.server", () => ({ dispatchCommittedMessage: vi.fn() }))
 vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return { ...actual, queries: { ...actual.queries,
@@ -54,9 +54,9 @@ vi.mock("@alook/shared", async () => {
 })
 
 import { POST } from "./route"
-import { sendAutomationMessage } from "@/lib/community/automation-message.server"
+import { sendAutomationMessage } from "@/lib/community/server/automation-message.server"
 import { queries } from "@alook/shared"
-import { dispatchCommittedMessage } from "@/lib/community/message-dispatcher"
+import { dispatchCommittedMessage } from "@/lib/community/server/message-dispatcher.server"
 
 describe("message HTTP route — concurrent nonce with real SQL writes", () => {
   beforeEach(() => {

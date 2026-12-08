@@ -4,7 +4,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
-import { toBotWebhookDelivery } from "@/lib/community/bot-webhook.server"
+import { toBotWebhookDelivery } from "@/lib/community/server/bot-webhook.server"
 
 export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const botId = ctx.params?.id as string

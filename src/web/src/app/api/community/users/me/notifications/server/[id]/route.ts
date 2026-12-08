@@ -5,7 +5,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { broadcastNotificationPolicyRevision, parseNotificationLevelBody } from "@/lib/middleware/route-guards"
-import { requireServerMember } from "@/lib/community/permissions"
+import { requireServerMember } from "@/lib/community/server/permissions.server"
 
 export const PUT = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const serverId = ctx.params?.id

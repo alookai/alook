@@ -13,7 +13,7 @@ import { useCommunityNavigationController } from "./use-community-navigation-con
 import { normalizeCommunityHref } from "@/lib/community/community-route"
 import { resolveCommunityLandingHref } from "@/lib/community/last-channel"
 import { disposeReadCoordinator, getLocalReadingPosition } from "@/hooks/community/read-coordinator"
-import { disposeAccountReadStateReconciliation } from "@/hooks/community/community-ws/read-state-reconciliation"
+import { disposeAccountReadStateReconciliation } from "@/lib/community/ws/read-state-reconciliation"
 
 const mocks = vi.hoisted(() => ({ load: vi.fn(), push: vi.fn(), replace: vi.fn(), memory: vi.fn(), dismiss: vi.fn(), snapshots: [] as unknown[], observedRows: new Set<Element>(), href: "/c/channels/old/old" }))
 vi.mock("next/navigation", () => ({

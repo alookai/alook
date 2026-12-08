@@ -26,7 +26,7 @@ import { tid } from "@/lib/community/testids"
 import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { useFriends } from "@/hooks/community/use-friends"
 import { useCommunityStore } from "@/stores/community"
-import { reconcileCommunityWsReconnect } from "@/hooks/community/community-ws/reconnect"
+import { reconcileCommunityWsReconnect } from "@/lib/community/ws/reconnect"
 
 beforeEach(resetCommunityWsHarness)
 afterEach(cleanupCommunityWsHarness)

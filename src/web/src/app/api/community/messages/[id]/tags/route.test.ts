@@ -14,10 +14,10 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityChannel: { getThreadChannelByParentMessage: (...args: unknown[]) => mockGetThread(...args) },
   communityMessageTag: { replaceMessageTags: (...args: unknown[]) => mockReplaceTags(...args), listTagsForMessage: (...args: unknown[]) => mockListTags(...args) },
 }))
-vi.mock("@/lib/community/permissions", () => ({
+vi.mock("@/lib/community/server/permissions.server", () => ({
   requireChannelAccess: (...args: unknown[]) => mockRequireChannelAccess(...args),
 }))
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToChannel: (...args: unknown[]) => mockFanOutToChannel(...args),
 }))
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())

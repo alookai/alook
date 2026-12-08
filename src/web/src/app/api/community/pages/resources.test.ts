@@ -6,7 +6,7 @@ vi.mock("@/lib/middleware/community-actor", () => ({
   communityActorPolicy: () => ({ resolve: async () => ({ context: { actor: mocks.actor, env: mocks.env } }) }),
   requireBot: (actor: { kind: string }) => actor.kind === "bot" ? { ok: true, bot: mocks.actor } : { ok: false, response: NextResponse.json({ error: "forbidden" }, { status: 403 }) },
 }))
-vi.mock("@/lib/community/page-publish.server", () => ({ registerPageArchive: (...args: unknown[]) => mocks.register(...args) }))
+vi.mock("@/lib/community/server/page-publish.server", () => ({ registerPageArchive: (...args: unknown[]) => mocks.register(...args) }))
 vi.mock("@alook/shared", async () => { const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared"); return { ...actual, queries: { ...actual.queries, communityPage: { listOwnedPages: (...args: unknown[]) => mocks.list(...args), getOwnedPage: (...args: unknown[]) => mocks.own(...args), deleteOwnedPage: (...args: unknown[]) => mocks.remove(...args) } } } })
 import { GET, POST } from "./route"
 import { DELETE } from "./[id]/route"

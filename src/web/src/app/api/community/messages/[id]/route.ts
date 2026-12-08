@@ -9,17 +9,17 @@ import {
   requireDMAccess,
   requireMessageSurfaceAccess,
   requireServerMember,
-} from "@/lib/community/permissions"
-import { resolveTargetForMember } from "@/lib/community/resolve-ref"
-import { isDmTarget } from "@/lib/community/message-handler"
+} from "@/lib/community/server/permissions.server"
+import { resolveTargetForMember } from "@/lib/community/server/resolve-ref.server"
+import { isDmTarget } from "@/lib/community/server/message-handler.server"
 import {
   broadcastDeliveriesSafe,
   fanOutToServerMembers,
   fanOutToUsers,
-} from "@/lib/community/fanout"
-import { readCommunityMessageResource, readCommunityMessageProfiles } from "@/lib/community/message-payload"
+} from "@/lib/community/server/fanout.server"
+import { readCommunityMessageResource, readCommunityMessageProfiles } from "@/lib/community/server/message-payload.server"
 import { CommunityMessageReadSchema, COMMUNITY_RESOURCE_CONTRACT_VERSION, type CommunityContract } from "@alook/shared"
-import { writeCommunityContractJSON } from "@/lib/community/read-contract"
+import { writeCommunityContractJSON } from "@/lib/community/server/read-contract.server"
 
 // A bot addresses by ref-in-query (`?ref=` + `?seq=`, the folded `resolve`
 // verb); the path `[id]` is then the `resolve` placeholder (a ref carries `/`

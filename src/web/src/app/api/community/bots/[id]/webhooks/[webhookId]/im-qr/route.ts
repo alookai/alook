@@ -8,7 +8,7 @@ import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import {
   fetchImQrStatusFromMachine,
   startImQrLoginOnMachine,
-} from "@/lib/community/bot-im.server"
+} from "@/lib/community/server/bot-im.server"
 
 export const POST = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const botId = ctx.params?.id as string

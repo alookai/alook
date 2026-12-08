@@ -4,7 +4,7 @@ import { NextRequest } from "next/server"
 
 const listChannelRefDirectoryForUser = vi.fn()
 const readResourceBundle = vi.fn()
-vi.mock("@/lib/community/attention-resources.server", () => ({ readCommunityResourceBundle: (...args: unknown[]) => readResourceBundle(...args) }))
+vi.mock("@/lib/community/server/attention-resources.server", () => ({ readCommunityResourceBundle: (...args: unknown[]) => readResourceBundle(...args) }))
 const db = { scoped: true }
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => db) }))

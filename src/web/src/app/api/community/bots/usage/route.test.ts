@@ -13,7 +13,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
 
 import { GET } from "./route"
-import { tokenUsageDayWindow } from "@/lib/community/bots.server"
+import { tokenUsageDayWindow } from "@/lib/community/server/bots.server"
 
 const ctx = { params: Promise.resolve({}) }
 const getReq = () => new NextRequest("http://localhost/api/community/bots/usage", { method: "GET" })

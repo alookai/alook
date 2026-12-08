@@ -47,7 +47,7 @@ import {
   newBotWebhookSigningSecret,
   newBotWebhookToken,
   resyncSystemPrivateInboxForBots,
-} from "@/lib/community/bot-webhook.server"
+} from "@/lib/community/server/bot-webhook.server"
 
 const migrationsDir = resolve(import.meta.dirname, "../../../../../../migrations")
 

@@ -12,7 +12,7 @@ import {
   type CommunityDmConversationItem,
 } from "@alook/shared"
 import { canonicalUserImage } from "@/lib/community/storage"
-import { serializeGroupDmConversation } from "@/lib/community/group-dm"
+import { serializeGroupDmConversation } from "@/lib/community/server/group-dm.server"
 
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   const db = getDb(ctx.env.DB)

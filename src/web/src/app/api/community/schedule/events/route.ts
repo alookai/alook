@@ -11,7 +11,7 @@ import { communityActorPolicy, requireBot } from "@/lib/middleware/community-act
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { withIdempotency } from "@/lib/middleware/idempotency"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { resolveMessageRefForBot } from "@/lib/community/resolve-message-ref"
+import { resolveMessageRefForBot } from "@/lib/community/server/resolve-message-ref.server"
 import {
   buildScheduleOccurrences,
   hydrateScheduleEvents,
@@ -22,7 +22,7 @@ import {
   scheduleOwnerUserId,
   syncOwnerScheduleAlarm,
   validateScheduleFields,
-} from "@/lib/community/schedule.server"
+} from "@/lib/community/server/schedule.server"
 
 export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {
   const db = getDb(ctx.env.DB)

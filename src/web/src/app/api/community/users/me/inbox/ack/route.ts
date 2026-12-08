@@ -4,9 +4,9 @@ import { NextResponse, type NextRequest } from "next/server"
 import { queries, withD1Retry, CommunityAgentAckRequestSchema, type CommunityCliAckResponse } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
-import { resolveTargetForMember } from "@/lib/community/resolve-ref"
-import { isDmTarget } from "@/lib/community/message-handler"
-import { requireChannelMember, requireDMAccess, requireMessageSurfaceAccess } from "@/lib/community/permissions"
+import { resolveTargetForMember } from "@/lib/community/server/resolve-ref.server"
+import { isDmTarget } from "@/lib/community/server/message-handler.server"
+import { requireChannelMember, requireDMAccess, requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 
 const ACK_CONCURRENCY = 8
 

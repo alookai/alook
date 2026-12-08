@@ -292,7 +292,7 @@ describe("canonical execution plan", () => {
     ["src/web/src/lib/analytics-consent.ts", false],
     ["CONTRIBUTING.md", false],
     ["src/web/src/app/api/community/billing/route.ts", true],
-    ["src/web/src/lib/community/server-directory.server.ts", true],
+    ["src/web/src/lib/community/server/server-directory.server.ts", true],
     ["src/web/migrations/9999_new.sql", true],
     ["src/shared/src/db/queries/community/inbox.ts", true],
     ["src/ws-do/src/ws-durable/provider-telemetry-persistence.ts", true],
@@ -306,7 +306,7 @@ describe("canonical execution plan", () => {
   it("includes both sides of path moves and retains forced full DB checks", () => {
     const moved = buildExecutionPlan([{
       status: "R100",
-      old_path: "src/web/src/lib/community/server-directory.server.ts",
+      old_path: "src/web/src/lib/community/server/server-directory.server.ts",
       path: "src/web/src/components/community/server-directory.ts",
     }])
     expect(moved.jobs.db_query_check).toBe(true)
@@ -329,7 +329,7 @@ describe("canonical execution plan", () => {
       consumers: ["04-dm.spec.ts", "07-invite.spec.ts"],
     },
     {
-      path: "src/web/src/hooks/community/community-ws/presence-machine-events.ts",
+      path: "src/web/src/lib/community/ws/presence-machine-events.ts",
       owner: "@alook/web",
       unitRoot: "src/web",
       consumers: ["07-invite.spec.ts", "30-bot-lifecycle-audit-modal.spec.ts"],
@@ -704,7 +704,7 @@ describe("canonical execution plan", () => {
     expect(integration.jobs.e2e).toBe(true)
     expect(integration.jobs.static_checks).toBe(false)
 
-    const webPageHtml = plan(["src/web/src/lib/community/public-page-html.server.ts"])
+    const webPageHtml = plan(["src/web/src/lib/community/server/public-page-html.server.ts"])
     expect(webPageHtml.suites.linux).toEqual(["page-host"])
     expect(webPageHtml.jobs.test_linux).toBe(true)
 
@@ -883,7 +883,7 @@ describe("coverage name-status contract", () => {
       "src/web/src/test/react-dom-harness.ts",
       "src/web/src/test/react-dom-setup.ts",
     ]
-    const product = "src/web/src/lib/community/message-dispatcher.ts"
+    const product = "src/web/src/lib/community/server/message-dispatcher.server.ts"
     const lookalike = "src/web/src/test/e2e-ui-helpers/session.ts"
     const result = plan([...fixtures, product, lookalike])
     expect(result.coverage.required_changed_files).toEqual([product, lookalike])
@@ -1456,7 +1456,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
       ],
     ],
     [
-      "src/web/src/lib/community/create-server.server.ts",
+      "src/web/src/lib/community/server/create-server.server.ts",
       [
         "scripts/ci/canonical-ref-contract.test.ts",
         "scripts/ci/community-architecture-contract.test.ts",

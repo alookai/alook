@@ -5,7 +5,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
-import { broadcastToUserSafe } from "@/lib/community/fanout"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 
 /**
  * POST /api/community/friends/[id]/owner-decision — body `{ decision }`. The

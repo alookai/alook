@@ -4,7 +4,7 @@ import { writeJSON } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
 import { serverIconUrl } from "@/lib/community/storage"
-import { createServerForUser } from "@/lib/community/create-server.server"
+import { createServerForUser } from "@/lib/community/server/create-server.server"
 import { withIdempotency } from "@/lib/middleware/idempotency"
 
 export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {

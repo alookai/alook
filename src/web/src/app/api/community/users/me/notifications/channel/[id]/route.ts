@@ -5,7 +5,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { broadcastNotificationPolicyRevision, parseNotificationLevelBody } from "@/lib/middleware/route-guards"
-import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
+import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 
 export const PUT = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const channelId = ctx.params?.id

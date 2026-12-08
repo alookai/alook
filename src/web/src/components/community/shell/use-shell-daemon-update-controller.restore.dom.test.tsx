@@ -11,7 +11,7 @@ import type { MachinesResponse, MachineSummary } from "@/hooks/community/use-mac
 import type { CommunityMachineSummary } from "@alook/shared"
 import { initialUserBarExtensionState, userBarExtensionReducer, type UserBarExtensionState } from "@/components/community/shell/user-bar-extension-state"
 import { daemonUpdateCollapseStorageKey, useShellDaemonUpdateController } from "./use-shell-daemon-update-controller"
-import { handleMachineUpdated } from "@/hooks/community/community-ws/presence-machine-events"
+import { handleMachineUpdated } from "@/lib/community/ws/presence-machine-events"
 const transport = vi.hoisted(() => ({ load: vi.fn() }))
 vi.mock("@/lib/api/client", async original => ({ ...await original<typeof import("@/lib/api/client")>(), apiFetch: (...args: unknown[]) => transport.load(...args) }))
 const machine: CommunityMachineSummary = { id: "machine-1", hostname: "fixture", displayName: "Fixture", platform: "darwin", arch: "arm64", osRelease: "26.0", daemonVersion: "0.1.34", status: "online", lastSeenAt: null, availableRuntimes: [], createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }

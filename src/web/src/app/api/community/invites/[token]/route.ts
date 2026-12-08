@@ -3,7 +3,7 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
 import { queries } from "@alook/shared"
-import { requireServerAdmin } from "@/lib/community/permissions"
+import { requireServerAdmin } from "@/lib/community/server/permissions.server"
 
 export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {
   const token = ctx.params?.token

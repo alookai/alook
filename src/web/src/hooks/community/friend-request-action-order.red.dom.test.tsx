@@ -18,12 +18,12 @@ import { apiFetch } from "@/lib/api/client"
 import type { PendingRequest } from "@/lib/community/models/people"
 import type { InboxFriendRequest } from "@/lib/community/models/inbox"
 import { useAcceptFriendRequest } from "./mutations/friends"
-import { handleFriendEvent as handleFriendEventLeaf } from "./community-ws/social-events"
+import { handleFriendEvent as handleFriendEventLeaf } from "@/lib/community/ws/social-events"
 import {
   runCommunityWsProjectionTransaction,
   type CommunityWsProjectionTransaction,
-} from "./community-ws/projection-transaction"
-import type { SocialEventContext } from "./community-ws/handler-context"
+} from "@/lib/community/ws/projection-transaction"
+import type { SocialEventContext } from "@/lib/community/ws/handler-context"
 import {
   friendsQueryFn,
   type FriendsResponse,

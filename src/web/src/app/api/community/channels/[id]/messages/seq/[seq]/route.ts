@@ -4,8 +4,8 @@ import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { queries } from "@alook/shared"
-import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
-import { resolveTargetForMember } from "@/lib/community/resolve-ref"
+import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
+import { resolveTargetForMember } from "@/lib/community/server/resolve-ref.server"
 
 // A bot addresses by ref-in-query (`?ref=`); the path `[id]` is then the
 // `resolve` placeholder (a ref carries `/` and can't sit in a path segment).

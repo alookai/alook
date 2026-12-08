@@ -11,11 +11,11 @@ const mockResolveChannelContentRecipientUserIds = vi.fn()
 const mockBroadcastToUserSafe = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastToUserSafe: (...args: unknown[]) => mockBroadcastToUserSafe(...args),
 }))
 
-vi.mock("@/lib/community/resolve-ref", () => ({
+vi.mock("@/lib/community/server/resolve-ref.server", () => ({
   resolveTargetForMember: (...a: unknown[]) => mockResolveTargetForMember(...a),
 }))
 

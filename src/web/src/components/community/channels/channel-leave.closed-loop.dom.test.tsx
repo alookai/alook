@@ -38,7 +38,7 @@ vi.mock("@/lib/middleware/community-actor", () => ({
   }),
 }))
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastToUserSafe: async (userId: string, event: Record<string, unknown>) => {
     await broadcastHook?.(userId, event)
   },

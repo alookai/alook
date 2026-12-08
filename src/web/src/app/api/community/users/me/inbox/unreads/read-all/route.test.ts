@@ -10,7 +10,7 @@ const { mockMarkAllServerChannelsRead, mockListVisibleChannelIds, mockBroadcastT
 
 vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb({ getPrimaryDb: mockGetPrimaryDb }))
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth())
-vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: mockBroadcastToUserSafe }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ broadcastToUserSafe: mockBroadcastToUserSafe }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityReadState: { markAllServerChannelsRead: mockMarkAllServerChannelsRead },
   communityChannel: { listVisibleChannelIdsForUser: mockListVisibleChannelIds },

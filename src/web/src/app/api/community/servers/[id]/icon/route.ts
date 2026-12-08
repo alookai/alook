@@ -7,15 +7,15 @@ import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { getConditionalMediaResponse } from "@/lib/community/r2-conditional-media"
 import { queries, WS_EVENTS, createLogger } from "@alook/shared"
-import { requireServerAdmin } from "@/lib/community/permissions"
-import { handleServerIconUpload } from "@/lib/community/upload"
+import { requireServerAdmin } from "@/lib/community/server/permissions.server"
+import { handleServerIconUpload } from "@/lib/community/server/upload.server"
 import { ATTACHMENT_PRIVATE_IMMUTABLE_CACHE, isOwnedServerIconKey, serverIconUrl } from "@/lib/community/storage"
-import { fanOutToServerMembers } from "@/lib/community/fanout"
+import { fanOutToServerMembers } from "@/lib/community/server/fanout.server"
 import {
   communityMediaCleanupErrorCategory,
   deleteCommunityMediaObjects,
   scheduleCommunityMediaCleanup,
-} from "@/lib/community/community-media-cleanup"
+} from "@/lib/community/server/community-media-cleanup.server"
 
 const log = createLogger({ service: "community-server-icon" })
 

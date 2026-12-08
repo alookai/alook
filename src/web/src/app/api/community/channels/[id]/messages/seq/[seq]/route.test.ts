@@ -8,7 +8,7 @@ const mockResolveTargetForMember = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})) }))
 
-vi.mock("@/lib/community/resolve-ref", () => ({
+vi.mock("@/lib/community/server/resolve-ref.server", () => ({
   resolveTargetForMember: (...a: unknown[]) => mockResolveTargetForMember(...a),
 }))
 

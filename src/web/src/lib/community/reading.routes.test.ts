@@ -6,7 +6,7 @@ import { BUSINESS_SCHEMA_VERSION, COMMUNITY_CONTRACT_HEADER } from "@alook/share
 const mocks = vi.hoisted(() => ({ db: {}, access: vi.fn(), channel: vi.fn(), friends: vi.fn(), resolve: vi.fn(), participants: vi.fn(), users: vi.fn(), members: vi.fn(),
   children: vi.fn(), threads: vi.fn(), openers: vi.fn(), first: vi.fn(), tags: vi.fn(), threadParticipants: vi.fn(), attachments: vi.fn(), reactions: vi.fn(), replies: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getDb: () => mocks.db, getPrimaryDb: () => mocks.db }))
-vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceAccess: mocks.access, requireChannelAccess: mocks.access }))
+vi.mock("@/lib/community/server/permissions.server", () => ({ requireMessageSurfaceAccess: mocks.access, requireChannelAccess: mocks.access }))
 vi.mock("@/lib/community/message-door", () => ({ resolveMessageTarget: mocks.resolve }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: async (request: NextRequest) => ({ context: { env: { DB: mocks.db }, userId: "viewer" } }) } }))
 vi.mock("@/lib/middleware/community-actor", () => ({ communityActorPolicy: () => ({ resolve: async (request: NextRequest) => ({ context: { env: { DB: mocks.db }, actor: request.headers.has("Authorization") ? { kind: "bot", userId: "bot" } : { kind: "human", userId: "viewer" } } }) }) }))

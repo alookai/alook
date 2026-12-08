@@ -24,12 +24,12 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityReaction: { addReaction: (...a: unknown[]) => mockAddReaction(...a), removeReaction: (...a: unknown[]) => mockRemoveReaction(...a) },
 }));
 
-vi.mock("@/lib/community/permissions", () => ({
+vi.mock("@/lib/community/server/permissions.server", () => ({
   requireMessageSurfaceAccess: (...a: unknown[]) => mockRequireSurfaceAccess(...a),
   requireMessageSurfaceCommunicationAccess: (...a: unknown[]) => mockRequireSurfaceAccess(...a),
 }));
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToChannel: (...a: unknown[]) => mockFanOutToChannel(...a),
   fanOutToDM: (...a: unknown[]) => mockFanOutToDM(...a),
 }));
@@ -37,7 +37,7 @@ vi.mock("@/lib/community/fanout", () => ({
 const mockGetMessageIdentityByChannelAndSeq = vi.fn();
 const mockResolveTargetForMember = vi.fn();
 
-vi.mock("@/lib/community/resolve-ref", () => ({
+vi.mock("@/lib/community/server/resolve-ref.server", () => ({
   resolveTargetForMember: (...a: unknown[]) => mockResolveTargetForMember(...a),
 }));
 

@@ -6,7 +6,7 @@ import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { communityKeys } from "@/lib/query-keys"
 import { shouldDehydrateCommunityQuery } from "@/lib/query-persister"
-import { handleBotPii } from "./community-ws/pii-events"
+import { handleBotPii } from "@/lib/community/ws/pii-events"
 import { useBotPii, type BotPiiState } from "./use-bot-pii"
 
 const apiFetch = vi.fn()

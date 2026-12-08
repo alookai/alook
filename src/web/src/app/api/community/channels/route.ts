@@ -9,7 +9,7 @@ import {
   createServerChannelForUser,
   createDmForUser,
   createThreadForUser,
-} from "@/lib/community/create-channels"
+} from "@/lib/community/server/create-channels.server"
 
 /**
  * Bot creation is denied before target resolution to prevent existence leaks.

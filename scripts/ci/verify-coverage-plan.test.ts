@@ -134,7 +134,7 @@ describe("verifyCoveragePlan", () => {
 
   it("permits an excluded E2E fixture without hiding missing product coverage", () => {
     const fixture = "src/web/src/test/e2e-ui/_fixtures/community-notification-requests.ts"
-    const product = "src/web/src/lib/community/message-dispatcher.ts"
+    const product = "src/web/src/lib/community/server/message-dispatcher.server.ts"
     const plan = buildExecutionPlan([
       { status: "A", path: fixture },
       { status: "M", path: product },

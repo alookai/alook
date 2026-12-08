@@ -8,7 +8,7 @@ import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle
 import { apiFetch, type ApiRequestOptions } from "@/lib/api/client"
 import { ApiError } from "@/lib/errors"
 import { communityKeys } from "@/lib/query-keys"
-import { reconcileAccountReadState } from "./community-ws/read-state-reconciliation"
+import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import {
   projectReadCoordinatorSnapshot as projectRegisteredReadCoordinatorSnapshot,
   registerReadCoordinatorSnapshotProjector,

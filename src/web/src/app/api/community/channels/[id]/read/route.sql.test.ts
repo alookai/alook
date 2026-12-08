@@ -6,7 +6,7 @@ import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
 const state = vi.hoisted(() => ({ db: null as unknown, broadcast: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => state.db }))
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "reader", email: "reader@example.test" }))
-vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: state.broadcast }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ broadcastToUserSafe: state.broadcast }))
 
 import { PUT } from "./route"
 

@@ -4,8 +4,8 @@ import { queries } from "@alook/shared"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON } from "@/lib/middleware/helpers"
-import { createBotForUser } from "@/lib/community/create-bot.server"
-import { readCommunityBots } from "@/lib/community/bots.server"
+import { createBotForUser } from "@/lib/community/server/create-bot.server"
+import { readCommunityBots } from "@/lib/community/server/bots.server"
 
 export const GET = withAuth(communityActorPolicy(), async (_req, ctx) => {
   if (ctx.actor.kind === "human") return writeJSON(await readCommunityBots(getDb(ctx.env.DB), ctx.actor.userId))

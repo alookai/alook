@@ -1,11 +1,11 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { readCommunityResourceBundle } from "@/lib/community/attention-resources.server"
+import { readCommunityResourceBundle } from "@/lib/community/server/attention-resources.server"
 import { NextResponse, type NextRequest } from "next/server"
 import { BUSINESS_SCHEMA_VERSION, CommunityAcceptedFriendsReadSchema, type CommunityAcceptedFriendsRead, queries, readOrStale } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { resolvePresence, toFriendCard } from "@/lib/community/friend-cards"
-import { requireServerMember } from "@/lib/community/permissions"
+import { requireServerMember } from "@/lib/community/server/permissions.server"
 import { writeError } from "@/lib/middleware/helpers"
 
 export const GET = withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {

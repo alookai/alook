@@ -16,7 +16,7 @@ vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api }))
 vi.mock("@/lib/auth-client", () => { const sessionSDK = { useSession: () => ({ data: { user: { id: "viewer" } }, isPending: false, error: null }) }; return { ...sessionSDK, currentSessionViewer: () => { const value = sessionSDK.useSession(); return !value || value.isPending || value.error ? undefined : value.data?.user.id ?? null } } })
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), replace: vi.fn() }) }))
 vi.mock("@tanstack/react-query-devtools", () => ({ ReactQueryDevtools: () => null }))
-vi.mock("@/hooks/community/community-ws/scope-eviction", async (original) => ({ ...await original<typeof import("@/hooks/community/community-ws/scope-eviction")>(), flushOwnerServerDeleteAfterSuccess: mocks.flushOwnerServerDeleteAfterSuccess }))
+vi.mock("@/lib/community/ws/scope-eviction", async (original) => ({ ...await original<typeof import("@/lib/community/ws/scope-eviction")>(), flushOwnerServerDeleteAfterSuccess: mocks.flushOwnerServerDeleteAfterSuccess }))
 type Callbacks = Parameters<typeof useDeleteServer>[0]
 async function setup(serverId: string, callbacks: Omit<Callbacks, "routeToken">) {
   let client!: QueryClient, current!: ReturnType<typeof useDeleteServer>, originalToken!: NonNullable<Callbacks["routeToken"]>

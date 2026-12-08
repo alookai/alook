@@ -10,7 +10,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityBot: { getBotOwnedBy: (...args: unknown[]) => getBotOwnedBy(...args) },
   communityNotificationSetting: { getServerSetting: vi.fn(), setServerLevel: (...args: unknown[]) => setServerLevel(...args) },
 }))
-vi.mock("@/lib/community/permissions", () => ({
+vi.mock("@/lib/community/server/permissions.server", () => ({
   requireServerMember: (...args: unknown[]) => requireServerMember(...args),
 }))
 vi.mock("@/lib/middleware/auth", () => ({

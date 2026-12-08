@@ -5,8 +5,8 @@ import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS } from "@alook/shared"
-import { fanOutToServerMembers } from "@/lib/community/fanout"
-import { requireServerAdmin } from "@/lib/community/permissions"
+import { fanOutToServerMembers } from "@/lib/community/server/fanout.server"
+import { requireServerAdmin } from "@/lib/community/server/permissions.server"
 
 export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const serverId = ctx.params?.id

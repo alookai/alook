@@ -8,7 +8,7 @@ import {
   type Database,
 } from "@alook/shared"
 import { communityWriteDb } from "../../../../../../../../shared/test/helpers/community-write-db"
-import { enrichMessages } from "@/lib/community/enrich-messages"
+import { enrichMessages } from "@/lib/community/server/enrich-messages.server"
 
 const background: Promise<unknown>[] = []
 vi.mock("@opennextjs/cloudflare", () => ({
@@ -35,13 +35,13 @@ vi.mock("@/lib/community/message-door", () => ({
   resolveMessageTarget: async () => ({ ok: true, value: { target: currentTarget } }),
 }))
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: async () => ({ allowed: true }) }))
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   broadcastToUserSafe: vi.fn(),
   fanOutToChannel: vi.fn(),
   fanOutToServerMembers: vi.fn(),
   fanOutToUsers: vi.fn(),
 }))
-vi.mock("@/lib/community/message-dispatcher", () => ({ dispatchCommittedMessage: vi.fn() }))
+vi.mock("@/lib/community/server/message-dispatcher.server", () => ({ dispatchCommittedMessage: vi.fn() }))
 
 function seedDb() {
   const created = communityWriteDb()

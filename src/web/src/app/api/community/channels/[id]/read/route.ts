@@ -1,13 +1,13 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { COMMUNITY_RESOURCE_CONTRACT_VERSION, communityReadSchemas } from "@alook/shared"
-import { writeCommunityContractJSON } from "@/lib/community/read-contract"
+import { writeCommunityContractJSON } from "@/lib/community/server/read-contract.server"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeError } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
 import { queries, WS_EVENTS, withD1Retry } from "@alook/shared"
-import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
-import { broadcastToUserSafe } from "@/lib/community/fanout"
+import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 
 /**
  * PUT /api/community/channels/:id/read

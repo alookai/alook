@@ -5,7 +5,7 @@ import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { queries } from "@alook/shared"
-import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
+import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 
 /**
  * Marks are keyed by the authenticated user and message. A supplied user id

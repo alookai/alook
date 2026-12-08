@@ -17,7 +17,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   user: { getUser: vi.fn() },
 }))
 
-vi.mock("@/lib/community/permissions", () => ({
+vi.mock("@/lib/community/server/permissions.server", () => ({
   requireNotBlocked: vi.fn(),
 }))
 

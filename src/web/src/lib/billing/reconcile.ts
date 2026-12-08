@@ -3,7 +3,7 @@ import type Stripe from "stripe"
 import { assertStripeMode, BillingError, stripeId } from "./client"
 import { getCatalog } from "./catalog"
 import { pushBotEventToMachine } from "@/lib/community/bot-push"
-import { fanOutPresenceUpdate } from "@/lib/community/fanout"
+import { fanOutPresenceUpdate } from "@/lib/community/server/fanout.server"
 import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/machine-disconnect"
 import { broadcastToUser } from "@/lib/broadcast"
 

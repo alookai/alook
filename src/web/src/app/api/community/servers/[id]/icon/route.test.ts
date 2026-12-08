@@ -53,11 +53,11 @@ vi.mock("@alook/shared", async () => {
   }
 })
 
-vi.mock("@/lib/community/upload", () => ({
+vi.mock("@/lib/community/server/upload.server", () => ({
   handleServerIconUpload: (...a: unknown[]) => mockHandleServerIconUpload(...a),
 }))
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToServerMembers: (...args: unknown[]) => mockFanOut(...args),
 }))
 

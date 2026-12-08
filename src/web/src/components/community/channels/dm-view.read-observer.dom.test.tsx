@@ -25,7 +25,7 @@ vi.mock("@/hooks/community/use-community-ws", () => ({
   communityWsSendTyping: vi.fn(),
   communityWsEndTyping: vi.fn(),
 }))
-vi.mock("@/hooks/community/community-ws/read-state-reconciliation", () => ({
+vi.mock("@/lib/community/ws/read-state-reconciliation", () => ({
   reconcileAccountReadState: vi.fn(() => Promise.resolve()),
 }))
 vi.mock("@/hooks/community/use-account-attention", () => ({

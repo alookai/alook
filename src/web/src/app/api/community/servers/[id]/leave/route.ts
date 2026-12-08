@@ -1,11 +1,11 @@
-import { publishServerMemberLeaves } from "@/lib/community/fanout"
+import { publishServerMemberLeaves } from "@/lib/community/server/fanout.server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
 import { queries, isServerOwner, parseNameAndTag } from "@alook/shared"
 
-import { requireServerMember } from "@/lib/community/permissions"
+import { requireServerMember } from "@/lib/community/server/permissions.server"
 
 const REF_PLACEHOLDER_ID = "resolve"
 

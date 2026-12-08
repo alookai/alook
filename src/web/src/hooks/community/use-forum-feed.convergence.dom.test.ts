@@ -10,8 +10,8 @@ import { communityKeys } from "@/lib/query-keys"
 import { forumConversationEntryFixture } from "@/test/conversation-entry-fixtures"
 import { conversationEntryOptions, publishConversationEntry } from "@/lib/community/conversation-entry"
 import { captureCommunityLiveSnapshotToken, publishCommunityForumFeed } from "@/lib/community-db/sync"
-import { handleChildChannelCreate } from "./community-ws/structure-tree-events"
-import { runCommunityWsProjectionTransaction } from "./community-ws/projection-transaction"
+import { handleChildChannelCreate } from "@/lib/community/ws/structure-tree-events"
+import { runCommunityWsProjectionTransaction } from "@/lib/community/ws/projection-transaction"
 
 const apiFetchMock = vi.fn()
 const useForumTagsMock = vi.fn(() => ({

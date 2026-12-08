@@ -1,5 +1,5 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { readCommunityResourceBundle } from "@/lib/community/attention-resources.server"
+import { readCommunityResourceBundle } from "@/lib/community/server/attention-resources.server"
 import { queries } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"

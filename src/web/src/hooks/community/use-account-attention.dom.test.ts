@@ -8,7 +8,7 @@ import { act, renderHook, waitFor } from "@/test/react-dom-harness"
 import { CommunityDbProvider } from "@/lib/community-db/projections"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { accountAttentionMatchesReadState, scheduleAccountAttentionReconcile, useAccountAttention, useAccountAttentionProjection } from "./use-account-attention"
-import { reconcileAccountReadState, useAccountReadState } from "./community-ws/read-state-reconciliation"
+import { reconcileAccountReadState, useAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { communityKeys } from "@/lib/query-keys"
 
 const apiFetchMock = vi.fn()

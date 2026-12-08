@@ -13,7 +13,7 @@ import { installMessageScrollFixture, resize, restoreMessageScrollFixture, scrol
 import { MessageList } from "./message-list"
 import { captureCommunityLiveSnapshotToken, ingestMessages, publishAccountAttentionSnapshot } from "@/lib/community-db/sync"
 import { resourceBundleFixture } from "@/test/community-resource-fixtures"
-import { dispatchCommunityWsEvent } from "@/hooks/community/community-ws/registry"
+import { dispatchCommunityWsEvent } from "@/lib/community/ws/registry"
 
 const load = vi.hoisted(() => vi.fn())
 const rowBoundary = vi.hoisted(() => ({ real: false }))

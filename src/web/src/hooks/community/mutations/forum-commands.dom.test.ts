@@ -17,7 +17,7 @@ import { mapForumFeedPages } from "../use-forum-feed"
 import { useForumTags } from "../use-channel-panels"
 import { normalizeThreadResources, forumFeedWindow, forumFeedMatchesTags, type ForumFeedPage, type ForumFeedTransportPage } from "@/lib/community/forum-feed-window"
 import { getForumSidebarBase } from "../use-forum-sidebar-threads"
-import { applyForumPostUnitClientEffects } from "../community-ws/channel-scope-projection"
+import { applyForumPostUnitClientEffects } from "@/lib/community/ws/channel-scope-projection"
 import { useCreateForumThread, useUpdatePostTags, useDeleteForumThread } from "./forum"
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(), clearLastChannel: vi.fn() }))

@@ -3,11 +3,11 @@ import { NextRequest } from "next/server"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getPrimaryDb } from "@/lib/db"
-import { resolveMessageRefForBot } from "@/lib/community/resolve-message-ref"
+import { resolveMessageRefForBot } from "@/lib/community/server/resolve-message-ref.server"
 import {
   removeReactionForActor,
   setReactionForActor,
-} from "@/lib/community/reaction-operations"
+} from "@/lib/community/server/reaction-operations.server"
 
 // A bot addresses by ref-in-body (`{ channel, seq }`, the folded `reactAdd`
 // verb); the path `[id]` is then the `resolve` placeholder (a ref carries `/`

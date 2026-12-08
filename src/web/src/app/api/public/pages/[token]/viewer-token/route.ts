@@ -2,7 +2,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { AlookPagePublicTokenSchema, queries } from "@alook/shared"
 import { NextResponse, type NextRequest } from "next/server"
 import { getPrimaryDb } from "@/lib/db"
-import { issuePublicPageViewer, pageHostOrigin } from "@/lib/community/page-viewer.server"
+import { issuePublicPageViewer, pageHostOrigin } from "@/lib/community/server/page-viewer.server"
 import { checkRateLimit } from "@/lib/rate-limit"
 
 const headers = {

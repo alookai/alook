@@ -22,7 +22,7 @@ import {
 } from "@/contexts/community/current-user"
 import { useCommunityWs } from "@/hooks/community/use-community-ws"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
-import { useAccountReadState } from "@/hooks/community/community-ws/read-state-reconciliation"
+import { useAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { useAccountAttention } from "@/hooks/community/use-account-attention"
 import { PerfTraceBootstrap } from "@/components/perf/perf-trace-bootstrap"
 import { CommunityOnboardingForm } from "@/components/community/onboarding/community-onboarding-form"

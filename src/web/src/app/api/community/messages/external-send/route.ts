@@ -10,7 +10,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"
-import { authorizeAttachment } from "@/lib/community/attachment-authorization"
+import { authorizeAttachment } from "@/lib/community/server/attachment-authorization.server"
 import {
   decryptOutboundImCreds,
   sendFeishuAttachments,
@@ -21,7 +21,7 @@ import {
   sendTelegramMessage,
   type CloudImReplyTarget,
   type ImOutboundAttachment,
-} from "@/lib/community/bot-im.server"
+} from "@/lib/community/server/bot-im.server"
 
 function summarizeReply(text: string, attachmentFilenames: readonly string[]): string {
   const collapsed = text.replace(/\s+/g, " ").trim()

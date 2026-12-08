@@ -3,7 +3,7 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { parseCommunityServerMembersRead, queries, MAX_MEMBERS_PAGE_SIZE } from "@alook/shared"
-import { requireChannelAccess, requireServerMember } from "@/lib/community/permissions"
+import { requireChannelAccess, requireServerMember } from "@/lib/community/server/permissions.server"
 import { parseBoundedInt } from "@/lib/community/messages"
 import { mapMemberForApi } from "@/lib/community/member-payload"
 import {

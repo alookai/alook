@@ -4,7 +4,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { queries, ROLES, WS_EVENTS, isUniqueConstraintError } from "@alook/shared"
 import type { CommunityMemberJoin } from "@alook/shared"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
-import { fanOutToServerMembers, broadcastToUserSafe } from "@/lib/community/fanout"
+import { fanOutToServerMembers, broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 import { canonicalUserImage } from "@/lib/community/storage"
 
 /**

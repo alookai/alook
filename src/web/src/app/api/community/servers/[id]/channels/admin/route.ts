@@ -4,7 +4,7 @@ import { queries } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
-import { requireServerAdmin } from "@/lib/community/permissions"
+import { requireServerAdmin } from "@/lib/community/server/permissions.server"
 
 const headers = { "Cache-Control": "private, no-store" }
 

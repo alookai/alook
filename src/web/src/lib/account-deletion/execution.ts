@@ -1,7 +1,7 @@
 import { createLogger, queries, WS_EVENTS, type Database } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { pushBotEventToMachine } from "@/lib/community/bot-push"
-import { fanOutToUsers, broadcastToUserSafe } from "@/lib/community/fanout"
+import { fanOutToUsers, broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 import { forceCloseCommunityMachinesByDoNames } from "@/lib/community/machine-disconnect"
 import { closeAccountBilling } from "@/lib/billing/service"
 import { deleteAccountStorage } from "./storage"

@@ -10,7 +10,7 @@ import { createIdbPersister, PERSIST_BUSTER, PERSIST_CACHE_PREFIX } from "@/lib/
 import { QueryProvider } from "@/app/c/query-provider"
 import { CommunityRestoreBoundary } from "@/components/community/shell/community-restore-bootstrap"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
-import { dispatchCommunityWsEvents } from "@/hooks/community/community-ws/registry"
+import { dispatchCommunityWsEvents } from "@/lib/community/ws/registry"
 import { writeCommunityCollectionRows } from "@/lib/community-db/write"
 import { useDmMessages } from "@/hooks/community/use-messages"
 import { communityKeys } from "@/lib/query-keys"

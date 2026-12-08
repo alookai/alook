@@ -14,9 +14,9 @@ import {
   slugify,
   isReservedServerName,
 } from "@alook/shared"
-import { broadcastDeliveriesSafe, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/fanout"
-import { requireServerAdmin } from "@/lib/community/permissions"
-import { scheduleCommunityMediaCleanup } from "@/lib/community/community-media-cleanup"
+import { broadcastDeliveriesSafe, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
+import { requireServerAdmin } from "@/lib/community/server/permissions.server"
+import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
 import { isOwnedServerIconKey } from "@/lib/community/storage"
 
 export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {

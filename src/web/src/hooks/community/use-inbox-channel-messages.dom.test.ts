@@ -19,7 +19,7 @@ import { flushPendingReadIntents, getLocalReadingPosition, registerReadSurface, 
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(), reconcile: vi.fn() }))
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => mocks.api(...args) }))
-vi.mock("./community-ws/read-state-reconciliation", () => ({ reconcileAccountReadState: (...args: unknown[]) => mocks.reconcile(...args) }))
+vi.mock("@/lib/community/ws/read-state-reconciliation", () => ({ reconcileAccountReadState: (...args: unknown[]) => mocks.reconcile(...args) }))
 beforeEach(() => { mocks.api.mockReset(); mocks.reconcile.mockReset().mockResolvedValue(undefined) })
 
 async function setup() {

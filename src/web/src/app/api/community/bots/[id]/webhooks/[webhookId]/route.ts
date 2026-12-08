@@ -18,7 +18,7 @@ import {
   newBotWebhookSigningSecret,
   newBotWebhookToken,
   toBotWebhookSummary,
-} from "@/lib/community/bot-webhook.server"
+} from "@/lib/community/server/bot-webhook.server"
 import {
   decryptOutboundImCreds,
   deleteTelegramWebhook,
@@ -28,7 +28,7 @@ import {
   pushImConfigSyncToMachine,
   registerTelegramWebhook,
   type OutboundImCreds,
-} from "@/lib/community/bot-im.server"
+} from "@/lib/community/server/bot-im.server"
 
 export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   const botId = ctx.params?.id as string

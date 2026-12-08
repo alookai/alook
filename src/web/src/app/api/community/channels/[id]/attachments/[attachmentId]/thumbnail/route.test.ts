@@ -5,7 +5,7 @@ const mockAuthorizeAttachment = vi.fn()
 const mockR2Get = vi.fn()
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => ({})) }))
-vi.mock("@/lib/community/attachment-authorization", () => ({
+vi.mock("@/lib/community/server/attachment-authorization.server", () => ({
   authorizeAttachment: (...args: unknown[]) => mockAuthorizeAttachment(...args),
 }))
 vi.mock("@/lib/middleware/community-actor", () => ({

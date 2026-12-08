@@ -33,7 +33,7 @@ vi.mock("@/lib/community/machine-disconnect", () => ({
     mockForceCloseCommunityMachinesByDoNames(...args),
 }))
 
-vi.mock("@/lib/community/fanout", () => ({
+vi.mock("@/lib/community/server/fanout.server", () => ({
   fanOutToServerMembers: (...args: unknown[]) => mockFanOutToServerMembers(...args),
   broadcastToUserSafe: (...args: unknown[]) => mockBroadcastToUserSafe(...args),
 }))

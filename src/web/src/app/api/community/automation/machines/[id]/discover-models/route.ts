@@ -1,6 +1,6 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { automationPolicy } from "@/lib/automation"
-import { discoverRuntimeModels, discoveryFailure } from "@/lib/community/discover-models.server"
+import { discoverRuntimeModels, discoveryFailure } from "@/lib/community/server/discover-models.server"
 import { projectModelOptions } from "@alook/shared"
 import { writeJSON } from "@/lib/middleware/helpers"
 

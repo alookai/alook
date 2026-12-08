@@ -1,13 +1,13 @@
 import { withAuth } from "@/lib/middleware/auth-policy"
-import { readCommunityResourceBundle } from "@/lib/community/attention-resources.server"
+import { readCommunityResourceBundle } from "@/lib/community/server/attention-resources.server"
 import { NextRequest } from "next/server"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import { queries, isUniqueConstraintError, WS_EVENTS } from "@alook/shared"
-import { fanOutToChannel } from "@/lib/community/fanout"
-import { requireChannelMember, requireServerAdmin } from "@/lib/community/permissions"
+import { fanOutToChannel } from "@/lib/community/server/fanout.server"
+import { requireChannelMember, requireServerAdmin } from "@/lib/community/server/permissions.server"
 import { requirePinnableSurface } from "@/lib/community/channel-write-guard"
 
 export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {

@@ -11,9 +11,9 @@ vi.mock("@alook/shared", async () => {
   const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared")
   return { ...actual, queries: { ...actual.queries, user: { ...actual.queries.user, getUserPublic: async () => ({ name: "Owner", discriminator: "0001" }) }, communityBotCreation: { ...actual.queries.communityBotCreation, submitCreationRequest: (...args: unknown[]) => mocks.submit(...args), getCreationRequest: (...args: unknown[]) => mocks.get(...args), decideCreationRequest: (...args: unknown[]) => mocks.decide(...args) } } }
 })
-vi.mock("@/lib/community/message-dispatcher", () => ({ dispatchCommittedMessage: (...args: unknown[]) => mocks.dispatch(...args) }))
-vi.mock("@/lib/community/fanout", () => ({ broadcastToUserSafe: (...args: unknown[]) => mocks.broadcast(...args) }))
-vi.mock("@/lib/community/bot-creation.server", async () => ({ ...await vi.importActual<typeof import("@/lib/community/bot-creation.server")>("@/lib/community/bot-creation.server"), completeBotCreation: (...args: unknown[]) => mocks.complete(...args) }))
+vi.mock("@/lib/community/server/message-dispatcher.server", () => ({ dispatchCommittedMessage: (...args: unknown[]) => mocks.dispatch(...args) }))
+vi.mock("@/lib/community/server/fanout.server", () => ({ broadcastToUserSafe: (...args: unknown[]) => mocks.broadcast(...args) }))
+vi.mock("@/lib/community/server/bot-creation.server", async () => ({ ...await vi.importActual<typeof import("@/lib/community/server/bot-creation.server")>("@/lib/community/server/bot-creation.server"), completeBotCreation: (...args: unknown[]) => mocks.complete(...args) }))
 import { POST } from "./route"
 import { PATCH } from "./[id]/route"
 import { BotCreationError } from "@alook/shared"

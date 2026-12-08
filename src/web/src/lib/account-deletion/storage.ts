@@ -1,5 +1,5 @@
 import type { queries } from "@alook/shared"
-import { deleteCommunityMediaObjects } from "@/lib/community/community-media-cleanup"
+import { deleteCommunityMediaObjects } from "@/lib/community/server/community-media-cleanup.server"
 
 type Snapshot = queries.accountDeletion.AccountDeletionSnapshot
 type DeletionBucket = Pick<R2Bucket, "delete" | "list">

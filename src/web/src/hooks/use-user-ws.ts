@@ -16,7 +16,7 @@ import {
 } from "@alook/shared"
 import {
   type CommunityWsLifecycleRecoveryTrigger,
-} from "@/lib/community/ws-connection-types"
+} from "@/lib/community/ws/ws-connection-types"
 import { isLocalServiceEnvironment, WS_DO_PORT_DEFAULT } from "@/lib/utils"
 import { websocketUrl } from "@/lib/websocket-url"
 import { authClient } from "@/lib/auth-client"

@@ -25,7 +25,7 @@ vi.mock("@/lib/api/client", () => ({
   apiFetch: (...args: unknown[]) => apiFetch(...args),
 }))
 
-vi.mock("./community-ws/read-state-reconciliation", () => ({
+vi.mock("@/lib/community/ws/read-state-reconciliation", () => ({
   reconcileAccountReadState: (...args: unknown[]) => reconcileAccountReadState(...args),
 }))
 

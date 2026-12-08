@@ -644,7 +644,7 @@ const CANONICAL_REF_PARSER_ALLOWLIST = new Set([
   "src/shared/src/community/cli-contract.ts",
   "src/shared/src/lib/chat-syntax-plugin.ts",
   "src/web/src/lib/community/channel-ref.ts",
-  "src/web/src/lib/community/resolve-ref.ts",
+  "src/web/src/lib/community/server/resolve-ref.server.ts",
 ]);
 
 const MSG_QUERY_PARAM_RE = /(?:^|[?&])msg=/;

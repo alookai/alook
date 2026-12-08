@@ -37,7 +37,7 @@ import {
   patchForumSidebarActivityExact,
 } from "@/hooks/community/use-forum-sidebar-threads"
 import { isBlocked } from "@alook/shared"
-import { reconcileAccountReadState } from "@/hooks/community/community-ws/read-state-reconciliation"
+import { reconcileAccountReadState } from "@/lib/community/ws/read-state-reconciliation"
 import { reconcileAccountAttention } from "@/hooks/community/use-account-attention"
 import {
   clearNativeSystemNotificationsForViewer,

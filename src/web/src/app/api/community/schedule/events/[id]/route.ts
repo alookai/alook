@@ -4,8 +4,8 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { requireMessageSurfaceAccess } from "@/lib/community/permissions"
-import { resolveMessageRefForBot } from "@/lib/community/resolve-message-ref"
+import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
+import { resolveMessageRefForBot } from "@/lib/community/server/resolve-message-ref.server"
 import {
   hydrateScheduleEvents,
   listHouseholdCreators,
@@ -13,7 +13,7 @@ import {
   scheduleOwnerUserId,
   syncOwnerScheduleAlarm,
   validateScheduleFields,
-} from "@/lib/community/schedule.server"
+} from "@/lib/community/server/schedule.server"
 
 export const GET = withAuth(communityActorPolicy(), async (_req: NextRequest, ctx) => {
   const eventId = ctx.params?.id?.trim()

@@ -2,7 +2,7 @@ import { NextRequest } from "next/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 const m = vi.hoisted(() => ({ db: {}, resolve: vi.fn() }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => m.db }))
-vi.mock("@/lib/community/channel-ref-target", () => ({ resolveChannelRefTarget: m.resolve }))
+vi.mock("@/lib/community/server/channel-ref-target.server", () => ({ resolveChannelRefTarget: m.resolve }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: async (request: NextRequest) => ({ context: { env: { DB: {} } as Env, userId: "viewer", email: "viewer@example.test" } }) } }))
 import { GET } from "./route"
 beforeEach(() => { m.resolve.mockReset() })

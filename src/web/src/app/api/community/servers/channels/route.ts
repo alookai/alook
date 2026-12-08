@@ -5,7 +5,7 @@ import type { CommunityCliChannelGroup as ChannelGroup } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { serverIconUrl } from "@/lib/community/storage"
-import { buildGroupDmChannelGroups, buildServerChannelGroups } from "@/lib/community/list-channels"
+import { buildGroupDmChannelGroups, buildServerChannelGroups } from "@/lib/community/server/list-channels.server"
 
 /**
  * The bot aggregate includes joined servers, their visible channels, and

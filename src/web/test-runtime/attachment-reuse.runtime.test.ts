@@ -2,7 +2,7 @@
 import { env } from "cloudflare:workers"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { queries, createDb } from "@alook/shared"
-import { handleAttachmentUpload } from "../src/lib/community/upload"
+import { handleAttachmentUpload } from "../src/lib/community/server/upload.server"
 import { collectAttachmentObjects } from "../scripts/attachment-maintenance"
 import { structuredJpegFixture } from "../src/test/fixtures/media"
 import type { NextRequest } from "next/server"

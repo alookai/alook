@@ -30,7 +30,7 @@ vi.mock("@alook/shared", async () => {
     })),
   }
 })
-vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceAccess: async (_db: unknown, channelId: string) => ({ ok: true, value: { channel: channelResourceFixture({ id: channelId, serverId: null, type: "dm", name: null }) } }) }))
+vi.mock("@/lib/community/server/permissions.server", () => ({ requireMessageSurfaceAccess: async (_db: unknown, channelId: string) => ({ ok: true, value: { channel: channelResourceFixture({ id: channelId, serverId: null, type: "dm", name: null }) } }) }))
 vi.mock("@/lib/middleware/auth", () => ({
   humanAuthPolicy: { resolve: async (request: any) => ({ context: {
     env: { DB: { binding: "d1" } },

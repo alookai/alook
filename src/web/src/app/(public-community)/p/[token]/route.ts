@@ -2,12 +2,12 @@ import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { AlookPagePublicTokenSchema, queries } from "@alook/shared"
 import type { NextRequest } from "next/server"
 import { getDb } from "@/lib/db"
-import { issuePublicPageViewer, pageHostOrigin } from "@/lib/community/page-viewer.server"
+import { issuePublicPageViewer, pageHostOrigin } from "@/lib/community/server/page-viewer.server"
 import {
   renderPublicPageRateLimitedResponse,
   renderPublicPageResponse,
   renderPublicPageUnavailableResponse,
-} from "@/lib/community/public-page-html.server"
+} from "@/lib/community/server/public-page-html.server"
 import { checkRateLimit } from "@/lib/rate-limit"
 
 function clientIp(req: NextRequest): string {

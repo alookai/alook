@@ -80,7 +80,7 @@ vi.mock("@alook/shared", async () => {
 
 const mockHandleAttachmentUpload = vi.fn()
 const mockRunAttachmentUpload = vi.fn()
-vi.mock("@/lib/community/upload", () => ({
+vi.mock("@/lib/community/server/upload.server", () => ({
   handleAttachmentUpload: (...a: unknown[]) => mockHandleAttachmentUpload(...a),
   runAttachmentUpload: (...a: unknown[]) => mockRunAttachmentUpload(...a),
 }))

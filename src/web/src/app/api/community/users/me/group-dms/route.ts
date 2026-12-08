@@ -5,13 +5,13 @@ import { writeError, writeJSON } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
 import { MAX_GROUP_DM_MEMBERS, WS_EVENTS, queries } from "@alook/shared"
-import { broadcastToUserSafe } from "@/lib/community/fanout"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 import {
   parseGroupDmName,
   postGroupDmSystemMessage,
   serializeGroupDmConversation,
   validateGroupDmInvitees,
-} from "@/lib/community/group-dm"
+} from "@/lib/community/server/group-dm.server"
 
 export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ctx) => {
   const rejected = rejectBot(ctx.actor)

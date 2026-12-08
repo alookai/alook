@@ -9,7 +9,7 @@ const { mockRequireMessageSurfaceAccess, mockGetMessagesByIdsInScope, mockListTa
 
 vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockRouteDb())
 vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-harness")).mockHumanAuth({ userId: "user_1" }))
-vi.mock("@/lib/community/permissions", () => ({ requireMessageSurfaceAccess: mockRequireMessageSurfaceAccess }))
+vi.mock("@/lib/community/server/permissions.server", () => ({ requireMessageSurfaceAccess: mockRequireMessageSurfaceAccess }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMessage: { getMessagesByIdsInScope: mockGetMessagesByIdsInScope },
   communityMessageTag: { listTagsForMessages: mockListTagsForMessages },

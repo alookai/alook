@@ -12,7 +12,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   communityBot: { getBotOwnedBy: (...args: unknown[]) => getBotOwnedBy(...args) },
   communityNotificationSetting: { getChannelSetting: (...args: unknown[]) => getChannelSetting(...args), setChannelLevel: (...args: unknown[]) => setChannelLevel(...args), removeChannelOverride: (...args: unknown[]) => removeChannelOverride(...args) },
 }))
-vi.mock("@/lib/community/permissions", () => ({
+vi.mock("@/lib/community/server/permissions.server", () => ({
   requireMessageSurfaceAccess: (...args: unknown[]) => requireMessageSurfaceAccess(...args),
 }))
 vi.mock("@/lib/middleware/auth", () => ({

@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
-import { scanMutationReadSessionSites } from "./d1-mutation-primary-session-contract"
+import {
+  READ_ONLY_BROADCAST_SERVER_HELPERS,
+  scanMutationReadSessionSites,
+} from "./d1-mutation-primary-session-contract"
 
 const root = resolve(import.meta.dirname, "../..")
 
@@ -35,6 +39,30 @@ describe("D1 mutation primary-session contract", () => {
     const actual = sites.map((site) => site.key)
     const expected = Object.keys(NON_D1_WRITE_MUTATION_ALLOWLIST).sort()
     expect(actual).toEqual(expected)
+  })
+
+  it("keeps read-only broadcast server helper exemptions strictly read-only", () => {
+    expect([...READ_ONLY_BROADCAST_SERVER_HELPERS]).toEqual([
+      "src/web/src/lib/community/server/fanout.server.ts",
+    ])
+    const fanoutSource = readFileSync(
+      resolve(root, "src/web/src/lib/community/server/fanout.server.ts"),
+      "utf8",
+    )
+    const queryCalls = [...fanoutSource.matchAll(/\bqueries\.([A-Za-z0-9_]+\.[A-Za-z0-9_]+)\s*\(/g)]
+      .map((match) => match[1])
+      .sort()
+    expect(queryCalls).toEqual([
+      "communityChannel.listChannelMemberUserIds",
+      "communityDm.getDM",
+      "communityDm.listDmPeerUserIds",
+      "communityDm.listGroupDmPeerUserIds",
+      "communityFriendship.getFriendUserIds",
+      "communityMember.getCoMemberUserIds",
+      "communityMember.listMemberUserIds",
+      "communityMembersResolver.resolveChannelContentRecipientUserIds",
+    ])
+    expect(fanoutSource).not.toMatch(/\b(insert|update|delete|batch|exec|prepare)\s*\(/)
   })
 
   it("flags direct getDb(), aliased imports, namespace imports, and raw first-unconstrained sessions in mutation handlers", () => {
@@ -72,12 +100,12 @@ describe("D1 mutation primary-session contract", () => {
         async function handleDelete(ctx: any) { return authorize(ctx.env) }
         export { handleDelete as DELETE }
       `,
-      "src/web/src/lib/community/fake-create.server.ts": `
+      "src/web/src/lib/community/server/fake-create.server.ts": `
         import { getDb } from "@/lib/db"
         export async function createThing(ctx: any) { return getDb(ctx.env.DB) }
       `,
       "src/web/src/app/api/test/server-helper/route.ts": `
-        import { createThing } from "@/lib/community/fake-create.server"
+        import { createThing } from "@/lib/community/server/fake-create.server"
         export const POST = async (ctx: any) => createThing(ctx)
       `,
     })
@@ -89,7 +117,7 @@ describe("D1 mutation primary-session contract", () => {
       },
       {
         key: "src/web/src/app/api/test/server-helper/route.ts:POST",
-        sourceFile: "src/web/src/lib/community/fake-create.server.ts",
+        sourceFile: "src/web/src/lib/community/server/fake-create.server.ts",
       },
     ])
   })
@@ -131,13 +159,13 @@ describe("D1 mutation primary-session contract", () => {
 
   it("allows GET handlers to keep getDb() alongside getPrimaryDb() mutations and ignores type-only typeof getDb", () => {
     const sites = scanMutationReadSessionSites(root, {
-      "src/web/src/lib/community/fake-read.server.ts": `
+      "src/web/src/lib/community/server/fake-read.server.ts": `
         import { getDb } from "@/lib/db"
         export async function readThing(ctx: any) { return getDb(ctx.env.DB) }
       `,
       "src/web/src/app/api/test/mixed/route.ts": `
         import { getDb, getPrimaryDb } from "@/lib/db"
-        import { readThing } from "@/lib/community/fake-read.server"
+        import { readThing } from "@/lib/community/server/fake-read.server"
         async function authorize(db: ReturnType<typeof getDb>) { return db }
         export const GET = async (ctx: any) => {
           await authorize(getDb(ctx.env.DB))

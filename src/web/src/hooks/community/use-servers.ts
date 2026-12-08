@@ -25,7 +25,7 @@ import { useCommunityWsStore } from "@/stores/community/ws"
 import { useCommunityRuntime } from "@/stores/community/runtime"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { ApiError, isAbortError } from "@/lib/errors"
-import { evictServerChannelScopes } from "./community-ws/scope-eviction"
+import { evictServerChannelScopes } from "@/lib/community/ws/scope-eviction"
 import {
 useOptionalCommunityDbRegistry,
 useServerRailProjection,

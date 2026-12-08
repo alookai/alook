@@ -3,7 +3,7 @@ import { queries, WS_EVENTS } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
-import { broadcastToUserSafe } from "@/lib/community/fanout"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 
 export const DELETE = withAuth(humanAuthPolicy, async (_req, ctx) => {
   const mentionId = ctx.params?.id

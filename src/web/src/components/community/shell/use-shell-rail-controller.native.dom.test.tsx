@@ -18,7 +18,7 @@ import { CommunityRouteContext } from "./community-route-context"
 import { ServerSidebarSlot } from "./server-sidebar-slot"
 import { ServerRail } from "./server-rail"
 import { tid } from "@/lib/community/testids"
-import { evictServerChannelScopes } from "@/hooks/community/community-ws/scope-eviction"
+import { evictServerChannelScopes } from "@/lib/community/ws/scope-eviction"
 const api = vi.hoisted(() => vi.fn())
 const route = vi.hoisted(() => ({ pathname: "/c/channels/s1", revision: 0 }))
 const ui = vi.hoisted(() => ({ toast: vi.fn(), error: vi.fn(), push: vi.fn(), replace: vi.fn(), queuedError: vi.fn() }))

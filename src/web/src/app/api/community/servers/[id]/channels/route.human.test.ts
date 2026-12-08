@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
 
 const mockReadResourceBundle = vi.fn()
-vi.mock("@/lib/community/attention-resources.server", () => ({ readCommunityResourceBundle: (...args: unknown[]) => mockReadResourceBundle(...args) }))
+vi.mock("@/lib/community/server/attention-resources.server", () => ({ readCommunityResourceBundle: (...args: unknown[]) => mockReadResourceBundle(...args) }))
 const mockGetMember = vi.fn()
 const mockListServerChannelsForViewer = vi.fn()
 const mockListParticipatingForumThreads = vi.fn()

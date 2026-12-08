@@ -28,8 +28,8 @@ import {
   pushAgentProviderSwitchToMachine,
   pushAgentRuntimeConfigUpdateToMachine,
 } from "@/lib/community/bot-push"
-import { fanOutProfileUpdate, fanOutToServerMembers } from "@/lib/community/fanout"
-import { scheduleCommunityMediaCleanup } from "@/lib/community/community-media-cleanup"
+import { fanOutProfileUpdate, fanOutToServerMembers } from "@/lib/community/server/fanout.server"
+import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
 
 const log = createLogger({ service: "community-bot-update" })
 

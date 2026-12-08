@@ -6,11 +6,11 @@ vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({ primary: true }) }))
 vi.mock("@/lib/broadcast", () => ({ wsDoFetch: mocks.limiter }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: () => { throw new Error("normal authentication must not be used") } } }))
 vi.mock("@alook/shared", async (original) => ({ ...await original<typeof import("@alook/shared")>(), queries: { automation: { authenticateAccessCode: mocks.authenticate } } }))
-vi.mock("@/lib/community/create-bot.server", () => ({ createBotForUser: mocks.action }))
-vi.mock("@/lib/community/create-server.server", () => ({ createServerForUser: mocks.action }))
-vi.mock("@/lib/community/automation-read.server", () => ({ readAutomationMachines: mocks.action, readAutomationFriends: mocks.action, readAutomationServers: mocks.action, readAutomationMembers: mocks.action }))
-vi.mock("@/lib/community/automation-invite.server", () => ({ inviteAutomationFriend: mocks.action }))
-vi.mock("@/lib/community/automation-message.server", () => ({ sendAutomationMessage: mocks.action }))
+vi.mock("@/lib/community/server/create-bot.server", () => ({ createBotForUser: mocks.action }))
+vi.mock("@/lib/community/server/create-server.server", () => ({ createServerForUser: mocks.action }))
+vi.mock("@/lib/community/server/automation-read.server", () => ({ readAutomationMachines: mocks.action, readAutomationFriends: mocks.action, readAutomationServers: mocks.action, readAutomationMembers: mocks.action }))
+vi.mock("@/lib/community/server/automation-invite.server", () => ({ inviteAutomationFriend: mocks.action }))
+vi.mock("@/lib/community/server/automation-message.server", () => ({ sendAutomationMessage: mocks.action }))
 import { POST as createBot } from "@/app/api/community/automation/bots/route"
 import { GET as servers, POST as createServer } from "@/app/api/community/automation/servers/route"
 import { GET as machines } from "@/app/api/community/automation/machines/route"

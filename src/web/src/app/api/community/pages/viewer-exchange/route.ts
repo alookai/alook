@@ -3,7 +3,7 @@ import { NextResponse, type NextRequest } from "next/server"
 import { z } from "zod"
 import { queries, readBoundedJsonRequest } from "@alook/shared"
 import { getPrimaryDb } from "@/lib/db"
-import { pageHostOrigin, pageServiceAuthorized, pageTicketHash } from "@/lib/community/page-viewer.server"
+import { pageHostOrigin, pageServiceAuthorized, pageTicketHash } from "@/lib/community/server/page-viewer.server"
 
 const bodySchema = z.strictObject({ ticket: z.string().length(43), origin: z.string() })
 

@@ -12,9 +12,9 @@ import {
 } from "@alook/shared"
 
 import { pushBotEventToMachine } from "@/lib/community/bot-push"
-import { broadcastToUserSafe } from "@/lib/community/fanout"
-import { createCommunityMessage } from "@/lib/community/message-handler"
-import { ensureBotServerMember } from "@/lib/community/server-bot-join.server"
+import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
+import { createCommunityMessage } from "@/lib/community/server/message-handler.server"
+import { ensureBotServerMember } from "@/lib/community/server/server-bot-join.server"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { parseBody, writeError, writeJSON } from "@/lib/middleware/helpers"
