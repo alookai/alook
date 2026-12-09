@@ -7,6 +7,7 @@ import {
   mockListServerIdsForUser,
   mockMarkMachineOffline,
   mockMarkMachineOnlineIfOffline,
+  mockReconcileBotActivityFromRunningAgents,
   mockStubFetch,
   mockTouchMachineHeartbeat,
   mockTimeoutPendingDiagnosticReportsForMachine,
@@ -841,6 +842,386 @@ describe("WebSocketDurableObject", () => {
         await durable.alarm()
         expect(attempts).toBe(2)
         expect((ws._attachment as any).presenceRenewedAt).toBe(startMs + 60_000)
+      })
+    })
+
+  describe("community-machine — ready vs webSocketClose race", () => {
+      beforeEach(() => {
+        mockUpsertMachineByMachineId.mockReset()
+        mockMarkMachineOffline.mockReset()
+        mockReconcileBotActivityFromRunningAgents.mockReset().mockResolvedValue([])
+        mockStubFetch.mockClear()
+      })
+
+      const readyFrame = JSON.stringify({
+        type: "ready",
+        hostname: "host",
+        platform: "darwin",
+        arch: "arm64",
+        daemonVersion: "0.1.88",
+        capabilities: ["control-heartbeat-v1"],
+        runtimeReport: [],
+        runningAgents: [],
+      })
+
+      it("recovers D1 offline and avoids stranding HANDLE_KEY when webSocketClose fires during D1 ready", async () => {
+        const { durable, store, storage, getWebSockets } = createMachineDO({ credentialHash: "epoch-race" })
+        store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
+        await storage.setAlarm(Date.now() + 60_000)
+
+        const ws = createMachineSocket()
+        let liveSockets: unknown[] = [ws]
+        getWebSockets.mockImplementation(() => liveSockets as any)
+
+        let dbStatus: "online" | "offline" = "offline"
+        let resolveReady!: (value: unknown) => void
+        mockUpsertMachineByMachineId.mockImplementationOnce(
+          () => new Promise((resolve) => { resolveReady = resolve }),
+        )
+        mockMarkMachineOffline.mockImplementation(async () => {
+          if (dbStatus !== "online") return null
+          dbStatus = "offline"
+          return {
+            id: "cm_1",
+            userId: "u_1",
+            status: "offline",
+            lastSeenAt: "2026-12-09T10:00:01.000Z",
+          }
+        })
+
+        const readyPromise = durable.webSocketMessage(ws as any, readyFrame)
+        await Promise.resolve()
+
+        // Socket closes before D1 ready commits: close sees offline (stale_epoch)
+        // and deletes both IDENTITY_KEY and HANDLE_KEY.
+        liveSockets = []
+        await durable.webSocketClose(ws as any, 1001, "going away", true)
+        expect(store.has("community-machine-identity")).toBe(false)
+        expect(store.has("community-machine-handle")).toBe(false)
+
+        // Now D1 ready commits status='online' and handleReadyFrame resumes.
+        dbStatus = "online"
+        resolveReady({
+          machine: {
+            id: "cm_1",
+            hostname: "host",
+            daemonVersion: "0.1.88",
+            availableRuntimes: [],
+            status: "online",
+            lastSeenAt: "2026-12-09T10:00:00.000Z",
+          },
+          priorLastSeenAt: null,
+          priorAvailableRuntimes: [],
+          priorDaemonVersion: "0.1.87",
+          priorStatus: "offline",
+        })
+        await readyPromise
+
+        expect(dbStatus).toBe("offline")
+        expect(mockMarkMachineOffline).toHaveBeenCalledTimes(2)
+        expect(store.has("community-machine-handle")).toBe(false)
+        expect(store.has("community-machine-identity")).toBe(false)
+        expect(await storage.getAlarm()).toBeNull()
+
+        const broadcasts = await Promise.all(
+          mockStubFetch.mock.calls.map(([req]) => (req as Request).clone().json() as Promise<{ type: string; status?: string }>),
+        )
+        expect(broadcasts.some((b) => b.type === "community:machine.updated")).toBe(false)
+        expect(broadcasts.some((b) => b.type === "community:machine.status" && b.status === "offline")).toBe(true)
+      })
+
+      it("retains IDENTITY_KEY and retry alarm on transient recovery error so the alarm later flips D1 offline", async () => {
+        vi.useFakeTimers()
+        const startMs = Date.UTC(2026, 11, 9, 10, 0, 0)
+        vi.setSystemTime(startMs)
+
+        const { durable, store, storage, getWebSockets } = createMachineDO({ credentialHash: "epoch-transient" })
+        store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
+
+        const ws = createMachineSocket()
+        let liveSockets: unknown[] = [ws]
+        getWebSockets.mockImplementation(() => liveSockets as any)
+
+        let resolveReady!: (value: unknown) => void
+        mockUpsertMachineByMachineId.mockImplementationOnce(
+          () => new Promise((resolve) => { resolveReady = resolve }),
+        )
+        // First close sees offline (stale_epoch), recovery close throws transiently, alarm expire succeeds.
+        mockMarkMachineOffline
+          .mockResolvedValueOnce(null)
+          .mockRejectedValueOnce(new Error("D1 unavailable"))
+          .mockResolvedValueOnce({
+            id: "cm_1",
+            userId: "u_1",
+            status: "offline",
+            lastSeenAt: new Date(startMs + 120_000).toISOString(),
+          })
+
+        const readyPromise = durable.webSocketMessage(ws as any, readyFrame)
+        await Promise.resolve()
+
+        liveSockets = []
+        await durable.webSocketClose(ws as any, 1006, "network drop", false)
+
+        resolveReady({
+          machine: {
+            id: "cm_1",
+            hostname: "host",
+            daemonVersion: "0.1.88",
+            availableRuntimes: [],
+            status: "online",
+            lastSeenAt: new Date(startMs).toISOString(),
+          },
+          priorLastSeenAt: null,
+          priorAvailableRuntimes: [],
+          priorDaemonVersion: "0.1.88",
+          priorStatus: "offline",
+        })
+        await readyPromise
+
+        expect(store.get("community-machine-identity")).toEqual({
+          userId: "u_1",
+          machineId: "cm_1",
+          credentialHash: "epoch-transient",
+        })
+        expect(store.has("community-machine-handle")).toBe(false)
+        expect(await storage.getAlarm()).not.toBeNull()
+        expect(mockStubFetch).not.toHaveBeenCalled()
+
+        // Once offline threshold elapses and D1 recovers, the alarm flips D1 offline using IDENTITY_KEY.
+        vi.advanceTimersByTime(120_000)
+        mockGetMachineByIdForUser.mockResolvedValueOnce({
+          id: "cm_1",
+          userId: "u_1",
+          status: "online",
+          lastSeenAt: new Date(startMs).toISOString(),
+          availableRuntimes: [],
+        })
+        await durable.alarm()
+
+        expect(mockMarkMachineOffline).toHaveBeenCalledTimes(3)
+        expect(store.has("community-machine-identity")).toBe(false)
+        expect(store.has("community-machine-handle")).toBe(false)
+        expect(await storage.getAlarm()).toBeNull()
+        expect(mockStubFetch).toHaveBeenCalled()
+      })
+
+      it("preserves stale_epoch safety without broadcasting or writing HANDLE_KEY when close happens during ready and credential is rotated", async () => {
+        const { durable, store, storage, getWebSockets } = createMachineDO({ credentialHash: "epoch-rotated" })
+        store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
+        await storage.setAlarm(Date.now() + 60_000)
+
+        const ws = createMachineSocket()
+        let liveSockets: unknown[] = [ws]
+        getWebSockets.mockImplementation(() => liveSockets as any)
+
+        let resolveReady!: (value: unknown) => void
+        mockUpsertMachineByMachineId.mockImplementationOnce(
+          () => new Promise((resolve) => { resolveReady = resolve }),
+        )
+        // Both close and recovery get stale_epoch (credential rotated to a newer DO).
+        mockMarkMachineOffline.mockResolvedValue(null)
+
+        const readyPromise = durable.webSocketMessage(ws as any, readyFrame)
+        await Promise.resolve()
+
+        liveSockets = []
+        await durable.webSocketClose(ws as any, 1001, "rotated", true)
+
+        resolveReady({
+          machine: {
+            id: "cm_1",
+            hostname: "host",
+            daemonVersion: "0.1.88",
+            availableRuntimes: [],
+            status: "online",
+            lastSeenAt: "2026-12-09T10:00:00.000Z",
+          },
+          priorLastSeenAt: null,
+          priorAvailableRuntimes: [],
+          priorDaemonVersion: "0.1.88",
+          priorStatus: "offline",
+        })
+        await readyPromise
+
+        expect(mockStubFetch).not.toHaveBeenCalled()
+        expect(store.has("community-machine-handle")).toBe(false)
+        expect(store.has("community-machine-identity")).toBe(false)
+        expect(await storage.getAlarm()).toBeNull()
+      })
+
+      it("does not write HANDLE_KEY or publish online when webSocketClose fires during post-ready bot reconciliation", async () => {
+        const { durable, store, storage, getWebSockets } = createMachineDO({ credentialHash: "epoch-reconcile" })
+        store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
+
+        const ws = createMachineSocket()
+        let liveSockets: unknown[] = [ws]
+        getWebSockets.mockImplementation(() => liveSockets as any)
+
+        let dbStatus: "online" | "offline" = "online"
+        mockUpsertMachineByMachineId.mockResolvedValueOnce({
+          machine: {
+            id: "cm_1",
+            hostname: "host",
+            daemonVersion: "0.1.88",
+            availableRuntimes: [],
+            status: "online",
+            lastSeenAt: "2026-12-09T10:00:00.000Z",
+          },
+          priorLastSeenAt: null,
+          priorAvailableRuntimes: [],
+          priorDaemonVersion: "0.1.87",
+          priorStatus: "offline",
+        })
+        let resolveReconcile!: (value: Array<{ botUserId: string; statusEmoji: string; statusText: string }>) => void
+        mockReconcileBotActivityFromRunningAgents.mockImplementationOnce(
+          () => new Promise((resolve) => { resolveReconcile = resolve }),
+        )
+        mockMarkMachineOffline.mockImplementation(async () => {
+          if (dbStatus !== "online") return null
+          dbStatus = "offline"
+          return {
+            id: "cm_1",
+            userId: "u_1",
+            status: "offline",
+            lastSeenAt: "2026-12-09T10:00:01.000Z",
+          }
+        })
+
+        const readyPromise = durable.webSocketMessage(ws as any, readyFrame)
+        await vi.waitFor(() => expect(resolveReconcile).toBeTypeOf("function"))
+
+        // Close runs after D1 ready committed, flipping D1 offline and clearing local keys.
+        liveSockets = []
+        await durable.webSocketClose(ws as any, 1000, "closed", true)
+        expect(dbStatus).toBe("offline")
+        mockStubFetch.mockClear()
+
+        resolveReconcile([])
+        await readyPromise
+
+        // Ready resumes to a closed socket: no HANDLE_KEY, no online broadcast, no duplicate offline broadcast.
+        expect(store.has("community-machine-handle")).toBe(false)
+        expect(store.has("community-machine-identity")).toBe(false)
+        expect(mockStubFetch).not.toHaveBeenCalled()
+        expect(await storage.getAlarm()).toBeNull()
+      })
+
+      it("completes ready normally when a replacement socket reconnects before ready finishes", async () => {
+        const { durable, store, storage, getWebSockets } = createMachineDO({ credentialHash: "epoch-reconnect" })
+        store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
+
+        const oldWs = createMachineSocket()
+        const newWs = createMachineSocket()
+        let liveSockets: unknown[] = [oldWs]
+        getWebSockets.mockImplementation(() => liveSockets as any)
+
+        let resolveReady!: (value: unknown) => void
+        mockUpsertMachineByMachineId.mockImplementationOnce(
+          () => new Promise((resolve) => { resolveReady = resolve }),
+        )
+        mockMarkMachineOffline.mockResolvedValueOnce(null)
+
+        const readyPromise = durable.webSocketMessage(oldWs as any, readyFrame)
+        await Promise.resolve()
+
+        // Old socket closes and wipes local keys, then same-credential replacement reconnects.
+        liveSockets = []
+        await durable.webSocketClose(oldWs as any, 1001, "replaced", true)
+        liveSockets = [newWs]
+        store.set("community-machine-identity", { userId: "u_1", machineId: "cm_1", credentialHash: "epoch-reconnect" })
+        store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
+
+        resolveReady({
+          machine: {
+            id: "cm_1",
+            hostname: "host",
+            daemonVersion: "0.1.88",
+            availableRuntimes: [],
+            status: "online",
+            lastSeenAt: "2026-12-09T10:00:00.000Z",
+          },
+          priorLastSeenAt: null,
+          priorAvailableRuntimes: [],
+          priorDaemonVersion: "0.1.87",
+          priorStatus: "offline",
+        })
+        await readyPromise
+
+        expect(mockMarkMachineOffline).toHaveBeenCalledTimes(1)
+        expect(store.has("community-machine-identity")).toBe(true)
+        expect(store.has("community-machine-handle")).toBe(true)
+        expect(await storage.getAlarm()).not.toBeNull()
+      })
+
+      it("clears a stranded HANDLE_KEY on close when IDENTITY_KEY is missing and no replacement socket is live", async () => {
+        const { durable, store, storage, getWebSockets } = createDO()
+        store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
+        getWebSockets.mockReturnValue([])
+
+        const ws = createMachineSocket()
+        await durable.webSocketClose(ws as any, 1000, "closed", true)
+
+        expect(store.has("community-machine-handle")).toBe(false)
+        expect(await storage.getAlarm()).toBeNull()
+        expect(mockMarkMachineOffline).not.toHaveBeenCalled()
+      })
+
+      it("preserves a replacement socket's identity when an older close returns stale_epoch after reconnect", async () => {
+        const { durable, store, getWebSockets } = createMachineDO({ credentialHash: "epoch-swap" })
+        store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
+
+        const oldWs = createMachineSocket()
+        const newWs = createMachineSocket()
+        let liveSockets: unknown[] = [oldWs]
+        getWebSockets.mockImplementation(() => liveSockets as any)
+
+        let resolveClose!: (value: unknown) => void
+        mockMarkMachineOffline.mockImplementationOnce(
+          () => new Promise((resolve) => { resolveClose = resolve }),
+        )
+
+        const closePromise = durable.webSocketClose(oldWs as any, 1001, "drop", false)
+        await Promise.resolve()
+
+        // Replacement socket connects while old close is awaiting D1.
+        liveSockets = [newWs]
+        store.set("community-machine-identity", { userId: "u_1", machineId: "cm_1", credentialHash: "epoch-swap" })
+        store.set("community-machine-handle", { userId: "u_1", machineId: "cm_1" })
+
+        resolveClose(null)
+        await closePromise
+
+        expect(store.has("community-machine-identity")).toBe(true)
+        expect(store.has("community-machine-handle")).toBe(true)
+      })
+
+      it("flips D1 offline on alarm when only IDENTITY_KEY remains without HANDLE_KEY", async () => {
+        const { durable, store, storage, getWebSockets } = createMachineDO({ credentialHash: "epoch-id-only" })
+        getWebSockets.mockReturnValue([])
+        expect(store.has("community-machine-handle")).toBe(false)
+
+        mockGetMachineByIdForUser.mockResolvedValueOnce({
+          id: "cm_1",
+          userId: "u_1",
+          status: "online",
+          lastSeenAt: new Date(Date.now() - 200_000).toISOString(),
+          availableRuntimes: [],
+        })
+        mockMarkMachineOffline.mockResolvedValueOnce({
+          id: "cm_1",
+          userId: "u_1",
+          status: "offline",
+          lastSeenAt: "2026-12-09T10:05:00.000Z",
+        })
+
+        await durable.alarm()
+
+        expect(mockMarkMachineOffline).toHaveBeenCalledTimes(1)
+        expect(store.has("community-machine-identity")).toBe(false)
+        expect(store.has("community-machine-handle")).toBe(false)
+        expect(await storage.getAlarm()).toBeNull()
+        expect(mockStubFetch).toHaveBeenCalled()
       })
     })
 })

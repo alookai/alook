@@ -587,7 +587,7 @@ describe("WebSocketDurableObject", () => {
         vi.useFakeTimers()
         try {
           vi.setSystemTime(new Date("2026-12-07T04:00:00.000Z"))
-          const { durable, store } = createMachineDO()
+          const { durable, getWebSockets } = createMachineDO()
           mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
           mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })
           mockUpsertMachineByMachineId.mockResolvedValue({
@@ -607,6 +607,7 @@ describe("WebSocketDurableObject", () => {
           })
 
           const ws = createMachineSocket()
+          getWebSockets.mockReturnValue([ws])
 
           const makeQuota = (usedPercent: number, freshForSeconds = 90) => ({
             agentBackendId: "codex-cli",
@@ -683,7 +684,7 @@ describe("WebSocketDurableObject", () => {
         vi.useFakeTimers()
         try {
           vi.setSystemTime(new Date("2026-12-07T04:00:00.000Z"))
-          const { durable, store } = createMachineDO()
+          const { durable, getWebSockets } = createMachineDO()
           mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
           mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })
           mockUpsertMachineByMachineId.mockResolvedValue({
@@ -703,6 +704,7 @@ describe("WebSocketDurableObject", () => {
           })
 
           const ws = createMachineSocket()
+          getWebSockets.mockReturnValue([ws])
 
           const quotaSnapshot = {
             agentBackendId: "codex-cli",
