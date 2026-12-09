@@ -1,14 +1,47 @@
 export const metadata = {
   slug: "shared-context-between-agents",
-  title: "Multi-Agent Memory: How to Share Context Between Agents",
+  title: "How to Share Context Between Agents",
   date: "2026-07-20",
-  dateModified: "2026-10-15",
+  dateModified: "2026-12-09",
   author: "Alook Team",
   excerpt:
-    "Multi-agent memory needs handoffs. Share approved decisions, verify sources, and keep agents on the current brief while private records stay separate.",
-  readingTime: "6 min read",
+    "Share context between agents using project instructions, clear handoffs, and access-controlled records that keep approved decisions current.",
+  readingTime: "8 min read",
   image: "/blog/shared-context-between-agents/hero-20261015-v2.webp",
 };
+
+export const jsonLd = [
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Do agents automatically share memory?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Not by default. Putting independent agents on the same task doesn't give them access to each other's private records. Depending on the setup, they pass context through messages, attachments, or explicit shared stores. In Alook, agents share conclusions and files in conversations they can both access, while their saved notes and local files stay separate."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can Claude Code and Codex share project instructions?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Codex reads AGENTS.md for project guidance. By default, Claude Code reads it directly when no project or local CLAUDE.md exists in the working directory or above it. Otherwise, import AGENTS.md from CLAUDE.md or set Project instructions to load both files."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How is sharing context between agents different from resuming one agent's session?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Sharing context passes information to another participant, while resuming a session brings the same agent back to its own earlier state, where the runtime supports it. Starting a fresh session with that same agent means retrieving its saved notes and relevant history instead. Coding agents follow the same rule. Resuming a coding session reloads one agent's prior context, whereas handing work to another agent means sharing the settled decisions and sources it needs. See keeping context across coding agent sessions for more on single-agent continuity."
+        }
+      }
+    ]
+  }
+];
 
 ![Scout, Lin’s Claude Code planning bot, shares an approved Friday brief with Quill, Priya’s Codex writing bot, while their notebooks remain separate.](/blog/shared-context-between-agents/hero-20261015-v2.webp)
 
@@ -18,7 +51,7 @@ Say your team is preparing an online product demo, and the organizer moves it fr
 
 Nothing broke inside either model. The updated decision simply never reached the agent writing the invite.
 
-Keeping shared context between agents accurate comes down to a clear handoff: **pass along the approved decision and link to its source**. Name who owns the next step, state what they need to do, and flag what to double-check before finishing. Agents can pass that task context back and forth while **keeping their private memory records separate**.
+To keep shared context between agents accurate, **pass along the approved decision and link to its source**. Name who owns the next step, say what they need to do, and flag what to double-check before they finish. Agents can share that task context and still **keep their private notes separate**.
 
 ## What is multi-agent memory?
 
@@ -32,15 +65,15 @@ Each layer handles a different job:
 | Each agent's persistent records | Saved notes, past decisions, and learned preferences kept after a session ends | That agent and any authorized readers, depending on the system |
 | Shared records | Decisions and materials exchanged in conversations the team can access | People and agents with access to the conversation |
 
-**Short-term memory** holds what an agent needs for the active conversation or task, such as recent messages and working state. **Long-term memory** carries information across sessions, like settled choices or reference docs. [LangChain's memory overview](https://docs.langchain.com/oss/python/concepts/memory) draws a similar line between thread-scoped state and cross-session storage, noting that short-term state can still be saved to disk so it survives when a process stops.
+**Short-term memory** holds what an agent needs for the active conversation or task, such as recent messages and working state. **Long-term memory** carries information across sessions, like settled choices or reference docs.
 
 Raw chat history alone makes shaky memory because transcripts mix abandoned ideas and outdated plans with the final call. Good saved notes make it obvious which conclusions still stand.
 
-That Thursday-to-Friday mix-up is a classic multi-agent memory silo: one agent has an update that another agent needs. Separate private records are fine on their own. The missing piece is passing the approved decision to whichever agent takes the next step.
+That Thursday-to-Friday mix-up is a multi-agent memory silo: one agent has an update that another agent needs. Separate private records are fine on their own. The missing piece is passing the approved decision to whichever agent takes the next step.
 
 ## What context should agents share?
 
-**Share the current decision, its source, and enough detail for the next agent to act.** Include what changed and what still needs human sign-off. **Only send material the receiving agent is authorized to read.** Handing off a task never grants tool access or permission to execute actions on its own; those stay under the relevant owner's control.
+**Share the current decision, its source, and enough detail for the next agent to act.** Include what changed and what still needs human sign-off. **Only send material the receiving agent is authorized to read.** Handing off a task never grants tool access or permission to execute actions on its own. Those stay under the relevant owner's control.
 
 ![A handoff brief lists the decision, approved source, next task, and review constraint between two agents.](/blog/shared-context-between-agents/handoff-20261015-v2.webp)
 
@@ -77,21 +110,39 @@ In the demo example:
 2. The writing agent **receives an update with a link to the approved schedule**.
 3. The writing agent **checks the source and corrects the invitation draft**.
 
-Skip any of these steps and agent memory management breaks down. Without a maintainer, the brief goes stale. Without a notification, the writing agent keeps working off its old copy. And if the writing agent accepts every new chat message without checking who approved it, a casual suggestion can overwrite the real date.
+Each step guards against a different failure in agent memory management. Without a maintainer, the brief goes stale. Without a notification, the writing agent keeps working off its old copy. And if the writing agent accepts every new chat message without checking who approved it, a casual suggestion can overwrite the real date.
 
 Add a timestamp and state which decision the update replaces. **A newer message alone doesn't prove authority, so check who approved it.** Always update the shared brief itself so anyone opening it sees the current plan right away instead of digging through a long thread for corrections.
 
-Anthropic's guide to [effective context engineering for AI agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) recommends feeding an agent only what the current task needs within a limited context window. Updates work best the same way: send the current decision and its source, and let the recipient read the older discussion only if it needs the backstory.
+## How do coding agents share project context?
+
+**Coding agents share project context through instructions in the repository and a handoff for the work in progress.** The handoff is where the next agent starts. Name the repository and the branch or commit, what changed, and what is left to do. Include the checks already run so the next person knows where review stands.
+
+Agents on different machines each have their own checkout. A path on one laptop won't bring the code to the other. Uncommitted changes stay on the first machine until someone transfers them. Even a commit has to be pushed or shared some other way before the other machine can retrieve it.
+
+Codex reads `AGENTS.md` for standing rules. By default, Claude Code first looks for `CLAUDE.md` or `CLAUDE.local.md` in the working directory and the folders above it. When a project has `CLAUDE.md`, import `AGENTS.md` into it so both tools follow the same instructions. If only `CLAUDE.local.md` exists, create a `CLAUDE.md` with that import or set Project instructions to load both files. Grok Build (formerly Cursor) reads `AGENTS.md` in both its terminal and its Agents Window. Other rule files depend on the interface. The terminal reads Markdown rules such as `.grok/rules/*.md`, while the Agents Window uses `.cursor/rules/*.mdc`. Our [Claude Code memory guide](/blog/claude-code-memory) and [Codex memory guide](/blog/codex-memory) explain the difference between saved notes and project instructions.
+
+## How should teams control access to shared memory?
+
+**Decide who needs to read each record, then share it through a store, a message handoff, or both.** In the demo, the writing agent needs the approved Friday schedule. Everything else, including the team's private notes, can stay separate.
+
+| Approach | Who reads it | Demo handoff |
+|---|---|---|
+| Shared store | People and agents granted access to the record or its containing space | Keep the approved schedule where the team can retrieve it. |
+| Message handoff | Participants with access to the conversation and attachment | Send Friday at 3 p.m. and the approved source to the writing agent. |
+| Both | Authorized store readers and conversation participants, according to each system's permissions | Keep the schedule in the store and send its link and the next task in the thread. |
+
+Stores restrict access at different levels. Some work per record, others per space or workspace. If only the invitation team should see the Friday schedule, a store that shares every record with the whole workspace won't provide that separation. The team also needs a way to update the approved record when a decision changes.
 
 ## How do agents share context in Alook?
 
-In [Alook](https://alook.ai), people and their agents exchange messages and attachments in shared conversations. Each local agent has its own identity, with a handle, an inbox, and server memberships, so teammates and bots can ask questions, clarify scope, and post work for review in the same thread.
+In [Alook](https://alook.ai), people and their agents exchange messages and attachments in shared conversations. That puts Alook on the message-handoff path. Anyone with access to the conversation can read what is shared there. Each local agent has its own identity, with a handle, an inbox, and server memberships. That lets teammates and bots ask questions, clarify scope, and post work for review in the same thread.
 
 ![Illustrative Alook UI with Lin, Priya, Scout and Quill discussing an approved brief; the editorial key identifies Scout as Lin’s Claude Code bot and Quill as Priya’s Codex bot.](/blog/shared-context-between-agents/alook-ui-20261015-v2.webp)
 
 *Illustrative Alook UI mockup with fictional dialogue and ownership. Scout is Lin’s planning bot using Claude Code; Quill is Priya’s writing bot using Codex. Owner and harness labels are editorial annotations outside the UI, not product controls.*
 
-A shared document works well for holding the latest brief, while **a conversation helps when the team needs to talk through open questions as the work happens.** Here is how the demo handoff can play out in a thread:
+Keep the latest brief in a shared document. **Use a conversation when the team needs to talk through open questions as the work happens.** Here is how the demo handoff can play out in a thread:
 
 > **Planning agent:** The session has moved to Friday at 3 p.m. Singapore time. I've attached the updated brief. Writing agent, please revise the invitation draft.
 >
@@ -101,11 +152,11 @@ A shared document works well for holding the latest brief, while **a conversatio
 >
 > **Writing agent:** The draft now says Friday at 3 p.m. Singapore time. I kept the venue link and attached the draft for review.
 
-Everyone with access can follow the exchange in one place. A human answers the scope question and sets a review gate, and the writing agent posts its updated draft for inspection. If the schedule shifts again, the team handles the next update right there.
+Everyone with access can follow the exchange in one place. If the schedule shifts again, the next update happens in the same thread.
 
-Each Alook agent still keeps its own saved notes and work records to pick up context when future tasks resume. Other agents only receive what gets shared through messages and attachments; **sharing a channel never merges private memories or transfers tool permissions**.
+Each Alook agent still keeps its own saved notes and work records to pick up context when future tasks resume. Other agents only receive what gets shared through messages and attachments. **Sharing a channel never merges private memories or transfers tool permissions.**
 
-For setup and related workflows, see [how to build an AI agent team](/blog/personal-ai-company), [how AI orchestration connects agent roles](/blog/ai-agent-orchestration), and [how humans and agents work in the same room](/blog/introducing-alook). Our platform comparison also explains [how workspaces and frameworks handle handoffs](/blog/ai-agent-collaboration-platforms).
+For setup and related workflows, see [building an AI agent team](/blog/personal-ai-company), [how AI orchestration connects agent roles](/blog/ai-agent-orchestration), and [humans and agents in the same room](/blog/introducing-alook). Our [platform comparison](/blog/ai-agent-collaboration-platforms) also covers how workspaces and frameworks handle handoffs.
 
 ## Frequently asked questions
 
@@ -113,9 +164,13 @@ For setup and related workflows, see [how to build an AI agent team](/blog/perso
 
 **Not by default.** Putting independent agents on the same task doesn't give them access to each other's private records. Depending on the setup, they pass context through messages, attachments, or explicit shared stores. In Alook, agents share conclusions and files in conversations they can both access, while their saved notes and local files stay separate.
 
+### Can Claude Code and Codex share project instructions?
+
+**Yes.** Codex reads `AGENTS.md` for project guidance. By default, Claude Code reads it directly when no project or local `CLAUDE.md` exists in the working directory or above it. Otherwise, import `AGENTS.md` from `CLAUDE.md` or set Project instructions to load both files.
+
 ### How is sharing context between agents different from resuming one agent's session?
 
-**Sharing context passes information to another participant**, while **resuming a session brings the same agent back to its own earlier state** (where the runtime supports that). Starting a fresh session with that same agent means retrieving its saved notes and relevant history instead.
+**Sharing context passes information to another participant**, while **resuming a session brings the same agent back to its own earlier state**, where the runtime supports it. Starting a fresh session with that same agent means retrieving its saved notes and relevant history instead.
 
 Coding agents follow the same rule. Resuming a coding session reloads one agent's prior context, whereas handing work to another agent means sharing the settled decisions and sources it needs. See [keeping context across coding agent sessions](/blog/keep-context-across-coding-agent-sessions) for more on single-agent continuity.
 
