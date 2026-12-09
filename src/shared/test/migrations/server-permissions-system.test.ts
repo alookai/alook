@@ -9,6 +9,7 @@ import {
 import { loadUserNotificationSettingLookup } from "../../src/db/queries/community/notification-eligibility";
 import {
   findRestrictedBotsForPrivateChannelAdd,
+  listOwnedBotIdsInServer,
   listOwnerBotsInPrivateChannel,
   listUnattendedPrivateChannelsForOwnerBots,
 } from "../../src/db/queries/community/member";
@@ -200,16 +201,23 @@ describe("migrated schema query plans for server permissions queries", () => {
     try {
       const { sqlite } = migrated;
       sqlite.exec(`
-        INSERT INTO user (id, name, email, isBot, ownerUserId, discriminator) VALUES
-          ('u1', 'Owner', 'u1@t.test', 0, NULL, '0001'),
-          ('u2', 'Member', 'u2@t.test', 0, NULL, '0002'),
-          ('b1', 'Bot1', 'b1@t.test', 1, 'u1', '0003');
+        INSERT INTO user (id, name, email, isBot, ownerUserId, deletedAt, discriminator) VALUES
+          ('u1', 'Owner', 'u1@t.test', 0, NULL, NULL, '0001'),
+          ('u2', 'Member', 'u2@t.test', 0, NULL, NULL, '0002'),
+          ('b1', 'Bot1', 'b1@t.test', 1, 'u1', NULL, '0003'),
+          ('b_outside', 'BotOutside', 'bout@t.test', 1, 'u1', NULL, '0004'),
+          ('b_deleted', 'BotDeleted', 'bdel@t.test', 1, 'u1', '2026-10-02T00:00:00Z', '0005'),
+          ('b_other', 'BotOther', 'both@t.test', 1, 'u2', NULL, '0006');
         INSERT INTO community_server (id, name, discriminator, owner_id, created_at) VALUES
-          ('s1', 'Srv', '1000', 'u1', '2026-10-01T00:00:00Z');
+          ('s1', 'Srv', '1000', 'u1', '2026-10-01T00:00:00Z'),
+          ('s2', 'OtherSrv', '1001', 'u1', '2026-10-01T00:00:00Z');
         INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
           ('m1', 's1', 'u1', 'owner', '2026-10-01T00:00:00Z'),
           ('m2', 's1', 'u2', 'member', '2026-10-01T00:00:00Z'),
-          ('m3', 's1', 'b1', 'member', '2026-10-01T00:00:00Z');
+          ('m3', 's1', 'b1', 'member', '2026-10-01T00:00:00Z'),
+          ('m4', 's1', 'b_deleted', 'member', '2026-10-01T00:00:00Z'),
+          ('m5', 's1', 'b_other', 'member', '2026-10-01T00:00:00Z'),
+          ('m6', 's2', 'b_outside', 'member', '2026-10-01T00:00:00Z');
         INSERT INTO community_category (id, server_id, name, private) VALUES
           ('cat1', 's1', 'Private', 1);
         INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, created_at) VALUES
@@ -248,6 +256,12 @@ describe("migrated schema query plans for server permissions queries", () => {
           return out;
         },
       }) as unknown as Database;
+
+      currentLabel = "listOwnedBotIdsInServer";
+      const memberBots = await listOwnedBotIdsInServer(db, "s1", "u1");
+      expect(memberBots).toEqual(["b1"]);
+      expect(await listOwnedBotIdsInServer(db, "s2", "u1")).toEqual(["b_outside"]);
+      expect(await listOwnedBotIdsInServer(db, "s1", "u2")).toEqual(["b_other"]);
 
       currentLabel = "listUnattendedPrivateChannelsForOwnerBots";
       const unattended = await listUnattendedPrivateChannelsForOwnerBots(db, "s1", "u1");

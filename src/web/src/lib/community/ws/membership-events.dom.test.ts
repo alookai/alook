@@ -1270,4 +1270,53 @@ describe("membership metadata and access lifetime", () => {
       ch_other_srv: [botLeaving],
     })
   })
+
+  it("invalidates serverMyPreferences on member join and member leave for that server", async () => {
+    await mountHook({ viewerUserId: "u_me" })
+    const srv1PrefsKey = communityKeys.serverMyPreferences("srv_1")
+    const srv2PrefsKey = communityKeys.serverMyPreferences("srv_2")
+    capturedQueryClient.setQueryData(srv1PrefsKey, {
+      serverId: "srv_1",
+      allowBotInPrivateWithoutOwner: false,
+      unattendedPrivateChannels: [],
+      memberOwnedBotIds: [],
+    })
+    capturedQueryClient.setQueryData(srv2PrefsKey, {
+      serverId: "srv_2",
+      allowBotInPrivateWithoutOwner: false,
+      unattendedPrivateChannels: [],
+      memberOwnedBotIds: [],
+    })
+
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:member.join",
+      serverId: "srv_1",
+      member: {
+        id: "mem_bot",
+        userId: "bot_1",
+        role: "member",
+        joinedAt: "2026-12-09T00:00:00.000Z",
+        name: "Bot 1",
+        discriminator: "0001",
+        avatar: null,
+        avatarVersion: 0,
+      },
+    } satisfies CommunityMemberJoin))
+    expect(capturedQueryClient.getQueryState(srv1PrefsKey)?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(srv2PrefsKey)?.isInvalidated).toBe(false)
+
+    capturedQueryClient.setQueryData(srv1PrefsKey, {
+      serverId: "srv_1",
+      allowBotInPrivateWithoutOwner: false,
+      unattendedPrivateChannels: [],
+      memberOwnedBotIds: ["bot_1"],
+    })
+    capturedOnMessage!(currentCommunityEventFixture({
+      type: "community:member.leave",
+      serverId: "srv_1",
+      userId: "bot_1",
+    } satisfies CommunityMemberLeave))
+    expect(capturedQueryClient.getQueryState(srv1PrefsKey)?.isInvalidated).toBe(true)
+    expect(capturedQueryClient.getQueryState(srv2PrefsKey)?.isInvalidated).toBe(false)
+  })
 })

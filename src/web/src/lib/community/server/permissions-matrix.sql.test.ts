@@ -471,7 +471,16 @@ describe("server permissions system contract matrix (real SQLite)", () => {
       DELETE FROM community_bot_channel_follow WHERE channel_id = 'ch_priv' AND bot_id = 'b_owned';
     `)
 
-    // GET my-preferences surfaces unattended private channel containing owner's bot.
+    // Seed an extra owned bot outside s1 and another owner's bot inside s1 to prove strict server+owner scoping.
+    fixture.sqlite.exec(`
+      INSERT INTO user (id, name, email, isBot, ownerUserId, discriminator) VALUES
+        ('b_outside', 'OutsideBot', 'outside@t.test', 1, 'u_botowner', '0088'),
+        ('b_other_owner', 'OtherOwnerBot', 'other@t.test', 1, 'u_owner', '0089');
+      INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
+        ('m_b_other_owner', 's1', 'b_other_owner', 'member', '2026-10-01T00:03:00.000Z');
+    `)
+
+    // GET my-preferences surfaces unattended private channel and ONLY owned bots that belong to s1.
     asHuman("u_botowner")
     const prefRes = await getMyPreferences(jsonReq("/api/community/servers/s1/my-preferences", "GET"), { params: { id: "s1" } } as any)
     expect(prefRes.status).toBe(200)
@@ -479,7 +488,18 @@ describe("server permissions system contract matrix (real SQLite)", () => {
       serverId: "s1",
       allowBotInPrivateWithoutOwner: true,
       unattendedPrivateChannels: [{ channelId: "ch_priv", channelName: "secret", bots: [{ id: "b_owned", name: "OwnedBot" }] }],
+      memberOwnedBotIds: ["b_owned"],
     })
+
+    asHuman("u_owner")
+    const ownerPrefRes = await getMyPreferences(jsonReq("/api/community/servers/s1/my-preferences", "GET"), { params: { id: "s1" } } as any)
+    expect(ownerPrefRes.status).toBe(200)
+    expect(await ownerPrefRes.json()).toMatchObject({
+      serverId: "s1",
+      memberOwnedBotIds: ["b_other_owner"],
+    })
+
+    asHuman("u_botowner")
 
     // Turning OFF auto-joins owner to ch_priv (has_unread=0) and posts a system reminder message (never kicks bot).
     const disableRes = await patchMyPreferences(

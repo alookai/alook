@@ -8,11 +8,23 @@ import { ApiError } from "@/lib/errors"
 
 const api = vi.hoisted(() => vi.fn())
 const toast = vi.hoisted(() => vi.fn())
+const ownedBots = vi.hoisted(() => ({
+  current: [{ id: "bot-a", name: "Bot A" }, { id: "bot-b", name: "Bot B" }] as Array<{ id: string; name: string }>,
+}))
 vi.mock("@/lib/api/client", () => ({ apiFetch: api, toastApiError: toast }))
-vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: [{ id: "bot-a", name: "Bot A" }, { id: "bot-b", name: "Bot B" }] }) }))
+vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: ownedBots.current }) }))
 vi.mock("./settings-shell.module.css", () => ({ default: { shell: "settings-shell" } }))
 
 import { SettingsMembers, SettingsNotifications } from "./server-settings"
+
+function myPreferencesResponse(memberOwnedBotIds: string[], serverId = "server") {
+  return {
+    serverId,
+    allowBotInPrivateWithoutOwner: false,
+    unattendedPrivateChannels: [],
+    memberOwnedBotIds,
+  }
+}
 
 function setup() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
@@ -20,7 +32,11 @@ function setup() {
   return { client, wrapper }
 }
 
-beforeEach(() => { api.mockReset(); toast.mockReset() })
+beforeEach(() => {
+  api.mockReset()
+  toast.mockReset()
+  ownedBots.current = [{ id: "bot-a", name: "Bot A" }, { id: "bot-b", name: "Bot B" }]
+})
 
 describe("Bot notification display and actual mutation admission", () => {
   it("shows a restored value and blocks interaction until the exact real GET completes", async () => {
@@ -29,13 +45,14 @@ describe("Bot notification display and actual mutation admission", () => {
     let release!: (data: unknown) => void
     const held = new Promise(resolve => { release = resolve })
     let updated = false
-    api.mockImplementation((_path: string, options: { method?: string } = {}) => {
+    api.mockImplementation((path: string, options: { method?: string } = {}) => {
+      if (path.endsWith("/my-preferences")) return Promise.resolve(myPreferencesResponse(["bot-a", "bot-b"]))
       if (options.method === "PUT") { updated = true; return Promise.resolve({}) }
       return updated ? Promise.resolve({ level: "all" }) : held
     })
     const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
     expect(view.getByText("Only affects your personal alerts in Acme. Does not change your bots or other members.")).toBeTruthy()
-    await user.click(view.getByRole("button", { name: "Bot A" }))
+    await user.click(await view.findByRole("button", { name: "Bot A" }))
     expect(view.getByText("Only affects when Bot A wakes up in Acme. Does not change your personal alerts.")).toBeTruthy()
     const all = view.getByRole("radio", { name: /Respond to all messages/ }), mentions = view.getByRole("radio", { name: /Only when @mentioned/ })
     expect(view.queryByText(/marks older unread/i)).toBeNull()
@@ -54,10 +71,16 @@ describe("Bot notification display and actual mutation admission", () => {
   it("retains an old selection on an ordinary failure and uses the existing Retry", async () => {
     const user = setupUser(), { client, wrapper } = setup()
     client.setQueryData(communityKeys.botNotificationSetting("bot-a", "server", "server"), { level: "mentions", serverId: "server", observed: false })
-    api.mockRejectedValueOnce(new ApiError("offline", 503)).mockResolvedValue({ level: "mentions" })
+    let botNotifCalls = 0
+    api.mockImplementation((path: string) => {
+      if (path.endsWith("/my-preferences")) return Promise.resolve(myPreferencesResponse(["bot-a", "bot-b"]))
+      botNotifCalls += 1
+      if (botNotifCalls === 1) return Promise.reject(new ApiError("offline", 503))
+      return Promise.resolve({ level: "mentions" })
+    })
     const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
     expect(view.getByText("Only affects your personal alerts in Acme. Does not change your bots or other members.")).toBeTruthy()
-    await user.click(view.getByRole("button", { name: "Bot A" }))
+    await user.click(await view.findByRole("button", { name: "Bot A" }))
     expect(view.getByText("Only affects when Bot A wakes up in Acme. Does not change your personal alerts.")).toBeTruthy()
     await waitFor(() => expect(view.getByText("Could not refresh bot notifications.")).toBeTruthy())
     expect(view.queryByText("This bot cannot access this server.")).toBeNull()
@@ -75,11 +98,14 @@ describe("Bot notification display and actual mutation admission", () => {
     const user = setupUser(), { wrapper } = setup()
     let release!: (data: unknown) => void
     const held = new Promise(resolve => { release = resolve })
-    api.mockImplementation((path: string, options: { method?: string } = {}) => options.method === "PUT" ? held
-      : Promise.resolve({ level: path.includes("bot-a") ? "mentions" : "nothing" }))
+    api.mockImplementation((path: string, options: { method?: string } = {}) => {
+      if (path.endsWith("/my-preferences")) return Promise.resolve(myPreferencesResponse(["bot-a", "bot-b"]))
+      return options.method === "PUT" ? held
+        : Promise.resolve({ level: path.includes("bot-a") ? "mentions" : "nothing" })
+    })
     const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
     expect(view.getByText("Only affects your personal alerts in Acme. Does not change your bots or other members.")).toBeTruthy()
-    await user.click(view.getByRole("button", { name: "Bot A" }))
+    await user.click(await view.findByRole("button", { name: "Bot A" }))
     expect(view.getByText("Only affects when Bot A wakes up in Acme. Does not change your personal alerts.")).toBeTruthy()
     const all = view.getByRole("radio", { name: /Respond to all messages/ })
     await waitFor(() => expect(all).not.toHaveAttribute("aria-disabled", "true"))
@@ -93,6 +119,95 @@ describe("Bot notification display and actual mutation admission", () => {
     await waitFor(() => expect(nothing).toHaveAttribute("aria-checked", "true"))
     expect(api.mock.calls.filter(([, options]) => options?.method === "PUT").map(([path]) => path)).toEqual(["/api/community/bots/bot-a/notifications/server/server"])
     expect(toast).not.toHaveBeenCalled()
+  })
+
+  it("lists only owned bots that belong to this server and hides non-member bots", async () => {
+    const { wrapper } = setup()
+    ownedBots.current = [
+      { id: "bot-a", name: "Bot A" },
+      { id: "bot-outside", name: "Outside Bot" },
+    ]
+    api.mockImplementation((path: string) => {
+      if (path.endsWith("/my-preferences")) return Promise.resolve(myPreferencesResponse(["bot-a"]))
+      return Promise.resolve({ level: "mentions" })
+    })
+    const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
+    expect(await view.findByRole("button", { name: "Bot A" })).toBeInTheDocument()
+    expect(view.getByRole("button", { name: "You" })).toBeInTheDocument()
+    expect(view.queryByRole("button", { name: "Outside Bot" })).toBeNull()
+  })
+
+  it("omits the actor bar when the user owns bots but none are in this server", async () => {
+    const { wrapper } = setup()
+    api.mockImplementation((path: string) => {
+      if (path.endsWith("/my-preferences")) return Promise.resolve(myPreferencesResponse([]))
+      return Promise.resolve({ level: "mentions" })
+    })
+    const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
+    await waitFor(() => expect(api).toHaveBeenCalledWith("/api/community/servers/server/my-preferences", expect.anything()))
+    expect(view.queryByRole("button", { name: "You" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Bot A" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Bot B" })).toBeNull()
+  })
+
+  it("does not flash non-member bots while loading and keeps personal settings interactive", async () => {
+    const user = setupUser(), { wrapper } = setup()
+    const onSetLevel = vi.fn()
+    let releasePrefs!: (data: unknown) => void
+    api.mockImplementation((path: string) => {
+      if (path.endsWith("/my-preferences")) return new Promise((resolve) => { releasePrefs = resolve })
+      return Promise.resolve({ level: "mentions" })
+    })
+    const view = render(<SettingsNotifications serverId="server" serverName="Acme" level="All Messages" onSetLevel={onSetLevel} />, { wrapper })
+    expect(view.queryByRole("button", { name: "Bot A" })).toBeNull()
+    expect(view.queryByRole("button", { name: "Bot B" })).toBeNull()
+    await user.click(view.getByRole("radio", { name: /Mentions only/ }))
+    expect(onSetLevel).toHaveBeenCalledExactlyOnceWith("Only @mentions")
+    await act(async () => { releasePrefs(myPreferencesResponse(["bot-a"])) })
+    expect(await view.findByRole("button", { name: "Bot A" })).toBeInTheDocument()
+    expect(view.queryByRole("button", { name: "Bot B" })).toBeNull()
+  })
+
+  it("shows an inline retry banner when server bot membership fails and recovers on Retry", async () => {
+    const user = setupUser(), { wrapper } = setup()
+    const onSetLevel = vi.fn()
+    let attempts = 0
+    api.mockImplementation((path: string) => {
+      if (path.endsWith("/my-preferences")) {
+        attempts += 1
+        return attempts === 1
+          ? Promise.reject(new ApiError("offline", 503))
+          : Promise.resolve(myPreferencesResponse(["bot-a"]))
+      }
+      return Promise.resolve({ level: "mentions" })
+    })
+    const view = render(<SettingsNotifications serverId="server" serverName="Acme" level="All Messages" onSetLevel={onSetLevel} />, { wrapper })
+    expect(await view.findByText("Could not load your bots for this server.")).toBeInTheDocument()
+    await user.click(view.getByRole("radio", { name: /Mentions only/ }))
+    expect(onSetLevel).toHaveBeenCalledExactlyOnceWith("Only @mentions")
+    await user.click(view.getByRole("button", { name: "Retry" }))
+    expect(await view.findByRole("button", { name: "Bot A" })).toBeInTheDocument()
+    expect(view.queryByRole("button", { name: "Bot B" })).toBeNull()
+  })
+
+  it("falls back to You when the currently selected bot leaves this server", async () => {
+    const user = setupUser(), { client, wrapper } = setup()
+    let currentMemberBots = ["bot-a", "bot-b"]
+    api.mockImplementation((path: string) => {
+      if (path.endsWith("/my-preferences")) return Promise.resolve(myPreferencesResponse(currentMemberBots))
+      return Promise.resolve({ level: "mentions" })
+    })
+    const view = render(<SettingsNotifications serverId="server" serverName="Acme" />, { wrapper })
+    await user.click(await view.findByRole("button", { name: "Bot A" }))
+    expect(view.getByText("Only affects when Bot A wakes up in Acme. Does not change your personal alerts.")).toBeInTheDocument()
+
+    currentMemberBots = ["bot-b"]
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: communityKeys.serverMyPreferences("server"), exact: true })
+    })
+    await waitFor(() => expect(view.queryByRole("button", { name: "Bot A" })).toBeNull())
+    expect(view.getByText("Only affects your personal alerts in Acme. Does not change your bots or other members.")).toBeInTheDocument()
+    expect(view.getByRole("button", { name: "Bot B" })).toBeInTheDocument()
   })
 })
 

@@ -16,6 +16,7 @@ export type ServerMyPreferences = {
   serverId: string
   allowBotInPrivateWithoutOwner: boolean
   unattendedPrivateChannels: UnattendedPrivateChannel[]
+  memberOwnedBotIds?: string[]
 }
 
 export type UpdateServerMyPreferencesResponse = {
@@ -34,6 +35,7 @@ export function useServerMyPreferences(serverId: string | null | undefined, enab
         { signal },
       ),
     enabled: active,
+    staleTime: 0,
   })
 }
 
@@ -59,11 +61,12 @@ export function useUpdateServerMyPreferences() {
     onSuccess: (data) => {
       queryClient.setQueryData<ServerMyPreferences>(
         communityKeys.serverMyPreferences(data.serverId),
-        {
+        (current) => ({
           serverId: data.serverId,
           allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
-          unattendedPrivateChannels: data.allowBotInPrivateWithoutOwner ? [] : [],
-        },
+          unattendedPrivateChannels: [],
+          memberOwnedBotIds: current?.memberOwnedBotIds ?? [],
+        }),
       )
       void queryClient.invalidateQueries({ queryKey: communityKeys.serverMyPreferences(data.serverId) })
       void queryClient.invalidateQueries({ queryKey: communityKeys.server(data.serverId), exact: true })

@@ -1,6 +1,8 @@
 import { CURRENT_COMMUNITY_FIXTURE_HEADERS, confirmCommunityFixtureApiResponse } from "./_fixtures/business-contract"
 import { test, expect } from "./_fixtures/case-fixture"
 import { tid } from "./_fixtures/testids"
+import { prepareCase } from "./_fixtures/bot-profile-audit"
+import { connectMachine } from "./_fixtures/community-machine"
 
 import type { CaseActors } from "./_fixtures/case-fixture"
 
@@ -282,5 +284,80 @@ test.describe("channel & member admin", () => {
     await alicePage.getByRole("button", { name: "Transfer ownership" }).click()
     expect((await transferResp).status()).toBe(200)
     await expect(alicePage.getByText(/Only the server owner can transfer ownership/i)).toBeVisible({ timeout: 15_000 })
+  })
+
+  test("Server Settings Notifications lists only owned bots in that server and falls back to You when removed", async ({ caseActors, caseResources }) => {
+    const actors = await caseActors(["alice"])
+    const { asUser } = actors
+    const { seedServer, seedChannel } = actors.seed
+    const { pairMachine, createBot, jsonRequest, headersFor } = await prepareCase(actors, caseResources)
+
+    const suffix = Date.now().toString(36)
+    const serverId = await seedServer("alice", `Notif Bots ${suffix}`)
+    const channelId = await seedChannel("alice", serverId, "general")
+    const { credential, machineId } = await pairMachine()
+    const machine = connectMachine(credential, caseResources, { machineId, headers: headersFor("alice") })
+    await machine.opened
+    try {
+      const inServerBotName = `InServer ${suffix}`
+      const outsideBotName = `Outside ${suffix}`
+      const inServerBotId = await createBot(machineId, inServerBotName)
+      await createBot(machineId, outsideBotName)
+
+      const added = await jsonRequest<{ member: { id: string; userId: string } }>(
+        "alice",
+        `/api/community/servers/${serverId}/members`,
+        { method: "POST", body: JSON.stringify({ userId: inServerBotId }) },
+      )
+      expect(added.member.userId).toBe(inServerBotId)
+
+      const { page } = await asUser("alice")
+      await page.goto(`/c/channels/${serverId}/${channelId}`)
+      await page.waitForURL(new RegExp(channelId), { timeout: 20_000, waitUntil: "commit" })
+
+      await page.getByTestId(tid.serverIcon(serverId)).click({ button: "right" })
+      const prefsPromise = page.waitForResponse((res) =>
+        new URL(res.url()).pathname === `/api/community/servers/${serverId}/my-preferences`
+        && res.request().method() === "GET",
+      )
+      await page.getByTestId(tid.serverSettingsOpen).click()
+      await expect(page.getByTestId(tid.settingsShell)).toBeVisible({ timeout: 15_000 })
+      await page.getByTestId(tid.settingsTab("notifications")).click()
+      const prefsRes = await prefsPromise
+      expect(prefsRes.status()).toBe(200)
+      expect((await prefsRes.json() as { memberOwnedBotIds: string[] }).memberOwnedBotIds).toEqual([inServerBotId])
+
+      await expect(page.getByRole("button", { name: "You", exact: true })).toBeVisible({ timeout: 15_000 })
+      await expect(page.getByRole("button", { name: inServerBotName, exact: true })).toBeVisible()
+      await expect(page.getByRole("button", { name: outsideBotName, exact: true })).toHaveCount(0)
+
+      await page.getByRole("button", { name: inServerBotName, exact: true }).click()
+      await expect(page.getByText(new RegExp(`Only affects when ${inServerBotName} wakes up`))).toBeVisible()
+      const mentionsRadio = page.getByRole("radio", { name: /Only when @mentioned/i })
+      await expect(mentionsRadio).not.toHaveAttribute("aria-disabled", "true", { timeout: 15_000 })
+      const botPutPromise = page.waitForResponse((res) =>
+        new URL(res.url()).pathname === `/api/community/bots/${inServerBotId}/notifications/server/${serverId}`
+        && res.request().method() === "PUT",
+      )
+      await mentionsRadio.click()
+      expect((await botPutPromise).status()).toBe(200)
+
+      // Verify zero horizontal overflow on mobile (390x844) inside Notifications settings.
+      await page.setViewportSize({ width: 390, height: 844 })
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+      await page.setViewportSize({ width: 1280, height: 800 })
+
+      // Remove the in-server bot and confirm live WS invalidation hides it and falls back to You.
+      const removeRes = await page.request.delete(
+        `/api/community/servers/${serverId}/members/${added.member.id}`,
+        { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS },
+      )
+      expect(removeRes.status()).toBe(204)
+      await expect(page.getByRole("button", { name: inServerBotName, exact: true })).toHaveCount(0, { timeout: 15_000 })
+      await expect(page.getByRole("button", { name: "You", exact: true })).toHaveCount(0)
+      await expect(page.getByText(/Only affects your personal alerts/i)).toBeVisible()
+    } finally {
+      await machine.close()
+    }
   })
 })

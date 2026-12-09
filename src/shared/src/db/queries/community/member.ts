@@ -663,6 +663,31 @@ export type UnattendedPrivateBotChannel = {
   bots: Array<{ id: string; name: string }>;
 };
 
+export async function listOwnedBotIdsInServer(
+  db: Database,
+  serverId: string,
+  ownerUserId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ id: user.id })
+    .from(user)
+    .innerJoin(
+      communityServerMember,
+      and(
+        eq(communityServerMember.serverId, serverId),
+        eq(communityServerMember.userId, user.id),
+      ),
+    )
+    .where(
+      and(
+        eq(user.ownerUserId, ownerUserId),
+        eq(user.isBot, true),
+        sql`+${user.deletedAt} IS NULL`,
+      ),
+    );
+  return rows.map((row) => row.id);
+}
+
 export async function listUnattendedPrivateChannelsForOwnerBots(
   db: Database,
   serverId: string,
