@@ -16,7 +16,7 @@ import {
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
 import type { ChannelRow, CategoryRow } from "@/lib/community-db/schema"
-import { UNCATEGORIZED_CATEGORY_ID, CommunityChannelResourceSchema, CommunityCategoryResourceSchema, type CommunityCategoryResource, type CommunityChannelResource, type ChannelCategoryMove, type ChannelType } from "@alook/shared"
+import { UNCATEGORIZED_CATEGORY_ID, CommunityChannelResourceSchema, CommunityCategoryResourceSchema, type CommunityCategoryResource, type CommunityChannelResource, type ChannelCategoryMove, type ChannelPostingPolicy, type ChannelType } from "@alook/shared"
 
 // Prefix marks an optimistic row so every consumer can tell it from a real
 // `ch_…` id without a separate flag, and guarantees it never collides with one.
@@ -113,9 +113,10 @@ export function useCreateChannel() {
 export type RenameChannelArgs = {
   serverId: string | null
   channelId: string
-  name: string
+  name?: string
+  postingPolicy?: ChannelPostingPolicy
 }
-export type RenameChannelResult = { id: string; name: string }
+export type RenameChannelResult = { id: string; name: string; postingPolicy?: ChannelPostingPolicy }
 
 export function useRenameChannel() {
   const origin = useCommunityMutationOrigin()
@@ -136,15 +137,30 @@ export function useRenameChannel() {
       ])
       origin.assert(original)
       const token = beginCommunityCommandRevision(queryClient, original)
+      const payload: Record<string, unknown> = {}
+      if (args.name !== undefined) payload.name = args.name
+      if (args.postingPolicy !== undefined) payload.postingPolicy = args.postingPolicy
       const persist = async () => {
         try {
           const result = await apiFetch<RenameChannelResult>(`/api/community/channels/${args.channelId}`, {
             method: "PATCH",
-            body: JSON.stringify({ name: args.name }),
+            body: JSON.stringify(payload),
             ...communityRequestOptions(queryClient, token, undefined, () => origin.assert(original)),
           })
           origin.assert(original)
-          await completeCommunityPublication(queryClient, () => publishCommunityChannelPatch(queryClient, args.channelId, (row) => ({ ...row, name: result.name }), { token, signal: undefined }))
+          await completeCommunityPublication(
+            queryClient,
+            () => publishCommunityChannelPatch(
+              queryClient,
+              args.channelId,
+              (row) => ({
+                ...row,
+                ...(result.name !== undefined ? { name: result.name } : {}),
+                ...(result.postingPolicy !== undefined ? { postingPolicy: result.postingPolicy } : {}),
+              }),
+              { token, signal: undefined },
+            ),
+          )
           return result
         } catch (error) {
           origin.assert(original)
@@ -154,7 +170,10 @@ export function useRenameChannel() {
       if (!registry!.collections.channels.has(args.channelId)) return persist()
       let result: RenameChannelResult | undefined
       const transaction = registry!.dbClient.createTransaction({ mutationFn: async () => { result = await persist() } })
-      transaction.mutate(() => registry!.collections.channels.update(args.channelId, (row) => { row.name = args.name.trim() }))
+      transaction.mutate(() => registry!.collections.channels.update(args.channelId, (row) => {
+        if (args.name !== undefined) row.name = args.name.trim()
+        if (args.postingPolicy !== undefined) row.postingPolicy = args.postingPolicy
+      }))
       if (transaction.mutations.length === 0) return persist()
       try {
         await transaction.when("settled")

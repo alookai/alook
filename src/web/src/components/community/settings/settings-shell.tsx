@@ -2,7 +2,7 @@
 
 import { cn } from "@/lib/utils"
 import type { LucideIcon } from "lucide-react"
-import type { ComponentProps, ReactNode } from "react"
+import { Fragment, type ComponentProps, type ReactNode } from "react"
 import { X } from "@/components/icons/lucide";
 import styles from "./settings-shell.module.css"
 import { IconButton } from "@/components/ui/icon-button"
@@ -22,6 +22,7 @@ export type SettingsShellTab<Value extends string> = {
   value: Value
   label: string
   icon: LucideIcon
+  groupLabel?: string
 }
 
 export function SettingsShellPanel(
@@ -98,17 +99,30 @@ export function SettingsShell<Value extends string>({
           <ScrollAreaContent className={SETTINGS_NAV_CLASS}>
             <div className={SETTINGS_NAV_LABEL_CLASS} data-testid={tid.settingsLabel}>{label}</div>
             <TabsList variant="line" className={SETTINGS_TABS_LIST_CLASS}>
-              {tabs.map(({ value: tabValue, label: tabLabel, icon: Icon }) => (
-                <TabsTrigger
-                  key={tabValue}
-                  value={tabValue}
-                  disabled={disabled}
-                  className={SETTINGS_TAB_CLASS}
-                  data-testid={tid.settingsTab(tabValue)}
-                >
-                  <Icon className="size-4" />
-                  <span className="sr-only whitespace-nowrap sm:not-sr-only">{tabLabel}</span>
-                </TabsTrigger>
+              {tabs.map(({ value: tabValue, label: tabLabel, icon: Icon, groupLabel }, index) => (
+                <Fragment key={tabValue}>
+                  {groupLabel ? (
+                    <div
+                      role="presentation"
+                      aria-hidden="true"
+                      className={cn(
+                        "hidden select-none text-xs font-medium tracking-wide text-muted-foreground/80 sm:block sm:w-full sm:px-2 sm:pb-1",
+                        index === 0 ? "sm:pt-0" : "sm:pt-3",
+                      )}
+                    >
+                      {groupLabel}
+                    </div>
+                  ) : null}
+                  <TabsTrigger
+                    value={tabValue}
+                    disabled={disabled}
+                    className={SETTINGS_TAB_CLASS}
+                    data-testid={tid.settingsTab(tabValue)}
+                  >
+                    <Icon className="size-4" />
+                    <span className="sr-only whitespace-nowrap sm:not-sr-only">{tabLabel}</span>
+                  </TabsTrigger>
+                </Fragment>
               ))}
             </TabsList>
             {navFooter ? (

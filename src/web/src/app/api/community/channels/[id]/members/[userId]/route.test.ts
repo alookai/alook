@@ -7,6 +7,8 @@ const mockParseRef = vi.hoisted(() => vi.fn())
 const mockDeleteChannelMemberAndChildParticipants = vi.fn()
 const mockGetPrivateChannelAudienceUserIds = vi.fn()
 const mockBroadcastToUserSafe = vi.fn()
+const mockGetMember = vi.fn(async () => null)
+const mockListOwnerBotsInPrivateChannel = vi.fn(async () => [])
 
 vi.mock("@/lib/db", () => ({ getPrimaryDb: vi.fn(() => ({})) }))
 
@@ -22,6 +24,10 @@ vi.mock("@alook/shared", async () => {
         deleteChannelMemberAndChildParticipants: (...a: unknown[]) =>
           mockDeleteChannelMemberAndChildParticipants(...a),
         getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a),
+      },
+      communityMember: {
+        getMember: (...a: unknown[]) => mockGetMember(...a),
+        listOwnerBotsInPrivateChannel: (...a: unknown[]) => mockListOwnerBotsInPrivateChannel(...a),
       },
     },
   }

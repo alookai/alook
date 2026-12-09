@@ -10,7 +10,12 @@ const MAX_PERSISTED_DIRECTORY_ROWS = MAX_PERSISTED_AUXILIARY_ROWS
 const id = z.string().min(1)
 const ids = z.array(id).refine(values => new Set(values).size === values.length)
 const identity = z.object({ id, userId: id })
+const addableIdentity = identity.extend({
+  addRestrictedReason: z.literal("owner_not_in_channel").optional(),
+})
 const identities = z.array(identity)
+  .refine(values => new Set(values.map(value => value.id)).size === values.length && new Set(values.map(value => value.userId)).size === values.length)
+const addableIdentities = z.array(addableIdentity)
   .refine(values => new Set(values.map(value => value.id)).size === values.length && new Set(values.map(value => value.userId)).size === values.length)
 const observed = z.boolean().optional()
 const auxiliaryReadEpoch = z.uuid().optional()
@@ -23,7 +28,7 @@ const memberPages = z.object({ pages: z.array(memberPage).min(1), pageParams: z.
 const channelRoster = z.object({ serverId: id.nullable(), relation: z.enum(["access", "notify"]), creatorIds: ids, members: identities, hasMore: z.boolean().optional(), cursor: id.optional(), observed, auxiliaryReadEpoch })
   .refine(value => value.creatorIds.every(userId => value.members.some(member => member.userId === userId)))
   .refine(value => !value.hasMore || !!value.cursor)
-const addable = z.object({ serverId: id, relation: z.enum(["access", "notify"]), members: identities, hasMore: z.boolean().optional(), cursor: id.optional(), observed, auxiliaryReadEpoch })
+const addable = z.object({ serverId: id, relation: z.enum(["access", "notify"]), members: addableIdentities, hasMore: z.boolean().optional(), cursor: id.optional(), observed, auxiliaryReadEpoch })
   .refine(value => !value.hasMore || !!value.cursor)
 const invitable = z.object({ serverId: id, friendIds: ids, totalFriends: z.number().int().nonnegative(), observed, auxiliaryReadEpoch })
   .refine(value => value.totalFriends >= value.friendIds.length)

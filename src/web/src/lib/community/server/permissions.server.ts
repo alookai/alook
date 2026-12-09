@@ -2,9 +2,15 @@ import {
   queries,
   canManageServer,
   canSeePrivateChannel,
+  evaluateChannelCapability,
+  evaluateServerCapability,
+  normalizeChannelPostingPolicy,
+  normalizeServerPolicy,
   visibilityIsDmParticipant,
   visibilityIsGroupMember,
   withD1Retry,
+  type ServerCapability,
+  type ServerCapabilityContext,
 } from "@alook/shared"
 import type { Database } from "@alook/shared"
 
@@ -34,8 +40,84 @@ export async function requireServerAdmin(
 ): Promise<PermissionResult<Awaited<ReturnType<typeof queries.communityMember.getMember>>>> {
   const member = await queries.communityMember.getMember(db, serverId, userId)
   if (!member) return err(403, "not a member of this server")
-  if (!canManageServer(member.role)) return err(403, "admin permission required")
+  if (!evaluateServerCapability({ userId, role: member.role }, "server.edit_profile")) {
+    return err(403, "admin permission required")
+  }
   return ok(member)
+}
+
+export async function requireServerCapabilities(
+  db: Database,
+  serverId: string,
+  userId: string,
+  capabilities: readonly ServerCapability[],
+  opts?: {
+    isBot?: boolean
+    targetMember?: ServerCapabilityContext["targetMember"]
+    inviteCreatorId?: string | null
+  },
+): Promise<PermissionResult<{
+  member: NonNullable<Awaited<ReturnType<typeof queries.communityMember.getMember>>>
+  server: NonNullable<Awaited<ReturnType<typeof queries.communityServer.getServer>>>
+}>> {
+  const [member, server] = await Promise.all([
+    queries.communityMember.getMember(db, serverId, userId),
+    queries.communityServer.getServer(db, serverId),
+  ])
+  if (!server) return err(404, "server not found")
+  if (!member) return err(403, "not a member of this server")
+  const context: ServerCapabilityContext = {
+    policy: normalizeServerPolicy(server),
+    ...(opts?.targetMember ? { targetMember: opts.targetMember } : {}),
+    ...(opts?.inviteCreatorId !== undefined ? { inviteCreatorId: opts.inviteCreatorId } : {}),
+  }
+  const subject = { userId, role: member.role, isBot: opts?.isBot }
+  for (const capability of capabilities) {
+    if (!evaluateServerCapability(subject, capability, context)) {
+      return err(403, "forbidden")
+    }
+  }
+  return ok({ member, server })
+}
+
+export async function requireServerCapability(
+  db: Database,
+  serverId: string,
+  userId: string,
+  capability: ServerCapability,
+  opts?: {
+    isBot?: boolean
+    targetMember?: ServerCapabilityContext["targetMember"]
+    inviteCreatorId?: string | null
+  },
+): Promise<PermissionResult<{
+  member: NonNullable<Awaited<ReturnType<typeof queries.communityMember.getMember>>>
+  server: NonNullable<Awaited<ReturnType<typeof queries.communityServer.getServer>>>
+}>> {
+  return requireServerCapabilities(db, serverId, userId, [capability], opts)
+}
+
+export async function annotateRestrictedPrivateChannelMembers<T extends { userId: string }>(
+  db: Database,
+  input: {
+    serverId: string
+    privateAccessChannel: { channelId: string; creatorId: string | null } | null
+    members: T[]
+  },
+): Promise<Array<T & { addRestrictedReason?: "owner_not_in_channel" }>> {
+  if (!input.privateAccessChannel || input.members.length === 0) return input.members
+  const restricted = await queries.communityMember.findRestrictedBotsForPrivateChannelAdd(db, {
+    serverId: input.serverId,
+    channelId: input.privateAccessChannel.channelId,
+    channelCreatorId: input.privateAccessChannel.creatorId,
+    candidateUserIds: input.members.map((row) => row.userId),
+  })
+  if (restricted.size === 0) return input.members
+  return input.members.map((row) =>
+    restricted.has(row.userId)
+      ? { ...row, addRestrictedReason: "owner_not_in_channel" as const }
+      : row,
+  )
 }
 
 /**
@@ -282,22 +364,62 @@ async function requireMessageSurfaceAccessWithDmGate(
   return ok({ surface: "channel", channel: member.value })
 }
 
+export async function canCommunicateInServerChannel(
+  db: Database,
+  channel: { serverId: string | null; parentChannelId: string | null; postingPolicy?: string | null },
+  userId: string,
+): Promise<boolean> {
+  if (!channel.serverId) return true
+  let effectivePostingPolicy = normalizeChannelPostingPolicy(channel.postingPolicy)
+  if (channel.parentChannelId) {
+    const parent = await queries.communityChannel.getChannel(db, channel.parentChannelId)
+    if (parent) {
+      effectivePostingPolicy = normalizeChannelPostingPolicy(parent.postingPolicy)
+    }
+  }
+  if (effectivePostingPolicy === "everyone") return true
+  const member = await queries.communityMember.getMember(db, channel.serverId, userId)
+  if (!member) return false
+  return evaluateChannelCapability(
+    { userId, role: member.role },
+    channel.parentChannelId ? "channel.reply_thread" : "channel.post",
+    {
+      isPrivate: false,
+      isCreator: false,
+      isChannelMember: true,
+      postingPolicy: effectivePostingPolicy,
+    },
+  )
+}
+
 /**
  * Communication-write sibling of `requireMessageSurfaceAccess`. Non-DM
- * channels retain their existing member gate; DMs use the stricter accepted-
- * friendship gate while preserving the same opaque existence mask.
+ * channels enforce read-only `posting_policy` (including child threads); DMs
+ * use the stricter accepted-friendship gate while preserving the same opaque
+ * existence mask.
  */
 export async function requireMessageSurfaceCommunicationAccess(
   db: Database,
   channelId: string,
   userId: string,
+  opts?: { enforcePostingPolicy?: boolean },
 ): Promise<PermissionResult<MessageSurfaceAccess>> {
-  return requireMessageSurfaceAccessWithDmGate(
+  const access = await requireMessageSurfaceAccessWithDmGate(
     db,
     channelId,
     userId,
     requireDMCommunicationAccess,
   )
+  if (!access.ok) return access
+  if (
+    opts?.enforcePostingPolicy !== false &&
+    access.value.surface === "channel" &&
+    access.value.channel.serverId
+  ) {
+    const allowed = await canCommunicateInServerChannel(db, access.value.channel, userId)
+    if (!allowed) return err(403, "This channel is read-only")
+  }
+  return access
 }
 
 /**

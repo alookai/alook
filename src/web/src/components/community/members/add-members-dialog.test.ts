@@ -30,4 +30,21 @@ describe("AddMemberRow server output", () => {
   it("renders the candidate display name", () => {
     withRow(false, document => { expect(document.body.textContent).toContain("Alice") })
   })
+  it("disables Add and renders an inline muted reason when candidate is restricted", () => {
+    const dom = new JSDOM(renderToStaticMarkup(createElement(AddMemberRow, {
+      candidate: { ...candidate, name: "HelperBot", disabledReason: "Owner not in channel" },
+      adding: false,
+      onAdd: () => {},
+    })))
+    try {
+      const button = dom.window.document.querySelector<HTMLButtonElement>("button")!
+      expect(button.disabled).toBe(true)
+      expect(dom.window.document.body.textContent).toContain("HelperBot")
+      expect(dom.window.document.body.textContent).toContain("Owner not in channel")
+      const row = dom.window.document.querySelector('[data-slot="people-picker-row"]')!
+      expect(row.getAttribute("data-disabled")).toBe("true")
+    } finally {
+      dom.window.close()
+    }
+  })
 })

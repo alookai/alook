@@ -9,28 +9,33 @@ import { tid } from "@/lib/community/testids"
 import { onEnterSubmit } from "@/lib/ime"
 import { SlugHint } from "./slug-hint"
 import { previewSlug } from "@/lib/community/channels/slug-preview"
-import type { ChannelType } from "@alook/shared"
+import type { ChannelPostingPolicy, ChannelType } from "@alook/shared"
+import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { FieldLabel } from "@/components/ui/field"
+import { Switch } from "@/components/ui/switch"
 
 // Create / edit Channel dialog. v0.1 supports Text + Forum only. No private toggle.
-// Submits { name, type }.
+// Submits { name, type, postingPolicy }.
 // Pass `initial` to edit an existing channel (prefills + relabels to "Edit Channel").
-export function CreateChannelDialog({ category, initial, onClose, onCreate }: {
+export function CreateChannelDialog({ category, initial, canEditPostingPolicy = false, onClose, onCreate }: {
   category: string
-  initial?: { name: string; type: ChannelType }
+  initial?: { name: string; type: ChannelType; postingPolicy?: ChannelPostingPolicy }
+  canEditPostingPolicy?: boolean
   onClose: () => void
-  onCreate: (channel: { name: string; type: ChannelType }) => void
+  onCreate: (channel: { name: string; type: ChannelType; postingPolicy?: ChannelPostingPolicy }) => void
 }) {
   const editing = !!initial
   const initialType: ChannelType = initial?.type ?? "text"
   const initialName = initial?.name ?? ""
+  const initialPostingPolicy: ChannelPostingPolicy = initial?.postingPolicy ?? "everyone"
   const [type, setType] = useAtom(useCreateAtom<ChannelType>(initialType))
   const [name, setName] = useAtom(useCreateAtom(initialName))
+  const [postingPolicy, setPostingPolicy] = useAtom(useCreateAtom<ChannelPostingPolicy>(initialPostingPolicy))
   const trimmedName = name.trim()
   const dirty = editing
-    ? trimmedName !== initialName.trim()
+    ? trimmedName !== initialName.trim() || (canEditPostingPolicy && postingPolicy !== initialPostingPolicy)
     : name !== initialName || type !== initialType
 
   const options: { value: ChannelType; label: string; desc: string }[] = [
@@ -41,7 +46,11 @@ export function CreateChannelDialog({ category, initial, onClose, onCreate }: {
   const namePreview = previewSlug(name)
   const submit = () => {
     if (!namePreview.slug || (editing && !dirty)) return
-    onCreate({ name: trimmedName, type })
+    onCreate({
+      name: trimmedName,
+      type,
+      ...(editing && canEditPostingPolicy ? { postingPolicy } : {}),
+    })
     onClose()
   }
 
@@ -100,6 +109,25 @@ export function CreateChannelDialog({ category, initial, onClose, onCreate }: {
                 ))}
               </RadioGroup>
             </div>
+          )}
+          {editing && canEditPostingPolicy && (
+            <Card size="sm" className="bg-muted/35">
+              <CardContent className="flex items-start justify-between gap-4">
+                <div className="min-w-0 space-y-1">
+                  <div className="text-sm font-medium text-foreground">Read-only channel</div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    Only admins and the server owner can post. Everyone else can still read and react.
+                  </p>
+                </div>
+                <Switch
+                  data-testid={tid.channelReadOnlySwitch}
+                  aria-label="Read-only channel"
+                  checked={postingPolicy === "admins_only"}
+                  onCheckedChange={(checked) => setPostingPolicy(checked ? "admins_only" : "everyone")}
+                  className="mt-0.5"
+                />
+              </CardContent>
+            </Card>
           )}
         </div>
     </CreateDialogShell>

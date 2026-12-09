@@ -1,7 +1,8 @@
 import {
   queries,
-  canManageServer,
+  evaluateServerCapability,
   isChannelType,
+  normalizeServerPolicy,
   channelCreation,
   MAX_CHANNEL_NAME_LENGTH,
   MAX_CHANNEL_TOPIC_LENGTH,
@@ -16,7 +17,11 @@ import {
 } from "@alook/shared"
 import { fanOutToServerMembers, fanOutToChannel } from "@/lib/community/server/fanout.server"
 import { createWithCollisionPolicy } from "@/lib/community/channels/create-collision"
-import { requireServerMember, requireChannelMember } from "@/lib/community/server/permissions.server"
+import {
+  canCommunicateInServerChannel,
+  requireServerMember,
+  requireChannelMember,
+} from "@/lib/community/server/permissions.server"
 import { requireMessageBearingSurface } from "@/lib/community/channels/channel-write-guard"
 import { guardDmOpen } from "@/lib/community/server/dm-guard.server"
 import { createCommunityMessage, type IncomingMessageBody } from "@/lib/community/server/message-handler.server"
@@ -40,6 +45,7 @@ export async function createServerChannelForUser(
     type?: unknown
     categoryId?: unknown
     topic?: unknown
+    memberIds?: unknown
   },
 ): Promise<CommunityOperationResult<ReturnType<typeof communityChannelResourceFromStorage>>> {
   const { serverId, actorUserId } = params
@@ -71,11 +77,14 @@ export async function createServerChannelForUser(
   }
   const topic = params.topic as string | undefined
   const categoryId = typeof params.categoryId === "string" ? params.categoryId : undefined
+  let initialMemberIds: string[] = []
+  if (params.memberIds !== undefined) {
+    if (!Array.isArray(params.memberIds) || !params.memberIds.every((id) => typeof id === "string" && id.trim().length > 0)) {
+      return { ok: false, status: 400, error: "memberIds must be an array of non-empty user IDs" }
+    }
+    initialMemberIds = [...new Set(params.memberIds.map((id) => id.trim()).filter((id) => id !== actorUserId))]
+  }
 
-  // Who may create depends on the target location:
-  //   - uncategorized OR public category → admin/owner only
-  //   - private category → any server member (they own the channel + its roster)
-  const isAdmin = canManageServer(member.role)
   let isPrivateCategory = false
   if (categoryId) {
     const category = await queries.communityCategory.getCategory(db, categoryId)
@@ -84,8 +93,42 @@ export async function createServerChannelForUser(
     }
     isPrivateCategory = !!category.private
   }
-  if (!isPrivateCategory && !isAdmin) {
+
+  const serverRow = await queries.communityServer.getServer(db, serverId)
+  if (!serverRow) {
+    return { ok: false, status: 404, error: "server not found" }
+  }
+  const canCreate = evaluateServerCapability(
+    { userId: actorUserId, role: member.role },
+    isPrivateCategory ? "server.create_private_channel" : "server.create_public_channel",
+    { policy: normalizeServerPolicy(serverRow) },
+  )
+  if (!canCreate) {
     return { ok: false, status: 403, error: "admin permission required" }
+  }
+
+  if (initialMemberIds.length > 0) {
+    if (!isPrivateCategory) {
+      return { ok: false, status: 400, error: "memberIds is only supported for private channels" }
+    }
+    const existingMembers = await queries.communityMember.getMembersByUserIds(db, serverId, initialMemberIds)
+    const validIds = new Set(existingMembers.map((row) => row.userId))
+    if (initialMemberIds.some((id) => !validIds.has(id))) {
+      return { ok: false, status: 400, error: "user is not a member of this server" }
+    }
+    const restrictedBots = await queries.communityMember.findRestrictedBotsForPrivateChannelAdd(db, {
+      serverId,
+      channelCreatorId: actorUserId,
+      candidateUserIds: initialMemberIds,
+      plannedMemberUserIds: [actorUserId, ...initialMemberIds],
+    })
+    if (restrictedBots.size > 0) {
+      return {
+        ok: false,
+        status: 403,
+        error: "This bot's owner only allows adding it to private channels they are in",
+      }
+    }
   }
 
   const effectiveType: StoredChannelType = type === "forum" ? "forum" : "text"
@@ -104,11 +147,20 @@ export async function createServerChannelForUser(
   const row = createResult.value
 
   if (isPrivateCategory) {
-    await queries.communityChannel.createChannelMember(db, {
-      channelId: row.id,
-      userId: actorUserId,
-      addedBy: actorUserId,
-    })
+    await Promise.all([
+      queries.communityChannel.createChannelMember(db, {
+        channelId: row.id,
+        userId: actorUserId,
+        addedBy: actorUserId,
+      }),
+      ...initialMemberIds.map((memberUserId) =>
+        queries.communityChannel.createChannelMember(db, {
+          channelId: row.id,
+          userId: memberUserId,
+          addedBy: actorUserId,
+        }),
+      ),
+    ])
   }
 
   const channel = communityChannelResourceFromStorage(row)
@@ -176,6 +228,11 @@ export async function createThreadForUser(
   // (a `forum` top-level is a post index, not a message surface).
   const bearing = requireMessageBearingSurface(channel.type)
   if (!bearing.ok) return { ok: false, status: bearing.status, error: bearing.error }
+
+  if (channel.serverId) {
+    const canPost = await canCommunicateInServerChannel(db, channel, actorUserId)
+    if (!canPost) return { ok: false, status: 403, error: "This channel is read-only" }
+  }
 
   let name: string
   if (params.name === undefined) {

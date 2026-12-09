@@ -309,9 +309,9 @@ describe("ServerRail one-in-flight structural guard", () => {
       const settings = latestSortableProps("a").onOpenSettings as () => void
       const invite = latestSortableProps("a").onOpenInvitePopover as () => void
       const notifications = latestSortableProps("a").onOpenNotifications as () => void
-      // Ordinary member "b" must NOT get Server settings, MUST get Notification Settings,
-      // and MUST retain Leave server even inside a folder.
-      expect(latestSortableProps("b").onOpenSettings).toBeUndefined()
+      // Ordinary member "b" gets Server settings (personal tabs only), Notification Settings,
+      // and Leave server even inside a folder.
+      expect(typeof latestSortableProps("b").onOpenSettings).toBe("function")
       expect(typeof latestSortableProps("b").onOpenNotifications).toBe("function")
       expect(typeof latestSortableProps("b").onLeave).toBe("function")
       expect(typeof latestSortableProps("a").onLeave).toBe("function")
@@ -668,6 +668,28 @@ describe("ServerRail one-in-flight structural guard", () => {
     // Expanding clears the collapsed folder aggregate indicators while individual child servers are visible.
     await act(async () => (latestFolderProps("one").onToggle as () => void)())
     expect(latestFolderProps("one")).toMatchObject({ open: true, unread: false, mentions: 0 })
+    view.unmount()
+  })
+
+  it("gates rail context-menu Invite to Server by server invitePolicy capability", () => {
+    const onOpenInvitePopover = vi.fn()
+    const view = render(createElement(ServerRail, {
+      servers: [
+        { id: "srv-owner", name: "Owner", initial: "O", active: false, unread: false, mentions: 0, role: "owner", isOwner: true, invitePolicy: "admins_only" },
+        { id: "srv-admin", name: "Admin", initial: "A", active: false, unread: false, mentions: 0, role: "admin", isOwner: false, invitePolicy: "admins_only" },
+        { id: "srv-member-restricted", name: "Restricted", initial: "R", active: false, unread: false, mentions: 0, role: "member", isOwner: false, invitePolicy: "admins_only" },
+        { id: "srv-member-open", name: "Open", initial: "P", active: false, unread: false, mentions: 0, role: "member", isOwner: false, invitePolicy: "everyone" },
+      ],
+      folders: [],
+      view: "server",
+      onHome: vi.fn(),
+      onOpenInvitePopover,
+    }))
+
+    expect(latestSortableProps("srv-owner").onOpenInvitePopover).toEqual(expect.any(Function))
+    expect(latestSortableProps("srv-admin").onOpenInvitePopover).toEqual(expect.any(Function))
+    expect(latestSortableProps("srv-member-restricted").onOpenInvitePopover).toBeUndefined()
+    expect(latestSortableProps("srv-member-open").onOpenInvitePopover).toEqual(expect.any(Function))
     view.unmount()
   })
 

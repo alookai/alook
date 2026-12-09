@@ -1,0 +1,304 @@
+import { createElement, useState, type PropsWithChildren } from "react"
+import { QueryClient } from "@tanstack/react-query"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { USE_SERVER_DEFAULT } from "@alook/shared"
+import { CommunityTestProvider } from "@/test/community-owner-fixture"
+import { render, setupUser } from "@/test/react-dom-harness"
+import { tid } from "@/lib/community/testids"
+import type { Member } from "@/lib/community/models/people"
+
+vi.mock("./settings-shell.module.css", () => ({ default: { shell: "settings-shell" } }))
+vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: [] }) }))
+vi.mock("@/hooks/community/use-server-panels", () => ({
+  useInvites: () => ({ invites: [], loading: false, isFetching: false, refetch: vi.fn(), data: [], failed: false, refreshFailed: false, observed: true, isCurrentRead: () => true }),
+}))
+vi.mock("@/hooks/community/use-notification-settings", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/hooks/community/use-notification-settings")>()
+  return {
+    ...actual,
+    useBotNotificationSetting: () => ({ data: undefined, isError: false, isLoading: false, confirmed: false }),
+    useSetBotNotificationSetting: () => ({ mutate: vi.fn(), isPending: false }),
+  }
+})
+
+const mockPrefsState = {
+  data: {
+    serverId: "srv_1",
+    allowBotInPrivateWithoutOwner: true,
+    unattendedPrivateChannels: [
+      { channelId: "ch_secret", channelName: "ops-room", bots: [{ id: "u_bot", name: "HelperBot" }] },
+    ],
+  },
+  isLoading: false,
+  isError: false,
+  isFetching: false,
+  refetch: vi.fn(),
+}
+const mockUpdatePrefsMutate = vi.fn()
+
+vi.mock("@/hooks/community/use-server-preferences", () => ({
+  useServerMyPreferences: () => mockPrefsState,
+  useUpdateServerMyPreferences: () => ({
+    mutate: mockUpdatePrefsMutate,
+    isPending: false,
+  }),
+}))
+
+import { ServerSettings } from "./server-settings"
+import type { SettingsSection } from "./settings-types"
+import { CreateChannelDialog } from "./create-channel-dialog"
+import { ChannelReadOnlyBadge, ChannelReadOnlyBanner } from "../channels/channel-read-only"
+
+function makeWrapper() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  function Wrapper({ children }: PropsWithChildren) {
+    return createElement(CommunityTestProvider, { client }, children)
+  }
+  return Wrapper
+}
+
+function makeEditor() {
+  return {
+    name: "Acme",
+    desc: "Team space",
+    setName: vi.fn(),
+    setDesc: vi.fn(),
+    dirty: false,
+    pending: false,
+    cancel: vi.fn(),
+    save: vi.fn().mockResolvedValue(true),
+  }
+}
+
+const MEMBERS: Member[] = [
+  { id: "m_owner", userId: "u_owner", name: "Alice Owner", discriminator: "0001", avatar: "A", avatarVersion: 0, status: "online", sub: "", role: "owner", kind: "human" },
+  { id: "m_admin", userId: "u_admin", name: "Bob Admin", discriminator: "0002", avatar: "B", avatarVersion: 0, status: "online", sub: "", role: "admin", kind: "human" },
+  { id: "m_member", userId: "u_member", name: "Carol Member", discriminator: "0003", avatar: "C", avatarVersion: 0, status: "online", sub: "", role: "member", kind: "human" },
+  { id: "m_bot", userId: "u_bot", name: "HelperBot", discriminator: "0004", avatar: "H", avatarVersion: 0, status: "online", sub: "", role: "member", kind: "bot" },
+]
+
+describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockPrefsState.data = {
+      serverId: "srv_1",
+      allowBotInPrivateWithoutOwner: true,
+      unattendedPrivateChannels: [
+        { channelId: "ch_secret", channelName: "ops-room", bots: [{ id: "u_bot", name: "HelperBot" }] },
+      ],
+    }
+  })
+
+  it("exposes Trust tabs (Access, Notifications, Ownership), updates policies, excludes bots from transfer, and confirms ownership transfer", async () => {
+    const user = setupUser()
+    const onUpdatePolicies = vi.fn()
+    const onTransferOwnership = vi.fn()
+    const wrapper = makeWrapper()
+
+    const view = render(
+      <ServerSettings
+        isAdmin
+        isOwner
+        myRole="owner"
+        currentUserId="u_owner"
+        invitePolicy="everyone"
+        privateChannelCreatePolicy="everyone"
+        defaultNotificationLevel="all"
+        onUpdatePolicies={onUpdatePolicies}
+        onTransferOwnership={onTransferOwnership}
+        section="trust"
+        setSection={vi.fn()}
+        onClose={vi.fn()}
+        serverId="srv_1"
+        serverName="Acme"
+        members={MEMBERS}
+        editor={makeEditor()}
+        captureSaveFeedback={() => () => {}}
+      />,
+      { wrapper },
+    )
+
+    expect(view.getByTestId(tid.settingsTab("trust"))).toBeInTheDocument()
+    expect(view.getByTestId(tid.serverTrustPanel)).toBeInTheDocument()
+    expect(view.getByText("Private channels stay private")).toBeInTheDocument()
+
+    // Update invite policy -> admins_only
+    const inviteRadios = view.getAllByRole("radio", { name: /Only admins & owner/i })
+    await user.click(inviteRadios[0]!)
+    expect(onUpdatePolicies).toHaveBeenCalledWith({ invitePolicy: "admins_only" })
+
+    // Switch to Notifications tab and update server default notifications
+    await user.click(view.getByTestId(tid.serverTrustTabNotifications))
+    await user.click(view.getByRole("radio", { name: /Only @mentions/i }))
+    expect(onUpdatePolicies).toHaveBeenCalledWith({ defaultNotificationLevel: "mentions" })
+
+    // Switch to Ownership tab: excludes self and bots, allows human transfer with confirmation
+    await user.click(view.getByTestId(tid.serverTrustTabOwnership))
+    expect(view.getByText("Alice Owner")).toBeInTheDocument()
+    expect(view.getByText("Bob Admin")).toBeInTheDocument()
+    expect(view.getByText("Carol Member")).toBeInTheDocument()
+    expect(view.queryByText("HelperBot")).toBeNull()
+
+    const transferButtons = view.getAllByRole("button", { name: "Transfer" })
+    await user.click(transferButtons[0]!)
+    expect(view.getByText(/Transfer ownership to Bob Admin/i)).toBeInTheDocument()
+    await user.click(view.getByRole("button", { name: "Transfer ownership" }))
+    expect(onTransferOwnership).toHaveBeenCalledWith("u_admin", "Bob Admin")
+  })
+
+  it("hides transfer picker for non-owner admins and hides Trust tab for non-admins", async () => {
+    const user = setupUser()
+    const wrapper = makeWrapper()
+
+    const adminView = render(
+      <ServerSettings
+        isAdmin
+        isOwner={false}
+        myRole="admin"
+        currentUserId="u_admin"
+        section="trust"
+        setSection={vi.fn()}
+        onClose={vi.fn()}
+        serverId="srv_1"
+        serverName="Acme"
+        members={MEMBERS}
+        editor={makeEditor()}
+        captureSaveFeedback={() => () => {}}
+      />,
+      { wrapper },
+    )
+    await user.click(adminView.getByTestId(tid.serverTrustTabOwnership))
+    expect(adminView.queryByRole("button", { name: "Transfer" })).toBeNull()
+    expect(adminView.getByText(/Only the server owner can transfer ownership/i)).toBeInTheDocument()
+    adminView.unmount()
+
+    const memberView = render(
+      <ServerSettings
+        isAdmin={false}
+        isOwner={false}
+        myRole="member"
+        currentUserId="u_member"
+        section="trust"
+        setSection={vi.fn()}
+        onClose={vi.fn()}
+        serverId="srv_1"
+        serverName="Acme"
+        members={MEMBERS}
+        editor={makeEditor()}
+        captureSaveFeedback={() => () => {}}
+      />,
+      { wrapper },
+    )
+    expect(memberView.queryByTestId(tid.settingsTab("overview"))).toBeNull()
+    expect(memberView.queryByTestId(tid.settingsTab("trust"))).toBeNull()
+    expect(memberView.queryByTestId(tid.settingsTab("members"))).toBeNull()
+    expect(memberView.queryByTestId(tid.settingsTab("channels"))).toBeNull()
+    expect(memberView.queryByTestId(tid.settingsTab("invites"))).toBeNull()
+    expect(memberView.queryByTestId(tid.serverTrustPanel)).toBeNull()
+    expect(memberView.queryByText("Admin")).toBeNull()
+    expect(memberView.getByText("Personal")).toBeInTheDocument()
+    expect(memberView.getByTestId(tid.settingsTab("notifications"))).toBeInTheDocument()
+    expect(memberView.getByTestId(tid.settingsTab("bot-privacy"))).toBeInTheDocument()
+  })
+
+  it("offers Use server default in Server Settings Notifications and confirms Bot privacy auto-join when unattended channels exist", async () => {
+    const user = setupUser()
+    const onSetLevel = vi.fn()
+    const wrapper = makeWrapper()
+
+    function MemberServerSettingsHarness() {
+      const [section, setSection] = useState<SettingsSection>("notifications")
+      return (
+        <ServerSettings
+          isAdmin={false}
+          isOwner={false}
+          myRole="member"
+          currentUserId="u_member"
+          section={section}
+          setSection={setSection}
+          onClose={vi.fn()}
+          serverId="srv_1"
+          serverName="Acme"
+          defaultNotificationLevel="mentions"
+          notificationLevel="All Messages"
+          hasServerNotificationOverride
+          onSetNotificationLevel={onSetLevel}
+          members={MEMBERS}
+          editor={makeEditor()}
+          captureSaveFeedback={() => () => {}}
+        />
+      )
+    }
+
+    const view = render(<MemberServerSettingsHarness />, { wrapper })
+
+    const defaultRadio = view.getByRole("radio", { name: /Use server default \(Only @mentions\)/i })
+    await user.click(defaultRadio)
+    expect(onSetLevel).toHaveBeenCalledWith(USE_SERVER_DEFAULT)
+
+    await user.click(view.getByTestId(tid.settingsTab("bot-privacy")))
+    const privacySwitch = view.getByTestId(tid.serverBotPrivacySwitch)
+    await user.click(privacySwitch)
+
+    expect(view.getByText(/Join private channels with your bots/i)).toBeInTheDocument()
+    expect(view.getByText(/#ops-room \(HelperBot\)/)).toBeInTheDocument()
+    expect(mockUpdatePrefsMutate).not.toHaveBeenCalled()
+
+    await user.click(view.getByRole("button", { name: /Turn off & join channels/i }))
+    expect(mockUpdatePrefsMutate).toHaveBeenCalledWith(
+      { serverId: "srv_1", allowBotInPrivateWithoutOwner: false },
+      expect.any(Object),
+    )
+  })
+
+  it("toggles read-only posting policy inside Edit channel only for admins and renders read-only badge and banner", async () => {
+    const user = setupUser()
+    const onCreate = vi.fn()
+    const onClose = vi.fn()
+
+    const view = render(
+      <CreateChannelDialog
+        category="General"
+        initial={{ name: "announcements", type: "text", postingPolicy: "everyone" }}
+        canEditPostingPolicy
+        onClose={onClose}
+        onCreate={onCreate}
+      />,
+    )
+
+    const saveBtn = view.getByTestId(tid.createChannelSubmit)
+    expect(saveBtn).toBeDisabled()
+    await user.click(view.getByTestId(tid.channelReadOnlySwitch))
+    expect(saveBtn).not.toBeDisabled()
+    await user.click(saveBtn)
+    expect(onCreate).toHaveBeenCalledWith({
+      name: "announcements",
+      type: "text",
+      postingPolicy: "admins_only",
+    })
+    view.unmount()
+
+    const nonAdminView = render(
+      <CreateChannelDialog
+        category="Private"
+        initial={{ name: "secret-room", type: "text", postingPolicy: "everyone" }}
+        canEditPostingPolicy={false}
+        onClose={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    )
+    expect(nonAdminView.queryByTestId(tid.channelReadOnlySwitch)).toBeNull()
+    nonAdminView.unmount()
+
+    const surfaceHints = render(
+      <div>
+        <ChannelReadOnlyBadge />
+        <ChannelReadOnlyBanner />
+      </div>,
+    )
+    expect(surfaceHints.getByTestId(tid.channelReadOnlyBadge)).toHaveTextContent("Read-only")
+    expect(surfaceHints.getByTestId(tid.channelReadOnlyBanner)).toHaveTextContent(
+      /This channel is read-only\. Only admins and the server owner can post\./i,
+    )
+  })
+})

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { createJsonRequest } from "@/test/api-route-harness"
 
-const { mockGetMember, mockCreateInvite, mockFanOut } = vi.hoisted(() => ({
+const { mockGetMember, mockGetServer, mockCreateInvite, mockFanOut } = vi.hoisted(() => ({
   mockGetMember: vi.fn(),
+  mockGetServer: vi.fn(),
   mockCreateInvite: vi.fn(),
   mockFanOut: vi.fn(),
 }))
@@ -12,6 +13,7 @@ vi.mock("@/lib/middleware/auth", async () => (await import("@/test/api-route-har
 vi.mock("@/lib/community/server/fanout.server", () => ({ fanOutToServerMembers: mockFanOut }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMember: { getMember: mockGetMember },
+  communityServer: { getServer: mockGetServer },
   communityInvite: { createInvite: mockCreateInvite },
 }))
 
@@ -25,6 +27,12 @@ describe("POST /api/community/servers/[id]/invites", () => {
     vi.clearAllMocks()
     // Admin caller by default.
     mockGetMember.mockResolvedValue({ id: "mem_1", userId: "u1", role: "admin" })
+    mockGetServer.mockResolvedValue({
+      id: "s1",
+      invitePolicy: "everyone",
+      privateChannelCreatePolicy: "everyone",
+      defaultNotificationLevel: "all",
+    })
     mockCreateInvite.mockResolvedValue({
       id: "inv_1",
       token: "tok_1",

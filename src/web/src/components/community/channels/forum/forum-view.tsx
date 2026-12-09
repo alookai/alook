@@ -2,7 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { memo, useCallback, useMemo, useRef } from "react"
-import { ArchiveRestore, Archive, ListFilter, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
+import { ArchiveRestore, Archive, ListFilter, Lock, Plus, Search, Tag, Trash2, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
@@ -157,7 +157,7 @@ export function ForumView({
   forumChannelId,
   members,
   mentionCandidates,
-  posts, loading, tag, availableTags = [], onTagChange, onOpenPost, onCreatePost, onEditPostTags, canEditPostTags, savingTagsFor,
+  posts, loading, tag, availableTags = [], onTagChange, onOpenPost, readOnly = false, onCreatePost, onEditPostTags, canEditPostTags, savingTagsFor,
   tagsKnown = true, tagsError = false, onRetryTags,
   hasMore, loadingMore, isFetching, isError, onLoadMore,
   onDeletePost, canDeletePost, deletingPost,
@@ -181,6 +181,7 @@ export function ForumView({
   isError?: boolean
   onLoadMore?: () => void
   onOpenPost: (id: string) => void
+  readOnly?: boolean
   // Async — page owns the mutation + `enterThread` navigation and either
   // resolves or rejects. `CreateForumThread` catches rejection to toast and
   // preserve composer state for retry.
@@ -377,7 +378,17 @@ export function ForumView({
               <ListFilter aria-hidden="true" className="size-3.5" />
               <span>{sortOrder === "recent" ? "Recent" : "Newest"}</span>
             </Button>
-            <Button data-testid={tid.forumNewPost} size="sm" ref={newPostTriggerRef} onClick={() => setComposing(true)}><Plus className="size-4" /> New Post</Button>
+            {readOnly ? (
+              <span
+                data-testid={tid.channelReadOnlyBanner}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-muted px-2.5 text-xs font-medium text-muted-foreground"
+              >
+                <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+                Read-only
+              </span>
+            ) : (
+              <Button data-testid={tid.forumNewPost} size="sm" ref={newPostTriggerRef} onClick={() => setComposing(true)}><Plus className="size-4" /> New Post</Button>
+            )}
           </div>
         </div>
       )}

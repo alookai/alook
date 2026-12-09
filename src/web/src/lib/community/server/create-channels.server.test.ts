@@ -17,8 +17,10 @@ const mockGetMessage = vi.fn()
 const mockRequireChannelMember = vi.fn()
 const mockRequireServerMember = vi.fn()
 const mockGetCategory = vi.fn()
+const mockGetServer = vi.fn()
 const mockCreateChannelMember = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
+const mockCanCommunicateInServerChannel = vi.fn()
 
 vi.mock("@/lib/community/server/message-handler.server", () => ({
   createCommunityMessage: (...a: unknown[]) => mockCreateCommunityMessage(...a),
@@ -33,6 +35,7 @@ vi.mock("@/lib/community/server/fanout.server", () => ({
 vi.mock("@/lib/community/server/permissions.server", () => ({
   requireServerMember: (...a: unknown[]) => mockRequireServerMember(...a),
   requireChannelMember: (...a: unknown[]) => mockRequireChannelMember(...a),
+  canCommunicateInServerChannel: (...a: unknown[]) => mockCanCommunicateInServerChannel(...a),
 }))
 
 vi.mock("@alook/shared", async () => {
@@ -49,6 +52,7 @@ vi.mock("@alook/shared", async () => {
         createChannelMember: (...a: unknown[]) => mockCreateChannelMember(...a),
       },
       communityCategory: { ...actual.queries.communityCategory, getCategory: (...a: unknown[]) => mockGetCategory(...a) },
+      communityServer: { ...actual.queries.communityServer, getServer: (...a: unknown[]) => mockGetServer(...a) },
       communityMessage: {
         ...actual.queries.communityMessage,
         getMessage: (...a: unknown[]) => mockGetMessage(...a),
@@ -68,6 +72,13 @@ describe("createServerChannelForUser producer contracts", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockRequireServerMember.mockResolvedValue({ ok: true, value: { role: "owner" } })
+    mockGetServer.mockResolvedValue({
+      id: "server",
+      invitePolicy: "everyone",
+      privateChannelCreatePolicy: "everyone",
+      defaultNotificationLevel: "all",
+    })
+    mockCanCommunicateInServerChannel.mockResolvedValue(true)
   })
   it.each([false, true])("fans out the current full resource only to the private=%s audience", async (privateCategory) => {
     const row = { id: "channel", type: "text", serverId: "server", name: "channel", categoryId: "category", topic: "Topic",

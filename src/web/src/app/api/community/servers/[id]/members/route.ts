@@ -11,7 +11,11 @@ import {
   MAX_MEMBERS_PAGE_SIZE,
 } from "@alook/shared"
 import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-actor"
-import { requireChannelAccess, requireServerMember } from "@/lib/community/server/permissions.server"
+import {
+  annotateRestrictedPrivateChannelMembers,
+  requireChannelAccess,
+  requireServerMember,
+} from "@/lib/community/server/permissions.server"
 import { addOwnedBotToServer } from "@/lib/community/server/server-bot-join.server"
 import { parseBoundedInt, parseMemberCursor, buildMemberPaginatedResponse } from "@/lib/community/messages/messages"
 import { encodeMemberSearchCursor, parseMemberSearchCursor } from "@/lib/community/social/member-search-cursor"
@@ -141,6 +145,7 @@ async function handleHumanList(
     return writeError("invalid excludeRelation", 400)
   }
   let excludeChannel: { channelId: string; relation: "access" | "notify"; excludeUserId?: string | null } | undefined
+  let privateAccessChannel: { channelId: string; creatorId: string | null } | null = null
   if (excludeChannelId) {
     const channelAccess = await requireChannelAccess(db, excludeChannelId, userId)
     if (!channelAccess.ok) return writeError(channelAccess.error, channelAccess.status)
@@ -151,6 +156,12 @@ async function handleHumanList(
     excludeChannel = relation === "notify"
       ? { channelId: channelAccess.value.channel.id, relation: "notify" }
       : { channelId: channelAccess.value.anchor.id, relation: "access", excludeUserId: channelAccess.value.anchor.creatorId }
+    if (relation === "access" && channelAccess.value.isPrivate) {
+      privateAccessChannel = {
+        channelId: channelAccess.value.anchor.id,
+        creatorId: channelAccess.value.anchor.creatorId,
+      }
+    }
   }
 
   const q = url.searchParams.get("q")?.trim() ?? ""
@@ -162,7 +173,11 @@ async function handleHumanList(
       cursor: searchCursor,
       ...(excludeChannel ? { excludeChannel } : {}),
     })
-    const members = page.members.map((r) => mapMemberForApi(r, userId))
+    const members = await annotateRestrictedPrivateChannelMembers(db, {
+      serverId,
+      privateAccessChannel,
+      members: page.members.map((r) => mapMemberForApi(r, userId)),
+    })
     const nextCursor = page.cursor
       ? encodeMemberSearchCursor({ serverId, query: q, name: page.cursor.name, id: page.cursor.id })
       : undefined
@@ -192,9 +207,11 @@ async function handleHumanList(
   // `botGating` opt): the caller sees `isBot`/`ownerUserId` ONLY on rows they
   // own; other bots appear as normal humans. This is the load-bearing
   // pass-as-human projection at the member-list layer.
-  const members = envelope.members.map((r) =>
-    mapMemberForApi(r, userId, { botGating: true }),
-  )
+  const members = await annotateRestrictedPrivateChannelMembers(db, {
+    serverId,
+    privateAccessChannel,
+    members: envelope.members.map((r) => mapMemberForApi(r, userId, { botGating: true })),
+  })
 
   return writeJSON(parseCommunityServerMembersRead({ viewerId: userId, serverId, members, hasMore: envelope.hasMore, cursor: envelope.cursor, limit, total }, serverId, userId, false))
 }

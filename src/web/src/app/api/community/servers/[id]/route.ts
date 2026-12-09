@@ -8,14 +8,20 @@ import { getPrimaryDb } from "@/lib/db"
 import {
   queries,
   isServerOwner,
+  isServerPolicyScope,
+  isServerDefaultNotificationLevel,
+  isValidServerTheme,
   MAX_SERVER_NAME_LENGTH,
   MAX_SERVER_DESCRIPTION_LENGTH,
   WS_EVENTS,
   slugify,
   isReservedServerName,
+  type ServerCapability,
+  type ServerPolicyScope,
+  type ServerDefaultNotificationLevel,
 } from "@alook/shared"
 import { broadcastDeliveriesSafe, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
-import { requireServerAdmin } from "@/lib/community/server/permissions.server"
+import { requireServerCapabilities } from "@/lib/community/server/permissions.server"
 import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
 import { isOwnedServerIconKey } from "@/lib/community/storage"
 
@@ -24,13 +30,46 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   if (!serverId) return writeError("missing server id", 400)
 
   const db = getPrimaryDb(ctx.env.DB)
-  const auth = await requireServerAdmin(db, serverId, ctx.userId)
-  if (!auth.ok) return writeError(auth.error, auth.status)
 
-  const [body, bodyErr] = await parseJsonBody<{ name?: string; description?: string }>(req)
+  const [body, bodyErr] = await parseJsonBody<{
+    name?: string
+    description?: string
+    invitePolicy?: unknown
+    privateChannelCreatePolicy?: unknown
+    defaultNotificationLevel?: unknown
+    theme?: unknown
+  }>(req)
   if (bodyErr) return bodyErr
 
-  const changes: { name?: string; description?: string } = {}
+  const requiredCapabilities: ServerCapability[] = []
+  if (body.name !== undefined || body.description !== undefined) {
+    requiredCapabilities.push("server.edit_profile")
+  }
+  if (
+    body.invitePolicy !== undefined ||
+    body.privateChannelCreatePolicy !== undefined ||
+    body.defaultNotificationLevel !== undefined
+  ) {
+    requiredCapabilities.push("server.manage_permissions")
+  }
+  if (body.theme !== undefined) {
+    requiredCapabilities.push("server.manage_theme")
+  }
+  if (requiredCapabilities.length === 0) {
+    requiredCapabilities.push("server.edit_profile")
+  }
+
+  const auth = await requireServerCapabilities(db, serverId, ctx.userId, requiredCapabilities)
+  if (!auth.ok) return writeError(auth.error, auth.status)
+
+  const changes: {
+    name?: string
+    description?: string
+    invitePolicy?: ServerPolicyScope
+    privateChannelCreatePolicy?: ServerPolicyScope
+    defaultNotificationLevel?: ServerDefaultNotificationLevel
+    theme?: string | null
+  } = {}
   if (body.name !== undefined) {
     if (typeof body.name !== "string") {
       return writeError("name must be a string", 400)
@@ -57,13 +96,60 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     }
     changes.description = body.description
   }
+  if (body.invitePolicy !== undefined) {
+    if (!isServerPolicyScope(body.invitePolicy)) {
+      return writeError("invitePolicy must be 'everyone' or 'admins_only'", 400)
+    }
+    changes.invitePolicy = body.invitePolicy
+  }
+  if (body.privateChannelCreatePolicy !== undefined) {
+    if (!isServerPolicyScope(body.privateChannelCreatePolicy)) {
+      return writeError("privateChannelCreatePolicy must be 'everyone' or 'admins_only'", 400)
+    }
+    changes.privateChannelCreatePolicy = body.privateChannelCreatePolicy
+  }
+  if (body.defaultNotificationLevel !== undefined) {
+    if (!isServerDefaultNotificationLevel(body.defaultNotificationLevel)) {
+      return writeError("defaultNotificationLevel must be 'all' or 'mentions'", 400)
+    }
+    changes.defaultNotificationLevel = body.defaultNotificationLevel
+  }
+  if (body.theme !== undefined) {
+    if (!isValidServerTheme(body.theme)) {
+      return writeError("theme must be null or a lowercase theme identifier", 400)
+    }
+    changes.theme = body.theme
+  }
 
   if (Object.keys(changes).length === 0) {
     return writeError("no changes provided", 400)
   }
 
+  const prevDefaultNotif = auth.value.server.defaultNotificationLevel
   const updated = await queries.communityServer.updateServer(db, serverId, changes)
   if (!updated) return writeError("server not found", 404)
+
+  if (
+    changes.defaultNotificationLevel !== undefined &&
+    changes.defaultNotificationLevel !== prevDefaultNotif
+  ) {
+    const revisions = await queries.communityNotificationSetting.advanceReadStateRevisionsForServerDefaultNotificationChange(
+      db,
+      serverId,
+    )
+    if (revisions.length > 0) {
+      await broadcastDeliveriesSafe(
+        revisions.map((revision) => ({
+          userId: revision.userId,
+          event: {
+            type: WS_EVENTS.READ_STATE_ADVANCED,
+            revision: revision.revision,
+            inboxChanged: true,
+          },
+        })),
+      )
+    }
+  }
 
   void fanOutToServerMembers(serverId, {
     type: WS_EVENTS.SERVER_UPDATE,

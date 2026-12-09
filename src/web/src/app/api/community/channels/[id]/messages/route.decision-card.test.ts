@@ -73,7 +73,11 @@ function seedDb() {
       description TEXT NOT NULL DEFAULT '',
       icon TEXT,
       official INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT '2026-11-20T00:00:00.000Z'
+      created_at TEXT NOT NULL DEFAULT '2026-11-20T00:00:00.000Z',
+      invite_policy TEXT NOT NULL DEFAULT 'everyone',
+      private_channel_create_policy TEXT NOT NULL DEFAULT 'everyone',
+      default_notification_level TEXT NOT NULL DEFAULT 'all',
+      theme TEXT
     );
     ALTER TABLE community_server_member ADD COLUMN role TEXT NOT NULL DEFAULT 'member';
     ALTER TABLE community_server_member ADD COLUMN nickname TEXT;

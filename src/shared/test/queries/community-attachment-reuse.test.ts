@@ -11,7 +11,7 @@ describe("reusable files with real SQLite authorization and transactions", () =>
       INSERT INTO user(id) VALUES ('recipient'), ('stranger');
       UPDATE community_channel SET server_id = 's1' WHERE id = 'channel';
       INSERT INTO community_channel(id, server_id, type, created_at) VALUES ('destination', 's2', 'text', 'now');
-      INSERT INTO community_server_member VALUES ('1','s1','author'), ('2','s1','peer'), ('3','s2','peer'), ('4','s2','recipient');
+      INSERT INTO community_server_member (id, server_id, user_id) VALUES ('1','s1','author'), ('2','s1','peer'), ('3','s2','peer'), ('4','s2','recipient');
     `);
   });
   afterEach(() => fixture.sqlite.close());

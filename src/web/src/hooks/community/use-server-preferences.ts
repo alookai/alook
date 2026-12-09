@@ -1,0 +1,73 @@
+"use client"
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { apiFetch } from "@/lib/api/client"
+import { communityKeys } from "@/lib/query-keys"
+import { invalidateChannelAddableMembersForServer } from "./use-channel-members"
+import { useCommunityMutationOrigin } from "./community-origin"
+
+type UnattendedPrivateChannel = {
+  channelId: string
+  channelName: string
+  bots: Array<{ id: string; name: string }>
+}
+
+export type ServerMyPreferences = {
+  serverId: string
+  allowBotInPrivateWithoutOwner: boolean
+  unattendedPrivateChannels: UnattendedPrivateChannel[]
+}
+
+export type UpdateServerMyPreferencesResponse = {
+  serverId: string
+  allowBotInPrivateWithoutOwner: boolean
+  joinedChannels: UnattendedPrivateChannel[]
+}
+
+export function useServerMyPreferences(serverId: string | null | undefined, enabled = true) {
+  const active = Boolean(serverId && enabled)
+  return useQuery({
+    queryKey: communityKeys.serverMyPreferences(serverId ?? ""),
+    queryFn: async ({ signal }) =>
+      apiFetch<ServerMyPreferences>(
+        `/api/community/servers/${encodeURIComponent(serverId!)}/my-preferences`,
+        { signal },
+      ),
+    enabled: active,
+  })
+}
+
+export function useUpdateServerMyPreferences() {
+  const origin = useCommunityMutationOrigin()
+  const queryClient = useQueryClient()
+  return useMutation<
+    UpdateServerMyPreferencesResponse,
+    Error,
+    { serverId: string; allowBotInPrivateWithoutOwner: boolean }
+  >({
+    mutationFn: async ({ serverId, allowBotInPrivateWithoutOwner }) => {
+      const { token } = origin.begin()
+      return origin.request<UpdateServerMyPreferencesResponse>(
+        token,
+        `/api/community/servers/${encodeURIComponent(serverId)}/my-preferences`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ allowBotInPrivateWithoutOwner }),
+        },
+      )
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData<ServerMyPreferences>(
+        communityKeys.serverMyPreferences(data.serverId),
+        {
+          serverId: data.serverId,
+          allowBotInPrivateWithoutOwner: data.allowBotInPrivateWithoutOwner,
+          unattendedPrivateChannels: data.allowBotInPrivateWithoutOwner ? [] : [],
+        },
+      )
+      void queryClient.invalidateQueries({ queryKey: communityKeys.serverMyPreferences(data.serverId) })
+      void queryClient.invalidateQueries({ queryKey: communityKeys.server(data.serverId), exact: true })
+      invalidateChannelAddableMembersForServer(queryClient, data.serverId)
+    },
+  })
+}

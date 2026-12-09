@@ -1,6 +1,7 @@
 import { eq, and, ne, inArray, count, asc, or, gt, gte, isNull, notExists, sql } from "drizzle-orm";
 import {
   communityBotChannelFollow,
+  communityCategory,
   communityChannel,
   communityChannelMember,
   communityMessageMark,
@@ -11,6 +12,7 @@ import {
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
+import { nanoid } from "nanoid";
 import {
   DEFAULT_MEMBERS_PAGE_SIZE,
   MAX_MEMBERS_PAGE_SIZE,
@@ -20,7 +22,7 @@ import { canSeePrivateChannel, reachIsParticipantSet } from "../../../lib/commun
 import { buildCreatorHandoffStatement, resolveChannelAccessContext } from "./channel";
 import { buildPruneServerRailStatement } from "./server-rail";
 import { isThreadParticipant } from "./thread";
-import { chunk, maxInParams } from "../chunk";
+import { chunk, maxInParams, maxRowsPerInsert } from "../chunk";
 import { jsonTextSet } from "../json-set";
 
 export async function addMember(
@@ -653,4 +655,277 @@ export async function findServerMembersByHandles(
   return rows.filter(
     (row) => Boolean(row.userName) && wanted.has(`${row.userName.toLowerCase()}#${row.discriminator}`),
   );
+}
+
+export type UnattendedPrivateBotChannel = {
+  channelId: string;
+  channelName: string;
+  bots: Array<{ id: string; name: string }>;
+};
+
+export async function listUnattendedPrivateChannelsForOwnerBots(
+  db: Database,
+  serverId: string,
+  ownerUserId: string,
+): Promise<UnattendedPrivateBotChannel[]> {
+  const ownedBots = await db
+    .select({
+      id: user.id,
+      name: user.name,
+    })
+    .from(user)
+    .where(
+      and(
+        eq(user.ownerUserId, ownerUserId),
+        eq(user.isBot, true),
+        sql`+${user.deletedAt} IS NULL`,
+      ),
+    );
+  if (ownedBots.length === 0) return [];
+  const botNameById = new Map(ownedBots.map((bot) => [bot.id, bot.name]));
+  const botIds = ownedBots.map((bot) => bot.id);
+
+  const rows = await db
+    .select({
+      channelId: communityChannel.id,
+      channelName: communityChannel.name,
+      botId: communityChannelMember.userId,
+    })
+    .from(communityChannelMember)
+    .crossJoin(communityChannel)
+    .crossJoin(communityCategory)
+    .where(
+      and(
+        inArray(communityChannelMember.userId, jsonTextSet(db, botIds)),
+        eq(communityChannelMember.relation, "access"),
+        eq(communityChannel.id, communityChannelMember.channelId),
+        eq(communityChannel.serverId, serverId),
+        isNull(communityChannel.parentChannelId),
+        eq(communityCategory.id, communityChannel.categoryId),
+        eq(communityCategory.private, 1),
+        or(isNull(communityChannel.creatorId), ne(communityChannel.creatorId, ownerUserId)),
+        notExists(
+          db
+            .select({ id: communityChannelMember.id })
+            .from(communityChannelMember)
+            .where(
+              and(
+                eq(communityChannelMember.channelId, communityChannel.id),
+                eq(communityChannelMember.userId, ownerUserId),
+                eq(communityChannelMember.relation, "access"),
+              ),
+            ),
+        ),
+      ),
+    );
+
+  const byChannel = new Map<string, UnattendedPrivateBotChannel>();
+  for (const row of rows) {
+    const botName = botNameById.get(row.botId) ?? "";
+    const existing = byChannel.get(row.channelId);
+    if (existing) {
+      if (!existing.bots.some((bot) => bot.id === row.botId)) {
+        existing.bots.push({ id: row.botId, name: botName });
+      }
+    } else {
+      byChannel.set(row.channelId, {
+        channelId: row.channelId,
+        channelName: row.channelName ?? "private",
+        bots: [{ id: row.botId, name: botName }],
+      });
+    }
+  }
+  return [...byChannel.values()]
+    .map((entry) => ({
+      ...entry,
+      bots: [...entry.bots].sort((a, b) => a.id.localeCompare(b.id)),
+    }))
+    .sort((a, b) => a.channelId.localeCompare(b.channelId));
+}
+
+export async function setAllowBotInPrivateWithoutOwner(
+  db: Database,
+  input: { serverId: string; userId: string; allow: boolean },
+): Promise<{
+  allowBotInPrivateWithoutOwner: boolean;
+  joinedChannels: UnattendedPrivateBotChannel[];
+} | null> {
+  if (input.allow) {
+    const updated = await db
+      .update(communityServerMember)
+      .set({ allowBotInPrivateWithoutOwner: true })
+      .where(
+        and(
+          eq(communityServerMember.serverId, input.serverId),
+          eq(communityServerMember.userId, input.userId),
+        ),
+      )
+      .returning({ id: communityServerMember.id });
+    if (updated.length === 0) return null;
+    return { allowBotInPrivateWithoutOwner: true, joinedChannels: [] };
+  }
+
+  const unattended = await listUnattendedPrivateChannelsForOwnerBots(
+    db,
+    input.serverId,
+    input.userId,
+  );
+  const now = new Date().toISOString();
+  const updatePref = db
+    .update(communityServerMember)
+    .set({ allowBotInPrivateWithoutOwner: false })
+    .where(
+      and(
+        eq(communityServerMember.serverId, input.serverId),
+        eq(communityServerMember.userId, input.userId),
+      ),
+    )
+    .returning({ id: communityServerMember.id });
+
+  if (unattended.length === 0) {
+    const updated = await updatePref;
+    if (updated.length === 0) return null;
+    return { allowBotInPrivateWithoutOwner: false, joinedChannels: [] };
+  }
+
+  const insertStatements = chunk(unattended, maxRowsPerInsert(8)).map((batch) =>
+    db
+      .insert(communityChannelMember)
+      .values(
+        batch.map((entry) => ({
+          id: nanoid(),
+          channelId: entry.channelId,
+          userId: input.userId,
+          relation: "access",
+          source: "added",
+          addedBy: input.userId,
+          addedAt: now,
+          hasUnread: 0,
+        })),
+      )
+      .onConflictDoNothing({
+        target: [
+          communityChannelMember.channelId,
+          communityChannelMember.userId,
+          communityChannelMember.relation,
+        ],
+      }),
+  );
+
+  const results = (await db.batch([updatePref, ...insertStatements] as any)) as any[];
+  const updated = (results[0] as Array<{ id: string }>) ?? [];
+  if (updated.length === 0) return null;
+  return { allowBotInPrivateWithoutOwner: false, joinedChannels: unattended };
+}
+
+export async function findRestrictedBotsForPrivateChannelAdd(
+  db: Database,
+  input: {
+    serverId: string;
+    channelId?: string | null;
+    channelCreatorId?: string | null;
+    candidateUserIds: readonly string[];
+    plannedMemberUserIds?: readonly string[];
+  },
+): Promise<Set<string>> {
+  const restricted = new Set<string>();
+  const uniqueCandidates = [...new Set(input.candidateUserIds.filter((id) => id.length > 0))];
+  if (uniqueCandidates.length === 0) return restricted;
+
+  const botRows = await db
+    .select({
+      botId: user.id,
+      ownerUserId: user.ownerUserId,
+    })
+    .from(user)
+    .where(
+      and(
+        inArray(user.id, jsonTextSet(db, uniqueCandidates)),
+        eq(user.isBot, true),
+        isNull(user.deletedAt),
+      ),
+    );
+  if (botRows.length === 0) return restricted;
+
+  const ownerIds = [...new Set(
+    botRows
+      .map((row) => row.ownerUserId)
+      .filter((id): id is string => typeof id === "string" && id.length > 0),
+  )];
+  if (ownerIds.length === 0) return restricted;
+
+  const plannedSet = new Set(input.plannedMemberUserIds ?? []);
+  const [ownerServerMembers, ownerChannelMembers] = await Promise.all([
+    db
+      .select({
+        userId: communityServerMember.userId,
+        allowBotInPrivateWithoutOwner: communityServerMember.allowBotInPrivateWithoutOwner,
+      })
+      .from(communityServerMember)
+      .where(
+        and(
+          eq(communityServerMember.serverId, input.serverId),
+          inArray(communityServerMember.userId, jsonTextSet(db, ownerIds)),
+        ),
+      ),
+    input.channelId
+      ? db
+          .select({ userId: communityChannelMember.userId })
+          .from(communityChannelMember)
+          .where(
+            and(
+              eq(communityChannelMember.channelId, input.channelId),
+              eq(communityChannelMember.relation, "access"),
+              inArray(communityChannelMember.userId, jsonTextSet(db, ownerIds)),
+            ),
+          )
+      : Promise.resolve([]),
+  ]);
+
+  const ownerPrefById = new Map(
+    ownerServerMembers.map((row) => [row.userId, Boolean(row.allowBotInPrivateWithoutOwner)]),
+  );
+  const ownerInChannel = new Set(ownerChannelMembers.map((row) => row.userId));
+  if (input.channelCreatorId) ownerInChannel.add(input.channelCreatorId);
+  for (const plannedId of plannedSet) ownerInChannel.add(plannedId);
+
+  for (const bot of botRows) {
+    if (!bot.ownerUserId) continue;
+    const ownerAllow = ownerPrefById.get(bot.ownerUserId);
+    const ownerPresent = ownerInChannel.has(bot.ownerUserId);
+    // Block if owner is not a server member OR (owner is absent from channel AND setting is off).
+    if (ownerAllow === undefined || (!ownerPresent && !ownerAllow)) {
+      restricted.add(bot.botId);
+    }
+  }
+  return restricted;
+}
+
+export async function listOwnerBotsInPrivateChannel(
+  db: Database,
+  serverId: string,
+  channelId: string,
+  ownerUserId: string,
+): Promise<Array<{ userId: string; name: string }>> {
+  const rows = await db
+    .select({
+      userId: user.id,
+      name: user.name,
+    })
+    .from(user)
+    .crossJoin(communityChannelMember)
+    .crossJoin(communityServerMember)
+    .where(
+      and(
+        eq(user.ownerUserId, ownerUserId),
+        eq(user.isBot, true),
+        sql`+${user.deletedAt} IS NULL`,
+        eq(communityChannelMember.channelId, channelId),
+        eq(communityChannelMember.userId, user.id),
+        eq(communityChannelMember.relation, "access"),
+        eq(communityServerMember.serverId, serverId),
+        eq(communityServerMember.userId, user.id),
+      ),
+    );
+  return rows.sort((a, b) => a.userId.localeCompare(b.userId));
 }

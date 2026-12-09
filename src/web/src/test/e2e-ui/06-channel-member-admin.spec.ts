@@ -175,7 +175,7 @@ test.describe("channel & member admin", () => {
     await expect(page.getByTestId(tid.channelRow(privateId))).toHaveCount(0)
   })
 
-  test("ordinary members can adjust personal notifications but cannot open admin settings or access the admin list", async ({ caseActors }) => {
+  test("ordinary members open personal Server Settings tabs but cannot see admin tabs or access the admin list", async ({ caseActors }) => {
     const actors = await caseActors(["alice", "bob"])
     const { asUser } = actors
     const { serverId, channelId } = await prepareCase1(actors)
@@ -184,21 +184,103 @@ test.describe("channel & member admin", () => {
     await page.goto(`/c/channels/${serverId}/${channelId}`)
     await expect(page.getByTestId(tid.composerInput)).toBeVisible()
 
-    // Rail context menu hides admin Server settings and exposes personal Notification Settings.
+    // Rail context menu opens Server Settings directly on personal tabs for ordinary members.
     await page.getByTestId(tid.serverIcon(serverId)).click({ button: "right" })
-    await expect(page.getByTestId(tid.serverSettingsOpen)).toHaveCount(0)
+    await expect(page.getByTestId(tid.serverSettingsOpen)).toBeVisible()
     await expect(page.getByTestId(tid.serverNotificationsOpen)).toBeVisible()
     await page.getByTestId(tid.serverNotificationsOpen).click()
-    await expect(page.getByTestId(tid.serverNotificationsDialog)).toBeVisible()
-    await page.keyboard.press("Escape")
-    await expect(page.getByTestId(tid.serverNotificationsDialog)).toHaveCount(0)
-
-    // Direct ?settings=1 navigation still cannot open Server Settings for a non-admin.
-    await page.goto(`/c/channels/${serverId}/${channelId}?settings=1`)
-    await expect(page.getByTestId(tid.composerInput)).toBeVisible()
-    await expect(page.getByTestId(tid.settingsShell)).toHaveCount(0)
+    await expect(page.getByTestId(tid.settingsShell)).toBeVisible()
+    await expect(page.getByTestId(tid.settingsTab("notifications"))).toBeVisible()
+    await expect(page.getByTestId(tid.settingsTab("bot-privacy"))).toBeVisible()
+    await expect(page.getByTestId(tid.settingsTab("overview"))).toHaveCount(0)
+    await expect(page.getByTestId(tid.settingsTab("trust"))).toHaveCount(0)
     await expect(page.getByTestId(tid.settingsTab("channels"))).toHaveCount(0)
+    await expect(page.getByTestId(tid.settingsTab("members"))).toHaveCount(0)
+    await expect(page.getByTestId(tid.settingsTab("invites"))).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(page.getByTestId(tid.settingsShell)).toHaveCount(0)
+
+    // Direct ?settings=1 navigation opens only personal tabs for a non-admin and never exposes admin routes.
+    await page.goto(`/c/channels/${serverId}/${channelId}?settings=1`)
+    await expect(page.getByTestId(tid.settingsShell)).toBeVisible()
+    await expect(page.getByTestId(tid.settingsTab("notifications"))).toBeVisible()
+    await expect(page.getByTestId(tid.settingsTab("channels"))).toHaveCount(0)
+    await expect(page.getByTestId(tid.settingsTab("trust"))).toHaveCount(0)
+    await page.keyboard.press("Escape")
     const result = await confirmCommunityFixtureApiResponse(page.request.get(`/api/community/servers/${serverId}/channels/admin`, { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS }))
     expect(result.status()).toBe(403)
+  })
+
+  test("Trust policies, read-only channels, personal bot privacy, and ownership transfer work end-to-end", async ({ caseActors }) => {
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser } = actors
+    const { serverId, channelId } = await prepareCase1(actors)
+
+    const { page: alicePage } = await asUser("alice")
+    await alicePage.goto(`/c/channels/${serverId}/${channelId}`)
+    await expect(alicePage.getByTestId(tid.composerInput)).toBeVisible()
+
+    // 1. Open Server Settings -> Trust and configure Access + Notifications policies.
+    await alicePage.getByTestId(tid.serverIcon(serverId)).click({ button: "right" })
+    await alicePage.getByTestId(tid.serverSettingsOpen).click()
+    await expect(alicePage.getByTestId(tid.settingsShell)).toBeVisible()
+    await alicePage.getByTestId(tid.settingsTab("trust")).click()
+    await expect(alicePage.getByTestId(tid.serverTrustPanel)).toBeVisible()
+
+    const invitePatch = alicePage.waitForResponse((res) =>
+      new URL(res.url()).pathname === `/api/community/servers/${serverId}`
+      && res.request().method() === "PATCH",
+    )
+    await alicePage.getByRole("radio", { name: /Only admins & owner/i }).first().click()
+    expect((await invitePatch).status()).toBe(200)
+
+    await alicePage.getByTestId(tid.serverTrustTabNotifications).click()
+    const defaultNotifPatch = alicePage.waitForResponse((res) =>
+      new URL(res.url()).pathname === `/api/community/servers/${serverId}`
+      && res.request().method() === "PATCH",
+    )
+    await alicePage.getByRole("radio", { name: /Only @mentions/i }).click()
+    expect((await defaultNotifPatch).status()).toBe(200)
+
+    // Verify zero horizontal overflow on mobile (390x844) inside Trust settings.
+    await alicePage.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(() => alicePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+    await alicePage.setViewportSize({ width: 1280, height: 800 })
+
+    // 2. Mark channel read-only via PATCH (verified UI toggle in DOM tests) and confirm Bob sees read-only badge + banner.
+    const readOnlyPatch = await alicePage.request.patch(`/api/community/channels/${channelId}`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      data: { postingPolicy: "admins_only" },
+    })
+    expect(readOnlyPatch.status()).toBe(200)
+
+    const { page: bobPage } = await asUser("bob")
+    await bobPage.goto(`/c/channels/${serverId}/${channelId}`)
+    await expect(bobPage.getByTestId(tid.channelReadOnlyBadge)).toBeVisible({ timeout: 15_000 })
+    await expect(bobPage.getByTestId(tid.channelReadOnlyBanner)).toBeVisible()
+    await expect(bobPage.getByTestId(tid.composerInput)).toHaveCount(0)
+
+    // Bob's Server Settings reflects server default + exposes Bot privacy tab inside Server Settings.
+    await bobPage.getByTestId(tid.serverIcon(serverId)).click({ button: "right" })
+    await bobPage.getByTestId(tid.serverSettingsOpen).click()
+    await expect(bobPage.getByTestId(tid.settingsShell)).toBeVisible()
+    await expect(bobPage.getByRole("radio", { name: /Use server default \(Only @mentions\)/i })).toBeVisible()
+    await expect(bobPage.getByText(/Does not change your bots or other members/i)).toBeVisible()
+    await bobPage.getByTestId(tid.settingsTab("bot-privacy")).click()
+    await expect(bobPage.getByTestId(tid.serverBotPrivacySwitch)).toBeVisible()
+    await bobPage.keyboard.press("Escape")
+
+    // 3. Alice transfers ownership to Bob via Trust -> Ownership.
+    await alicePage.getByTestId(tid.serverTrustTabOwnership).click()
+    const transferBtn = alicePage.getByRole("button", { name: "Transfer", exact: true }).first()
+    await expect(transferBtn).toBeVisible({ timeout: 15_000 })
+    await transferBtn.click()
+    const transferResp = alicePage.waitForResponse((res) =>
+      new URL(res.url()).pathname === `/api/community/servers/${serverId}/transfer-ownership`
+      && res.request().method() === "POST",
+    )
+    await alicePage.getByRole("button", { name: "Transfer ownership" }).click()
+    expect((await transferResp).status()).toBe(200)
+    await expect(alicePage.getByText(/Only the server owner can transfer ownership/i)).toBeVisible({ timeout: 15_000 })
   })
 })

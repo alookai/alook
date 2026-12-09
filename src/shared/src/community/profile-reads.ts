@@ -37,6 +37,7 @@ export const CommunityServerMemberReadSchema = CommunityResourceProfileSchema.pi
   sub: z.string(),
   isBot: z.literal(true).optional(),
   ownerUserId: CommunityResourceProfileSchema.shape.id.optional(),
+  addRestrictedReason: z.enum(["owner_not_in_channel"]).optional(),
 }).superRefine((row, ctx) => {
   if ((row.isBot === true) !== (row.ownerUserId !== undefined)) ctx.addIssue({ code: "custom", message: "Member owner metadata mismatch" })
 })

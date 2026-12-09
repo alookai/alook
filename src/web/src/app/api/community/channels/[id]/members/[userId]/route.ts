@@ -8,6 +8,7 @@ import { queries, WS_EVENTS, isGroupDm, isThread } from "@alook/shared"
 import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 import { requireChannelAccess } from "@/lib/community/server/permissions.server"
 import { postGroupDmSystemMessage } from "@/lib/community/server/group-dm.server"
+import { postChannelSystemMessage } from "@/lib/community/server/message-send.server"
 
 /**
  * Remove a member from a private access unit (channel).
@@ -42,12 +43,26 @@ export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }),
   // Self-leave is always allowed; removing anyone else is creator-only.
   if (!isSelf && !access.value.isCreator) return writeError("forbidden", 403)
 
-  const targetUser = isGroup ? (await queries.user.getUsersByIds(db, [targetUserId]))[0] : undefined
+  let cascadedBots: Array<{ userId: string; name: string }> = []
+  if (!isGroup && access.value.isPrivate && channel.serverId) {
+    const targetServerMember = await queries.communityMember.getMember(db, channel.serverId, targetUserId)
+    if (targetServerMember && !targetServerMember.allowBotInPrivateWithoutOwner) {
+      cascadedBots = await queries.communityMember.listOwnerBotsInPrivateChannel(
+        db,
+        channel.serverId,
+        channelId,
+        targetUserId,
+      )
+    }
+  }
   const result = await queries.communityChannel.deleteChannelMemberAndChildParticipants(
     db,
     channelId,
     targetUserId,
-    { requireSurvivingHuman: ctx.actor.kind === "human" && isSelf },
+    {
+      requireSurvivingHuman: ctx.actor.kind === "human" && isSelf,
+      ...(cascadedBots.length > 0 ? { extraBotUserIds: cascadedBots.map((bot) => bot.userId) } : {}),
+    },
   )
   if (result.status === "last-human") {
     return writeError(
@@ -59,6 +74,9 @@ export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }),
   }
   if (result.status === "not-found") return writeError("member not found", 404)
 
+  const targetUser = (isGroup || (result.removedBotUserIds && result.removedBotUserIds.length > 0))
+    ? (await queries.user.getUsersByIds(db, [targetUserId]))[0]
+    : undefined
   // Notify the removed user (drop the channel) plus the remaining audience.
   const recipients = await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
   const newCreatorId = isGroup && channel.creatorId === targetUserId
@@ -81,19 +99,42 @@ export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }),
     })
   }
 
-  const notifyUsers = [...new Set([...recipients, targetUserId])]
-  const event = {
+  const removedBotIds = result.removedBotUserIds ?? []
+  const removedBotSet = new Set(removedBotIds)
+  const removedBotNames = cascadedBots
+    .filter((bot) => removedBotSet.has(bot.userId))
+    .map((bot) => bot.name)
+    .filter(Boolean)
+
+  if (!isGroup && channel.serverId && channel.type === "text" && removedBotNames.length > 0 && recipients.length > 0) {
+    const targetName = targetUser?.name || "A member"
+    const botList = removedBotNames.join(", ")
+    const reasonText = isSelf
+      ? `${targetName} left this channel`
+      : `${targetName} was removed from this channel`
+    await postChannelSystemMessage(db, {
+      channelId,
+      serverId: channel.serverId,
+      authorId: ctx.actor.userId,
+      authorKind: ctx.actor.kind,
+      content: `Removed ${botList} because ${reasonText}`,
+    })
+  }
+
+  const allRemovedUserIds = [targetUserId, ...removedBotIds]
+  const notifyUsers = [...new Set([...recipients, ...allRemovedUserIds])]
+  const membershipEvents = allRemovedUserIds.map((removedId) => ({
     type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
     relation: "access",
     present: false,
     serverId: channel.serverId,
     channelId,
-    userId: targetUserId,
-  } as const
+    userId: removedId,
+  } as const))
   const updatedAt = new Date().toISOString()
   const removedFollows = result.removedFollows ?? []
   await Promise.all([
-    ...notifyUsers.map((uid) => broadcastToUserSafe(uid, event)),
+    ...membershipEvents.flatMap((event) => notifyUsers.map((uid) => broadcastToUserSafe(uid, event))),
     ...removedFollows.flatMap((follow) =>
       notifyUsers.map((uid) =>
         broadcastToUserSafe(uid, {

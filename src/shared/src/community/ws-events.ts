@@ -116,7 +116,16 @@ const communityChildChannelUpdateSchema = z.strictObject({
 
 const communityServerUpdateSchema = z.strictObject({
   type: z.literal("community:server.update"), serverId: string,
-  changes: CommunityServerResourceSchema.pick({ name: true, description: true, icon: true }).partial(),
+  changes: CommunityServerResourceSchema.pick({
+    name: true,
+    description: true,
+    icon: true,
+    ownerId: true,
+    invitePolicy: true,
+    privateChannelCreatePolicy: true,
+    defaultNotificationLevel: true,
+    theme: true,
+  }).partial(),
 })
 
 const communityServerRailChangedSchema = z.strictObject({
@@ -135,7 +144,7 @@ const communityChannelCreateSchema = z.strictObject({
 
 const communityChannelUpdateSchema = z.strictObject({
   type: z.literal("community:channel.update"), serverId: nullableString, channelId: string,
-  changes: CommunityChannelResourceSchema.pick({ name: true, topic: true, categoryId: true, creatorId: true, type: true }).partial().extend({ type: channelTypeSchema.optional() }),
+  changes: CommunityChannelResourceSchema.pick({ name: true, topic: true, categoryId: true, creatorId: true, type: true, postingPolicy: true }).partial().extend({ type: channelTypeSchema.optional() }),
 })
 
 const communityChannelDeleteSchema = z.strictObject({

@@ -12,7 +12,14 @@ import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
 import { communityRequestOptions } from "@/lib/community/account-cache-lifecycle"
-import { publishCommunityServerFields, publishCommunityServerMembershipRemoval, type CommunityLiveSnapshotToken } from "@/lib/community-db/sync"
+import {
+  publishCommunityMemberRole,
+  publishCommunityServerFields,
+  publishCommunityServerMembershipRemoval,
+  type CommunityLiveSnapshotToken,
+} from "@/lib/community-db/sync"
+import { serverMembershipKey } from "@/lib/community-db/schema"
+import type { ServerDefaultNotificationLevel, ServerPolicyScope } from "@alook/shared"
 import {
   evictServerChannelScopes,
   flushOwnerServerDeleteAfterSuccess,
@@ -168,8 +175,12 @@ export function useDeleteServer(callbacks: DeleteServerCallbacks) {
 
 export type UpdateServerArgs = {
   serverId: string
-  name: string
-  description: string
+  name?: string
+  description?: string
+  invitePolicy?: ServerPolicyScope
+  privateChannelCreatePolicy?: ServerPolicyScope
+  defaultNotificationLevel?: ServerDefaultNotificationLevel
+  theme?: string | null
 }
 
 export function useUpdateServer() {
@@ -187,19 +198,49 @@ export function useUpdateServer() {
       ])
       origin.assert(original)
       const token = beginCommunityCommandRevision(queryClient, original)
+      const payload: Record<string, unknown> = {}
+      if (args.name !== undefined) payload.name = args.name
+      if (args.description !== undefined) payload.description = args.description
+      if (args.invitePolicy !== undefined) payload.invitePolicy = args.invitePolicy
+      if (args.privateChannelCreatePolicy !== undefined) payload.privateChannelCreatePolicy = args.privateChannelCreatePolicy
+      if (args.defaultNotificationLevel !== undefined) payload.defaultNotificationLevel = args.defaultNotificationLevel
+      if (args.theme !== undefined) payload.theme = args.theme
       const persist = async () => {
         try {
-          const result = await apiFetch<{ name: string; description: string }>(`/api/community/servers/${args.serverId}`, {
-            method: "PATCH", body: JSON.stringify({ name: args.name, description: args.description }),
+          const result = await apiFetch<{
+            name?: string
+            description?: string
+            invitePolicy?: ServerPolicyScope
+            privateChannelCreatePolicy?: ServerPolicyScope
+            defaultNotificationLevel?: ServerDefaultNotificationLevel
+            theme?: string | null
+          }>(`/api/community/servers/${args.serverId}`, {
+            method: "PATCH",
+            body: JSON.stringify(payload),
             ...communityRequestOptions(queryClient, token, undefined, () => origin.assert(original)),
           })
           origin.assert(original)
-          await completeCommunityPublication(queryClient, () => publishCommunityServerFields(queryClient, args.serverId, { name: result.name, description: result.description }, { token, signal: undefined }))
+          const confirmed = {
+            ...(result.name !== undefined ? { name: result.name } : {}),
+            ...(result.description !== undefined ? { description: result.description } : {}),
+            ...(result.invitePolicy !== undefined ? { invitePolicy: result.invitePolicy } : {}),
+            ...(result.privateChannelCreatePolicy !== undefined ? { privateChannelCreatePolicy: result.privateChannelCreatePolicy } : {}),
+            ...(result.defaultNotificationLevel !== undefined ? { defaultNotificationLevel: result.defaultNotificationLevel } : {}),
+            ...(result.theme !== undefined ? { theme: result.theme } : {}),
+          }
+          await completeCommunityPublication(queryClient, () => publishCommunityServerFields(queryClient, args.serverId, confirmed, { token, signal: undefined }))
         } catch (error) { origin.assert(original); throw error }
       }
       if (!registry!.collections.servers.has(args.serverId)) return persist()
       const transaction = registry!.dbClient.createTransaction({ mutationFn: persist })
-      transaction.mutate(() => registry!.collections.servers.update(args.serverId, (row) => { row.name = args.name.trim(); row.description = args.description }))
+      transaction.mutate(() => registry!.collections.servers.update(args.serverId, (row) => {
+        if (args.name !== undefined) row.name = args.name.trim()
+        if (args.description !== undefined) row.description = args.description
+        if (args.invitePolicy !== undefined) row.invitePolicy = args.invitePolicy
+        if (args.privateChannelCreatePolicy !== undefined) row.privateChannelCreatePolicy = args.privateChannelCreatePolicy
+        if (args.defaultNotificationLevel !== undefined) row.defaultNotificationLevel = args.defaultNotificationLevel
+        if (args.theme !== undefined) row.theme = args.theme
+      }))
       try { await transaction.when("settled") } catch (error) { origin.assert(original); throw error }
     },
     onSettled: (_data, error, args) => {
@@ -207,6 +248,70 @@ export function useUpdateServer() {
       void queryClient.invalidateQueries({ queryKey: communityKeys.servers(), exact: true, predicate: (query) => args.resources.includes(query) })
       void queryClient.invalidateQueries({ queryKey: communityKeys.server(args.serverId), exact: true, predicate: (query) => args.resources.includes(query) })
       void queryClient.invalidateQueries({ queryKey: communityKeys.channelRefDirectory(), exact: true, predicate: (query) => args.resources.includes(query) })
+    },
+  })
+}
+
+export type TransferServerOwnershipArgs = {
+  serverId: string
+  targetUserId: string
+}
+
+export type TransferServerOwnershipResponse = {
+  serverId: string
+  ownerId: string
+  oldOwnerMember: { id: string; userId: string; role: string }
+  newOwnerMember: { id: string; userId: string; role: string }
+}
+
+export function useTransferServerOwnership() {
+  const origin = useCommunityMutationOrigin()
+  const queryClient = useQueryClient()
+  return useCommunityCommandMutation<TransferServerOwnershipResponse, Error, TransferServerOwnershipArgs>(origin, {
+    scope: { id: "community-server-fields" },
+    mutationFn: async (args) => {
+      const original = args.original, registry = origin.registry
+      await registry?.ready
+      origin.assert(original)
+      const token = beginCommunityCommandRevision(queryClient, original)
+      const result = await apiFetch<TransferServerOwnershipResponse>(
+        `/api/community/servers/${args.serverId}/transfer-ownership`,
+        {
+          method: "POST",
+          body: JSON.stringify({ targetUserId: args.targetUserId }),
+          ...communityRequestOptions(queryClient, token, undefined, () => origin.assert(original)),
+        },
+      )
+      origin.assert(original)
+      await completeCommunityPublication(queryClient, () => {
+        publishCommunityServerFields(
+          queryClient,
+          args.serverId,
+          { ownerId: result.ownerId, isOwner: result.ownerId === registry?.accountId },
+          { token, signal: undefined },
+        )
+        publishCommunityMemberRole(
+          queryClient,
+          serverMembershipKey(args.serverId, result.oldOwnerMember.userId),
+          result.oldOwnerMember.id,
+          result.oldOwnerMember.role,
+          { token, signal: undefined },
+        )
+        publishCommunityMemberRole(
+          queryClient,
+          serverMembershipKey(args.serverId, result.newOwnerMember.userId),
+          result.newOwnerMember.id,
+          result.newOwnerMember.role,
+          { token, signal: undefined },
+        )
+      })
+      return result
+    },
+    onSettled: (_data, error, args) => {
+      if (isAbortError(error) || !origin.registry?.runtime.lifecycle.get().active) return
+      void queryClient.invalidateQueries({ queryKey: communityKeys.servers(), exact: true, predicate: (query) => args.resources.includes(query) })
+      void queryClient.invalidateQueries({ queryKey: communityKeys.server(args.serverId), exact: true, predicate: (query) => args.resources.includes(query) })
+      void queryClient.invalidateQueries({ queryKey: communityKeys.members(args.serverId), predicate: (query) => args.resources.includes(query) })
     },
   })
 }

@@ -56,7 +56,7 @@ describe("Channels tab access", () => {
     const { client, wrapper } = setup()
     const rendered = render(createElement(Settings, { ...props, isAdmin: false, section: "channels" }), { wrapper })
     expect(screen.queryByTestId(tid.settingsTab("channels"))).not.toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: "overview" })).toBeVisible()
+    expect(screen.getByRole("heading", { name: "Notifications" })).toBeVisible()
     expect(screen.queryByTestId(tid.settingsChannels)).not.toBeInTheDocument()
     rendered.unmount()
     client.clear()

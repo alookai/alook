@@ -15,7 +15,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react"
-import { canManageServer, isTauri, type ServerRailEntry } from "@alook/shared"
+import { evaluateServerCapability, isTauri, type ServerRailEntry } from "@alook/shared"
 import { Download, Plus, Search } from "@/components/icons/lucide";
 import { openQuickSwitcher } from "@/hooks/community/use-quick-switcher-shortcut"
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
@@ -428,7 +428,19 @@ function ServerRailContent({
   )
   const serverListPending = serversLoading && servers.length === 0 && folders.length === 0
   const serverItem = (server: NavigationServer, inFolder = false, dndEnabled = true) => {
-    const canManage = canManageServer(server.role) || Boolean(server.isOwner)
+    const role = server.role ?? (server.isOwner ? "owner" : undefined)
+    const canInvite = role
+      ? evaluateServerCapability(
+          { userId: "", role },
+          "server.create_invite",
+          {
+            policy: {
+              invitePolicy: server.invitePolicy ?? "everyone",
+              privateChannelCreatePolicy: server.privateChannelCreatePolicy ?? "everyone",
+            },
+          },
+        )
+      : (server.invitePolicy ?? "everyone") === "everyone"
     return (
       <SortableServer key={server.id} server={server}
         href={serverHrefs[server.id] ?? serverRootHref(server.id)}
@@ -436,8 +448,8 @@ function ServerRailContent({
         active={view !== "dm" && activeId === server.id}
         onClick={() => pickServer(server.id)}
         onLeave={onLeaveServer ? () => onLeaveServer(server.id) : undefined}
-        onOpenSettings={onOpenSettings && canManage ? () => serverActivationRef.current.onOpenSettings?.(server.id) : undefined}
-        onOpenInvitePopover={onOpenInvitePopover ? () => serverActivationRef.current.onOpenInvitePopover?.(server.id) : undefined}
+        onOpenSettings={onOpenSettings ? () => serverActivationRef.current.onOpenSettings?.(server.id) : undefined}
+        onOpenInvitePopover={onOpenInvitePopover && canInvite ? () => serverActivationRef.current.onOpenInvitePopover?.(server.id) : undefined}
         onOpenNotifications={onOpenNotifications ? () => serverActivationRef.current.onOpenNotifications?.(server.id) : undefined}
         inFolder={inFolder} dragging={dragging({ kind: "server", id: server.id })}
         preview={preview?.target.kind === "server" && preview.target.id === server.id && preview.operation !== "append" ? preview.operation : null}

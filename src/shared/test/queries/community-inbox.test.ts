@@ -56,6 +56,7 @@ describe("listUnreadForumOpeners — scoped forum projection", () => {
     const db = createForumOpenerMock([
       [{ id: "forum_1", serverId: "srv_1", parentChannelId: null, type: "forum", archived: 0 }],
       [],
+      [],
       [raw()],
     ]);
     const result = await inboxQueries.listUnreadForumOpeners(db, "u1", ["forum_1"]);
@@ -72,6 +73,7 @@ describe("listUnreadForumOpeners — scoped forum projection", () => {
   it("falls back to the derived child name only when opener content is blank", async () => {
     const db = createForumOpenerMock([
       [{ id: "forum_1", serverId: "srv_1", parentChannelId: null, type: "forum", archived: 0 }],
+      [],
       [],
       [
         raw({ openerMessageId: "blank", openerContent: "  ", childName: "Fallback title" }),
@@ -97,6 +99,7 @@ describe("listUnreadForumOpeners — scoped forum projection", () => {
     const ids = Array.from({ length: 91 }, (_, i) => `forum_${i}`);
     const db = createForumOpenerMock([
       ids.map((id) => ({ id, serverId: "srv_1", parentChannelId: null, type: "forum", archived: 0 })),
+      [],
       [],
       [...firstChunk, ...secondChunk],
     ]);

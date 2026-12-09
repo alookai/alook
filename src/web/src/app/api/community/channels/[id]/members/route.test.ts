@@ -13,6 +13,7 @@ const mockGetPrivateChannelAudienceUserIds = vi.fn()
 const mockGetUsersByIds = vi.fn()
 const mockResolveScopeMembers = vi.fn()
 const mockGetMembersByUserIds = vi.fn()
+const mockFindRestrictedBotsForPrivateChannelAdd = vi.fn(async () => new Set<string>())
 const mockBroadcastToUserSafe = vi.fn()
 const mockFanOutToUsers = vi.fn()
 const mockAddThreadParticipants = vi.fn()
@@ -44,7 +45,11 @@ vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() =>
 
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityChannel: { getChannel: (...a: unknown[]) => mockGetChannel(...a), getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a), createChannelMember: (...a: unknown[]) => mockCreateChannelMember(...a), listChannelMembers: (...a: unknown[]) => mockListChannelMembers(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },
-  communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a), getMembersByUserIds: (...a: unknown[]) => mockGetMembersByUserIds(...a) },
+  communityMember: {
+    getMember: (...a: unknown[]) => mockGetMember(...a),
+    getMembersByUserIds: (...a: unknown[]) => mockGetMembersByUserIds(...a),
+    findRestrictedBotsForPrivateChannelAdd: (...a: unknown[]) => mockFindRestrictedBotsForPrivateChannelAdd(...a),
+  },
   communityMembersResolver: { resolveScopeMembers: (...a: unknown[]) => mockResolveScopeMembers(...a) },
   communityGroupDm: { listGroupDmMembersWithMeta: (...a: unknown[]) => mockListGroupDmMembersWithMeta(...a) },
   communityUserProfile: { getProfilesByUserIds: (...a: unknown[]) => mockGetProfilesByUserIds(...a) },

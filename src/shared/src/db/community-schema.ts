@@ -27,6 +27,10 @@ export const communityServer = sqliteTable(
       .notNull()
       .references(() => user.id, { onDelete: "restrict" }),
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
+    invitePolicy: text("invite_policy").notNull().default("everyone"),
+    privateChannelCreatePolicy: text("private_channel_create_policy").notNull().default("everyone"),
+    defaultNotificationLevel: text("default_notification_level").notNull().default("all"),
+    theme: text("theme"),
   },
   /* istanbul ignore next -- exercised by real D1 migration/runtime */
   (t) => [
@@ -91,6 +95,7 @@ export const communityChannel: SQLiteTableWithColumns<any> = sqliteTable(
     }),
     lastMessageAt: text("last_message_at"),
     createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
+    postingPolicy: text("posting_policy").notNull().default("everyone"),
   },
   (t) => [
     index("idx_community_channel_creator_id_lookup").on(t.creatorId),
@@ -260,6 +265,7 @@ export const communityServerMember = sqliteTable(
       .references(() => user.id, { onDelete: "cascade" }),
     role: text("role").default("member"),
     joinedAt: text("joined_at").notNull().$defaultFn(() => new Date().toISOString()),
+    allowBotInPrivateWithoutOwner: integer("allow_bot_in_private_without_owner", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [
     unique("uq_server_member_server_user").on(t.serverId, t.userId),

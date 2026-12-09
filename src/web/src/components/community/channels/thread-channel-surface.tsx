@@ -27,6 +27,7 @@ import { ThreadPanelActions } from "@/components/community/channels/thread-panel
 import { ConversationSurface } from "./conversation-surface"
 import { useConversationFollowingBots } from "./channel-following-bots"
 import { buildMessageListProps } from "./build-message-list-props"
+import { ChannelReadOnlyBadge, ChannelReadOnlyBanner } from "./channel-read-only"
 import type { MessageHeaderTitleState } from "./message-header"
 import {
   formatQuoteSourceRef,
@@ -66,6 +67,8 @@ export function ThreadChannelSurface({
   canRenameThread,
   onNavigateParent,
   isPrivate,
+  isReadOnly = false,
+  canPost = true,
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
@@ -102,6 +105,8 @@ export function ThreadChannelSurface({
   canRenameThread: boolean
   onNavigateParent: () => void
   isPrivate?: boolean
+  isReadOnly?: boolean
+  canPost?: boolean
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
@@ -169,7 +174,8 @@ export function ThreadChannelSurface({
   })
   const displayName = channelName
   const routeActive = useConversationActivity()
-  const inputActive = routeActive && feed.navigationBlocked === false
+  const canWrite = !isReadOnly || canPost
+  const inputActive = routeActive && feed.navigationBlocked === false && canWrite
   const compactActions = !!splitActions && !layoutPending
   const followingBots = useConversationFollowingBots(channelId, {
     enabled: feed.navigationBlocked === false,
@@ -238,7 +244,7 @@ export function ThreadChannelSurface({
       onToggleReaction={parentChannelId ? toggleOpenerReaction : undefined}
       resolveUserName={resolveUserName}
       resolveAuthorMentionText={mentionInsertion.resolveAuthorMentionText}
-      onInsertMentionText={mentionInsertion.insertMentionText}
+      onInsertMentionText={canWrite ? mentionInsertion.insertMentionText : undefined}
       onQuoteBlock={inputActive ? quoteOpenerBlock : undefined}
       onPreviewImage={(image) => uiHandlers.previewImage?.(image)}
       onPreviewAttachment={(attachment) => uiHandlers.previewAttachment?.(attachment)}
@@ -298,6 +304,7 @@ export function ThreadChannelSurface({
               tools={{ threads: false, ...(serverId === null ? { pinned: false } : {}) }}
               onRename={parentChannelId && !compactActions ? rename : undefined}
               isPrivate={isPrivate}
+              badge={isReadOnly ? <ChannelReadOnlyBadge /> : undefined}
               showLeave={!compactActions && canShowLeaveChannel}
               onLeave={!compactActions && onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent() } : undefined}
               compactActions={compactActions}
@@ -322,14 +329,16 @@ export function ThreadChannelSurface({
             pinnedIds: controller.pinnedIds,
             onOpenThread: ignoreNestedThread,
             ...controller.threadActions,
+            onReply: canWrite ? controller.threadActions.onReply : undefined,
+            onCreateThread: undefined,
             onQuote: inputActive ? controller.threadActions.onQuote : undefined,
             onQuoteBlock: inputActive ? controller.threadActions.onQuoteBlock : undefined,
-            onSubmitDecisionCard: controller.sendDecisionReply,
+            onSubmitDecisionCard: canWrite ? controller.sendDecisionReply : undefined,
             onPin: canManagePins ? controller.threadActions.onPin : undefined,
             onOpenProfile,
             resolveUserName,
             resolveAuthorMentionText: mentionInsertion.resolveAuthorMentionText,
-            onInsertMentionText: mentionInsertion.insertMentionText,
+            onInsertMentionText: canWrite ? mentionInsertion.insertMentionText : undefined,
             scrollToMessageId: controller.scrollTargetId,
             hero: opener,
             viewerUserId: viewer.id,
@@ -342,10 +351,10 @@ export function ThreadChannelSurface({
           footerProps={{
             "data-onboarding-target": "channel-composer",
             "data-testid": tid.channelComposerShell,
-            inert: !inputActive,
+            inert: canWrite ? !inputActive : undefined,
           }}
           inputActive={inputActive}
-          footer={(
+          footer={canWrite ? (
             <Composer
               ref={mentionInsertion.composerRef}
               channel={displayName}
@@ -363,6 +372,8 @@ export function ThreadChannelSurface({
               deferEditorMount={breakpoint === "mobile"}
               draftKey={`${serverId ?? "dm"}/${channelId}`}
             />
+          ) : (
+            <ChannelReadOnlyBanner />
           )}
           sidePanel={(
             <CommunityPanel
@@ -400,7 +411,7 @@ export function ThreadChannelSurface({
                 pinnedIds={controller.pinnedIds}
                 onOpenProfile={onOpenProfile}
                 resolveUserName={resolveUserName}
-                onReply={controller.onSheetReply}
+                onReply={canWrite ? controller.onSheetReply : undefined}
                 canManagePins={canManagePins}
                 onOpenPinned={openPinned}
               />

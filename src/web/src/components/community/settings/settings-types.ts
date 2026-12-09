@@ -1,11 +1,22 @@
 export type SettingsSection =
   | "overview"
+  | "trust"
   | "channels"
   | "members"
   | "invites"
+  | "notifications"
+  | "bot-privacy"
 
-export function serverNotificationSettingsDescription(serverName?: string) {
-  return serverName
-    ? `Only affects you and your bots in ${serverName}. Other members manage their own notifications.`
-    : "Only affects you and your bots in this server. Other members manage their own notifications."
+export function serverNotificationActorDescription({
+  serverName,
+  botName,
+}: {
+  serverName?: string
+  botName?: string | null
+}) {
+  const scope = serverName ? serverName : "this server"
+  if (botName) {
+    return `Only affects when ${botName} wakes up in ${scope}. Does not change your personal alerts.`
+  }
+  return `Only affects your personal alerts in ${scope}. Does not change your bots or other members.`
 }

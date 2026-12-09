@@ -175,7 +175,7 @@ export async function listEligibleUnreadChannels(
   if (opts?.visibleTopLevelChannels) {
     const topLevel = opts.visibleTopLevelChannels;
     if (topLevel.length === 0) return [];
-    const settings = opts.settings ?? await loadUserNotificationSettingLookup(db, userId);
+    const settings = opts.settings ?? await loadUserNotificationSettingLookup(db, userId, { includeServerDefaults: true });
     const topLevelLevelById = new Map<string, "all" | "mentions">();
     const topLevelParentIds: string[] = [];
     for (const ch of topLevel) {
@@ -221,7 +221,7 @@ export async function listEligibleUnreadChannels(
             eq(communityChannel.archived, 0),
           ),
         ),
-      opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
+      opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId, { includeServerDefaults: true }),
     ]);
     if (channelMeta.length === 0) return [];
 
@@ -328,7 +328,7 @@ export async function listUnreadForumOpeners(
       })
       .from(communityChannel)
       .where(inArray(communityChannel.id, jsonTextSet(db, uniqueParentIds))),
-    opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
+    opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId, { includeServerDefaults: true }),
   ]);
   if (forumMeta.length === 0) return [];
 
@@ -504,7 +504,7 @@ export async function listThreadOpenersByChildIds(
           ),
         )
       ),
-    opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId),
+    opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, userId, { includeServerDefaults: true }),
   ]);
 
   rows.sort(

@@ -25,6 +25,10 @@ export const CommunityServerResourceSchema = z.strictObject({
   icon: z.string().nullable(),
   official: z.boolean(),
   isOwner: z.boolean(),
+  invitePolicy: z.enum(["everyone", "admins_only"]).optional(),
+  privateChannelCreatePolicy: z.enum(["everyone", "admins_only"]).optional(),
+  defaultNotificationLevel: z.enum(["all", "mentions"]).optional(),
+  theme: z.string().nullable().optional(),
 })
 
 export const CommunityCategoryResourceSchema = z.strictObject({
@@ -48,6 +52,7 @@ export const CommunityChannelResourceSchema = z.strictObject({
   creatorId: nullableId,
   position: z.number(),
   archived: z.boolean(),
+  postingPolicy: z.enum(["everyone", "admins_only"]).optional(),
   createdAt: z.string(),
   lastMessageAt: z.string().nullable(),
   messageCount: z.number().int().nonnegative(),

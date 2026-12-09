@@ -6,6 +6,8 @@ import {
   communityChannel,
   communityNotificationSetting,
   communityReadState,
+  communityServer,
+  communityServerMember,
 } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
@@ -28,28 +30,53 @@ export type NotificationMessageSql = {
 export type NotificationSettingLookup = {
   byChannelId: Map<string, NotificationLevelValue>;
   byServerId: Map<string, NotificationLevelValue>;
+  serverDefaultByServerId?: Map<string, NotificationLevelValue>;
 };
 
 export async function loadUserNotificationSettingLookup(
   db: Database,
   userId: string,
+  opts?: { includeServerDefaults?: boolean },
 ): Promise<NotificationSettingLookup> {
-  const rows = await db
-    .select({
-      serverId: communityNotificationSetting.serverId,
-      channelId: communityNotificationSetting.channelId,
-      level: communityNotificationSetting.level,
-    })
-    .from(communityNotificationSetting)
-    .where(eq(communityNotificationSetting.userId, userId));
+  const [rows, serverDefaultRows] = await Promise.all([
+    db
+      .select({
+        serverId: communityNotificationSetting.serverId,
+        channelId: communityNotificationSetting.channelId,
+        level: communityNotificationSetting.level,
+      })
+      .from(communityNotificationSetting)
+      .where(eq(communityNotificationSetting.userId, userId)),
+    opts?.includeServerDefaults
+      ? db
+          .select({
+            serverId: communityServer.id,
+            defaultNotificationLevel: communityServer.defaultNotificationLevel,
+          })
+          .from(communityServerMember)
+          .innerJoin(user, and(eq(user.id, communityServerMember.userId), eq(user.isBot, false)))
+          .innerJoin(communityServer, eq(communityServer.id, communityServerMember.serverId))
+          .where(eq(communityServerMember.userId, userId))
+      : Promise.resolve([]),
+  ]);
   const byChannelId = new Map<string, NotificationLevelValue>();
   const byServerId = new Map<string, NotificationLevelValue>();
+  const serverDefaultByServerId = new Map<string, NotificationLevelValue>();
   for (const row of rows) {
     const level = row.level as NotificationLevelValue;
     if (row.channelId) byChannelId.set(row.channelId, level);
     else if (row.serverId) byServerId.set(row.serverId, level);
   }
-  return { byChannelId, byServerId };
+  for (const row of serverDefaultRows) {
+    if (row.defaultNotificationLevel === "mentions" || row.defaultNotificationLevel === "all") {
+      serverDefaultByServerId.set(row.serverId, row.defaultNotificationLevel);
+    }
+  }
+  return {
+    byChannelId,
+    byServerId,
+    ...(serverDefaultByServerId.size > 0 ? { serverDefaultByServerId } : {}),
+  };
 }
 
 export async function loadNotificationSettingLookupsForUsers(
@@ -89,6 +116,7 @@ export function resolveEffectiveNotificationLevel(
     lookup.byChannelId.get(channel.id)
     ?? (channel.parentChannelId ? lookup.byChannelId.get(channel.parentChannelId) : undefined)
     ?? (channel.serverId ? lookup.byServerId.get(channel.serverId) : undefined)
+    ?? (channel.serverId ? lookup.serverDefaultByServerId?.get(channel.serverId) : undefined)
     ?? "all"
   );
 }
@@ -119,6 +147,25 @@ export function mentionNotificationEligibleSql(
   return sql<boolean>`${level} in ('all', 'mentions')`;
 }
 
+export function serverDefaultLevelForHumanSql(
+  userId: SqlValue,
+  serverId: SQLWrapper,
+) {
+  return sql<NotificationLevelValue>`case
+    when ${serverId} is not null and exists(
+      select 1
+      from ${user} as notif_human_user
+      where notif_human_user.id = ${userId}
+        and notif_human_user."isBot" = 0
+    ) then (
+      select notif_srv.default_notification_level
+      from ${communityServer} as notif_srv
+      where notif_srv.id = ${serverId}
+      limit 1
+    )
+  end`;
+}
+
 export function currentEffectiveLevelSql(
   userId: SqlValue,
   channel: NotificationChannelSql,
@@ -140,6 +187,7 @@ export function currentEffectiveLevelSql(
         and ${communityNotificationSetting.serverId} = ${channel.serverId}
         and ${communityNotificationSetting.channelId} is null
       limit 1),
+    ${serverDefaultLevelForHumanSql(userId, channel.serverId)},
     'all'
   )`;
 }

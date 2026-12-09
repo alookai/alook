@@ -249,6 +249,10 @@ export function useServerRailStructure() {
           isOwner: role !== undefined ? role === "owner" : server.isOwner,
           ...(role !== undefined ? { role } : {}),
           icon: server.icon,
+          ...(server.invitePolicy !== undefined ? { invitePolicy: server.invitePolicy } : {}),
+          ...(server.privateChannelCreatePolicy !== undefined ? { privateChannelCreatePolicy: server.privateChannelCreatePolicy } : {}),
+          ...(server.defaultNotificationLevel !== undefined ? { defaultNotificationLevel: server.defaultNotificationLevel } : {}),
+          ...(server.theme !== undefined ? { theme: server.theme } : {}),
         }
       })
     const byServer = new Map(sortedServers.map((server) => [server.id, server]))
@@ -335,6 +339,7 @@ export function useServerTreeProjection(serverId: string | null) {
       type: channel.type === "forum" ? "forum" : "text",
       tags: channel.tags,
       creatorId: channel.creatorId,
+      ...(channel.postingPolicy !== undefined ? { postingPolicy: channel.postingPolicy } : {}),
       pending: channel.pending,
     })
     const byCategory = new Map<string | null, ChannelRow[]>()
@@ -365,7 +370,12 @@ export function useServerTreeProjection(serverId: string | null) {
     const view = {
       id: server.id, name: server.name, discriminator: server.discriminator,
       description: server.description, icon: server.icon, official: server.official,
-      ownerId: server.ownerId, categories,
+      ownerId: server.ownerId,
+      ...(server.invitePolicy !== undefined ? { invitePolicy: server.invitePolicy } : {}),
+      ...(server.privateChannelCreatePolicy !== undefined ? { privateChannelCreatePolicy: server.privateChannelCreatePolicy } : {}),
+      ...(server.defaultNotificationLevel !== undefined ? { defaultNotificationLevel: server.defaultNotificationLevel } : {}),
+      ...(server.theme !== undefined ? { theme: server.theme } : {}),
+      categories,
     }
     return view
   }, [ready, rows.servers, rows.categories, rows.channels, serverId, directory, registry])

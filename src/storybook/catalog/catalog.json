@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 382,
+    "composition": 384,
     "environment": 15,
     "direct": 172,
     "nonvisual": 33
@@ -2503,6 +2503,22 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/channels/channel-read-only.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChannelReadOnlyBadge",
+        "ChannelReadOnlyBanner"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-shell-details--channel-frame",
+          "region": "Read-only channel header badge and composer replacement banner rendered inside text, thread, and forum channel frames."
+        }
+      ],
+      "reason": "Rendered inside real ChannelHeader and ConversationSurface channel frames when a channel postingPolicy is admins_only."
     },
     {
       "source": "src/web/src/components/community/channels/channel-route.tsx",
@@ -5279,9 +5295,25 @@
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
     },
     {
+      "source": "src/web/src/components/community/settings/server-settings-trust.tsx",
+      "application": "Web",
+      "candidates": [
+        "ServerSettingsTrust"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--user-and-server-settings",
+          "region": "ServerSettings Trust tab (Access, Alerts, and Owner segmented switch tabs)."
+        }
+      ],
+      "reason": "The authored story mounts ServerSettings with the Trust tab composition; interactive policy updates and ownership transfer require live runtime evidence."
+    },
+    {
       "source": "src/web/src/components/community/settings/server-settings.tsx",
       "application": "Web",
       "candidates": [
+        "ServerBotPrivacyPanel",
         "ServerSettings",
         "SettingsInvites",
         "SettingsInvitesSkeleton",
@@ -5924,8 +5956,7 @@
         "ImageCropDialog",
         "ServerSettings",
         "ServerSidebar",
-        "ServerSidebarSlot",
-        "SettingsNotifications"
+        "ServerSidebarSlot"
       ],
       "kind": "composition",
       "examples": [

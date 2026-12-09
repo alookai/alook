@@ -2,7 +2,7 @@
 
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useLayoutEffect, useState, type ComponentProps } from "react"
-import { canManageServer, isForum, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
+import { canManageServer, evaluateChannelCapability, isForum, USE_SERVER_DEFAULT, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
 import { toastApiError } from "@/lib/api/client"
 import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { ServerDetail } from "@/hooks/community/use-servers"
@@ -94,6 +94,21 @@ export function ThreadSplitParentSurface({
     })
   }
 
+  const effectivePostingPolicy: ChannelPostingPolicy = channel.postingPolicy ?? "everyone"
+  const isReadOnlyChannel = effectivePostingPolicy === "admins_only"
+  const canPostInChannel = members.myRole === undefined
+    ? true
+    : evaluateChannelCapability(
+        { userId: viewer.id, role: members.myRole },
+        "channel.post",
+        {
+          isPrivate: members.isPrivate,
+          isCreator: false,
+          isChannelMember: true,
+          postingPolicy: effectivePostingPolicy,
+        },
+      )
+
   if (!metadata.canRead) {
     if (metadata.status === "retryable-error") return <ConversationResolutionErrorFrame
       retrying={metadata.retrying} onRetry={() => { void metadata.retry() }} />
@@ -116,6 +131,9 @@ export function ThreadSplitParentSurface({
           viewer={viewer}
           viewerRole={members.myRole}
           onNavigateParent={onNavigateParent}
+          isPrivate={members.isPrivate}
+          isReadOnly={isReadOnlyChannel}
+          canPost={canPostInChannel}
           canShowLeaveChannel={members.canShowLeaveChannel}
           onLeaveChannel={members.onLeaveChannel}
           notificationLevel={notificationLevel}
@@ -145,6 +163,9 @@ export function ThreadSplitParentSurface({
         canManagePins={canManageServer(members.myRole)}
         anchorSeq={null}
         onNavigateParent={onNavigateParent}
+        isPrivate={members.isPrivate}
+        isReadOnly={isReadOnlyChannel}
+        canPost={canPostInChannel}
         canShowLeaveChannel={members.canShowLeaveChannel}
         onLeaveChannel={members.onLeaveChannel}
         notificationLevel={notificationLevel}
