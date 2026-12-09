@@ -1,19 +1,29 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import ts from "typescript";
 
 const mocks = vi.hoisted(() => ({
+  execFileSync: vi.fn(),
   spawnSync: vi.fn(),
 }));
 
 vi.mock("node:child_process", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:child_process")>();
-  return { ...original, spawnSync: mocks.spawnSync };
+  return {
+    ...original,
+    execFileSync: (...args: Parameters<typeof original.execFileSync>) =>
+      mocks.execFileSync.getMockImplementation()
+        ? mocks.execFileSync(...args)
+        : original.execFileSync(...args),
+    spawnSync: mocks.spawnSync,
+  };
 });
 
 const { verifyExtractedPackage } = await import("../scripts/verify-packed-artifact.mjs");
+const { NPM_PACK_MAX_BUFFER_BYTES, runAppPackedArtifact } = await import("../scripts/app-packed-artifact.mjs");
 
 const scratchRoots: string[] = [];
 
@@ -35,6 +45,7 @@ function fixture() {
 }
 
 afterEach(() => {
+  mocks.execFileSync.mockReset();
   mocks.spawnSync.mockReset();
   for (const root of scratchRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -124,6 +135,61 @@ describe("packed artifact verifier", () => {
 
     expect(() => verifyExtractedPackage(packageRoot, scratchRoot)).toThrow(
       "0.1.18-shaped negative artifact unexpectedly passed Wrangler dry-run",
+    );
+  });
+
+  it("raises execFileSync maxBuffer above 1 MiB for npm pack --json metadata", () => {
+    const { root, packageRoot } = fixture();
+    const outputDir = join(root, "packed-output");
+    const tarballName = "alook-0.1.87.tgz";
+    const tarballBytes = Buffer.from("synthetic-tarball-payload");
+    const integrity = `sha512-${createHash("sha512").update(tarballBytes).digest("base64")}`;
+    const largeFiles = Array.from({ length: 12_000 }, (_, i) => ({
+      path: `bundled/web/assets/chunk-${String(i).padStart(5, "0")}-with-long-deterministic-name.js`,
+      size: 128,
+      mode: 420,
+    }));
+    const packJson = JSON.stringify([{
+      name: "@alook/app",
+      version: "0.1.87",
+      filename: tarballName,
+      integrity,
+      files: largeFiles,
+    }]);
+    expect(Buffer.byteLength(packJson, "utf8")).toBeGreaterThan(1024 * 1024);
+
+    mocks.execFileSync.mockImplementation((command: string, args: string[], options?: { maxBuffer?: number }) => {
+      if (command === "npm" && args[0] === "pack") {
+        expect(options?.maxBuffer).toBe(NPM_PACK_MAX_BUFFER_BYTES);
+        expect(options?.maxBuffer).toBeGreaterThan(1024 * 1024);
+        writeFileSync(join(outputDir, tarballName), tarballBytes);
+        return packJson;
+      }
+      if (command === "tar") {
+        const destination = args[args.indexOf("-C") + 1];
+        cpSync(packageRoot, join(destination, "package"), { recursive: true });
+        return "";
+      }
+      throw new Error(`unexpected command: ${command}`);
+    });
+    mocks.spawnSync
+      .mockReturnValueOnce({ status: 1, stdout: "", stderr: 'Could not resolve "./src/lib/worker-runtime"' })
+      .mockImplementationOnce((_command, args: string[]) => {
+        const outdir = args[args.indexOf("--outdir") + 1];
+        mkdirSync(outdir, { recursive: true });
+        writeFileSync(join(outdir, "index.js"), "export default {};\n");
+        return { status: 0, stdout: "dry-run complete", stderr: "" };
+      });
+
+    const manifest = runAppPackedArtifact({ outputDir, skipBuild: true });
+
+    expect(manifest.filename).toBe(tarballName);
+    expect(manifest.integrity).toBe(integrity);
+    expect(existsSync(manifest.manifestPath)).toBe(true);
+    expect(mocks.execFileSync).toHaveBeenCalledWith(
+      "npm",
+      ["pack", "--json", "--ignore-scripts", "--pack-destination", outputDir],
+      expect.objectContaining({ maxBuffer: NPM_PACK_MAX_BUFFER_BYTES }),
     );
   });
 });

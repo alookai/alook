@@ -8,6 +8,7 @@ import { verifyPackedArtifact } from "./verify-packed-artifact.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const appRoot = resolve(dirname(scriptPath), "..");
+export const NPM_PACK_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 
 function parseArgs(argv) {
   const result = { skipBuild: false };
@@ -41,7 +42,12 @@ export function runAppPackedArtifact(options) {
     "--ignore-scripts",
     "--pack-destination",
     outputDir,
-  ], { cwd: appRoot, encoding: "utf8", env: { ...process.env, CI: "true" } }));
+  ], {
+    cwd: appRoot,
+    encoding: "utf8",
+    env: { ...process.env, CI: "true" },
+    maxBuffer: NPM_PACK_MAX_BUFFER_BYTES,
+  }));
   if (!Array.isArray(packed) || packed.length !== 1 || typeof packed[0].filename !== "string") {
     throw new Error("npm pack did not return exactly one artifact");
   }
