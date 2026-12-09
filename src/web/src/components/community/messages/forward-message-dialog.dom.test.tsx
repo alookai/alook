@@ -72,6 +72,10 @@ const CHANNELS_BY_SERVER: Record<string, ForwardTarget[]> = {
       serverId: "srv-acme",
       serverName: "Acme HQ",
       serverInitial: "A",
+      categoryId: "cat-public",
+      categoryName: "Public",
+      categoryPosition: 0,
+      position: 0,
       canWrite: true,
       activityAt: "2026-12-09T11:00:00.000Z",
       visitedRank: 1,
@@ -85,6 +89,10 @@ const CHANNELS_BY_SERVER: Record<string, ForwardTarget[]> = {
       serverId: "srv-acme",
       serverName: "Acme HQ",
       serverInitial: "A",
+      categoryId: "cat-public",
+      categoryName: "Public",
+      categoryPosition: 0,
+      position: 1,
       canWrite: false,
       readOnlyReason: "Read-only",
       activityAt: "2026-12-09T09:00:00.000Z",
@@ -119,11 +127,17 @@ describe("ForwardMessageDialog", () => {
     )
 
     expect(view.getByTestId(tid.forwardDialog)).toBeTruthy()
+    expect(view.getByTestId("forward-rail-recent")).toBeTruthy()
     expect(view.getByTestId("forward-quick-pick-dm-claire")).toBeTruthy()
     expect(view.getByTestId("forward-rail-dms")).toBeTruthy()
 
-    // Switch rail to Acme HQ server to inspect channels and read-only enforcement
+    // Switch rail to Home / Direct Messages to inspect DM picker rows
+    fireEvent.click(view.getByTestId("forward-rail-dms"))
+    expect(view.getByTestId("forward-target-dm-claire")).toBeTruthy()
+
+    // Switch rail to Acme HQ server to inspect categorized channels and read-only enforcement
     fireEvent.click(view.getByTestId("forward-rail-server-srv-acme"))
+    expect(view.getByText("Public")).toBeTruthy()
     const readonlyButton = view.getByTestId("forward-target-ch-readonly") as HTMLButtonElement
     expect(readonlyButton.disabled).toBe(true)
     expect(view.getByText("Read-only")).toBeTruthy()

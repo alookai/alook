@@ -38,6 +38,10 @@ export interface ForwardTarget {
   readonly serverName?: string
   readonly serverInitial?: string
   readonly serverIcon?: string | null
+  readonly categoryId?: string | null
+  readonly categoryName?: string
+  readonly categoryPosition?: number
+  readonly position?: number
   readonly isPrivate?: boolean
   readonly pinnedAt?: string | null
   readonly canWrite: boolean
@@ -86,7 +90,7 @@ export function useForwardPicker({
 }: {
   open: boolean
   query: string
-  activeScope: "dms" | string
+  activeScope: "recent" | "dms" | string
 }) {
   const currentUser = useCurrentUser()
   const accountId = currentUser.id
@@ -179,7 +183,7 @@ export function useForwardPicker({
 
     const rawChannels = Array.from(registry.collections.channels.values())
     const seenChannelIds = new Set(rawChannels.map((row) => row.id))
-    const categoryById = new Map<string, { private?: boolean | null }>()
+    const categoryById = new Map<string, { name: string; position: number; private?: boolean | null }>()
     for (const category of registry.collections.categories.values()) {
       categoryById.set(category.id, category)
     }
@@ -231,7 +235,8 @@ export function useForwardPicker({
       if (parentChannel?.archived) continue
 
       const anchorCategoryId = parentChannel?.categoryId ?? row.categoryId
-      const isPrivate = Boolean(anchorCategoryId && categoryById.get(anchorCategoryId)?.private)
+      const category = anchorCategoryId ? categoryById.get(anchorCategoryId) : undefined
+      const isPrivate = Boolean(category?.private)
 
       const role = roleByServerId.get(row.serverId) ?? (server?.isOwner ? "owner" : "member")
       const postingPolicy = row.type === "thread"
@@ -261,6 +266,10 @@ export function useForwardPicker({
         serverName,
         serverInitial,
         serverIcon,
+        categoryId: anchorCategoryId ?? null,
+        categoryName: category?.name,
+        categoryPosition: category?.position,
+        position: row.position,
         isPrivate,
         canWrite: allowed,
         readOnlyReason: allowed ? undefined : "Read-only",
@@ -276,7 +285,12 @@ export function useForwardPicker({
     for (const [serverId, list] of byServer) {
       list.sort((a, b) => {
         if (a.kind !== b.kind) return a.kind === "channel" ? -1 : 1
-        if (a.canWrite !== b.canWrite) return a.canWrite ? -1 : 1
+        const aCatPos = a.categoryPosition ?? Number.MAX_SAFE_INTEGER
+        const bCatPos = b.categoryPosition ?? Number.MAX_SAFE_INTEGER
+        if (aCatPos !== bCatPos) return aCatPos - bCatPos
+        const aPos = a.position ?? Number.MAX_SAFE_INTEGER
+        const bPos = b.position ?? Number.MAX_SAFE_INTEGER
+        if (aPos !== bPos) return aPos - bPos
         return a.label.localeCompare(b.label)
       })
       byServer.set(serverId, list)
@@ -346,13 +360,14 @@ export function useForwardPicker({
     return scored.map((entry) => entry.target)
   }, [allChannelTargets, dmTargets, normalizedQuery])
 
-  const activeServer = activeScope === "dms"
-    ? undefined
-    : servers.find((server) => server.id === activeScope)
+  const isServerScope = activeScope !== "dms" && activeScope !== "recent"
+  const activeServer = isServerScope
+    ? servers.find((server) => server.id === activeScope)
+    : undefined
 
-  const activeChannels = activeScope === "dms"
-    ? []
-    : (channelTargetsByServer.get(activeScope) ?? [])
+  const activeChannels = isServerScope
+    ? (channelTargetsByServer.get(activeScope) ?? [])
+    : []
 
   return {
     loading: directory.isLoading && allChannelTargets.length === 0,

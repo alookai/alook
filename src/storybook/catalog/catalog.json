@@ -3710,9 +3710,12 @@
       "source": "src/web/src/components/community/messages/forward-message-dialog.tsx",
       "application": "Web",
       "candidates": [
-        "DestinationRow",
+        "ChannelPickerRow",
+        "DmPickerRow",
         "ForwardMessageDialog",
-        "TargetLeadingGlyph"
+        "QuickPickLeading",
+        "QuickPickRow",
+        "RailSlot"
       ],
       "kind": "direct",
       "examples": [

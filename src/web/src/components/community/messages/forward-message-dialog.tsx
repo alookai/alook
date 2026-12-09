@@ -1,20 +1,23 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { Forward } from "lucide-react"
+import { Clock, Forward } from "lucide-react"
 import {
   Check,
   Loader2,
   Lock,
-  MessageSquare,
+  MessageSquareLock,
   MessagesSquare,
   Pin,
   Search,
+  X,
 } from "@/components/icons/lucide"
+import { AnimatedAlookLogo } from "@/components/brand/animated-alook-logo"
 import { Avatar } from "@/components/community/community-avatar"
-import { ChannelIcon } from "@/components/community/channels/channel-icon"
+import { EntityIcon } from "@/components/community/entity-icon"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
 import { PeoplePickerHeader } from "@/components/community/people-picker"
+import { ServerIcon } from "@/components/community/server-icon"
 import { RailIndicator } from "@/components/community/shell/rail/rail-indicator"
 import { RailServerIcon } from "@/components/community/shell/rail/rail-server-icon"
 import { Badge } from "@/components/ui/badge"
@@ -24,6 +27,7 @@ import {
   DialogContent,
   DialogFooter,
 } from "@/components/ui/dialog"
+import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
@@ -54,53 +58,25 @@ export interface ForwardMessageDialogProps {
   }
 }
 
-function targetDisplayLabel(target: ForwardTarget): string {
-  return target.label
+type ForwardScope = "recent" | "dms" | string
+
+interface ChannelCategoryGroup {
+  key: string
+  name: string | null
+  isPrivate: boolean
+  channels: ForwardTarget[]
+}
+
+const KIND_LABELS: Record<ForwardTarget["kind"], string> = {
+  dm: "DM",
+  group_dm: "Group",
+  channel: "Channel",
+  thread: "Thread",
 }
 
 function targetToastLabel(target: ForwardTarget): string {
   if (target.kind === "channel") return `/${target.label}`
   return target.label
-}
-
-function TargetLeadingGlyph({
-  target,
-  compact = false,
-}: {
-  target: ForwardTarget
-  compact?: boolean
-}) {
-  if (target.kind === "group_dm") {
-    return <GroupDmAvatar members={[...(target.memberPreviews ?? [])]} size={24} />
-  }
-  if (target.kind === "dm") {
-    return (
-      <Avatar
-        label={target.avatar ?? target.label.slice(0, 1).toUpperCase()}
-        seed={target.userId ?? target.id}
-        size={compact ? 20 : 28}
-      />
-    )
-  }
-  if (target.kind === "thread") {
-    return (
-      <span className="grid size-5 shrink-0 place-items-center text-muted-foreground">
-        <MessageSquare className="size-3.5" aria-hidden />
-      </span>
-    )
-  }
-  if (target.isPrivate) {
-    return (
-      <span className="grid size-5 shrink-0 place-items-center text-muted-foreground">
-        <Lock className="size-3.5" aria-hidden />
-      </span>
-    )
-  }
-  return (
-    <span className="grid size-5 shrink-0 place-items-center text-muted-foreground">
-      <ChannelIcon className="size-3.5" />
-    </span>
-  )
 }
 
 function summarizeSourceMessages(messages: readonly RenderMsg[]): string {
@@ -120,22 +96,213 @@ function summarizeSourceMessages(messages: readonly RenderMsg[]): string {
   return `${messages.length} messages · ${authorSummary}`
 }
 
-function DestinationRow({
+function groupChannelsByCategory(channels: readonly ForwardTarget[]): ChannelCategoryGroup[] {
+  const groups = new Map<string, ChannelCategoryGroup>()
+  for (const ch of channels) {
+    const hasCategory = Boolean(ch.categoryName)
+    const key = hasCategory ? (ch.categoryId ?? `cat:${ch.categoryName}`) : "__uncategorized__"
+    const existing = groups.get(key)
+    if (existing) {
+      existing.channels.push(ch)
+    } else {
+      groups.set(key, {
+        key,
+        name: ch.categoryName ?? null,
+        isPrivate: Boolean(ch.isPrivate),
+        channels: [ch],
+      })
+    }
+  }
+  return [...groups.values()]
+}
+
+function QuickPickLeading({ target, active }: { target: ForwardTarget; active: boolean }) {
+  if (target.kind === "dm") {
+    return (
+      <span className="flex size-8 shrink-0 items-center justify-center">
+        <Avatar
+          label={target.avatar ?? target.label.slice(0, 1).toUpperCase()}
+          seed={target.userId ?? target.id}
+          size={32}
+          ringColor="var(--sidebar)"
+        />
+      </span>
+    )
+  }
+  if (target.kind === "group_dm") {
+    return (
+      <span className="flex size-8 shrink-0 items-center justify-center">
+        <GroupDmAvatar members={[...(target.memberPreviews ?? [])]} size={32} />
+      </span>
+    )
+  }
+  const iconClass = cn(
+    "size-4 shrink-0 transition-colors duration-150",
+    active ? "text-foreground" : "text-muted-foreground",
+  )
+  return (
+    <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-border/60 bg-background/70">
+      {target.isPrivate ? (
+        <Lock className={iconClass} aria-hidden />
+      ) : (
+        <EntityIcon kind={target.kind === "thread" ? "thread" : "text"} className={iconClass} />
+      )}
+    </span>
+  )
+}
+
+function QuickPickRow({
+  target,
+  selected,
+  testId,
+  onSelect,
+}: {
+  target: ForwardTarget
+  selected: boolean
+  testId: string
+  onSelect: (target: ForwardTarget) => void
+}) {
+  const disabled = !target.canWrite
+  const isServerTarget = target.kind === "channel" || target.kind === "thread"
+  const metaLabel = isServerTarget
+    ? target.subtitle ?? target.serverName
+    : target.kind === "group_dm"
+      ? `Group · ${target.subtitle ?? "Group chat"}`
+      : target.subtitle ?? "Direct message"
+
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      data-testid={testId}
+      data-selected={selected ? "true" : undefined}
+      onClick={() => onSelect(target)}
+      className={cn(
+        "group flex min-h-12 w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        selected
+          ? "bg-sidebar-accent text-foreground"
+          : disabled
+            ? "cursor-not-allowed text-muted-foreground/60 opacity-60"
+            : "text-foreground/90 hover:bg-sidebar-accent/60 hover:text-foreground",
+      )}
+    >
+      <QuickPickLeading target={target} active={selected} />
+
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="min-w-0 truncate text-sm leading-snug font-medium text-foreground">
+            {target.label}
+          </span>
+          {target.pinnedAt && (
+            <Pin className="size-3 shrink-0 text-primary/80" aria-hidden />
+          )}
+        </span>
+        {metaLabel && (
+          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            {isServerTarget && target.serverId && target.serverName && (
+              <ServerIcon
+                id={target.serverId}
+                name={target.serverName}
+                initial={target.serverInitial ?? target.serverName.slice(0, 1).toUpperCase()}
+                icon={target.serverIcon}
+                size={14}
+                className="shrink-0 rounded-sm"
+              />
+            )}
+            <span className="truncate">{metaLabel}</span>
+          </span>
+        )}
+      </span>
+
+      {disabled ? (
+        <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-xs font-normal text-muted-foreground">
+          {target.readOnlyReason ?? "Read-only"}
+        </Badge>
+      ) : selected ? (
+        <Check className="size-4 shrink-0 text-primary" aria-hidden />
+      ) : (
+        <span className="shrink-0 rounded-md bg-muted/60 px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
+          {KIND_LABELS[target.kind]}
+        </span>
+      )}
+    </button>
+  )
+}
+
+function DmPickerRow({
   target,
   selected,
   onSelect,
-  showServerSubtitle = false,
 }: {
   target: ForwardTarget
   selected: boolean
   onSelect: (target: ForwardTarget) => void
-  showServerSubtitle?: boolean
+}) {
+  const isGroup = target.kind === "group_dm"
+  const isPinned = Boolean(target.pinnedAt)
+
+  return (
+    <button
+      type="button"
+      data-testid={`forward-target-${target.id}`}
+      data-selected={selected ? "true" : undefined}
+      onClick={() => onSelect(target)}
+      className={cn(
+        "flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        selected
+          ? "bg-sidebar-accent text-foreground"
+          : isPinned
+            ? "bg-sidebar-accent/35 text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground"
+            : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+      )}
+    >
+      {isGroup ? (
+        <GroupDmAvatar members={[...(target.memberPreviews ?? [])]} size={32} />
+      ) : (
+        <Avatar
+          label={target.avatar ?? target.label.slice(0, 1).toUpperCase()}
+          seed={target.userId ?? target.id}
+          size={32}
+          ringColor="var(--sidebar)"
+        />
+      )}
+
+      <div className="min-w-0 flex-1 text-left">
+        <div className="flex items-center gap-1.5">
+          <span className="min-w-0 truncate text-sm leading-tight font-medium text-foreground">
+            {target.label}
+          </span>
+          {isGroup && target.memberCount != null && (
+            <Badge variant="secondary" className="h-4.5 px-1.5 py-0 leading-none tabular-nums text-muted-foreground">
+              {target.memberCount}
+            </Badge>
+          )}
+          {isPinned && (
+            <Pin className="size-3 shrink-0 text-primary/80" aria-hidden />
+          )}
+        </div>
+        {target.subtitle && (
+          <div className="truncate text-xs leading-tight text-muted-foreground">
+            {target.subtitle}
+          </div>
+        )}
+      </div>
+
+      {selected && <Check className="size-4 shrink-0 text-primary" aria-hidden />}
+    </button>
+  )
+}
+
+function ChannelPickerRow({
+  target,
+  selected,
+  onSelect,
+}: {
+  target: ForwardTarget
+  selected: boolean
+  onSelect: (target: ForwardTarget) => void
 }) {
   const disabled = !target.canWrite
-  const isChannel = target.kind === "channel" || target.kind === "thread"
-  const secondaryText = isChannel
-    ? (showServerSubtitle ? target.subtitle : undefined)
-    : target.subtitle
 
   return (
     <button
@@ -145,51 +312,49 @@ function DestinationRow({
       data-selected={selected ? "true" : undefined}
       onClick={() => onSelect(target)}
       className={cn(
-        "group flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-        isChannel ? "h-9" : "min-h-10 py-1.5",
+        "group relative flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm transition-colors duration-150 select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         selected
           ? "bg-sidebar-accent text-foreground"
           : disabled
             ? "cursor-not-allowed text-muted-foreground/60 opacity-60"
-            : "text-foreground/90 hover:bg-sidebar-accent/60 hover:text-foreground",
+            : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
       )}
     >
-      <TargetLeadingGlyph target={target} />
-
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5">
-          <span
-            className={cn(
-              "truncate text-sm",
-              selected ? "font-semibold text-foreground" : "font-medium",
-            )}
-          >
-            {targetDisplayLabel(target)}
-          </span>
-          {target.pinnedAt && (
-            <Pin className="size-3 shrink-0 text-primary/70" aria-hidden />
-          )}
-          {target.kind === "group_dm" && target.memberCount && (
-            <Badge variant="secondary" className="h-4 px-1 text-xs font-normal tabular-nums">
-              {target.memberCount}
-            </Badge>
-          )}
-        </div>
-        {secondaryText && (
-          <div className="truncate text-xs text-muted-foreground">
-            {secondaryText}
-          </div>
-        )}
-      </div>
-
+      <span className="pointer-events-none grid size-5 shrink-0 place-items-center opacity-75">
+        <EntityIcon kind={target.kind === "thread" ? "thread" : "text"} className="size-4" />
+      </span>
+      <span className="min-w-0 flex-1 truncate font-semibold">
+        {target.label}
+      </span>
       {disabled ? (
-        <Badge variant="secondary" className="shrink-0 text-xs font-normal text-muted-foreground">
+        <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-xs font-normal text-muted-foreground">
           {target.readOnlyReason ?? "Read-only"}
         </Badge>
       ) : selected ? (
         <Check className="size-4 shrink-0 text-primary" aria-hidden />
       ) : null}
     </button>
+  )
+}
+
+function RailSlot({
+  active,
+  children,
+}: {
+  active: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <div className="group relative flex w-full justify-center py-1">
+      {active && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 right-0 left-1 -mr-px rounded-l-2xl border-y border-l border-border/60 bg-sidebar"
+        />
+      )}
+      <RailIndicator active={active} />
+      <div className="relative z-1">{children}</div>
+    </div>
   )
 }
 
@@ -202,7 +367,7 @@ export function ForwardMessageDialog({
   previewData,
 }: ForwardMessageDialogProps) {
   const [query, setQuery] = useState("")
-  const [activeScope, setActiveScope] = useState<"dms" | string>("dms")
+  const [activeScope, setActiveScope] = useState<ForwardScope>("recent")
   const [selectedTarget, setSelectedTarget] = useState<ForwardTarget | null>(null)
   const [note, setNote] = useState("")
   const forwardMutation = useForwardMessages()
@@ -221,20 +386,22 @@ export function ForwardMessageDialog({
     const searchResults = q
       ? allTargets.filter((target) =>
           target.label.toLowerCase().includes(q)
-          || (target.subtitle ?? "").toLowerCase().includes(q),
+          || (target.subtitle ?? "").toLowerCase().includes(q)
+          || (target.serverName ?? "").toLowerCase().includes(q),
         )
       : []
+    const isServerScope = activeScope !== "dms" && activeScope !== "recent"
     return {
       loading: false,
       quickPickTargets: previewData.quickPickTargets,
       dmTargets: previewData.dmTargets,
       servers: previewData.servers,
-      activeServer: activeScope === "dms"
-        ? undefined
-        : previewData.servers.find((server) => server.id === activeScope),
-      activeChannels: activeScope === "dms"
-        ? []
-        : (previewData.channelsByServer[activeScope] ?? []),
+      activeServer: isServerScope
+        ? previewData.servers.find((server) => server.id === activeScope)
+        : undefined,
+      activeChannels: isServerScope
+        ? (previewData.channelsByServer[activeScope] ?? [])
+        : [],
       searchResults,
       isSearching: q.length > 0,
     }
@@ -246,7 +413,7 @@ export function ForwardMessageDialog({
       setQuery("")
       setNote("")
       setSelectedTarget(null)
-      setActiveScope("dms")
+      setActiveScope("recent")
     }
     onOpenChange(nextOpen)
   }
@@ -281,113 +448,114 @@ export function ForwardMessageDialog({
 
   const pinnedDms = picker.dmTargets.filter((dm) => Boolean(dm.pinnedAt))
   const regularDms = picker.dmTargets.filter((dm) => !dm.pinnedAt)
+  const channelGroups = useMemo(
+    () => groupChannelsByCategory(picker.activeChannels),
+    [picker.activeChannels],
+  )
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         data-testid={tid.forwardDialog}
         data-own-padding=""
-        className="flex h-140 max-h-dvh w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-132"
+        className="flex h-140 max-h-[calc(100%-2rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-132"
       >
         <PeoplePickerHeader title={titleText} subtitle={summaryText} />
 
-        <div className="flex shrink-0 flex-col gap-2.5 px-5 pt-2.5 pb-3">
-          <label className="relative block">
+        <div className="shrink-0 px-5 pt-2.5 pb-3">
+          <div className="relative flex items-center">
             <Search
               aria-hidden
-              className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground"
+              className="pointer-events-none absolute left-3.5 size-4 text-muted-foreground"
             />
             <Input
               data-testid={tid.forwardSearchInput}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search DMs, groups, or channels"
-              className="h-10 rounded-xl pl-9.5 text-sm"
+              className="h-10 rounded-xl pr-9 pl-9.5 text-sm"
               aria-label="Search destinations"
             />
-          </label>
-
-          {!picker.isSearching && picker.quickPickTargets.length > 0 && (
-            <div data-slot="forward-quick-pick" className="space-y-1.5">
-              <div className="text-xs font-medium text-muted-foreground">
-                Recent
-              </div>
-              <ScrollArea
-                orientation="horizontal"
-                className="w-full"
-                contentClassName="flex w-max items-center gap-1.5 pb-1"
+            {query && (
+              <IconButton
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                tooltip="Clear search"
+                onClick={() => setQuery("")}
+                className="absolute right-2 size-6 rounded-md text-muted-foreground hover:text-foreground"
               >
-                {picker.quickPickTargets.map((target) => {
-                  const selected = selectedTarget?.id === target.id
-                  return (
-                    <button
-                      key={target.id}
-                      type="button"
-                      aria-pressed={selected}
-                      data-testid={`forward-quick-pick-${target.id}`}
-                      onClick={() => setSelectedTarget(target)}
-                      className={cn(
-                        "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                        selected
-                          ? "bg-sidebar-accent text-foreground ring-1 ring-primary/50"
-                          : "bg-muted/50 text-foreground/90 hover:bg-sidebar-accent/70 hover:text-foreground",
-                      )}
-                    >
-                      <TargetLeadingGlyph target={target} compact />
-                      <span className="max-w-28 truncate">{targetDisplayLabel(target)}</span>
-                      {target.serverName && (
-                        <span className="max-w-18 truncate text-muted-foreground">
-                          · {target.serverName}
-                        </span>
-                      )}
-                    </button>
-                  )
-                })}
-              </ScrollArea>
-            </div>
-          )}
+                <X className="size-3.5" aria-hidden />
+              </IconButton>
+            )}
+          </div>
         </div>
 
-        <div className="flex min-h-0 flex-1 overflow-hidden border-t border-border">
+        <div className="mx-4 flex min-h-0 flex-1 overflow-hidden rounded-xl border border-border/75 bg-(--app-frame)">
           {!picker.isSearching && (
             <nav
               aria-label="Destination servers"
               data-slot="forward-server-rail"
-              className="flex w-14 shrink-0 flex-col items-center border-r border-border bg-sidebar py-2.5"
+              className="relative z-1 flex w-14 shrink-0 flex-col items-center bg-(--app-frame) py-2"
             >
-              <Tooltip>
-                <TooltipTrigger
-                  render={(
-                    <div className="group relative flex w-full justify-center">
-                      <RailIndicator active={activeScope === "dms"} />
-                      <button
-                        type="button"
-                        aria-label="Direct Messages"
-                        aria-pressed={activeScope === "dms"}
-                        data-testid="forward-rail-dms"
-                        onClick={() => setActiveScope("dms")}
-                        className={cn(
-                          "grid size-9 place-items-center transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                          activeScope === "dms"
-                            ? "rounded-xl bg-primary text-primary-foreground"
-                            : "rounded-2xl bg-card text-muted-foreground hover:rounded-xl hover:bg-accent hover:text-foreground",
-                        )}
-                      >
-                        <MessagesSquare className="size-4" />
-                      </button>
-                    </div>
-                  )}
-                />
-                <TooltipContent side="right">Direct Messages</TooltipContent>
-              </Tooltip>
+              <div className="flex w-full shrink-0 flex-col items-center gap-1">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={(
+                      <div className="w-full">
+                        <RailSlot active={activeScope === "recent"}>
+                          <button
+                            type="button"
+                            aria-label="Recent destinations"
+                            aria-pressed={activeScope === "recent"}
+                            data-testid="forward-rail-recent"
+                            onClick={() => setActiveScope("recent")}
+                            className={cn(
+                              "grid size-10 place-items-center rounded-xl transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                              activeScope === "recent"
+                                ? "bg-sidebar-accent text-foreground"
+                                : "text-muted-foreground hover:bg-sidebar/70 hover:text-foreground",
+                            )}
+                          >
+                            <Clock className="size-4.5" aria-hidden />
+                          </button>
+                        </RailSlot>
+                      </div>
+                    )}
+                  />
+                  <TooltipContent side="right">Recent</TooltipContent>
+                </Tooltip>
 
-              {picker.servers.length > 0 && (
-                <Separator className="my-2 w-6 bg-border/60" />
-              )}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={(
+                      <div className="w-full">
+                        <RailSlot active={activeScope === "dms"}>
+                          <button
+                            type="button"
+                            aria-label="Direct Messages"
+                            aria-pressed={activeScope === "dms"}
+                            data-testid="forward-rail-dms"
+                            onClick={() => setActiveScope("dms")}
+                            className="group/alook grid size-10 place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                          >
+                            <AnimatedAlookLogo className="size-10" characterOnly />
+                          </button>
+                        </RailSlot>
+                      </div>
+                    )}
+                  />
+                  <TooltipContent side="right">Direct Messages</TooltipContent>
+                </Tooltip>
+
+                {picker.servers.length > 0 && (
+                  <Separator className="my-1.5 bg-border data-horizontal:w-6" />
+                )}
+              </div>
 
               <ScrollArea
                 className="min-h-0 w-full flex-1"
-                contentClassName="flex flex-col items-center gap-2 py-0.5"
+                contentClassName="flex flex-col items-center gap-1 py-0.5"
               >
                 {picker.servers.map((server) => {
                   const isActive = activeScope === server.id
@@ -395,29 +563,30 @@ export function ForwardMessageDialog({
                     <Tooltip key={server.id}>
                       <TooltipTrigger
                         render={(
-                          <div className="group relative flex w-full justify-center">
-                            <RailIndicator active={isActive} />
-                            <button
-                              type="button"
-                              aria-label={server.name}
-                              aria-pressed={isActive}
-                              data-testid={`forward-rail-server-${server.id}`}
-                              onClick={() => setActiveScope(server.id)}
-                              className="group/server relative grid size-10 place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                            >
-                              <RailServerIcon
-                                server={{
-                                  id: server.id,
-                                  name: server.name,
-                                  initial: server.initial,
-                                  icon: server.icon ?? undefined,
-                                  active: isActive,
-                                  unread: false,
-                                  mentions: 0,
-                                }}
-                                active={isActive}
-                              />
-                            </button>
+                          <div className="w-full">
+                            <RailSlot active={isActive}>
+                              <button
+                                type="button"
+                                aria-label={server.name}
+                                aria-pressed={isActive}
+                                data-testid={`forward-rail-server-${server.id}`}
+                                onClick={() => setActiveScope(server.id)}
+                                className="group/server relative grid size-10 place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                              >
+                                <RailServerIcon
+                                  server={{
+                                    id: server.id,
+                                    name: server.name,
+                                    initial: server.initial,
+                                    icon: server.icon ?? undefined,
+                                    active: isActive,
+                                    unread: false,
+                                    mentions: 0,
+                                  }}
+                                  active={isActive}
+                                />
+                              </button>
+                            </RailSlot>
                           </div>
                         )}
                       />
@@ -431,11 +600,49 @@ export function ForwardMessageDialog({
 
           <div
             data-slot="forward-target-list"
-            className="flex min-h-0 min-w-0 flex-1 flex-col"
+            className={cn(
+              "relative z-0 flex min-h-0 min-w-0 flex-1 flex-col bg-sidebar",
+              !picker.isSearching && "border-l border-border/60",
+            )}
           >
+            {!picker.isSearching && (
+              <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3">
+                {activeScope === "recent" ? (
+                  <>
+                    <span className="truncate text-sm font-semibold text-foreground">
+                      Recent
+                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      Quick pick
+                    </span>
+                  </>
+                ) : activeScope === "dms" ? (
+                  <span className="truncate text-sm font-semibold text-foreground">
+                    Direct Messages
+                  </span>
+                ) : (
+                  <div className="flex min-w-0 items-center gap-2">
+                    {picker.activeServer && (
+                      <ServerIcon
+                        id={picker.activeServer.id}
+                        name={picker.activeServer.name}
+                        initial={picker.activeServer.initial}
+                        icon={picker.activeServer.icon}
+                        size={18}
+                        className="shrink-0 rounded-md"
+                      />
+                    )}
+                    <span className="truncate text-sm font-semibold text-foreground">
+                      {picker.activeServer?.name ?? "Channels"}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
             <ScrollArea
               className="min-h-0 flex-1"
-              contentClassName="flex flex-col gap-0.5 px-2.5 py-2"
+              contentClassName="flex flex-col gap-0.5 px-2 py-2"
             >
               {picker.isSearching ? (
                 picker.searchResults.length === 0 ? (
@@ -444,14 +651,32 @@ export function ForwardMessageDialog({
                   </div>
                 ) : (
                   picker.searchResults.map((target) => (
-                    <DestinationRow
+                    <QuickPickRow
                       key={target.id}
                       target={target}
                       selected={selectedTarget?.id === target.id}
+                      testId={`forward-target-${target.id}`}
                       onSelect={setSelectedTarget}
-                      showServerSubtitle
                     />
                   ))
+                )
+              ) : activeScope === "recent" ? (
+                picker.quickPickTargets.length === 0 ? (
+                  <div className="py-10 text-center text-sm text-muted-foreground">
+                    No recent destinations yet. Pick a DM or server on the left.
+                  </div>
+                ) : (
+                  <div data-slot="forward-quick-pick" className="flex flex-col gap-0.5">
+                    {picker.quickPickTargets.map((target) => (
+                      <QuickPickRow
+                        key={target.id}
+                        target={target}
+                        selected={selectedTarget?.id === target.id}
+                        testId={`forward-quick-pick-${target.id}`}
+                        onSelect={setSelectedTarget}
+                      />
+                    ))}
+                  </div>
                 )
               ) : activeScope === "dms" ? (
                 picker.dmTargets.length === 0 ? (
@@ -460,37 +685,25 @@ export function ForwardMessageDialog({
                   </div>
                 ) : (
                   <>
-                    {pinnedDms.length > 0 && (
-                      <>
-                        <div className="px-2.5 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">
-                          Pinned
-                        </div>
-                        {pinnedDms.map((target) => (
-                          <DestinationRow
-                            key={target.id}
-                            target={target}
-                            selected={selectedTarget?.id === target.id}
-                            onSelect={setSelectedTarget}
-                          />
-                        ))}
-                        {regularDms.length > 0 && <Separator className="my-1.5" />}
-                      </>
+                    {pinnedDms.map((target) => (
+                      <DmPickerRow
+                        key={target.id}
+                        target={target}
+                        selected={selectedTarget?.id === target.id}
+                        onSelect={setSelectedTarget}
+                      />
+                    ))}
+                    {pinnedDms.length > 0 && regularDms.length > 0 && (
+                      <Separator className="my-1.5" />
                     )}
-                    {regularDms.length > 0 && (
-                      <>
-                        <div className="px-2.5 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">
-                          Direct Messages
-                        </div>
-                        {regularDms.map((target) => (
-                          <DestinationRow
-                            key={target.id}
-                            target={target}
-                            selected={selectedTarget?.id === target.id}
-                            onSelect={setSelectedTarget}
-                          />
-                        ))}
-                      </>
-                    )}
+                    {regularDms.map((target) => (
+                      <DmPickerRow
+                        key={target.id}
+                        target={target}
+                        selected={selectedTarget?.id === target.id}
+                        onSelect={setSelectedTarget}
+                      />
+                    ))}
                   </>
                 )
               ) : picker.loading ? (
@@ -503,25 +716,36 @@ export function ForwardMessageDialog({
                   No channels available in {picker.activeServer?.name ?? "this server"}.
                 </div>
               ) : (
-                <>
-                  <div className="px-2.5 pt-0.5 pb-1 text-xs font-medium text-muted-foreground">
-                    {picker.activeServer?.name ?? "Channels"}
-                  </div>
-                  {picker.activeChannels.map((target) => (
-                    <DestinationRow
-                      key={target.id}
-                      target={target}
-                      selected={selectedTarget?.id === target.id}
-                      onSelect={setSelectedTarget}
-                    />
+                <div className="flex flex-col gap-3">
+                  {channelGroups.map((group) => (
+                    <div key={group.key} className="flex flex-col gap-0.5">
+                      {group.name && (
+                        <div className="flex items-center gap-1.5 px-1.5 py-1 text-xs font-semibold text-muted-foreground/85 select-none">
+                          {group.isPrivate ? (
+                            <MessageSquareLock className="size-3 shrink-0" aria-hidden />
+                          ) : (
+                            <MessagesSquare className="size-3 shrink-0" aria-hidden />
+                          )}
+                          <span className="truncate">{group.name}</span>
+                        </div>
+                      )}
+                      {group.channels.map((target) => (
+                        <ChannelPickerRow
+                          key={target.id}
+                          target={target}
+                          selected={selectedTarget?.id === target.id}
+                          onSelect={setSelectedTarget}
+                        />
+                      ))}
+                    </div>
                   ))}
-                </>
+                </div>
               )}
             </ScrollArea>
           </div>
         </div>
 
-        <div className="shrink-0 space-y-2.5 border-t border-border px-5 py-3">
+        <div className="shrink-0 space-y-2.5 px-5 pt-3 pb-4">
           <Input
             data-testid={tid.forwardNoteInput}
             value={note}
@@ -529,7 +753,7 @@ export function ForwardMessageDialog({
             placeholder="Add a note (optional)"
             maxLength={500}
             aria-label="Optional note"
-            className="h-9 rounded-lg text-sm"
+            className="h-9 rounded-xl text-sm"
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && selectedTarget?.canWrite) {
                 event.preventDefault()
@@ -543,7 +767,7 @@ export function ForwardMessageDialog({
               {selectedTarget ? (
                 <span>
                   To{" "}
-                  <span className="font-medium text-foreground">
+                  <span className="font-semibold text-foreground">
                     {targetToastLabel(selectedTarget)}
                   </span>
                   {selectedTarget.serverName ? ` · ${selectedTarget.serverName}` : ""}
