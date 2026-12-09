@@ -4,14 +4,21 @@ import { useCommunityViewSource } from "@/hooks/community/use-community-view-sou
 
 import { useState, type CSSProperties, type ReactNode } from "react"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { UserSettings } from "@/components/community/settings/user-settings"
 import { useServerSettingsEditor } from "@/components/community/settings/server-settings-editor"
-import { ServerSettings } from "@/components/community/settings/server-settings"
+import {
+  ServerSettings,
+  SettingsNotifications,
+} from "@/components/community/settings/server-settings"
+import {
+  serverNotificationSettingsDescription,
+  type SettingsSection,
+} from "@/components/community/settings/settings-types"
+import { tid } from "@/lib/community/testids"
 import { CategorySettingsDialog } from "@/components/community/settings/category-settings-dialog"
 import { CreateCategoryDialog } from "@/components/community/settings/create-category-dialog"
 import { CreateServerDialog } from "@/components/community/settings/create-server-dialog"
-import type { SettingsSection } from "@/components/community/settings/settings-types"
 import type { Member } from "@/lib/community/models/people"
 import { DEMO_CHANNELS, DEMO_PROFILES, DEMO_SERVERS } from "@/components/home/landing-interactive-shell-data"
 import { Fixtures, Specimen } from "./app-components"
@@ -57,6 +64,9 @@ function ServerSettingsDemo({ onClose }: { onClose: () => void }) {
   return (
     <ServerSettings
       isAdmin
+      isOwner
+      myRole="owner"
+      currentUserId={ME?.id ?? "demo-gus"}
       section={section}
       setSection={setSection}
       onClose={onClose}
@@ -75,8 +85,6 @@ function ServerSettingsDemo({ onClose }: { onClose: () => void }) {
       onUploadIcon={noop}
       editor={editor}
       captureSaveFeedback={feedback.capture}
-      notifLevel="Only @mentions"
-      onSetNotifLevel={noop}
     />
   )
 }
@@ -92,7 +100,7 @@ function SettingsDialog({ open, onOpenChange, title, children }: { open: boolean
   )
 }
 
-type Open = null | "user" | "server" | "category" | "newCategory" | "newServer"
+type Open = null | "user" | "server" | "serverNotifications" | "category" | "newCategory" | "newServer"
 
 export function AppSettingsSpecimens({ accountId }: { mode: "light" | "dark"; accountId?: string }) {
   const [open, setOpen] = useState<Open>(null)
@@ -105,6 +113,7 @@ export function AppSettingsSpecimens({ accountId }: { mode: "light" | "dark"; ac
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: 16 }}>
             <Button variant="outline" size="sm" onClick={() => toggle("user")}>Open user settings</Button>
             <Button variant="outline" size="sm" onClick={() => toggle("server")}>Open server settings</Button>
+            <Button variant="outline" size="sm" onClick={() => toggle("serverNotifications")}>Open server notifications</Button>
             <Button variant="outline" size="sm" onClick={() => toggle("category")}>Open category settings</Button>
             <Button variant="outline" size="sm" onClick={() => toggle("newCategory")}>Open new category</Button>
             <Button variant="outline" size="sm" onClick={() => toggle("newServer")}>Open create server</Button>
@@ -126,6 +135,22 @@ export function AppSettingsSpecimens({ accountId }: { mode: "light" | "dark"; ac
       <SettingsDialog open={open === "server"} onOpenChange={(o) => { if (!o) close() }} title="Server settings">
         <ServerSettingsDemo onClose={close} />
       </SettingsDialog>
+      <Dialog open={open === "serverNotifications"} onOpenChange={(o) => { if (!o) close() }}>
+        <DialogContent data-testid={tid.serverNotificationsDialog} className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Notification Settings</DialogTitle>
+            <DialogDescription>
+              {serverNotificationSettingsDescription(SERVER?.name ?? "Alook")}
+            </DialogDescription>
+          </DialogHeader>
+          <SettingsNotifications
+            serverId={SERVER?.id ?? "demo-studio"}
+            level="Only @mentions"
+            showDescription={false}
+            onSetLevel={noop}
+          />
+        </DialogContent>
+      </Dialog>
       {open === "category" && <CategorySettingsDialog name={CATEGORY?.name ?? "PUBLIC"} isPrivate={Boolean(CATEGORY?.private ?? true)} onClose={close} onSave={noop} />}
       {open === "newCategory" && <CreateCategoryDialog onClose={close} onCreate={noop} />}
       {open === "newServer" && <CreateServerDialog onClose={close} onCreateServer={noop} />}

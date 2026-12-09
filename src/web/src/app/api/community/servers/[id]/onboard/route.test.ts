@@ -171,6 +171,18 @@ describe("POST /api/community/servers/[id]/onboard", () => {
     expect(mocks.push).not.toHaveBeenCalled()
   })
 
+  it("rejects an ordinary member before modifying server membership or waking bots", async () => {
+    mocks.getMember.mockImplementation((_db, _serverId, userId) =>
+      userId === "owner-1" ? { id: "plain-member", role: "member" } : null,
+    )
+    const response = await POST(request(onboardBody()), { params: { id: "server-1" } })
+    expect(response.status).toBe(403)
+    await expect(response.json()).resolves.toEqual({ error: "admin permission required" })
+    expect(mocks.addMember).not.toHaveBeenCalled()
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.createMessage).not.toHaveBeenCalled()
+  })
+
   it("rejects a private tasks forum even when all is in the same category", async () => {
     mocks.listCategories.mockResolvedValue([{ id: "public-cat", private: 1 }])
     const response = await POST(request(onboardBody()), { params: { id: "server-1" } })
@@ -312,7 +324,11 @@ describe("POST /api/community/servers/[id]/onboard", () => {
   })
 
   it("keeps existing memberships and reports an offline daemon", async () => {
-    mocks.getMember.mockResolvedValue({ id: "member", role: "member" })
+    mocks.getMember.mockImplementation((_db, _serverId, userId) =>
+      userId === "owner-1"
+        ? { id: "owner-member", role: "owner" }
+        : { id: "member", role: "member" },
+    )
     mocks.push.mockResolvedValue({ sent: 0 })
 
     const response = await POST(request(onboardBody(["bot-a"])), {

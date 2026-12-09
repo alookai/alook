@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { resolveServerRailOverlayAction } from "./server-rail-actions"
 
 describe("resolveServerRailOverlayAction", () => {
-  it.each(["settings", "invite"] as const)(
+  it.each(["settings", "invite", "notifications"] as const)(
     "opens active-server %s directly without producing a navigation target",
     (overlay) => {
       expect(resolveServerRailOverlayAction({
@@ -14,7 +14,7 @@ describe("resolveServerRailOverlayAction", () => {
     },
   )
 
-  it.each(["settings", "invite"] as const)(
+  it.each(["settings", "invite", "notifications"] as const)(
     "keeps the existing other-server %s URL",
     (overlay) => {
       expect(resolveServerRailOverlayAction({
@@ -41,7 +41,7 @@ describe("resolveServerRailOverlayAction", () => {
     })
   })
 
-  it.each(["settings", "invite"] as const)(
+  it.each(["settings", "invite", "notifications"] as const)(
     "keeps the committed active leaf and unrelated URL state for %s",
     (overlay) => {
       expect(resolveServerRailOverlayAction({

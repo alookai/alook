@@ -14,6 +14,7 @@ import {
 import { pushBotEventToMachine } from "@/lib/community/bots/bot-push"
 import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
 import { createCommunityMessage } from "@/lib/community/server/message-handler.server"
+import { requireServerAdmin } from "@/lib/community/server/permissions.server"
 import { ensureBotServerMember } from "@/lib/community/server/server-bot-join.server"
 import { getPrimaryDb } from "@/lib/db"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
@@ -55,8 +56,8 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   if (bodyError) return bodyError
 
   const db = getPrimaryDb(ctx.env.DB)
-  const callerMember = await queries.communityMember.getMember(db, serverId, ctx.userId)
-  if (!callerMember) return writeError("not a member of this server", 403)
+  const auth = await requireServerAdmin(db, serverId, ctx.userId)
+  if (!auth.ok) return writeError(auth.error, auth.status)
   const server = await queries.communityServer.getServer(db, serverId)
   if (!server) return writeError("server not found", 404)
 

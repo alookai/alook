@@ -15,7 +15,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react"
-import { isTauri, type ServerRailEntry } from "@alook/shared"
+import { canManageServer, isTauri, type ServerRailEntry } from "@alook/shared"
 import { Download, Plus, Search } from "@/components/icons/lucide";
 import { openQuickSwitcher } from "@/hooks/community/use-quick-switcher-shortcut"
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
@@ -175,6 +175,7 @@ function ServerRailContent({
   onLeaveServer,
   onOpenSettings,
   onOpenInvitePopover,
+  onOpenNotifications,
 }: {
   servers: NavigationServer[]
   homeHref?: string
@@ -194,6 +195,7 @@ function ServerRailContent({
   onLeaveServer?: (id: string) => void
   onOpenSettings?: (serverId: string) => void
   onOpenInvitePopover?: (serverId: string) => void
+  onOpenNotifications?: (serverId: string) => void
 }) {
   const dragInstructionsId = useId()
   const [announcement, announce] = useAtom(useCreateAtom(""))
@@ -215,7 +217,7 @@ function ServerRailContent({
   const scrollRef = useRef<HTMLDivElement>(null)
   const itemsRef = useRef<HTMLDivElement>(null)
   useCommunityDndScrolling(scrollRef, "community/server-rail")
-  const serverActivationRef = useRef({ onServer, onServerNavigate, onOpenSettings, onOpenInvitePopover })
+  const serverActivationRef = useRef({ onServer, onServerNavigate, onOpenSettings, onOpenInvitePopover, onOpenNotifications })
   const railMutation = useServerRailCommit()
   const registry = useOptionalCommunityDbRegistry()
   const viewLifecycle = useCreateAtom({ active: true, generation: 0 })
@@ -249,8 +251,8 @@ function ServerRailContent({
     } catch {}
   }, [isPreview, storageKey, setExpanded])
   useLayoutEffect(() => {
-    serverActivationRef.current = { onServer, onServerNavigate, onOpenSettings, onOpenInvitePopover }
-  }, [onServer, onServerNavigate, onOpenSettings, onOpenInvitePopover])
+    serverActivationRef.current = { onServer, onServerNavigate, onOpenSettings, onOpenInvitePopover, onOpenNotifications }
+  }, [onServer, onServerNavigate, onOpenSettings, onOpenInvitePopover, onOpenNotifications])
 
   useEffect(() => {
     if (isPreview) return
@@ -425,21 +427,25 @@ function ServerRailContent({
     </Tooltip>
   )
   const serverListPending = serversLoading && servers.length === 0 && folders.length === 0
-  const serverItem = (server: NavigationServer, inFolder = false, dndEnabled = true) => (
-    <SortableServer key={server.id} server={server}
-      href={serverHrefs[server.id] ?? serverRootHref(server.id)}
-      navigationDisabled={dragSource !== null}
-      active={view !== "dm" && activeId === server.id}
-      onClick={() => pickServer(server.id)}
-      onLeave={inFolder ? undefined : () => onLeaveServer?.(server.id)}
-      onOpenSettings={() => serverActivationRef.current.onOpenSettings?.(server.id)}
-      onOpenInvitePopover={onOpenInvitePopover ? () => serverActivationRef.current.onOpenInvitePopover?.(server.id) : undefined}
-      inFolder={inFolder} dragging={dragging({ kind: "server", id: server.id })}
-      preview={preview?.target.kind === "server" && preview.target.id === server.id && preview.operation !== "append" ? preview.operation : null}
-      combineWith={preview?.operation === "combine" && preview.target.kind === "server" && preview.target.id === server.id && preview.source.kind === "server" ? serverById.get(preview.source.id) : undefined}
-      dnd={dndEnabled ? dnd : undefined} dragDescriptionId={dragInstructionsId}
-    />
-  )
+  const serverItem = (server: NavigationServer, inFolder = false, dndEnabled = true) => {
+    const canManage = canManageServer(server.role) || Boolean(server.isOwner)
+    return (
+      <SortableServer key={server.id} server={server}
+        href={serverHrefs[server.id] ?? serverRootHref(server.id)}
+        navigationDisabled={dragSource !== null}
+        active={view !== "dm" && activeId === server.id}
+        onClick={() => pickServer(server.id)}
+        onLeave={onLeaveServer ? () => onLeaveServer(server.id) : undefined}
+        onOpenSettings={onOpenSettings && canManage ? () => serverActivationRef.current.onOpenSettings?.(server.id) : undefined}
+        onOpenInvitePopover={onOpenInvitePopover ? () => serverActivationRef.current.onOpenInvitePopover?.(server.id) : undefined}
+        onOpenNotifications={onOpenNotifications ? () => serverActivationRef.current.onOpenNotifications?.(server.id) : undefined}
+        inFolder={inFolder} dragging={dragging({ kind: "server", id: server.id })}
+        preview={preview?.target.kind === "server" && preview.target.id === server.id && preview.operation !== "append" ? preview.operation : null}
+        combineWith={preview?.operation === "combine" && preview.target.kind === "server" && preview.target.id === server.id && preview.source.kind === "server" ? serverById.get(preview.source.id) : undefined}
+        dnd={dndEnabled ? dnd : undefined} dragDescriptionId={dragInstructionsId}
+      />
+    )
+  }
   const items = serverListPending ? <ServerRailSkeleton /> : railTopLevel(renderState).length === 0 ? null : (
     <div
       ref={itemsRef}

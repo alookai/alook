@@ -205,37 +205,52 @@ export function useServerRailStructure() {
   const folders = useFolderRows()
   const folderItems = useFolderItemRows()
   const viewerId = registry?.accountId
-  const allowedServerIdsKey = serverMemberships === undefined
+  const viewerMembershipsKey = serverMemberships === undefined
     ? undefined
     : serverMemberships
       .filter((membership) => membership.viewer && membership.userId === viewerId)
-      .map((membership) => membership.serverId)
+      .map((membership) => `${membership.serverId}:${membership.role ?? ""}`)
       .sort()
       .join("\0")
   return useMemo(() => {
-    if (!registry || !servers || allowedServerIdsKey === undefined) return undefined
-    const allowed = new Set(allowedServerIdsKey === "" ? [] : allowedServerIdsKey.split("\0"))
+    if (!registry || !servers || viewerMembershipsKey === undefined) return undefined
+    const roleByServer = new Map<string, NavigationServer["role"]>()
+    if (viewerMembershipsKey !== "") {
+      for (const entry of viewerMembershipsKey.split("\0")) {
+        const sep = entry.indexOf(":")
+        const serverId = sep === -1 ? entry : entry.slice(0, sep)
+        const role = sep === -1 ? "" : entry.slice(sep + 1)
+        roleByServer.set(
+          serverId,
+          role === "owner" || role === "admin" || role === "member" ? role : undefined,
+        )
+      }
+    }
     const sortedServers: NavigationServer[] = servers
       .map((server, fallbackPosition) => ({ server, fallbackPosition }))
       .sort((left, right) => (
         (left.server.position ?? left.fallbackPosition)
         - (right.server.position ?? right.fallbackPosition)
       ))
-      .filter(({ server }) => allowed.has(server.id))
-      .map(({ server }) => ({
-        id: server.id,
-        name: server.name,
-        discriminator: server.discriminator,
-        description: server.description,
-        ownerId: server.ownerId,
-        initial: avatarInitial(server.name),
-        active: false,
-        unread: false,
-        mentions: 0,
-        official: server.official,
-        isOwner: server.isOwner,
-        icon: server.icon,
-      }))
+      .filter(({ server }) => roleByServer.has(server.id))
+      .map(({ server }) => {
+        const role = roleByServer.get(server.id)
+        return {
+          id: server.id,
+          name: server.name,
+          discriminator: server.discriminator,
+          description: server.description,
+          ownerId: server.ownerId,
+          initial: avatarInitial(server.name),
+          active: false,
+          unread: false,
+          mentions: 0,
+          official: server.official,
+          isOwner: role !== undefined ? role === "owner" : server.isOwner,
+          ...(role !== undefined ? { role } : {}),
+          icon: server.icon,
+        }
+      })
     const byServer = new Map(sortedServers.map((server) => [server.id, server]))
     const itemsByFolder = new Map<string, FolderItemRow[]>()
     for (const item of folderItems ?? []) {
@@ -269,7 +284,7 @@ export function useServerRailStructure() {
     const topOrder = serverRailTopOrder(state)
     const byFolder = new Map(projectedFolders.map((folder) => [folder.id, folder]))
     return { servers: sortServerRailRows(state, sortedServers), folders: topOrder.flatMap((entry) => entry.kind === "folder" ? [byFolder.get(entry.id)!] : []), topOrder }
-  }, [registry, servers, allowedServerIdsKey, folders, folderItems, serverRail])
+  }, [registry, servers, viewerMembershipsKey, folders, folderItems, serverRail])
 }
 
 export function useServerRailProjection() {

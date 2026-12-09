@@ -12,6 +12,7 @@ export type ShellFrameProps = {
   extraDialogs?: ReactNode
   onOpenActiveServerSettings?: () => void
   onOpenActiveServerInvite?: () => void
+  onOpenActiveServerNotifications?: () => void
   ownerDeleteRouteScope?: {
     serverId: string
     token: OwnerServerDeleteRouteToken

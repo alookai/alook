@@ -47,8 +47,13 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   const target = await queries.communityMember.getMemberById(db, memberId, { serverId })
   if (!target) return writeError("member not found", 404)
 
-  if (isServerOwner(target.role) && !isServerOwner(caller.role)) {
+  if (isServerOwner(target.role)) {
     return writeError("cannot change the owner's role", 403)
+  }
+  // An admin cannot change another admin's role unless they are the owner —
+  // otherwise an admin could demote a peer admin and then kick them.
+  if (canManageServer(target.role) && !isServerOwner(caller.role)) {
+    return writeError("only the owner can change an admin's role", 403)
   }
 
   const updated = await queries.communityMember.updateRole(db, memberId, body.role)

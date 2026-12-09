@@ -67,9 +67,9 @@ vi.mock("@/lib/community-onboarding", () => ({
 }))
 
 const servers = [
-  { id: "a", name: "A", initial: "A", active: true, unread: false, mentions: 0 },
-  { id: "b", name: "B", initial: "B", active: false, unread: false, mentions: 0 },
-  { id: "c", name: "C", initial: "C", active: false, unread: false, mentions: 0 },
+  { id: "a", name: "A", initial: "A", active: true, unread: false, mentions: 0, role: "owner" as const, isOwner: true },
+  { id: "b", name: "B", initial: "B", active: false, unread: false, mentions: 0, role: "member" as const, isOwner: false },
+  { id: "c", name: "C", initial: "C", active: false, unread: false, mentions: 0, role: "admin" as const, isOwner: false },
 ]
 const folders = [{
   id: "one",
@@ -281,7 +281,7 @@ describe("ServerRail one-in-flight structural guard", () => {
     "keeps retained %s menu callbacks on the latest committed server leaf",
     async (placement) => {
       const hrefs: string[] = []
-      const openAt = (activeServerId: string, publishedHref: string, overlay: "settings" | "invite") => (id?: string) => {
+      const openAt = (activeServerId: string, publishedHref: string, overlay: "settings" | "invite" | "notifications") => (id?: string) => {
         const action = resolveServerRailOverlayAction({
           targetServerId: id!,
           activeServerId,
@@ -297,8 +297,10 @@ describe("ServerRail one-in-flight structural guard", () => {
       const element = (committed: string) => createElement(ServerRail, {
         servers, folders: menuFolders, view: "server", activeServerId: "a",
         onHome: vi.fn(),
+        onLeaveServer: vi.fn(),
         onOpenSettings: openAt(committed, `/c/channels/${committed}/channel`, "settings"),
         onOpenInvitePopover: openAt(committed, `/c/channels/${committed}/channel`, "invite"),
+        onOpenNotifications: openAt(committed, `/c/channels/${committed}/channel`, "notifications"),
       })
       const renderer = render(element("b"))
       if (placement === "folder") {
@@ -306,11 +308,19 @@ describe("ServerRail one-in-flight structural guard", () => {
       }
       const settings = latestSortableProps("a").onOpenSettings as () => void
       const invite = latestSortableProps("a").onOpenInvitePopover as () => void
+      const notifications = latestSortableProps("a").onOpenNotifications as () => void
+      // Ordinary member "b" must NOT get Server settings, MUST get Notification Settings,
+      // and MUST retain Leave server even inside a folder.
+      expect(latestSortableProps("b").onOpenSettings).toBeUndefined()
+      expect(typeof latestSortableProps("b").onOpenNotifications).toBe("function")
+      expect(typeof latestSortableProps("b").onLeave).toBe("function")
+      expect(typeof latestSortableProps("a").onLeave).toBe("function")
       renderer.rerender(element("a"))
-      await act(async () => { settings(); invite() })
+      await act(async () => { settings(); invite(); notifications() })
       expect(hrefs).toEqual([
         "/c/channels/a/channel?settings=1",
         "/c/channels/a/channel?invite=1",
+        "/c/channels/a/channel?notifications=1",
       ])
     },
   )

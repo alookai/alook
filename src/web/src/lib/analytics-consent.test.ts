@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { buildRootSitemap } from "./root-sitemap"
 import {
   ANALYTICS_CONSENT_CHANGE_EVENT,
   analyticsConsentCookieValue,
@@ -224,4 +225,24 @@ it("keeps a direct visit referrer empty instead of inventing a home referral", (
   vi.stubGlobal("document", { cookie: "", referrer: "" })
   updateGooglePageFields(browser.location.href)
   expect(Array.from(browser.dataLayer[0] as IArguments)).toEqual(["set", { page_location: "https://alook.ai/tutorials", page_referrer: "" }])
+})
+
+it("covers every public route published by buildRootSitemap", () => {
+  const entries = buildRootSitemap({
+    version: 1,
+    posts: [
+      {
+        slug: "first-post",
+        title: "First post",
+        date: "2026-01-01",
+        author: "Alook Team",
+        excerpt: "Summary",
+      },
+    ],
+  })
+  expect(entries.length).toBeGreaterThan(0)
+  const uncovered = entries
+    .map((entry) => new URL(entry.url).pathname)
+    .filter((pathname) => !isPublicAnalyticsPath(pathname))
+  expect(uncovered).toEqual([])
 })

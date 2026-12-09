@@ -55,6 +55,7 @@ export type ChannelMemberPanelProps = Pick<
   | "onSetRole"
   | "onKickMember"
   | "myRole"
+  | "currentUserId"
 >
 
 type ServerModel = {
@@ -479,6 +480,7 @@ export function useChannelMemberViewModel({
     onAddMember: scopedDrawer ? openManageMembers : undefined,
     manageContext,
     myRole,
+    currentUserId: currentUser.id,
     onSetRole: serverId ? onSetRole : undefined,
     onKickMember: serverId ? onKickMember : undefined,
   }), [
@@ -505,6 +507,7 @@ export function useChannelMemberViewModel({
     panelMembersHook.refreshing,
     panelMembersHook.searchMembers,
     myRole,
+    currentUser.id,
     onKickMember,
     onSetRole,
     openManageMembers,

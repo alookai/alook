@@ -408,12 +408,17 @@ export function serverModalMarkerCleanupHref(
     queryIndex === -1 ? "" : hrefWithoutHash.slice(queryIndex + 1),
   )
   const hasModalMarker =
-    searchParams.get("settings") === "1" || searchParams.get("invite") === "1"
+    searchParams.get("settings") === "1"
+    || searchParams.get("invite") === "1"
+    || searchParams.get("notifications") === "1"
   if (!hasModalMarker) return null
 
   if (breakpoint === "desktop" && !hasChannel && hasServerChannels) return null
 
-  return removeCommunityParam(removeCommunityParam(href, "settings"), "invite")
+  return removeCommunityParam(
+    removeCommunityParam(removeCommunityParam(href, "settings"), "invite"),
+    "notifications",
+  )
 }
 
 function updateHrefSearchParams(

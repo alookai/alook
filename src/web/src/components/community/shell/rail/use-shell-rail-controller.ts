@@ -9,7 +9,11 @@ import { useCreateAtom } from "@tanstack/react-store"
 import { getCommunityDbRegistry } from "@/lib/community-db/collections"
 import { communityServerId } from "@/lib/community/navigation/community-route"
 import { markSwitch } from "@/lib/perf/switch-mark"
-import { markVoluntaryLeave, pickPostEjectDestination } from "@/lib/community/channels/eject-server"
+import {
+  consumeVoluntaryLeave,
+  markVoluntaryLeave,
+  pickPostEjectDestination,
+} from "@/lib/community/channels/eject-server"
 import { useCommunityMutationOrigin } from "@/hooks/community/community-origin"
 import { useServers } from "@/hooks/community/use-servers"
 import { useFolders } from "@/hooks/community/use-folders"
@@ -36,6 +40,7 @@ type Options = Pick<
   | "activeServerId"
   | "onOpenActiveServerSettings"
   | "onOpenActiveServerInvite"
+  | "onOpenActiveServerNotifications"
 > & {
   navigation: CommunityNavigationController
   queryClient: QueryClient
@@ -55,6 +60,7 @@ export function useShellRailController({
   projectedActiveServerId,
   onOpenActiveServerSettings,
   onOpenActiveServerInvite,
+  onOpenActiveServerNotifications,
   accountId,
 }: Options) {
   const communityDb = useOptionalCommunityDbRegistry()
@@ -158,7 +164,10 @@ export function useShellRailController({
             currentNavigation.replace(pickPostEjectDestination(remaining, id))
           }
         },
-        onError: (error) => toastApiError(error, "Failed to leave server", assertUi),
+        onError: (error) => {
+          consumeVoluntaryLeave(queryClient, id)
+          toastApiError(error, "Failed to leave server", assertUi)
+        },
       },
     )
   }, [captureOperation, communityDb, leaveServerMutate, queryClient, viewCurrent, viewOwner])
@@ -186,6 +195,18 @@ export function useShellRailController({
     if (action.kind === "open-active") onOpenActiveServerInvite?.()
     else navigation.push(action.href)
   }, [activeServerId, navigation, onOpenActiveServerInvite])
+  const onOpenNotifications = useCallback((id?: string) => {
+    if (!id) return
+    const action = resolveServerRailOverlayAction({
+      targetServerId: id,
+      activeServerId,
+      overlay: "notifications",
+      hasActiveOpener: !!onOpenActiveServerNotifications,
+      publishedHref: navigation.publishedHref,
+    })
+    if (action.kind === "open-active") onOpenActiveServerNotifications?.()
+    else navigation.push(action.href)
+  }, [activeServerId, navigation, onOpenActiveServerNotifications])
   const navigate = useCallback((serverId: string, channelId?: string, options?: { seq?: number }) => {
     markSwitch(channelId ? "channel" : "server", channelId ?? serverId)
     if (channelId) {
@@ -216,6 +237,7 @@ export function useShellRailController({
       onLeaveServer: hasLiveServers ? onLeaveServer : undefined,
       onOpenSettings: hasLiveServers ? onOpenSettings : undefined,
       onOpenInvitePopover: hasLiveServers ? onOpenInvitePopover : undefined,
+      onOpenNotifications: hasLiveServers ? onOpenNotifications : undefined,
     },
     onOpenMachines,
     navigate,
