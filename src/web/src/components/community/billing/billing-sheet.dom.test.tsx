@@ -206,3 +206,22 @@ it("binds a billing CTA to the community owner that handled the click", async ()
   await registry.cleanup()
   expect(() => guard()).toThrow()
 })
+
+it("opens the /contact link via Tauri opener instead of raw target=_blank in native clients", async () => {
+  const openUrl = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(window, "__TAURI__", {
+    value: { opener: { openUrl } },
+    configurable: true,
+    writable: true,
+  })
+  try {
+    const ui = view(state())
+    const link = ui.getByRole("link", { name: "Contact us (opens in a new tab)" }) as HTMLAnchorElement
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true })
+    link.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(true)
+    expect(openUrl).toHaveBeenCalledExactlyOnceWith(link.href)
+  } finally {
+    delete (window as Window & { __TAURI__?: unknown }).__TAURI__
+  }
+})

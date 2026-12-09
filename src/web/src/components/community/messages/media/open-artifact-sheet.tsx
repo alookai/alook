@@ -21,6 +21,7 @@ import {
   XIcon,
 } from "@/components/icons/lucide"
 import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
+import { openMessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -157,7 +158,7 @@ function PageSharePopover({ pageId }: { pageId: string }) {
                   variant="outline"
                   data-testid={tid.openArtifactShareOpen}
                   tooltip="Open public link"
-                  onClick={() => window.open(shareUrl, "_blank", "noopener,noreferrer")}
+                  onClick={() => { void openMessageExternalLink({ href: shareUrl }) }}
                 >
                   <ExternalLink className="size-3.5" aria-hidden="true" />
                 </IconButton>

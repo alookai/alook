@@ -344,4 +344,64 @@ describe("billing queries and redirects", () => {
     expect(view.result.current.data).toBeUndefined()
     view.unmount()
   })
+
+  it("opens Stripe checkout in the system browser in Tauri, releases busy state, and refreshes on focus return", async () => {
+    const view = setup()
+    await waitFor(() => expect(view.result.current.data).toEqual(free))
+    const openUrl = vi.fn().mockResolvedValue(undefined)
+    const assign = vi.fn()
+    const originalWindow = window
+    Object.defineProperty(originalWindow, "__TAURI__", {
+      value: { opener: { openUrl } },
+      configurable: true,
+      writable: true,
+    })
+    mocks.api.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith("/checkout") ? { url: "https://checkout.stripe.com/c/native" } : free),
+    )
+    try {
+      await act(async () => {
+        await view.result.current.checkout("price_native", false, "billing_sheet")
+      })
+      expect(openUrl).toHaveBeenCalledExactlyOnceWith("https://checkout.stripe.com/c/native")
+      expect(assign).not.toHaveBeenCalled()
+      expect(view.result.current.isBusy).toBe(false)
+      expect(view.result.current.actionError).toBeNull()
+
+      view.invalidate.mockClear()
+      await act(async () => {
+        originalWindow.dispatchEvent(new Event("focus"))
+      })
+      expect(view.invalidate).toHaveBeenCalledWith({ queryKey: communityKeys.billing(), exact: true })
+      expect(view.invalidate).toHaveBeenCalledWith({ queryKey: communityKeys.bots() })
+    } finally {
+      delete (originalWindow as Window & { __TAURI__?: unknown }).__TAURI__
+      view.unmount()
+    }
+  })
+
+  it("recovers with an action error when Tauri external opener is unavailable or fails", async () => {
+    const view = setup()
+    await waitFor(() => expect(view.result.current.data).toEqual(free))
+    const openUrl = vi.fn().mockRejectedValue(new Error("opener failed"))
+    Object.defineProperty(window, "__TAURI__", {
+      value: { opener: { openUrl } },
+      configurable: true,
+      writable: true,
+    })
+    mocks.api.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith("/portal") ? { url: "https://billing.stripe.com/p/native" } : free),
+    )
+    try {
+      await act(async () => {
+        await view.result.current.portal()
+      })
+      expect(openUrl).toHaveBeenCalledExactlyOnceWith("https://billing.stripe.com/p/native")
+      expect(view.result.current.isBusy).toBe(false)
+      expect(view.result.current.actionError).toContain("billing management")
+    } finally {
+      delete (window as Window & { __TAURI__?: unknown }).__TAURI__
+      view.unmount()
+    }
+  })
 })

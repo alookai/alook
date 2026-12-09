@@ -697,4 +697,61 @@ describe("OpenArtifactSheet", () => {
       expect(fetchSpy).toHaveBeenCalledTimes(2)
     })
   })
+
+  it("routes Page open_external and Share public link through Tauri opener instead of window.open", async () => {
+    const openUrl = vi.fn().mockResolvedValue(undefined)
+    const openWindow = vi.fn()
+    vi.stubGlobal("open", openWindow)
+    Object.defineProperty(window, "__TAURI__", {
+      value: { opener: { openUrl } },
+      configurable: true,
+      writable: true,
+    })
+
+    vi.spyOn(apiClient, "apiFetch").mockImplementation(async (url: string) => {
+      if (url.includes("/share")) {
+        return { canManage: true, publicAccess: true, shareUrl: "https://alook.page/pub_token_123" }
+      }
+      return {
+        embedUrl: "https://oa.alook.ai/a/pg_launch?v=1",
+        allowedOrigins: ["https://oa.alook.ai"],
+        expiresAt: "2026-11-27T13:00:00Z",
+        canManageShare: true,
+      }
+    })
+
+    try {
+      renderCommunity(
+        <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />,
+      )
+
+      const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
+      const fakeWindow = { postMessage: vi.fn() } as unknown as Window
+      Object.defineProperty(frame, "contentWindow", { value: fakeWindow, configurable: true })
+
+      act(() => {
+        window.dispatchEvent(new MessageEvent("message", {
+          origin: "https://oa.alook.ai",
+          source: fakeWindow,
+          data: { openArtifact: "open_external", url: "https://docs.example.com/guide" },
+        }))
+      })
+
+      await waitFor(() => {
+        expect(openUrl).toHaveBeenCalledWith("https://docs.example.com/guide")
+      })
+      expect(openWindow).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByTestId(tid.openArtifactShareTrigger))
+      const openPublicBtn = await waitFor(() => screen.getByTestId(tid.openArtifactShareOpen))
+      fireEvent.click(openPublicBtn)
+
+      await waitFor(() => {
+        expect(openUrl).toHaveBeenCalledWith("https://alook.page/pub_token_123")
+      })
+      expect(openWindow).not.toHaveBeenCalled()
+    } finally {
+      delete (window as Window & { __TAURI__?: unknown }).__TAURI__
+    }
+  })
 })
