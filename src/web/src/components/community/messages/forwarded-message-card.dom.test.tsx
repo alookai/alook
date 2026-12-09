@@ -58,7 +58,7 @@ describe("ForwardedMessageCard", () => {
     expect(view.getByText("Direct Message")).toBeTruthy()
     expect(view.queryByText("Fourth line")).toBeNull()
 
-    fireEvent.click(view.getByRole("button", { name: /Show 1 more message/i }))
+    fireEvent.click(view.getByRole("button", { name: /Show 2 more messages/i }))
     expect(view.getByText("Fourth line")).toBeTruthy()
 
     fireEvent.click(view.getByRole("button", { name: /Show fewer/i }))

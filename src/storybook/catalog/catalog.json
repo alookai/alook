@@ -3710,10 +3710,9 @@
       "source": "src/web/src/components/community/messages/forward-message-dialog.tsx",
       "application": "Web",
       "candidates": [
+        "DestinationRow",
         "ForwardMessageDialog",
-        "ForwardTargetRow",
-        "Icon",
-        "TargetGlyph"
+        "TargetLeadingGlyph"
       ],
       "kind": "direct",
       "examples": [
@@ -3728,9 +3727,11 @@
       "source": "src/web/src/components/community/messages/forwarded-message-card.tsx",
       "application": "Web",
       "candidates": [
-        "ForwardedItemRow",
+        "BundleForwardedItem",
+        "ForwardedAttachmentChips",
         "ForwardedMessageCard",
-        "Icon"
+        "Icon",
+        "SingleForwardedItem"
       ],
       "kind": "direct",
       "examples": [
