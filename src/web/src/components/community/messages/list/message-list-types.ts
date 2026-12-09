@@ -57,6 +57,7 @@ export type MessageListProps = {
   messageWindow?: object
   messageNeighborhood?: MessageNeighborhood
   onReadingMessage?: (messageId: string) => void
+  onReadingRange?: (topMessageId: string, bottomMessageId?: string) => void
   active?: boolean
   positioningActive?: boolean
   hero?: ReactNode

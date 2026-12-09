@@ -65,7 +65,7 @@ type MessagesOpts = {
 
 type ChannelMessagesOpts = MessagesOpts & { serverId: string | null }
 type ConversationEntryWindow = NonNullable<ReturnType<typeof findConversationEntryWindow>>
-type PresentSelection = { attempt: number; pending: boolean; window: ConversationEntryWindow | null; version: number; error: Error | null; request: MessageRequest | null; reading: { query: object; key: string } | null }
+type PresentSelection = { attempt: number; pending: boolean; window: ConversationEntryWindow | null; version: number; error: Error | null; request: MessageRequest | null; reading: { query: object; key: string; bottomKey: string } | null }
 
 export function useMessages(channelId: string | null, opts: ChannelMessagesOpts) {
   return useMessageSurface(channelId, opts, opts.serverId)
@@ -113,7 +113,13 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     queryKey: repairKey, enabled: false, subscribed: enabled, notifyOnChangeProps: "all" })
   const repairQuery = client.getQueryCache().find({ queryKey: repairKey, exact: true })
   const originalQuery = client.getQueryCache().find<MessageWindowData>({ queryKey, exact: true })
-  const owner = useMemo(() => ({ present, retries, query: originalQuery, enabled: enabled && presented }), [present, retries, originalQuery, enabled, presented])
+  const owner = useMemo(() => ({
+    present,
+    retries,
+    query: originalQuery,
+    enabled: enabled && presented,
+    pendingDirection: { older: false, newer: false },
+  }), [present, retries, originalQuery, enabled, presented])
   const committed = useRef<typeof owner | null>(null)
   const committedWindowReady = useRef(false)
   const committedUnderfillReady = useRef(false)
@@ -198,53 +204,103 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
   const historyStartKnown = !!selectedWindow && (oldest?.hasMoreOlder ?? oldest?.hasMore) === false
   const hasMoreNewer = (newest?.hasMoreNewer ?? false)
     || (!!newest && pageHasEvictedNewer(newest, query.data?.pageParams[0]))
-  const olderCursor = oldest?.olderCursor ?? oldest?.cursor
+  const olderCursor = hasMoreOlder ? (oldest?.olderCursor ?? oldest?.cursor ?? null) : null
+  const newerCursor = hasMoreNewer
+    ? (newest?.hasMoreNewer && newest?.newerCursor
+      ? newest.newerCursor
+      : (newest && pageHasEvictedNewer(newest, query.data?.pageParams[0]) ? newest.newestCursor ?? null : null))
+    : null
   const firstReference = oldest?.messages[0]
   const firstRow = firstReference && canonicalById.get(firstReference.id)
+  const underfillCursorValid = firstReference
+    ? (!!firstRow?.createdAt && olderCursor === `${firstRow.createdAt}|${firstRow.id}`)
+    : !!olderCursor
   const underfillWindowReady = serverId === null
     ? entry.displayWindowReady
-    : entry.windowReady && entry.targetCovered && !hasMoreNewer
-  const underfillReady = initial.mode === "newest" && !tag && onlineAccount && presented && underfillWindowReady
+    : entry.windowReady && entry.targetCovered
+  const underfillReady = onlineAccount && presented && underfillWindowReady
     && !missingCanonical && !projectionFailed && query.hasNextPage && !query.isFetching && !repair.isFetching
-    && !!firstRow?.createdAt && olderCursor === `${firstRow.createdAt}|${firstRow.id}`
+    && underfillCursorValid
   useLayoutEffect(() => { committedUnderfillReady.current = underfillReady }, [underfillReady])
   const reading = selection.reading?.query === originalQuery ? selection.reading : null
   const messageNeighborhood = useMemo<MessageNeighborhood | undefined>(() => reading && query.data
-    ? { page: reading, ...messagePageNeighbors(query.data, reading.key) } : undefined, [query.data, reading])
-  const onReadingMessage = useCallback((messageId: string) => {
+    ? {
+      page: reading,
+      ...messagePageNeighbors(query.data, reading.key, reading.bottomKey),
+      olderCursor,
+      newerCursor,
+    } : undefined, [newerCursor, olderCursor, query.data, reading])
+  const updateReadingRange = useCallback((topMessageId: string, bottomMessageId?: string) => {
     const original = committed.current
     if (!original?.enabled || original !== owner || !original.query || !committedWindowReady.current) return
     const data = original.query.state.data as MessageWindowData | undefined
     if (!data) return
     const current = present.get().reading
-    const key = messagePageForReading(data, messageId, current?.query === original.query ? current.key : undefined)
-    if (!key || current?.query === original.query && current.key === key) return
-    present.setState(state => ({ ...state, reading: { query: original.query!, key } }))
+    const sameQuery = current?.query === original.query
+    const key = messagePageForReading(data, topMessageId, sameQuery ? current.key : undefined)
+    if (!key) return
+    const bottomKey = bottomMessageId
+      ? (messagePageForReading(data, bottomMessageId, sameQuery ? current.bottomKey : undefined) ?? key)
+      : key
+    if (sameQuery && current.key === key && current.bottomKey === bottomKey) return
+    present.setState(state => ({ ...state, reading: { query: original.query!, key, bottomKey } }))
   }, [owner, present])
+  const onReadingMessage = useCallback((messageId: string) => {
+    updateReadingRange(messageId)
+  }, [updateReadingRange])
+  const onReadingRange = useCallback((topMessageId: string, bottomMessageId?: string) => {
+    updateReadingRange(topMessageId, bottomMessageId)
+  }, [updateReadingRange])
   const fetchPage = useCallback((direction: "older" | "newer", underfill = false): MessageRequest => {
     const original = committed.current
     if (!channelId || !original?.enabled || !original.query || original !== owner
       || (underfill ? !committedUnderfillReady.current || original.query.state.data !== query.data
         || original.query.state.fetchStatus !== "idle" || repairQuery?.state.fetchStatus === "fetching"
         : !committedWindowReady.current)) return { accepted: false }
+    if (original.pendingDirection[direction]) return { accepted: false }
     if (direction === "older" ? !query.hasNextPage || query.isFetchingNextPage : !query.hasPreviousPage || query.isFetchingPreviousPage) return { accepted: false }
+    original.pendingDirection[direction] = true
     const token = captureChannelMetadataToken(client, channelId)
     const isCurrent = () => committed.current === original && isChannelMetadataTokenCurrent(token)
       && client.getQueryCache().get(original.query!.queryHash) === original.query
     const fetch = async (): Promise<MessageRequestResult> => {
-      if (underfill) {
-        const window = await original.query!.fetch(undefined, { cancelRefetch: false, meta: viewportFillFetchMeta })
-        return isCurrent() ? { status: "success", window } : { status: "retired" }
+      try {
+        if (underfill) {
+          const window = await original.query!.fetch(undefined, { cancelRefetch: false, meta: viewportFillFetchMeta })
+          return isCurrent() ? { status: "success", window } : { status: "retired" }
+        }
+        while (isCurrent() && original.query!.state.fetchStatus !== "idle") {
+          const inflight = original.query!.promise
+          if (!inflight) break
+          await inflight.catch(() => undefined)
+        }
+        if (!isCurrent()) return { status: "retired" }
+        const latestData = original.query!.state.data as MessageWindowData | undefined
+        if (!latestData || latestData.pages.length === 0) return { status: "retired" }
+        const hasDirectionPage = direction === "older"
+          ? options.getNextPageParam?.(
+            latestData.pages[latestData.pages.length - 1]!,
+            latestData.pages,
+            latestData.pageParams[latestData.pageParams.length - 1]!,
+            latestData.pageParams,
+          ) !== undefined
+          : options.getPreviousPageParam?.(
+            latestData.pages[0]!,
+            latestData.pages,
+            latestData.pageParams[0]!,
+            latestData.pageParams,
+          ) !== undefined
+        if (!hasDirectionPage) return { status: "success", window: latestData }
+        const result = direction === "older" ? await query.fetchNextPage({ cancelRefetch: false })
+          : await query.fetchPreviousPage({ cancelRefetch: false })
+        if (!isCurrent()) return { status: "retired" }
+        return result.isError || !result.data ? { status: "error" } : { status: "success", window: result.data }
+      } finally {
+        original.pendingDirection[direction] = false
       }
-      while (isCurrent() && original.query!.state.fetchStatus !== "idle") await query.refetch({ cancelRefetch: false })
-      if (!isCurrent()) return { status: "retired" }
-      const result = direction === "older" ? await query.fetchNextPage({ cancelRefetch: false })
-        : await query.fetchPreviousPage({ cancelRefetch: false })
-      if (!isCurrent()) return { status: "retired" }
-      return result.isError || !result.data ? { status: "error" } : { status: "success", window: result.data }
     }
     return { accepted: true, completed: fetch().catch(error => ({ status: error instanceof CancelledError ? "retired" : "error" })) }
-  }, [channelId, client, owner, query, repairQuery])
+  }, [channelId, client, options, owner, query, repairQuery])
   const fetchOlder = useCallback(() => fetchPage("older"), [fetchPage])
   const fillHistory = useCallback(() => fetchPage("older", true), [fetchPage])
   const fetchNewer = useCallback(() => fetchPage("newer"), [fetchPage])
@@ -388,7 +444,7 @@ function useMessageSurface(channelId: string | null, opts: MessagesOpts | undefi
     presentPending: selection.pending, presentError: selection.error,
     isFetchingOlder: query.isFetchingNextPage,
     isFetchingNewer: query.isFetchingPreviousPage || selection.pending,
-    fetchOlder, fillHistory: underfillReady ? fillHistory : undefined, fetchNewer, messageNeighborhood, onReadingMessage, jumpToPresent, loadNewTarget, readNewBoundary, newBoundary: entry.newBoundary, retiredNewTargetId: entry.retiredNewTargetId, presentVersion: selection.version, presentRequest: selection.request,
+    fetchOlder, fillHistory: underfillReady ? fillHistory : undefined, fetchNewer, messageNeighborhood, onReadingMessage, onReadingRange, jumpToPresent, loadNewTarget, readNewBoundary, newBoundary: entry.newBoundary, retiredNewTargetId: entry.retiredNewTargetId, presentVersion: selection.version, presentRequest: selection.request,
     anchorReconciled: entry.targetCovered || !!selection.window,
     navigationBlocked: !selectedWindowReady,
     readSnapshot: entry.snapshot, readSnapshotFetching,

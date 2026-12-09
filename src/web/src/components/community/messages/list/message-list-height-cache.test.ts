@@ -219,4 +219,20 @@ describe("message-list-height-cache", () => {
     const largeEstimate = estimateFlatItemSize(longTextItem, 640, 1.25)
     expect(largeEstimate).toBeGreaterThan(defaultEstimate)
   })
+
+  it("isolates rail:leading height cache across hidden, loading, and hero states", () => {
+    const hiddenLeading: FlatItem = { kind: "leading", key: "rail:leading", hidden: true, leadingState: "hidden" }
+    const loadingLeading: FlatItem = { kind: "leading", key: "rail:leading", leadingState: "loading" }
+    const heroLeading: FlatItem = { kind: "leading", key: "rail:leading", leadingState: "hero" }
+
+    recordMeasuredItemSize("chan-leading", "rail:leading:loading", 56, 640)
+    recordMeasuredItemSize("chan-leading", "rail:leading", 184, 640)
+
+    expect(resolveItemSize("chan-leading", hiddenLeading, 640)).toBe(0)
+    expect(resolveItemSize("chan-leading", loadingLeading, 640)).toBe(56)
+    expect(resolveItemSize("chan-leading", heroLeading, 640)).toBe(184)
+    expect(estimateFlatItemSize(hiddenLeading, 640)).toBe(0)
+    expect(estimateFlatItemSize(loadingLeading, 640)).toBe(64)
+    expect(estimateFlatItemSize(heroLeading, 640)).toBe(120)
+  })
 })

@@ -33,6 +33,8 @@ function toRenderMsg(message: Msg, grouped: boolean): RenderMsg {
   return entry.groupedFalse
 }
 
+export type LeadingItemState = "hidden" | "loading" | "hero"
+
 export type FlatItem = {
   kind: "message"
   m: RenderMsg
@@ -43,6 +45,7 @@ export type FlatItem = {
   kind: "leading"
   key: string
   hidden?: boolean
+  leadingState?: LeadingItemState
 } | {
   kind: "trailing"
   key: string
@@ -243,7 +246,7 @@ export function flattenMessageItems(
   newDividerBefore: string | undefined,
   hasMoreOlder = false,
   showNewerLoading = false,
-  showLeading = true,
+  showLeading: boolean | LeadingItemState = true,
   viewerUserId?: string | null,
   expandedPrivateEventGroups?: ReadonlySet<string>,
   privateEvents?: readonly PrivateEventItem[],
@@ -256,7 +259,17 @@ export function flattenMessageItems(
   const mutedEventRun: MutedEventFlatItem[] = []
   const botErrorRun: Msg[] = []
   if (messages.length > 0 || scopedEvents.length > 0) {
-    items.push({ kind: "leading", key: "rail:leading", ...(!showLeading ? { hidden: true } : {}) })
+    const leadingState: LeadingItemState = showLeading === true
+      ? "hero"
+      : showLeading === false
+        ? "hidden"
+        : showLeading
+    items.push({
+      kind: "leading",
+      key: "rail:leading",
+      ...(leadingState === "hidden" ? { hidden: true } : {}),
+      leadingState,
+    })
   }
 
   let prevChat: Msg | null = null

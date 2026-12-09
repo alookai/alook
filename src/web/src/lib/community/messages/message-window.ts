@@ -89,12 +89,17 @@ export const channelMessagesQueryFn =
 
 export { messageWindowIdentity, type InitialMessageWindow, type MessageWindowData } from "./message-window-contract"
 
-export const MAX_MESSAGE_WINDOW_PAGES = 6
+export const MAX_MESSAGE_WINDOW_PAGES = 8
 
 export const viewportFillFetchMeta = { fetchMore: { direction: "forward" } } as const
 
 export function pageHasEvictedNewer(page: MessagesPage, pageParam: MessagesPageParam | undefined): boolean {
-  return pageParam?.mode === "older" && page.hasMoreNewer !== false && !!page.newestCursor
+  if (pageParam?.mode !== "older" || !page.newestCursor) return false
+  if (page.hasMoreNewer !== false) return true
+  const maxPageSeq = page.messages.reduce((max, message) => (
+    message.seq !== undefined && message.seq > max ? message.seq : max
+  ), 0)
+  return typeof page.latestSeq === "number" && page.latestSeq > maxPageSeq
 }
 
 export function messagePageForReading(data: MessageWindowData, messageId: string, preferred?: string): string | undefined {
@@ -105,14 +110,23 @@ export function messagePageForReading(data: MessageWindowData, messageId: string
   return param ? hashKey([param]) : undefined
 }
 
-export function messagePageNeighbors(data: MessageWindowData, page: string) {
+export function messagePageNeighbors(data: MessageWindowData, page: string, bottomPage?: string) {
   const index = data.pageParams.findIndex(param => hashKey([param]) === page)
   const current = data.pages[index]
   if (!current) return { older: false, newer: false }
+  const bottomIndex = bottomPage
+    ? data.pageParams.findIndex(param => hashKey([param]) === bottomPage)
+    : index
+  const effectiveBottomIndex = bottomIndex >= 0 ? bottomIndex : index
+  const oldest = data.pages[data.pages.length - 1]
+  const newest = data.pages[0]
   const firstParam = data.pageParams[0]
+  const lookahead = data.pages.length >= 3 ? 2 : 1
+  const canLoadOlder = !!oldest && !!(oldest.hasMoreOlder ?? oldest.hasMore) && !!(oldest.olderCursor ?? oldest.cursor)
+  const canLoadNewer = !!newest && (!!(newest.hasMoreNewer && newest.newerCursor) || pageHasEvictedNewer(newest, firstParam))
   return {
-    older: index === data.pages.length - 1 && !!(current.hasMoreOlder ?? current.hasMore) && !!(current.olderCursor ?? current.cursor),
-    newer: index === 0 && (!!(current.hasMoreNewer && current.newerCursor) || pageHasEvictedNewer(current, firstParam)),
+    older: canLoadOlder && index >= data.pages.length - lookahead,
+    newer: canLoadNewer && effectiveBottomIndex < lookahead,
   }
 }
 

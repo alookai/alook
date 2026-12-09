@@ -1292,4 +1292,102 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       }
     }
   })
+
+  it("re-measures rail:leading across hidden (0px), loading (56px), hero (150px), and back to hidden (0px) without stale cache bleed", () => {
+    const scopeKey = "test:leading-transitions"
+    let leadingLiveHeight = 0
+    const prevOffsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get() {
+        const el = this as HTMLElement
+        const key = el.getAttribute("data-row-key")
+        if (key === "rail:leading") return leadingLiveHeight
+        if (key) return 60
+        return 700
+      },
+    })
+
+    const control = createMockScrollBridgeControl()
+    let latestVirtualizer: ReturnType<typeof useMessageListVirtualizer>["virtualizer"] | null = null
+
+    function LeadingHarness({ items }: { items: FlatItem[] }) {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) {
+          Object.defineProperty(node, "clientWidth", { configurable: true, get: () => 640 })
+          Object.defineProperty(node, "clientHeight", { configurable: true, get: () => 700 })
+        }
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
+        getScrollElement,
+        items,
+        scopeKey,
+        tailPaddingEnd: 0,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+        deferWarmScrollAttach: false,
+      })
+      useLayoutEffect(() => {
+        latestVirtualizer = virtualizer
+      }, [virtualizer])
+      const bindContainer = useCallback((node: HTMLDivElement | null) => {
+        virtualizer.containerRef(node)
+      }, [virtualizer])
+      const rows = virtualizer.getVirtualItems()
+      return (
+        <div ref={bindScroller} data-testid="scroller">
+          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+            {rows.map((virtualRow) => {
+              const item = items[virtualRow.index]
+              if (!item) return null
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  data-row-key={item.key}
+                  ref={measureRowElement}
+                  className="absolute left-0 w-full"
+                >
+                  {item.kind === "leading" && item.hidden ? null : item.key}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )
+    }
+
+    const baseMessages = makeInitialItems(false).filter((item) => item.kind !== "leading")
+    const makeList = (leading: Extract<FlatItem, { kind: "leading" }>): FlatItem[] => [leading, ...baseMessages]
+
+    const view = render(<LeadingHarness items={makeList({ kind: "leading", key: "rail:leading", hidden: true, leadingState: "hidden" })} />)
+    try {
+      expect(latestVirtualizer!.measurementsCache[0]?.size).toBe(0)
+      expect(getCachedItemSize(scopeKey, "rail:leading", 640)).toBeUndefined()
+
+      leadingLiveHeight = 56
+      view.rerender(<LeadingHarness items={makeList({ kind: "leading", key: "rail:leading", leadingState: "loading" })} />)
+      expect(latestVirtualizer!.measurementsCache[0]?.size).toBe(56)
+      expect(getCachedItemSize(scopeKey, "rail:leading:loading", 640)).toBe(56)
+      expect(getCachedItemSize(scopeKey, "rail:leading", 640)).toBeUndefined()
+
+      leadingLiveHeight = 150
+      view.rerender(<LeadingHarness items={makeList({ kind: "leading", key: "rail:leading", leadingState: "hero" })} />)
+      expect(latestVirtualizer!.measurementsCache[0]?.size).toBe(150)
+      expect(getCachedItemSize(scopeKey, "rail:leading", 640)).toBe(150)
+      expect(getCachedItemSize(scopeKey, "rail:leading:loading", 640)).toBe(56)
+
+      leadingLiveHeight = 0
+      view.rerender(<LeadingHarness items={makeList({ kind: "leading", key: "rail:leading", hidden: true, leadingState: "hidden" })} />)
+      expect(latestVirtualizer!.measurementsCache[0]?.size).toBe(0)
+    } finally {
+      view.unmount()
+      if (prevOffsetDesc) {
+        Object.defineProperty(HTMLElement.prototype, "offsetHeight", prevOffsetDesc)
+      }
+    }
+  })
 })

@@ -1011,4 +1011,129 @@ describe("MessageList virtualized scroll integration", () => {
     embeddedView.unmount()
     view.unmount()
   })
+
+  it("clears retired olderFillRetired deadlock on a non-scrollable settled window and reveals top welcome hero", async () => {
+    let resolveFill!: (result: { status: "retired" }) => void
+    const fillCompleted = new Promise<{ status: "retired" }>((resolve) => {
+      resolveFill = resolve
+    })
+    let messages = makeMessages(2, 10)
+    let messageWindow = { id: "cached-2" }
+    let historyStartKnown = false
+    let hasMore = true
+    let fillAvailable = true
+    const onLoadOlder = vi.fn(() => {
+      messages = [...makeMessages(2, 8), ...messages]
+      messageWindow = { id: "settled-4" }
+      historyStartKnown = true
+      hasMore = false
+      return { accepted: true as const, completed: Promise.resolve({ status: "success" as const, window: messageWindow }) }
+    })
+    const onFillHistory = vi.fn(() => ({
+      accepted: true as const,
+      completed: fillCompleted,
+    }))
+
+    const renderList = () => React.createElement(MessageList, {
+      channelId: "chan-retired-short",
+      channel: "short-hero",
+      messages,
+      messageWindow,
+      messageNeighborhood: {
+        page: messageWindow,
+        older: hasMore,
+        newer: false,
+        olderCursor: hasMore ? "cursor-older" : null,
+        newerCursor: null,
+      },
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore,
+      historyStartKnown,
+      onFillHistory: fillAvailable ? onFillHistory : undefined,
+      onLoadOlder,
+      onOpenThread: vi.fn(),
+    })
+
+    const view = render(renderList())
+    resize()
+    expect(onFillHistory).toHaveBeenCalledTimes(1)
+
+    // Initial underfill returns retired while the settled window is still under 1 screen (non-scrollable) and fillHistory is unavailable.
+    fillAvailable = false
+    messageWindow = { id: "entry-still-short" }
+    await act(async () => {
+      resolveFill({ status: "retired" })
+      await fillCompleted
+    })
+    view.rerender(renderList())
+    resize()
+    runFrames()
+
+    expect(onLoadOlder).toHaveBeenCalledTimes(1)
+    view.rerender(renderList())
+    resize()
+    expect(view.getByText(/Beginning of the channel/)).toBeInTheDocument()
+    view.unmount()
+  })
+
+  it("reports bottom visible message and triggers newer load at physical bottom even when a tall row spans viewport top", () => {
+    const messages = makeMessages(30, 1)
+    // Make m25 very tall (700px > 500px viewport) so at physical bottom the viewport top rests on m25 while m29 sits at bottom.
+    scrollFixture.bodyHeights.set("m25", 700)
+    scrollFixture.bodyHeights.set("m26", 40)
+    scrollFixture.bodyHeights.set("m27", 40)
+    scrollFixture.bodyHeights.set("m28", 40)
+    scrollFixture.bodyHeights.set("m29", 40)
+
+    const onReadingRange = vi.fn()
+    const onLoadNewer = vi.fn(() => ({
+      accepted: true as const,
+      completed: new Promise<never>(() => {}),
+    }))
+    const windowObj = { id: "evicted-window" }
+    const view = render(React.createElement(MessageList, {
+      channelId: "chan-tall-bottom-newer",
+      channel: "general",
+      messages,
+      messageWindow: windowObj,
+      initialPositionMessageId: "m1",
+      messageNeighborhood: {
+        page: windowObj,
+        older: false,
+        newer: false,
+        olderCursor: null,
+        newerCursor: "newer-cursor-1",
+      },
+      positionDataState: "ready",
+      initialScrollReady: true,
+      hasMore: false,
+      hasMoreNewer: true,
+      onLoadNewer,
+      onReadingRange,
+      onOpenThread: vi.fn(),
+    }))
+    resize()
+    const root = view.getByTestId(tid.messageScroller)
+    // Mounted near top (m1), far from bottom -> newer has not triggered yet.
+    expect(onLoadNewer).not.toHaveBeenCalled()
+    onReadingRange.mockClear()
+
+    act(() => {
+      fireEvent.wheel(root, { deltaY: 4000 })
+      root.scrollTop = root.scrollHeight - root.clientHeight
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+    // Re-settle at physical bottom once the tall m25 row mounts and expands scrollHeight.
+    act(() => {
+      root.scrollTop = root.scrollHeight - root.clientHeight
+      root.dispatchEvent(new Event("scroll"))
+    })
+    runFrames()
+
+    expect(onLoadNewer).toHaveBeenCalledTimes(1)
+    expect(onReadingRange).toHaveBeenLastCalledWith("m25", "m30")
+    view.unmount()
+  })
 })

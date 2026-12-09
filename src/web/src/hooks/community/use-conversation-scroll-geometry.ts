@@ -213,6 +213,59 @@ export function captureVisibleAnchor(
   return fallback ?? fallbackFromBridge()
 }
 
+export function captureBottomVisibleMessageId(
+  root: HTMLDivElement | null,
+  items: FlatItem[],
+  viewportInsetEnd: number,
+  bridge?: VirtualizerScrollBridge,
+): string | null {
+  if (!root || root.clientHeight <= 0 || items.length === 0) return null
+  if (bridge) {
+    const listTopOffset = bridge.getListTopOffset()
+    const visibleTopInList = root.scrollTop - listTopOffset + 1
+    const visibleBottomInList = root.scrollTop + root.clientHeight - viewportInsetEnd - listTopOffset - 0.5
+    let idx = bridge.findLastIndexAbove(visibleBottomInList)
+    while (idx >= 0) {
+      const bounds = bridge.getItemBounds(idx)
+      if (bounds && bounds.end <= visibleTopInList) break
+      const item = items[idx]
+      if (item?.kind === "message") return item.m.id
+      idx -= 1
+    }
+  }
+  const viewport = root.getBoundingClientRect()
+  const bottomLimit = viewport.bottom - viewportInsetEnd - 1
+  const rowsEl = findMessageRowsContainer(root)
+  if (rowsEl && rowsEl.children.length > 0) {
+    const range = findIndexedRowRange(rowsEl.children)
+    if (range) {
+      let fallback: string | null = null
+      const start = Math.min(range.lastIdx, findLastIndexedRowAbove(rowsEl.children, range.firstIdx, range.lastIdx, bottomLimit) + 2)
+      for (let i = start; i >= range.firstIdx; i -= 1) {
+        const wrapper = rowsEl.children[i] as HTMLElement
+        const body = rowMessageBody(wrapper)
+        const id = body?.dataset.msgId
+        const bounds = id ? messageContentBounds(body) : null
+        if (!id || !bounds) continue
+        if (bounds.bottom > viewport.top + 1 && bounds.top < bottomLimit) return id
+        if (!fallback && bounds.bottom > viewport.top && bounds.top < viewport.bottom) fallback = id
+        if (bounds.bottom <= viewport.top) break
+      }
+      if (fallback) return fallback
+    }
+  }
+  let lastVisible: string | null = null
+  let fallback: string | null = null
+  for (const body of root.querySelectorAll<HTMLElement>(MESSAGE_ID_SELECTOR)) {
+    const id = body.dataset.msgId
+    const bounds = id ? messageContentBounds(body) : null
+    if (!id || !bounds) continue
+    if (bounds.bottom > viewport.top + 1 && bounds.top < bottomLimit) lastVisible = id
+    else if (bounds.bottom > viewport.top && bounds.top < viewport.bottom) fallback = id
+  }
+  return lastVisible ?? fallback
+}
+
 export function computeTargetScrollTop(
   root: HTMLDivElement,
   kind: "initial" | "message" | "new" | "present",

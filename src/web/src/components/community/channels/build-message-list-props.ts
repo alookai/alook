@@ -30,6 +30,7 @@ type SurfaceMessageFeed = {
   messageWindow?: SurfaceMessageListProps["messageWindow"]
   messageNeighborhood?: SurfaceMessageListProps["messageNeighborhood"]
   onReadingMessage?: SurfaceMessageListProps["onReadingMessage"]
+  onReadingRange?: SurfaceMessageListProps["onReadingRange"]
   isFetching?: boolean
   isFetchingOlder?: boolean
   fetchOlder?: SurfaceMessageListProps["onLoadOlder"]
@@ -75,6 +76,7 @@ type SharedFeedMessageListProps = Pick<
   | "messageWindow"
   | "messageNeighborhood"
   | "onReadingMessage"
+  | "onReadingRange"
   | "isFetching"
   | "isFetchingOlder"
   | "onLoadOlder"
@@ -120,6 +122,7 @@ export function buildMessageListProps(feed: SurfaceMessageFeed): SharedFeedMessa
     messageWindow: feed.messageWindow,
     messageNeighborhood: feed.messageNeighborhood,
     onReadingMessage: feed.onReadingMessage,
+    onReadingRange: feed.onReadingRange,
     isFetching: feed.isFetching,
     isFetchingOlder: feed.isFetchingOlder,
     onLoadOlder: feed.fetchOlder,

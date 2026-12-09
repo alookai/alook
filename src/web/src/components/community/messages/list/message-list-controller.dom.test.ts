@@ -202,15 +202,17 @@ describe("useMessageListController", () => {
   it("keeps the idle unknown sentinel at zero size and projects real loading, error or known-start content", () => {
     const input = props({ historyStartKnown: false, hasMore: true })
     const view = rtlRender(React.createElement(Probe, { value: input }))
-    expect(latest.items[0]).toMatchObject({ kind: "leading", hidden: true })
+    expect(latest.items[0]).toMatchObject({ kind: "leading", hidden: true, leadingState: "hidden" })
     view.rerender(React.createElement(Probe, { value: { ...input, isFetchingOlder: true } }))
-    expect(latest.items[0]).toMatchObject({ kind: "leading" })
+    expect(latest.items[0]).toMatchObject({ kind: "leading", hidden: true, leadingState: "hidden" })
+    act(() => { vi.advanceTimersByTime(150) })
+    expect(latest.items[0]).toMatchObject({ kind: "leading", leadingState: "loading" })
     expect(latest.items[0]).not.toHaveProperty("hidden")
     view.rerender(React.createElement(Probe, { value: { ...input, olderLoadError: new Error("offline") } }))
-    expect(latest.items[0]).toMatchObject({ kind: "leading" })
+    expect(latest.items[0]).toMatchObject({ kind: "leading", leadingState: "loading" })
     expect(latest.items[0]).not.toHaveProperty("hidden")
     view.rerender(React.createElement(Probe, { value: { ...input, historyStartKnown: true, hasMore: false } }))
-    expect(latest.items[0]).toMatchObject({ kind: "leading" })
+    expect(latest.items[0]).toMatchObject({ kind: "leading", leadingState: "hero" })
     expect(latest.items[0]).not.toHaveProperty("hidden")
   })
 
@@ -598,6 +600,54 @@ describe("useMessageListController", () => {
     ])
   })
 
+  it("decouples opposite-direction fetching locks and suppresses far-from-edge or sub-150ms loading flashes", () => {
+    const onLoadOlder = vi.fn(), onLoadNewer = vi.fn()
+    scrollNode.scrollTop = 1200
+    const view = rtlRender(React.createElement(Probe, {
+      value: props({
+        historyStartKnown: false,
+        hasMore: true,
+        hasMoreNewer: true,
+        isFetching: true,
+        isFetchingOlder: true,
+        isFetchingNewer: false,
+        onLoadOlder,
+        onLoadNewer,
+      }),
+    }))
+    expect(mocks.paginationInputs.slice(-2)).toEqual([
+      expect.objectContaining({ direction: "older", isFetching: true }),
+      expect.objectContaining({ direction: "newer", isFetching: false }),
+    ])
+    // Far from top edge (scrollTop=1200), even past 150ms grace, older loading row stays hidden.
+    act(() => { vi.advanceTimersByTime(200) })
+    expect(latest.items[0]).toMatchObject({ kind: "leading", hidden: true, leadingState: "hidden" })
+
+    // Reversing direction (newer fetching, older idle) only marks newer as fetching.
+    view.rerender(React.createElement(Probe, {
+      value: props({
+        historyStartKnown: false,
+        hasMore: true,
+        hasMoreNewer: true,
+        isFetching: true,
+        isFetchingOlder: false,
+        isFetchingNewer: true,
+        onLoadOlder,
+        onLoadNewer,
+      }),
+    }))
+    expect(mocks.paginationInputs.slice(-2)).toEqual([
+      expect.objectContaining({ direction: "older", isFetching: false }),
+      expect.objectContaining({ direction: "newer", isFetching: true }),
+    ])
+    // Sub-150ms fetch even near bottom does not flash trailing loading row.
+    scrollNode.scrollTop = scrollNode.scrollHeight - scrollNode.clientHeight
+    act(() => { vi.advanceTimersByTime(100) })
+    expect(latest.items.at(-1)?.kind).not.toBe("trailing")
+    act(() => { vi.advanceTimersByTime(60) })
+    expect(latest.items.at(-1)).toMatchObject({ kind: "trailing", key: "rail:trailing" })
+  })
+
   it("keeps loading, reading and both pagination directions tied to the current scroll owner", () => {
     const messageNeighborhood = { page: {}, older: true, newer: true }
     let renderer: ReturnType<typeof rtlRender>
@@ -693,8 +743,11 @@ describe("useMessageListController", () => {
   })
 
   it("uses one capsule reservation for a loading tail and removes it when hidden", () => {
+    scrollNode.scrollTop = scrollNode.scrollHeight - scrollNode.clientHeight
     const value = props({ hasMoreNewer: true, isFetchingNewer: true })
     const view = rtlRender(React.createElement(Probe, { value, capsuleHeight: 40 }))
+    expect(mocks.scrollInputs.at(-1)).toMatchObject({ tailPaddingEnd: 32, viewportInsetEnd: 40 })
+    act(() => { vi.advanceTimersByTime(150) })
     expect(mocks.scrollInputs.at(-1)).toMatchObject({ tailPaddingEnd: 40, viewportInsetEnd: 40 })
     view.rerender(React.createElement(Probe, { value, capsuleHeight: 0 }))
     expect(mocks.scrollInputs.at(-1)).toMatchObject({ tailPaddingEnd: 0, viewportInsetEnd: 0 })
@@ -750,6 +803,7 @@ describe("useMessageListController", () => {
   })
 
   it("preserves requested pagination callbacks and gives jump mode server-count precedence", () => {
+    scrollNode.scrollTop = scrollNode.scrollHeight - scrollNode.clientHeight
     const readingPage = {}
     const loadOlder = vi.fn()
     const loadNewer = vi.fn()
@@ -773,6 +827,7 @@ describe("useMessageListController", () => {
         }),
       }))
     })
+    act(() => { vi.advanceTimersByTime(150) })
     expect(mocks.scrollInputs.at(-1)).toMatchObject({
       items: expect.any(Array),
       newDividerBefore: "m1",
