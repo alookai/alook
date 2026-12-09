@@ -1,11 +1,18 @@
 "use client"
 
+import { isTauri } from "@alook/shared/mode"
+import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { resolveErrorHomeHref } from "@/lib/native-app-routes"
+
 export default function GlobalError({
   reset,
 }: {
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  const hydrated = useHydratedClient()
+  const pathname = hydrated && typeof window !== "undefined" ? window.location.pathname : null
+  const homeHref = resolveErrorHomeHref(undefined, pathname, hydrated && isTauri())
   return (
     <html lang="en">
       <body
@@ -58,9 +65,8 @@ export default function GlobalError({
               Try again
             </button>
             {/* Hard navigation is intentional in global-error because RootLayout/Router context may be unavailable. */}
-            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
             <a
-              href="/"
+              href={homeHref}
               style={{
                 display: "inline-flex",
                 alignItems: "center",

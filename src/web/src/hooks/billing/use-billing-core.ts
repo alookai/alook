@@ -3,7 +3,9 @@
 import { useEffect, useLayoutEffect, useCallback, useMemo } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BillingSummarySchema, BillingRedirectResponseSchema } from "@alook/shared/billing"
+import { isTauri } from "@alook/shared/mode"
 import { useCreateStore, useSelector } from "@tanstack/react-store"
+import { readTauriOpenUrl } from "@/components/community/messages/markdown/message-external-link"
 import { isAbortError } from "@/lib/errors"
 import type { ApiRequestOptions } from "@/lib/api/client"
 import { toAnalyticsPlanId, trackBeginCheckout, type BillingEntryPoint } from "@/lib/analytics"
@@ -59,6 +61,7 @@ export function useBillingCore(
   }, [admitted, canTryCapture, capture])
   const ui = useCreateStore({
     active: viewActive, generation: 0, lock: null as symbol | null, redirecting: false,
+    awaitingExternalReturn: false,
     actionError: null as string | null, polling: false, observedPlan: null as string | null,
     handledReturn: null as BillingReturn, returnStartedAt: 0, returnComplete: false,
   })
@@ -118,6 +121,17 @@ export function useBillingCore(
     window.addEventListener("pageshow", restore)
     return () => window.removeEventListener("pageshow", restore)
   }, [tryCapture, enabled, invalidateDependents, key, qc, ui])
+  useEffect(() => {
+    if (!enabled || !state.awaitingExternalReturn) return
+    const onFocus = () => {
+      if (!tryCapture()) return
+      ui.setState((prev) => ({ ...prev, awaitingExternalReturn: false }))
+      void qc.invalidateQueries({ queryKey: key, exact: true })
+      invalidateDependents()
+    }
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [enabled, state.awaitingExternalReturn, tryCapture, ui, qc, key, invalidateDependents])
   useEffect(() => {
     const current = ui.get()
     if (!returnFrom || !enabled) {
@@ -197,6 +211,16 @@ export function useBillingCore(
         if (value !== null) {
           void trackBeginCheckout({ plan_id: planId, currency: offer.currency, value, entry_point: action.entryPoint }, original.assertView)
         }
+      }
+      if (isTauri()) {
+        const openUrl = readTauriOpenUrl()
+        if (!openUrl) throw new Error("NATIVE_OPENER_UNAVAILABLE")
+        await openUrl(url)
+        original.assertView()
+        if (ui.get().lock === lock) {
+          ui.setState((prev) => ({ ...prev, lock: null, redirecting: false, awaitingExternalReturn: true }))
+        }
+        return
       }
       ui.setState((prev) => ({ ...prev, redirecting: true }))
       window.location.assign(url)

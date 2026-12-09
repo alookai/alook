@@ -63,7 +63,7 @@ export function messageExternalLinkTargetFromEventTarget(
     : null
 }
 
-function readTauriOpenUrl(): OpenUrl | null {
+export function readTauriOpenUrl(): OpenUrl | null {
   if (typeof window === "undefined") return null
   const openUrl = (window as TauriOpenerWindow).__TAURI__?.opener?.openUrl
   return openUrl ? (url) => openUrl(url) : null

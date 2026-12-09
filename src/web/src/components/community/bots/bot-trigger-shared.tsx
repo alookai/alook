@@ -25,6 +25,7 @@ import { getErrorMessage } from "@/lib/api/client"
 import { encodeQrCode } from "@/lib/community/qr-code"
 import { isAbortError } from "@/lib/errors"
 import { cn } from "@/lib/utils"
+import { handleMessageExternalLinkClick } from "@/components/community/messages/markdown/message-external-link"
 
 export const TRIGGER_CONTROL_CLASS = "h-11 sm:h-8"
 const TRIGGER_COMPACT_CONTROL_CLASS = "h-10 sm:h-8"
@@ -418,7 +419,10 @@ export function ImPairingCodeWell({
               <a
                 href={`https://t.me/${encodeURIComponent(tgHandle)}?start=${encodeURIComponent(code)}`}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
+                onClick={(event) => {
+                  void handleMessageExternalLinkClick(event, event.currentTarget.href)
+                }}
                 className="font-medium text-foreground underline underline-offset-2"
               >
                 Open @{tgHandle}
