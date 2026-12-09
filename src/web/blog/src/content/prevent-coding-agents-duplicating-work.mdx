@@ -110,7 +110,7 @@ Anthropic hit the same issue in its research system: a broad prompt on semicondu
 
 ## What to hand from one coding agent to another
 
-A new session inherits zero context from another tool. Put handoffs between Claude Code, Cursor, and Codex where the receiving session can read them: an issue, pull request, or shared task file.
+A new session inherits zero context from another tool. Put handoffs between Claude Code, Cursor, and Codex where the receiving session can read them: an issue, pull request, or shared task file. Project rules reach the new session when its tool reads the file. [OpenCode and Claude Code](/blog/opencode-vs-claude-code) also differ on auto memory.
 
 When handing a Claude Code patch to Codex for review, send the commit link, a short change summary, test output, failed checks, and unresolved questions. Leave the full transcript behind so the reviewer starts from verified state instead of replaying dead ends.
 
