@@ -7,7 +7,6 @@ import {
   EXTERNAL_LINK_OPEN_ERROR,
   isAllowedExternalLinkUrl,
   openExternalLink,
-  readTauriOpenUrl,
   type ExternalOpenUrl as OpenUrl,
   type ExternalOpenWindow as OpenWindow,
 } from "@/lib/external-link"
@@ -25,8 +24,6 @@ type MessageLinkClickEvent = Pick<
   MouseEvent<HTMLAnchorElement>,
   "defaultPrevented" | "preventDefault" | "stopPropagation"
 >
-
-export { readTauriOpenUrl }
 
 export function messageExternalLinkTargetFromEventTarget(
   target: EventTarget | null,
