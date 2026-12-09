@@ -183,6 +183,8 @@ export type CommunityMachineSummary = z.infer<typeof CommunityMachineSummarySche
  * must send `runtimeReport`. Old daemons are pushed off by the
  * `MIN_CLI_VERSION` gate on the next reconnect.
  */
+export const DeviceFingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
 export const HostReadyMessageSchema = z.object({
   type: z.literal("ready"),
   runtimeReport: CommunityMachineRuntimeListSchema,
@@ -194,6 +196,7 @@ export const HostReadyMessageSchema = z.object({
   osRelease: z.string().optional(),
   daemonVersion: z.string().optional(),
   timeZone: z.string().min(1).max(128).optional(),
+  deviceFingerprint: DeviceFingerprintSchema.optional(),
   providerQuotas: ProviderQuotaSnapshotListSchema.optional().default([]),
 });
 export type HostReadyMessage = z.infer<typeof HostReadyMessageSchema>;
@@ -290,6 +293,7 @@ export const CommunityDaemonActivateRequestSchema = z.object({
   expectedMachineId: z.string().min(1).optional(),
   osRelease: z.string().optional(),
   daemonVersion: z.string().optional(),
+  deviceFingerprint: DeviceFingerprintSchema.optional(),
   runtimeReport: CommunityMachineRuntimeListSchema.optional(),
 });
 export type CommunityDaemonActivateRequest = z.infer<typeof CommunityDaemonActivateRequestSchema>;

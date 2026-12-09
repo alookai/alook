@@ -214,6 +214,7 @@ describe("WebSocketDurableObject", () => {
           osRelease: "23.0.0",
           daemonVersion: "0.1.0",
           timeZone: "Asia/Shanghai",
+          deviceFingerprint: "f".repeat(64),
         })
         await durable.webSocketMessage(ws as any, frame)
 
@@ -228,6 +229,7 @@ describe("WebSocketDurableObject", () => {
           osRelease: "23.0.0",
           daemonVersion: "0.1.0",
           timeZone: "Asia/Shanghai",
+          deviceFingerprint: "f".repeat(64),
           availableRuntimes: [{
             id: "claude",
             version: "1.0.0",
@@ -1085,6 +1087,27 @@ describe("WebSocketDurableObject", () => {
         )
         expect(bodies.filter((body) => body.type === "community:machine.updated")).toHaveLength(1)
         expect(bodies.find((body) => body.type === "community:machine.updated")?.machine.daemonVersion).toBe("0.1.7")
+      })
+
+      it("rejects ready frames with a malformed deviceFingerprint", async () => {
+        const { durable, store, getWebSockets } = createDO()
+        seedIdentity(store)
+        const ws = machineWs()
+        getWebSockets.mockReturnValue([ws])
+
+        await durable.webSocketMessage(
+          ws as any,
+          JSON.stringify({
+            type: "ready",
+            runtimeReport: [],
+            capabilities: ["control-heartbeat-v1"],
+            runningAgents: [],
+            deviceFingerprint: "not-a-valid-sha256-hex",
+          }),
+        )
+
+        expect(mockUpsertMachineByMachineId).not.toHaveBeenCalled()
+        expect(mockStubFetch).not.toHaveBeenCalled()
       })
     })
 })

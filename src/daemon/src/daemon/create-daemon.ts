@@ -287,6 +287,7 @@ export interface CreateDaemonOptions {
   arch?: string;
   osRelease?: string;
   daemonVersion?: string;
+  deviceFingerprint?: string;
   /**
    * Shared logger for the whole daemon process. Defaults to
    * `createLogger({ header: "@alook/daemon" })`; `.child("ws")` /
@@ -1801,6 +1802,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     arch: opts.arch,
     osRelease: opts.osRelease,
     daemonVersion: opts.daemonVersion,
+    deviceFingerprint: opts.deviceFingerprint,
     timeZone: () => dailyTokenUsage.timeZone,
     providerQuotas: providerQuotaSnapshots,
     resyncActivities: () => {

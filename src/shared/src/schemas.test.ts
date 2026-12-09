@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { HostReadyMessageSchema, CommunityBotCreateRequestSchema, CommunityBotPatchRequestSchema, CommunityServerOnboardRequestSchema, AgentActivityMessageSchema, AgentTypingMessageSchema, AgentTypingStopMessageSchema, BotAuditEventSchema, HostBotAuditEventFrameSchema, CommunityAgentNapRequestSchema, CommunityMachineRuntimeSchema, RuntimeReasoningCatalogSchema, COMMUNITY_REASONING_MODELS_MAX } from "./schemas"
+import { HostReadyMessageSchema, CommunityDaemonActivateRequestSchema, CommunityBotCreateRequestSchema, CommunityBotPatchRequestSchema, CommunityServerOnboardRequestSchema, AgentActivityMessageSchema, AgentTypingMessageSchema, AgentTypingStopMessageSchema, BotAuditEventSchema, HostBotAuditEventFrameSchema, CommunityAgentNapRequestSchema, CommunityMachineRuntimeSchema, RuntimeReasoningCatalogSchema, COMMUNITY_REASONING_MODELS_MAX } from "./schemas"
 
 describe("large runtime model catalogs", () => {
   const catalog = (count: number) => ({
@@ -345,6 +345,16 @@ it("accepts supported provider quotas in a ready snapshot and bounds extra entri
   const providerQuotas = ["claude", "codex-app", "codex-cli", "grok", "cursor"].map((agentBackendId) => ({ agentBackendId, observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: false } }))
   expect(HostReadyMessageSchema.safeParse({ type: "ready", runtimeReport: [], providerQuotas }).success).toBe(true)
   expect(HostReadyMessageSchema.safeParse({ type: "ready", runtimeReport: [], providerQuotas: [...providerQuotas, providerQuotas[0]] }).success).toBe(false)
+})
+
+it("validates optional 64-hex lowercase deviceFingerprint on ready and activate payloads", () => {
+  const validFp = "a1b2c3d4".repeat(8)
+  expect(HostReadyMessageSchema.safeParse({ type: "ready", runtimeReport: [], deviceFingerprint: validFp }).success).toBe(true)
+  expect(CommunityDaemonActivateRequestSchema.safeParse({ hostname: "mac", platform: "darwin", arch: "arm64", deviceFingerprint: validFp }).success).toBe(true)
+  for (const invalid of ["", "abc", "A".repeat(64), "z".repeat(64), "a".repeat(63), "a".repeat(65)]) {
+    expect(HostReadyMessageSchema.safeParse({ type: "ready", runtimeReport: [], deviceFingerprint: invalid }).success, invalid).toBe(false)
+    expect(CommunityDaemonActivateRequestSchema.safeParse({ hostname: "mac", platform: "darwin", arch: "arm64", deviceFingerprint: invalid }).success, invalid).toBe(false)
+  }
 })
 
 

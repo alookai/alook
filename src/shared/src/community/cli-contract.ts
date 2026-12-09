@@ -1094,6 +1094,7 @@ export interface HostReady {
   osRelease?: string;
   daemonVersion?: string;
   timeZone?: string;
+  deviceFingerprint?: string;
   providerQuotas?: ProviderQuotaSnapshot[];
 }
 

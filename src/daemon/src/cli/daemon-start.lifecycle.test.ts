@@ -722,6 +722,38 @@ describe("daemon lifecycle ownership cleanup", () => {
     expect(mockRunPreparedDaemon).toHaveBeenCalledOnce();
     expect(ipc.send).toHaveBeenCalledTimes(2);
   });
+
+  it("includes deviceFingerprint from readDeviceFingerprint on activate and prepared daemon when available", async () => {
+    const { readDeviceFingerprint } = await import("../util/device-fingerprint");
+    const expectedFp = readDeviceFingerprint();
+    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({
+      credential: "cmk_fp_test",
+      machineId: "cm_machine_fp_test",
+      expiresAt: null,
+      sessionOutcome: "committed",
+    }), { status: 200 }));
+    mockRunPreparedDaemon.mockResolvedValue(undefined);
+
+    await daemonStart({
+      machineKey: "cmt_fp_test",
+      baseDir,
+      foreground: true,
+    });
+
+    expect(fetch).toHaveBeenCalledOnce();
+    const [, init] = vi.mocked(fetch).mock.calls[0]!;
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    if (expectedFp) {
+      expect(body.deviceFingerprint).toBe(expectedFp);
+      expect(expectedFp).toMatch(/^[0-9a-f]{64}$/);
+      expect(mockRunPreparedDaemon).toHaveBeenCalledWith(
+        expect.objectContaining({ machineId: "cm_machine_fp_test", deviceFingerprint: expectedFp }),
+        expect.any(Object),
+      );
+    } else {
+      expect(body.deviceFingerprint).toBeUndefined();
+    }
+  });
 });
 
 describe("daemon runner IPC entry", () => {

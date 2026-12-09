@@ -176,6 +176,7 @@ export const communityMachine = sqliteTable(
     osRelease: text("os_release").notNull().default(""),
     daemonVersion: text("daemon_version").notNull().default(""),
     timeZone: text("time_zone"),
+    deviceFingerprint: text("device_fingerprint"),
     metadata: text("metadata"),
     availableRuntimes: text("available_runtimes", { mode: "json" })
       .$type<CommunityMachineRuntime[]>()
@@ -196,6 +197,7 @@ export const communityMachine = sqliteTable(
   (t) => [
     index("idx_community_machine_user_updated").on(t.userId, t.updatedAt),
     index("idx_community_machine_user_status").on(t.userId, t.status),
+    index("idx_community_machine_user_device_fingerprint").on(t.userId, t.deviceFingerprint),
   ]
 );
 

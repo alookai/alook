@@ -71,6 +71,7 @@ export interface AgentRouterOpts {
   arch?: string;
   osRelease?: string;
   daemonVersion?: string;
+  deviceFingerprint?: string;
   timeZone?: string | (() => string);
   providerQuotas?: () => ProviderQuotaSnapshot[];
   resyncActivities?: () => HostAgentActivity[] | Promise<HostAgentActivity[]>;
@@ -179,6 +180,7 @@ export class AgentRouter {
       osRelease: this.opts.osRelease,
       daemonVersion: this.opts.daemonVersion,
       timeZone,
+      ...(this.opts.deviceFingerprint ? { deviceFingerprint: this.opts.deviceFingerprint } : {}),
       ...(this.opts.providerQuotas ? { providerQuotas: this.opts.providerQuotas() } : {}),
     };
   }

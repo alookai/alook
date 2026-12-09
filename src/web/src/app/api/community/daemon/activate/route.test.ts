@@ -229,6 +229,40 @@ describe("POST /api/community/daemon/activate", () => {
     )
   })
 
+  it("forwards valid deviceFingerprint for in-place dedup rotation and rejects malformed fingerprints", async () => {
+    const deviceFingerprint = "a".repeat(64)
+    mockActivate.mockResolvedValue({
+      credential: "cmk_dedup",
+      machineId: "cm_existing",
+      userId: "u_1",
+      revokedDoNames: ["old-do-1"],
+    })
+    mockGetMachine.mockResolvedValue({ id: "cm_existing", hostname: "myhost", displayName: "myhost" })
+
+    const res = await POST(jsonReq(
+      { ...goodBody, deviceFingerprint },
+      { Authorization: "Bearer cmt_pending" },
+    ))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ machineId: "cm_existing", credential: "cmk_dedup" })
+    expect(mockActivate).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({
+        type: "rotate",
+        tokenId: "cmt_pending",
+        expectedMachineId: undefined,
+        metadata: expect.objectContaining({ deviceFingerprint }),
+      }),
+    )
+    await vi.waitFor(() => expect(mockForceClose).toHaveBeenCalledWith({ DB: {} }, ["old-do-1"]))
+
+    const invalidRes = await POST(jsonReq(
+      { ...goodBody, deviceFingerprint: "not-a-64-hex-sha256" },
+      { Authorization: "Bearer cmt_pending" },
+    ))
+    expect(invalidRes.status).toBe(400)
+  })
+
   it("500 body includes the underlying exception's message for an unhandled failure", async () => {
     mockActivate.mockRejectedValue(new Error("D1_ERROR: database is locked"))
     const res = await POST(jsonReq(goodBody, { Authorization: "Bearer cmt_boom" }))
