@@ -3,7 +3,11 @@ import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { getDb } from "@/lib/db"
 import { parseCommunityServerMembersRead, queries, MAX_MEMBERS_PAGE_SIZE } from "@alook/shared"
-import { requireChannelAccess, requireServerMember } from "@/lib/community/server/permissions.server"
+import {
+  annotateRestrictedPrivateChannelMembers,
+  requireChannelAccess,
+  requireServerMember,
+} from "@/lib/community/server/permissions.server"
 import { parseBoundedInt } from "@/lib/community/messages/messages"
 import { mapMemberForApi } from "@/lib/community/social/member-payload"
 import {
@@ -40,6 +44,7 @@ export const GET = withAuth(humanAuthPolicy, async (req, ctx) => {
     return writeError("invalid excludeRelation", 400)
   }
   let excludeChannel: { channelId: string; relation: "access" | "notify"; excludeUserId?: string | null } | undefined
+  let privateAccessChannel: { channelId: string; creatorId: string | null } | null = null
   if (excludeChannelId) {
     const channelAccess = await requireChannelAccess(db, excludeChannelId, ctx.userId)
     if (!channelAccess.ok) return writeError(channelAccess.error, channelAccess.status)
@@ -50,6 +55,12 @@ export const GET = withAuth(humanAuthPolicy, async (req, ctx) => {
     excludeChannel = relation === "notify"
       ? { channelId: channelAccess.value.channel.id, relation: "notify" }
       : { channelId: channelAccess.value.anchor.id, relation: "access", excludeUserId: channelAccess.value.anchor.creatorId }
+    if (relation === "access" && channelAccess.value.isPrivate) {
+      privateAccessChannel = {
+        channelId: channelAccess.value.anchor.id,
+        creatorId: channelAccess.value.anchor.creatorId,
+      }
+    }
   }
 
   const page = await queries.communityMember.searchMembers(db, serverId, q, {
@@ -58,8 +69,13 @@ export const GET = withAuth(humanAuthPolicy, async (req, ctx) => {
     ...(excludeChannel ? { excludeChannel } : {}),
   })
   // No bot gating here — `searchMembers` never selected the bot columns and this
-  // route never emitted `isBot`/`ownerUserId`. Byte-identical to before.
-  const members = page.members.map((r) => mapMemberForApi(r, ctx.userId))
+  // route never emitted `isBot`/`ownerUserId`. Only addable private-channel
+  // searches annotate `addRestrictedReason` (pass-as-human preserved).
+  const members = await annotateRestrictedPrivateChannelMembers(db, {
+    serverId,
+    privateAccessChannel,
+    members: page.members.map((r) => mapMemberForApi(r, ctx.userId)),
+  })
   const nextCursor = page.cursor
     ? encodeMemberSearchCursor({
         serverId,

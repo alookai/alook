@@ -73,7 +73,9 @@ describe("authorizeReaction", () => {
     const result = await authorizeReaction({} as any, "m1", "member", "add")
 
     expect(result).toEqual({ ok: false, status: 403, error: "accepted friendship required" })
-    expect(mockRequireCommunicationAccess).toHaveBeenCalledWith({}, "private-forum", "member")
+    expect(mockRequireCommunicationAccess).toHaveBeenCalledWith({}, "private-forum", "member", {
+      enforcePostingPolicy: false,
+    })
     expect(mockRequireSurfaceAccess).not.toHaveBeenCalled()
   })
 })

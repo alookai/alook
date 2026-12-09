@@ -82,9 +82,11 @@ vi.mock("@/lib/community/social/member-presence", async () => {
 
 import { PATCH as patchServer } from "@/app/api/community/servers/[id]/route"
 import { POST as createInvite } from "@/app/api/community/servers/[id]/invites/route"
+import { DELETE as revokeInvite } from "@/app/api/community/invites/[token]/route"
 import { POST as transferOwnership } from "@/app/api/community/servers/[id]/transfer-ownership/route"
 import { GET as getMyPreferences, PATCH as patchMyPreferences } from "@/app/api/community/servers/[id]/my-preferences/route"
 import { GET as listServerMembers } from "@/app/api/community/servers/[id]/members/route"
+import { GET as searchServerMembers } from "@/app/api/community/servers/[id]/members/search/route"
 import { POST as createChannel } from "@/app/api/community/channels/route"
 import { GET as getChannel, PATCH as patchChannel } from "@/app/api/community/channels/[id]/route"
 import { POST as addChannelMember } from "@/app/api/community/channels/[id]/members/route"
@@ -92,6 +94,7 @@ import { DELETE as removeChannelMember } from "@/app/api/community/channels/[id]
 import { POST as postMessage } from "@/app/api/community/channels/[id]/messages/route"
 import { PUT as putServerNotif, DELETE as deleteServerNotif } from "@/app/api/community/users/me/notifications/server/[id]/route"
 import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
+import { authorizeReaction } from "@/lib/community/server/reaction-access.server"
 
 function jsonReq(url: string, method: string, body?: unknown) {
   return new NextRequest(`https://app.example.test${url}`, {
@@ -176,6 +179,27 @@ describe("server permissions system contract matrix (real SQLite)", () => {
     expect(
       (await patchServer(jsonReq("/api/community/servers/s1", "PATCH", { invitePolicy: "admins_only" }), { params: { id: "s1" } } as any)).status,
     ).toBe(403)
+
+    // Non-admin is rejected on every capability group of PATCH /servers/[id].
+    asHuman("u_member")
+    expect((await patchServer(jsonReq("/api/community/servers/s1", "PATCH", { name: "hijack" }), { params: { id: "s1" } } as any)).status).toBe(403)
+    expect((await patchServer(jsonReq("/api/community/servers/s1", "PATCH", { invitePolicy: "admins_only" }), { params: { id: "s1" } } as any)).status).toBe(403)
+    expect((await patchServer(jsonReq("/api/community/servers/s1", "PATCH", { defaultNotificationLevel: "mentions" }), { params: { id: "s1" } } as any)).status).toBe(403)
+    expect((await patchServer(jsonReq("/api/community/servers/s1", "PATCH", { theme: "dark" }), { params: { id: "s1" } } as any)).status).toBe(403)
+
+    // Invite revocation honors server.revoke_invite: creator = 204, other member = 403, admin = 204.
+    const memberInvite1 = (await (
+      await createInvite(jsonReq("/api/community/servers/s1/invites", "POST", {}), { params: { id: "s1" } } as any)
+    ).json()) as { invite: { token: string } }
+    asHuman("u_botowner")
+    expect((await revokeInvite(jsonReq(`/api/community/invites/${memberInvite1.invite.token}`, "DELETE"), { params: { token: memberInvite1.invite.token } } as any)).status).toBe(403)
+    asHuman("u_member")
+    expect((await revokeInvite(jsonReq(`/api/community/invites/${memberInvite1.invite.token}`, "DELETE"), { params: { token: memberInvite1.invite.token } } as any)).status).toBe(204)
+    const memberInvite2 = (await (
+      await createInvite(jsonReq("/api/community/servers/s1/invites", "POST", {}), { params: { id: "s1" } } as any)
+    ).json()) as { invite: { token: string } }
+    asHuman("u_admin")
+    expect((await revokeInvite(jsonReq(`/api/community/invites/${memberInvite2.invite.token}`, "DELETE"), { params: { token: memberInvite2.invite.token } } as any)).status).toBe(204)
 
     // Admin tightens both policies to admins_only and sets/clears server theme.
     asHuman("u_admin")
@@ -263,6 +287,32 @@ describe("server permissions system contract matrix (real SQLite)", () => {
     expect(
       (await transferOwnership(jsonReq("/api/community/servers/s1/transfer-ownership", "POST", { targetUserId: "u_admin" }), { params: { id: "s1" } } as any)).status,
     ).toBe(403)
+
+    // Concurrent race: target leaves AFTER pre-check and BEFORE atomic batch -> owner_id & roles remain untouched.
+    const originalBatch = fixture.db.batch.bind(fixture.db)
+    let raced = false
+    const raceDb = new Proxy(fixture.db, {
+      get(target, prop, receiver) {
+        if (prop === "batch") {
+          return async (statements: any) => {
+            if (!raced) {
+              raced = true
+              await queries.communityMember.removeMemberAndOwnerBots(fixture.db, "sm_admin", "s1", "u_admin", [])
+            }
+            return originalBatch(statements)
+          }
+        }
+        return Reflect.get(target, prop, receiver)
+      },
+    })
+    const raceResult = await queries.communityServer.transferServerOwnership(raceDb, {
+      serverId: "s1",
+      currentOwnerId: "u_member",
+      targetUserId: "u_admin",
+    })
+    expect(raceResult).toEqual({ ok: false, reason: "target_not_member" })
+    expect((await queries.communityServer.getServer(fixture.db, "s1"))?.ownerId).toBe("u_member")
+    expect((await queries.communityMember.getMember(fixture.db, "s1", "u_member"))?.role).toBe("owner")
   })
 
   it("enforces read-only posting_policy on top-level channels and child threads while keeping reactions open", async () => {
@@ -296,6 +346,32 @@ describe("server permissions system contract matrix (real SQLite)", () => {
       (await createChannel(jsonReq("/api/community/channels", "POST", { type: "thread", messageId: "m_pub_1", name: "sub" }), {} as any)).status,
     ).toBe(403)
     expect((await requireMessageSurfaceAccess(fixture.db, "ch_pub", "u_member")).ok).toBe(true)
+    // Reactions remain open on read-only channels for both humans and bots (`channel.react` = true).
+    expect(await authorizeReaction(fixture.db, "m_pub_1", "u_member", "add")).toMatchObject({
+      ok: true,
+      channelId: "ch_pub",
+      isDm: false,
+    })
+    expect(await authorizeReaction(fixture.db, "m_pub_1", "b_owned", "add")).toMatchObject({
+      ok: true,
+      channelId: "ch_pub",
+      isDm: false,
+    })
+    // Preserves unfriended DM 403 on reaction add.
+    fixture.sqlite.exec(`
+      INSERT INTO community_channel (id, server_id, category_id, name, type, creator_id, created_at) VALUES
+        ('ch_dm_unfriended', NULL, NULL, NULL, 'dm', 'u_member', '2026-10-01T00:00:00.000Z');
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at) VALUES
+        ('cm_dm_1', 'ch_dm_unfriended', 'u_member', 'access', 'added', '2026-10-01T00:00:00.000Z'),
+        ('cm_dm_2', 'ch_dm_unfriended', 'u_outsider', 'access', 'added', '2026-10-01T00:00:00.000Z');
+      INSERT INTO community_message (id, channel_id, seq, author_id, content, type, created_at) VALUES
+        ('m_dm_unfriended', 'ch_dm_unfriended', 1, 'u_outsider', 'hi', 'default', '2026-10-01T00:00:00.000Z');
+    `)
+    expect(await authorizeReaction(fixture.db, "m_dm_unfriended", "u_member", "add")).toEqual({
+      ok: false,
+      status: 403,
+      error: "accepted friendship required",
+    })
 
     // Bot (role=member) is also blocked from posting in read-only channel.
     asBot("b_owned")
@@ -340,6 +416,20 @@ describe("server permissions system contract matrix (real SQLite)", () => {
     const plainMembersRes = await listServerMembers(jsonReq("/api/community/servers/s1/members", "GET"), { params: { id: "s1" } } as any)
     const plainBody = (await plainMembersRes.json()) as { members: Array<{ userId: string; addRestrictedReason?: string }> }
     expect(plainBody.members.find((m) => m.userId === "b_owned")?.addRestrictedReason).toBeUndefined()
+    // /members/search parity: annotates restricted bots ONLY when excludeChannelId is passed.
+    const searchAddableRes = await searchServerMembers(
+      jsonReq("/api/community/servers/s1/members/search?q=Owned&excludeChannelId=ch_priv&excludeRelation=access", "GET"),
+      { params: { id: "s1" } } as any,
+    )
+    expect(searchAddableRes.status).toBe(200)
+    const searchAddableBody = (await searchAddableRes.json()) as { members: Array<{ userId: string; addRestrictedReason?: string }> }
+    expect(searchAddableBody.members.find((m) => m.userId === "b_owned")?.addRestrictedReason).toBe("owner_not_in_channel")
+    const plainSearchRes = await searchServerMembers(
+      jsonReq("/api/community/servers/s1/members/search?q=Owned", "GET"),
+      { params: { id: "s1" } } as any,
+    )
+    const plainSearchBody = (await plainSearchRes.json()) as { members: Array<{ userId: string; addRestrictedReason?: string }> }
+    expect(plainSearchBody.members.find((m) => m.userId === "b_owned")?.addRestrictedReason).toBeUndefined()
 
     // Bot owner enables allowBotInPrivateWithoutOwner -> member can now add bot.
     asHuman("u_botowner")
@@ -353,6 +443,28 @@ describe("server permissions system contract matrix (real SQLite)", () => {
     expect(
       (await addChannelMember(jsonReq("/api/community/channels/ch_priv/members", "POST", { userId: "b_owned" }), { params: { id: "ch_priv" } } as any)).status,
     ).toBe(201)
+
+    // Regression: DELETE /members/[ownerId] when owner is NOT in ch_priv must return 404 and keep owner's bot + follows intact.
+    fixture.sqlite.exec(`
+      UPDATE community_server_member SET allow_bot_in_private_without_owner = 0 WHERE server_id = 's1' AND user_id = 'u_botowner';
+      INSERT INTO community_bot_channel_follow (bot_id, channel_id, server_id, created_at, updated_at)
+      VALUES ('b_owned', 'ch_priv', 's1', '2026-10-01T00:04:00.000Z', '2026-10-01T00:04:00.000Z');
+    `)
+    const absentOwnerRemoveRes = await removeChannelMember(
+      jsonReq("/api/community/channels/ch_priv/members/u_botowner", "DELETE"),
+      { params: { id: "ch_priv", userId: "u_botowner" } } as any,
+    )
+    expect(absentOwnerRemoveRes.status).toBe(404)
+    expect(
+      fixture.sqlite.prepare("SELECT relation FROM community_channel_member WHERE channel_id = 'ch_priv' AND user_id = 'b_owned'").get(),
+    ).toEqual({ relation: "access" })
+    expect(
+      fixture.sqlite.prepare("SELECT bot_id FROM community_bot_channel_follow WHERE channel_id = 'ch_priv' AND bot_id = 'b_owned'").get(),
+    ).toEqual({ bot_id: "b_owned" })
+    fixture.sqlite.exec(`
+      UPDATE community_server_member SET allow_bot_in_private_without_owner = 1 WHERE server_id = 's1' AND user_id = 'u_botowner';
+      DELETE FROM community_bot_channel_follow WHERE channel_id = 'ch_priv' AND bot_id = 'b_owned';
+    `)
 
     // GET my-preferences surfaces unattended private channel containing owner's bot.
     asHuman("u_botowner")

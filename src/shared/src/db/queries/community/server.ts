@@ -1,4 +1,4 @@
-import { eq, and, asc, inArray, isNull, sql, count } from "drizzle-orm";
+import { eq, and, asc, exists, inArray, isNull, sql, count } from "drizzle-orm";
 import {
   communityServer,
   communityCategory,
@@ -204,21 +204,33 @@ export async function transferServerOwnership(
   if (!target) return { ok: false, reason: "target_not_member" };
   if (target.isBot) return { ok: false, reason: "target_is_bot" };
 
-  // Atomic CAS on owner_id first so concurrent transfer requests cannot split-brain roles.
-  const updatedServers = await db
-    .update(communityServer)
-    .set({ ownerId: input.targetUserId })
-    .where(
-      and(
-        eq(communityServer.id, input.serverId),
-        eq(communityServer.ownerId, input.currentOwnerId),
-      ),
-    )
-    .returning();
-  const updatedServer = updatedServers[0];
-  if (!updatedServer) return { ok: false, reason: "not_owner" };
-
-  const [newOwnerRows, oldOwnerRows] = (await db.batch([
+  // Execute owner_id CAS + both member role updates in ONE atomic batch so a
+  // concurrent target leave/kick or owner transfer cannot leave split-brain roles.
+  const [updatedServers, newOwnerRows, oldOwnerRows, currentServerRows] = (await db.batch([
+    db
+      .update(communityServer)
+      .set({ ownerId: input.targetUserId })
+      .where(
+        and(
+          eq(communityServer.id, input.serverId),
+          eq(communityServer.ownerId, input.currentOwnerId),
+          exists(
+            db
+              .select({ id: communityServerMember.id })
+              .from(communityServerMember)
+              .innerJoin(user, eq(user.id, communityServerMember.userId))
+              .where(
+                and(
+                  eq(communityServerMember.serverId, input.serverId),
+                  eq(communityServerMember.userId, input.targetUserId),
+                  sql`+${user.isBot} = 0`,
+                  sql`+${user.deletedAt} IS NULL`,
+                ),
+              ),
+          ),
+        ),
+      )
+      .returning(),
     db
       .update(communityServerMember)
       .set({ role: "owner" })
@@ -226,6 +238,17 @@ export async function transferServerOwnership(
         and(
           eq(communityServerMember.serverId, input.serverId),
           eq(communityServerMember.userId, input.targetUserId),
+          exists(
+            db
+              .select({ id: communityServer.id })
+              .from(communityServer)
+              .where(
+                and(
+                  eq(communityServer.id, input.serverId),
+                  eq(communityServer.ownerId, input.targetUserId),
+                ),
+              ),
+          ),
         ),
       )
       .returning({
@@ -240,6 +263,17 @@ export async function transferServerOwnership(
         and(
           eq(communityServerMember.serverId, input.serverId),
           eq(communityServerMember.userId, input.currentOwnerId),
+          exists(
+            db
+              .select({ id: communityServer.id })
+              .from(communityServer)
+              .where(
+                and(
+                  eq(communityServer.id, input.serverId),
+                  eq(communityServer.ownerId, input.targetUserId),
+                ),
+              ),
+          ),
         ),
       )
       .returning({
@@ -247,10 +281,25 @@ export async function transferServerOwnership(
         userId: communityServerMember.userId,
         role: communityServerMember.role,
       }),
+    db
+      .select({ ownerId: communityServer.ownerId })
+      .from(communityServer)
+      .where(eq(communityServer.id, input.serverId))
+      .limit(1),
   ] as any)) as [
+    Array<typeof communityServer.$inferSelect>,
     Array<{ id: string; userId: string; role: string | null }>,
     Array<{ id: string; userId: string; role: string | null }>,
+    Array<{ ownerId: string }>,
   ];
+
+  const updatedServer = updatedServers[0];
+  if (!updatedServer) {
+    const currentServer = currentServerRows[0];
+    if (!currentServer) return { ok: false, reason: "not_found" };
+    if (currentServer.ownerId !== input.currentOwnerId) return { ok: false, reason: "not_owner" };
+    return { ok: false, reason: "target_not_member" };
+  }
 
   const newOwnerMember = newOwnerRows[0];
   const oldOwnerMember = oldOwnerRows[0];

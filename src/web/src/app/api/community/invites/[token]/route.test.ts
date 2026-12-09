@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: { resolve: mocks.resolve } }))
 vi.mock("@/lib/db", () => ({ getDb: () => mocks.db, getPrimaryDb: () => mocks.db }))
-vi.mock("@/lib/community/server/permissions.server", () => ({ requireServerAdmin: mocks.admin }))
+vi.mock("@/lib/community/server/permissions.server", () => ({ requireServerCapability: mocks.admin }))
 vi.mock("@alook/shared", () => ({
   queries: { communityInvite: { getInviteByToken: mocks.getInvite, revokeInvite: mocks.revoke } },
 }))
@@ -20,7 +20,7 @@ describe("invite revocation through the common auth entry", () => {
   beforeEach(() => {
     vi.resetAllMocks()
     mocks.resolve.mockResolvedValue({ context: { env: { DB: {} }, userId: "owner-a" } })
-    mocks.getInvite.mockResolvedValue({ id: "invite-a", serverId: "server-a" })
+    mocks.getInvite.mockResolvedValue({ id: "invite-a", serverId: "server-a", createdBy: "creator-a" })
     mocks.admin.mockResolvedValue({ ok: true })
   })
 
@@ -52,7 +52,7 @@ describe("invite revocation through the common auth entry", () => {
     const response = await DELETE(request(), route())
     expect(response.status).toBe(403)
     expect(await response.json()).toEqual({ error: "forbidden" })
-    expect(mocks.admin).toHaveBeenCalledWith(mocks.db, "server-a", "owner-a")
+    expect(mocks.admin).toHaveBeenCalledWith(mocks.db, "server-a", "owner-a", "server.revoke_invite", { inviteCreatorId: "creator-a" })
     expect(mocks.revoke).not.toHaveBeenCalled()
   })
 
@@ -61,7 +61,7 @@ describe("invite revocation through the common auth entry", () => {
     expect(response.status).toBe(204)
     expect(await response.text()).toBe("")
     expect(mocks.getInvite).toHaveBeenCalledWith(mocks.db, "token-a")
-    expect(mocks.admin).toHaveBeenCalledWith(mocks.db, "server-a", "owner-a")
+    expect(mocks.admin).toHaveBeenCalledWith(mocks.db, "server-a", "owner-a", "server.revoke_invite", { inviteCreatorId: "creator-a" })
     expect(mocks.revoke).toHaveBeenCalledExactlyOnceWith(mocks.db, "invite-a")
     expect(mocks.admin.mock.invocationCallOrder[0]).toBeLessThan(mocks.revoke.mock.invocationCallOrder[0]!)
   })

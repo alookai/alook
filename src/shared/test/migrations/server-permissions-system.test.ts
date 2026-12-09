@@ -6,11 +6,14 @@ import type { Database } from "../../src/db";
 import {
   advanceReadStateRevisionsForServerDefaultNotificationChange,
 } from "../../src/db/queries/community/notification-setting";
+import { loadUserNotificationSettingLookup } from "../../src/db/queries/community/notification-eligibility";
 import {
   findRestrictedBotsForPrivateChannelAdd,
   listOwnerBotsInPrivateChannel,
   listUnattendedPrivateChannelsForOwnerBots,
 } from "../../src/db/queries/community/member";
+import { transferServerOwnership } from "../../src/db/queries/community/server";
+import { deleteChannelMemberAndChildParticipants } from "../../src/db/queries/community/channel";
 import { createMigratedDb } from "../helpers/migrated-db";
 
 const migration0147 = readFileSync(
@@ -192,11 +195,10 @@ describe("migration 0147 server permissions system", () => {
 });
 
 describe("migrated schema query plans for server permissions queries", () => {
-  it("runs new bot-privacy and server-default-notification queries on full migrated schema without table scans", async () => {
+  it("runs new bot-privacy, ownership, and server-default-notification queries on full migrated schema without table scans or temp B-trees", async () => {
     const migrated = createMigratedDb();
     try {
       const { sqlite } = migrated;
-      const db = drizzle(sqlite) as unknown as Database;
       sqlite.exec(`
         INSERT INTO user (id, name, email, isBot, ownerUserId, discriminator) VALUES
           ('u1', 'Owner', 'u1@t.test', 0, NULL, '0001'),
@@ -216,9 +218,42 @@ describe("migrated schema query plans for server permissions queries", () => {
           ('cm1', 'c1', 'b1', 'access', 'added', '2026-10-01T00:00:00Z', 0);
       `);
 
+      // Capture every real Drizzle-generated SQL statement + bound args and verify its EXPLAIN QUERY PLAN.
+      const capturedSql: Array<{ label: string; sql: string; args: unknown[] }> = [];
+      let currentLabel = "";
+      const originalPrepare = sqlite.prepare.bind(sqlite);
+      (sqlite as any).prepare = (source: string) => {
+        const stmt = originalPrepare(source);
+        if (!currentLabel || source.trim().toUpperCase().startsWith("EXPLAIN ")) {
+          return stmt;
+        }
+        const label = currentLabel;
+        const wrapMethod = (method: "all" | "get" | "run") => {
+          const orig = (stmt as any)[method].bind(stmt);
+          (stmt as any)[method] = (...args: unknown[]) => {
+            capturedSql.push({ label, sql: source, args });
+            return orig(...args);
+          };
+        };
+        wrapMethod("all");
+        wrapMethod("get");
+        wrapMethod("run");
+        return stmt;
+      };
+      const baseDb = drizzle(sqlite) as unknown as Database & { batch?: (stmts: any[]) => Promise<any[]> };
+      const db = Object.assign(baseDb, {
+        batch: async (stmts: Array<Promise<unknown>>) => {
+          const out: unknown[] = [];
+          for (const stmt of stmts) out.push(await stmt);
+          return out;
+        },
+      }) as unknown as Database;
+
+      currentLabel = "listUnattendedPrivateChannelsForOwnerBots";
       const unattended = await listUnattendedPrivateChannelsForOwnerBots(db, "s1", "u1");
       expect(unattended).toEqual([{ channelId: "c1", channelName: "room", bots: [{ id: "b1", name: "Bot1" }] }]);
 
+      currentLabel = "findRestrictedBotsForPrivateChannelAdd";
       const restricted = await findRestrictedBotsForPrivateChannelAdd(db, {
         serverId: "s1",
         channelId: "c1",
@@ -227,11 +262,54 @@ describe("migrated schema query plans for server permissions queries", () => {
       });
       expect([...restricted]).toEqual(["b1"]);
 
+      currentLabel = "listOwnerBotsInPrivateChannel";
       const ownerBots = await listOwnerBotsInPrivateChannel(db, "s1", "c1", "u1");
       expect(ownerBots).toEqual([{ userId: "b1", name: "Bot1" }]);
 
+      currentLabel = "advanceReadStateRevisionsForServerDefaultNotificationChange";
       const revisions = await advanceReadStateRevisionsForServerDefaultNotificationChange(db, "s1");
       expect(revisions.map((r) => r.userId).sort()).toEqual(["u1", "u2"]);
+
+      currentLabel = "loadUserNotificationSettingLookup(includeServerDefaults)";
+      const lookup = await loadUserNotificationSettingLookup(db, "u1", { includeServerDefaults: true });
+      expect(lookup.serverDefaultByServerId?.get("s1")).toBe("all");
+
+      currentLabel = "transferServerOwnership";
+      const transfer = await transferServerOwnership(db, {
+        serverId: "s1",
+        currentOwnerId: "u1",
+        targetUserId: "u2",
+      });
+      expect(transfer.ok).toBe(true);
+
+      // Seed u1 in c1 so deleteChannelMemberAndChildParticipants runs the full guarded cascade.
+      sqlite.exec(`
+        INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_at, has_unread) VALUES
+          ('cm2', 'c1', 'u1', 'access', 'added', '2026-10-01T00:01:00Z', 0);
+      `);
+      currentLabel = "deleteChannelMemberAndChildParticipants(extraBotUserIds)";
+      const leaveRes = await deleteChannelMemberAndChildParticipants(db, "c1", "u1", {
+        requireSurvivingHuman: true,
+        extraBotUserIds: ["b1"],
+      });
+      expect(leaveRes.status).toBe("removed");
+
+      currentLabel = "";
+      expect(capturedSql.length).toBeGreaterThanOrEqual(10);
+      for (const { label, sql, args } of capturedSql) {
+        const trimmed = sql.trim().toUpperCase();
+        if (!trimmed.startsWith("SELECT") && !trimmed.startsWith("UPDATE") && !trimmed.startsWith("DELETE")) {
+          continue;
+        }
+        const planRows = originalPrepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args) as Array<{ detail: string }>;
+        const planText = planRows.map((row) => row.detail).join(" | ");
+        expect(planText, `[${label}] full table scan in: ${sql}`).not.toMatch(/\bSCAN\s+(community_|user\b)/i);
+        // Pre-existing buildCreatorHandoffStatement sorts scoped successors with ORDER BY added_at/joined_at LIMIT 1;
+        // every new permissions/privacy/notification/ownership query must have zero temp B-trees.
+        if (label !== "deleteChannelMemberAndChildParticipants(extraBotUserIds)" || !sql.includes("set \"creator_id\"")) {
+          expect(planText, `[${label}] temp B-tree in: ${sql}`).not.toMatch(/USE TEMP B-TREE/i);
+        }
+      }
     } finally {
       migrated.sqlite.close();
     }

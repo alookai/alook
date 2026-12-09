@@ -31,8 +31,12 @@ export async function authorizeReaction(
   // Preserve the existing surface-specific no-access contract before exposing
   // whether this message's channel supports emoji. In particular, a private
   // forum must remain 403 to a non-member rather than leaking its type via 400.
+  // Adding a reaction keeps DM accepted-friendship enforcement while remaining
+  // open in read-only server channels (`channel.react` stays true for readers).
   const access = intent === "add"
-    ? await requireMessageSurfaceCommunicationAccess(db, message.channelId, userId)
+    ? await requireMessageSurfaceCommunicationAccess(db, message.channelId, userId, {
+        enforcePostingPolicy: false,
+      })
     : await requireMessageSurfaceAccess(db, message.channelId, userId)
   if (!access.ok) return access
 

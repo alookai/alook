@@ -16,11 +16,12 @@ import {
   WS_EVENTS,
   slugify,
   isReservedServerName,
+  type ServerCapability,
   type ServerPolicyScope,
   type ServerDefaultNotificationLevel,
 } from "@alook/shared"
 import { broadcastDeliveriesSafe, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
-import { requireServerCapability } from "@/lib/community/server/permissions.server"
+import { requireServerCapabilities } from "@/lib/community/server/permissions.server"
 import { scheduleCommunityMediaCleanup } from "@/lib/community/server/community-media-cleanup.server"
 import { isOwnedServerIconKey } from "@/lib/community/storage"
 
@@ -29,8 +30,6 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   if (!serverId) return writeError("missing server id", 400)
 
   const db = getPrimaryDb(ctx.env.DB)
-  const auth = await requireServerCapability(db, serverId, ctx.userId, "server.edit_profile")
-  if (!auth.ok) return writeError(auth.error, auth.status)
 
   const [body, bodyErr] = await parseJsonBody<{
     name?: string
@@ -41,6 +40,27 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     theme?: unknown
   }>(req)
   if (bodyErr) return bodyErr
+
+  const requiredCapabilities: ServerCapability[] = []
+  if (body.name !== undefined || body.description !== undefined) {
+    requiredCapabilities.push("server.edit_profile")
+  }
+  if (
+    body.invitePolicy !== undefined ||
+    body.privateChannelCreatePolicy !== undefined ||
+    body.defaultNotificationLevel !== undefined
+  ) {
+    requiredCapabilities.push("server.manage_permissions")
+  }
+  if (body.theme !== undefined) {
+    requiredCapabilities.push("server.manage_theme")
+  }
+  if (requiredCapabilities.length === 0) {
+    requiredCapabilities.push("server.edit_profile")
+  }
+
+  const auth = await requireServerCapabilities(db, serverId, ctx.userId, requiredCapabilities)
+  if (!auth.ok) return writeError(auth.error, auth.status)
 
   const changes: {
     name?: string

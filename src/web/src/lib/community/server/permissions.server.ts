@@ -46,11 +46,11 @@ export async function requireServerAdmin(
   return ok(member)
 }
 
-export async function requireServerCapability(
+export async function requireServerCapabilities(
   db: Database,
   serverId: string,
   userId: string,
-  capability: ServerCapability,
+  capabilities: readonly ServerCapability[],
   opts?: {
     isBot?: boolean
     targetMember?: ServerCapabilityContext["targetMember"]
@@ -66,17 +66,58 @@ export async function requireServerCapability(
   ])
   if (!server) return err(404, "server not found")
   if (!member) return err(403, "not a member of this server")
-  const allowed = evaluateServerCapability(
-    { userId, role: member.role, isBot: opts?.isBot },
-    capability,
-    {
-      policy: normalizeServerPolicy(server),
-      ...(opts?.targetMember ? { targetMember: opts.targetMember } : {}),
-      ...(opts?.inviteCreatorId !== undefined ? { inviteCreatorId: opts.inviteCreatorId } : {}),
-    },
-  )
-  if (!allowed) return err(403, "forbidden")
+  const context: ServerCapabilityContext = {
+    policy: normalizeServerPolicy(server),
+    ...(opts?.targetMember ? { targetMember: opts.targetMember } : {}),
+    ...(opts?.inviteCreatorId !== undefined ? { inviteCreatorId: opts.inviteCreatorId } : {}),
+  }
+  const subject = { userId, role: member.role, isBot: opts?.isBot }
+  for (const capability of capabilities) {
+    if (!evaluateServerCapability(subject, capability, context)) {
+      return err(403, "forbidden")
+    }
+  }
   return ok({ member, server })
+}
+
+export async function requireServerCapability(
+  db: Database,
+  serverId: string,
+  userId: string,
+  capability: ServerCapability,
+  opts?: {
+    isBot?: boolean
+    targetMember?: ServerCapabilityContext["targetMember"]
+    inviteCreatorId?: string | null
+  },
+): Promise<PermissionResult<{
+  member: NonNullable<Awaited<ReturnType<typeof queries.communityMember.getMember>>>
+  server: NonNullable<Awaited<ReturnType<typeof queries.communityServer.getServer>>>
+}>> {
+  return requireServerCapabilities(db, serverId, userId, [capability], opts)
+}
+
+export async function annotateRestrictedPrivateChannelMembers<T extends { userId: string }>(
+  db: Database,
+  input: {
+    serverId: string
+    privateAccessChannel: { channelId: string; creatorId: string | null } | null
+    members: T[]
+  },
+): Promise<Array<T & { addRestrictedReason?: "owner_not_in_channel" }>> {
+  if (!input.privateAccessChannel || input.members.length === 0) return input.members
+  const restricted = await queries.communityMember.findRestrictedBotsForPrivateChannelAdd(db, {
+    serverId: input.serverId,
+    channelId: input.privateAccessChannel.channelId,
+    channelCreatorId: input.privateAccessChannel.creatorId,
+    candidateUserIds: input.members.map((row) => row.userId),
+  })
+  if (restricted.size === 0) return input.members
+  return input.members.map((row) =>
+    restricted.has(row.userId)
+      ? { ...row, addRestrictedReason: "owner_not_in_channel" as const }
+      : row,
+  )
 }
 
 /**
@@ -361,6 +402,7 @@ export async function requireMessageSurfaceCommunicationAccess(
   db: Database,
   channelId: string,
   userId: string,
+  opts?: { enforcePostingPolicy?: boolean },
 ): Promise<PermissionResult<MessageSurfaceAccess>> {
   const access = await requireMessageSurfaceAccessWithDmGate(
     db,
@@ -369,7 +411,11 @@ export async function requireMessageSurfaceCommunicationAccess(
     requireDMCommunicationAccess,
   )
   if (!access.ok) return access
-  if (access.value.surface === "channel" && access.value.channel.serverId) {
+  if (
+    opts?.enforcePostingPolicy !== false &&
+    access.value.surface === "channel" &&
+    access.value.channel.serverId
+  ) {
     const allowed = await canCommunicateInServerChannel(db, access.value.channel, userId)
     if (!allowed) return err(403, "This channel is read-only")
   }
