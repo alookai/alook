@@ -244,7 +244,7 @@ export function ThreadChannelSurface({
       onToggleReaction={parentChannelId ? toggleOpenerReaction : undefined}
       resolveUserName={resolveUserName}
       resolveAuthorMentionText={mentionInsertion.resolveAuthorMentionText}
-      onInsertMentionText={mentionInsertion.insertMentionText}
+      onInsertMentionText={canWrite ? mentionInsertion.insertMentionText : undefined}
       onQuoteBlock={inputActive ? quoteOpenerBlock : undefined}
       onPreviewImage={(image) => uiHandlers.previewImage?.(image)}
       onPreviewAttachment={(attachment) => uiHandlers.previewAttachment?.(attachment)}
@@ -329,14 +329,16 @@ export function ThreadChannelSurface({
             pinnedIds: controller.pinnedIds,
             onOpenThread: ignoreNestedThread,
             ...controller.threadActions,
+            onReply: canWrite ? controller.threadActions.onReply : undefined,
+            onCreateThread: undefined,
             onQuote: inputActive ? controller.threadActions.onQuote : undefined,
             onQuoteBlock: inputActive ? controller.threadActions.onQuoteBlock : undefined,
-            onSubmitDecisionCard: controller.sendDecisionReply,
+            onSubmitDecisionCard: canWrite ? controller.sendDecisionReply : undefined,
             onPin: canManagePins ? controller.threadActions.onPin : undefined,
             onOpenProfile,
             resolveUserName,
             resolveAuthorMentionText: mentionInsertion.resolveAuthorMentionText,
-            onInsertMentionText: mentionInsertion.insertMentionText,
+            onInsertMentionText: canWrite ? mentionInsertion.insertMentionText : undefined,
             scrollToMessageId: controller.scrollTargetId,
             hero: opener,
             viewerUserId: viewer.id,
