@@ -1,11 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { PullSendAlignmentGuard } from "./pull-send-alignment-guard.js";
+import {
+  DEFAULT_PULL_SEND_PARALLEL_WINDOW_MS,
+  PullSendAlignmentGuard,
+} from "./pull-send-alignment-guard.js";
 
 describe("PullSendAlignmentGuard", () => {
-  it("blocks same-channel send within parallelWindowMs (by ref or channelId) and allows at/after the window", () => {
+  it("uses a 300ms default window, blocks within it (by ref or channelId), and allows at/after 300ms", () => {
+    expect(DEFAULT_PULL_SEND_PARALLEL_WINDOW_MS).toBe(300);
     let now = 20_000;
     const guard = new PullSendAlignmentGuard({
-      parallelWindowMs: 1_500,
       now: () => now,
     });
 
@@ -20,8 +23,8 @@ describe("PullSendAlignmentGuard", () => {
       applied: [{ channel: "/Alook#5620/general", seq: 830 }],
     });
 
-    // 1,400ms after ack (1,600ms after pull): still inside parallel/chained window.
-    now += 1_400;
+    // 250ms after ack (450ms after pull): still inside parallel/chained window.
+    now += 250;
     const blocked = guard.checkSend("bot-a", { channel: "/alook#5620/general" });
     expect(blocked.blocked).toBe(true);
     if (blocked.blocked) {
@@ -33,8 +36,8 @@ describe("PullSendAlignmentGuard", () => {
     const byId = guard.checkSend("bot-a", { channelId: "ch_gen" });
     expect(byId.blocked).toBe(true);
 
-    // At 1,500ms after ack: legitimate next turn is immediately allowed (no 60s PPID lock).
-    now += 100;
+    // At 300ms after ack: fast next turn is immediately allowed.
+    now += 50;
     expect(guard.checkSend("bot-a", { channel: "/Alook#5620/general" })).toEqual({ blocked: false });
     expect(guard.checkSend("bot-a", { channelId: "ch_gen" })).toEqual({ blocked: false });
     expect(guard.hasStateForAgent("bot-a")).toBe(false);

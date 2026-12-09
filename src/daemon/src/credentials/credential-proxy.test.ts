@@ -1964,7 +1964,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
 
     const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
     proxy = await startCredentialProxy(broker, {
-      pullSendAlignment: { parallelWindowMs: 1_500, now: () => now },
+      pullSendAlignment: { parallelWindowMs: 300, now: () => now },
     });
 
     const botA = broker.mint("bot-a", "la", ["read", "send"], REAL_KEY);
@@ -2015,8 +2015,8 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect(concurrentBody.error).toContain("/Alook#5620/general");
     expect(concurrentBody.hint).toContain("inbox pull");
 
-    // 2. Immediate chained `pull && send` (< 1.5s) is blocked.
-    now += 300;
+    // 2. Immediate chained `pull && send` (< 300ms) is blocked.
+    now += 150;
     const immediateChainedSend = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
       method: "POST",
       headers: {
@@ -2038,9 +2038,9 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     });
     expect(otherChannelSend.status).toBe(200);
 
-    // 4. Legitimate next turn (>= 1.5s elapsed) succeeds even when an older CLI sends the
+    // 4. Legitimate next turn (>= 300ms elapsed) succeeds even when an older CLI sends the
     //    same x-alook-shell-ppid header (regression test for exec-optimized zsh/agy 60s lockout).
-    now += 1_200; // 1,500ms total after pull
+    now += 150; // 300ms total after pull
     const nextTurnSend = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
       method: "POST",
       headers: {

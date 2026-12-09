@@ -1,4 +1,4 @@
-export const DEFAULT_PULL_SEND_PARALLEL_WINDOW_MS = 1_500;
+export const DEFAULT_PULL_SEND_PARALLEL_WINDOW_MS = 300;
 
 export interface PullSendAlignmentGuardOptions {
   /** Block same-channel sends within this window after `inbox pull` returns unread messages. */
@@ -37,7 +37,7 @@ function normalizeChannelRef(ref: string): string {
  * or dispatched as parallel tool calls in the same LLM turn before the model can read
  * `inbox pull`'s stdout.
  *
- * Uses only in-flight pull serialization plus a short time window (`1.5s`), with no
+ * Uses only in-flight pull serialization plus a short time window (`300ms`), with no
  * OS/PPID heuristics, so exec-optimized shells (e.g. `zsh -c`) and persistent PTY
  * shells never suffer multi-second cross-turn lockouts.
  *
