@@ -82,11 +82,9 @@ export function ServerSettingsAdminTheme({
 
   return (
     <div className="space-y-4">
-      <div className="space-y-1">
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Choose the visual theme for <span className="font-medium text-foreground">{serverName}</span>. Applies to channels, settings, dialogs, and invite links for everyone in this server.
-        </p>
-      </div>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        Sets the default theme for <span className="font-medium text-foreground">{serverName}</span> and its invite page.
+      </p>
 
       <div
         role="radiogroup"
@@ -130,7 +128,7 @@ export function ServerSettingsAdminTheme({
                   </div>
                   <p className="text-xs leading-relaxed text-muted-foreground">
                     {pack.id === DEFAULT_THEME_PACK_ID
-                      ? "Follows each member's personal Alook theme."
+                      ? "Follows each member's own theme."
                       : pack.description}
                   </p>
                 </div>
@@ -152,7 +150,7 @@ export function ServerSettingsAdminTheme({
         <CardContent className="flex items-start gap-2.5 text-xs leading-relaxed text-muted-foreground">
           <Palette className="mt-0.5 size-3.5 shrink-0" />
           <span>
-            Each member&apos;s personal server rail and account bar stay in their own theme, and anyone can turn off custom server themes for themselves under Personal → Appearance.
+            Members keep their own rail and account bar, and can opt out under Personal → Appearance.
           </span>
         </CardContent>
       </Card>

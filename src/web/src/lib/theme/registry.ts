@@ -64,7 +64,7 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
   {
     id: "shipmas",
     label: "Shipmas",
-    description: "Warm obsidian palette with glowing vintage fairy lights, cream ink, brushed gold, and playful holiday Easter eggs.",
+    description: "Cozy holiday cabin with fairy lights and snow.",
     supportedModes: ["dark"],
     defaultMode: "dark",
     startupBackground: {

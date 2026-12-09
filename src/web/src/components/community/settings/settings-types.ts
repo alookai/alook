@@ -1,7 +1,6 @@
 export type SettingsSection =
   | "overview"
   | "trust"
-  | "theme"
   | "channels"
   | "members"
   | "invites"

@@ -89,20 +89,23 @@ describe("ServerSettings theme & personal appearance", () => {
     window.localStorage.clear()
   })
 
-  it("lets admins select Shipmas or reset back to Default in Admin -> Theme", async () => {
+  it("lets admins switch to Overview -> Theme and select Shipmas", async () => {
     const user = userEvent.setup()
     const onUpdateTheme = vi.fn()
     renderCommunity(
       <SettingsHarness
         isAdmin
-        initialSection="theme"
+        initialSection="overview"
         serverTheme={null}
         onUpdateTheme={onUpdateTheme}
       />,
     )
 
-    expect(screen.getByTestId(tid.settingsTab("theme"))).toBeInTheDocument()
+    expect(screen.queryByTestId(tid.settingsTab("theme"))).toBeNull()
+    expect(screen.getByTestId(tid.settingsTab("overview"))).toBeInTheDocument()
     expect(screen.getByTestId(tid.settingsTab("appearance"))).toBeInTheDocument()
+
+    await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
 
     const defaultOption = screen.getByRole("radio", { name: /Default/i })
     const shipmasOption = screen.getByRole("radio", { name: /Shipmas/i })
@@ -113,17 +116,19 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(onUpdateTheme).toHaveBeenCalledWith("shipmas")
   })
 
-  it("lets admins reset Shipmas back to null (Default)", async () => {
+  it("lets admins reset Shipmas back to null (Default) inside Overview -> Theme", async () => {
     const user = userEvent.setup()
     const onUpdateTheme = vi.fn()
     renderCommunity(
       <SettingsHarness
         isAdmin
-        initialSection="theme"
+        initialSection="overview"
         serverTheme="shipmas"
         onUpdateTheme={onUpdateTheme}
       />,
     )
+
+    await user.click(screen.getByRole("tab", { name: /^Theme$/i }))
 
     const defaultOption = screen.getByRole("radio", { name: /Default/i })
     const shipmasOption = screen.getByRole("radio", { name: /Shipmas/i })
@@ -133,7 +138,7 @@ describe("ServerSettings theme & personal appearance", () => {
     expect(onUpdateTheme).toHaveBeenCalledWith(null)
   })
 
-  it("hides Admin Theme from non-admin members and lets them opt out per server under Personal -> Appearance", async () => {
+  it("hides Overview from non-admin members and lets them opt out per server under Personal -> Appearance", async () => {
     const user = userEvent.setup()
     renderCommunity(
       <SettingsHarness
@@ -143,6 +148,7 @@ describe("ServerSettings theme & personal appearance", () => {
       />,
     )
 
+    expect(screen.queryByTestId(tid.settingsTab("overview"))).toBeNull()
     expect(screen.queryByTestId(tid.settingsTab("theme"))).toBeNull()
     expect(screen.getByTestId(tid.settingsTab("appearance"))).toBeInTheDocument()
 
