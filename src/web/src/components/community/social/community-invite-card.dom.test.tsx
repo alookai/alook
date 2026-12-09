@@ -14,12 +14,13 @@ import { communityKeys } from "@/lib/query-keys"
 import { clearPersistedCache, createCommunityRestorePersister, createIdbPersister, PERSIST_BUSTER, PERSIST_MAX_AGE_MS, shouldDehydrateCommunityQuery } from "@/lib/query-persister"
 import { ApiError } from "@/lib/errors"
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(), join: vi.fn(), push: vi.fn(), toast: vi.fn() }))
+const mocks = vi.hoisted(() => ({ api: vi.fn(), join: vi.fn(), push: vi.fn(), toast: vi.fn(), servers: [] as Array<{ id: string }> }))
 vi.mock("@/lib/api/client", () => ({ apiFetch: mocks.api, toastApiError: vi.fn() }))
 vi.mock("@/contexts/community/module-route", () => ({ useCommunityRouter: () => ({ push: mocks.push }) }))
-vi.mock("@/hooks/community/use-servers", () => ({ useServers: () => ({ servers: [] }) }))
+vi.mock("@/hooks/community/use-servers", () => ({ useServers: () => ({ servers: mocks.servers }) }))
 vi.mock("@/hooks/community/mutations/servers", () => ({ useJoinServer: () => ({ mutateAsync: mocks.join, isPending: false }) }))
 vi.mock("sonner", () => ({ toast: mocks.toast }))
+import type { MessagePerspective } from "@/components/community/messages/message-presentation-types"
 import { CommunityInviteCard } from "./community-invite-card"
 
 type Owner = { account: string; client: QueryClient; registry: CommunityDbRegistry }
@@ -27,13 +28,14 @@ const owners = new Set<CommunityDbRegistry>()
 const accounts = new Set<string>()
 const persisters: ReturnType<typeof createIdbPersister>[] = []
 const info = (name = "Saved server") => ({ serverId: "remote", serverName: name, serverIcon: null, memberCount: 3 })
-const element = (owner: Owner, token = "one") => <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner><CommunityInviteCard token={token} perspective="recipient" /></CommunityTestProvider>
+const element = (owner: Owner, token = "one", perspective: MessagePerspective = "recipient") => <CommunityTestProvider client={owner.client} registry={owner.registry} retainOwner><CommunityInviteCard token={token} perspective={perspective} /></CommunityTestProvider>
 
 beforeEach(() => {
   mocks.api.mockReset().mockResolvedValue(info())
   mocks.join.mockReset().mockResolvedValue({ serverId: "remote" })
   mocks.push.mockReset()
   mocks.toast.mockReset()
+  mocks.servers = []
 })
 afterEach(async () => {
   for (const persister of persisters.splice(0)) persister.stopPersisting()
@@ -173,6 +175,28 @@ describe("actual invite card read ownership", () => {
     await act(async () => { finish({ serverId: "remote" }); await Promise.resolve() })
     expect(mocks.push).not.toHaveBeenCalled()
     expect(mocks.toast).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it.each([
+    { perspective: "recipient" as const, alreadyMember: false, eyebrow: "Invited to join", action: "Join" },
+    { perspective: "recipient" as const, alreadyMember: true, eyebrow: "Server invite", action: "Go to Server" },
+    { perspective: "sender" as const, alreadyMember: false, eyebrow: "Invite sent", action: null },
+    { perspective: "neutral" as const, alreadyMember: false, eyebrow: "Server invite", action: null },
+  ])("renders single-line truncated metadata rows for $perspective (alreadyMember=$alreadyMember)", async ({ perspective, alreadyMember, eyebrow, action }) => {
+    const owner = await createOwner()
+    if (alreadyMember) mocks.servers = [{ id: "remote" }]
+    const view = render(element(owner, "one", perspective))
+    await waitFor(() => expect(screen.getByText("Saved server")).toBeVisible())
+    const eyebrowRow = screen.getByText(eyebrow)
+    const serverNameRow = screen.getByText("Saved server")
+    const memberCountRow = screen.getByText("3 members")
+    expect(eyebrowRow).toHaveClass("truncate")
+    expect(serverNameRow).toHaveClass("truncate")
+    expect(memberCountRow).toHaveClass("truncate")
+    expect(eyebrowRow.parentElement).toHaveClass("min-w-0")
+    if (action) expect(screen.getByRole("button", { name: action })).toBeVisible()
+    else expect(screen.queryByRole("button")).toBeNull()
     view.unmount()
   })
 })
