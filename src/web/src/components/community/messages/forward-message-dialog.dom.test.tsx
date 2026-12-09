@@ -127,12 +127,8 @@ describe("ForwardMessageDialog", () => {
     )
 
     expect(view.getByTestId(tid.forwardDialog)).toBeTruthy()
-    expect(view.getByTestId("forward-rail-recent")).toBeTruthy()
     expect(view.getByTestId("forward-quick-pick-dm-claire")).toBeTruthy()
     expect(view.getByTestId("forward-rail-dms")).toBeTruthy()
-
-    // Switch rail to Home / Direct Messages to inspect DM picker rows
-    fireEvent.click(view.getByTestId("forward-rail-dms"))
     expect(view.getByTestId("forward-target-dm-claire")).toBeTruthy()
 
     // Switch rail to Acme HQ server to inspect categorized channels and read-only enforcement

@@ -3713,9 +3713,10 @@
         "ChannelPickerRow",
         "DmPickerRow",
         "ForwardMessageDialog",
+        "ForwardRailActiveTab",
         "QuickPickLeading",
-        "QuickPickRow",
-        "RailSlot"
+        "QuickPickPill",
+        "QuickPickRow"
       ],
       "kind": "direct",
       "examples": [

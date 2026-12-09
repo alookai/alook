@@ -1,7 +1,7 @@
 "use client"
 
-import { useMemo, useState } from "react"
-import { Clock, Forward } from "lucide-react"
+import { useMemo, useRef, useState } from "react"
+import { Forward } from "lucide-react"
 import {
   Check,
   Loader2,
@@ -20,6 +20,7 @@ import { PeoplePickerHeader } from "@/components/community/people-picker"
 import { ServerIcon } from "@/components/community/server-icon"
 import { RailIndicator } from "@/components/community/shell/rail/rail-indicator"
 import { RailServerIcon } from "@/components/community/shell/rail/rail-server-icon"
+import { AppSurface } from "@/components/ui/app-surface"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -29,7 +30,7 @@ import {
 } from "@/components/ui/dialog"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
-import { ScrollArea } from "@/components/ui/scroll-area"
+import { ScrollArea, ScrollAreaRoot, ScrollAreaViewport } from "@/components/ui/scroll-area"
 import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useForwardMessages } from "@/hooks/community/mutations/forward"
@@ -38,6 +39,10 @@ import {
   type ForwardServerOption,
   type ForwardTarget,
 } from "@/hooks/community/use-forward-picker"
+import {
+  useServerRailActiveTab,
+  type RailActiveTabGeometry,
+} from "@/hooks/community/use-server-rail-active-tab"
 import { toastApiError } from "@/lib/api/client"
 import type { RenderMsg } from "@/lib/community/models/message"
 import { tid } from "@/lib/community/testids"
@@ -58,7 +63,7 @@ export interface ForwardMessageDialogProps {
   }
 }
 
-type ForwardScope = "recent" | "dms" | string
+type ForwardScope = "dms" | string
 
 interface ChannelCategoryGroup {
   key: string
@@ -66,6 +71,9 @@ interface ChannelCategoryGroup {
   isPrivate: boolean
   channels: ForwardTarget[]
 }
+
+const SHELL_SURFACE_CLASS =
+  "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-tl-xl rounded-tr-none rounded-br-none rounded-bl-none bg-sidebar ring-0 border-l border-t border-border/40 shadow-none"
 
 const KIND_LABELS: Record<ForwardTarget["kind"], string> = {
   dm: "DM",
@@ -116,6 +124,86 @@ function groupChannelsByCategory(channels: readonly ForwardTarget[]): ChannelCat
   return [...groups.values()]
 }
 
+function ForwardRailActiveTab({ geometry }: { geometry: RailActiveTabGeometry }) {
+  return (
+    <div
+      aria-hidden="true"
+      data-slot="community-server-rail-active-tab"
+      data-animate={geometry.animate ? "true" : undefined}
+      data-folder-transition={geometry.folderTransition ? "true" : undefined}
+      data-flush-top={geometry.flushTop ? "true" : undefined}
+      className="alook-rail-active-tab"
+      style={{
+        left: `${geometry.left}px`,
+        height: `${geometry.height}px`,
+        transform: `translateY(${geometry.top}px)`,
+        opacity: geometry.visible ? 1 : 0,
+      }}
+    >
+      <span className="alook-rail-active-tab-scoop" data-corner="top" />
+      <span className="alook-rail-active-tab-scoop" data-corner="bottom" />
+      <span className="alook-rail-active-tab-top-bridge" />
+    </div>
+  )
+}
+
+function QuickPickPill({
+  target,
+  selected,
+  onSelect,
+}: {
+  target: ForwardTarget
+  selected: boolean
+  onSelect: (target: ForwardTarget) => void
+}) {
+  const isChannel = target.kind === "channel"
+  const pillLabel = isChannel ? `/${target.label}` : target.label
+
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      data-testid={`forward-quick-pick-${target.id}`}
+      onClick={() => onSelect(target)}
+      className={cn(
+        "inline-flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        selected
+          ? "border-primary bg-primary/10 text-foreground ring-1 ring-primary/35"
+          : "border-border/80 bg-card text-foreground hover:border-foreground/25 hover:bg-accent/50",
+      )}
+    >
+      {target.kind === "dm" ? (
+        <Avatar
+          label={target.avatar ?? target.label.slice(0, 1).toUpperCase()}
+          seed={target.userId ?? target.id}
+          size={18}
+        />
+      ) : target.kind === "group_dm" ? (
+        <GroupDmAvatar members={[...(target.memberPreviews ?? [])]} size={24} />
+      ) : target.serverId && target.serverName ? (
+        <ServerIcon
+          id={target.serverId}
+          name={target.serverName}
+          initial={target.serverInitial ?? target.serverName.slice(0, 1).toUpperCase()}
+          icon={target.serverIcon}
+          size={16}
+          className="shrink-0 rounded-full"
+        />
+      ) : (
+        <EntityIcon
+          kind={target.kind === "thread" ? "thread" : "text"}
+          className="size-3.5 shrink-0 text-muted-foreground"
+        />
+      )}
+      {target.isPrivate && (
+        <Lock className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+      )}
+      <span className="max-w-36 truncate">{pillLabel}</span>
+      {selected && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
+    </button>
+  )
+}
+
 function QuickPickLeading({ target, active }: { target: ForwardTarget; active: boolean }) {
   if (target.kind === "dm") {
     return (
@@ -141,7 +229,7 @@ function QuickPickLeading({ target, active }: { target: ForwardTarget; active: b
     active ? "text-foreground" : "text-muted-foreground",
   )
   return (
-    <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-border/60 bg-background/70">
+    <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-border/50 bg-background/60">
       {target.isPrivate ? (
         <Lock className={iconClass} aria-hidden />
       ) : (
@@ -174,23 +262,24 @@ function QuickPickRow({
     <button
       type="button"
       disabled={disabled}
+      data-slot="forward-dm-row"
       data-testid={testId}
       data-selected={selected ? "true" : undefined}
       onClick={() => onSelect(target)}
       className={cn(
-        "group flex min-h-12 w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        "group flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         selected
           ? "bg-sidebar-accent text-foreground"
           : disabled
             ? "cursor-not-allowed text-muted-foreground/60 opacity-60"
-            : "text-foreground/90 hover:bg-sidebar-accent/60 hover:text-foreground",
+            : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
       )}
     >
       <QuickPickLeading target={target} active={selected} />
 
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm leading-snug font-medium text-foreground">
+          <span className="min-w-0 truncate text-sm leading-tight font-medium text-foreground">
             {target.label}
           </span>
           {target.pinnedAt && (
@@ -198,7 +287,7 @@ function QuickPickRow({
           )}
         </span>
         {metaLabel && (
-          <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="flex min-w-0 items-center gap-1.5 text-xs leading-tight text-muted-foreground">
             {isServerTarget && target.serverId && target.serverName && (
               <ServerIcon
                 id={target.serverId}
@@ -244,6 +333,7 @@ function DmPickerRow({
   return (
     <button
       type="button"
+      data-slot="forward-dm-row"
       data-testid={`forward-target-${target.id}`}
       data-selected={selected ? "true" : undefined}
       onClick={() => onSelect(target)}
@@ -251,9 +341,7 @@ function DmPickerRow({
         "flex w-full min-w-0 items-center gap-3 rounded-md px-2 py-2 text-left transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
         selected
           ? "bg-sidebar-accent text-foreground"
-          : isPinned
-            ? "bg-sidebar-accent/35 text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground"
-            : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
+          : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
       )}
     >
       {isGroup ? (
@@ -269,7 +357,7 @@ function DmPickerRow({
 
       <div className="min-w-0 flex-1 text-left">
         <div className="flex items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm leading-tight font-medium text-foreground">
+          <span className="min-w-0 truncate text-sm leading-tight text-foreground">
             {target.label}
           </span>
           {isGroup && target.memberCount != null && (
@@ -308,7 +396,9 @@ function ChannelPickerRow({
     <button
       type="button"
       disabled={disabled}
+      data-slot="forward-channel-row"
       data-testid={`forward-target-${target.id}`}
+      data-active={selected ? "true" : undefined}
       data-selected={selected ? "true" : undefined}
       onClick={() => onSelect(target)}
       className={cn(
@@ -320,7 +410,7 @@ function ChannelPickerRow({
             : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
       )}
     >
-      <span className="pointer-events-none grid size-5 shrink-0 place-items-center opacity-75">
+      <span className="pointer-events-none grid size-5 shrink-0 place-items-center opacity-70">
         <EntityIcon kind={target.kind === "thread" ? "thread" : "text"} className="size-4" />
       </span>
       <span className="min-w-0 flex-1 truncate font-semibold">
@@ -337,27 +427,6 @@ function ChannelPickerRow({
   )
 }
 
-function RailSlot({
-  active,
-  children,
-}: {
-  active: boolean
-  children: React.ReactNode
-}) {
-  return (
-    <div className="group relative flex w-full justify-center py-1">
-      {active && (
-        <span
-          aria-hidden
-          className="pointer-events-none absolute inset-y-0 right-0 left-1 -mr-px rounded-l-2xl border-y border-l border-border/60 bg-sidebar"
-        />
-      )}
-      <RailIndicator active={active} />
-      <div className="relative z-1">{children}</div>
-    </div>
-  )
-}
-
 export function ForwardMessageDialog({
   open,
   onOpenChange,
@@ -367,10 +436,18 @@ export function ForwardMessageDialog({
   previewData,
 }: ForwardMessageDialogProps) {
   const [query, setQuery] = useState("")
-  const [activeScope, setActiveScope] = useState<ForwardScope>("recent")
+  const [activeScope, setActiveScope] = useState<ForwardScope>("dms")
   const [selectedTarget, setSelectedTarget] = useState<ForwardTarget | null>(null)
   const [note, setNote] = useState("")
+  const [railNavNode, setRailNavNode] = useState<HTMLElement | null>(null)
+  const navRef = useRef<HTMLElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const forwardMutation = useForwardMessages()
+
+  const attachNavRef = (node: HTMLElement | null) => {
+    navRef.current = node
+    setRailNavNode((prev) => (prev === node ? prev : node))
+  }
 
   const livePicker = useForwardPicker({
     open: open && !previewData,
@@ -390,7 +467,7 @@ export function ForwardMessageDialog({
           || (target.serverName ?? "").toLowerCase().includes(q),
         )
       : []
-    const isServerScope = activeScope !== "dms" && activeScope !== "recent"
+    const isServerScope = activeScope !== "dms"
     return {
       loading: false,
       quickPickTargets: previewData.quickPickTargets,
@@ -407,13 +484,22 @@ export function ForwardMessageDialog({
     }
   }, [activeScope, livePicker, previewData, query])
 
+  const activeTabKey = activeScope === "dms" ? "home" : activeScope
+  const activeTab = useServerRailActiveTab({
+    navRef,
+    scrollRef,
+    activeKey: activeTabKey,
+    layoutKey: `${open ? "1" : "0"}:${railNavNode ? "m" : "u"}:${picker.servers.length}:${picker.isSearching ? "s" : "b"}`,
+    hidden: !open || picker.isSearching,
+  })
+
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       if (forwardMutation.isPending) return
       setQuery("")
       setNote("")
       setSelectedTarget(null)
-      setActiveScope("recent")
+      setActiveScope("dms")
     }
     onOpenChange(nextOpen)
   }
@@ -458,11 +544,11 @@ export function ForwardMessageDialog({
       <DialogContent
         data-testid={tid.forwardDialog}
         data-own-padding=""
-        className="flex h-140 max-h-[calc(100%-2rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-132"
+        className="flex h-148 max-h-[calc(100%-2rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-132"
       >
         <PeoplePickerHeader title={titleText} subtitle={summaryText} />
 
-        <div className="shrink-0 px-5 pt-2.5 pb-3">
+        <div className="flex shrink-0 flex-col gap-2.5 px-5 pt-2.5 pb-3">
           <div className="relative flex items-center">
             <Search
               aria-hidden
@@ -489,248 +575,211 @@ export function ForwardMessageDialog({
               </IconButton>
             )}
           </div>
+
+          {!picker.isSearching && picker.quickPickTargets.length > 0 && (
+            <div data-slot="forward-quick-pick" className="flex flex-col gap-1.5">
+              <div className="text-xs font-medium text-muted-foreground">
+                Recent
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {picker.quickPickTargets.map((target) => (
+                  <QuickPickPill
+                    key={`quick-${target.id}`}
+                    target={target}
+                    selected={selectedTarget?.id === target.id}
+                    onSelect={setSelectedTarget}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
-        <div className="mx-4 flex min-h-0 flex-1 overflow-hidden rounded-xl border border-border/75 bg-(--app-frame)">
+        <div
+          data-slot="community-shell-root"
+          className="mx-4 flex min-h-0 flex-1 overflow-hidden rounded-2xl border border-border/60 bg-(--app-frame)"
+        >
           {!picker.isSearching && (
-            <nav
-              aria-label="Destination servers"
-              data-slot="forward-server-rail"
-              className="relative z-1 flex w-14 shrink-0 flex-col items-center bg-(--app-frame) py-2"
-            >
-              <div className="flex w-full shrink-0 flex-col items-center gap-1">
-                <Tooltip>
-                  <TooltipTrigger
-                    render={(
-                      <div className="w-full">
-                        <RailSlot active={activeScope === "recent"}>
-                          <button
-                            type="button"
-                            aria-label="Recent destinations"
-                            aria-pressed={activeScope === "recent"}
-                            data-testid="forward-rail-recent"
-                            onClick={() => setActiveScope("recent")}
-                            className={cn(
-                              "grid size-10 place-items-center rounded-xl transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                              activeScope === "recent"
-                                ? "bg-sidebar-accent text-foreground"
-                                : "text-muted-foreground hover:bg-sidebar/70 hover:text-foreground",
-                            )}
-                          >
-                            <Clock className="size-4.5" aria-hidden />
-                          </button>
-                        </RailSlot>
-                      </div>
-                    )}
-                  />
-                  <TooltipContent side="right">Recent</TooltipContent>
-                </Tooltip>
+            <div data-community-rail="" className="flex min-h-0">
+              <nav
+                ref={attachNavRef}
+                data-alook="server-rail"
+                aria-label="Destination servers"
+                data-slot="forward-server-rail"
+                className="group/rail isolate relative flex min-h-0 w-14 shrink-0 flex-col items-center overflow-visible pt-3"
+              >
+                {activeTab && <ForwardRailActiveTab geometry={activeTab} />}
 
-                <Tooltip>
-                  <TooltipTrigger
-                    render={(
-                      <div className="w-full">
-                        <RailSlot active={activeScope === "dms"}>
+                <div className="relative z-1 flex w-full shrink-0 flex-col items-center gap-2">
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={(
+                        <div
+                          data-rail-active-tab-target={activeScope === "dms" ? "home" : undefined}
+                          className="group relative flex w-full justify-center"
+                        >
+                          <RailIndicator active={activeScope === "dms"} />
                           <button
                             type="button"
                             aria-label="Direct Messages"
                             aria-pressed={activeScope === "dms"}
                             data-testid="forward-rail-dms"
                             onClick={() => setActiveScope("dms")}
-                            className="group/alook grid size-10 place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                            className="group/alook grid size-10 shrink-0 cursor-pointer place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                           >
                             <AnimatedAlookLogo className="size-10" characterOnly />
                           </button>
-                        </RailSlot>
-                      </div>
-                    )}
-                  />
-                  <TooltipContent side="right">Direct Messages</TooltipContent>
-                </Tooltip>
+                          <span
+                            aria-hidden="true"
+                            data-rail-active-tab-box=""
+                            className="pointer-events-none absolute inset-y-0 left-1/2 w-10 -translate-x-1/2"
+                          />
+                        </div>
+                      )}
+                    />
+                    <TooltipContent side="right" sideOffset={8}>Home · Direct Messages</TooltipContent>
+                  </Tooltip>
 
-                {picker.servers.length > 0 && (
-                  <Separator className="my-1.5 bg-border data-horizontal:w-6" />
-                )}
-              </div>
+                  {picker.servers.length > 0 && (
+                    <Separator className="my-1 bg-border/50 data-horizontal:w-6" />
+                  )}
+                </div>
 
-              <ScrollArea
-                className="min-h-0 w-full flex-1"
-                contentClassName="flex flex-col items-center gap-1 py-0.5"
-              >
-                {picker.servers.map((server) => {
-                  const isActive = activeScope === server.id
-                  return (
-                    <Tooltip key={server.id}>
-                      <TooltipTrigger
-                        render={(
-                          <div className="w-full">
-                            <RailSlot active={isActive}>
-                              <button
-                                type="button"
-                                aria-label={server.name}
-                                aria-pressed={isActive}
-                                data-testid={`forward-rail-server-${server.id}`}
-                                onClick={() => setActiveScope(server.id)}
-                                className="group/server relative grid size-10 place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                              >
-                                <RailServerIcon
-                                  server={{
-                                    id: server.id,
-                                    name: server.name,
-                                    initial: server.initial,
-                                    icon: server.icon ?? undefined,
-                                    active: isActive,
-                                    unread: false,
-                                    mentions: 0,
-                                  }}
-                                  active={isActive}
-                                />
-                              </button>
-                            </RailSlot>
-                          </div>
-                        )}
-                      />
-                      <TooltipContent side="right">{server.name}</TooltipContent>
-                    </Tooltip>
-                  )
-                })}
-              </ScrollArea>
-            </nav>
+                <ScrollAreaRoot
+                  data-slot="community-server-rail-viewport"
+                  className="relative z-1 flex min-h-0 w-full flex-1 flex-col items-center"
+                >
+                  <ScrollAreaViewport
+                    ref={scrollRef}
+                    className="h-auto min-h-0 w-full shrink overflow-y-auto overflow-x-clip overscroll-contain scroll-fade-y scroll-fade-4 pt-2 pb-2 thin-scrollbar"
+                  >
+                    <div className="flex w-full flex-col items-center gap-2.5">
+                      {picker.servers.map((server) => {
+                        const isActive = activeScope === server.id
+                        return (
+                          <Tooltip key={server.id}>
+                            <TooltipTrigger
+                              render={(
+                                <div
+                                  data-rail-active-tab-target={isActive ? "server" : undefined}
+                                  className="group relative flex w-full justify-center"
+                                >
+                                  <RailIndicator active={isActive} />
+                                  <div
+                                    data-rail-active-tab-box=""
+                                    className="relative size-10"
+                                  >
+                                    <button
+                                      type="button"
+                                      aria-label={server.name}
+                                      aria-pressed={isActive}
+                                      data-slot="forward-rail-server"
+                                      data-testid={`forward-rail-server-${server.id}`}
+                                      onClick={() => setActiveScope(server.id)}
+                                      className="group/server absolute top-1/2 left-1/2 z-1 grid size-11 -translate-x-1/2 -translate-y-1/2 cursor-pointer place-items-center rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                                    >
+                                      <RailServerIcon
+                                        server={{
+                                          id: server.id,
+                                          name: server.name,
+                                          initial: server.initial,
+                                          icon: server.icon ?? undefined,
+                                          active: isActive,
+                                          unread: false,
+                                          mentions: 0,
+                                        }}
+                                        active={isActive}
+                                      />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            />
+                            <TooltipContent side="right" sideOffset={8}>{server.name}</TooltipContent>
+                          </Tooltip>
+                        )
+                      })}
+                    </div>
+                  </ScrollAreaViewport>
+                </ScrollAreaRoot>
+              </nav>
+            </div>
           )}
 
-          <div
-            data-slot="forward-target-list"
-            className={cn(
-              "relative z-0 flex min-h-0 min-w-0 flex-1 flex-col bg-sidebar",
-              !picker.isSearching && "border-l border-border/60",
-            )}
-          >
-            {!picker.isSearching && (
-              <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/50 px-3">
-                {activeScope === "recent" ? (
-                  <>
-                    <span className="truncate text-sm font-semibold text-foreground">
-                      Recent
-                    </span>
-                    <span className="shrink-0 text-xs text-muted-foreground">
-                      Quick pick
-                    </span>
-                  </>
-                ) : activeScope === "dms" ? (
-                  <span className="truncate text-sm font-semibold text-foreground">
-                    Direct Messages
-                  </span>
-                ) : (
-                  <div className="flex min-w-0 items-center gap-2">
-                    {picker.activeServer && (
-                      <ServerIcon
-                        id={picker.activeServer.id}
-                        name={picker.activeServer.name}
-                        initial={picker.activeServer.initial}
-                        icon={picker.activeServer.icon}
-                        size={18}
-                        className="shrink-0 rounded-md"
-                      />
-                    )}
-                    <span className="truncate text-sm font-semibold text-foreground">
-                      {picker.activeServer?.name ?? "Channels"}
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <ScrollArea
-              className="min-h-0 flex-1"
-              contentClassName="flex flex-col gap-0.5 px-2 py-2"
+          <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", !picker.isSearching && "pt-2")}>
+            <AppSurface
+              data-slot="community-app-surface"
+              data-alook="app-surface"
+              className={cn(
+                SHELL_SURFACE_CLASS,
+                picker.isSearching && "rounded-tl-none border-t-0 border-l-0",
+              )}
             >
-              {picker.isSearching ? (
-                picker.searchResults.length === 0 ? (
-                  <div className="py-10 text-center text-sm text-muted-foreground">
-                    No matching DMs or channels.
-                  </div>
-                ) : (
-                  picker.searchResults.map((target) => (
-                    <QuickPickRow
-                      key={target.id}
-                      target={target}
-                      selected={selectedTarget?.id === target.id}
-                      testId={`forward-target-${target.id}`}
-                      onSelect={setSelectedTarget}
+              {!picker.isSearching && activeScope !== "dms" && (
+                <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border/50 px-3">
+                  {picker.activeServer && (
+                    <ServerIcon
+                      id={picker.activeServer.id}
+                      name={picker.activeServer.name}
+                      initial={picker.activeServer.initial}
+                      icon={picker.activeServer.icon}
+                      size={20}
+                      className="shrink-0 rounded-md"
                     />
-                  ))
-                )
-              ) : activeScope === "recent" ? (
-                picker.quickPickTargets.length === 0 ? (
-                  <div className="py-10 text-center text-sm text-muted-foreground">
-                    No recent destinations yet. Pick a DM or server on the left.
-                  </div>
-                ) : (
-                  <div data-slot="forward-quick-pick" className="flex flex-col gap-0.5">
-                    {picker.quickPickTargets.map((target) => (
+                  )}
+                  <span className="truncate text-sm font-semibold text-foreground">
+                    {picker.activeServer?.name ?? "Channels"}
+                  </span>
+                </div>
+              )}
+
+              <ScrollArea
+                data-slot="forward-target-list"
+                className="min-h-0 flex-1"
+                contentClassName="flex flex-col gap-0.5 px-2 py-2.5"
+              >
+                {picker.isSearching ? (
+                  picker.searchResults.length === 0 ? (
+                    <div className="py-10 text-center text-sm text-muted-foreground">
+                      No matching DMs or channels.
+                    </div>
+                  ) : (
+                    picker.searchResults.map((target) => (
                       <QuickPickRow
                         key={target.id}
                         target={target}
                         selected={selectedTarget?.id === target.id}
-                        testId={`forward-quick-pick-${target.id}`}
+                        testId={`forward-target-${target.id}`}
                         onSelect={setSelectedTarget}
                       />
-                    ))}
-                  </div>
-                )
-              ) : activeScope === "dms" ? (
-                picker.dmTargets.length === 0 ? (
-                  <div className="py-10 text-center text-sm text-muted-foreground">
-                    No direct messages yet.
-                  </div>
-                ) : (
-                  <>
-                    {pinnedDms.map((target) => (
-                      <DmPickerRow
-                        key={target.id}
-                        target={target}
-                        selected={selectedTarget?.id === target.id}
-                        onSelect={setSelectedTarget}
-                      />
-                    ))}
-                    {pinnedDms.length > 0 && regularDms.length > 0 && (
-                      <Separator className="my-1.5" />
-                    )}
-                    {regularDms.map((target) => (
-                      <DmPickerRow
-                        key={target.id}
-                        target={target}
-                        selected={selectedTarget?.id === target.id}
-                        onSelect={setSelectedTarget}
-                      />
-                    ))}
-                  </>
-                )
-              ) : picker.loading ? (
-                <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
-                  <Loader2 className="size-4 animate-spin" />
-                  <span>Loading channels…</span>
-                </div>
-              ) : picker.activeChannels.length === 0 ? (
-                <div className="py-10 text-center text-sm text-muted-foreground">
-                  No channels available in {picker.activeServer?.name ?? "this server"}.
-                </div>
-              ) : (
-                <div className="flex flex-col gap-3">
-                  {channelGroups.map((group) => (
-                    <div key={group.key} className="flex flex-col gap-0.5">
-                      {group.name && (
-                        <div className="flex items-center gap-1.5 px-1.5 py-1 text-xs font-semibold text-muted-foreground/85 select-none">
-                          {group.isPrivate ? (
-                            <MessageSquareLock className="size-3 shrink-0" aria-hidden />
-                          ) : (
-                            <MessagesSquare className="size-3 shrink-0" aria-hidden />
-                          )}
-                          <span className="truncate">{group.name}</span>
-                        </div>
+                    ))
+                  )
+                ) : activeScope === "dms" ? (
+                  picker.dmTargets.length === 0 ? (
+                    <div className="py-10 text-center text-sm text-muted-foreground">
+                      No direct messages yet.
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-0.5">
+                      <div
+                        data-slot="forward-category-header"
+                        className="flex items-center px-2 py-1 text-xs font-semibold text-muted-foreground select-none"
+                      >
+                        Direct Messages
+                      </div>
+                      {pinnedDms.map((target) => (
+                        <DmPickerRow
+                          key={target.id}
+                          target={target}
+                          selected={selectedTarget?.id === target.id}
+                          onSelect={setSelectedTarget}
+                        />
+                      ))}
+                      {pinnedDms.length > 0 && regularDms.length > 0 && (
+                        <Separator className="my-1.5" />
                       )}
-                      {group.channels.map((target) => (
-                        <ChannelPickerRow
+                      {regularDms.map((target) => (
+                        <DmPickerRow
                           key={target.id}
                           target={target}
                           selected={selectedTarget?.id === target.id}
@@ -738,10 +787,47 @@ export function ForwardMessageDialog({
                         />
                       ))}
                     </div>
-                  ))}
-                </div>
-              )}
-            </ScrollArea>
+                  )
+                ) : picker.loading ? (
+                  <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+                    <Loader2 className="size-4 animate-spin" />
+                    <span>Loading channels…</span>
+                  </div>
+                ) : picker.activeChannels.length === 0 ? (
+                  <div className="py-10 text-center text-sm text-muted-foreground">
+                    No channels available in {picker.activeServer?.name ?? "this server"}.
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {channelGroups.map((group) => (
+                      <div key={group.key} className="flex flex-col gap-0.5">
+                        {group.name && (
+                          <div
+                            data-slot="forward-category-header"
+                            className="flex items-center gap-1 px-1 py-1 text-xs font-semibold text-muted-foreground/80 select-none"
+                          >
+                            {group.isPrivate ? (
+                              <MessageSquareLock className="size-3 shrink-0" aria-hidden />
+                            ) : (
+                              <MessagesSquare className="size-3 shrink-0" aria-hidden />
+                            )}
+                            <span className="truncate">{group.name}</span>
+                          </div>
+                        )}
+                        {group.channels.map((target) => (
+                          <ChannelPickerRow
+                            key={target.id}
+                            target={target}
+                            selected={selectedTarget?.id === target.id}
+                            onSelect={setSelectedTarget}
+                          />
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </ScrollArea>
+            </AppSurface>
           </div>
         </div>
 
