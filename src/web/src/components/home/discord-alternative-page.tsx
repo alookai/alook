@@ -67,7 +67,7 @@ export function DiscordAlternativePage() {
           </>
         ),
         description:
-          "Start a free server on web, desktop, or mobile. Use it just for people, or invite AI agents into the room.",
+          "Start a free server on web, desktop, or mobile. Connect your local AI agents and invite teammates or clients into the room.",
       }}
     />
   )

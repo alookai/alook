@@ -214,25 +214,53 @@ export function TriggerSetupDemo({
             <span className="text-sm font-semibold text-foreground">Trigger ready</span>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-3">
             <CopyablePreviewField label="Trigger link" value={sampleUrl} />
             {meta.secretMode === "generated" ? (
               <CopyablePreviewField label="Verification key" value={sampleSecret} />
             ) : meta.secretMode === "external" ? (
-              <div className="min-w-0 space-y-2 rounded-lg bg-muted/50 p-4">
-                <div className="text-xs font-medium text-muted-foreground">Paste key from {meta.label}</div>
-                <div className="flex items-center gap-2">
-                  <Input
-                    readOnly
-                    value={meta.secretPlaceholder}
-                    aria-label={`Paste key from ${meta.label}`}
-                    className="h-9 min-w-0 flex-1 bg-background font-mono text-xs text-muted-foreground"
-                  />
-                  <Button type="button" variant="secondary" size="sm" className="h-9 shrink-0 px-3 text-xs">
-                    Save
-                  </Button>
+              provider === "slack" ? (
+                <div className="min-w-0 space-y-3 rounded-lg bg-muted/50 p-4">
+                  <div className="space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground">Signing Secret from Slack</div>
+                    <Input
+                      readOnly
+                      value={meta.secretPlaceholder}
+                      aria-label={`Paste key from ${meta.label}`}
+                      className="h-9 min-w-0 bg-background font-mono text-xs text-muted-foreground"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <div className="text-xs font-medium text-muted-foreground">Bot User OAuth Token</div>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        readOnly
+                        value="xoxb-..."
+                        aria-label="Bot User OAuth Token from Slack"
+                        className="h-9 min-w-0 flex-1 bg-background font-mono text-xs text-muted-foreground"
+                      />
+                      <Button type="button" variant="secondary" size="sm" className="h-9 shrink-0 px-3 text-xs">
+                        Save
+                      </Button>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="min-w-0 space-y-2 rounded-lg bg-muted/50 p-4">
+                  <div className="text-xs font-medium text-muted-foreground">Paste key from {meta.label}</div>
+                  <div className="flex items-center gap-2">
+                    <Input
+                      readOnly
+                      value={meta.secretPlaceholder}
+                      aria-label={`Paste key from ${meta.label}`}
+                      className="h-9 min-w-0 flex-1 bg-background font-mono text-xs text-muted-foreground"
+                    />
+                    <Button type="button" variant="secondary" size="sm" className="h-9 shrink-0 px-3 text-xs">
+                      Save
+                    </Button>
+                  </div>
+                </div>
+              )
             ) : (
               <CopyablePreviewField label="Verification key (optional)" value={sampleSecret} />
             )}

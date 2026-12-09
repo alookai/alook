@@ -57,7 +57,7 @@ function MessageChannel({ sent = false, task, names, channel }: { sent?: boolean
   return <TutorialServerShell server><CommunityPreviewProfileOwner profiles={profiles}>
     <ChannelHeader channel={channel} kind="text" rightPanel={null} onToggle={ignore} />
     <div ref={root} data-message-channel data-message-task={task} data-message-channel-name={channel} className="flex min-h-0 flex-1 flex-col justify-end">
-      <div className="px-4 pb-2">{introMessages.map((m) => <Message key={m.id} m={m} onOpenThread={ignore} />)}</div>
+      <div className={`${styles.messageResult} mb-0 pb-2`}>{introMessages.map((m) => <Message key={m.id} m={m} onOpenThread={ignore} />)}</div>
       {sent && <div className={styles.messageResult} data-message-result><Message m={sentMessage(task, bots)} onOpenThread={ignore} />{replyMessages(bots).map((m) => <Message key={m.id} m={m} onOpenThread={ignore} />)}</div>}
       <div className={styles.messageComposer} data-message-composer data-tutorial-panel>
         {bots.map((bot, index) => <div key={bot.id} data-mention-choice={index} data-mention-name={bot.label.replace(/#\d+$/, "")} className={styles.mentionMenu} style={{ visibility: draft.popup === index ? "visible" : "hidden" }}><MentionRow item={bot} selected showMembersHeader={false} onSelect={ignore} /></div>)}
@@ -75,8 +75,8 @@ function MessageChannel({ sent = false, task, names, channel }: { sent?: boolean
 
 export function MessageDemo({ task = tutorialTask, label = "Send your first message", bots = defaultBots, channel = "general" }: { task?: string; label?: string; bots?: readonly string[]; channel?: string }) {
   return <DeferredDemo scene="message" label={label}>
-    <div data-demo-frame data-motion-center-y><MessageChannel task={task} names={bots} channel={channel} /></div>
-    <div data-demo-frame data-motion-center-y><MessageChannel sent task={task} names={bots} channel={channel} /></div>
+    <div data-demo-frame><MessageChannel task={task} names={bots} channel={channel} /></div>
+    <div data-demo-frame><MessageChannel sent task={task} names={bots} channel={channel} /></div>
     <MousePointer2 className={styles.pointer} data-demo-pointer size={30} fill="var(--background)" />
   </DeferredDemo>;
 }

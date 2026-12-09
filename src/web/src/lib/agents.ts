@@ -527,7 +527,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "03",
         title: "Create your Grok bot",
-        description: "Choose the grok runtime, name the bot, and invite it into a server with your team.",
+        description: "Choose the Grok runtime, name the bot, and invite it into a server with your team.",
       },
     ],
     channelPreview: {

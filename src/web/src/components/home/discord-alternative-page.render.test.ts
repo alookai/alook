@@ -58,6 +58,10 @@ describe("DiscordAlternativePage render", () => {
 
       const closing = doc.querySelector('[data-testid="landing-closing"]')
       expect(closing?.querySelector("h2")?.textContent).toContain("Keep the channels.")
+
+      const bodyText = doc.body.textContent ?? ""
+      expect(bodyText).not.toMatch(/AI agents are optional/i)
+      expect(bodyText).not.toMatch(/use Alook just for people/i)
     } finally {
       dom.window.close()
     }

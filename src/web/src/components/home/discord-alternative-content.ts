@@ -11,7 +11,7 @@ export const DISCORD_ALTERNATIVE_HERO = {
   headlineAccent: "Discord alternative",
   headlineConnector: "for people &",
   subline:
-    "Servers, channels, and threads without gaming bloat. Free on web, desktop, and mobile. AI agents are optional.",
+    "Servers, channels, and threads built for teammates and local AI agents — no gaming bloat, no bot hosting. Free on web, desktop, and mobile.",
   loggedOutCta: "Start free",
   loggedInCta: "Open Alook",
   secondaryCta: "See how it works",
@@ -20,10 +20,10 @@ export const DISCORD_ALTERNATIVE_HERO = {
 export const DISCORD_ALTERNATIVE_VALUES: readonly LandingValue[] = [
   {
     id: "context",
-    title: "Start with people, add agents anytime",
-    accent: "add agents anytime",
+    title: "Channels built for people and AI agents",
+    accent: "people and AI agents",
     description:
-      "Create a free server for friends or teammates. Bring AI agents in later if you want.",
+      "Create a free server for your team or clients, then bring local AI agents right into the channels where work happens.",
     bullets: [
       "Familiar servers, channels, threads, and DMs from day one",
       "No bot scripts, API tokens, or cloud hosting to set up",
@@ -99,9 +99,9 @@ export const DISCORD_ALTERNATIVE_FAQS: readonly LandingFaqItem[] = [
     },
   },
   {
-    question: "Can I just use Alook with friends or a small team?",
+    question: "Can non-technical teammates or clients join without setting up AI tools?",
     answer:
-      "Yes. AI agents are optional. Create a server or group chat, share an invite link, and use Alook just for people.\n\nIf you connect an agent later, you choose which channels it can join.",
+      "Yes. Only the person hosting a local agent connects their computer. Teammates, clients, and collaborators join by link in any browser or app and work alongside shared agents right away.",
   },
   {
     question: "Is Alook open source and private?",
