@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
 const mockGetMember = vi.fn()
+const mockGetServer = vi.fn()
 const mockListMemberUserIds = vi.fn()
 const mockUpdateServer = vi.fn()
 const mockDeleteServerWithMedia = vi.fn()
@@ -20,7 +21,7 @@ vi.mock("@/lib/db", async () => (await import("@/test/api-route-harness")).mockR
 
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityMember: { getMember: (...a: unknown[]) => mockGetMember(...a), listMemberUserIds: (...a: unknown[]) => mockListMemberUserIds(...a) },
-  communityServer: { updateServer: (...a: unknown[]) => mockUpdateServer(...a) },
+  communityServer: { getServer: (...a: unknown[]) => mockGetServer(...a), updateServer: (...a: unknown[]) => mockUpdateServer(...a) },
   communityDeleteMedia: { deleteServerWithMedia: (...a: unknown[]) => mockDeleteServerWithMedia(...a) },
 }))
 
@@ -75,6 +76,13 @@ describe("PATCH /api/community/servers/[id]", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGetMember.mockResolvedValue({ id: "mem_1", userId: "u1", role: "owner" })
+    mockGetServer.mockResolvedValue({
+      id: "s1",
+      ownerId: "u1",
+      invitePolicy: "everyone",
+      privateChannelCreatePolicy: "everyone",
+      defaultNotificationLevel: "all",
+    })
     mockFanOut.mockResolvedValue(undefined)
   })
 

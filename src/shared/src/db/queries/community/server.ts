@@ -142,7 +142,13 @@ export async function getServer(db: Database, serverId: string) {
 export async function updateServer(
   db: Database,
   serverId: string,
-  data: { name?: string; description?: string }
+  data: {
+    name?: string;
+    description?: string;
+    invitePolicy?: string;
+    privateChannelCreatePolicy?: string;
+    defaultNotificationLevel?: string;
+  }
 ) {
   const rows = await db
     .update(communityServer)
@@ -150,6 +156,112 @@ export async function updateServer(
     .where(eq(communityServer.id, serverId))
     .returning();
   return rows[0] ?? null;
+}
+
+export type TransferServerOwnershipResult =
+  | {
+      ok: true;
+      server: typeof communityServer.$inferSelect;
+      oldOwnerMember: { id: string; userId: string; role: string | null };
+      newOwnerMember: { id: string; userId: string; role: string | null };
+    }
+  | {
+      ok: false;
+      reason: "not_found" | "not_owner" | "same_user" | "target_not_member" | "target_is_bot";
+    };
+
+export async function transferServerOwnership(
+  db: Database,
+  input: { serverId: string; currentOwnerId: string; targetUserId: string },
+): Promise<TransferServerOwnershipResult> {
+  if (input.targetUserId === input.currentOwnerId) {
+    return { ok: false, reason: "same_user" };
+  }
+  const [serverRow, targetRows] = await Promise.all([
+    getServer(db, input.serverId),
+    db
+      .select({
+        memberId: communityServerMember.id,
+        userId: communityServerMember.userId,
+        role: communityServerMember.role,
+        isBot: user.isBot,
+      })
+      .from(communityServerMember)
+      .innerJoin(user, eq(user.id, communityServerMember.userId))
+      .where(
+        and(
+          eq(communityServerMember.serverId, input.serverId),
+          eq(communityServerMember.userId, input.targetUserId),
+          isNull(user.deletedAt),
+        ),
+      )
+      .limit(1),
+  ]);
+  if (!serverRow) return { ok: false, reason: "not_found" };
+  if (serverRow.ownerId !== input.currentOwnerId) return { ok: false, reason: "not_owner" };
+  const target = targetRows[0];
+  if (!target) return { ok: false, reason: "target_not_member" };
+  if (target.isBot) return { ok: false, reason: "target_is_bot" };
+
+  // Atomic CAS on owner_id first so concurrent transfer requests cannot split-brain roles.
+  const updatedServers = await db
+    .update(communityServer)
+    .set({ ownerId: input.targetUserId })
+    .where(
+      and(
+        eq(communityServer.id, input.serverId),
+        eq(communityServer.ownerId, input.currentOwnerId),
+      ),
+    )
+    .returning();
+  const updatedServer = updatedServers[0];
+  if (!updatedServer) return { ok: false, reason: "not_owner" };
+
+  const [newOwnerRows, oldOwnerRows] = (await db.batch([
+    db
+      .update(communityServerMember)
+      .set({ role: "owner" })
+      .where(
+        and(
+          eq(communityServerMember.serverId, input.serverId),
+          eq(communityServerMember.userId, input.targetUserId),
+        ),
+      )
+      .returning({
+        id: communityServerMember.id,
+        userId: communityServerMember.userId,
+        role: communityServerMember.role,
+      }),
+    db
+      .update(communityServerMember)
+      .set({ role: "admin" })
+      .where(
+        and(
+          eq(communityServerMember.serverId, input.serverId),
+          eq(communityServerMember.userId, input.currentOwnerId),
+        ),
+      )
+      .returning({
+        id: communityServerMember.id,
+        userId: communityServerMember.userId,
+        role: communityServerMember.role,
+      }),
+  ] as any)) as [
+    Array<{ id: string; userId: string; role: string | null }>,
+    Array<{ id: string; userId: string; role: string | null }>,
+  ];
+
+  const newOwnerMember = newOwnerRows[0];
+  const oldOwnerMember = oldOwnerRows[0];
+  if (!newOwnerMember || !oldOwnerMember) {
+    return { ok: false, reason: "target_not_member" };
+  }
+  return {
+    ok: true,
+    server: updatedServer,
+    oldOwnerMember,
+    newOwnerMember,
+  };
 }
 
 export async function updateServerIconIfCurrent(
@@ -232,6 +344,9 @@ export async function listUserServers(db: Database, userId: string) {
       icon: communityServer.icon,
       official: communityServer.official,
       ownerId: communityServer.ownerId,
+      invitePolicy: communityServer.invitePolicy,
+      privateChannelCreatePolicy: communityServer.privateChannelCreatePolicy,
+      defaultNotificationLevel: communityServer.defaultNotificationLevel,
       createdAt: communityServer.createdAt,
       role: communityServerMember.role,
       memberId: communityServerMember.id,
@@ -271,6 +386,9 @@ export async function listUserServerSummariesByIds(
         icon: communityServer.icon,
         official: communityServer.official,
         ownerId: communityServer.ownerId,
+        invitePolicy: communityServer.invitePolicy,
+        privateChannelCreatePolicy: communityServer.privateChannelCreatePolicy,
+        defaultNotificationLevel: communityServer.defaultNotificationLevel,
         createdAt: communityServer.createdAt,
         role: communityServerMember.role,
         memberId: communityServerMember.id,

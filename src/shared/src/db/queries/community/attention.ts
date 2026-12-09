@@ -50,7 +50,7 @@ export async function getAccountAttentionProjection(
   const [visibleTopLevelChannels, { dmChannelIds: readableDmChannelIds, groupDmChannelIds }, notificationSettings] = await Promise.all([
     listVisibleTopLevelChannelsForUser(db, userId),
     listReadableDmAndGroupDmChannelIds(db, userId),
-    loadUserNotificationSettingLookup(db, userId),
+    loadUserNotificationSettingLookup(db, userId, { includeServerDefaults: true }),
   ])
   const visibleTopLevelIds = visibleTopLevelChannels.map((channel) => channel.id)
   const readableDmIdSet = new Set(readableDmChannelIds)

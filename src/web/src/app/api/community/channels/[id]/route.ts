@@ -7,6 +7,8 @@ import { getDb, getPrimaryDb } from "@/lib/db"
 import {
   queries,
   canManageServer,
+  evaluateChannelCapability,
+  isChannelPostingPolicy,
   isForum,
   isGroupDm,
   isThread,
@@ -15,9 +17,10 @@ import {
   MAX_CHANNEL_TOPIC_LENGTH,
   WS_EVENTS,
   slugify,
+  type ChannelPostingPolicy,
 } from "@alook/shared"
 import { broadcastDeliveriesSafe, fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
-import { requireChannelAccess, requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
+import { canCommunicateInServerChannel, requireChannelAccess, requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 import { writeCommunityChannelRead } from "@/lib/community/server/read-contract.server"
 import { parseGroupDmName, postGroupDmSystemMessage } from "@/lib/community/server/group-dm.server"
 
@@ -32,10 +35,15 @@ export const GET = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     : await queries.communityChannel.getChannelForMember(db, channelId, ctx.userId)
   if (!channel) return writeError("not found", 404)
   const readable = !channel.archived
-  const communicable = readable && (auth.value.surface !== "dm"
-    || await queries.communityFriendship.areFriends(db, ctx.userId, auth.value.dm.otherUserId))
+  const communicable = readable && (
+    auth.value.surface === "dm"
+      ? await queries.communityFriendship.areFriends(db, ctx.userId, auth.value.dm.otherUserId)
+      : auth.value.surface === "channel" && channel.serverId
+        ? await canCommunicateInServerChannel(db, channel, ctx.userId)
+        : true
+  )
   return writeCommunityChannelRead(channelId, channel, { canRead: readable, canSend: communicable,
-    canCreateDiscussion: readable && !channel.parentChannelId && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm") })
+    canCreateDiscussion: communicable && !channel.parentChannelId && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm") })
 })
 
 export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
@@ -50,10 +58,20 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
   if (!access.value.canManage) return writeError("forbidden", 403)
 
   const isGroup = isGroupDm(channel.type)
-  const [body, bodyErr] = await parseJsonBody<{ name?: unknown; topic?: string; categoryId?: string | null }>(req)
+  const [body, bodyErr] = await parseJsonBody<{
+    name?: unknown
+    topic?: string
+    categoryId?: string | null
+    postingPolicy?: unknown
+  }>(req)
   if (bodyErr) return bodyErr
 
-  const changes: { name?: string | null; topic?: string; categoryId?: string | null } = {}
+  const changes: {
+    name?: string | null
+    topic?: string
+    categoryId?: string | null
+    postingPolicy?: ChannelPostingPolicy
+  } = {}
   if (body.name !== undefined) {
     if (isGroup) {
       const parsedName = parseGroupDmName(body.name)
@@ -99,6 +117,26 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
       return writeError("Can't move a channel across a public/private boundary", 400)
     }
     changes.categoryId = body.categoryId
+  }
+  if (body.postingPolicy !== undefined) {
+    if (isGroup || isThread(channel.type) || !channel.serverId || channel.parentChannelId) {
+      return writeError("postingPolicy is only supported on top-level server channels", 400)
+    }
+    if (!isChannelPostingPolicy(body.postingPolicy)) {
+      return writeError("postingPolicy must be 'everyone' or 'admins_only'", 400)
+    }
+    const canManagePolicy = evaluateChannelCapability(
+      { userId: ctx.userId, role: access.value.member.role },
+      "channel.manage_posting_policy",
+      {
+        isPrivate: access.value.isPrivate,
+        isCreator: access.value.isCreator,
+        isChannelMember: true,
+        postingPolicy: channel.postingPolicy,
+      },
+    )
+    if (!canManagePolicy) return writeError("admin permission required", 403)
+    changes.postingPolicy = body.postingPolicy
   }
 
   if (Object.keys(changes).length === 0) {

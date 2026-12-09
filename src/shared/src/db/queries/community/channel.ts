@@ -36,6 +36,7 @@ export const CHANNEL_COLUMNS = {
   creatorId: communityChannel.creatorId,
   messageCount: communityChannel.messageCount,
   archived: communityChannel.archived,
+  postingPolicy: communityChannel.postingPolicy,
   parentMessageId: communityChannel.parentMessageId,
   lastMessageAt: communityChannel.lastMessageAt,
   createdAt: communityChannel.createdAt,
@@ -257,6 +258,7 @@ export async function updateChannel(
     topic?: string;
     categoryId?: string | null;
     archived?: number;
+    postingPolicy?: string;
     lastMessageAt?: string;
     messageCount?: number;
   }
@@ -861,16 +863,19 @@ export async function deleteChannelMemberAndChildParticipants(
   db: Database,
   channelId: string,
   userId: string,
-  opts?: { requireSurvivingHuman?: boolean },
+  opts?: { requireSurvivingHuman?: boolean; extraBotUserIds?: string[] },
 ): Promise<
   | {
       status: "removed";
       removed: typeof communityChannelMember.$inferSelect | { id: string; creatorId: string | null };
       removedFollows: Array<{ botId: string; channelId: string; serverId: string | null }>;
+      removedBotUserIds?: string[];
     }
   | { status: "last-human" }
   | { status: "not-found" }
 > {
+  const extraBotUserIds = [...new Set((opts?.extraBotUserIds ?? []).filter((id) => id && id !== userId))];
+  const removedUserIds = [userId, ...extraBotUserIds];
   const requireSurvivingHuman = opts?.requireSurvivingHuman === true;
   const survivingHumanGuard = requireSurvivingHuman
     ? sql<boolean>`(
@@ -912,7 +917,7 @@ export async function deleteChannelMemberAndChildParticipants(
   const handoffCreators = buildCreatorHandoffStatement(
     db,
     { kind: "channel-tree", channelId },
-    [userId],
+    removedUserIds,
     survivingHumanGuard,
   );
   const removeAccess = db
@@ -920,7 +925,9 @@ export async function deleteChannelMemberAndChildParticipants(
     .where(
       and(
         eq(communityChannelMember.channelId, channelId),
-        eq(communityChannelMember.userId, userId),
+        extraBotUserIds.length > 0
+          ? inArray(communityChannelMember.userId, jsonTextSet(db, removedUserIds))
+          : eq(communityChannelMember.userId, userId),
         eq(communityChannelMember.relation, "access"),
         ...(survivingHumanGuard ? [survivingHumanGuard] : []),
       ),
@@ -935,7 +942,9 @@ export async function deleteChannelMemberAndChildParticipants(
     .where(
       and(
         inArray(communityChannelMember.channelId, childIds),
-        eq(communityChannelMember.userId, userId),
+        extraBotUserIds.length > 0
+          ? inArray(communityChannelMember.userId, jsonTextSet(db, removedUserIds))
+          : eq(communityChannelMember.userId, userId),
         eq(communityChannelMember.relation, "notify"),
         ...(survivingHumanGuard ? [survivingHumanGuard] : []),
       ),
@@ -944,7 +953,9 @@ export async function deleteChannelMemberAndChildParticipants(
     .delete(communityMessageMark)
     .where(
       and(
-        eq(communityMessageMark.userId, userId),
+        extraBotUserIds.length > 0
+          ? inArray(communityMessageMark.userId, jsonTextSet(db, removedUserIds))
+          : eq(communityMessageMark.userId, userId),
         or(
           eq(communityMessageMark.channelId, channelId),
           inArray(communityMessageMark.channelId, childIds),
@@ -956,7 +967,9 @@ export async function deleteChannelMemberAndChildParticipants(
     .delete(communityBotChannelFollow)
     .where(
       and(
-        eq(communityBotChannelFollow.botId, userId),
+        extraBotUserIds.length > 0
+          ? inArray(communityBotChannelFollow.botId, jsonTextSet(db, removedUserIds))
+          : eq(communityBotChannelFollow.botId, userId),
         or(
           eq(communityBotChannelFollow.channelId, channelId),
           inArray(communityBotChannelFollow.channelId, childIds),
@@ -1004,7 +1017,10 @@ export async function deleteChannelMemberAndChildParticipants(
     removeChannelBotFollows,
     ...(stillMemberOrCreator ? [stillMemberOrCreator] : []),
   ] as any)) as any[];
-  const removed = (results[1] as Array<typeof communityChannelMember.$inferSelect>)[0]
+  const removedAccessRows = (results[1] as Array<typeof communityChannelMember.$inferSelect>) ?? [];
+  const removed = (extraBotUserIds.length > 0
+    ? removedAccessRows.find((row) => row.userId === userId)
+    : removedAccessRows[0])
     ?? (results[0] as Array<{ id: string; creatorId: string | null }>)[0]
     ?? null;
   if (removed) {
@@ -1013,7 +1029,15 @@ export async function deleteChannelMemberAndChildParticipants(
       channelId: string;
       serverId: string | null;
     }>) ?? [];
-    return { status: "removed", removed, removedFollows };
+    const removedBotUserIds = removedAccessRows
+      .filter((row) => row.userId !== userId)
+      .map((row) => row.userId);
+    return {
+      status: "removed",
+      removed,
+      removedFollows,
+      ...(extraBotUserIds.length > 0 ? { removedBotUserIds } : {}),
+    };
   }
   if (stillMemberOrCreator && (results[5] as Array<{ id: string }>).length > 0) {
     return { status: "last-human" };

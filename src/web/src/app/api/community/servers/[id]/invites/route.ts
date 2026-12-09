@@ -16,7 +16,7 @@ import {
 } from "@alook/shared"
 import type { CommunityInviteCreate } from "@alook/shared"
 import { fanOutToServerMembers } from "@/lib/community/server/fanout.server"
-import { requireServerMember } from "@/lib/community/server/permissions.server"
+import { requireServerCapability, requireServerMember } from "@/lib/community/server/permissions.server"
 
 export const GET = withAuth(humanAuthPolicy, async (_req, ctx) => {
   const serverId = ctx.params?.id
@@ -46,9 +46,7 @@ export const POST = withAuth(humanAuthPolicy, async (req, ctx) => {
     },
     async () => {
       const db = getPrimaryDb(ctx.env.DB)
-      // Any member can create an invite. Growth is bounded by
-      // MAX_ACTIVE_INVITES_PER_SERVER + expiry + maxUses, not by role.
-      const auth = await requireServerMember(db, serverId, ctx.userId)
+      const auth = await requireServerCapability(db, serverId, ctx.userId, "server.create_invite")
       if (!auth.ok) return writeError(auth.error, auth.status)
 
       let body: { maxUses?: number; expiresAt?: string } = {}

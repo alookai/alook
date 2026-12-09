@@ -1,15 +1,17 @@
 import { channelReadableSql } from "./channel";
-import { eq, and, or, isNull, isNotNull, exists, sql } from "drizzle-orm";
+import { eq, and, asc, gt, or, isNull, isNotNull, exists, notExists, sql } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
 import { nanoid } from "nanoid";
-import { communityNotificationSetting, communityChannel } from "../../community-schema"
+import { communityNotificationSetting, communityChannel, communityServerMember } from "../../community-schema"
+import { user } from "../../schema";
 import type { Database } from "../..";
 import {
   accountReadStateRevisionBuilder,
   advanceReadStateRevisionWhenBuilder,
 } from "./read-state";
+import { advanceReadStateRevisionsForUsersBuilder } from "./read-state-revision";
 import type { NotificationLevelValue } from "../../../constants/community";
-import { currentEffectiveLevelSql } from "./notification-eligibility";
+import { currentEffectiveLevelSql, serverDefaultLevelForHumanSql } from "./notification-eligibility";
 
 
 export function policyAllows(
@@ -71,6 +73,7 @@ type MutationScope =
 
 type SettingChange =
   | { kind: "set-server"; id: string; level: string }
+  | { kind: "remove-server"; id: string }
   | { kind: "set-channel"; id: string; level: string }
   | { kind: "remove-channel"; id: string };
 
@@ -119,6 +122,15 @@ function nextEffectiveLevelSql(userId: string, change: SettingChange) {
     )`;
   }
 
+  if (change.kind === "remove-server") {
+    return sql<NotificationLevelValue>`coalesce(
+      ${settingLevelForChannelSql(userId, communityChannel.id)},
+      ${settingLevelForChannelSql(userId, communityChannel.parentChannelId)},
+      ${serverDefaultLevelForHumanSql(userId, communityChannel.serverId)},
+      'all'
+    )`;
+  }
+
   if (change.kind === "set-channel") {
     return sql<NotificationLevelValue>`case
       when ${communityChannel.id} = ${change.id} then ${change.level}
@@ -145,6 +157,7 @@ function nextEffectiveLevelSql(userId: string, change: SettingChange) {
       sql`${communityChannel.parentChannelId} <> ${change.id}`,
     )},
     ${serverLevelSql(userId)},
+    ${serverDefaultLevelForHumanSql(userId, communityChannel.serverId)},
     'all'
   )`;
 }
@@ -154,7 +167,7 @@ function effectivePolicyChangesCondition(
   userId: string,
   change: SettingChange,
 ) {
-  const scope: MutationScope = change.kind === "set-server"
+  const scope: MutationScope = change.kind === "set-server" || change.kind === "remove-server"
     ? { kind: "server", id: change.id }
     : { kind: "channel", id: change.id };
   const channelSql = {
@@ -318,4 +331,93 @@ export async function removeChannelOverride(
     data.actorKind,
   );
   return { setting: existingRows[0] ?? null, readStateRevision };
+}
+
+export async function removeServerOverride(
+  db: Database,
+  data: { userId: string; serverId: string; actorKind: "human" | "bot" },
+) {
+  const existingRows = await db
+    .select()
+    .from(communityNotificationSetting)
+    .where(
+      and(
+        eq(communityNotificationSetting.userId, data.userId),
+        eq(communityNotificationSetting.serverId, data.serverId),
+        isNull(communityNotificationSetting.channelId),
+      ),
+    )
+    .limit(1);
+
+  const mutation = db
+    .delete(communityNotificationSetting)
+    .where(
+      and(
+        eq(communityNotificationSetting.userId, data.userId),
+        eq(communityNotificationSetting.serverId, data.serverId),
+        isNull(communityNotificationSetting.channelId),
+      ),
+    );
+
+  const readStateRevision = await applySettingMutation(
+    db,
+    data.userId,
+    { kind: "remove-server", id: data.serverId },
+    mutation,
+    data.actorKind,
+  );
+  return { setting: existingRows[0] ?? null, readStateRevision };
+}
+
+const SERVER_DEFAULT_REVISION_BATCH_SIZE = 100;
+
+export async function advanceReadStateRevisionsForServerDefaultNotificationChange(
+  db: Database,
+  serverId: string,
+): Promise<Array<{ userId: string; revision: number }>> {
+  const revisions: Array<{ userId: string; revision: number }> = [];
+  let cursorUserId: string | null = null;
+
+  for (;;) {
+    const rows = await db
+      .select({ userId: communityServerMember.userId })
+      .from(communityServerMember)
+      .crossJoin(user)
+      .where(
+        and(
+          eq(communityServerMember.serverId, serverId),
+          ...(cursorUserId ? [gt(communityServerMember.userId, cursorUserId)] : []),
+          eq(user.id, communityServerMember.userId),
+          sql`+${user.isBot} = 0`,
+          sql`+${user.deletedAt} IS NULL`,
+          notExists(
+            db
+              .select({ id: communityNotificationSetting.id })
+              .from(communityNotificationSetting)
+              .where(
+                and(
+                  eq(communityNotificationSetting.userId, communityServerMember.userId),
+                  eq(communityNotificationSetting.serverId, serverId),
+                  isNull(communityNotificationSetting.channelId),
+                ),
+              ),
+          ),
+        ),
+      )
+      .orderBy(asc(communityServerMember.userId))
+      .limit(SERVER_DEFAULT_REVISION_BATCH_SIZE);
+
+    if (rows.length === 0) break;
+    const batchUserIds = rows.map((row) => row.userId);
+    const updated = await advanceReadStateRevisionsForUsersBuilder(
+      db,
+      batchUserIds,
+      sql<boolean>`1 = 1`,
+    );
+    revisions.push(...updated);
+    if (rows.length < SERVER_DEFAULT_REVISION_BATCH_SIZE) break;
+    cursorUserId = batchUserIds[batchUserIds.length - 1]!;
+  }
+
+  return revisions;
 }

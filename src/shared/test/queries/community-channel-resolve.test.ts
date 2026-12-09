@@ -25,7 +25,8 @@ describe("resolveChannelByNameForMember — native SQLite scope", () => {
         parent_channel_id TEXT, creator_id TEXT NOT NULL DEFAULT 'u_1',
         message_count INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
         parent_message_id TEXT, last_message_at TEXT,
-        created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z'
+        created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
+        posting_policy TEXT NOT NULL DEFAULT 'everyone'
       );
       CREATE TABLE community_message (id TEXT PRIMARY KEY, channel_id TEXT NOT NULL);
       INSERT INTO user VALUES ('u_1'), ('u_2'), ('u_peer'), ('u_none');
@@ -93,6 +94,7 @@ describe("resolveChannelByNameForMember — native SQLite scope", () => {
       parentMessageId: null,
       lastMessageAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
+      postingPolicy: "everyone",
     }]);
   });
 });

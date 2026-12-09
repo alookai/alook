@@ -10,6 +10,7 @@ const mockAddMember = vi.fn()
 const mockListMembersPaginated = vi.fn()
 const mockSearchMembers = vi.fn()
 const mockCountMembers = vi.fn()
+const mockFindRestrictedBotsForPrivateChannelAdd = vi.fn(async () => new Set<string>())
 const mockResolveChannelAccessContext = vi.fn()
 const mockGetBotOwnedBy = vi.fn()
 const mockIsBotOnline = vi.fn()
@@ -45,6 +46,7 @@ vi.mock("@alook/shared", async () => {
         listMembersPaginated: (...a: unknown[]) => mockListMembersPaginated(...a),
         searchMembers: (...a: unknown[]) => mockSearchMembers(...a),
         countMembers: (...a: unknown[]) => mockCountMembers(...a),
+        findRestrictedBotsForPrivateChannelAdd: (...a: unknown[]) => mockFindRestrictedBotsForPrivateChannelAdd(...a),
       },
     },
   }

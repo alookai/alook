@@ -170,6 +170,18 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   const targetMember = await queries.communityMember.getMember(db, channel.serverId, targetUserId)
   if (!targetMember) return writeError("user is not a member of this server", 400)
 
+  if (channel.serverId) {
+    const restrictedBots = await queries.communityMember.findRestrictedBotsForPrivateChannelAdd(db, {
+      serverId: channel.serverId,
+      channelId,
+      channelCreatorId: channel.creatorId,
+      candidateUserIds: [targetUserId],
+    })
+    if (restrictedBots.has(targetUserId)) {
+      return writeError("This bot's owner only allows adding it to private channels they are in", 403)
+    }
+  }
+
   await queries.communityChannel.createChannelMember(db, {
     channelId,
     userId: targetUserId,

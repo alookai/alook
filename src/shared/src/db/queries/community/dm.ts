@@ -102,6 +102,7 @@ export async function createOrGetDM(
       parentMessageId: sql`NULL`.as("parent_message_id"),
       lastMessageAt: sql`NULL`.as("last_message_at"),
       createdAt: sql<string>`${now}`.as("created_at"),
+      postingPolicy: sql<string>`'everyone'`.as("posting_policy"),
     }).from(sql`(SELECT 1)`)
       .where(notExists(dmChannelQuery(db, data.userId1, data.userId2)))
   ).returning();

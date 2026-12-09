@@ -573,3 +573,26 @@ export async function handleBotSend(
     ...(localWakes ? { localWakes } : {}),
   })
 }
+
+export async function postChannelSystemMessage(
+  db: ReturnType<typeof getDb>,
+  params: {
+    channelId: string
+    serverId: string
+    authorId: string
+    authorKind?: "human" | "bot"
+    content: string
+  },
+): Promise<{ createdAt: string; content: string } | null> {
+  const res = await createCommunityMessage({
+    db,
+    authorId: params.authorId,
+    authorKind: params.authorKind ?? "human",
+    target: { kind: "channel", channelId: params.channelId, serverId: params.serverId },
+    type: "system",
+    body: { content: params.content },
+    source: "web",
+  })
+  if (!res.ok) return null
+  return { createdAt: res.row.createdAt, content: params.content }
+}

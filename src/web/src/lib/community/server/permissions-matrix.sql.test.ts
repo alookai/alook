@@ -1,0 +1,460 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { NextRequest } from "next/server"
+import { createCommunitySqliteDb } from "@/test/community-sqlite-db"
+import { queries } from "@alook/shared"
+
+const state = vi.hoisted(() => ({
+  db: null as unknown,
+  actor: { kind: "human" as "human" | "bot", userId: "u_owner", email: "owner@example.test" },
+  fanOutServer: vi.fn(async () => {}),
+  fanOutChannel: vi.fn(async () => {}),
+  fanOutUsers: vi.fn(async () => {}),
+  broadcastUser: vi.fn(async () => {}),
+  broadcastDeliveries: vi.fn(async () => {}),
+}))
+
+vi.mock("@opennextjs/cloudflare", () => ({
+  getCloudflareContext: async () => ({
+    env: { DB: {}, COMMUNITY_MEDIA: { delete: vi.fn() } },
+    ctx: { waitUntil: vi.fn() },
+  }),
+}))
+
+vi.mock("@/lib/db", () => ({
+  getDb: () => state.db,
+  getPrimaryDb: () => state.db,
+}))
+
+vi.mock("@/lib/community/server/fanout.server", () => ({
+  fanOutToServerMembers: (...a: unknown[]) => state.fanOutServer(...a),
+  fanOutToChannel: (...a: unknown[]) => state.fanOutChannel(...a),
+  fanOutToUsers: (...a: unknown[]) => state.fanOutUsers(...a),
+  broadcastToUserSafe: (...a: unknown[]) => state.broadcastUser(...a),
+  broadcastDeliveriesSafe: (...a: unknown[]) => state.broadcastDeliveries(...a),
+}))
+
+vi.mock("@/lib/middleware/auth", () => ({
+  humanAuthPolicy: {
+    resolve: async () => ({
+      context: {
+        env: { DB: {}, COMMUNITY_MEDIA: { delete: vi.fn() } },
+        userId: state.actor.userId,
+        email: state.actor.email,
+      },
+    }),
+  },
+}))
+
+vi.mock("@/lib/middleware/community-actor", () => ({
+  communityActorPolicy: () => ({
+    resolve: async () => ({
+      context: {
+        env: { DB: {} },
+        actor: state.actor,
+      },
+    }),
+  }),
+  rejectBot: (actor: { kind: string }) => {
+    if (actor.kind === "bot") {
+      return Response.json({ error: "forbidden: not available to bots" }, { status: 403 })
+    }
+    return null
+  },
+}))
+
+vi.mock("@/lib/middleware/idempotency", () => ({
+  withIdempotency: async (_req: unknown, _opts: unknown, handler: () => Promise<Response>) => handler(),
+}))
+
+vi.mock("@/lib/community/server/message-dispatcher.server", () => ({
+  dispatchCommittedMessage: vi.fn(async () => ({ localWakes: [] })),
+}))
+
+vi.mock("@/lib/community/social/member-presence", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/community/social/member-presence")>(
+    "@/lib/community/social/member-presence",
+  )
+  return {
+    ...actual,
+    fetchOnlineUserIds: vi.fn(async () => new Set<string>()),
+  }
+})
+
+import { PATCH as patchServer } from "@/app/api/community/servers/[id]/route"
+import { POST as createInvite } from "@/app/api/community/servers/[id]/invites/route"
+import { POST as transferOwnership } from "@/app/api/community/servers/[id]/transfer-ownership/route"
+import { GET as getMyPreferences, PATCH as patchMyPreferences } from "@/app/api/community/servers/[id]/my-preferences/route"
+import { GET as listServerMembers } from "@/app/api/community/servers/[id]/members/route"
+import { POST as createChannel } from "@/app/api/community/channels/route"
+import { GET as getChannel, PATCH as patchChannel } from "@/app/api/community/channels/[id]/route"
+import { POST as addChannelMember } from "@/app/api/community/channels/[id]/members/route"
+import { DELETE as removeChannelMember } from "@/app/api/community/channels/[id]/members/[userId]/route"
+import { POST as postMessage } from "@/app/api/community/channels/[id]/messages/route"
+import { PUT as putServerNotif, DELETE as deleteServerNotif } from "@/app/api/community/users/me/notifications/server/[id]/route"
+import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
+
+function jsonReq(url: string, method: string, body?: unknown) {
+  return new NextRequest(`https://app.example.test${url}`, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  })
+}
+
+function asHuman(userId: string) {
+  state.actor = { kind: "human", userId, email: `${userId}@example.test` }
+}
+
+function asBot(userId: string) {
+  state.actor = { kind: "bot", userId, email: `${userId}@example.test` }
+}
+
+describe("server permissions system contract matrix (real SQLite)", () => {
+  let fixture: ReturnType<typeof createCommunitySqliteDb>
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    fixture = createCommunitySqliteDb()
+    state.db = fixture.db
+
+    fixture.sqlite.exec(`
+      INSERT INTO user (id, name, email, discriminator, isBot, ownerUserId, avatarVersion) VALUES
+        ('u_owner', 'Owner', 'owner@t.test', '0001', 0, NULL, 0),
+        ('u_admin', 'Admin', 'admin@t.test', '0002', 0, NULL, 0),
+        ('u_member', 'Member', 'member@t.test', '0003', 0, NULL, 0),
+        ('u_botowner', 'BotOwner', 'botowner@t.test', '0004', 0, NULL, 0),
+        ('u_outsider', 'Outsider', 'outsider@t.test', '0005', 0, NULL, 0),
+        ('b_owned', 'OwnedBot', 'bot@t.test', '9001', 1, 'u_botowner', 0);
+
+      INSERT INTO community_server (id, name, discriminator, description, owner_id, created_at) VALUES
+        ('s1', 'alook', '5620', '', 'u_owner', '2026-10-01T00:00:00.000Z');
+
+      INSERT INTO community_server_member (id, server_id, user_id, role, joined_at) VALUES
+        ('sm_owner', 's1', 'u_owner', 'owner', '2026-10-01T00:00:00.000Z'),
+        ('sm_admin', 's1', 'u_admin', 'admin', '2026-10-01T00:00:01.000Z'),
+        ('sm_member', 's1', 'u_member', 'member', '2026-10-01T00:00:02.000Z'),
+        ('sm_botowner', 's1', 'u_botowner', 'member', '2026-10-01T00:00:03.000Z'),
+        ('sm_bot', 's1', 'b_owned', 'member', '2026-10-01T00:00:04.000Z');
+
+      INSERT INTO community_category (id, server_id, name, position, private, creator_id) VALUES
+        ('cat_pub', 's1', 'Public', 0, 0, 'u_owner'),
+        ('cat_priv', 's1', 'Private', 1, 1, 'u_owner');
+
+      INSERT INTO community_channel (id, server_id, category_id, name, type, position, creator_id, created_at) VALUES
+        ('ch_pub', 's1', 'cat_pub', 'announcements', 'text', 0, 'u_owner', '2026-10-01T00:00:00.000Z'),
+        ('ch_priv', 's1', 'cat_priv', 'secret', 'text', 0, 'u_member', '2026-10-01T00:00:00.000Z');
+
+      INSERT INTO community_channel_member (id, channel_id, user_id, relation, source, added_by, added_at, has_unread) VALUES
+        ('cm_member', 'ch_priv', 'u_member', 'access', 'added', 'u_member', '2026-10-01T00:00:00.000Z', 0);
+
+      INSERT INTO community_message_seq (channel_id, next_seq) VALUES
+        ('ch_pub', 1),
+        ('ch_priv', 0);
+      INSERT INTO community_message (id, author_id, content, type, channel_id, seq, created_at) VALUES
+        ('m_pub_1', 'u_owner', 'Welcome', 'default', 'ch_pub', 1, '2026-10-01T00:01:00.000Z');
+      INSERT INTO community_channel (id, server_id, name, type, parent_channel_id, parent_message_id, creator_id, created_at) VALUES
+        ('th_pub_1', 's1', 'Welcome thread', 'thread', 'ch_pub', 'm_pub_1', 'u_owner', '2026-10-01T00:02:00.000Z');
+    `)
+  })
+
+  afterEach(() => {
+    fixture.sqlite.close()
+  })
+
+  it("enforces server invitePolicy and privateChannelCreatePolicy across roles", async () => {
+    // Default policy ("everyone") allows regular member to create invites and private channels.
+    asHuman("u_member")
+    expect((await createInvite(jsonReq("/api/community/servers/s1/invites", "POST", {}), { params: { id: "s1" } } as any)).status).toBe(201)
+    expect(
+      (await createChannel(jsonReq("/api/community/channels", "POST", { type: "text", serverId: "s1", categoryId: "cat_priv", name: "m-room" }), {} as any)).status,
+    ).toBe(201)
+    // Public channel creation remains admin-only.
+    expect(
+      (await createChannel(jsonReq("/api/community/channels", "POST", { type: "text", serverId: "s1", categoryId: "cat_pub", name: "m-pub" }), {} as any)).status,
+    ).toBe(403)
+    // Member cannot edit server policies.
+    expect(
+      (await patchServer(jsonReq("/api/community/servers/s1", "PATCH", { invitePolicy: "admins_only" }), { params: { id: "s1" } } as any)).status,
+    ).toBe(403)
+
+    // Admin tightens both policies to admins_only.
+    asHuman("u_admin")
+    const patchRes = await patchServer(
+      jsonReq("/api/community/servers/s1", "PATCH", {
+        invitePolicy: "admins_only",
+        privateChannelCreatePolicy: "admins_only",
+      }),
+      { params: { id: "s1" } } as any,
+    )
+    expect(patchRes.status).toBe(200)
+
+    // Regular member is now blocked; admin & owner remain allowed; outsider blocked.
+    asHuman("u_member")
+    expect((await createInvite(jsonReq("/api/community/servers/s1/invites", "POST", {}), { params: { id: "s1" } } as any)).status).toBe(403)
+    expect(
+      (await createChannel(jsonReq("/api/community/channels", "POST", { type: "text", serverId: "s1", categoryId: "cat_priv", name: "m-room-2" }), {} as any)).status,
+    ).toBe(403)
+
+    asHuman("u_admin")
+    expect((await createInvite(jsonReq("/api/community/servers/s1/invites", "POST", {}), { params: { id: "s1" } } as any)).status).toBe(201)
+    expect(
+      (await createChannel(jsonReq("/api/community/channels", "POST", { type: "text", serverId: "s1", categoryId: "cat_priv", name: "a-room" }), {} as any)).status,
+    ).toBe(201)
+
+    asHuman("u_outsider")
+    expect((await createInvite(jsonReq("/api/community/servers/s1/invites", "POST", {}), { params: { id: "s1" } } as any)).status).toBe(403)
+  })
+
+  it("enforces zero admin bypass on private channels", async () => {
+    asHuman("u_admin")
+    expect((await getChannel(jsonReq("/api/community/channels/ch_priv", "GET"), { params: { id: "ch_priv" } } as any)).status).toBe(403)
+    expect(
+      (await patchChannel(jsonReq("/api/community/channels/ch_priv", "PATCH", { topic: "hijack" }), { params: { id: "ch_priv" } } as any)).status,
+    ).toBe(403)
+    expect(
+      (await addChannelMember(jsonReq("/api/community/channels/ch_priv/members", "POST", { userId: "u_admin" }), { params: { id: "ch_priv" } } as any)).status,
+    ).toBe(403)
+    expect(
+      (await postMessage(jsonReq("/api/community/channels/ch_priv/messages", "POST", { content: "snoop" }), { params: { id: "ch_priv" } } as any)).status,
+    ).toBe(403)
+  })
+
+  it("transfers ownership atomically with CAS and rejects invalid targets/actors", async () => {
+    // Non-owner cannot transfer.
+    asHuman("u_admin")
+    expect(
+      (await transferOwnership(jsonReq("/api/community/servers/s1/transfer-ownership", "POST", { targetUserId: "u_member" }), { params: { id: "s1" } } as any)).status,
+    ).toBe(403)
+
+    // Owner cannot transfer to self, bot, or outsider.
+    asHuman("u_owner")
+    expect(
+      (await transferOwnership(jsonReq("/api/community/servers/s1/transfer-ownership", "POST", { targetUserId: "u_owner" }), { params: { id: "s1" } } as any)).status,
+    ).toBe(400)
+    expect(
+      (await transferOwnership(jsonReq("/api/community/servers/s1/transfer-ownership", "POST", { targetUserId: "b_owned" }), { params: { id: "s1" } } as any)).status,
+    ).toBe(400)
+    expect(
+      (await transferOwnership(jsonReq("/api/community/servers/s1/transfer-ownership", "POST", { targetUserId: "u_outsider" }), { params: { id: "s1" } } as any)).status,
+    ).toBe(400)
+
+    // Valid transfer swaps owner_id and roles (old owner -> admin, target -> owner).
+    const okRes = await transferOwnership(
+      jsonReq("/api/community/servers/s1/transfer-ownership", "POST", { targetUserId: "u_member" }),
+      { params: { id: "s1" } } as any,
+    )
+    expect(okRes.status).toBe(200)
+    const srv = await queries.communityServer.getServer(fixture.db, "s1")
+    expect(srv?.ownerId).toBe("u_member")
+    expect((await queries.communityMember.getMember(fixture.db, "s1", "u_member"))?.role).toBe("owner")
+    expect((await queries.communityMember.getMember(fixture.db, "s1", "u_owner"))?.role).toBe("admin")
+    expect(state.fanOutServer).toHaveBeenCalledWith("s1", expect.objectContaining({ type: "community:server.update", changes: { ownerId: "u_member" } }))
+
+    // Former owner cannot transfer again.
+    expect(
+      (await transferOwnership(jsonReq("/api/community/servers/s1/transfer-ownership", "POST", { targetUserId: "u_admin" }), { params: { id: "s1" } } as any)).status,
+    ).toBe(403)
+  })
+
+  it("enforces read-only posting_policy on top-level channels and child threads while keeping reactions open", async () => {
+    // Non-admin private creator cannot set postingPolicy.
+    asHuman("u_member")
+    expect(
+      (await patchChannel(jsonReq("/api/community/channels/ch_priv", "PATCH", { postingPolicy: "admins_only" }), { params: { id: "ch_priv" } } as any)).status,
+    ).toBe(403)
+
+    // Admin sets announcements channel to read-only.
+    asHuman("u_admin")
+    expect(
+      (await patchChannel(jsonReq("/api/community/channels/ch_pub", "PATCH", { postingPolicy: "admins_only" }), { params: { id: "ch_pub" } } as any)).status,
+    ).toBe(200)
+
+    // Member sees canRead=true, canSend=false, canCreateDiscussion=false; cannot post or start/reply thread; can still pass surface read gate (reactions).
+    asHuman("u_member")
+    const chRead = await getChannel(jsonReq("/api/community/channels/ch_pub", "GET"), { params: { id: "ch_pub" } } as any)
+    expect(chRead.status).toBe(200)
+    expect(await chRead.json()).toMatchObject({
+      channel: { id: "ch_pub", postingPolicy: "admins_only" },
+      access: { canRead: true, canSend: false, canCreateDiscussion: false },
+    })
+    expect(
+      (await postMessage(jsonReq("/api/community/channels/ch_pub/messages", "POST", { content: "hi" }), { params: { id: "ch_pub" } } as any)).status,
+    ).toBe(403)
+    expect(
+      (await postMessage(jsonReq("/api/community/channels/th_pub_1/messages", "POST", { content: "reply" }), { params: { id: "th_pub_1" } } as any)).status,
+    ).toBe(403)
+    expect(
+      (await createChannel(jsonReq("/api/community/channels", "POST", { type: "thread", messageId: "m_pub_1", name: "sub" }), {} as any)).status,
+    ).toBe(403)
+    expect((await requireMessageSurfaceAccess(fixture.db, "ch_pub", "u_member")).ok).toBe(true)
+
+    // Bot (role=member) is also blocked from posting in read-only channel.
+    asBot("b_owned")
+    expect(
+      (await postMessage(
+        jsonReq("/api/community/channels/resolve/messages", "POST", { channel: "/alook#5620/announcements", content: { text: "bot hi" } }),
+        { params: { id: "resolve" } } as any,
+      )).status,
+    ).toBe(403)
+
+    // Admin can still post to top-level channel and reply in child thread.
+    asHuman("u_admin")
+    expect(
+      (await postMessage(jsonReq("/api/community/channels/ch_pub/messages", "POST", { content: "official notice" }), { params: { id: "ch_pub" } } as any)).status,
+    ).toBe(201)
+    expect(
+      (await postMessage(jsonReq("/api/community/channels/th_pub_1/messages", "POST", { content: "admin reply" }), { params: { id: "th_pub_1" } } as any)).status,
+    ).toBe(201)
+  })
+
+  it("enforces per-user bot private-channel privacy, auto-joins owner on toggle-off, and cascades bot removal on owner leave", async () => {
+    // Default is OFF -> member cannot add u_botowner's bot to ch_priv where u_botowner is absent.
+    asHuman("u_member")
+    expect(
+      (await addChannelMember(jsonReq("/api/community/channels/ch_priv/members", "POST", { userId: "b_owned" }), { params: { id: "ch_priv" } } as any)).status,
+    ).toBe(403)
+    // Same gate on private channel creation with initial memberIds.
+    expect(
+      (await createChannel(
+        jsonReq("/api/community/channels", "POST", { type: "text", serverId: "s1", categoryId: "cat_priv", name: "with-bot", memberIds: ["b_owned"] }),
+        {} as any,
+      )).status,
+    ).toBe(403)
+    // Addable member list annotates restricted bot ONLY when excludeChannelId is passed.
+    const addableRes = await listServerMembers(
+      jsonReq("/api/community/servers/s1/members?excludeChannelId=ch_priv&excludeRelation=access", "GET"),
+      { params: { id: "s1" } } as any,
+    )
+    expect(addableRes.status).toBe(200)
+    const addableBody = (await addableRes.json()) as { members: Array<{ userId: string; addRestrictedReason?: string }> }
+    expect(addableBody.members.find((m) => m.userId === "b_owned")?.addRestrictedReason).toBe("owner_not_in_channel")
+    const plainMembersRes = await listServerMembers(jsonReq("/api/community/servers/s1/members", "GET"), { params: { id: "s1" } } as any)
+    const plainBody = (await plainMembersRes.json()) as { members: Array<{ userId: string; addRestrictedReason?: string }> }
+    expect(plainBody.members.find((m) => m.userId === "b_owned")?.addRestrictedReason).toBeUndefined()
+
+    // Bot owner enables allowBotInPrivateWithoutOwner -> member can now add bot.
+    asHuman("u_botowner")
+    const enableRes = await patchMyPreferences(
+      jsonReq("/api/community/servers/s1/my-preferences", "PATCH", { allowBotInPrivateWithoutOwner: true }),
+      { params: { id: "s1" } } as any,
+    )
+    expect(enableRes.status).toBe(200)
+
+    asHuman("u_member")
+    expect(
+      (await addChannelMember(jsonReq("/api/community/channels/ch_priv/members", "POST", { userId: "b_owned" }), { params: { id: "ch_priv" } } as any)).status,
+    ).toBe(201)
+
+    // GET my-preferences surfaces unattended private channel containing owner's bot.
+    asHuman("u_botowner")
+    const prefRes = await getMyPreferences(jsonReq("/api/community/servers/s1/my-preferences", "GET"), { params: { id: "s1" } } as any)
+    expect(prefRes.status).toBe(200)
+    expect(await prefRes.json()).toEqual({
+      serverId: "s1",
+      allowBotInPrivateWithoutOwner: true,
+      unattendedPrivateChannels: [{ channelId: "ch_priv", channelName: "secret", bots: [{ id: "b_owned", name: "OwnedBot" }] }],
+    })
+
+    // Turning OFF auto-joins owner to ch_priv (has_unread=0) and posts a system reminder message (never kicks bot).
+    const disableRes = await patchMyPreferences(
+      jsonReq("/api/community/servers/s1/my-preferences", "PATCH", { allowBotInPrivateWithoutOwner: false }),
+      { params: { id: "s1" } } as any,
+    )
+    expect(disableRes.status).toBe(200)
+    const ownerAccessRow = fixture.sqlite
+      .prepare("SELECT relation, has_unread FROM community_channel_member WHERE channel_id = 'ch_priv' AND user_id = 'u_botowner'")
+      .get() as { relation: string; has_unread: number } | undefined
+    expect(ownerAccessRow).toEqual({ relation: "access", has_unread: 0 })
+    const botStillInChannel = fixture.sqlite
+      .prepare("SELECT relation FROM community_channel_member WHERE channel_id = 'ch_priv' AND user_id = 'b_owned'")
+      .get() as { relation: string } | undefined
+    expect(botStillInChannel).toEqual({ relation: "access" })
+    const joinNotice = fixture.sqlite
+      .prepare("SELECT type, content FROM community_message WHERE channel_id = 'ch_priv' ORDER BY seq DESC LIMIT 1")
+      .get() as { type: string; content: string } | undefined
+    expect(joinNotice?.type).toBe("system")
+    expect(joinNotice?.content).toContain("OwnedBot")
+
+    // Seed a bot follow row, then bot owner leaves ch_priv while switch is OFF -> bot is cascaded out + follow cleared + notice posted.
+    fixture.sqlite.exec(`
+      INSERT INTO community_bot_channel_follow (bot_id, channel_id, server_id, created_at, updated_at)
+      VALUES ('b_owned', 'ch_priv', 's1', '2026-10-01T00:05:00.000Z', '2026-10-01T00:05:00.000Z');
+    `)
+    const leaveRes = await removeChannelMember(
+      jsonReq("/api/community/channels/ch_priv/members/u_botowner", "DELETE"),
+      { params: { id: "ch_priv", userId: "u_botowner" } } as any,
+    )
+    expect(leaveRes.status).toBe(204)
+    expect(
+      fixture.sqlite.prepare("SELECT 1 FROM community_channel_member WHERE channel_id = 'ch_priv' AND user_id = 'b_owned'").get(),
+    ).toBeUndefined()
+    expect(
+      fixture.sqlite.prepare("SELECT 1 FROM community_bot_channel_follow WHERE channel_id = 'ch_priv' AND bot_id = 'b_owned'").get(),
+    ).toBeUndefined()
+    const leaveNotice = fixture.sqlite
+      .prepare("SELECT type, content FROM community_message WHERE channel_id = 'ch_priv' ORDER BY seq DESC LIMIT 1")
+      .get() as { type: string; content: string } | undefined
+    expect(leaveNotice?.type).toBe("system")
+    expect(leaveNotice?.content).toContain("Removed OwnedBot")
+  })
+
+  it("resolves server defaultNotificationLevel for humans only, supports clearing personal override, and advances revisions for unconfigured humans", async () => {
+    // u_member sets an explicit personal server override ("all"); u_botowner has none; b_owned is a bot.
+    asHuman("u_member")
+    expect(
+      (await putServerNotif(jsonReq("/api/community/users/me/notifications/server/s1", "PUT", { level: "all" }), { params: { id: "s1" } } as any)).status,
+    ).toBe(200)
+
+    // Admin switches server defaultNotificationLevel -> "mentions".
+    asHuman("u_admin")
+    state.broadcastDeliveries.mockClear()
+    const patchRes = await patchServer(
+      jsonReq("/api/community/servers/s1", "PATCH", { defaultNotificationLevel: "mentions" }),
+      { params: { id: "s1" } } as any,
+    )
+    expect(patchRes.status).toBe(200)
+
+    // READ_STATE_ADVANCED only sent to unconfigured humans (u_owner, u_admin, u_botowner) — excludes u_member (override) and b_owned (bot).
+    expect(state.broadcastDeliveries).toHaveBeenCalledTimes(1)
+    const deliveries = state.broadcastDeliveries.mock.calls[0]?.[0] as Array<{ userId: string }>
+    expect(deliveries.map((d) => d.userId).sort()).toEqual(["u_admin", "u_botowner", "u_owner"])
+
+    // SQL eligibility check: u_botowner -> mentions, u_member -> all (override), b_owned -> all (bot unaffected).
+    const sqlState = await queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers(
+      fixture.db,
+      ["u_botowner", "u_member", "b_owned"],
+      "m_pub_1",
+    )
+    expect(sqlState.get("u_botowner")?.currentLevel).toBe("mentions")
+    expect(sqlState.get("u_member")?.currentLevel).toBe("all")
+    expect(sqlState.get("b_owned")?.currentLevel).toBe("all")
+
+    // Lookup helper with includeServerDefaults=true matches SQL.
+    const humanLookup = await queries.communityNotificationEligibility.loadUserNotificationSettingLookup(
+      fixture.db,
+      "u_botowner",
+      { includeServerDefaults: true },
+    )
+    expect(
+      queries.communityNotificationEligibility.resolveEffectiveNotificationLevel(humanLookup, {
+        id: "ch_pub",
+        serverId: "s1",
+        parentChannelId: null,
+      }),
+    ).toBe("mentions")
+
+    // Clearing u_member's personal override falls back to server default ("mentions").
+    asHuman("u_member")
+    const delRes = await deleteServerNotif(
+      jsonReq("/api/community/users/me/notifications/server/s1", "DELETE"),
+      { params: { id: "s1" } } as any,
+    )
+    expect(delRes.status).toBe(200)
+    const afterClear = await queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers(
+      fixture.db,
+      ["u_member"],
+      "m_pub_1",
+    )
+    expect(afterClear.get("u_member")?.currentLevel).toBe("mentions")
+  })
+})

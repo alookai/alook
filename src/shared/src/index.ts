@@ -501,6 +501,32 @@ export type {
   CreationTrait,
 } from "./lib/community-roles";
 export {
+  SERVER_POLICY_SCOPES,
+  SERVER_DEFAULT_NOTIFICATION_LEVELS,
+  CHANNEL_POSTING_POLICIES,
+  DEFAULT_SERVER_POLICY,
+  SERVER_CAPABILITIES,
+  CHANNEL_CAPABILITIES,
+  isServerPolicyScope,
+  isServerDefaultNotificationLevel,
+  isChannelPostingPolicy,
+  normalizeServerPolicy,
+  normalizeChannelPostingPolicy,
+  evaluateServerCapability,
+  evaluateChannelCapability,
+} from "./lib/community-capabilities";
+export type {
+  ServerPolicyScope,
+  ServerDefaultNotificationLevel,
+  ChannelPostingPolicy,
+  ServerPolicy,
+  PermissionSubject,
+  ServerCapability,
+  ChannelCapability,
+  ServerCapabilityContext,
+  ChannelCapabilityContext,
+} from "./lib/community-capabilities";
+export {
   isAccepted,
   isPending,
   isBlocked,

@@ -9,6 +9,7 @@ import { readCommunityForumRows } from "./forum-feed.server"
 import { readCommunityThreadsResource } from "./thread-read.server"
 import { readCommunityMessageResource, readCommunityMessageProfiles } from "./message-payload.server"
 import { resolveMessagePageRefs } from "./channel-ref-target.server"
+import { canCommunicateInServerChannel } from "./permissions.server"
 
 type ConversationEntryInput = {
   viewerId: string
@@ -34,7 +35,9 @@ export async function readCommunityConversationEntry(db: Database, input: Conver
     readEntryWindow(db, input, readProfiles),
     target.access.surface === "dm"
       ? queries.communityFriendship.areFriends(db, viewerId, target.access.dm.otherUserId)
-      : Promise.resolve(true),
+      : target.access.surface === "channel" && target.access.channel.serverId
+        ? canCommunicateInServerChannel(db, target.access.channel, viewerId)
+        : Promise.resolve(true),
     target.access.surface === "dm" ? readPeer(db, viewerId, target.access.dm.otherUserId, readProfiles) : Promise.resolve(null),
     channel.parentChannelId && channel.parentMessageId ? readOpener(db, viewerId, channel.parentChannelId, channel.parentMessageId) : Promise.resolve(undefined),
     channel.parentChannelId ? readParent(db, viewerId, channel.parentChannelId) : Promise.resolve(undefined),
@@ -57,7 +60,7 @@ export async function readCommunityConversationEntry(db: Database, input: Conver
     readState: read.readState, readStateRevision: read.revision, newBoundary: read.newBoundary, selection: read.selection,
     ...("forumFeed" in read ? { forumFeed: read.forumFeed } : {}),
     access: { channelId, canRead: true, canSend,
-      canCreateDiscussion: !channel.parentChannelId && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm") },
+      canCreateDiscussion: canSend && !channel.parentChannelId && (channel.type === "text" || channel.type === "forum" || channel.type === "group_dm") },
   }) }
 }
 
