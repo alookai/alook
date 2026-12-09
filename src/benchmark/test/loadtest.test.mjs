@@ -53,7 +53,13 @@ function decodeWsClientText(buffer) {
   return payload.toString('utf8')
 }
 
-async function startMockStagingServer({ failSendAtSeq = null, sendDelayMs = 0, dropSubscriberIndex = null } = {}) {
+async function startMockStagingServer({
+  failSendAtSeq = null,
+  sendDelayMs = 0,
+  dropSubscriberIndex = null,
+  accessPageSize = null,
+  loopAccessCursor = false,
+} = {}) {
   const usersByEmail = new Map()
   const usersByCookie = new Map()
   const usersByToken = new Map()
@@ -261,7 +267,23 @@ async function startMockStagingServer({ failSendAtSeq = null, sendDelayMs = 0, d
     if (request.method === 'GET' && channelAccessMatch) {
       const channelId = decodeURIComponent(channelAccessMatch[1])
       const ch = channels.get(channelId)
-      const members = [...(membersByServer.get(ch.serverId) ?? [])].map(userId => ({ userId }))
+      const sortedIds = [...(membersByServer.get(ch.serverId) ?? [])].sort()
+      if (accessPageSize !== null) {
+        const cursor = url.searchParams.get('cursor')
+        const afterCursor = cursor && !loopAccessCursor ? sortedIds.filter(id => id > cursor) : sortedIds
+        const slice = afterCursor.slice(0, accessPageSize)
+        const hasMore = loopAccessCursor || afterCursor.length > accessPageSize
+        const nextCursor = hasMore ? (loopAccessCursor ? 'stuck-cursor' : slice[slice.length - 1]) : null
+        response.end(JSON.stringify({
+          contractVersion: 11,
+          channelId,
+          relation: 'access',
+          members: slice.map(userId => ({ userId })),
+          page: { hasMore, nextCursor },
+        }))
+        return
+      }
+      const members = sortedIds.map(userId => ({ userId }))
       response.end(JSON.stringify({ contractVersion: 11, channelId, relation: 'access', members }))
       return
     }
@@ -447,6 +469,36 @@ test('seedLoadtest is idempotent across re-runs and reuses existing server, chan
     assert.deepEqual(mock.stats(), { users: 7, servers: 1, channels: 1, invites: 1 })
   } finally {
     await mock.close()
+  }
+})
+
+test('seedLoadtest paginates multi-page channel access rosters via page.hasMore/nextCursor and rejects looping cursors', async () => {
+  const paginatedMock = await startMockStagingServer({ accessPageSize: 2 })
+  try {
+    const seeded = await seedLoadtest({
+      baseUrl: paginatedMock.baseUrl,
+      password: 'loadtest-password-123',
+      users: 5,
+      concurrency: 3,
+    })
+    assert.equal(seeded.verifiedVisibleMembers, 5)
+  } finally {
+    await paginatedMock.close()
+  }
+
+  const loopMock = await startMockStagingServer({ accessPageSize: 2, loopAccessCursor: true })
+  try {
+    await assert.rejects(
+      seedLoadtest({
+        baseUrl: loopMock.baseUrl,
+        password: 'loadtest-password-123',
+        users: 5,
+        concurrency: 3,
+      }),
+      /Invalid channel access pagination cursor/,
+    )
+  } finally {
+    await loopMock.close()
   }
 })
 

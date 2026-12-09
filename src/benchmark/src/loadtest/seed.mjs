@@ -41,6 +41,27 @@ export async function listServerMembers(baseUrl, account, serverId, timeoutMs) {
   return members
 }
 
+export async function listChannelAccessMembers(baseUrl, account, channelId, timeoutMs) {
+  const visible = new Set()
+  let cursor
+  const seen = new Set()
+  do {
+    const path = `/api/community/channels/${encodeURIComponent(channelId)}/members?relation=access&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`
+    const payload = await checkedApi(baseUrl, account, path, { timeoutMs })
+    for (const member of readAccessMembers(payload, channelId, COMMUNITY_CONTRACT_VERSION)) {
+      visible.add(member.userId)
+    }
+    const hasMore = payload?.page?.hasMore === true
+    const nextCursor = hasMore ? payload?.page?.nextCursor : undefined
+    if (hasMore && (typeof nextCursor !== 'string' || !nextCursor || seen.has(nextCursor))) {
+      throw new Error('Invalid channel access pagination cursor')
+    }
+    cursor = hasMore ? nextCursor : undefined
+    if (cursor) seen.add(cursor)
+  } while (cursor)
+  return visible
+}
+
 export async function findSeededTarget(baseUrl, owner, { serverName, channelName, timeoutMs }) {
   const serverList = await checkedApi(baseUrl, owner, '/api/community/servers', { timeoutMs })
   const servers = Array.isArray(serverList?.servers) ? serverList.servers : []
@@ -169,8 +190,7 @@ export async function seedLoadtest(rawOptions = {}) {
   if (channelEnvelope.serverId !== serverId || channelEnvelope.type !== 'text') {
     throw new Error('Seeded channel envelope mismatch')
   }
-  const access = await checkedApi(baseUrl, owner, `/api/community/channels/${encodeURIComponent(channelId)}/members?relation=access`, { timeoutMs })
-  const visible = new Set(readAccessMembers(access, channelId, COMMUNITY_CONTRACT_VERSION).map(member => member.userId))
+  const visible = await listChannelAccessMembers(baseUrl, owner, channelId, timeoutMs)
   const missingVisible = accounts.filter(account => !visible.has(account.userId))
   if (missingVisible.length > 0) {
     throw new Error(`Channel access verification failed: ${missingVisible.length} seeded accounts cannot access channel ${channelId}`)
