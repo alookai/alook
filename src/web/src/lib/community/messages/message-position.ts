@@ -1,6 +1,12 @@
 export type MessagePositionState = "pending" | "ready" | "empty" | "error"
 
-export type MessageNeighborhood = { page: object; older: boolean; newer: boolean }
+export type MessageNeighborhood = {
+  page: object
+  older: boolean
+  newer: boolean
+  olderCursor?: string | null
+  newerCursor?: string | null
+}
 
 export type MessageRequestResult =
   | { status: "success"; window: object; windowState?: (window: object | undefined) => "pending" | "ready" | "retired" }

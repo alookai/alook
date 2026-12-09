@@ -193,3 +193,118 @@ for (const kind of ["channel", "dm"] as const) {
     await olderPage.dispose()
   })
 }
+
+test("under-1-screen channel shows top welcome hero immediately in newest and anchor modes without overlap", async ({ caseActors }) => {
+  test.setTimeout(90_000)
+
+  const actors = await caseActors(["alice", "bob"])
+  const { asUser } = actors
+  const { seedChannel, seedJoinServer, seedMessage, seedServer } = actors.seed
+
+  const serverId = await seedServer("alice", `Short Hero ${Date.now()}`)
+  await seedJoinServer("alice", "bob", serverId)
+  const channelId = await seedChannel("alice", serverId, `short-hero-${Date.now()}`)
+  const ids: string[] = []
+  for (let i = 1; i <= 4; i += 1) {
+    ids.push(await seedMessage(i % 2 === 0 ? "bob" : "alice", channelId, `short message ${i}`))
+  }
+
+  const { page } = await asUser("alice")
+  await page.setViewportSize(VIEWPORT)
+
+  for (const url of [
+    `/c/channels/${serverId}/${channelId}`,
+    `/c/channels/${serverId}/${channelId}?seq=4`,
+  ]) {
+    await gotoAfterUserWsAuth(page, url)
+    const scroller = page.getByTestId(tid.messageScroller)
+    await expect(scroller.getByTestId(tid.message(ids[3]!))).toBeVisible({ timeout: 30_000 })
+    const hero = scroller.getByText(/Beginning of the channel/)
+    await expect(hero).toBeInViewport({ timeout: 15_000 })
+    const layout = await scroller.evaluate((root, firstId) => {
+      const heroEl = root.querySelector<HTMLElement>('[data-message-row-key="rail:leading"]')
+      const firstMsg = root.querySelector<HTMLElement>(`[data-msg-id="${firstId}"]`)
+      const heroRect = heroEl?.getBoundingClientRect() ?? null
+      const msgRect = firstMsg?.getBoundingClientRect() ?? null
+      return {
+        scrollHeight: root.scrollHeight,
+        clientHeight: root.clientHeight,
+        heroHeight: heroRect?.height ?? 0,
+        heroBottom: heroRect?.bottom ?? 0,
+        firstMsgTop: msgRect?.top ?? 0,
+      }
+    }, ids[0]!)
+    expect(layout.scrollHeight).toBeLessThanOrEqual(layout.clientHeight + 2)
+    expect(layout.heroHeight).toBeGreaterThan(80)
+    expect(layout.heroBottom).toBeLessThanOrEqual(layout.firstMsgTop + 2)
+  }
+})
+
+test("scrolling past window cap then returning to physical bottom with tall messages loads newest without stalling", async ({ caseActors }) => {
+  test.setTimeout(180_000)
+
+  const actors = await caseActors(["alice", "bob"])
+  const { asUser } = actors
+  const { seedChannel, seedJoinServer, seedServer } = actors.seed
+
+  const serverId = await seedServer("alice", `Deep Scroll Newer ${Date.now()}`)
+  await seedJoinServer("alice", "bob", serverId)
+  const channelId = await seedChannel("alice", serverId, `deep-scroll-newer-${Date.now()}`)
+  const ids = await actors.seedHistory(
+    channelId,
+    Array.from({ length: 460 }, (_, index) => ({
+      author: index % 2 === 0 ? "alice" : "bob",
+      content: index >= 360 && index <= 420 && index % 4 === 0
+        ? Array.from({ length: 24 }, (_, line) => `tall block ${index} line ${line} ${"w".repeat(20)}`).join("\n")
+        : `history item ${index + 1}`,
+    })),
+  )
+  const latestId = ids.at(-1)!
+
+  const { page } = await asUser("alice")
+  await page.setViewportSize(VIEWPORT)
+  const endpoint = `/api/community/channels/${channelId}/messages`
+  let olderFetches = 0
+  let newerFetches = 0
+  page.on("request", (request) => {
+    if (request.method() !== "GET") return
+    const url = new URL(request.url())
+    if (url.pathname !== endpoint) return
+    if (url.searchParams.has("cursor")) olderFetches += 1
+    if (url.searchParams.has("since")) newerFetches += 1
+  })
+
+  await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+  const scroller = page.getByTestId(tid.messageScroller)
+  await expect(scroller.getByTestId(tid.message(latestId))).toBeVisible({ timeout: 30_000 })
+  await waitForCommittedGeometry(scroller)
+
+  // Scroll upward past MAX_MESSAGE_WINDOW_PAGES (8) until the newest page is evicted and Jump to present appears.
+  const jumpButton = page.getByRole("button", { name: "Jump to present", exact: true })
+  await scroller.hover()
+  for (let step = 0; step < 30; step += 1) {
+    if (await jumpButton.isVisible().catch(() => false)) break
+    await scroller.evaluate((el) => {
+      el.scrollTop = Math.max(0, el.scrollTop - el.clientHeight * 3)
+      el.dispatchEvent(new Event("scroll"))
+    })
+    await page.waitForTimeout(250)
+  }
+  await expect(jumpButton).toBeVisible({ timeout: 20_000 })
+  expect(olderFetches).toBeGreaterThanOrEqual(8)
+
+  // Scroll directly back down to the physical bottom without clicking Jump to present.
+  // Bidirectional edge + bottom-visible triggers must load newer pages all the way to latestId.
+  for (let step = 0; step < 25; step += 1) {
+    if (await scroller.getByTestId(tid.message(latestId)).isVisible().catch(() => false)) break
+    await scroller.evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+      el.dispatchEvent(new Event("scroll"))
+    })
+    await page.waitForTimeout(300)
+  }
+  await expect(scroller.getByTestId(tid.message(latestId))).toBeVisible({ timeout: 30_000 })
+  await expect(jumpButton).toBeHidden({ timeout: 15_000 })
+  expect(newerFetches).toBeGreaterThanOrEqual(1)
+  await expect(page.getByText("Loading newer messages…", { exact: true })).toHaveCount(0)
+})

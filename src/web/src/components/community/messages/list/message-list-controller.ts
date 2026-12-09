@@ -3,8 +3,9 @@
 import { createStore, useAtom, useCreateAtom, useSelector } from "@tanstack/react-store";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { RenderMsg } from "@/lib/community/models/message"
-import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping } from "@/lib/community/messages/message-list-items"
+import { flattenMessageItems, stabilizeFirstRowGrouping, type FirstMessageGrouping, type LeadingItemState } from "@/lib/community/messages/message-list-items"
 import { useConversationScroll, type NewDividerVisibility, type VirtualizerScrollBridge } from "@/hooks/community/use-conversation-scroll"
+import { useBoundaryLoadingVisible, useSyncScrollRef } from "@/hooks/community/use-boundary-loading-visible"
 import { useNeighborhoodPageTrigger } from "@/hooks/community/use-neighborhood-page-trigger"
 import { useInitialPositionTransition } from "./initial-position-transition"
 import type { ResolvedMessageListProps } from "./message-list-types"
@@ -88,6 +89,7 @@ export function useMessageListController({
   messageWindow,
   messageNeighborhood,
   onReadingMessage,
+  onReadingRange,
   active,
   positioningActive,
   initialScrollReady,
@@ -244,13 +246,19 @@ export function useMessageListController({
     })
   }, [scopeKey])
 
+  const boundaryScrollRef = useRef<HTMLDivElement | null>(null)
+  const showOlderLoadingIndicator = useBoundaryLoadingVisible(boundaryScrollRef, !!isFetchingOlder && !historyStartKnown, "older")
+  const showNewerLoadingIndicator = useBoundaryLoadingVisible(boundaryScrollRef, !!isFetchingNewer && !!hasMoreNewer, "newer")
+  const leadingState: LeadingItemState = historyStartKnown
+    ? "hero"
+    : (showOlderLoadingIndicator || !!olderLoadError ? "loading" : "hidden")
   const rawItems = useMemo(
     () => flattenMessageItems(
       messages,
       dividerTarget,
       !!hasMore,
-      !!hasMoreNewer && (!!isFetchingNewer || !!newerLoadError),
-      !!historyStartKnown || !!isFetchingOlder || !!olderLoadError,
+      !!hasMoreNewer && (showNewerLoadingIndicator || !!newerLoadError),
+      leadingState,
       viewerUserId ?? positionScope?.proof.viewerId,
       expandedPrivateEventGroups,
       privateEvents,
@@ -263,11 +271,9 @@ export function useMessageListController({
       dividerTarget,
       hasMore,
       hasMoreNewer,
-      isFetchingNewer,
+      showNewerLoadingIndicator,
       newerLoadError,
-      historyStartKnown,
-      isFetchingOlder,
-      olderLoadError,
+      leadingState,
       viewerUserId,
       positionScope?.proof.viewerId,
       expandedPrivateEventGroups,
@@ -403,6 +409,7 @@ export function useMessageListController({
     targetPositionDataState,
     messageWindow,
     onReadingMessage,
+    onReadingRange,
     active,
     positioningActive,
     onScrollTargetCancelled: onScrollTargetConsumed,
@@ -433,6 +440,8 @@ export function useMessageListController({
     paginationEnabled,
     underfillEnabled,
     paginationRequestPending,
+    olderPaginationPending,
+    newerPaginationPending,
     captureOlderPageAnchor,
     captureNewerPageAnchor,
     requestNewPosition,
@@ -639,37 +648,48 @@ export function useMessageListController({
     }
   }, [jumpToNew, lookback.owner, lookback.target, lookback.used, lookbackErrorStore])
 
+  useSyncScrollRef(boundaryScrollRef, scrollRef)
+
   useEffect(() => {
     if (!onScrollRoot) return
     onScrollRoot(scrollRef.current)
     return () => onScrollRoot(null)
   }, [onScrollRoot, scrollRef])
 
+  const olderPending = olderPaginationPending ?? paginationRequestPending
+  const newerPending = newerPaginationPending ?? paginationRequestPending
+  const olderFetching = Boolean(isFetchingOlder || (isFetching && !isFetchingNewer))
+  const newerFetching = Boolean(isFetchingNewer || (isFetching && !isFetchingOlder))
+
   const retryOlder = useNeighborhoodPageTrigger({
     scrollRef,
     count: items.length,
-    enabled: paginationEnabled && !paginationRequestPending && !initialLoadError && !!messageNeighborhood,
+    enabled: paginationEnabled && !olderPending && !initialLoadError && !!messageNeighborhood,
     hasMore: messageNeighborhood?.older,
-    isFetching: isFetching || isFetchingOlder || isFetchingNewer,
+    isFetching: olderFetching,
     isError: !!olderLoadError,
     onBeforeLoad: captureOlderPageAnchor,
     onLoad: onLoadOlder,
     direction: "older",
     requestKey: messageNeighborhood?.page,
-    fillViewport: underfillEnabled && !paginationRequestPending && !initialLoadError && messageWindow && onFillHistory
-      ? { window: messageWindow, load: onFillHistory } : undefined,
+    cursor: messageNeighborhood?.olderCursor,
+    windowKey: messageWindow,
+    fillViewport: underfillEnabled && !olderPending && !initialLoadError && messageWindow && onFillHistory
+      ? { window: messageWindow, load: onFillHistory, cursor: messageNeighborhood?.olderCursor } : undefined,
   })
   const retryNewer = useNeighborhoodPageTrigger({
     scrollRef,
     count: items.length,
-    enabled: paginationEnabled && !paginationRequestPending && !initialLoadError && !!messageNeighborhood,
+    enabled: paginationEnabled && !newerPending && !initialLoadError && !!messageNeighborhood,
     hasMore: messageNeighborhood?.newer,
-    isFetching: isFetching || isFetchingOlder || isFetchingNewer,
+    isFetching: newerFetching,
     isError: !!newerLoadError,
     onBeforeLoad: captureNewerPageAnchor,
     onLoad: onLoadNewer,
     direction: "newer",
     requestKey: messageNeighborhood?.page,
+    cursor: messageNeighborhood?.newerCursor,
+    windowKey: messageWindow,
   })
 
   const jumpClearTimerRef = useRef<number | null>(null)

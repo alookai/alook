@@ -298,7 +298,7 @@ it.each(["text", "dm"] as const)("shows the $0 newer loading row through a real 
     expect(feed.positionDataState).toBe("ready")
     expect(feed.hasMoreNewer).toBe(true)
     expect(feed.isFetchingNewer).toBe(true)
-    expect(lastKey()).toBe("rail:trailing")
+    expect(lastKey()).not.toBe("rail:trailing")
     expect(root.querySelector("[data-read-position-ready]")).toHaveAttribute("data-read-position-ready", "true")
     expect(load.mock.calls.filter(([url]) => new URL(url, "https://example.test").searchParams.get("since") === cursor)).toHaveLength(1)
     const readingPage = feed.messageNeighborhood!.page

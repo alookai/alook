@@ -297,4 +297,104 @@ describe("native conversation windows", () => {
     expect(runtime.messageStream.get().entries.get("channel:c1")?.state.liveIds).toEqual(["m1"])
     anchorHook.unmount()
   })
+
+  it("exposes fillHistory for anchor-opened and tag-filtered short windows with hasMoreOlder", async () => {
+    const { wrapper } = await setup()
+    const anchorPacket = fixture()
+    const first = anchorPacket.messages[0]!
+    anchorPacket.selection = { reason: "explicit_anchor", anchorMessageId: first.id }
+    anchorPacket.page = {
+      ...anchorPacket.page,
+      hasMoreOlder: true,
+      olderCursor: `${first.createdAt}|${first.id}`,
+      hasMoreNewer: true,
+      newerCursor: `${first.createdAt}|${first.id}`,
+    }
+    load.mockResolvedValueOnce(anchorPacket)
+    const anchorHook = renderHook(() => useMessages("c1", { ...options, anchorMessageId: first.id }), { wrapper })
+    await waitFor(() => expect(anchorHook.result.current.positionDataState).toBe("ready"))
+    expect(anchorHook.result.current.fillHistory).toEqual(expect.any(Function))
+    anchorHook.unmount()
+
+    const tagOwner = await setup()
+    const tagPacket = fixture()
+    const taggedMsg = {
+      ...first,
+      thread: { id: "t1", name: "Post", messageCount: 1, tags: ["bug"] },
+    }
+    tagPacket.messages = [taggedMsg]
+    tagPacket.page = {
+      ...tagPacket.page,
+      hasMoreOlder: true,
+      olderCursor: `${first.createdAt}|${first.id}`,
+      hasMoreNewer: false,
+    }
+    load.mockImplementation((url: string) => {
+      const search = new URL(url, "https://example.test").searchParams
+      if (search.has("entry")) return Promise.resolve(tagPacket)
+      return Promise.resolve(messageReadPageFixture({
+        messages: [taggedMsg],
+        profiles: tagPacket.profiles,
+        hasMoreOlder: true,
+        olderCursor: `${first.createdAt}|${first.id}`,
+        hasMoreNewer: false,
+        latestSeq: first.seq,
+      }))
+    })
+    const tagHook = renderHook(() => useMessages("c1", { ...options, tag: "bug" }), { wrapper: tagOwner.wrapper })
+    await waitFor(() => expect(tagHook.result.current.positionDataState).toBe("ready"))
+    expect(tagHook.result.current.fillHistory).toEqual(expect.any(Function))
+    tagHook.unmount()
+  })
+
+  it("queues an opposite-direction newer fetch while older is in flight without triggering a full-window refetch", async () => {
+    const { wrapper } = await setup()
+    const packet = fixture()
+    packet.selection = { reason: "explicit_anchor", anchorMessageId: "m1" }
+    packet.page = {
+      ...packet.page,
+      hasMoreOlder: true,
+      olderCursor: "older-cursor",
+      hasMoreNewer: true,
+      newerCursor: "newer-cursor",
+    }
+    const olderDeferred = deferred<MessagesPage>()
+    const newerDeferred = deferred<MessagesPage>()
+    load.mockImplementation((url: string) => {
+      const search = new URL(url, "https://example.test").searchParams
+      if (search.has("entry")) return Promise.resolve(packet)
+      if (search.get("cursor") === "older-cursor") return olderDeferred.promise
+      if (search.get("since") === "newer-cursor") return newerDeferred.promise
+      throw new Error(`Unexpected full refetch or request: ${url}`)
+    })
+    const hook = renderHook(() => useMessages("c1", { ...options, anchorMessageId: "m1" }), { wrapper })
+    await waitFor(() => expect(hook.result.current.positionDataState).toBe("ready"))
+
+    let olderReq!: ReturnType<typeof hook.result.current.fetchOlder>
+    let newerReq!: ReturnType<typeof hook.result.current.fetchNewer>
+    await act(async () => {
+      olderReq = hook.result.current.fetchOlder()
+      await Promise.resolve()
+      newerReq = hook.result.current.fetchNewer()
+    })
+    expect(olderReq.accepted).toBe(true)
+    expect(newerReq.accepted).toBe(true)
+
+    await act(async () => {
+      olderDeferred.resolve(page("m0", 0, false))
+      await (olderReq.accepted ? olderReq.completed : Promise.resolve())
+    })
+    await act(async () => {
+      newerDeferred.resolve(page("m2", 2, false))
+      await (newerReq.accepted ? newerReq.completed : Promise.resolve())
+    })
+    await waitFor(() => expect(hook.result.current.messages.map((m) => m.id)).toEqual(["m0", "m1", "m2"]))
+    // Only entry, older cursor, and newer since were fetched — zero redundant full-window refetches.
+    expect(load.mock.calls.map(([url]) => url)).toEqual([
+      "/api/community/channels/c1/messages?entry=1&anchor=m1&includeRefs=1",
+      "/api/community/channels/c1/messages?cursor=older-cursor&includeRefs=1",
+      "/api/community/channels/c1/messages?since=newer-cursor&includeRefs=1",
+    ])
+    hook.unmount()
+  })
 })

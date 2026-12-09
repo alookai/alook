@@ -29,6 +29,7 @@ import {
   normalizeViewportWidthBucket,
   recordMeasuredItemSize,
   recordObservedScrollRect,
+  resolveItemCacheKey,
   resolveItemSize,
 } from "./message-list-height-cache"
 import { renderMessageListRow } from "./message-list-row"
@@ -84,6 +85,7 @@ const MESSAGE_LIST_HEIGHT_CACHE_FALLBACK_ELIGIBLE = {
   normalizeViewportWidthBucket,
   recordMeasuredItemSize,
   resolveItemSize,
+  resolveItemCacheKey,
   getCachedItemSize,
   getInitialObservedScrollRect,
   recordObservedScrollRect,
@@ -93,6 +95,7 @@ const MESSAGE_LIST_HEIGHT_CACHE_SCOPED_ONLY = {
   normalizeViewportWidthBucket,
   recordMeasuredItemSize,
   resolveItemSize,
+  resolveItemCacheKey,
   getCachedItemSize,
   getInitialObservedScrollRect,
   recordObservedScrollRect: (scopeKey: string, width: number, height: number) =>

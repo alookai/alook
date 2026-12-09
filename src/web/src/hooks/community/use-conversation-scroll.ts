@@ -14,7 +14,7 @@ import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-b
 import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
 import {
   PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX,
-  canScrollableDescendantScrollUp, captureBridgeAnchor, captureVisibleAnchor, computeLoadedBelowCount,
+  canScrollableDescendantScrollUp, captureBottomVisibleMessageId, captureBridgeAnchor, captureVisibleAnchor, computeLoadedBelowCount,
   computeNewDividerVisibility, computeTargetScrollTop, distanceFromEnd, findMessageIndex, findMountScrollTargetIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isInteractiveKeyboardTarget,
   isInteractiveScrollTarget, measureMessageRow, messageContentBounds, subscribeDocumentVisibility,
@@ -40,9 +40,11 @@ export type ScrollBridgeControl = {
   isInitialTailPending?: () => boolean
 }
 
-function leadingHiddenOf(items: FlatItem[]): boolean | null {
+function leadingStateOf(items: FlatItem[]): "hidden" | "loading" | "hero" | null {
   const first = items[0]
-  return first?.kind === "leading" ? Boolean(first.hidden) : null
+  if (first?.kind !== "leading") return null
+  if (first.hidden || first.leadingState === "hidden") return "hidden"
+  return first.leadingState === "loading" ? "loading" : "hero"
 }
 
 const SMOOTH_IDLE_SNAP_MS = 600
@@ -84,6 +86,7 @@ type ConversationScrollInput = {
   newBoundaryOwner?: object
   onNewBoundaryReached?: (boundary: { id: string; entry: object | null | undefined; owner: object | undefined; epoch: number }) => void
   onReadingMessage?: (messageId: string) => void
+  onReadingRange?: (topMessageId: string, bottomMessageId?: string) => void
   virtualizerBridge?: VirtualizerScrollBridge
 }
 
@@ -114,7 +117,8 @@ type UiSnapshot = {
   positionOutcome: PositionOutcome
   readReady: boolean
   resumeValidated: boolean
-  paginationDirection: "older" | "newer" | null
+  olderPaginationPending: boolean
+  newerPaginationPending: boolean
   stateRevision: number
   requestRevision: number
   mode: ScrollState["mode"]
@@ -147,13 +151,14 @@ function createScrollEngine(
   let positionedTarget: string | null = null
   let presentOp: PresentOp | null = null
   let newOp: NewOp | null = null
-  let pagination: PaginationOp | null = null
+  const paginationByDirection: { older: PaginationOp | null; newer: PaginationOp | null } = { older: null, newer: null }
   let olderFillRetired = false
+  let olderFillRetiredWindow: object | undefined = undefined
   let consumedPresentVersion = initialProps.presentVersion ?? 0
   let consumedLocalSubmitVersion = initialProps.localSubmitVersion ?? 0
   let prevFirstKey = firstMessageKeyOf(initialProps.items)
   let prevTailKey = initialProps.items.findLast((item) => item.kind === "message")?.key
-  let prevLeadingHidden = leadingHiddenOf(initialProps.items)
+  let prevLeadingState = leadingStateOf(initialProps.items)
   let lastGeometry: GeometrySnapshot | null = null
   let writeFence: WriteFence | null = null
   let fenceGeneration = 0
@@ -162,6 +167,7 @@ function createScrollEngine(
   let activeTouch: ActiveDrag | null = null
   const activePointers = new Map<number, ActiveDrag>()
   let lastReportedReading: { entry: object | null | undefined; scope: ConversationListScope | undefined; window: object | undefined; messageId: string } | null = null
+  let lastReportedReadingRange: { entry: object | null | undefined; scope: ConversationListScope | undefined; window: object | undefined; topId: string; bottomId: string } | null = null
   let automaticReadingEpoch: number | null = null
   let rafId: number | null = null
   let scrollBookkeepingRafId: number | null = null
@@ -222,10 +228,25 @@ function createScrollEngine(
   const setResumeValidated = (validated: boolean) => {
     uiStore.setState((cur) => (cur.resumeValidated === validated ? cur : { ...cur, resumeValidated: validated }))
   }
-  const setPaginationDirection = (direction: "older" | "newer" | null) => {
-    uiStore.setState((cur) => (cur.paginationDirection === direction ? cur : { ...cur, paginationDirection: direction }))
+  const setPaginationPending = (direction: "older" | "newer", pending: boolean) => {
+    uiStore.setState((cur) => {
+      if (direction === "older") {
+        return cur.olderPaginationPending === pending ? cur : { ...cur, olderPaginationPending: pending }
+      }
+      return cur.newerPaginationPending === pending ? cur : { ...cur, newerPaginationPending: pending }
+    })
   }
-  const setOlderFillRetired = (next: boolean) => {
+  const clearAllPagination = () => {
+    paginationByDirection.older = null
+    paginationByDirection.newer = null
+    uiStore.setState((cur) => (
+      !cur.olderPaginationPending && !cur.newerPaginationPending
+        ? cur
+        : { ...cur, olderPaginationPending: false, newerPaginationPending: false }
+    ))
+  }
+  const setOlderFillRetired = (next: boolean, retiredWindow?: object) => {
+    olderFillRetiredWindow = next ? retiredWindow : undefined
     if (olderFillRetired === next) return
     olderFillRetired = next
     uiStore.setState((cur) => (cur.olderFillRetired === next ? cur : { ...cur, olderFillRetired: next }))
@@ -304,7 +325,7 @@ function createScrollEngine(
 
   const reportReadingMessage = (automatic = false, knownAnchor?: ReadingAnchor | null) => {
     const root = getRoot()
-    if (!props.onReadingMessage || !root || !props.visible || !props.active || props.dataState !== "ready" || !readReady || state.mode === "jumping") return
+    if ((!props.onReadingMessage && !props.onReadingRange) || !root || !props.visible || !props.active || props.dataState !== "ready" || !readReady || state.mode === "jumping") return
     const content = root.querySelector<HTMLElement>(MESSAGE_LIST_CONTENT_SELECTOR)
     if (content && content.getAttribute(READ_POSITION_READY_ATTR) === "false") return
     const anchor = knownAnchor !== undefined
@@ -314,10 +335,24 @@ function createScrollEngine(
     if (!anchor?.anchorId) return
     if (automatic) automaticReadingEpoch = epoch
     const last = lastReportedReading
-    if (last && last.entry === props.positionEntry && last.scope === props.positionScope && last.window === props.messageWindow && last.messageId === anchor.anchorId) return
-    if (!automatic) setOlderFillRetired(false)
-    lastReportedReading = { entry: props.positionEntry, scope: props.positionScope, window: props.messageWindow, messageId: anchor.anchorId }
-    props.onReadingMessage(anchor.anchorId)
+    const topChanged = !last || last.entry !== props.positionEntry || last.scope !== props.positionScope
+      || last.window !== props.messageWindow || last.messageId !== anchor.anchorId
+    if (topChanged) {
+      if (!automatic) setOlderFillRetired(false)
+      lastReportedReading = { entry: props.positionEntry, scope: props.positionScope, window: props.messageWindow, messageId: anchor.anchorId }
+      props.onReadingMessage?.(anchor.anchorId)
+    }
+    if (props.onReadingRange) {
+      const bottomId = captureBottomVisibleMessageId(root, props.items, props.viewportInsetEnd, props.virtualizerBridge) ?? anchor.anchorId
+      const lastRange = lastReportedReadingRange
+      const rangeChanged = !lastRange || lastRange.entry !== props.positionEntry || lastRange.scope !== props.positionScope
+        || lastRange.window !== props.messageWindow || lastRange.topId !== anchor.anchorId || lastRange.bottomId !== bottomId
+      if (rangeChanged) {
+        if (!automatic) setOlderFillRetired(false)
+        lastReportedReadingRange = { entry: props.positionEntry, scope: props.positionScope, window: props.messageWindow, topId: anchor.anchorId, bottomId }
+        props.onReadingRange(anchor.anchorId, bottomId)
+      }
+    }
   }
 
   const detach = (userHandover: boolean, reason: "user" | "new-boundary" | "target" = "user", outcome: PositionOutcome = userHandover ? "user-cancelled" : "cancelled") => {
@@ -686,7 +721,7 @@ function createScrollEngine(
   const tryReattach = (explicitDownward: boolean, fromRelease = false) => {
     const root = getRoot()
     if (!root || state.mode !== "detached" || !readReady || props.dataState !== "ready"
-      || props.hasMoreNewer || props.isFetchingNewer || pagination?.direction === "newer") return
+      || props.hasMoreNewer || props.isFetchingNewer || paginationByDirection.newer !== null) return
     if (activeTouch?.draggedUp || Array.from(activePointers.values()).some((pt) => pt.draggedUp)) return
     const dist = distanceFromEnd(root)
     if (state.reason === "new-boundary") {
@@ -802,10 +837,10 @@ function createScrollEngine(
     updateNewDividerVisibility,
     requestPresentPosition,
     resetForEntry(firstKey: string | null, tailKey: string | undefined) {
-      setOlderFillRetired(false); pagination = null; setPaginationDirection(null); clearSmoothSnapTimer(); cancelScrollBookkeeping()
+      setOlderFillRetired(false); clearAllPagination(); clearSmoothSnapTimer(); cancelScrollBookkeeping()
       jumpPassCount = 0
       finishNewOp("cancelled"); presentOp = null; hiddenResumeFollowing = null; manualOriginEpoch = null
-      presentOriginEpoch = null; targetIntent = null; positionedTarget = null; lastReportedReading = null
+      presentOriginEpoch = null; targetIntent = null; positionedTarget = null; lastReportedReading = null; lastReportedReadingRange = null
       automaticReadingEpoch = null; writeFence = null; lastSyncedLayout = null
       props.virtualizerBridge?.setTransientPinKeys([])
       consumedPresentVersion = props.presentVersion ?? 0
@@ -817,7 +852,7 @@ function createScrollEngine(
         initialSettled = false; entryResolved = false; pendingInitialResizeSync = false; pendingReadReady = false; setReadReady(false)
         state = { mode: "following", tailOffsetPx: 0 }
       } else { initialSettled = true; entryResolved = true; pendingInitialResizeSync = false }
-      prevFirstKey = firstKey; prevTailKey = tailKey; prevLeadingHidden = leadingHiddenOf(props.items)
+      prevFirstKey = firstKey; prevTailKey = tailKey; prevLeadingState = leadingStateOf(props.items)
       syncIndicators(true)
     },
     syncVisibility(hasMessages: boolean) {
@@ -828,7 +863,7 @@ function createScrollEngine(
         if (readReady && props.dataState !== "error" && props.dataState !== "empty" && state.mode === "following" && !props.hasMoreNewer && root) {
           hiddenResumeFollowing = { entry: props.positionEntry, root }
         } else if (props.dataState === "error" || props.dataState === "empty") hiddenResumeFollowing = null
-        manualOriginEpoch = null; presentOriginEpoch = null; setResumeValidated(false); pagination = null; setPaginationDirection(null)
+        manualOriginEpoch = null; presentOriginEpoch = null; setResumeValidated(false); clearAllPagination()
         clearSmoothSnapTimer(); cancelScrollBookkeeping()
         if (rafId !== null) { window.cancelAnimationFrame(rafId); rafId = null }
         return
@@ -931,37 +966,44 @@ function createScrollEngine(
       if (newOp && newOp.loaded && props.targetDataState === "ready") {
         if (newOp.id !== props.newDividerBefore) { finishNewOp("missing"); detach(false, "user", "cancelled") }
         else if (findMessageIndex(props.items, newOp.id) !== null) {
-          pagination = null; setPaginationDirection(null)
+          clearAllPagination()
           if (state.mode !== "jumping" || state.targetId !== newOp.id) { jumpPassCount = 0; state = { mode: "jumping", kind: "new", targetId: newOp.id, align: "start", behavior: messageScrollBehavior(), notifyTarget: false } }
           reconcileScroll("jump", { allowNotify: true })
         } else if (props.messageWindow === newOp.window) { finishNewOp("missing"); detach(false, "user", "cancelled") }
       }
-      // Pagination op
-      const page = pagination
-      if (!page) return
-      const finishPage = () => { pagination = null; setPaginationDirection(null) }
-      if (props.dataState === "empty" || props.dataState === "error") { finishPage(); return }
-      const waiting = props.dataState === "pending" && !(page.fillingViewport && props.initialScrollReady)
-      if (page.receipt) {
-        const res = page.receipt.result
-        if (!res) return
-        if (page.fillingViewport && res.status === "retired") setOlderFillRetired(true)
-        const ws = res.status === "success" ? res.windowState?.(props.messageWindow) : undefined
-        if (res.status !== "success" || res.window === page.receipt.before || ws === "retired") { finishPage(); return }
-        const rowsChanged = props.messageRows !== page.beforeRows
-        const applyPinTail = () => {
-          if (page.pinTail && (state.mode === "following" || hiddenResumeFollowing !== null)) {
-            state = { mode: "following", tailOffsetPx: 0 }
-            reconcileScroll("layout-prepend")
-          }
+      // Pagination ops (decoupled per direction)
+      for (const dir of ["older", "newer"] as const) {
+        const page = paginationByDirection[dir]
+        if (!page) continue
+        const finishPage = () => {
+          if (paginationByDirection[dir] === page) paginationByDirection[dir] = null
+          setPaginationPending(dir, false)
         }
-        if (props.messageWindow !== res.window && props.messageWindow !== page.receipt.before) { if (rowsChanged) applyPinTail(); finishPage(); return }
-        if (props.messageWindow !== res.window || waiting || !rowsChanged) return
-        applyPinTail(); finishPage()
-      } else {
-        const fetching = page.direction === "older" ? props.isFetchingOlder : props.isFetchingNewer
-        if (fetching) page.fetchingSeen = true
-        else if (page.fetchingSeen) finishPage()
+        if (props.dataState === "empty" || props.dataState === "error") { finishPage(); continue }
+        const waiting = props.dataState === "pending" && !(page.fillingViewport && props.initialScrollReady)
+        if (page.receipt) {
+          const res = page.receipt.result
+          if (!res) continue
+          if (page.fillingViewport && res.status === "retired") {
+            setOlderFillRetired(true, page.receipt.before)
+          }
+          const ws = res.status === "success" ? res.windowState?.(props.messageWindow) : undefined
+          if (res.status !== "success" || res.window === page.receipt.before || ws === "retired") { finishPage(); continue }
+          const rowsChanged = props.messageRows !== page.beforeRows
+          const applyPinTail = () => {
+            if (page.pinTail && (state.mode === "following" || hiddenResumeFollowing !== null)) {
+              state = { mode: "following", tailOffsetPx: 0 }
+              reconcileScroll("layout-prepend")
+            }
+          }
+          if (props.messageWindow !== res.window && props.messageWindow !== page.receipt.before) { if (rowsChanged) applyPinTail(); finishPage(); continue }
+          if (props.messageWindow !== res.window || waiting || !rowsChanged) continue
+          applyPinTail(); finishPage()
+        } else {
+          const fetching = page.direction === "older" ? props.isFetchingOlder : props.isFetchingNewer
+          if (fetching) page.fetchingSeen = true
+          else if (page.fetchingSeen) finishPage()
+        }
       }
     },
     syncLayout(hasMessages: boolean, firstKey: string | null, tailKey: string | undefined) {
@@ -969,11 +1011,11 @@ function createScrollEngine(
       const root = getRoot()
       const hadPrevFirst = prevFirstKey
       const hadPrevTail = prevTailKey
-      const hadPrevLeadingHidden = prevLeadingHidden
-      const leadingHidden = leadingHiddenOf(props.items)
+      const hadPrevLeadingState = prevLeadingState
+      const leadingState = leadingStateOf(props.items)
       prevFirstKey = firstKey
       prevTailKey = tailKey
-      prevLeadingHidden = leadingHidden
+      prevLeadingState = leadingState
       const eff = state.mode === "jumping" && (state.kind === "message" || state.kind === "new") ? props.targetDataState : props.dataState
       if (eff === "error" || eff === "empty") {
         lastSyncedLayout = null
@@ -1046,11 +1088,19 @@ function createScrollEngine(
       }
       const prepended = firstKey !== null && hadPrevFirst !== null && firstKey !== hadPrevFirst
       const leadingChanged = !prepended && firstKey !== null && firstKey === hadPrevFirst
-        && hadPrevLeadingHidden !== null && leadingHidden !== null && leadingHidden !== hadPrevLeadingHidden
+        && hadPrevLeadingState !== null && leadingState !== null && leadingState !== hadPrevLeadingState
       const appended = tailKey !== undefined && hadPrevTail !== undefined && tailKey !== hadPrevTail
       const vpChanged = !!lastGeometry && (lastGeometry.clientHeight !== root.clientHeight || lastGeometry.clientWidth !== root.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd)
       const trigger: ReconcileTrigger = prepended ? "layout-prepend" : appended ? "layout-append" : (state.mode === "following" && vpChanged) ? "viewport-resize" : "content-resize"
       reconcileScroll(trigger, leadingChanged ? { prefixShifted: true } : undefined)
+      if (
+        olderFillRetired
+        && props.messageWindow !== olderFillRetiredWindow
+        && root.clientHeight > 0
+        && root.scrollHeight <= root.clientHeight + 1
+      ) {
+        setOlderFillRetired(false)
+      }
       recordSyncedLayout(root, firstKey, tailKey)
       if (props.preserveInitialPresentation && !readReady && props.dataState === "ready" && props.targetDataState === "ready") setReadReady(true)
       updateNewDividerVisibility(false)
@@ -1288,6 +1338,14 @@ function createScrollEngine(
         const isVp = !!lastGeometry && (lastGeometry.clientHeight !== root.clientHeight || lastGeometry.clientWidth !== root.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd)
         const isFooter = !!footer && entries.some((entry) => entry.target === footer)
         reconcileScroll(isFooter ? "footer-resize" : isVp ? "viewport-resize" : "content-resize")
+        if (
+          olderFillRetired
+          && props.messageWindow !== olderFillRetiredWindow
+          && root.clientHeight > 0
+          && root.scrollHeight <= root.clientHeight + 1
+        ) {
+          setOlderFillRetired(false)
+        }
         updateNewDividerVisibility(false)
         if (!entryResolved || state.mode === "jumping") syncIndicators(true)
         else syncIndicators(false)
@@ -1366,7 +1424,20 @@ function createScrollEngine(
       return { accepted: true, completed }
     },
     capturePageAnchor(direction: "older" | "newer", fillingViewport?: boolean) {
-      if (pagination || state.mode === "jumping" || (direction === "older" && !fillingViewport && olderFillRetired)) return false as const
+      if (paginationByDirection[direction] || state.mode === "jumping") return false as const
+      if (direction === "older" && !fillingViewport && olderFillRetired) {
+        const root = getRoot()
+        if (
+          props.messageWindow !== olderFillRetiredWindow
+          && root
+          && root.clientHeight > 0
+          && root.scrollHeight <= root.clientHeight + 1
+        ) {
+          setOlderFillRetired(false)
+        } else {
+          return false as const
+        }
+      }
       const resumingTail = direction === "newer" && hiddenResumeFollowing !== null
       const pinTail = (direction === "older" && state.mode === "following") || (!!fillingViewport && !props.hasMoreNewer && state.mode === "following") || resumingTail
       if (!pinTail) {
@@ -1374,13 +1445,13 @@ function createScrollEngine(
         state = { mode: "detached", reason: state.mode === "detached" ? state.reason : "user", anchor }
       }
       const page: PaginationOp = { direction, beforeRows: props.messageRows, fillingViewport, pinTail, fetchingSeen: false }
-      pagination = page; setPaginationDirection(direction)
+      paginationByDirection[direction] = page; setPaginationPending(direction, true)
       return (request: MessageRequest | void) => {
-        if (pagination !== page || !request) return
-        if (!request.accepted) { pagination = null; setPaginationDirection(null); return }
+        if (paginationByDirection[direction] !== page || !request) return
+        if (!request.accepted) { paginationByDirection[direction] = null; setPaginationPending(direction, false); return }
         const receipt: NonNullable<PaginationOp["receipt"]> = { before: props.messageWindow }
         page.receipt = receipt
-        const complete = (result: MessageRequestResult) => { if (pagination === page) { receipt.result = result; bumpRequestRevision() } }
+        const complete = (result: MessageRequestResult) => { if (paginationByDirection[direction] === page) { receipt.result = result; bumpRequestRevision() } }
         void request.completed.then(complete, () => complete({ status: "error" }))
       }
     },
@@ -1405,7 +1476,7 @@ export function useConversationScroll(input: ConversationScrollInput) {
     onScrollTargetCancelled, hasMoreNewer = false, isFetchingOlder = false, isFetchingNewer = false,
     presentVersion, presentRequest, presentPending = false, onJumpToPresent, localSubmitVersion,
     tailPaddingEnd = MESSAGE_RAIL_TAIL_PADDING_END_PX, viewportInsetEnd = 0, onInitialPositionSettled,
-    onUserTakeover, newBoundaryOwner, onNewBoundaryReached, onReadingMessage, virtualizerBridge,
+    onUserTakeover, newBoundaryOwner, onNewBoundaryReached, onReadingMessage, onReadingRange, virtualizerBridge,
   } = input
 
   const documentVisible = useSyncExternalStore(subscribeDocumentVisibility, getDocumentVisible, getServerDocumentVisible)
@@ -1420,7 +1491,7 @@ export function useConversationScroll(input: ConversationScrollInput) {
   const [stores] = useState(() => {
     const uiStore = createStore<UiSnapshot>({
       committedEntry: positionEntry, positionOutcome: "pending", readReady: false, resumeValidated: true,
-      paginationDirection: null, stateRevision: 0, requestRevision: 0, mode: "following", pendingReadReady: false, positionedTarget: null,
+      olderPaginationPending: false, newerPaginationPending: false, stateRevision: 0, requestRevision: 0, mode: "following", pendingReadReady: false, positionedTarget: null,
       olderFillRetired: false,
     })
     const scrollIndicatorStore = createStore<ScrollIndicatorState>({ belowCount: 0, newDividerVisibility: "pending", readingTail: true })
@@ -1443,13 +1514,13 @@ export function useConversationScroll(input: ConversationScrollInput) {
       entryChanged, scrollToMessageId, initialPositionMessageId, positionEntry, positionScope, onScrollTargetPositioned,
       onScrollTargetCancelled, hasMoreNewer, isFetchingOlder, isFetchingNewer, presentVersion, presentRequest, presentPending,
       onJumpToPresent, localSubmitVersion, tailPaddingEnd, viewportInsetEnd, onInitialPositionSettled, onUserTakeover,
-      newBoundaryOwner, onNewBoundaryReached, onReadingMessage, virtualizerBridge,
+      newBoundaryOwner, onNewBoundaryReached, onReadingMessage, onReadingRange, virtualizerBridge,
     })
   }, [
     active, dataState, engine, entryChanged, hasMoreNewer, initialPositionMessageId, initialScrollReady,
     isFetchingNewer, isFetchingOlder, items, localSubmitVersion, messageRows, messageWindow, newBoundaryOwner,
     newDividerBefore, newDividerSeq, onInitialPositionSettled, onJumpToPresent, onNewBoundaryReached,
-    onReadingMessage, onScrollTargetCancelled, onScrollTargetPositioned, onUserTakeover, positionDataState,
+    onReadingMessage, onReadingRange, onScrollTargetCancelled, onScrollTargetPositioned, onUserTakeover, positionDataState,
     positionEntry, positionScope, positioningActive, presentPending, presentRequest, presentVersion,
     preserveInitialPresentation, scrollToMessageId, tailPaddingEnd, targetDataState, targetPositionDataState,
     viewportInsetEnd, virtualizerBridge, visible,
@@ -1479,7 +1550,10 @@ export function useConversationScroll(input: ConversationScrollInput) {
   const olderFillRetired = ui.olderFillRetired
   const captureOlderPageAnchor = useCallback(
     (fillingViewport?: boolean) => (
-      !fillingViewport && olderFillRetired ? false as const : engine.capturePageAnchor("older", fillingViewport)
+      !fillingViewport && olderFillRetired
+        && (!scrollRef.current || scrollRef.current.clientHeight <= 0 || scrollRef.current.scrollHeight > scrollRef.current.clientHeight + 1)
+        ? false as const
+        : engine.capturePageAnchor("older", fillingViewport)
     ),
     [engine, olderFillRetired],
   )
@@ -1500,7 +1574,9 @@ export function useConversationScroll(input: ConversationScrollInput) {
     readPositionReady: effectiveReadPositionReady,
     paginationEnabled: effectivePaginationEnabled,
     underfillEnabled: effectiveUnderfillEnabled,
-    paginationRequestPending: ui.paginationDirection !== null,
+    paginationRequestPending: ui.olderPaginationPending || ui.newerPaginationPending,
+    olderPaginationPending: ui.olderPaginationPending,
+    newerPaginationPending: ui.newerPaginationPending,
     get belowCount() { return scrollIndicatorStore.get().belowCount },
     positionOutcome: ui.positionOutcome,
     jumpToPresentVisible: !!hasMoreNewer && (dataState === "ready" || ui.mode !== "following" || !!scrollToMessageId || !!initialPositionMessageId),

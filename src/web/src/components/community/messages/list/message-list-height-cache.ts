@@ -1,5 +1,19 @@
-import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem } from "@/lib/community/messages/message-list-items"
+import { MESSAGE_ROW_VERTICAL_PADDING_PX, type FlatItem, type LeadingItemState } from "@/lib/community/messages/message-list-items"
 import { getCurrentTextScaleFactor } from "@/lib/theme/text-scale"
+
+function resolveLeadingItemState(item: Extract<FlatItem, { kind: "leading" }>): LeadingItemState {
+  if (item.hidden || item.leadingState === "hidden") return "hidden"
+  return item.leadingState === "loading" ? "loading" : "hero"
+}
+
+export function resolveItemCacheKey(item: FlatItem): string | null {
+  if (item.kind === "leading") {
+    const state = resolveLeadingItemState(item)
+    if (state === "hidden") return null
+    return state === "loading" ? `${item.key}:loading` : item.key
+  }
+  return item.key
+}
 
 export const MAX_HEIGHT_CACHE_SCOPES = 32
 export const MAX_HEIGHT_CACHE_ENTRIES_PER_SCOPE = 1200
@@ -217,7 +231,11 @@ export function estimateFlatItemSize(
   fontScale?: number,
 ): number {
   const scale = resolveFontScale(fontScale)
-  if (item.kind === "leading") return item.hidden ? 0 : 120
+  if (item.kind === "leading") {
+    const state = resolveLeadingItemState(item)
+    if (state === "hidden") return 0
+    return state === "loading" ? 64 : 120
+  }
   if (item.kind === "trailing") return 56
   if (item.kind === "divider") return item.dateLabel ? 32 : 24
   if (item.kind === "private_event" || item.kind === "private_event_fold") {
@@ -294,7 +312,9 @@ export function resolveItemSize(
   viewportWidth?: number,
   fontScale?: number,
 ): number {
-  return getCachedItemSize(scopeKey, item.key, viewportWidth, fontScale)
+  const cacheKey = resolveItemCacheKey(item)
+  if (cacheKey === null) return 0
+  return getCachedItemSize(scopeKey, cacheKey, viewportWidth, fontScale)
     ?? estimateFlatItemSize(item, viewportWidth, fontScale)
 }
 

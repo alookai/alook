@@ -146,5 +146,46 @@ describe("native message window identity", () => {
       older: false,
       newer: false,
     })
+
+    // Server-serialized older pages emit hasMoreNewer: false with channel latestSeq > maxPageSeq.
+    const serializedEvicted = { ...unconfirmed, hasMoreNewer: false, latestSeq: 10 }
+    expect(pageHasEvictedNewer(serializedEvicted, olderParam)).toBe(true)
+    expect(options.getPreviousPageParam?.(serializedEvicted, [serializedEvicted], olderParam, [olderParam])).toEqual({
+      mode: "newer",
+      cursor: serializedEvicted.newestCursor,
+    })
+  })
+
+  it("uses both top and bottom visible pages inside an 8-page window without cascading non-boundary pages", () => {
+    expect(MAX_MESSAGE_WINDOW_PAGES).toBe(8)
+    const pageParams = [
+      { mode: "newer" as const, cursor: "c0" },
+      { mode: "newer" as const, cursor: "c1" },
+      { mode: "anchor" as const, anchor: "m2" },
+      { mode: "older" as const, cursor: "c3" },
+      { mode: "older" as const, cursor: "c4" },
+    ]
+    const pages = [
+      { messages: [{ id: "m0", seq: 5 }], hasMoreNewer: true, newerCursor: "n0", latestSeq: 20 },
+      { messages: [{ id: "m1", seq: 4 }], hasMoreNewer: true, newerCursor: "n1", latestSeq: 20 },
+      { messages: [{ id: "m2", seq: 3 }], latestSeq: 20 },
+      { messages: [{ id: "m3", seq: 2 }], hasMoreOlder: true, olderCursor: "o3", latestSeq: 20 },
+      { messages: [{ id: "m4", seq: 1 }], hasMoreOlder: true, olderCursor: "o4", latestSeq: 20 },
+    ]
+    const data = { pages, pageParams }
+    const p0 = messagePageForReading(data, "m0")!
+    const p1 = messagePageForReading(data, "m1")!
+    const p2 = messagePageForReading(data, "m2")!
+    const p3 = messagePageForReading(data, "m3")!
+    const p4 = messagePageForReading(data, "m4")!
+
+    expect(messagePageNeighbors(data, p2)).toEqual({ older: false, newer: false })
+    expect(messagePageNeighbors(data, p3)).toEqual({ older: false, newer: false })
+    expect(messagePageNeighbors(data, p4)).toEqual({ older: true, newer: false })
+    expect(messagePageNeighbors(data, p1)).toEqual({ older: false, newer: false })
+    expect(messagePageNeighbors(data, p0)).toEqual({ older: false, newer: true })
+    // Tall message spans p1/p2 at viewport top while bottom visible message reaches newest boundary p0.
+    expect(messagePageNeighbors(data, p1, p0)).toEqual({ older: false, newer: true })
+    expect(messagePageNeighbors(data, p2, p0)).toEqual({ older: false, newer: true })
   })
 })
