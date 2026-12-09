@@ -6211,4 +6211,188 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       await new Promise<void>((resolve) => upstream.close(() => resolve()));
     }
   });
+
+  it("coalesces concurrent enrollAgent calls on startup so mintAgentRunnerKey never hard-deletes an active session's key", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-enroll-dedupe-"));
+    startupSweepDirs.push(root);
+    writeFileSync(join(root, "interrupted-turns.json"), JSON.stringify([{ agentId: "bot_race", sessionId: null, interruptedAt: Date.now() }]));
+    const sockets: FakeSocket[] = [];
+    let enrollCount = 0;
+    let releaseEnroll!: () => void;
+    const enrollGate = new Promise<void>((resolve) => { releaseEnroll = resolve; });
+    const capturedRunnerKeys: string[] = [];
+
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_race", name: "RaceBot", discriminator: "0001", runtime: "codex-cli" }] });
+      if (url.includes("/daemon/follow")) return Response.json({ follows: {} });
+      if (url.includes("/resync-wakes")) return Response.json({ attempted: 1, markedBotIds: ["bot_race"] });
+      if (url.includes("/enroll-agent")) {
+        enrollCount += 1;
+        const issued = `rk_seq_${enrollCount}`;
+        await enrollGate;
+        return Response.json({ runnerKey: issued });
+      }
+      return Response.json({});
+    }));
+
+    const daemon = await makeTestDaemon(sockets, {
+      daemonDir: root,
+      workingDirectoryBase: root,
+      machineKey: "cmk_enroll_dedupe",
+      serverUrl: "http://server.invalid",
+      runtimeReport: [{ id: "codex-cli" }],
+      sessionFactory: ({ ctx }) => {
+        if (ctx.credentialProxy) capturedRunnerKeys.push(ctx.credentialProxy.runnerKey);
+        return daemonFakeSession();
+      },
+    });
+    try {
+      sockets[0].emit("open");
+      await vi.waitFor(() => expect(enrollCount).toBe(1));
+      // Fire a concurrent server agent:wake while restoreLocalWork's enrollAgent is still in flight.
+      sockets[0].emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_race",
+        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "wake-during-enroll",
+        unreadNotice: { channel: "/demo#1234/general", latestSeq: 12 },
+      }));
+      await drainEventTasks();
+      expect(enrollCount).toBe(1);
+      releaseEnroll();
+      await vi.waitFor(() => expect(capturedRunnerKeys.length).toBeGreaterThanOrEqual(1));
+      expect(new Set(capturedRunnerKeys)).toEqual(new Set(["rk_seq_1"]));
+      expect(enrollCount).toBe(1);
+    } finally {
+      releaseEnroll();
+      await daemon.stop();
+    }
+  });
+
+  it("clears in-flight enrollAgent state on failure so a subsequent wake retries and succeeds", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-enroll-retry-"));
+    startupSweepDirs.push(root);
+    const sockets: FakeSocket[] = [];
+    let enrollCount = 0;
+    const capturedRunnerKeys: string[] = [];
+
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_retry", name: "RetryBot", discriminator: "0001", runtime: "codex-cli" }] });
+      if (url.includes("/daemon/follow")) return Response.json({ follows: {} });
+      if (url.includes("/resync-wakes")) return Response.json({ attempted: 0, markedBotIds: [] });
+      if (url.includes("/enroll-agent")) {
+        enrollCount += 1;
+        if (enrollCount === 1) return Response.json({ error: "transient 503" }, { status: 503 });
+        return Response.json({ runnerKey: "rk_after_retry" });
+      }
+      return Response.json({});
+    }));
+
+    const daemon = await makeTestDaemon(sockets, {
+      daemonDir: root,
+      workingDirectoryBase: root,
+      machineKey: "cmk_enroll_retry",
+      serverUrl: "http://server.invalid",
+      runtimeReport: [{ id: "codex-cli" }],
+      sessionFactory: ({ ctx }) => {
+        if (ctx.credentialProxy) capturedRunnerKeys.push(ctx.credentialProxy.runnerKey);
+        return daemonFakeSession();
+      },
+    });
+    try {
+      sockets[0].emit("open");
+      await drainEventTasks();
+      sockets[0].emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_retry",
+        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "wake-1",
+        unreadNotice: { channel: "/demo#1234/general", latestSeq: 1 },
+      }));
+      await vi.waitFor(() => expect(enrollCount).toBe(1));
+      await drainEventTasks();
+      expect(capturedRunnerKeys).toEqual([]);
+
+      sockets[0].emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_retry",
+        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "wake-2",
+        unreadNotice: { channel: "/demo#1234/general", latestSeq: 2 },
+      }));
+      await vi.waitFor(() => expect(capturedRunnerKeys).toEqual(["rk_after_retry"]));
+      expect(enrollCount).toBe(2);
+    } finally {
+      await daemon.stop();
+    }
+  });
+
+  it("does not cache a stale in-flight enrollAgent key if bot:removed arrived mid-flight", async () => {
+    const root = mkdtempSync(join(tmpdir(), "daemon-enroll-removed-"));
+    startupSweepDirs.push(root);
+    const sockets: FakeSocket[] = [];
+    let enrollCount = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const capturedRunnerKeys: string[] = [];
+
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/daemon/bots")) return Response.json({ bots: [{ id: "bot_rem", name: "RemBot", discriminator: "0001", runtime: "codex-cli" }] });
+      if (url.includes("/daemon/follow")) return Response.json({ follows: {} });
+      if (url.includes("/resync-wakes")) return Response.json({ attempted: 0, markedBotIds: [] });
+      if (url.includes("/enroll-agent")) {
+        enrollCount += 1;
+        if (enrollCount === 1) {
+          await firstGate;
+          return Response.json({ runnerKey: "rk_stale_before_remove" });
+        }
+        return Response.json({ runnerKey: "rk_fresh_after_readd" });
+      }
+      return Response.json({});
+    }));
+
+    const daemon = await makeTestDaemon(sockets, {
+      daemonDir: root,
+      workingDirectoryBase: root,
+      machineKey: "cmk_enroll_removed",
+      serverUrl: "http://server.invalid",
+      runtimeReport: [{ id: "codex-cli" }],
+      sessionFactory: ({ ctx }) => {
+        if (ctx.credentialProxy) capturedRunnerKeys.push(ctx.credentialProxy.runnerKey);
+        return daemonFakeSession();
+      },
+    });
+    try {
+      sockets[0].emit("open");
+      await drainEventTasks();
+      sockets[0].emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_rem",
+        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "wake-before-remove",
+        unreadNotice: { channel: "/demo#1234/general", latestSeq: 1 },
+      }));
+      await vi.waitFor(() => expect(enrollCount).toBe(1));
+      sockets[0].emit("message", JSON.stringify({ type: "bot:removed", botId: "bot_rem" }));
+      releaseFirst();
+      await drainEventTasks();
+
+      // Re-add / wake the bot later: must mint a fresh key, not reuse rk_stale_before_remove.
+      sockets[0].emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_rem",
+        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "wake-after-readd",
+        unreadNotice: { channel: "/demo#1234/general", latestSeq: 2 },
+      }));
+      await vi.waitFor(() => expect(capturedRunnerKeys).toEqual(["rk_fresh_after_readd"]));
+      expect(enrollCount).toBe(2);
+    } finally {
+      releaseFirst();
+      await daemon.stop();
+    }
+  });
 });

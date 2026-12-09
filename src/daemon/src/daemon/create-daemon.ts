@@ -870,6 +870,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     : null;
 
   const enrolledKeys = new Map<string, string>();
+  const inFlightEnrollments = new Map<string, Promise<string>>();
+  const enrollEpochs = new Map<string, number>();
 
   const pullAgentInboxForDelivery = async (agentId: string): Promise<InboxPullResponse | null> => {
     const runnerKey = enrolledKeys.get(agentId);
@@ -1358,48 +1360,67 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }
   }
 
-  const enrollAgent = async (agentId: string): Promise<string> => {
+  const enrollAgent = (agentId: string): Promise<string> => {
     const existing = enrolledKeys.get(agentId);
-    if (existing) return existing;
+    if (existing) return Promise.resolve(existing);
+    const inFlight = inFlightEnrollments.get(agentId);
+    if (inFlight) return inFlight;
+
+    const epoch = enrollEpochs.get(agentId) ?? 0;
     // Bot-scoped cache-invalidation: if this agent isn't in `botsById` we
     // don't have authoritative confirmation the server thinks it exists;
     // proceed anyway (the server-side enroll route is the source of truth
     // and will 404 if the bot is unknown/cross-owner).
-    try {
-      const res = await fetch(`${opts.serverUrl}/api/community/daemon/enroll-agent`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${opts.machineKey}` },
-        body: JSON.stringify({ agentId }),
-      });
-      const text = await res.text();
-      let json: { runnerKey?: string; error?: string } = {};
-      if (text) {
-        try {
-          json = JSON.parse(text) as { runnerKey?: string; error?: string };
-        } catch {
-          json = {};
+    const promise = (async () => {
+      try {
+        const res = await fetch(`${opts.serverUrl}/api/community/daemon/enroll-agent`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${opts.machineKey}` },
+          body: JSON.stringify({ agentId }),
+        });
+        const text = await res.text();
+        let json: { runnerKey?: string; error?: string } = {};
+        if (text) {
+          try {
+            json = JSON.parse(text) as { runnerKey?: string; error?: string };
+          } catch {
+            json = {};
+          }
         }
-      }
-      if (!res.ok || !json.runnerKey) {
-        if (res.status === 404) {
+        if (!res.ok || !json.runnerKey) {
+          if (res.status === 404) {
+            throw new UnknownBotError(agentId);
+          }
+          throw new BotEnrollFailedError(
+            agentId,
+            new Error(json.error ?? `enroll failed (${res.status})${text ? `: ${text.slice(0, 512)}` : ""}`),
+          );
+        }
+        if ((enrollEpochs.get(agentId) ?? 0) !== epoch) {
           throw new UnknownBotError(agentId);
         }
-        throw new BotEnrollFailedError(
-          agentId,
-          new Error(json.error ?? `enroll failed (${res.status})${text ? `: ${text.slice(0, 512)}` : ""}`),
-        );
+        enrolledKeys.set(agentId, json.runnerKey);
+        broker.updateRunnerKey(agentId, json.runnerKey);
+        return json.runnerKey;
+      } catch (err) {
+        if (err instanceof UnknownBotError || err instanceof BotEnrollFailedError) {
+          log.warn("agent enroll failed", { agentId, err: err.message });
+          throw err;
+        }
+        const wrapped = new BotEnrollFailedError(agentId, err);
+        log.warn("agent enroll failed", { agentId, err: wrapped.message });
+        throw wrapped;
       }
-      enrolledKeys.set(agentId, json.runnerKey);
-      return json.runnerKey;
-    } catch (err) {
-      if (err instanceof UnknownBotError || err instanceof BotEnrollFailedError) {
-        log.warn("agent enroll failed", { agentId, err: err.message });
-        throw err;
+    })();
+
+    inFlightEnrollments.set(agentId, promise);
+    const clearInFlight = () => {
+      if (inFlightEnrollments.get(agentId) === promise) {
+        inFlightEnrollments.delete(agentId);
       }
-      const wrapped = new BotEnrollFailedError(agentId, err);
-      log.warn("agent enroll failed", { agentId, err: wrapped.message });
-      throw wrapped;
-    }
+    };
+    promise.then(clearInFlight, clearInFlight);
+    return promise;
   };
 
   const channel = new WsControlChannel({
@@ -1491,6 +1512,8 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       case "bot:removed":
         botsById.delete(cmd.botId);
         enrolledKeys.delete(cmd.botId);
+        inFlightEnrollments.delete(cmd.botId);
+        enrollEpochs.set(cmd.botId, (enrollEpochs.get(cmd.botId) ?? 0) + 1);
         log.debug("bot:removed", { botId: cmd.botId });
         void manager.stop(cmd.botId);
         break;

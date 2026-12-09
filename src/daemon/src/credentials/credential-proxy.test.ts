@@ -221,6 +221,24 @@ describe("CredentialBroker", () => {
     expect(fs.existsSync(r2.voucherFile)).toBe(false);
   });
 
+  it("updateRunnerKey refreshes active vouchers for that agent only and rejects empty keys", () => {
+    const broker = new CredentialBroker({ upstreamBaseUrl: "http://x" });
+    const a1 = broker.mint("agent-a", "l1", ["send"], "rk_old_a");
+    const a2 = broker.mint("agent-a", "l2", ["read"], "rk_old_a");
+    const b1 = broker.mint("agent-b", "l1", ["send"], "rk_old_b");
+
+    expect(() => broker.updateRunnerKey("agent-a", "")).toThrow(/runnerKey is required/);
+    expect(broker.updateRunnerKey("agent-a", "rk_new_a")).toBe(2);
+    expect(broker.updateRunnerKey("agent-missing", "rk_new_missing")).toBe(0);
+
+    const checkA1 = broker.check(`Bearer ${a1.voucher}`, "send");
+    const checkA2 = broker.check(`Bearer ${a2.voucher}`, "read");
+    const checkB1 = broker.check(`Bearer ${b1.voucher}`, "send");
+    expect(checkA1.ok && checkA1.reg.runnerKey).toBe("rk_new_a");
+    expect(checkA2.ok && checkA2.reg.runnerKey).toBe("rk_new_a");
+    expect(checkB1.ok && checkB1.reg.runnerKey).toBe("rk_old_b");
+  });
+
   it("check: missing/invalid voucher and capability scoping", () => {
     const broker = new CredentialBroker({ upstreamBaseUrl: "http://x" });
     const reg = broker.mint("a", "l", ["send"], REAL_KEY);

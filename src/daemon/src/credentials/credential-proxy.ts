@@ -161,6 +161,18 @@ export class CredentialBroker {
     return n;
   }
 
+  updateRunnerKey(agentId: string, runnerKey: string): number {
+    if (!runnerKey) throw new Error("CredentialBroker.updateRunnerKey: runnerKey is required (per-agent tier-2 credential)");
+    let n = 0;
+    for (const reg of this.registrations.values()) {
+      if (reg.agentId === agentId) {
+        reg.runnerKey = runnerKey;
+        n++;
+      }
+    }
+    return n;
+  }
+
   get size(): number {
     return this.registrations.size;
   }
