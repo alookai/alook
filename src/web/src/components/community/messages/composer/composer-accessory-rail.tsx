@@ -2,7 +2,7 @@
 
 import { memo, useMemo } from "react"
 import { useSelector } from "@tanstack/react-store"
-import { ArrowDown, ArrowUp, LoaderCircle, ImageIcon, X } from "@/components/icons/lucide";
+import { ArrowDown, ArrowUp, Copy, LoaderCircle, ImageIcon, X } from "@/components/icons/lucide";
 import { Button } from "@/components/ui/button"
 import { NumberTicker } from "@/components/ui/number-ticker"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -149,10 +149,12 @@ function ComposerAccessoryRailView({
 export function MessageSelectionFooter({
   selectedCount,
   onCancel,
+  onCopy,
   onShare,
 }: {
   selectedCount: number
   onCancel: () => void
+  onCopy?: () => void
   onShare: () => void
 }) {
   return (
@@ -160,7 +162,7 @@ export function MessageSelectionFooter({
       data-selection="active"
       className="pointer-events-auto absolute inset-0 flex items-center justify-center bg-(--app-bg) px-2 sm:px-4"
     >
-      <SelectionToolbar selectedCount={selectedCount} onCancel={onCancel} onShare={onShare} />
+      <SelectionToolbar selectedCount={selectedCount} onCancel={onCancel} onCopy={onCopy} onShare={onShare} />
     </div>
   )
 }
@@ -168,18 +170,20 @@ export function MessageSelectionFooter({
 function SelectionToolbar({
   selectedCount,
   onCancel,
+  onCopy,
   onShare,
 }: {
   selectedCount: number
   onCancel: () => void
+  onCopy?: () => void
   onShare: () => void
 }) {
   return (
     <div
       data-testid={tid.messageSelectionToolbar}
-      className="alook-float-up-enter pointer-events-auto flex h-10 w-fit min-w-0 max-w-full items-center gap-1 rounded-full border border-border/60 bg-card p-1 shadow-(--e2) sm:h-auto"
+      className="alook-float-up-enter pointer-events-auto flex min-h-11 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-card py-1.5 pl-3 pr-1.5 shadow-(--e2) dark:border-white/15 dark:bg-popover"
     >
-      <span className="min-w-0 flex-1 truncate px-1 text-xs text-muted-foreground sm:px-2 sm:text-sm">
+      <span className="min-w-0 flex-1 truncate pr-1 text-xs text-muted-foreground sm:text-sm">
         {selectedCount} selected
       </span>
       <Tooltip>
@@ -190,7 +194,7 @@ function SelectionToolbar({
               variant="ghost"
               onClick={onCancel}
               aria-label="Cancel message selection"
-              className="relative h-8 w-11 shrink-0 rounded-lg px-0 text-foreground after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:h-7 sm:w-auto sm:px-2 sm:after:hidden"
+              className="relative h-8 w-11 shrink-0 rounded-full px-0 text-foreground after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:w-auto sm:px-2.5 sm:after:hidden"
             />
           }
         >
@@ -198,15 +202,28 @@ function SelectionToolbar({
         </TooltipTrigger>
         <TooltipContent>Cancel selection</TooltipContent>
       </Tooltip>
+      {onCopy && (
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={selectedCount === 0}
+          onClick={onCopy}
+          aria-label={`Copy ${selectedCount} selected messages`}
+          className="relative h-8 shrink-0 rounded-full px-3 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:after:hidden"
+        >
+          <Copy />
+          <span>Copy</span>
+        </Button>
+      )}
       <Button
         size="sm"
         disabled={selectedCount === 0}
         onClick={onShare}
         aria-label={`Share ${selectedCount} selected messages as image`}
-        className="relative h-8 shrink-0 rounded-lg px-2 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:h-7 sm:after:hidden"
+        className="relative h-8 shrink-0 rounded-full px-3 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:after:hidden"
       >
         <ImageIcon />
-        <span className="sm:hidden">Share</span>
+        <span className="sm:hidden">Image</span>
         <span className="hidden sm:inline">Share image</span>
       </Button>
     </div>

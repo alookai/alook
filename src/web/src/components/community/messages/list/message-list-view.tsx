@@ -48,6 +48,7 @@ export function renderMessageListView(
         <MessageSelectionFooter
           selectedCount={controller.selectedIds.size}
           onCancel={controller.exitSelect}
+          onCopy={() => { void controller.copySelectedMessages() }}
           onShare={() => controller.setShareOpen(true)}
         />,
         footerSlot,

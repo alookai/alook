@@ -218,7 +218,7 @@ function MessageHoverToolbar({
         </IconButton>
       )}
       {canShare && (onEnterSelect || onShareSingle) && (
-        <IconButton variant="ghost" size="icon-sm" data-testid={tid.messageShare(messageId)} onClick={onEnterSelect ?? onShareSingle} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" tooltip="Share as image">
+        <IconButton variant="ghost" size="icon-sm" data-testid={tid.messageShare(messageId)} onClick={onEnterSelect ?? onShareSingle} className="grid size-7 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" tooltip="Share messages">
           <Share className="size-4" />
         </IconButton>
       )}
@@ -378,16 +378,23 @@ function useMessageRowView({
       data-page-swipe-reply-row=""
       data-msg-read-only={readOnly ? "true" : undefined}
       data-msg-failed={m.failed ? "true" : undefined}
+      data-msg-selected={selected ? "true" : undefined}
       data-msg-active-bg={selected || highlighted ? "true" : undefined}
       ref={contextRowRef}
       tabIndex={interactive && interactions.contextMenuEnabled ? -1 : undefined}
       data-message-context-menu={interactive && interactions.contextMenuEnabled ? "true" : undefined}
       className={[
-        "group relative -mx-2 -my-1 flex gap-2 rounded px-2 py-1 transition-colors",
+        "group relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1 transition-colors",
         interactions.swipeReplyEnabled ? "z-10 touch-pan-y bg-background" : "",
         interactions.swipeVisual.active ? "transition-none" : "transition-transform duration-150 ease-out",
         selectable ? "cursor-pointer" : "",
-        selected || highlighted ? "bg-primary/10" : "hover:bg-accent/40",
+        selected
+          ? "bg-primary/14 ring-1 ring-inset ring-primary/35 dark:bg-primary/24 dark:ring-primary/55"
+          : highlighted
+            ? "bg-primary/10 dark:bg-primary/18"
+            : selectable
+              ? "hover:bg-accent/50 dark:hover:bg-white/6"
+              : "hover:bg-accent/40",
       ].join(" ")}
       style={interactions.swipeVisual.offset < 0
         ? { transform: `translate3d(${interactions.swipeVisual.offset}px, 0, 0)` }
@@ -477,7 +484,7 @@ function useMessageRowView({
                 tabIndex={-1}
                 aria-hidden
                 data-message-selection-checkbox=""
-                className="pointer-events-none absolute top-0 right-0 z-20 bg-card after:hidden"
+                className="pointer-events-none absolute top-0 right-0 z-20 border-foreground/35 bg-background/90 after:hidden dark:border-white/40 dark:bg-white/10 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground"
               />
             )}
           </>,
@@ -500,7 +507,7 @@ function useMessageRowView({
                     tabIndex={-1}
                     aria-hidden
                     data-message-selection-checkbox=""
-                    className="pointer-events-none absolute top-1/2 right-0 z-20 -translate-y-1/2 bg-card after:hidden"
+                    className="pointer-events-none absolute top-1/2 right-0 z-20 -translate-y-1/2 border-foreground/35 bg-background/90 after:hidden dark:border-white/40 dark:bg-white/10 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground"
                   />
                 )}
               </div>

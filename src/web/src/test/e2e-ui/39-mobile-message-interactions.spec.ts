@@ -642,12 +642,12 @@ test("mobile reply, avatar mention, and typing rail keep exact backend and WS id
   const channelScrollerBeforeSelection = await settledScrollerGeometry(alice.page)
   const finalChannelMessage = alice.page.getByTestId(tid.message(typingWsReadyId))
   await finalChannelMessage.getByText(`typing ws ready ${stamp}`, { exact: true }).tap()
-  const shareAsImage = await expectTouchActionMenu(
+  const shareMessages = await expectTouchActionMenu(
     alice.page,
     finalChannelMessage,
-    "Share as Image",
+    "Share Messages",
   )
-  await shareAsImage.click({ timeout: 3_000 })
+  await shareMessages.click({ timeout: 3_000 })
   await expect(alice.page.getByTestId(tid.messageSelectionToolbar)).toBeVisible()
   const channelScrollerDuringSelection = await settledScrollerGeometry(alice.page)
   expectSelectionScroller(channelScrollerBeforeSelection, channelScrollerDuringSelection)

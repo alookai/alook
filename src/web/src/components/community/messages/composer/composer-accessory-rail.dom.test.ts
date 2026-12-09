@@ -121,27 +121,42 @@ describe("ComposerAccessoryRail", () => {
 })
 
 describe("MessageSelectionFooter", () => {
-  it("fills the composer slot and wires cancel and share actions", () => {
+  it("fills the composer slot and wires cancel, copy, and share actions", () => {
     const onCancel = vi.fn()
+    const onCopy = vi.fn()
     const onShare = vi.fn()
     const renderer = render(React.createElement(MessageSelectionFooter, {
       selectedCount: 12,
       onCancel,
+      onCopy,
       onShare,
     }))
     const footer = renderer.container.querySelector('[data-selection="active"]')
     expect(footer).toHaveClass("absolute", "inset-0", "bg-(--app-bg)")
     const toolbar = renderer.getByTestId(tid.messageSelectionToolbar)
-    expect(toolbar).toHaveClass("h-10", "max-w-full")
+    expect(toolbar).toHaveClass("min-h-11", "py-1.5", "max-w-full", "dark:border-white/15", "dark:bg-popover")
     const cancel = renderer.getByRole("button", { name: "Cancel message selection" })
+    const copy = renderer.getByRole("button", { name: "Copy 12 selected messages" })
     const share = renderer.getByRole("button", {
       name: "Share 12 selected messages as image",
     })
     expect(cancel).toHaveClass("w-11", "text-foreground")
+    expect(copy).toBeEnabled()
     expect(share).toHaveClass("after:-inset-y-1.5")
     fireEvent.click(cancel)
+    fireEvent.click(copy)
     fireEvent.click(share)
     expect(onCancel).toHaveBeenCalledOnce()
+    expect(onCopy).toHaveBeenCalledOnce()
     expect(onShare).toHaveBeenCalledOnce()
+
+    renderer.rerender(React.createElement(MessageSelectionFooter, {
+      selectedCount: 0,
+      onCancel,
+      onCopy,
+      onShare,
+    }))
+    expect(renderer.getByRole("button", { name: "Copy 0 selected messages" })).toBeDisabled()
+    expect(renderer.getByRole("button", { name: "Share 0 selected messages as image" })).toBeDisabled()
   })
 })
