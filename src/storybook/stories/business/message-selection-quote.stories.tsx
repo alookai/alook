@@ -113,22 +113,22 @@ const INITIAL_MESSAGES: Msg[] = [
     id: "story-quote-4",
     type: "chat",
     seq: 4,
-    authorId: "demo-alli",
-    authorName: "Alli",
-    authorAvatar: "A",
-    content: "Embedded HTML preview ready for block-level quoting:\n\n[alook-html-preview](story-html-preview-1)",
-    attachments: [HTML_PREVIEW_ATTACHMENT],
+    authorId: "demo-shelly",
+    authorName: "Shelly",
+    authorAvatar: "S",
+    content:
+      'Inline quote pills stay right inside a sentence: compare [[> /Studio#4012/general#1 "We can ship multi-quote and collapsible blockquote cards purely on the frontend using standard `>` Markdown with leading canonical Alook refs."]] with [[> /Studio#4012/general#2 "flow and rollout table across all 5 embedded block types"]] — hover either pill for the full quote or click to jump.',
     createdAt: "2026-12-02T10:06:00.000Z",
   },
   {
     id: "story-quote-5",
     type: "chat",
     seq: 5,
-    authorId: "demo-shelly",
-    authorName: "Shelly",
-    authorAvatar: "S",
-    content:
-      'Inline quote pills stay right inside a sentence: compare [[> /Studio#4012/general#1 "We can ship multi-quote and collapsible blockquote cards purely on the frontend using standard `>` Markdown with leading canonical Alook refs."]] with [[> /Studio#4012/general#2 "flow and rollout table across all 5 embedded block types"]] — hover either pill for the full quote or click to jump.',
+    authorId: "demo-alli",
+    authorName: "Alli",
+    authorAvatar: "A",
+    content: "Embedded HTML preview ready for block-level quoting:\n\n[alook-html-preview](story-html-preview-1)",
+    attachments: [HTML_PREVIEW_ATTACHMENT],
     createdAt: "2026-12-02T10:08:00.000Z",
   },
 ]
@@ -482,6 +482,22 @@ export const DesktopFloatingQuote: Story = {
 
 export const MultiQuoteComposerShowcase: Story = {
   args: { mode: "desktop", seedComposerChips: true },
+  play: async ({ canvasElement }) => {
+    await waitFor(async () => {
+      await expect(
+        canvasElement.querySelectorAll('[data-slot="composer-quote-chip"]').length,
+      ).toBe(SEEDED_COMPOSER_QUOTES.length)
+      await expect(
+        canvasElement.querySelectorAll('[data-slot="inline-quote-pill"]').length,
+      ).toBe(2)
+    })
+    await document.fonts?.ready
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => resolve())
+      })
+    })
+  },
 }
 
 export const MobileFloatingQuote: Story = {
