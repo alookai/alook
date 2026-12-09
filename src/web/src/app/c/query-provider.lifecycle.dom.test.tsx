@@ -19,6 +19,10 @@ import { businessSchemaLifecycle, registerBusinessSchemaOwner, requestBusinessSc
 import { useAccountSignOut } from "@/hooks/community/use-account-sign-out"
 import { useApplicationOwner, type ApplicationOwner } from "@/lib/application-owner"
 import { FileDownloadButton } from "@/components/runtime/file-download-button"
+import { clearAccountLocalStorage, LOCAL_STORAGE_OWNER_KEY } from "@/lib/community/account-local-storage"
+import { draftStorageKey } from "@/lib/community/messages/composer-draft"
+import { getLastChannel, setLastChannel } from "@/lib/community/navigation/last-channel"
+import { commitLastCommunityRoute, getLastCommunityRoute, getRecentCommunityRoutes } from "@/lib/community/navigation/last-community-route"
 const identity = vi.hoisted(() => ({ id: "A", signOut: vi.fn(), download: vi.fn(), success: vi.fn(), error: vi.fn() }))
 const storage = vi.hoisted(() => ({ writers: [] as QualifiedPersister[], saves: [] as Array<{ writer: number; messageIds: string[]; started: number; completed?: number; error?: string; promise: Promise<unknown> }> }))
 vi.mock("@/lib/query-persister", async original => {
@@ -59,9 +63,41 @@ function Probe() {
 }
 function App({ id = identity.id, download = false }: { id?: string; download?: boolean }) { return <QueryProvider userId={id}><Probe />{download && <FileDownloadButton url="/private/file" filename="a.pdf">Get file</FileDownloadButton>}</QueryProvider> }
 const payload = { timestamp: Date.now(), buster: "v3", clientState: { queries: [], mutations: [] } }
+const COLLAPSED_CATEGORIES_KEY = "community:collapsedCategories:server%3As1"
+
+function seedAccountLocalStorage(accountId: string) {
+  commitLastCommunityRoute(accountId, "/c/channels/s1/c1")
+  setLastChannel("s1", "c1")
+  localStorage.setItem(COLLAPSED_CATEGORIES_KEY, JSON.stringify(["cat_1"]))
+  localStorage.setItem(draftStorageKey("c1"), JSON.stringify({ type: "doc", content: [] }))
+  localStorage.setItem("alook-theme", "dark")
+}
+
+function expectAccountLocalStoragePreserved(accountId: string) {
+  expect(getLastCommunityRoute(accountId)).toBe("/c/channels/s1/c1")
+  expect(getLastChannel("s1")).toBe("c1")
+  expect(getRecentCommunityRoutes(accountId)).toEqual(["/c/channels/s1/c1"])
+  expect(localStorage.getItem(COLLAPSED_CATEGORIES_KEY)).toBe(JSON.stringify(["cat_1"]))
+  expect(localStorage.getItem(draftStorageKey("c1"))).toBe(JSON.stringify({ type: "doc", content: [] }))
+  expect(localStorage.getItem(LOCAL_STORAGE_OWNER_KEY)).toBe(accountId)
+  expect(localStorage.getItem("alook-theme")).toBe("dark")
+}
+
+function expectAccountLocalStorageCleared(accountId: string, expectedOwner: string | null = null) {
+  expect(getLastCommunityRoute(accountId)).toBeNull()
+  expect(getLastChannel("s1")).toBeNull()
+  expect(getRecentCommunityRoutes(accountId)).toEqual([])
+  expect(localStorage.getItem(COLLAPSED_CATEGORIES_KEY)).toBeNull()
+  expect(localStorage.getItem(draftStorageKey("c1"))).toBeNull()
+  expect(localStorage.getItem(LOCAL_STORAGE_OWNER_KEY)).toBe(expectedOwner)
+  expect(localStorage.getItem("alook-theme")).toBe("dark")
+}
+
 beforeEach(async () => {
   storage.writers = []
   storage.saves = []
+  localStorage.clear()
+  clearAccountLocalStorage()
   businessSchemaLifecycle.setState(() => ({ phase: "current", expectedVersion: BUSINESS_SCHEMA_VERSION }))
   await act(async () => { await clearAllPersistedCaches(); }) ; identity.id = "A"; identity.signOut.mockReset(); identity.download.mockReset(); identity.success.mockReset(); identity.error.mockReset(); registry = undefined as unknown as CommunityDbRegistry
   assign = vi.fn(); reload = vi.fn(); const real = window
@@ -102,6 +138,7 @@ describe("actual native community account provider", () => {
       expect(restored?.clientState.queries.find(query => JSON.stringify(query.queryKey) === JSON.stringify(communityKeys.communityDbCollection("A", "messages")))?.state.data).toEqual(expect.arrayContaining([expect.objectContaining({ id: "m1" })]))
     })
     const before = await get(payloadKey)
+    seedAccountLocalStorage("A")
     let done!: Promise<unknown>
     await act(async () => { done = command().catch(error => error) })
     await waitFor(() => expect(complete).toBeTypeOf("function"))
@@ -146,7 +183,29 @@ describe("actual native community account provider", () => {
       const messages = restored?.clientState.queries.find(query => JSON.stringify(query.queryKey) === JSON.stringify(communityKeys.communityDbCollection("A", "messages")))?.state.data
       if (retirement === "preserve") expect(messages).toEqual(expect.arrayContaining([expect.objectContaining({ id: "m1" })]))
       else expect(messages ?? []).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: "m1" })]))
+      if (retirement === "account") expectAccountLocalStorageCleared("A", "B")
+      else expectAccountLocalStoragePreserved("A")
     } finally { release(); unregister() }
+  })
+  it("preserves account localStorage on direct business schema reload while retiring IDB", async () => {
+    const mounted = render(<App />)
+    await waitFor(() => expect(registry?.authenticationView.get().active).toBe(true))
+    await waitFor(() => expect(restoring).toBe(false))
+    const old = registry, writer = storage.writers[0]!
+    await act(async () => { await writer.persistClient(payload) })
+    seedAccountLocalStorage("A")
+    const replace = vi.fn(), base = window
+    vi.stubGlobal("window", new Proxy(base, { get(target, key) {
+      return key === "location" ? { href: "https://alook.test/c/channels/s1/c1", origin: "https://alook.test", replace, reload, assign } : Reflect.get(target, key, target)
+    } }))
+    vi.stubGlobal("navigator", {})
+    sessionStorage.clear()
+    await act(async () => { requestBusinessSchemaUpdate(BUSINESS_SCHEMA_VERSION + 1) })
+    await waitFor(() => expect(replace).toHaveBeenCalledOnce())
+    expect(old.runtime.lifecycle.get().active).toBe(false)
+    expect(await writer.isCurrent()).toBe(false)
+    expectAccountLocalStoragePreserved("A")
+    await act(async () => mounted.unmount())
   })
   it("the actual community entry owns file IO with the same client and account lifetime", async () => {
     identity.download.mockResolvedValue({ status: "saved" })
@@ -183,21 +242,27 @@ describe("actual native community account provider", () => {
   it("current 401 retires canonical native facts and both disk domains before navigation", async () => {
     render(<App />); await waitFor(() => expect(registry?.authenticationView.get().active).toBe(true)); await waitFor(() => expect(restoring).toBe(false)); await act(async () => { await registry.preload() })
     const old = registry, community = createIdbPersister("A"); await act(async () => { await community.persistClient(payload); }) ; await act(async () => { await set("alook:qc:v3:A:application:client", JSON.stringify(payload)) })
+    seedAccountLocalStorage("A")
     let done!: ReturnType<typeof command>; await act(async () => { done = command().catch((error) => error) }) ; await waitFor(() => expect(complete).toBeTypeOf("function")); await act(async () => { complete(new Response("{}", { status: 401 })); await done })
     await waitFor(() => expect(assign).toHaveBeenCalledOnce()); expect(old.runtime.lifecycle.get().active).toBe(false); expect(old.queryClient.getQueryCache().getAll()).toHaveLength(0)
     expect(await community.isCurrent()).toBe(false); expect(await get("alook:qc:v3:A:application:client")).toBeUndefined(); expect(reload).not.toHaveBeenCalled()
+    expectAccountLocalStorageCleared("A")
   })
   it("direct provider identity change creates B rather than reusing A's native instances", async () => {
     const mounted = render(<App />); await waitFor(() => expect(registry?.authenticationView.get().active).toBe(true)); await waitFor(() => expect(restoring).toBe(false)); await act(async () => { await registry.preload() }); const old = registry
+    seedAccountLocalStorage("A")
     let done!: ReturnType<typeof command>; await act(async () => { done = command().catch((error) => error) }) ; await waitFor(() => expect(complete).toBeTypeOf("function")); const oldResponse = complete
     identity.id = "B"; await act(async () => mounted.rerender(<App id="B" />)); await waitFor(() => expect(registry?.accountId).toBe("B")); await waitFor(() => expect(restoring).toBe(false)); await act(async () => { await registry.preload() })
     await act(async () => registry.queryClient.setQueryData(["current"], { private: "B" })); await act(async () => oldResponse(new Response("{}", { status: 401 }))); expect(await done).toMatchObject({ name: "AbortError" })
     expect(registry.queryClient).not.toBe(old.queryClient); expect(registry.runtime.ui).not.toBe(old.runtime.ui); expect(registry.runtime.lifecycle.get().active).toBe(true); expect(registry.queryClient.getQueryData(["current"])).toEqual({ private: "B" }); expect(assign).not.toHaveBeenCalled(); expect(reload).not.toHaveBeenCalled()
+    expectAccountLocalStorageCleared("A", "B")
   })
   it("all-device invalidation retires this native account and releases its DB collections", async () => {
     render(<App />); await waitFor(() => expect(registry?.authenticationView.get().active).toBe(true)); await waitFor(() => expect(restoring).toBe(false)); await act(async () => { await registry.preload() }); const old = registry
+    seedAccountLocalStorage("A")
     await act(async () => old.queryClient.setQueryData(["private"], { private: "A" })); await act(async () => clearAllPersistedCaches())
     await waitFor(() => expect(old.runtime.lifecycle.get().active).toBe(false)); await waitFor(() => expect(old.queryClient.getQueryCache().getAll()).toHaveLength(0)); expect(reload).toHaveBeenCalledOnce()
+    expectAccountLocalStorageCleared("A")
   })
   it("an untrusted storage hint cannot retire a durably eligible native owner", async () => {
     render(<App />); await waitFor(() => expect(registry?.authenticationView.get().active).toBe(true)); await waitFor(() => expect(restoring).toBe(false)); await act(async () => { await registry.preload() })
@@ -207,11 +272,15 @@ describe("actual native community account provider", () => {
   it("native community logout confirms SDK success then clears its original account", async () => {
     identity.signOut.mockImplementation(async (options) => { options.fetchOptions.onRequest(); options.fetchOptions.onSuccess(); return { data: { success: true } } })
     render(<App />); await waitFor(() => expect(registry?.authenticationView.get().active).toBe(true)); await waitFor(() => expect(restoring).toBe(false)); await act(async () => { await registry.preload() }); const original = registry, disk = createIdbPersister("A"); await act(async () => { await disk.persistClient(payload) })
+    seedAccountLocalStorage("A")
     let navigate: boolean | undefined; await act(async () => { navigate = await logout() }); expect(navigate).toBe(true); expect(original.runtime.lifecycle.get().active).toBe(false); expect(await disk.isCurrent()).toBe(false)
+    expectAccountLocalStorageCleared("A")
   })
   it("current SDK logout failure keeps the native account and facts active", async () => {
     identity.signOut.mockResolvedValue({ error: { message: "Cannot log out" } })
     render(<App />); await waitFor(() => expect(registry?.authenticationView.get().active).toBe(true)); await waitFor(() => expect(restoring).toBe(false)); await act(async () => { await registry.preload() }); await act(async () => registry.queryClient.setQueryData(["private"], { private: "A" }))
+    seedAccountLocalStorage("A")
     await act(async () => { await expect(logout()).rejects.toThrow("Cannot log out") }); expect(registry.runtime.lifecycle.get().active).toBe(true); expect(registry.queryClient.getQueryData(["private"])).toEqual({ private: "A" })
+    expectAccountLocalStoragePreserved("A")
   })
 })
