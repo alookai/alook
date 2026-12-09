@@ -121,6 +121,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
       expect(host?.classList.contains(getLoadedThemePackBodyClass("shipmas"))).toBe(true)
     })
     expect(getLoadedThemePackDecorations("shipmas")?.sidebarBackdrop).toBeDefined()
+    expect(getLoadedThemePackDecorations("shipmas")?.sidebarFooter).toBeDefined()
     expect(getLoadedThemePackDecorations("shipmas")?.mainBackdrop).toBeDefined()
     expect(getLoadedThemePackDecorations("shipmas")?.inviteBackdrop).toBeDefined()
     expect(host?.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)

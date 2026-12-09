@@ -5,7 +5,6 @@ import { IconButton } from "@/components/ui/icon-button"
 import shipmas from "@/components/brand/shipmas.module.css"
 import {
   cycleShipmasLightMode,
-  toggleShipmasSidebarBulb,
   triggerShipmasSnowBurst,
   useShipmasInteractiveState,
   type ShipmasLightMode,
@@ -95,15 +94,14 @@ const SNOW_FLAKES: readonly SnowFlakeSpec[] = [
   { leftPct: 87, sizePx: 6, delayMs: 1020, durationMs: 2900, driftPx: -14, spinDeg: 120, glyph: "dot" },
 ]
 
-function bulbAnimationClass(mode: ShipmasLightMode, dimmed: boolean): string {
-  if (dimmed) return shipmas.bulbDimmed
+function bulbAnimationClass(mode: ShipmasLightMode): string {
   if (mode === "chase") return shipmas.bulbChase
   if (mode === "twinkle") return shipmas.bulbTwinkle
   return ""
 }
 
-function bulbAnimationStyle(mode: ShipmasLightMode, index: number, dimmed: boolean): CSSProperties | undefined {
-  if (dimmed || mode === "steady") return undefined
+function bulbAnimationStyle(mode: ShipmasLightMode, index: number): CSSProperties | undefined {
+  if (mode === "steady") return undefined
   if (mode === "chase") {
     return { animationDelay: `${index * 180}ms` }
   }
@@ -112,16 +110,13 @@ function bulbAnimationStyle(mode: ShipmasLightMode, index: number, dimmed: boole
 }
 
 /**
- * Shipmas channel-panel SVG stage decoration & interactive holiday controls:
+ * Shipmas channel-panel SVG stage backdrop (strictly non-interactive):
  * - Warm glowing vintage Christmas fairy light bulbs draped on a catenary wire
- *   (click any bulb to toggle it on/off)
- * - Compact vintage "✦ Snow" & light-mode stamp pills synced with the main
- *   message panel's top fairy lights & GPU snowfall burst
  * - Radial tungsten sunburst rays, snowfall specks, diamond stars (✦), and
  *   bottom gold marquee pin-lights (▪)
  */
 export function ShipmasSidebarBackdrop() {
-  const { lightMode, dimmedBulbs } = useShipmasInteractiveState()
+  const { lightMode } = useShipmasInteractiveState()
   const cx = 144
   const cy = 635
   const rayRadius = 720
@@ -232,27 +227,18 @@ export function ShipmasSidebarBackdrop() {
           />
         </g>
 
-        {/* Interactive vintage glowing Christmas fairy lights */}
-        {FAIRY_BULBS.map((bulb, idx) => {
-          const dimmed = dimmedBulbs.has(idx)
-          return (
+        {/* Vintage glowing Christmas fairy lights (decorative, pointer-events-none) */}
+        <g aria-hidden="true">
+          {FAIRY_BULBS.map((bulb, idx) => (
             <g
               key={idx}
-              role="button"
-              tabIndex={-1}
-              aria-label={`Toggle ${bulb.label}`}
-              aria-pressed={!dimmed}
-              onClick={() => toggleShipmasSidebarBulb(idx)}
               transform={`translate(${bulb.cx} ${bulb.cy}) rotate(${bulb.tilt})`}
-              className={`pointer-events-auto cursor-pointer ${shipmas.interactiveBulb}`}
             >
-              {/* Generous invisible hit circle for easy clicking */}
-              <circle cx="0" cy="8" r="15" fill="transparent" />
               <g
-                className={bulbAnimationClass(lightMode, dimmed)}
-                style={bulbAnimationStyle(lightMode, idx, dimmed)}
+                className={bulbAnimationClass(lightMode)}
+                style={bulbAnimationStyle(lightMode, idx)}
               >
-                {!dimmed && <circle cx="0" cy="8" r="24" fill={`url(#${bulb.glowId})`} />}
+                <circle cx="0" cy="8" r="24" fill={`url(#${bulb.glowId})`} />
                 <rect
                   x="-2.5"
                   y="-1"
@@ -274,48 +260,13 @@ export function ShipmasSidebarBackdrop() {
                   rx="1"
                   ry="2.2"
                   fill="var(--shipmas-cream)"
-                  opacity={dimmed ? 0.16 : 0.6}
+                  opacity={0.6}
                 />
               </g>
             </g>
-          )
-        })}
+          ))}
+        </g>
       </svg>
-
-      {/* Subtle icon-only Shipmas Easter egg keys above the user bar */}
-      <div
-        data-slot="shipmas-controls"
-        className="pointer-events-none absolute inset-x-3 bottom-20 flex items-center justify-center gap-2"
-      >
-        <IconButton
-          variant="ghost"
-          size="icon-xs"
-          tooltip="❄"
-          onClick={triggerShipmasSnowBurst}
-          aria-label="Winter snow"
-          className={`pointer-events-auto ${shipmas.easterEggIconBtn}`}
-        >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07" />
-          </svg>
-        </IconButton>
-        <IconButton
-          variant="ghost"
-          size="icon-xs"
-          tooltip="✦"
-          onClick={cycleShipmasLightMode}
-          aria-label="Fairy lights"
-          data-light-mode={lightMode}
-          className={`pointer-events-auto ${shipmas.easterEggIconBtn}`}
-        >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2Z" />
-            {lightMode !== "steady" && (
-              <path d="M12 6v2M8.5 9.5l1.4 1.4M15.5 9.5l-1.4 1.4" strokeWidth="1.6" />
-            )}
-          </svg>
-        </IconButton>
-      </div>
 
       {/* Bottom gold marquee square pin-lights (▪ ▪ ▪) */}
       <svg
@@ -329,6 +280,49 @@ export function ShipmasSidebarBackdrop() {
           <rect key={x} x={x} y="1.5" width="3" height="3" fill="var(--shipmas-gold)" />
         ))}
       </svg>
+    </div>
+  )
+}
+
+/**
+ * Compact Shipmas Easter egg footer controls mounted in normal flex flow below
+ * the scrollable channel list so they never overlap or intercept channel clicks.
+ */
+export function ShipmasSidebarControls() {
+  const { lightMode } = useShipmasInteractiveState()
+  return (
+    <div
+      data-slot="shipmas-controls"
+      className="flex items-center justify-center gap-2 px-3 py-1.5"
+    >
+      <IconButton
+        variant="ghost"
+        size="icon-xs"
+        tooltip="❄"
+        onClick={triggerShipmasSnowBurst}
+        aria-label="Winter snow"
+        className={shipmas.easterEggIconBtn}
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07" />
+        </svg>
+      </IconButton>
+      <IconButton
+        variant="ghost"
+        size="icon-xs"
+        tooltip="✦"
+        onClick={cycleShipmasLightMode}
+        aria-label="Fairy lights"
+        data-light-mode={lightMode}
+        className={shipmas.easterEggIconBtn}
+      >
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2Z" />
+          {lightMode !== "steady" && (
+            <path d="M12 6v2M8.5 9.5l1.4 1.4M15.5 9.5l-1.4 1.4" strokeWidth="1.6" />
+          )}
+        </svg>
+      </IconButton>
     </div>
   )
 }
@@ -395,8 +389,8 @@ export function ShipmasMainBackdrop() {
         {MAIN_FAIRY_BULBS.map((bulb, idx) => (
           <g key={idx} transform={`translate(${bulb.cx} ${bulb.cy}) rotate(${bulb.tilt})`}>
             <g
-              className={bulbAnimationClass(lightMode, false)}
-              style={bulbAnimationStyle(lightMode, idx, false)}
+              className={bulbAnimationClass(lightMode)}
+              style={bulbAnimationStyle(lightMode, idx)}
             >
               <circle cx="0" cy="5.5" r="14" fill={`url(#${bulb.glowId})`} />
               <rect
@@ -572,7 +566,7 @@ export function ShipmasInviteBackdrop() {
           <g key={idx} transform={`translate(${bulb.cx} ${bulb.cy}) rotate(${bulb.tilt})`}>
             <g
               className={shipmas.bulbTwinkle}
-              style={bulbAnimationStyle("twinkle", idx, false)}
+              style={bulbAnimationStyle("twinkle", idx)}
             >
               <circle cx="0" cy="10" r="34" fill={`url(#${bulb.glowId})`} />
               <rect

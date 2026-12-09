@@ -153,10 +153,15 @@ export function ShellFrameView({
     : -1
   const communityDb = useOptionalCommunityDbRegistry()
   const activeServerId = targetSidebar.kind === "server" ? targetSidebar.serverId : null
-  const activeServerRecord = activeServerId
-    ? communityDb?.collections.servers.get(activeServerId) as ({ theme?: string | null } | undefined)
+  const activeRailServer = activeServerId
+    ? rail.railProps.servers?.find((server) => server.id === activeServerId)
     : undefined
-  const serverThemeScope = useServerThemeScope(activeServerId, activeServerRecord?.theme)
+  const activeServerTheme = activeRailServer && activeRailServer.theme !== undefined
+    ? activeRailServer.theme
+    : activeServerId
+      ? (communityDb?.collections.servers.get(activeServerId) as ({ theme?: string | null } | undefined))?.theme
+      : undefined
+  const serverThemeScope = useServerThemeScope(activeServerId, activeServerTheme)
   const mainKind = checkpoint.main.kind
   const mainHref = checkpoint.main.kind === "keep" ? "" : checkpoint.main.href
   const mainDmId = checkpoint.main.kind === "dm-route" ? checkpoint.main.dmId : ""

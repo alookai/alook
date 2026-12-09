@@ -4,12 +4,14 @@ import {
   ShipmasInviteBackdrop,
   ShipmasMainBackdrop,
   ShipmasSidebarBackdrop,
+  ShipmasSidebarControls,
 } from "./shipmas-decorations"
 
 const shipmasPack: ThemePackRuntimeBundle = {
   bodyClass: shipmas.theme,
   decorations: {
     sidebarBackdrop: ShipmasSidebarBackdrop,
+    sidebarFooter: ShipmasSidebarControls,
     mainBackdrop: ShipmasMainBackdrop,
     inviteBackdrop: ShipmasInviteBackdrop,
   },

@@ -8,6 +8,7 @@ interface ThemePackBackdropProps {
 
 export interface ThemePackDecorations {
   readonly sidebarBackdrop?: ComponentType<ThemePackBackdropProps>
+  readonly sidebarFooter?: ComponentType<ThemePackBackdropProps>
   readonly mainBackdrop?: ComponentType<ThemePackBackdropProps>
   readonly inviteBackdrop?: ComponentType<ThemePackBackdropProps>
 }

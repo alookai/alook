@@ -148,6 +148,7 @@ export function CommunityShellLayout({
   )
   const decorations = useThemePackDecorations(contentScope.packId)
   const SidebarBackdrop = decorations?.sidebarBackdrop
+  const SidebarFooter = decorations?.sidebarFooter
   const MainBackdrop = decorations?.mainBackdrop
   const shellRootRef = useRef<HTMLDivElement>(null)
   const appSurfaceRef = useRef<HTMLElement>(null)
@@ -821,7 +822,10 @@ export function CommunityShellLayout({
             >
               {!preview && <div aria-hidden data-slot="community-sidebar-background" className="community-pane-background community-sidebar-background" />}
               {SidebarBackdrop && (
-                <div className="pointer-events-none absolute inset-0 z-1 overflow-hidden">
+                <div
+                  data-slot="community-sidebar-backdrop"
+                  className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+                >
                   <SidebarBackdrop mode={contentScope.mode} />
                 </div>
               )}
@@ -832,12 +836,25 @@ export function CommunityShellLayout({
                 inert={isMobileDetail}
                 aria-hidden={isMobileDetail || undefined}
                 className={cn(
-                  "flex min-h-0 min-w-0 flex-1 flex-col",
+                  "relative z-1 flex min-h-0 min-w-0 flex-1 flex-col",
                   isInitialDetail && "max-sm:hidden",
                 )}
               >
                 {sidebar}
               </div>
+              {SidebarFooter && (
+                <div
+                  data-slot="community-sidebar-decoration-footer"
+                  inert={isMobileDetail}
+                  aria-hidden={isMobileDetail || undefined}
+                  className={cn(
+                    "relative z-1 shrink-0",
+                    isInitialDetail && "max-sm:hidden",
+                  )}
+                >
+                  <SidebarFooter mode={contentScope.mode} />
+                </div>
+              )}
             </ResizablePanel>
             <ResizableHandle
               disabled={!isDesktop}

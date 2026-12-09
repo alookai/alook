@@ -126,9 +126,12 @@
 }
 
 /* ── Sidebar & Server Title ("Merry SHIPMAS" red-shadowed cream wordmark) ── */
-.theme [data-slot="sidebar-surface"],
-.theme aside {
+.theme [data-slot="sidebar-surface"] {
   background-color: var(--sidebar);
+}
+
+.theme aside[data-alook="channel-sidebar"] {
+  background-color: transparent;
 }
 
 .theme [data-slot="community-sidebar-server-name"] {
@@ -717,15 +720,7 @@
   pointer-events: none;
 }
 
-/* ── Interactive Sidebar Fairy Lights & Easter Egg Control Pills ── */
-.interactiveBulb {
-  transition: opacity 150ms ease;
-}
-
-.interactiveBulb:hover {
-  filter: brightness(1.18);
-}
-
+/* ── Shipmas Easter Egg Control Keys ── */
 .easterEggIconBtn {
   display: inline-flex;
   align-items: center;
@@ -804,10 +799,6 @@
 
 .bulbChase {
   animation: shipmasBulbChase 1.98s ease-in-out infinite;
-}
-
-.bulbDimmed {
-  opacity: 0.24;
 }
 
 .snowFlake {

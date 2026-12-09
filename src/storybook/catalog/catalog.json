@@ -5590,7 +5590,8 @@
       "candidates": [
         "CommunityShellLayout",
         "MainBackdrop",
-        "SidebarBackdrop"
+        "SidebarBackdrop",
+        "SidebarFooter"
       ],
       "kind": "composition",
       "examples": [

@@ -7,7 +7,6 @@ export type ShipmasLightMode = "twinkle" | "chase" | "steady"
 
 export interface ShipmasInteractiveState {
   readonly lightMode: ShipmasLightMode
-  readonly dimmedBulbs: ReadonlySet<number>
   readonly snowBurstId: number
   readonly snowActive: boolean
 }
@@ -18,7 +17,6 @@ const FESTIVE_TRIGGER_PATTERN = /🎄|🎅|❄️|☃️|⛄|🎁|shipmas|merry\
 
 let state: ShipmasInteractiveState = {
   lightMode: "twinkle",
-  dimmedBulbs: new Set<number>(),
   snowBurstId: 0,
   snowActive: false,
 }
@@ -57,16 +55,7 @@ export function cycleShipmasLightMode(): void {
   state = {
     ...state,
     lightMode: nextMode,
-    dimmedBulbs: nextMode === "steady" && state.dimmedBulbs.size > 0 ? new Set<number>() : state.dimmedBulbs,
   }
-  emit()
-}
-
-export function toggleShipmasSidebarBulb(index: number): void {
-  const next = new Set(state.dimmedBulbs)
-  if (next.has(index)) next.delete(index)
-  else next.add(index)
-  state = { ...state, dimmedBulbs: next }
   emit()
 }
 
