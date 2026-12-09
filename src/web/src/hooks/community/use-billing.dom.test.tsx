@@ -356,6 +356,16 @@ describe("billing queries and redirects", () => {
       configurable: true,
       writable: true,
     })
+    vi.stubGlobal(
+      "window",
+      new Proxy(originalWindow, {
+        get: (target, key) => {
+          if (key === "location") return { assign }
+          const value = Reflect.get(target, key, target)
+          return typeof value === "function" ? value.bind(target) : value
+        },
+      }),
+    )
     mocks.api.mockImplementation((url: string) =>
       Promise.resolve(url.endsWith("/checkout") ? { url: "https://checkout.stripe.com/c/native" } : free),
     )
@@ -375,6 +385,74 @@ describe("billing queries and redirects", () => {
       expect(view.invalidate).toHaveBeenCalledWith({ queryKey: communityKeys.billing(), exact: true })
       expect(view.invalidate).toHaveBeenCalledWith({ queryKey: communityKeys.bots() })
     } finally {
+      vi.stubGlobal("window", originalWindow)
+      delete (originalWindow as Window & { __TAURI__?: unknown }).__TAURI__
+      view.unmount()
+    }
+  })
+
+  it("refreshes billing once on iOS visibilitychange return without firing while hidden or double-firing on focus", async () => {
+    const view = setup()
+    await waitFor(() => expect(view.result.current.data).toEqual(free))
+    const openUrl = vi.fn().mockResolvedValue(undefined)
+    const assign = vi.fn()
+    const originalWindow = window
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState")
+    let visibilityState: DocumentVisibilityState = "visible"
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibilityState,
+    })
+    Object.defineProperty(originalWindow, "__TAURI__", {
+      value: { opener: { openUrl } },
+      configurable: true,
+      writable: true,
+    })
+    vi.stubGlobal(
+      "window",
+      new Proxy(originalWindow, {
+        get: (target, key) => {
+          if (key === "location") return { assign }
+          const value = Reflect.get(target, key, target)
+          return typeof value === "function" ? value.bind(target) : value
+        },
+      }),
+    )
+    mocks.api.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith("/checkout") ? { url: "https://checkout.stripe.com/c/ios" } : free),
+    )
+    try {
+      await act(async () => {
+        await view.result.current.checkout("price_ios", false, "billing_sheet")
+      })
+      expect(openUrl).toHaveBeenCalledExactlyOnceWith("https://checkout.stripe.com/c/ios")
+      expect(assign).not.toHaveBeenCalled()
+
+      view.invalidate.mockClear()
+      visibilityState = "hidden"
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"))
+      })
+      expect(view.invalidate).not.toHaveBeenCalled()
+
+      visibilityState = "visible"
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"))
+        originalWindow.dispatchEvent(new Event("focus"))
+      })
+      expect(
+        view.invalidate.mock.calls.filter(([args]) => JSON.stringify(args?.queryKey) === JSON.stringify(communityKeys.billing())),
+      ).toHaveLength(1)
+      expect(
+        view.invalidate.mock.calls.filter(([args]) => JSON.stringify(args?.queryKey) === JSON.stringify(communityKeys.bots())),
+      ).toHaveLength(1)
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, "visibilityState", originalVisibility)
+      } else {
+        Reflect.deleteProperty(document, "visibilityState")
+      }
+      vi.stubGlobal("window", originalWindow)
       delete (originalWindow as Window & { __TAURI__?: unknown }).__TAURI__
       view.unmount()
     }
@@ -384,11 +462,23 @@ describe("billing queries and redirects", () => {
     const view = setup()
     await waitFor(() => expect(view.result.current.data).toEqual(free))
     const openUrl = vi.fn().mockRejectedValue(new Error("opener failed"))
-    Object.defineProperty(window, "__TAURI__", {
+    const assign = vi.fn()
+    const originalWindow = window
+    Object.defineProperty(originalWindow, "__TAURI__", {
       value: { opener: { openUrl } },
       configurable: true,
       writable: true,
     })
+    vi.stubGlobal(
+      "window",
+      new Proxy(originalWindow, {
+        get: (target, key) => {
+          if (key === "location") return { assign }
+          const value = Reflect.get(target, key, target)
+          return typeof value === "function" ? value.bind(target) : value
+        },
+      }),
+    )
     mocks.api.mockImplementation((url: string) =>
       Promise.resolve(url.endsWith("/portal") ? { url: "https://billing.stripe.com/p/native" } : free),
     )
@@ -397,10 +487,12 @@ describe("billing queries and redirects", () => {
         await view.result.current.portal()
       })
       expect(openUrl).toHaveBeenCalledExactlyOnceWith("https://billing.stripe.com/p/native")
+      expect(assign).not.toHaveBeenCalled()
       expect(view.result.current.isBusy).toBe(false)
       expect(view.result.current.actionError).toContain("billing management")
     } finally {
-      delete (window as Window & { __TAURI__?: unknown }).__TAURI__
+      vi.stubGlobal("window", originalWindow)
+      delete (originalWindow as Window & { __TAURI__?: unknown }).__TAURI__
       view.unmount()
     }
   })

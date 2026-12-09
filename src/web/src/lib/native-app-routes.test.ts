@@ -21,6 +21,12 @@ type NativeWebviewIframeContract = {
     allowedDevelopment: string[]
     rejectedLegacyApi: string[]
   }
+  onboardingDemo: {
+    expectedRelativeUrl: string
+    allowedProduction: string[]
+    allowedDevelopment: string[]
+    rejectedLegacyPublicDemo: string[]
+  }
   embeddedAlookPage: {
     allowedProduction: string[]
     allowedDevelopment: string[]
@@ -139,6 +145,23 @@ describe("native app route allowlist", () => {
     }
 
     for (const rejected of rejectedLegacyApi) {
+      expect(isNativeAllowedAppPath(new URL(rejected).pathname), rejected).toBe(false)
+    }
+  })
+
+  it("keeps onboarding demo iframe URLs inside the shared native WebView contract and off public /demo", () => {
+    const { expectedRelativeUrl, allowedProduction, rejectedLegacyPublicDemo } =
+      nativeWebviewIframeContract.onboardingDemo
+
+    const resolvedProd = new URL(expectedRelativeUrl, "https://alook.ai")
+    expect(allowedProduction).toContain(resolvedProd.href)
+    expect(isNativeAllowedAppPath(resolvedProd.pathname)).toBe(true)
+
+    for (const allowed of allowedProduction) {
+      expect(isNativeAllowedAppPath(new URL(allowed).pathname), allowed).toBe(true)
+    }
+
+    for (const rejected of rejectedLegacyPublicDemo) {
       expect(isNativeAllowedAppPath(new URL(rejected).pathname), rejected).toBe(false)
     }
   })

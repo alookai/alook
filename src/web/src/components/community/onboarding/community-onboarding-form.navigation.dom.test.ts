@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { createElement } from "react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent, screen, waitFor  } from "@/test/react-dom-harness"
@@ -5,6 +7,7 @@ import { render as renderDom } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import type { CommunityOnboardingState } from "@/lib/community-onboarding"
+import { isNativeAllowedAppPath } from "@/lib/native-app-routes"
 let owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>
 function render(node: React.ReactNode) {
   owner.runtime.ui.setState((state) => ({ ...state, onboardingState: mocks.state as CommunityOnboardingState }))
@@ -347,6 +350,18 @@ describe("CommunityOnboardingForm room navigation", () => {
   })
 
   it("lets Step 1 users explore an inline /c/demo preview and return to connecting a computer", () => {
+    const contract = JSON.parse(
+      readFileSync(
+        resolve(import.meta.dirname, "../../../../../desktop/src-tauri/native-webview-iframe-contract.json"),
+        "utf8",
+      ),
+    ) as {
+      onboardingDemo: {
+        expectedRelativeUrl: string
+        allowedProduction: string[]
+      }
+    }
+
     mocks.state = { status: "active", stage: "harness" }
     render(createElement(CommunityOnboardingForm))
 
@@ -354,7 +369,11 @@ describe("CommunityOnboardingForm room navigation", () => {
     const preview = screen.getByTestId("onboarding-explore-preview")
     expect(preview).toBeInTheDocument()
     const iframe = preview.querySelector("iframe")
-    expect(iframe).toHaveAttribute("src", "/c/demo")
+    const iframeSrc = iframe?.getAttribute("src")
+    expect(iframeSrc).toBe(contract.onboardingDemo.expectedRelativeUrl)
+    const resolvedProd = new URL(iframeSrc!, "https://alook.ai")
+    expect(contract.onboardingDemo.allowedProduction).toContain(resolvedProd.href)
+    expect(isNativeAllowedAppPath(resolvedProd.pathname)).toBe(true)
     expect(screen.getByRole("button", { name: "Enter Alook" })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole("button", { name: "Connect my computer" }))

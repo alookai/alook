@@ -2701,6 +2701,15 @@ for(const state of ['loading','complete']) {
 
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
+        struct OnboardingDemoContract {
+            expected_relative_url: String,
+            allowed_production: Vec<String>,
+            allowed_development: Vec<String>,
+            rejected_legacy_public_demo: Vec<String>,
+        }
+
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
         struct EmbeddedAlookPageContract {
             allowed_production: Vec<String>,
             allowed_development: Vec<String>,
@@ -2711,6 +2720,7 @@ for(const state of ['loading','complete']) {
         #[serde(rename_all = "camelCase")]
         struct NativeWebviewIframeContract {
             inline_html_preview: InlineHtmlPreviewContract,
+            onboarding_demo: OnboardingDemoContract,
             embedded_alook_page: EmbeddedAlookPageContract,
         }
 
@@ -2721,6 +2731,9 @@ for(const state of ['loading','complete']) {
         assert!(!contract.inline_html_preview.allowed_production.is_empty());
         assert!(!contract.inline_html_preview.allowed_development.is_empty());
         assert!(!contract.inline_html_preview.rejected_legacy_api.is_empty());
+        assert!(!contract.onboarding_demo.allowed_production.is_empty());
+        assert!(!contract.onboarding_demo.allowed_development.is_empty());
+        assert!(!contract.onboarding_demo.rejected_legacy_public_demo.is_empty());
         assert!(!contract.embedded_alook_page.allowed_production.is_empty());
         assert!(!contract.embedded_alook_page.allowed_development.is_empty());
         assert!(!contract.embedded_alook_page.rejected_production.is_empty());
@@ -2771,6 +2784,55 @@ for(const state of ['loading','complete']) {
             assert!(
                 !main_webview_navigation_allowed(&url, true),
                 "dev main webview accepted legacy /api attachment URL {target}"
+            );
+        }
+
+        let expected_demo_prod = Url::parse("https://alook.ai")
+            .unwrap()
+            .join(&contract.onboarding_demo.expected_relative_url)
+            .unwrap();
+        assert!(
+            main_webview_navigation_allowed(&expected_demo_prod, false),
+            "main webview rejected canonical onboarding demo {expected_demo_prod}"
+        );
+        assert!(
+            navigation_allowed(&expected_demo_prod, false),
+            "app-route policy rejected canonical onboarding demo {expected_demo_prod}"
+        );
+
+        for target in &contract.onboarding_demo.allowed_production {
+            let url = Url::parse(target).unwrap();
+            assert!(
+                main_webview_navigation_allowed(&url, false),
+                "prod main webview rejected onboarding demo {target}"
+            );
+            assert!(
+                navigation_allowed(&url, false),
+                "prod app-route policy rejected onboarding demo {target}"
+            );
+        }
+
+        for target in &contract.onboarding_demo.allowed_development {
+            let url = Url::parse(target).unwrap();
+            assert!(
+                main_webview_navigation_allowed(&url, true),
+                "dev main webview rejected onboarding demo {target}"
+            );
+            assert!(
+                !main_webview_navigation_allowed(&url, false),
+                "prod main webview accepted dev onboarding demo {target}"
+            );
+        }
+
+        for target in &contract.onboarding_demo.rejected_legacy_public_demo {
+            let url = Url::parse(target).unwrap();
+            assert!(
+                !main_webview_navigation_allowed(&url, false),
+                "prod main webview accepted legacy public /demo URL {target}"
+            );
+            assert!(
+                !main_webview_navigation_allowed(&url, true),
+                "dev main webview accepted legacy public /demo URL {target}"
             );
         }
 

@@ -1425,6 +1425,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/d1-deprecated-column-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
         "scripts/ci/contracts/web-view-effect-contract.test.ts",
       ],
     ],
@@ -1465,6 +1466,7 @@ describe("compatibility and CLI fail-closed behavior", () => {
         "scripts/ci/contracts/d1-mutation-primary-session-contract.test.ts",
         "scripts/ci/contracts/exported-type-uniqueness-contract.test.ts",
         "scripts/ci/contracts/filename-convention-contract.test.ts",
+        "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
       ],
     ],
     [
