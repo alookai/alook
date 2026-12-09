@@ -164,7 +164,111 @@ describe("resolveExecutedShards", () => {
       apiUrl: "https://example.invalid",
     })).resolves.toEqual(new Set([2]))
     expect(urls).toHaveLength(2)
-    expect(urls[1]).toContain("/attempts/2/jobs?per_page=100&page=1")
+    expect(urls[1]).toContain("/attempts/2/jobs?per_page=30&page=1")
+  })
+
+  it("paginates across multiple pages at per_page=30", async () => {
+    const urls: string[] = []
+    const page1Jobs = Array.from({ length: 30 }, (_, index) => ({
+      name: index === 0 ? "UI Playwright E2E (1/2)" : `Other Job ${index}`,
+      started_at: "2026-08-25T17:02:50Z",
+    }))
+    const page2Jobs = [
+      { name: "UI Playwright E2E (2/2)", started_at: "2026-08-25T17:13:26Z" },
+      { name: "Merge Playwright Reports", started_at: "2026-08-25T17:19:19Z" },
+    ]
+    const fetchImpl = async (url: string) => {
+      urls.push(url)
+      return {
+        ok: true,
+        json: async () => url.includes("page=1")
+          ? { jobs: page1Jobs }
+          : url.includes("page=2")
+            ? { jobs: page2Jobs }
+            : { run_attempt: 2, run_started_at: "2026-08-25T17:13:19Z" },
+      } as Response
+    }
+    await expect(fetchExecutedShards({
+      repository: "alookai/alook",
+      runId: "run-1",
+      attempt: 2,
+      expectedTotal: 2,
+      token: "redacted",
+      fetchImpl,
+      apiUrl: "https://example.invalid",
+    })).resolves.toEqual(new Set([2]))
+    expect(urls).toEqual([
+      "https://example.invalid/repos/alookai/alook/actions/runs/run-1",
+      "https://example.invalid/repos/alookai/alook/actions/runs/run-1/attempts/2/jobs?per_page=30&page=1",
+      "https://example.invalid/repos/alookai/alook/actions/runs/run-1/attempts/2/jobs?per_page=30&page=2",
+    ])
+  })
+
+  it("retries transient 504, 429, and network errors with backoff and fails fast on 403", async () => {
+    const delays: number[] = []
+    let jobsCalls = 0
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (!url.includes("/jobs?")) {
+        return {
+          ok: true,
+          json: async () => ({ run_attempt: 2, run_started_at: "2026-08-25T17:13:19Z" }),
+        } as Response
+      }
+      jobsCalls += 1
+      if (jobsCalls === 1) return { ok: false, status: 504 } as Response
+      if (jobsCalls === 2) throw new TypeError("terminated")
+      if (jobsCalls === 3) return { ok: false, status: 429 } as Response
+      return { ok: true, json: async () => ({ jobs }) } as Response
+    })
+
+    await expect(fetchExecutedShards({
+      repository: "alookai/alook",
+      runId: "run-1",
+      attempt: 2,
+      expectedTotal: 2,
+      token: "redacted",
+      fetchImpl,
+      apiUrl: "https://example.invalid",
+      retryDelayMs: 100,
+      sleep: async (ms: number) => { delays.push(ms) },
+    })).resolves.toEqual(new Set([2]))
+    expect(jobsCalls).toBe(4)
+    expect(delays).toEqual([100, 200, 300])
+
+    const forbiddenFetch = vi.fn(async () => ({ ok: false, status: 403 } as Response))
+    const forbiddenDelays: number[] = []
+    await expect(fetchExecutedShards({
+      repository: "alookai/alook",
+      runId: "run-1",
+      attempt: 2,
+      expectedTotal: 2,
+      token: "redacted",
+      fetchImpl: forbiddenFetch,
+      apiUrl: "https://example.invalid",
+      retryDelayMs: 100,
+      sleep: async (ms: number) => { forbiddenDelays.push(ms) },
+    })).rejects.toThrow("GitHub API 403")
+    expect(forbiddenFetch).toHaveBeenCalledTimes(1)
+    expect(forbiddenDelays).toEqual([])
+  })
+
+  it("throws after exhausting max retry attempts on persistent 504", async () => {
+    const delays: number[] = []
+    const fetchImpl = vi.fn(async () => ({ ok: false, status: 504 } as Response))
+    await expect(fetchExecutedShards({
+      repository: "alookai/alook",
+      runId: "run-1",
+      attempt: 2,
+      expectedTotal: 2,
+      token: "redacted",
+      fetchImpl,
+      apiUrl: "https://example.invalid",
+      maxAttempts: 3,
+      retryDelayMs: 50,
+      sleep: async (ms: number) => { delays.push(ms) },
+    })).rejects.toThrow("GitHub API 504")
+    expect(fetchImpl).toHaveBeenCalledTimes(3)
+    expect(delays).toEqual([50, 100])
   })
 
   it("uses the default fetch and API URL while rejecting an attempt mismatch", async () => {
@@ -435,7 +539,7 @@ describe("runCli", () => {
 
     expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
       "https://api.github.com/repos/alookai/alook/actions/runs/run-1",
-      "https://api.github.com/repos/alookai/alook/actions/runs/run-1/attempts/2/jobs?per_page=100&page=1",
+      "https://api.github.com/repos/alookai/alook/actions/runs/run-1/attempts/2/jobs?per_page=30&page=1",
     ])
     expect(readFileSync(join(output, "shard-1-report-1.zip"), "utf8")).toBe("zip-1")
     expect(readFileSync(join(output, "shard-2-report-2.zip"), "utf8")).toBe("zip-2")

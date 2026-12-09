@@ -121,16 +121,61 @@ export function resolveExecutedShards({ jobs, runStartedAt, expectedTotal }) {
   return executed
 }
 
-async function fetchJson(fetchImpl, url, token) {
-  const response = await fetchImpl(url, {
-    headers: {
-      Accept: "application/vnd.github+json",
-      Authorization: `Bearer ${token}`,
-      "X-GitHub-Api-Version": "2022-11-28",
-    },
-  })
-  if (!response.ok) throw new Error(`GitHub API ${response.status} for ${url}`)
-  return response.json()
+const JOBS_PER_PAGE = 30
+const FETCH_MAX_ATTEMPTS = 4
+const FETCH_RETRY_BASE_DELAY_MS = 1_000
+
+const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function isRetryableStatus(status) {
+  return status === 429 || (status >= 500 && status <= 599)
+}
+
+async function fetchJson(
+  fetchImpl,
+  url,
+  token,
+  {
+    maxAttempts = FETCH_MAX_ATTEMPTS,
+    baseDelayMs = FETCH_RETRY_BASE_DELAY_MS,
+    sleep = defaultSleep,
+  } = {},
+) {
+  let lastError
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let response
+    try {
+      response = await fetchImpl(url, {
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${token}`,
+          "X-GitHub-Api-Version": "2022-11-28",
+        },
+      })
+    } catch (error) {
+      lastError = error
+      if (attempt === maxAttempts) throw error
+      if (baseDelayMs > 0) await sleep(baseDelayMs * attempt)
+      continue
+    }
+    if (!response.ok) {
+      const error = new Error(`GitHub API ${response.status} for ${url}`)
+      if (!isRetryableStatus(response.status) || attempt === maxAttempts) {
+        throw error
+      }
+      lastError = error
+      if (baseDelayMs > 0) await sleep(baseDelayMs * attempt)
+      continue
+    }
+    try {
+      return await response.json()
+    } catch (error) {
+      lastError = error
+      if (attempt === maxAttempts) throw error
+      if (baseDelayMs > 0) await sleep(baseDelayMs * attempt)
+    }
+  }
+  throw lastError
 }
 
 export async function fetchExecutedShards({
@@ -141,9 +186,13 @@ export async function fetchExecutedShards({
   token,
   fetchImpl = fetch,
   apiUrl = "https://api.github.com",
+  maxAttempts = FETCH_MAX_ATTEMPTS,
+  retryDelayMs = FETCH_RETRY_BASE_DELAY_MS,
+  sleep = defaultSleep,
 }) {
   if (!repository || !token) throw new Error("repository and GitHub token are required")
-  const run = await fetchJson(fetchImpl, `${apiUrl}/repos/${repository}/actions/runs/${runId}`, token)
+  const retryOptions = { maxAttempts, baseDelayMs: retryDelayMs, sleep }
+  const run = await fetchJson(fetchImpl, `${apiUrl}/repos/${repository}/actions/runs/${runId}`, token, retryOptions)
   if (Number(run.run_attempt) !== Number(attempt)) {
     throw new Error(`GitHub run attempt ${run.run_attempt} does not match ${attempt}`)
   }
@@ -152,11 +201,13 @@ export async function fetchExecutedShards({
   for (let page = 1; ; page += 1) {
     const result = await fetchJson(
       fetchImpl,
-      `${apiUrl}/repos/${repository}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100&page=${page}`,
+      `${apiUrl}/repos/${repository}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=${JOBS_PER_PAGE}&page=${page}`,
       token,
+      retryOptions,
     )
-    jobs.push(...(result.jobs ?? []))
-    if ((result.jobs ?? []).length < 100) break
+    const pageJobs = result.jobs ?? []
+    jobs.push(...pageJobs)
+    if (pageJobs.length < JOBS_PER_PAGE) break
   }
   return resolveExecutedShards({ jobs, runStartedAt: run.run_started_at, expectedTotal })
 }
