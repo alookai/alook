@@ -116,8 +116,8 @@ describe("GET /api/community/machines — provider quota", () => {
     expect(body.quotas[0]?.quota[0]?.dailyHistory?.map((item) => item.day)).toEqual([today])
   })
 
-  it("reports agy quota as supported while keeping legacy antigravity unsupported and ignoring legacy stored rows", async () => {
-    mockListMachinesForUser.mockResolvedValue([{ id: "machine", status: "online", availableRuntimes: [{ id: "agy", status: "healthy" }, { id: "antigravity", status: "healthy" }] }])
+  it("reports agy quota as supported while keeping legacy antigravity and codex unsupported and ignoring legacy stored rows", async () => {
+    mockListMachinesForUser.mockResolvedValue([{ id: "machine", status: "online", availableRuntimes: [{ id: "agy", status: "healthy" }, { id: "antigravity", status: "healthy" }, { id: "codex", status: "healthy" }] }])
     mockListMachineBackendQuotasForUser.mockResolvedValue(new Map([[
       "machine", [
         {
@@ -134,6 +134,13 @@ describe("GET /api/community/machines — provider quota", () => {
             observation: { status: "error", sourceEpoch: "B".repeat(22), code: "unauthorized", retryable: false },
           },
         },
+        {
+          observedAt: new Date().toISOString(),
+          quota: {
+            agentBackendId: "codex",
+            observation: { status: "error", sourceEpoch: "C".repeat(22), code: "unauthorized", retryable: false },
+          },
+        },
       ],
     ]]))
     const response = await GET(new NextRequest("http://localhost/api/community/machines"))
@@ -145,6 +152,10 @@ describe("GET /api/community/machines — provider quota", () => {
       },
       {
         scope: { kind: "machine_backend", machineId: "machine", agentBackendId: "antigravity" },
+        capability: "unsupported", runtimeState: "healthy", snapshot: { status: "pending" },
+      },
+      {
+        scope: { kind: "machine_backend", machineId: "machine", agentBackendId: "codex" },
         capability: "unsupported", runtimeState: "healthy", snapshot: { status: "pending" },
       },
     ])
@@ -182,7 +193,7 @@ describe("GET /api/community/machines — provider quota", () => {
       id: "cm_1",
       status: "online",
       availableRuntimes: [
-        { id: "codex", status: "healthy" },
+        { id: "codex-cli", status: "healthy" },
         { id: "claude", status: "unhealthy" },
         { id: "grok", status: "healthy" },
         { id: "cursor", status: "healthy" },
@@ -194,7 +205,7 @@ describe("GET /api/community/machines — provider quota", () => {
         {
           observedAt,
           quota: {
-            agentBackendId: "codex",
+            agentBackendId: "codex-cli",
             observation: {
               status: "available",
               sourceEpoch: "S".repeat(22),
@@ -253,7 +264,7 @@ describe("GET /api/community/machines — provider quota", () => {
     expect(response.status).toBe(200)
     expect(body.machines[0]!.quota).toEqual([
       {
-        scope: { kind: "machine_backend", machineId: "cm_1", agentBackendId: "codex" },
+        scope: { kind: "machine_backend", machineId: "cm_1", agentBackendId: "codex-cli" },
         capability: "supported",
         runtimeState: "healthy",
         snapshot: {
@@ -312,14 +323,14 @@ describe("GET /api/community/machines — provider quota", () => {
     mockListMachinesForUser.mockResolvedValue([{
       id: "cm_1",
       status: "offline",
-      availableRuntimes: [{ id: "codex", status: "healthy" }],
+      availableRuntimes: [{ id: "codex-cli", status: "healthy" }],
     }])
     mockListMachineBackendQuotasForUser.mockResolvedValue(new Map([[
       "cm_1",
       [{
         observedAt: "2020-01-01T00:00:00.000Z",
         quota: {
-          agentBackendId: "codex",
+          agentBackendId: "codex-cli",
           observation: {
             status: "available",
             sourceEpoch: "U".repeat(22),

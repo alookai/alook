@@ -222,7 +222,7 @@ describe.skipIf(process.platform !== "win32" || !process.env.ALOOK_NATIVE_CLAUDE
 });
 
 describe.skipIf(!nativePrefix)("real npm and native providers from an isolated prefix", () => {
-  it.each(["codex", "opencode", "claude", "cursor", "pi"] as const)("detects the real %s install via its public SDK probe", async (backend) => {
+  it.each(["codex-cli", "opencode", "claude", "cursor", "pi"] as const)("detects the real %s install via its public SDK probe", async (backend) => {
     setPrefix(nativePrefix!);
     console.log(JSON.stringify({ backend, os: release(), node: process.version, nodePath: process.execPath }));
     const started = Date.now();

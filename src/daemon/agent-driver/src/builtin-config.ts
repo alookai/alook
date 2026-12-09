@@ -43,7 +43,6 @@ export function toBuiltinBackendSelection(config: BuiltinRuntimeConfigInput): Bu
           disallowedTools: config.disallowedTools,
         },
       };
-    case "codex":
     case "codex-app":
     case "codex-cli":
       return {

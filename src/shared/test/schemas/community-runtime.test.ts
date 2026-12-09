@@ -336,7 +336,7 @@ describe("HostReadyMessageSchema", () => {
   });
 
   it("accepts one quota snapshot for each supported provider backend", () => {
-    const providerQuotas = (["claude", "codex", "grok", "cursor"] as const).map((agentBackendId) => ({
+    const providerQuotas = (["claude", "codex-app", "codex-cli", "grok", "cursor"] as const).map((agentBackendId) => ({
       agentBackendId,
       observation: {
         status: "error" as const,
@@ -362,8 +362,8 @@ describe("HostReadyMessageSchema", () => {
       type: "ready",
       runtimeReport: [],
       providerQuotas: [
-        { agentBackendId: "codex", observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: false } },
-        { agentBackendId: "codex", observation: { status: "error", sourceEpoch: "B".repeat(22), code: "network", retryable: true } },
+        { agentBackendId: "codex-cli", observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: false } },
+        { agentBackendId: "codex-cli", observation: { status: "error", sourceEpoch: "B".repeat(22), code: "network", retryable: true } },
       ],
     }).success).toBe(false);
   });

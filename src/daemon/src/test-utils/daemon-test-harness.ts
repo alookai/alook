@@ -9,12 +9,12 @@ import type {
 import type { AgentBackend as Driver } from "../drivers/index.js";
 import type { Logger } from "../logger.js";
 
-export type TestAgentSession = AgentSession<BuiltinBackendSpecs, "codex">;
+export type TestAgentSession = AgentSession<BuiltinBackendSpecs, "codex-cli">;
 
 export interface FakeSession extends TestAgentSession {
   fire(evt: string, ...args: unknown[]): Promise<void>;
   pushAgentEvent(
-    event: Omit<AgentEvent<BuiltinBackendSpecs, "codex">, "sequence" | "sessionInstanceId" | "at">,
+    event: Omit<AgentEvent<BuiltinBackendSpecs, "codex-cli">, "sequence" | "sessionInstanceId" | "at">,
   ): Promise<void>;
   startResolver?: () => void;
   startRejector?: (err: unknown) => void;
@@ -152,7 +152,7 @@ export function fakeSession(
 ): FakeSession {
   const opts = typeof options === "string" ? { sessionInstanceId: options } : options;
   const sessionInstanceId = opts.sessionInstanceId ?? "test-instance";
-  type Event = AgentEvent<BuiltinBackendSpecs, "codex">;
+  type Event = AgentEvent<BuiltinBackendSpecs, "codex-cli">;
   const queued: Event[] = [];
   const waiters: Array<(value: IteratorResult<Event>) => void> = [];
   let sequence = 0;
@@ -172,7 +172,7 @@ export function fakeSession(
     else queued.push(event);
   };
   const s = {
-    backend: "codex",
+    backend: "codex-cli",
     capabilities: {} as TestAgentSession["capabilities"],
     sessionInstanceId,
     events: {

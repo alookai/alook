@@ -22,7 +22,7 @@ import { createAgentDriverSdk } from "@alook/agent-driver";
 
 const sdk = createAgentDriverSdk();
 const opened = await sdk.open({
-  backend: "codex",
+  backend: "codex-cli",
   launch: {
     workingDirectory: ".",
     instructions: { format: "markdown", content: "Be concise." },
@@ -64,7 +64,7 @@ safe integers. A zero value skips that collection.
 
 ```ts
 const recent = await sdk.discoverRecentContext({
-  backend: "codex",
+  backend: "codex-cli",
   recentSessionFilesTopK: 5,
   recentProjectsTopK: 3,
 });
@@ -161,10 +161,7 @@ and events. A receipt is not proof of model consumption.
 
 ### Codex App executable discovery
 
-On macOS, Codex uses an explicit command first, then PATH, then executable
-`Contents/Resources/codex` files in system/user Codex.app and ChatGPT.app.
-Probe, model discovery and launch use the same selection. This starts a separate
-owned stdio app-server; it does not attach to an active desktop conversation.
+`codex-app` uses an explicit command first, then desktop app bundles without falling back to PATH: on macOS, executable `Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex` or `Contents/Resources/codex` inside system/user `Codex.app` and `ChatGPT.app`; on Linux, bundled `resources/codex`, `resources/bin/codex`, or `resources/codex-cli/codex` inside system (`/usr/lib`, `/opt`, `/usr/share`), user (`~/.local/share`, `~/.local/opt`, `~/Applications`), or Snap (`/snap/*/current`) Codex/ChatGPT app directories. Probe, model discovery and launch use the same selection. This starts a separate owned stdio app-server; it does not attach to an active desktop conversation.
 
 ### SDK validation
 
@@ -446,9 +443,7 @@ Opening a model list requests the selected machine and backend through the owner
 
 ## Codex installation sources
 
-`codex-app` (Codex) discovers the executable bundled in Codex.app, with the legacy ChatGPT.app bundle supported on macOS. It supports the current nested `Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex` layout and the earlier `Contents/Resources/codex` layout. `codex-cli` (Codex CLI) discovers `codex` on PATH. Neither source falls back to the other. Health, native model discovery and session launch use the selected source. Both reuse the native persistent app-server protocol and native account/history configuration. Native model discovery has a bounded 10-second deadline, including process startup, and releases its child on completion or timeout.
-
-The existing `codex` ID retains PATH-first, then App discovery for previously saved bot bindings. It is hidden from new selections when explicit source IDs are reported, and remains available when editing an existing binding or using an older daemon. Existing bot bindings are not rewritten. Explicit command overrides remain supported.
+`codex-app` (Codex App) discovers the executable bundled in Codex/ChatGPT desktop apps on macOS (`Codex.app` / `ChatGPT.app`, nested `Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex` and flat `Contents/Resources/codex`) and Linux (`/usr/lib`, `/opt`, `/usr/share`, `~/.local/share`, `~/.local/opt`, `~/Applications`, and `/snap/*/current` app resource paths). `codex-cli` (Codex CLI) discovers `codex` on PATH (with `~/.local/bin/codex` fallback on POSIX). Neither source falls back to the other. The legacy ambiguous `codex` backend ID has been retired. Health, native model discovery and session launch use the selected source. Both reuse the native persistent app-server protocol and native account/history configuration. Native model discovery has a bounded 10-second deadline, including process startup, and releases its child on completion or timeout.
 
 Apply migration `0113_community_machine_backend_quota_codex_sources.sql` before the updated daemon reports source-specific quotas. It preserves existing observations and adds independent App/CLI keys.
 

@@ -49,7 +49,7 @@ describe("WebSocketDurableObject", () => {
 
       it("writes the translated statusEmoji/statusText via updateProfile and fans out community:status.update when the frame's machine owns the bot", async () => {
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
 
         const ws = createMachineSocket()
@@ -81,7 +81,7 @@ describe("WebSocketDurableObject", () => {
 
       it("drops a frame naming a bot bound to a different machine — no DB write, no fan-out", async () => {
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_OTHER", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_OTHER", runtime: "codex-cli" })
 
         const ws = createMachineSocket()
 
@@ -107,7 +107,7 @@ describe("WebSocketDurableObject", () => {
 
       it("regression #3 — an owner-set custom status is NOT overwritten by a running frame (write-path guard); no DB write, no fan-out", async () => {
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         // Prior status is a custom (non-preset) pair the owner set.
         mockGetProfile.mockResolvedValue({ statusEmoji: "🎨", statusText: "Painting" })
 
@@ -129,7 +129,7 @@ describe("WebSocketDurableObject", () => {
         // that as "no status" (writable), NOT mistake "" for a custom status —
         // otherwise new bots never get a pill (the reported regression).
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
         mockGetProfile.mockResolvedValue({ statusEmoji: null, statusText: "" })
 
@@ -147,7 +147,7 @@ describe("WebSocketDurableObject", () => {
 
       it("regression #4 — a known idle preset still flips to running (guard didn't over-reach)", async () => {
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
         // Prior is the idle PRESET (pipeline-owned) — must remain writable.
         mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
@@ -166,7 +166,7 @@ describe("WebSocketDurableObject", () => {
 
       it("regression #4 — a known running preset still flips back to idle (guard didn't over-reach)", async () => {
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
         // Prior is a running PRESET — an idle frame must be allowed to overwrite it.
         mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Working on it" })
@@ -200,7 +200,7 @@ describe("WebSocketDurableObject", () => {
 
       it("persists an idle bot's usage and matching backend quota in one D1 batch", async () => {
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         const ws = createMockWebSocket()
         ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
 
@@ -222,7 +222,7 @@ describe("WebSocketDurableObject", () => {
             },
           }],
           quota: {
-            agentBackendId: "codex",
+            agentBackendId: "codex-cli",
             observation: {
               status: "available",
               sourceEpoch: "A".repeat(22),
@@ -263,7 +263,7 @@ describe("WebSocketDurableObject", () => {
         const usageDay = dayKeyInTimeZone(new Date(), usageTimeZone)
         const breakdowns = [
           { backendId: "claude", model: "claude-opus-4-6", metrics: { input: 10, output: 5, cache: 2, activeMs: 45_000 } },
-          { backendId: "codex", model: null, metrics: { input: 2, output: 2, cache: null, activeMs: 15_000 } },
+          { backendId: "codex-cli", model: null, metrics: { input: 2, output: 2, cache: null, activeMs: 15_000 } },
         ]
 
         await durable.webSocketMessage(ws as any, JSON.stringify({
@@ -296,7 +296,7 @@ describe("WebSocketDurableObject", () => {
 
       it("accepts all 30 unique machine-local usage days", async () => {
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
         const ws = createMockWebSocket()
         ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
@@ -325,7 +325,7 @@ describe("WebSocketDurableObject", () => {
 
       it("advances the computer-local usage day without creating an empty usage row", async () => {
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
         const ws = createMockWebSocket()
         ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
@@ -353,7 +353,7 @@ describe("WebSocketDurableObject", () => {
         "accepts the legal calendar envelope for edge timezone %s",
         async (usageTimeZone) => {
           const { durable, store } = createMachineDO()
-          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
           mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
           const ws = createMockWebSocket()
           ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
@@ -384,7 +384,7 @@ describe("WebSocketDurableObject", () => {
         vi.setSystemTime(new Date("2026-08-29T10:30:00Z"))
         try {
           const { durable, store } = createMachineDO()
-          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
           mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
           const ws = createMockWebSocket()
           ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
@@ -420,7 +420,7 @@ describe("WebSocketDurableObject", () => {
         vi.setSystemTime(new Date("2026-08-29T12:00:00Z"))
         try {
           const { durable, store } = createMachineDO()
-          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
           mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
           const ws = createMockWebSocket()
           ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
@@ -466,7 +466,7 @@ describe("WebSocketDurableObject", () => {
         }]],
       ])("rejects %s without discarding valid calendar metadata", async (_label, snapshots) => {
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
         const ws = createMockWebSocket()
         ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
@@ -490,7 +490,7 @@ describe("WebSocketDurableObject", () => {
 
       it("does not accept usage calendar metadata on a non-idle frame", async () => {
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         const ws = createMockWebSocket()
         ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
         const usageTimeZone = "Asia/Shanghai"
@@ -514,7 +514,7 @@ describe("WebSocketDurableObject", () => {
 
       it("rejects mismatched computer-timezone metadata without treating its snapshots as legacy UTC", async () => {
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
         const ws = createMockWebSocket()
         ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
@@ -537,7 +537,7 @@ describe("WebSocketDurableObject", () => {
 
       it("persists each valid telemetry section when the sibling section is malformed", async () => {
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex" })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli" })
         mockGetProfile.mockResolvedValue({ statusEmoji: "💤", statusText: "Idle" })
         const ws = createMockWebSocket()
         ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
@@ -556,7 +556,7 @@ describe("WebSocketDurableObject", () => {
               cache: null,
             },
           }],
-          quota: { agentBackendId: "codex", observation: { status: "error" } },
+          quota: { agentBackendId: "codex-cli", observation: { status: "error" } },
         }))
         let statements = mockD1Batch.mock.calls[0]![0] as Array<{ sql: string }>
         expect(statements.some((statement) => statement.sql.includes("community_bot_daily_token_usage"))).toBe(true)
@@ -569,7 +569,7 @@ describe("WebSocketDurableObject", () => {
           state: "idle",
           dailyUsage: [{ botId: "another_bot", day, metrics: {} }],
           quota: {
-            agentBackendId: "codex",
+            agentBackendId: "codex-cli",
             observation: {
               status: "error",
               sourceEpoch: "B".repeat(22),
@@ -588,7 +588,7 @@ describe("WebSocketDurableObject", () => {
         try {
           vi.setSystemTime(new Date("2026-12-07T04:00:00.000Z"))
           const { durable, store } = createMachineDO()
-          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex", isActive: true })
+          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
           mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })
           mockUpsertMachineByMachineId.mockResolvedValue({
             machine: {
@@ -596,12 +596,12 @@ describe("WebSocketDurableObject", () => {
               userId: "u_1",
               status: "online",
               timeZone: null,
-              availableRuntimes: [{ id: "codex" }],
+              availableRuntimes: [{ id: "codex-cli" }],
               daemonVersion: "0.1.80",
               lastSeenAt: "2026-12-07T04:00:00.000Z",
             },
             priorLastSeenAt: null,
-            priorAvailableRuntimes: [{ id: "codex" }],
+            priorAvailableRuntimes: [{ id: "codex-cli" }],
             priorDaemonVersion: "0.1.80",
             priorStatus: "online",
           })
@@ -609,7 +609,7 @@ describe("WebSocketDurableObject", () => {
           const ws = createMachineSocket()
 
           const makeQuota = (usedPercent: number, freshForSeconds = 90) => ({
-            agentBackendId: "codex",
+            agentBackendId: "codex-cli",
             observation: {
               status: "available",
               sourceEpoch: "A".repeat(22),
@@ -684,7 +684,7 @@ describe("WebSocketDurableObject", () => {
         try {
           vi.setSystemTime(new Date("2026-12-07T04:00:00.000Z"))
           const { durable, store } = createMachineDO()
-          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex", isActive: true })
+          mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
           mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })
           mockUpsertMachineByMachineId.mockResolvedValue({
             machine: {
@@ -692,12 +692,12 @@ describe("WebSocketDurableObject", () => {
               userId: "u_1",
               status: "online",
               timeZone: null,
-              availableRuntimes: [{ id: "codex" }],
+              availableRuntimes: [{ id: "codex-cli" }],
               daemonVersion: "0.1.80",
               lastSeenAt: "2026-12-07T04:00:00.000Z",
             },
             priorLastSeenAt: null,
-            priorAvailableRuntimes: [{ id: "codex" }],
+            priorAvailableRuntimes: [{ id: "codex-cli" }],
             priorDaemonVersion: "0.1.80",
             priorStatus: "online",
           })
@@ -705,7 +705,7 @@ describe("WebSocketDurableObject", () => {
           const ws = createMachineSocket()
 
           const quotaSnapshot = {
-            agentBackendId: "codex",
+            agentBackendId: "codex-cli",
             observation: {
               status: "available",
               sourceEpoch: "A".repeat(22),
@@ -729,7 +729,7 @@ describe("WebSocketDurableObject", () => {
             platform: "darwin",
             arch: "arm64",
             daemonVersion: "0.1.80",
-            runtimeReport: [{ id: "codex" }],
+            runtimeReport: [{ id: "codex-cli" }],
             capabilities: ["control-heartbeat-v1"],
             runningAgents: [],
             providerQuotas: [quotaSnapshot],
@@ -753,7 +753,7 @@ describe("WebSocketDurableObject", () => {
             platform: "darwin",
             arch: "arm64",
             daemonVersion: "0.1.80",
-            runtimeReport: [{ id: "codex" }],
+            runtimeReport: [{ id: "codex-cli" }],
             capabilities: ["control-heartbeat-v1"],
             runningAgents: [],
             providerQuotas: [quotaSnapshot],
@@ -767,14 +767,14 @@ describe("WebSocketDurableObject", () => {
       it("deduplicates model_observation writes in DO memory, retries after error, and invalidates on bot:updated", async () => {
         mockRecordBotModelObservation.mockReset().mockResolvedValue(undefined)
         const { durable, store } = createMachineDO()
-        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex", isActive: true })
+        mockGetBotBinding.mockResolvedValue({ machineId: "cm_1", runtime: "codex-cli", isActive: true })
         mockGetProfile.mockResolvedValue({ statusEmoji: "⚡", statusText: "Thinking" })
 
         const ws = createMachineSocket()
 
         const report = (observedAt: string, model = "gpt-5.4") => ({
           agentId: "bot_1",
-          backendId: "codex",
+          backendId: "codex-cli",
           runtimeConfigRevision: 1,
           sessionInstanceId: "sess_1",
           model,
@@ -848,7 +848,7 @@ describe("WebSocketDurableObject", () => {
           const { durable, store } = createMachineDO()
           mockGetBotBinding.mockResolvedValue({
             machineId: "cm_1",
-            runtime: "codex",
+            runtime: "codex-cli",
             machineTimeZone: "UTC",
             isActive: true,
           })
@@ -924,7 +924,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "u_1",
           name: "Bot",
           discriminator: "0007",
@@ -966,7 +966,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_OTHER",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "u_1",
           name: "Bot",
           discriminator: "0007",
@@ -989,7 +989,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "u_1",
           name: "Bot",
           discriminator: "0007",
@@ -1011,7 +1011,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "u_1",
           name: "Bot",
           discriminator: "0007",
@@ -1036,7 +1036,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "u_1",
           name: "Bot",
           discriminator: "0007",
@@ -1078,7 +1078,7 @@ describe("WebSocketDurableObject", () => {
           const { durable, store } = createMachineDO()
           mockGetBotBindingWithOwner.mockResolvedValue({
             machineId: "cm_1",
-            runtime: "codex",
+            runtime: "codex-cli",
             ownerUserId: "u_1",
             name: "Bot",
             discriminator: "0007",
@@ -1115,7 +1115,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "u_1",
           name: "Bot",
           discriminator: "0007",
@@ -1139,7 +1139,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValueOnce({
           machineId: "cm_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "u_1",
           name: "Bot",
           discriminator: "0007",
@@ -1147,7 +1147,7 @@ describe("WebSocketDurableObject", () => {
         })
         mockGetBotBindingWithOwner.mockResolvedValueOnce({
           machineId: "cm_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "u_1",
           name: "Bot",
           discriminator: "0007",
@@ -1207,7 +1207,7 @@ describe("WebSocketDurableObject", () => {
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
           ownerUserId: "owner_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           name: "Bot",
           discriminator: "0007",
         })
@@ -1240,7 +1240,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "owner_1",
           name: "Bot",
           discriminator: "0007",
@@ -1321,7 +1321,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "owner_1",
           name: "Bot",
           discriminator: "0007",
@@ -1384,7 +1384,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_OTHER",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "owner_1",
           name: "Bot",
           discriminator: "0007",
@@ -1425,7 +1425,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "owner_1",
           name: "Bot",
           discriminator: "0007",
@@ -1450,7 +1450,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "owner_1",
           name: "Bot",
           discriminator: "0007",
@@ -1481,7 +1481,7 @@ describe("WebSocketDurableObject", () => {
         const { durable, store } = createMachineDO()
         mockGetBotBindingWithOwner.mockResolvedValue({
           machineId: "cm_1",
-          runtime: "codex",
+          runtime: "codex-cli",
           ownerUserId: "owner_1",
           name: "Bot",
           discriminator: "0007",
@@ -1531,7 +1531,7 @@ describe("WebSocketDurableObject", () => {
 
       const binding = {
         machineId: "cm_1",
-        runtime: "codex",
+        runtime: "codex-cli",
         ownerUserId: "owner_1",
         name: "Bot",
         discriminator: "0007",
@@ -1685,7 +1685,7 @@ describe("WebSocketDurableObject", () => {
   describe("bot_error DM alert cards", () => {
     const binding = {
       machineId: "cm_1",
-      runtime: "codex",
+      runtime: "codex-cli",
       ownerUserId: "owner_1",
       name: "HelperBot",
       discriminator: "0042",

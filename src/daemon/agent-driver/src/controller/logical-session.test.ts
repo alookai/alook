@@ -36,7 +36,6 @@ const configs: Record<BuiltinBackendId, unknown> = {
   "cursor-sdk": { model: { kind: "named", name: "fixture" } },
   "pi-durable": { model: { kind: "named", name: "openai/fixture" }, provider: { kind: "default" } },
   claude: { model: { kind: "default" }, provider: { kind: "default" }, mode: "default" },
-  codex: { model: { kind: "default" }, mode: "default" },
   "codex-app": { model: { kind: "default" }, mode: "default" },
   "codex-cli": { model: { kind: "default" }, mode: "default" },
   cursor: { model: { kind: "default" } },
@@ -176,19 +175,19 @@ class ControlledRuntimeLane implements RuntimeLane {
 describe("LogicalAgentSession reasoning settings boundary", () => {
   it("holds an idle delivery until the settings update is applied", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
-    lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:2" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:2" };
     const update = deferredValue<RuntimeSettingsUpdateResult>();
     const sent = vi.fn();
     lane.onSend = sent;
     lane.updateSettingsImpl = () => update.promise;
-    const { session } = makeSession("codex", { lane });
+    const { session } = makeSession("codex-cli", { lane });
 
     await expect(session.start({ id: "first", kind: "user", text: "hello" })).resolves.toMatchObject({
       status: "accepted",
     });
     const settings = session.updateSettings!({ reasoningEffort: "high" });
-    lane.emit({ kind: "turn_end", sessionId: "thread_1", turnOwner: "codex:test:1" });
+    lane.emit({ kind: "turn_end", sessionId: "thread_1", turnOwner: "codex-cli:test:1" });
     await Promise.resolve();
 
     await expect(session.send({ id: "second", kind: "user", text: "next" })).resolves.toMatchObject({
@@ -202,7 +201,7 @@ describe("LogicalAgentSession reasoning settings boundary", () => {
   });
 
   it("rejects settings updates after the session is closed", async () => {
-    const { session } = makeSession("codex");
+    const { session } = makeSession("codex-cli");
     await session.stop({ reason: "shutdown", forceAfterMs: 10 });
 
     await expect(session.updateSettings!({ reasoningEffort: "high" })).resolves.toMatchObject({
@@ -213,9 +212,9 @@ describe("LogicalAgentSession reasoning settings boundary", () => {
 
   it("reports unsupported when the runtime lane has no settings method", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
     Object.defineProperty(lane, "updateSettings", { value: undefined });
-    const { session } = makeSession("codex", { lane });
+    const { session } = makeSession("codex-cli", { lane });
     await expect(session.start({ id: "first", kind: "user", text: "hello" })).resolves.toMatchObject({
       status: "accepted",
     });
@@ -227,11 +226,11 @@ describe("LogicalAgentSession reasoning settings boundary", () => {
 
   it("normalizes a runtime lane settings throw", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
     lane.updateSettingsImpl = async () => {
       throw new Error("lane settings exploded");
     };
-    const { session } = makeSession("codex", { lane });
+    const { session } = makeSession("codex-cli", { lane });
     await expect(session.start({ id: "first", kind: "user", text: "hello" })).resolves.toMatchObject({
       status: "accepted",
     });
@@ -361,13 +360,13 @@ function emitNow(driver: FakeDriver, event: AdapterEvent): void {
 describe("shared input responsibility and evidence", () => {
   it("preserves merged members, rejects overlapping attempts, and fences a returned input's old attempt", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
-    lane.sendAdmission = { ok: true, acceptedAs: "steer", receipt: "codex:test:1" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "steer", receipt: "codex-cli:test:1" };
     const starts: LaneStartInput[] = [];
     const sends: LaneSendInput[] = [];
     lane.onStart = (input) => starts.push(input);
     lane.onSend = (input) => sends.push(input);
-    const { session } = makeSession("codex", { lane, capabilities: { ...capabilitiesFor("codex"), midTurnDelivery: "steer" } });
+    const { session } = makeSession("codex-cli", { lane, capabilities: { ...capabilitiesFor("codex-cli"), midTurnDelivery: "steer" } });
     const observed: AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>[] = [];
     const collecting = (async () => { for await (const event of session.events) observed.push(event); })();
     try {
@@ -382,7 +381,7 @@ describe("shared input responsibility and evidence", () => {
       expect(await session.send({ id: "B", attemptId: "B2", kind: "user", text: "extra" })).toMatchObject({ status: "accepted" });
       lane.emit({ kind: "input_returned", inputs: [{ commandId: "B", attemptId: "B" }], evidence: "unknown", reason: "late" });
       lane.emit({ kind: "error", scope: "input", message: "extra input refused" });
-      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "success" });
+      lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
     } finally { await session.stop({ reason: "shutdown", forceAfterMs: 10 }); await collecting; }
     expect(observed.filter((event) => event.type === "command_returned")).toEqual([
       expect.objectContaining({ input: { commandId: "B", attemptId: "B" }, ordinal: 2, evidence: "explicitly_rejected", message: expect.objectContaining({ text: "extra" }) }),
@@ -392,15 +391,15 @@ describe("shared input responsibility and evidence", () => {
 
   it("scopes an immediate steering refusal to B while root A succeeds", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
     lane.sendAdmission = { ok: false, reason: "input_rejected", error: "extra input refused" };
-    const { session } = makeSession("codex", { lane });
+    const { session } = makeSession("codex-cli", { lane });
     const events: AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>[] = [];
     const collecting = (async () => { for await (const event of session.events) events.push(event); })();
     await session.start({ id: "A", kind: "user", text: "root" });
     expect(await session.send({ id: "B", kind: "user", text: "extra" })).toMatchObject({ status: "rejected" });
     expect(session.snapshot().activeTurn?.commandIds).toEqual(["A"]);
-    lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "success" });
+    lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
     await session.stop({ reason: "shutdown", forceAfterMs: 10 });
     await collecting;
     expect(events).toContainEqual(expect.objectContaining({ type: "command_failed", scope: "input", commandId: "B" }));
@@ -409,8 +408,8 @@ describe("shared input responsibility and evidence", () => {
 
   it("keeps child tools, text, errors and terminals outside root authority", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
-    const { session } = makeSession("codex", { lane });
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
+    const { session } = makeSession("codex-cli", { lane });
     const observed: AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>[] = [];
     const collecting = (async () => { for await (const event of session.events) observed.push(event); })();
     try {
@@ -421,10 +420,10 @@ describe("shared input responsibility and evidence", () => {
       lane.emit({ kind: "tool_output", callId: "1", name: "child tool", outcome: "failed", attribution });
       lane.emit({ kind: "assistant_message_completed", text: "child text", attribution });
       lane.emit({ kind: "error", message: "child failed", attribution });
-      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "failed", attribution });
+      lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "failed", attribution });
       expect(session.snapshot().diagnostics.metrics.outstandingToolUses).toBe(1);
       expect(session.snapshot().state).toBe("working");
-      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "success" });
+      lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
     } finally { await session.stop({ reason: "shutdown", forceAfterMs: 10 }); await collecting; }
     expect(observed.filter((event) => event.type === "activity")).toHaveLength(5);
     expect(observed.filter((event) => event.type === "assistant_message_completed")).toEqual([]);
@@ -433,8 +432,8 @@ describe("shared input responsibility and evidence", () => {
 
   it("retains attributed model facts without changing root work, text or terminal authority", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
-    const { session } = makeSession("codex", { lane, now: () => 1_000 });
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
+    const { session } = makeSession("codex-cli", { lane, now: () => 1_000 });
     const events: AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>[] = [];
     const collecting = (async () => { for await (const event of session.events) events.push(event); })();
     try {
@@ -445,7 +444,7 @@ describe("shared input responsibility and evidence", () => {
       expect(session.snapshot().observedModel).toEqual({ model: "root", source: "response", responseId: "one", observedAt: 1_000 });
       expect(session.snapshot().state).toBe("working");
       lane.emit({ kind: "assistant_message_completed", text: "reply" });
-      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "success" });
+      lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
       expect(session.snapshot().state).toBe("idle");
     } finally { await session.stop({ reason: "shutdown", forceAfterMs: 10 }); await collecting; }
     expect(events.filter((event) => event.type === "model_observed")).toHaveLength(3);
@@ -455,15 +454,15 @@ describe("shared input responsibility and evidence", () => {
 
   it("reports same-ID recovery and absent terminal evidence as unverified and unknown", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
     lane.onStart = () => lane.emit({ kind: "session_init", sessionId: "saved" });
-    const { session } = makeSession("codex", { lane, resumeSessionId: "saved" });
+    const { session } = makeSession("codex-cli", { lane, resumeSessionId: "saved" });
     const observed: AgentEvent<BuiltinBackendSpecs, BuiltinBackendId>[] = [];
     const collecting = (async () => { for await (const event of session.events) observed.push(event); })();
     try {
       await session.start({ id: "A", kind: "user", text: "root" });
       expect(session.snapshot().diagnostics.metrics.resumeOutcome).toBe("unverified");
-      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1" });
+      lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1" });
     } finally { await session.stop({ reason: "shutdown", forceAfterMs: 10 }); await collecting; }
     expect(observed).toContainEqual(expect.objectContaining({ type: "session_acquired", acquisition: { status: "unverified", evidence: "none" } }));
     expect(observed).toContainEqual(expect.objectContaining({ type: "turn_completed", result: { outcome: "unknown", backendSessionId: "saved" } }));
@@ -483,7 +482,7 @@ async function take(
   return events;
 }
 
-describe.each(["claude", "codex", "cursor", "grok", "opencode", "pi"] as const)("%s logical-session conformance", (backend) => {
+describe.each(["claude", "codex-cli", "cursor", "grok", "opencode", "pi"] as const)("%s logical-session conformance", (backend) => {
   it("projects the public bounded turn-silence defaults", async () => {
     const { session } = makeSession(backend);
     expect(session.snapshot().diagnostics.turnSilence).toEqual({
@@ -824,7 +823,7 @@ describe("runtime-lane admission state machine", () => {
   it("fails a silent authoritative admission without publishing acceptance and stops its process", async () => {
     vi.useFakeTimers();
     try {
-      const { session, driver, host } = makeSession("codex", {
+      const { session, driver, host } = makeSession("codex-cli", {
         authoritativeOwner: true,
         promptAdmissionTimeoutMs: 25,
       });
@@ -1195,9 +1194,9 @@ describe("logical delivery diagnostics", () => {
 
   it("reports exact resume outcomes without exposing vendor payloads", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
     lane.onStart = () => lane.emit({ kind: "session_init", sessionId: "resume-exact", acquisition: { status: "resumed", evidence: "native_api" } });
-    const { session } = makeSession("codex", { lane, resumeSessionId: "resume-exact" });
+    const { session } = makeSession("codex-cli", { lane, resumeSessionId: "resume-exact" });
     expect(session.snapshot().diagnostics.metrics.resumeOutcome).toBe("pending");
     await session.start({ id: "one", kind: "user", text: "resume" });
     expect(session.snapshot().diagnostics.metrics.resumeOutcome).toBe("resumed");
@@ -1489,7 +1488,7 @@ describe("backend-owned delivery behavior", () => {
     }
   });
 
-  it.each(["claude", "codex"] as const)("%s queues mid-turn and flushes at a safe boundary", async (backend) => {
+  it.each(["claude", "codex-cli"] as const)("%s queues mid-turn and flushes at a safe boundary", async (backend) => {
     const { session, driver } = makeSafeBoundarySession(backend);
     await session.start({ id: "one", kind: "user", text: "start" });
     await emit(driver, { kind: "compaction_started" });
@@ -1501,7 +1500,7 @@ describe("backend-owned delivery behavior", () => {
     await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
-  it.each(["claude", "codex"] as const)("%s preserves FIFO and distinct ids for identical queued text", async (backend) => {
+  it.each(["claude", "codex-cli"] as const)("%s preserves FIFO and distinct ids for identical queued text", async (backend) => {
     const { session, driver } = makeSafeBoundarySession(backend);
     const iterator = session.events[Symbol.asyncIterator]();
     await session.start({ id: "one", kind: "user", text: "start" });
@@ -1522,7 +1521,7 @@ describe("backend-owned delivery behavior", () => {
     await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
-  it.each(["claude", "codex"] as const)("%s flushes a message that arrives at an already-safe boundary", async (backend) => {
+  it.each(["claude", "codex-cli"] as const)("%s flushes a message that arrives at an already-safe boundary", async (backend) => {
     const { session, driver } = makeSafeBoundarySession(backend);
     const iterator = session.events[Symbol.asyncIterator]();
     await session.start({ id: "one", kind: "user", text: "start" });
@@ -1904,7 +1903,7 @@ describe("backend-owned delivery behavior", () => {
 
   it("coalesces burst steers waiting behind an in-flight lane admission into one steer send", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
     const firstSteerGate = deferredValue<LaneAdmission>();
     const sent: Array<{ mode: string; text: string; inputIds: string[] }> = [];
     lane.sendImpl = (input) => {
@@ -1914,9 +1913,9 @@ describe("backend-owned delivery behavior", () => {
         inputIds: (input.inputs ?? []).map((ref) => ref.commandId),
       });
       if (sent.length === 1) return firstSteerGate.promise;
-      return Promise.resolve({ ok: true, acceptedAs: "steer", receipt: "codex:test:1" });
+      return Promise.resolve({ ok: true, acceptedAs: "steer", receipt: "codex-cli:test:1" });
     };
-    const { session } = makeSession("codex", { lane });
+    const { session } = makeSession("codex-cli", { lane });
     await session.start({ id: "root", kind: "user", text: "root" });
 
     const p2 = session.send({ id: "two", kind: "user", text: "webhook 1" });
@@ -1925,7 +1924,7 @@ describe("backend-owned delivery behavior", () => {
     const p5 = session.send({ id: "five", kind: "user", text: "unread wake" });
     expect(sent).toEqual([{ mode: "busy", text: "webhook 1", inputIds: ["two"] }]);
 
-    firstSteerGate.resolve({ ok: true, acceptedAs: "steer", receipt: "codex:test:1" });
+    firstSteerGate.resolve({ ok: true, acceptedAs: "steer", receipt: "codex-cli:test:1" });
     await expect(Promise.all([p2, p3, p4, p5])).resolves.toEqual([
       expect.objectContaining({ status: "accepted", delivery: "steer", commandId: "two" }),
       expect.objectContaining({ status: "accepted", delivery: "steer", commandId: "three" }),
@@ -2087,7 +2086,7 @@ describe("backend-owned delivery behavior", () => {
     await session.stop({ reason: "shutdown", forceAfterMs: 10 });
   });
 
-  it.each(["claude", "codex"] as const)(
+  it.each(["claude", "codex-cli"] as const)(
     "%s flushes at the first valid tool output while another tool remains active",
     async (backend) => {
       const { session, driver } = makeSafeBoundarySession(backend);
@@ -2105,7 +2104,7 @@ describe("backend-owned delivery behavior", () => {
   );
 
   it("closes the boundary latch again when a later tool starts", async () => {
-    const { session, driver } = makeSafeBoundarySession("codex");
+    const { session, driver } = makeSafeBoundarySession("codex-cli");
     await session.start({ id: "one", kind: "user", text: "start" });
     await emit(driver, { kind: "tool_call", callId: "tool-one", name: "one", input: {} });
     await session.send({ id: "two", kind: "user", text: "first follow" });
@@ -2154,8 +2153,8 @@ describe("backend-owned delivery behavior", () => {
 
   it("does not let an unattributable lifecycle event create a future tool blocker", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
-    const { session } = makeSession("codex", { lane });
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
+    const { session } = makeSession("codex-cli", { lane });
 
     (session as any).onAdapterEvent(
       { kind: "tool_call", callId: "orphan", name: "browser", input: {} },
@@ -2178,7 +2177,7 @@ describe("backend-owned delivery behavior", () => {
   });
 
   it("flushes after review finishes but not while review is active", async () => {
-    const { session, driver } = makeSafeBoundarySession("codex");
+    const { session, driver } = makeSafeBoundarySession("codex-cli");
     await session.start({ id: "one", kind: "user", text: "start" });
     await emit(driver, { kind: "review_started" });
     await session.send({ id: "two", kind: "user", text: "follow" });
@@ -2189,7 +2188,7 @@ describe("backend-owned delivery behavior", () => {
   });
 
   it("projects ordinary compaction and runtime diagnostics for the active turn", async () => {
-    const { session, driver } = makeSession("codex");
+    const { session, driver } = makeSession("codex-cli");
     const iterator = session.events[Symbol.asyncIterator]();
     await session.start({ id: "one", kind: "user", text: "start" });
     await emit(driver, { kind: "compaction_started" });
@@ -2229,7 +2228,7 @@ describe("backend-owned delivery behavior", () => {
     { input: "codex.server_overloaded", expected: "codex.server_overloaded" },
     { input: "secret/provider/value", expected: "runtime_error" },
   ])("projects adapter error code $input as $expected", async ({ input, expected }) => {
-    const { session, driver } = makeSession("codex");
+    const { session, driver } = makeSession("codex-cli");
     const iterator = session.events[Symbol.asyncIterator]();
     await session.start({ id: "one", kind: "user", text: "start" });
     await emit(driver, { kind: "error", code: input, message: "provider failed" });
@@ -2588,7 +2587,7 @@ describe("logical-session terminal facts", () => {
   });
 
   it("passes an exact resume id to the physical adapter", async () => {
-    const { session, driver } = makeSession("codex", { resumeSessionId: "resume-exact" });
+    const { session, driver } = makeSession("codex-cli", { resumeSessionId: "resume-exact" });
     await session.start({ id: "one", kind: "user", text: "start" });
     expect(driver.spawnContexts[0].config.sessionId).toBe("resume-exact");
     await session.stop({ reason: "shutdown", forceAfterMs: 10 });
@@ -2829,8 +2828,8 @@ it("flushes a pending session fragment once when close arrives before its delive
 describe("dequeue-time host.prepareDeliveryBatch", () => {
   it("defers prepareDeliveryBatch until next_turn_queue dequeue, collapses unread wakes, and merges external IM + webhook into one prompt", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
-    lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:2" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:2" };
     const sentTexts: string[] = [];
     lane.onSend = (input) => sentTexts.push(input.text);
     const prepareDeliveryBatch = vi.fn(async (batch: readonly AgentMessage[]) => {
@@ -2848,12 +2847,12 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
       return out;
     });
 
-    const { session } = makeSession("codex", {
+    const { session } = makeSession("codex-cli", {
       lane,
-      capabilities: { ...capabilitiesFor("codex"), midTurnDelivery: "next_turn_queue" },
+      capabilities: { ...capabilitiesFor("codex-cli"), midTurnDelivery: "next_turn_queue" },
       prepareDeliveryBatch,
     });
-    const events: AgentEvent<BuiltinBackendSpecs, "codex">[] = [];
+    const events: AgentEvent<BuiltinBackendSpecs, "codex-cli">[] = [];
     const collect = (async () => { for await (const event of session.events) events.push(event); })();
 
     try {
@@ -2869,7 +2868,7 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
       expect(prepareDeliveryBatch).toHaveBeenCalledTimes(1);
 
       // Finish Turn 1 -> dequeue triggers ONE prepareDeliveryBatch over the whole mixed batch.
-      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "success" });
+      lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
       await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
 
       expect(prepareDeliveryBatch).toHaveBeenCalledTimes(2);
@@ -2878,7 +2877,7 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
         'JIT_INLINED(#10,#11)\n\n{"kind":"im","platform":"telegram","text":"hi from tg"}\n\n[Webhook: GitHub] PR opened',
       );
       const acceptedIds = events
-        .filter((e): e is Extract<AgentEvent<BuiltinBackendSpecs, "codex">, { type: "command_accepted" }> => e.type === "command_accepted")
+        .filter((e): e is Extract<AgentEvent<BuiltinBackendSpecs, "codex-cli">, { type: "command_accepted" }> => e.type === "command_accepted")
         .map((e) => e.commandId);
       expect(acceptedIds).toEqual(["turn_1", "wake_1", "im_1", "wh_1"]);
     } finally {
@@ -2889,15 +2888,15 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
 
   it("defers prepareDeliveryBatch until safe_boundary_queue drain and merges queued batch on tool_output", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
-    lane.sendAdmission = { ok: true, acceptedAs: "steer", receipt: "codex:test:1" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "steer", receipt: "codex-cli:test:1" };
     const sentTexts: string[] = [];
     lane.onSend = (input) => sentTexts.push(input.text);
     const prepareDeliveryBatch = vi.fn(async (batch: readonly AgentMessage[]) =>
       batch.map((m) => (m.id === "wake_sb" ? { ...m, text: "JIT_SAFE_BOUNDARY(#20)" } : m)),
     );
 
-    const { session } = makeSafeBoundarySession("codex", { lane, prepareDeliveryBatch });
+    const { session } = makeSafeBoundarySession("codex-cli", { lane, prepareDeliveryBatch });
     try {
       await session.start({ id: "turn_1", kind: "user", text: "initial work" });
       lane.emit({ kind: "tool_call", name: "Bash", input: { cmd: "sleep 1" } });
@@ -2917,17 +2916,17 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
 
   it("drops only empty unread wakes in a mixed batch while still delivering external IM and webhook", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
-    lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:2" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:2" };
     const sentTexts: string[] = [];
     lane.onSend = (input) => sentTexts.push(input.text);
     const prepareDeliveryBatch = vi.fn(async (batch: readonly AgentMessage[]) =>
       batch.filter((m) => !m.id.startsWith("empty_wake_")),
     );
 
-    const { session } = makeSession("codex", {
+    const { session } = makeSession("codex-cli", {
       lane,
-      capabilities: { ...capabilitiesFor("codex"), midTurnDelivery: "next_turn_queue" },
+      capabilities: { ...capabilitiesFor("codex-cli"), midTurnDelivery: "next_turn_queue" },
       prepareDeliveryBatch,
     });
     try {
@@ -2936,7 +2935,7 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
       await session.send({ id: "im_1", kind: "user", text: '{"kind":"im","text":"must survive"}' });
       await session.send({ id: "wh_1", kind: "user", text: "[Webhook] must survive" });
 
-      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "success" });
+      lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
       await vi.waitFor(() => expect(sentTexts).toHaveLength(1));
       expect(sentTexts[0]).toBe('{"kind":"im","text":"must survive"}\n\n[Webhook] must survive');
     } finally {
@@ -2946,22 +2945,22 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
 
   it("skips starting a turn without touching the lane when prepareDeliveryBatch returns empty", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
     const sendSpy = vi.spyOn(lane, "send");
     const prepareDeliveryBatch = vi.fn(async (batch: readonly AgentMessage[]) =>
       batch.filter((m) => m.id !== "empty_only"),
     );
 
-    const { session } = makeSession("codex", {
+    const { session } = makeSession("codex-cli", {
       lane,
-      capabilities: { ...capabilitiesFor("codex"), midTurnDelivery: "next_turn_queue" },
+      capabilities: { ...capabilitiesFor("codex-cli"), midTurnDelivery: "next_turn_queue" },
       prepareDeliveryBatch,
     });
-    const events: AgentEvent<BuiltinBackendSpecs, "codex">[] = [];
+    const events: AgentEvent<BuiltinBackendSpecs, "codex-cli">[] = [];
     const collect = (async () => { for await (const event of session.events) events.push(event); })();
     try {
       await session.start({ id: "turn_1", kind: "user", text: "initial" });
-      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "success" });
+      lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
       await vi.waitFor(() => expect(session.snapshot().state).toBe("idle"));
 
       const receipt = await session.send({ id: "empty_only", kind: "user", text: "stale" });
@@ -2977,17 +2976,17 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
 
   it("passes delivery context ('prompt' vs 'steer') to prepareDeliveryBatch across startTurn, steer, safe_boundary_queue, and runtime_busy fallback", async () => {
     const lane = new ControlledRuntimeLane();
-    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:1" };
-    lane.sendAdmission = { ok: true, acceptedAs: "steer", receipt: "codex:test:1" };
+    lane.startAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:1" };
+    lane.sendAdmission = { ok: true, acceptedAs: "steer", receipt: "codex-cli:test:1" };
     const seenContexts: Array<{ ids: string[]; delivery: string | undefined }> = [];
     const prepareDeliveryBatch = vi.fn(async (batch: readonly AgentMessage[], context?: { readonly delivery: "prompt" | "steer" }) => {
       seenContexts.push({ ids: batch.map((m) => m.id), delivery: context?.delivery });
       return batch;
     });
 
-    const { session } = makeSession("codex", {
+    const { session } = makeSession("codex-cli", {
       lane,
-      capabilities: { ...capabilitiesFor("codex"), midTurnDelivery: "steer" },
+      capabilities: { ...capabilitiesFor("codex-cli"), midTurnDelivery: "steer" },
       prepareDeliveryBatch,
     });
     try {
@@ -2998,8 +2997,8 @@ describe("dequeue-time host.prepareDeliveryBatch", () => {
       lane.sendAdmission = { ok: false, reason: "runtime_busy", error: "busy" };
       expect(await session.send({ id: "steer_deferred", kind: "user", text: "deferred to next turn" })).toMatchObject({ status: "queued" });
 
-      lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex:test:2" };
-      lane.emit({ kind: "turn_end", turnOwner: "codex:test:1", outcome: "success" });
+      lane.sendAdmission = { ok: true, acceptedAs: "prompt", receipt: "codex-cli:test:2" };
+      lane.emit({ kind: "turn_end", turnOwner: "codex-cli:test:1", outcome: "success" });
       await vi.waitFor(() => expect(seenContexts).toHaveLength(4));
 
       expect(seenContexts).toEqual([

@@ -140,5 +140,23 @@ describe("daemonProbe", () => {
     expect(parsed.error).toContain('unknown backend "nonexistent-backend"');
     expect(parsed.hint).toContain("available backends:");
     expect(parsed.hint).toContain("claude");
+    expect(parsed.hint).toContain("codex-app");
+    expect(parsed.hint).toContain("codex-cli");
+    expect(parsed.hint).not.toMatch(/\bcodex\b(?!-)/);
+  });
+
+  it("rejects the retired legacy `codex` backend id via `daemon probe --backend codex`", async () => {
+    let stdout = "";
+    vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      stdout += String(chunk);
+      return true;
+    });
+
+    await main(["daemon", "probe", "--backend", "codex", "--current-env"]);
+
+    const parsed = JSON.parse(stdout.trim()) as { error?: string; hint?: string };
+    expect(parsed.error).toContain('unknown backend "codex"');
+    expect(parsed.hint).toContain("codex-app");
+    expect(parsed.hint).toContain("codex-cli");
   });
 });

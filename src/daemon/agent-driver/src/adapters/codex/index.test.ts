@@ -11,7 +11,7 @@ import { fakeLaunchContext } from "../../testing/adapter-fixture.js";
 const runtimeMocks = vi.hoisted(() => ({
   spawnAgentProcess: vi.fn(),
   killProcessTree: vi.fn(async () => {}),
-  resolveCodexCommand: vi.fn((command?: string) => command?.trim() || undefined),
+  resolveCodexCommand: vi.fn((command?: string): string | undefined => command?.trim() || "/usr/local/bin/codex"),
   probeCliRuntime: vi.fn(async (): Promise<
     | { status: "healthy"; version: string }
     | { status: "unhealthy"; lastError: string }
@@ -53,7 +53,7 @@ beforeEach(() => {
   runtimeMocks.spawnAgentProcess.mockImplementation(simpleProcess);
   runtimeMocks.killProcessTree.mockClear();
   runtimeMocks.resolveCodexCommand.mockReset();
-  runtimeMocks.resolveCodexCommand.mockImplementation((command?: string) => command?.trim() || undefined);
+  runtimeMocks.resolveCodexCommand.mockImplementation((command?: string): string | undefined => command?.trim() || "/usr/local/bin/codex");
   runtimeMocks.probeCliRuntime.mockClear();
   runtimeMocks.probeCliRuntime.mockResolvedValue({ status: "healthy", version: "0.test" });
 });
@@ -64,7 +64,7 @@ function mkTmp(): string {
 
 function baseCtx(): AdapterLaunchContext {
   const tmp = mkTmp();
-  return fakeLaunchContext("codex", tmp, {
+  return fakeLaunchContext("codex-cli", tmp, {
     standingPrompt: "You are Codex.",
     prompt: "hi",
   });
@@ -89,7 +89,7 @@ function probingProcess(
 }
 
 describe("CodexDriver reasoning catalog probe", () => {
-  it.each(["codex", "codex-app", "codex-cli"] as const)("uses the resolved %s binary for the version probe, catalog, and session launch", async (backend) => {
+  it.each(["codex-app", "codex-cli"] as const)("uses the resolved %s binary for the version probe, catalog, and session launch", async (backend) => {
     const command = "/Applications/Codex.app/Contents/Resources/codex";
     runtimeMocks.resolveCodexCommand.mockReturnValue(command);
     const catalog = probingProcess((request) => ({
@@ -921,6 +921,7 @@ it("keeps CLI installation healthy but discards a successful catalog after clean
 
 describe("Codex source isolation", () => {
   it.each(["codex-app", "codex-cli"] as const)("does not probe or launch a fallback for missing %s", async (backend) => {
+    runtimeMocks.resolveCodexCommand.mockReturnValue(undefined);
     const driver = new CodexDriver(backend);
     expect(await driver.probe()).toEqual({ status: "unhealthy", lastError: "not_installed" });
     expect(runtimeMocks.probeCliRuntime).not.toHaveBeenCalled();

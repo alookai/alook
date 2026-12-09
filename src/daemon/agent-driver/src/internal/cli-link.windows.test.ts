@@ -45,7 +45,7 @@ describe.skipIf(process.platform !== "win32")("native Windows injected Node CLI"
       console.log(JSON.stringify({ stage: "generated-wrapper", ...viaWrapper }));
       expect.soft(viaWrapper.stdout).toBe(expected);
       expect.soft(viaWrapper.code).toBe(0);
-      const ctx = fakeLaunchContext("codex", directory, {
+      const ctx = fakeLaunchContext("codex-cli", directory, {
         prepared: {
           ...fakePrepared({ base: process.env, platformProtected: { ALOOK_CLI: host }, networkProtected: { PATH: process.env.PATH } }),
           executablePath: host,
@@ -69,7 +69,7 @@ describe.skipIf(process.platform !== "win32")("native Windows injected Node CLI"
     const message = "Windows €€€€✓ nonce-cli-165";
     writeFileSync(host, "if(process.argv.includes('--fail'))process.exit(23);console.log(require('node:fs').readFileSync(0,'utf8').trimEnd());\n");
     try {
-      const ctx = fakeLaunchContext("codex", directory, {
+      const ctx = fakeLaunchContext("codex-cli", directory, {
         prepared: {
           ...fakePrepared({ base: process.env, platformProtected: { ALOOK_CLI: host } }),
           executablePath: host,
@@ -112,7 +112,7 @@ describe.skipIf(process.platform === "win32")("Windows Bash launcher logic on PO
       const startup = join(directory, "user startup.sh");
       writeFileSync(host, "console.log(JSON.stringify({ args: process.argv.slice(2), exclusion: process.env.MSYS2_ARG_CONV_EXCL, startup: process.env.USER_STARTUP_MARKER }));\n");
       writeFileSync(startup, "export USER_STARTUP_MARKER=loaded\n");
-      const ctx = fakeLaunchContext("codex", directory, {
+      const ctx = fakeLaunchContext("codex-cli", directory, {
         prepared: { ...fakePrepared({ base: { ...process.env, BASH_ENV: startup } }), executablePath: host },
       });
       const { spawnEnv } = await prepareCliTransport(ctx, {}, undefined, "win32");
@@ -165,7 +165,7 @@ describe.skipIf(!process.env.ALOOK_NATIVE_CLI_PATH)("installed host CLI callback
       const host = process.env.ALOOK_NATIVE_CLI_PATH!;
       const originalBashEnv = join(directory, "user startup.sh");
       writeFileSync(originalBashEnv, "export USER_STARTUP_MARKER=original-bash-env-loaded\n");
-      const ctx = fakeLaunchContext("codex", directory, {
+      const ctx = fakeLaunchContext("codex-cli", directory, {
         prepared: {
           ...fakePrepared({
             base: { ...process.env, BASH_ENV: originalBashEnv.replaceAll("\\", "/") },

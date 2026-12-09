@@ -20,6 +20,26 @@ export interface ProbeDeps {
   env?: NodeJS.ProcessEnv;
 }
 
+function isRunnablePosixFile(candidate: string): boolean {
+  try {
+    fs.accessSync(candidate, fs.constants.X_OK);
+    return fs.statSync(candidate).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function scanPosixPath(command: string, pathValue: string | undefined): string | null {
+  if (!pathValue || !command || /[\\/]/.test(command)) return null;
+  for (const rawDir of pathValue.split(":")) {
+    const dir = rawDir.trim();
+    if (!dir) continue;
+    const candidate = path.posix.join(dir, command);
+    if (isRunnablePosixFile(candidate)) return candidate;
+  }
+  return null;
+}
+
 export function resolveCommandOnPath(command: string, deps: ProbeDeps = {}): string | null {
   if (deps.which) return deps.which(command);
   try {
@@ -36,7 +56,10 @@ export function resolveCommandOnPath(command: string, deps: ProbeDeps = {}): str
     }
     const out = execFileSync("which", [command], { encoding: "utf8", timeout: PROBE_TIMEOUT_MS });
     return out.trim() || null;
-  } catch {
+  } catch (err) {
+    if (process.platform !== "win32" && (err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      return scanPosixPath(command, deps.env?.PATH ?? process.env.PATH);
+    }
     return null;
   }
 }
@@ -184,6 +207,24 @@ interface SpawnSpec {
  * specific binary and we respect that; otherwise it's still a bare name that
  * needs PATH resolution.
  */
+function resolveUserLocalCliFallback(
+  binary: string,
+  deps: ProbeDeps = {},
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  if (platform === "win32") return null;
+  const home = deps.homeDir || process.env.HOME || homedir();
+  const candidates = binary === "opencode"
+    ? [path.join(home, ".opencode", "bin", "opencode"), path.join(home, ".local", "bin", "opencode")]
+    : binary === "cursor-agent"
+      ? [path.join(home, ".local", "bin", "cursor-agent")]
+      : [];
+  for (const candidate of candidates) {
+    if (isRunnablePosixFile(candidate)) return candidate;
+  }
+  return null;
+}
+
 export function resolveSpawnSpec(
   command: string,
   args: string[],
@@ -194,7 +235,9 @@ export function resolveSpawnSpec(
   const trimmed = override?.trim();
   const target = trimmed && trimmed.length > 0 ? trimmed : command;
   const looksLikePath = trimmed !== undefined && trimmed.length > 0 && /[\\/]/.test(trimmed);
-  const resolved = looksLikePath ? target : (resolveCommandOnPath(target, deps) ?? target);
+  const resolved = looksLikePath
+    ? target
+    : (resolveCommandOnPath(target, deps) ?? resolveUserLocalCliFallback(target, deps, platform) ?? target);
   return { command: resolved, args, shell: needsWindowsShimShell(resolved, platform) };
 }
 
@@ -205,6 +248,8 @@ export function resolveClaudeCommand(deps: ProbeDeps = {}): string | null {
     const home = deps.homeDir || process.env.USERPROFILE || process.env.HOME || homedir();
     return firstExistingPath([path.join(home, ".local", "bin", "claude.exe")]);
   }
+  const userLocal = resolveHomePath(".local/bin/claude", deps);
+  if (isRunnablePosixFile(userLocal)) return userLocal;
   if (process.platform === "darwin") {
     return firstExistingPath([
       resolveHomePath("Applications/Claude Code URL Handler.app/Contents/MacOS/claude", deps),
@@ -224,7 +269,7 @@ export function probeClaude(deps: ProbeDeps = {}): ProbeResult {
 
 export function probeCliRuntime(binary: string, deps: ProbeDeps = {}, override?: string): ProbeResult {
   const explicit = override?.trim();
-  const command = explicit || resolveCommandOnPath(binary, deps);
+  const command = explicit || resolveCommandOnPath(binary, deps) || resolveUserLocalCliFallback(binary, deps);
   if (!command) return { status: "unhealthy", lastError: "not_on_path" };
   const r = probeCommandVersion(command, [], deps);
   if (!r.ok) return { status: "unhealthy", lastError: r.error };

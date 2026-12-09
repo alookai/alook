@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect, vi } from "vitest";
@@ -52,8 +52,13 @@ describe("resolveSpawnSpec", () => {
   });
 
   it("falls back to the bare command name when PATH resolution fails, without a shell on POSIX", () => {
-    const spec = resolveSpawnSpec("opencode", ["serve"], undefined, { which: () => null }, "linux");
-    expect(spec).toEqual({ command: "opencode", args: ["serve"], shell: false });
+    const homeDir = mkdtempSync(join(tmpdir(), "probe-empty-home-"));
+    try {
+      const spec = resolveSpawnSpec("opencode", ["serve"], undefined, { which: () => null, homeDir }, "linux");
+      expect(spec).toEqual({ command: "opencode", args: ["serve"], shell: false });
+    } finally {
+      rmSync(homeDir, { recursive: true, force: true });
+    }
   });
 
   it("honors an absolute-path override without re-resolving via PATH", () => {
@@ -102,6 +107,21 @@ describe("resolveClaudeCommand", () => {
     const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
     try {
       expect(resolveClaudeCommand({ homeDir, which: () => null })).toBeNull();
+    } finally {
+      platform.mockRestore();
+      rmSync(homeDir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("finds ~/.local/bin/claude on Linux when PATH has no Claude binary", () => {
+    const homeDir = mkdtempSync(join(tmpdir(), "claude-linux-home-"));
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    try {
+      const executable = join(homeDir, ".local", "bin", "claude");
+      mkdirSync(join(executable, ".."), { recursive: true });
+      writeFileSync(executable, "#!/bin/sh\nexit 0\n");
+      chmodSync(executable, 0o755);
+      expect(resolveClaudeCommand({ homeDir, which: () => null })).toBe(executable);
     } finally {
       platform.mockRestore();
       rmSync(homeDir, { recursive: true, force: true });
@@ -341,6 +361,61 @@ describe("Windows npm PATH resolution", () => {
       expect(resolveCommandOnPath("codex")).toBe("/usr/local/bin/codex");
     } finally {
       platform.mockRestore();
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("falls back to scanning POSIX PATH directly when `which` is missing (ENOENT)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "probe-linux-path-"));
+    const binDir = join(dir, "bin");
+    const nonExecDir = join(dir, "non-exec");
+    mkdirSync(binDir, { recursive: true });
+    mkdirSync(nonExecDir, { recursive: true });
+    const nonExec = join(nonExecDir, "codex");
+    const execFile = join(binDir, "codex");
+    writeFileSync(nonExec, "#!/bin/sh\nexit 0\n");
+    chmodSync(nonExec, 0o644);
+    writeFileSync(execFile, "#!/bin/sh\nexit 0\n");
+    chmodSync(execFile, 0o755);
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    vi.mocked(execFileSync).mockImplementation(() => {
+      throw Object.assign(new Error("spawnSync which ENOENT"), { code: "ENOENT" });
+    });
+    try {
+      expect(resolveCommandOnPath("codex", { env: { PATH: `${nonExecDir}:${binDir}` } })).toBe(execFile);
+    } finally {
+      platform.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("finds user-local cursor-agent and opencode binaries on Linux when absent from PATH", () => {
+    const homeDir = mkdtempSync(join(tmpdir(), "probe-linux-user-local-"));
+    const cursorBin = join(homeDir, ".local", "bin", "cursor-agent");
+    const opencodeBin = join(homeDir, ".opencode", "bin", "opencode");
+    mkdirSync(join(cursorBin, ".."), { recursive: true });
+    mkdirSync(join(opencodeBin, ".."), { recursive: true });
+    writeFileSync(cursorBin, "#!/bin/sh\nexit 0\n");
+    writeFileSync(opencodeBin, "#!/bin/sh\nexit 0\n");
+    chmodSync(cursorBin, 0o755);
+    chmodSync(opencodeBin, 0o755);
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    vi.mocked(execFileSync).mockReturnValue("1.2.3\n");
+    try {
+      expect(probeCliRuntime("cursor-agent", { homeDir, which: () => null })).toEqual({ status: "healthy", version: "1.2.3" });
+      expect(resolveSpawnSpec("cursor-agent", ["acp"], undefined, { homeDir, which: () => null }, "linux")).toEqual({
+        command: cursorBin,
+        args: ["acp"],
+        shell: false,
+      });
+      expect(probeCliRuntime("opencode", { homeDir, which: () => null })).toEqual({ status: "healthy", version: "1.2.3" });
+      expect(resolveSpawnSpec("opencode", ["serve"], undefined, { homeDir, which: () => null }, "linux")).toEqual({
+        command: opencodeBin,
+        args: ["serve"],
+        shell: false,
+      });
+    } finally {
+      platform.mockRestore();
+      rmSync(homeDir, { recursive: true, force: true });
     }
   });
 });

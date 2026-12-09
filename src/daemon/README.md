@@ -345,7 +345,7 @@ import { createAgentDriverSdk } from "@alook/agent-driver";
 
 const sdk = createAgentDriverSdk();
 const opened = await sdk.open({
-  backend: "codex",
+  backend: "codex-cli",
   launch: {
     workingDirectory: ".",
     instructions: { format: "markdown", content: "Be concise." },
@@ -416,7 +416,7 @@ Create an access code in user Settings → Automation. Choose Write permissions 
 `use` runs independently of a daemon connection or Alook bot session. It calls dedicated Automation APIs authenticated by access code; the normal client and bot APIs keep their original authentication and do not consume Automation quotas. Set `ALOOK_ACCESS_CODE` in the calling process, or pass `--access-code-file <path>` before the resource command. Keep the file private. Do not put the code in a command argument or URL.
 
 ```sh
-npx @alook/daemon use bot --create '{"name":"Helper","machineId":"mac1","backendId":"codex","model":"gpt-6"}'
+npx @alook/daemon use bot --create '{"name":"Helper","machineId":"mac1","backendId":"codex-cli","model":"gpt-6"}'
 npx @alook/daemon use server --create '{"name":"demo","description":"Team work"}'
 npx @alook/daemon use server --invite '{"server":"demo#0042","friend":"alice#0042"}'
 npx @alook/daemon use machine --list

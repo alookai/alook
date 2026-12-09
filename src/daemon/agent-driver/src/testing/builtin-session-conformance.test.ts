@@ -46,7 +46,7 @@ beforeEach(() => {
   vi.spyOn(NativeSessionActivityReader.prototype, "activity").mockResolvedValue("idle");
 });
 
-const isCodexBackend = (backend: string) => ["codex", "codex-app", "codex-cli"].includes(backend);
+const isCodexBackend = (backend: string) => ["codex-app", "codex-cli"].includes(backend);
 
 const configs: { [Id in BuiltinBackendId]: ConfigOf<BuiltinBackendSpecs, Id> } = {
   qoder: { model: { kind: "default" } },
@@ -54,7 +54,6 @@ const configs: { [Id in BuiltinBackendId]: ConfigOf<BuiltinBackendSpecs, Id> } =
   "cursor-sdk": { model: { kind: "named", name: "fixture" } },
   "pi-durable": { model: { kind: "named", name: "openai/fixture" }, provider: { kind: "default" } },
   claude: { model: { kind: "default" }, provider: { kind: "default" }, mode: "default" },
-  codex: { model: { kind: "default" }, mode: "default" },
   "codex-app": { model: { kind: "default" }, mode: "default" },
   "codex-cli": { model: { kind: "default" }, mode: "default" },
   cursor: { model: { kind: "default" } },
@@ -311,7 +310,6 @@ function installVendorHarness(backend: BuiltinBackendId): VendorHarness {
         case "claude":
           write({ type: "system", subtype: "init", session_id: "claude-resumed" });
           break;
-        case "codex":
         case "codex-app":
         case "codex-cli":
           if (turn === 1) write({ jsonrpc: "2.0", id: 2, result: { thread: { id: "codex-resumed" } } });
@@ -338,7 +336,6 @@ function installVendorHarness(backend: BuiltinBackendId): VendorHarness {
           acknowledgeClaudeInputs();
           write(claudeTerminal(turn));
           break;
-        case "codex":
         case "codex-app":
         case "codex-cli":
           write({ jsonrpc: "2.0", method: "turn/completed", params: {
@@ -378,7 +375,6 @@ function installVendorHarness(backend: BuiltinBackendId): VendorHarness {
         case "claude":
           write(claudeTerminal(turn, overrides));
           break;
-        case "codex":
         case "codex-app":
         case "codex-cli":
           write({ jsonrpc: "2.0", method: "turn/completed", params: {
@@ -627,7 +623,7 @@ describe("native primitive regressions through registered public sessions", () =
     });
   });
 
-  it.each(["codex", "codex-app", "codex-cli", "cursor", "grok", "agy"] as const)("preserves provider-originated %s cancellation and permits the next turn", async (backend) => {
+  it.each(["codex-app", "codex-cli", "cursor", "grok", "agy"] as const)("preserves provider-originated %s cancellation and permits the next turn", async (backend) => {
     const fixture = await openRegisteredHarness(backend, "native-cancel");
     try {
       const first = fixture.session.start({ id: "first", kind: "user", text: "first" });
@@ -657,9 +653,9 @@ describe("native primitive regressions through registered public sessions", () =
     { summary: [], content: ["raw first", "raw second"], expected: "raw first\n\nraw second" },
     { summary: [], content: [], expected: "streamed reasoning" },
   ])("preserves Codex native reasoning completion without duplicate text ($expected)", async ({ summary, content, expected }) => {
-    const fixture = await openRegisteredHarness("codex", "native-reasoning");
+    const fixture = await openRegisteredHarness("codex-cli", "native-reasoning");
     try {
-      await settlePromptAdmission("codex", fixture.harness, 1, fixture.session.start({ id: "first", kind: "user", text: "first" }));
+      await settlePromptAdmission("codex-cli", fixture.harness, 1, fixture.session.start({ id: "first", kind: "user", text: "first" }));
       fixture.harness.emitProvider({ jsonrpc: "2.0", method: "item/reasoning/summaryTextDelta", params: {
         threadId: "codex-resumed", turnId: "codex-turn-1", itemId: "reason", delta: "streamed reasoning", summaryIndex: 0,
       } });
@@ -670,7 +666,7 @@ describe("native primitive regressions through registered public sessions", () =
       await vi.waitFor(() => expect(fixture.events.filter((event) => event.type === "assistant_reasoning_completed"))
         .toMatchObject([{ text: expected, truncated: false }]));
       expect(fixture.events.filter((event) => event.type === "assistant_reasoning_completed")).toHaveLength(1);
-    } finally { await stopRegisteredHarness("codex", fixture); }
+    } finally { await stopRegisteredHarness("codex-cli", fixture); }
   });
 
   it("keeps Cursor tool identity through repeated starts and a steer", async () => {
@@ -697,7 +693,7 @@ describe("native primitive regressions through registered public sessions", () =
   });
 });
 
-describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy"] as const)(
+describe.each(["claude", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy"] as const)(
   "%s shared persistent stress conformance",
   (backend) => {
     it("runs ten sequential public turns through one physical open", async () => {
@@ -784,7 +780,7 @@ describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "o
   },
 );
 
-describe.each(["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy"] as const)(
+describe.each(["claude", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy"] as const)(
   "%s registered public-session lifecycle conformance",
   (backend) => {
     it("runs resume, busy admission, interrupt reuse, environment, release, and requested stop through sdk.open", async () => {
@@ -1040,7 +1036,7 @@ describe("pi registered public-session lifecycle conformance", () => {
 
 describe("codex persistent terminal ownership", () => {
   it("keeps turn B active when turn A's terminal is duplicated after B starts", async () => {
-    const backend = "codex" as const;
+    const backend = "codex-cli" as const;
     const harness = installVendorHarness(backend);
     const host = createFakeAgentDriverHost();
     const sdk = createAgentDriverSdkWithRegistry({ host, registry: createBuiltinAgentDriverRegistry() });

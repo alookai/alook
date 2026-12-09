@@ -331,26 +331,26 @@ describe("WebSocketDurableObject", () => {
             userId: "u_1", machineId: "cm_1", credentialHash: "0".repeat(64),
           })
           mockUpsertMachineByMachineId.mockResolvedValue({
-            machine: { id: "cm_1", availableRuntimes: [{ id: "codex" }], status: "online" },
-            priorAvailableRuntimes: [{ id: "codex" }], priorStatus: "online",
+            machine: { id: "cm_1", availableRuntimes: [{ id: "codex-cli" }], status: "online" },
+            priorAvailableRuntimes: [{ id: "codex-cli" }], priorStatus: "online",
           })
           const ws = createMockWebSocket()
           ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
 
           await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
             type: "ready",
-            runtimeReport: [{ id: "codex" }],
+            runtimeReport: [{ id: "codex-cli" }],
             capabilities: ["control-heartbeat-v1"],
             runningAgents: [],
             providerQuotas: [{
-              agentBackendId: "codex",
+              agentBackendId: "codex-cli",
               observation: { status: "error", sourceEpoch: "Q".repeat(22), code: "network", retryable: true },
             }, availableQuota("cursor", "A".repeat(22), 40)],
           }))
 
           expect(mockUpsertMachineByMachineId).toHaveBeenCalledOnce()
           expect(quotaRows(sqlite)).toEqual([{
-            machine_id: "cm_1", agent_backend_id: "codex", source_epoch: "Q".repeat(22),
+            machine_id: "cm_1", agent_backend_id: "codex-cli", source_epoch: "Q".repeat(22),
             status: "error", plan_name: null, fresh_for_seconds: null, limits: null,
             daily_history: null,
             error_code: "network", retryable: 1, observed_at: expect.any(String), updated_at: expect.any(String),
@@ -367,10 +367,10 @@ describe("WebSocketDurableObject", () => {
           mockD1Batch.mockClear()
           await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
             type: "ready",
-            runtimeReport: [{ id: "codex" }],
+            runtimeReport: [{ id: "codex-cli" }],
             capabilities: ["control-heartbeat-v1"],
             runningAgents: [],
-            providerQuotas: [availableQuota("codex", "B".repeat(22), 50), {
+            providerQuotas: [availableQuota("codex-cli", "B".repeat(22), 50), {
               agentBackendId: "cursor", observation: { status: "error" },
             }],
           }))
@@ -401,7 +401,7 @@ describe("WebSocketDurableObject", () => {
           ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
           const providerQuotas = [
             availableQuota("claude", "C".repeat(22), 10),
-            availableQuota("codex", "D".repeat(22), 20),
+            availableQuota("codex-cli", "D".repeat(22), 20),
             availableQuota("grok", "G".repeat(22), 30),
             availableQuota("cursor", "A".repeat(22), 40),
           ]
@@ -422,7 +422,7 @@ describe("WebSocketDurableObject", () => {
 
           await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
             type: "ready",
-            runtimeReport: [{ id: "claude" }, { id: "codex" }, { id: "grok" }, { id: "cursor" }],
+            runtimeReport: [{ id: "claude" }, { id: "codex-cli" }, { id: "grok" }, { id: "cursor" }],
             capabilities: ["control-heartbeat-v1"], runningAgents: [], providerQuotas,
           }))
 
@@ -437,7 +437,7 @@ describe("WebSocketDurableObject", () => {
         }
       })
 
-      it("persists agy quota while ignoring unsupported legacy antigravity quotas without dropping valid peer quotas", async () => {
+      it("persists agy quota while ignoring unsupported legacy antigravity and codex quotas without dropping valid peer quotas", async () => {
         const { durable, store, env } = createDO()
         const sqlite = quotaSqlite(env.DB)
         try {
@@ -454,13 +454,14 @@ describe("WebSocketDurableObject", () => {
           const agyQuota = availableQuota("agy", "D".repeat(22), 35)
           await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
             type: "ready",
-            runtimeReport: [{ id: "claude" }, { id: "agy" }, { id: "antigravity" }],
+            runtimeReport: [{ id: "claude" }, { id: "agy" }, { id: "antigravity" }, { id: "codex" }],
             capabilities: ["control-heartbeat-v1"],
             runningAgents: [],
             providerQuotas: [
               claudeQuota,
               agyQuota,
               { agentBackendId: "antigravity", observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: false } },
+              { agentBackendId: "codex", observation: { status: "error", sourceEpoch: "B".repeat(22), code: "unavailable", retryable: false } },
             ],
           }))
           expect(quotaRows(sqlite)).toEqual([
@@ -512,8 +513,8 @@ describe("WebSocketDurableObject", () => {
         ["missing", undefined],
         ["empty", []],
         ["null", null],
-        ["duplicate backend", [availableQuota("codex", "D".repeat(22), 50), availableQuota("codex", "E".repeat(22), 60)]],
-        ["unknown backend", [availableQuota("codex", "D".repeat(22), 50), {
+        ["duplicate backend", [availableQuota("codex-cli", "D".repeat(22), 50), availableQuota("codex-cli", "E".repeat(22), 60)]],
+        ["unknown backend", [availableQuota("codex-cli", "D".repeat(22), 50), {
           agentBackendId: "unknown", observation: availableQuota("claude", "E".repeat(22), 60).observation,
         }]],
       ])("preserves saved quotas and completes core ready for a %s optional quota list", async (_name, providerQuotas) => {
@@ -524,14 +525,14 @@ describe("WebSocketDurableObject", () => {
             userId: "u_1", machineId: "cm_1", credentialHash: "0".repeat(64),
           })
           mockUpsertMachineByMachineId.mockResolvedValue({
-            machine: { id: "cm_1", availableRuntimes: [{ id: "codex" }], status: "online" },
-            priorAvailableRuntimes: [{ id: "codex" }], priorStatus: "online",
+            machine: { id: "cm_1", availableRuntimes: [{ id: "codex-cli" }], status: "online" },
+            priorAvailableRuntimes: [{ id: "codex-cli" }], priorStatus: "online",
           })
           const ws = createMockWebSocket()
           ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
-          const ready = { type: "ready", runtimeReport: [{ id: "codex" }], capabilities: ["control-heartbeat-v1"], runningAgents: [] }
+          const ready = { type: "ready", runtimeReport: [{ id: "codex-cli" }], capabilities: ["control-heartbeat-v1"], runningAgents: [] }
           await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
-            ...ready, providerQuotas: [availableQuota("codex", "C".repeat(22), 10)],
+            ...ready, providerQuotas: [availableQuota("codex-cli", "C".repeat(22), 10)],
           }))
           const before = quotaRows(sqlite)
           expect(before).toHaveLength(1)
@@ -563,12 +564,12 @@ describe("WebSocketDurableObject", () => {
           machine: {
             id: "cm_1",
             hostname: "host",
-            availableRuntimes: [{ id: "codex" }],
+            availableRuntimes: [{ id: "codex-cli" }],
             status: "online",
             lastSeenAt: "2026-08-08T00:00:00.000Z",
           },
           priorLastSeenAt: "2026-08-07T00:00:00.000Z",
-          priorAvailableRuntimes: [{ id: "codex" }],
+          priorAvailableRuntimes: [{ id: "codex-cli" }],
           priorDaemonVersion: "0.1.0",
           priorStatus: "online",
         })
@@ -577,11 +578,11 @@ describe("WebSocketDurableObject", () => {
 
         await durable.webSocketMessage(ws as any, JSON.stringify({
           type: "ready",
-          runtimeReport: [{ id: "codex" }],
+          runtimeReport: [{ id: "codex-cli" }],
           capabilities: ["control-heartbeat-v1"],
           runningAgents: [],
           providerQuotas: [{
-            agentBackendId: "codex",
+            agentBackendId: "codex-cli",
             observation: {
               status: "error",
               sourceEpoch: "Q".repeat(22),

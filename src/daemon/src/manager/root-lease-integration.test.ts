@@ -40,10 +40,10 @@ describe("raw adapter → public session → manager root lease", () => {
       const sessions = children.map((child, index) => {
         const adapter = new CodexDriver();
         vi.spyOn(adapter, "spawn").mockResolvedValue({ process: child });
-        return new LogicalAgentSession<BuiltinBackendSpecs, "codex">(
-          "codex", { model: { kind: "default" }, mode: "default" },
+        return new LogicalAgentSession<BuiltinBackendSpecs, "codex-cli">(
+          "codex-cli", { model: { kind: "default" }, mode: "default" },
           { workingDirectory: process.cwd(), instructions: "", launchId: `recovery-${index}` },
-          adapter, createBuiltinAgentDriverRegistry().get("codex").capabilities, host,
+          adapter, createBuiltinAgentDriverRegistry().get("codex-cli").capabilities, host,
           {
             environmentLayers: {
               base: {}, hostStatic: {}, identityProtected: {}, platformProtected: {},
@@ -59,7 +59,7 @@ describe("raw adapter → public session → manager root lease", () => {
       const factory = vi.fn(() => sessions[nextSession++]!);
       const trace: Array<{ event?: string; turnActive?: boolean }> = [];
       const manager = new AgentProcessManager({
-        driverFor: () => ({ id: "codex" }),
+        driverFor: () => ({ id: "codex-cli" }),
         baseContextFor: () => ({ workingDirectory: process.cwd(), standingPrompt: "", config: {} }),
         sessionFactory: factory,
         now: () => now,
@@ -137,12 +137,12 @@ describe("raw adapter → public session → manager root lease", () => {
     const adapter = new CodexDriver();
     const child = fakeProcess();
     const spawn = vi.spyOn(adapter, "spawn").mockResolvedValue({ process: child });
-    const session = new LogicalAgentSession<BuiltinBackendSpecs, "codex">(
-      "codex",
+    const session = new LogicalAgentSession<BuiltinBackendSpecs, "codex-cli">(
+      "codex-cli",
       { model: { kind: "default" }, mode: "default" },
       { workingDirectory: process.cwd(), instructions: "", launchId: "late-tool" },
       adapter,
-      createBuiltinAgentDriverRegistry().get("codex").capabilities,
+      createBuiltinAgentDriverRegistry().get("codex-cli").capabilities,
       createFakeAgentDriverHost(),
       {
         environmentLayers: {
@@ -154,7 +154,7 @@ describe("raw adapter → public session → manager root lease", () => {
       100,
     );
     const manager = new AgentProcessManager({
-      driverFor: () => ({ id: "codex" }),
+      driverFor: () => ({ id: "codex-cli" }),
       baseContextFor: () => ({
         workingDirectory: process.cwd(), agentId: "a1", standingPrompt: "",
         config: {} as HostLaunchContext["config"], credentialProxy: {} as HostLaunchContext["credentialProxy"],
@@ -237,10 +237,10 @@ describe("raw adapter → public session → manager root lease", () => {
         },
         release: index === 0 ? release : async () => {},
       };
-      return new LogicalAgentSession<BuiltinBackendSpecs, "codex">(
-        "codex", { model: { kind: "default" }, mode: "default" },
+      return new LogicalAgentSession<BuiltinBackendSpecs, "codex-cli">(
+        "codex-cli", { model: { kind: "default" }, mode: "default" },
         { workingDirectory: process.cwd(), instructions: "", launchId: `delivery-${index}` },
-        adapter, createBuiltinAgentDriverRegistry().get("codex").capabilities, host, prepared, 1_000,
+        adapter, createBuiltinAgentDriverRegistry().get("codex-cli").capabilities, host, prepared, 1_000,
       );
     });
     const firstSend = vi.spyOn(sessions[0]!, "send");
@@ -249,7 +249,7 @@ describe("raw adapter → public session → manager root lease", () => {
     const trace: Array<{ event?: string; status?: string; effects?: string[] }> = [];
     let nextSession = 0;
     const manager = new AgentProcessManager({
-      driverFor: () => ({ id: "codex" }),
+      driverFor: () => ({ id: "codex-cli" }),
       baseContextFor: () => ({
         workingDirectory: process.cwd(), agentId: "a1", standingPrompt: "",
         config: {} as HostLaunchContext["config"], credentialProxy: {} as HostLaunchContext["credentialProxy"],
@@ -331,19 +331,19 @@ describe("raw adapter → public session → manager root lease", () => {
       },
       async release() {},
     };
-    const session = new LogicalAgentSession<BuiltinBackendSpecs, "codex">(
-      "codex",
+    const session = new LogicalAgentSession<BuiltinBackendSpecs, "codex-cli">(
+      "codex-cli",
       { model: { kind: "default" }, mode: "default" },
       { workingDirectory: process.cwd(), instructions: "", launchId: "integration" },
       adapter,
-      createBuiltinAgentDriverRegistry().get("codex").capabilities,
+      createBuiltinAgentDriverRegistry().get("codex-cli").capabilities,
       host,
       prepared,
       100,
     );
     const trace: Array<{ event?: string; recordKind?: string }> = [];
     const manager = new AgentProcessManager({
-      driverFor: () => ({ id: "codex" }),
+      driverFor: () => ({ id: "codex-cli" }),
       baseContextFor: () => ({
         workingDirectory: process.cwd(),
         agentId: "a1",

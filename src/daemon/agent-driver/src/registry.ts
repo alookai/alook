@@ -189,7 +189,7 @@ export function assertAdapterCompatibility(
   }
 }
 
-export const BUILTIN_BACKEND_IDS = ["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"] as const;
+export const BUILTIN_BACKEND_IDS = ["claude", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy", "qoder", "copilot", "cursor-sdk", "pi-durable"] as const;
 
 const codexCapabilities = {
   modelSelection: "launchable", providerConfiguration: false, reasoningEffort: true, fastMode: true,
@@ -221,7 +221,6 @@ const capabilities = {
     modelSelection: "launchable", providerConfiguration: true, reasoningEffort: true, fastMode: true,
     disallowedTools: true, commandOverride: true, resume: "by_id", sessionLifetime: "persistent", midTurnDelivery: "steer", interrupt: true,
   },
-  codex: codexCapabilities,
   "codex-app": codexCapabilities,
   "codex-cli": codexCapabilities,
   cursor: {
@@ -245,7 +244,6 @@ const capabilities = {
 export function createBuiltinAgentDriverRegistry(): AgentDriverRegistry<BuiltinBackendSpecs> {
   return createAgentDriverRegistry<BuiltinBackendSpecs>([
     { id: "claude", contractVersion: 2, capabilities: capabilities.claude, createAdapter: () => new ClaudeDriver() },
-    { id: "codex", contractVersion: 2, capabilities: capabilities.codex, createAdapter: () => new CodexDriver() },
     { id: "codex-app", contractVersion: 2, capabilities: capabilities["codex-app"], createAdapter: () => new CodexDriver("codex-app") },
     { id: "codex-cli", contractVersion: 2, capabilities: capabilities["codex-cli"], createAdapter: () => new CodexDriver("codex-cli") },
     { id: "cursor", contractVersion: 2, capabilities: capabilities.cursor, createAdapter: () => new CursorDriver() },
