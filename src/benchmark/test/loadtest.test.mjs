@@ -22,6 +22,7 @@ import { parseLoadtestFlags, LOAD_FLAG_SPEC, SEED_FLAG_SPEC } from '../src/loadt
 import { listLoadScenarios, resolveLoadScenario } from '../src/loadtest/scenarios/index.mjs'
 import { seedLoadtest } from '../src/loadtest/seed.mjs'
 import { runLoadtest } from '../src/loadtest/runner.mjs'
+import { COMMUNITY_CONTRACT_VERSION, COMMUNITY_WS_EVENT_BATCH_TYPE } from '../src/community-contract.mjs'
 
 function sendWsText(socket, payload) {
   if (socket.destroyed) return
@@ -68,6 +69,7 @@ async function startMockStagingServer({
   failSendAtSeq = null,
   sendDelayMs = 0,
   dropSubscriberIndex = null,
+  rejectWsAuth = null,
   accessPageSize = null,
   loopAccessCursor = false,
   d1BetterAuthSecret = null,
@@ -146,11 +148,11 @@ async function startMockStagingServer({
         if (!res.ok) return
         const auth = await res.json()
         const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/ws/user?userId=' + encodeURIComponent(auth.userId))
-        ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: auth.token })))
+        ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: auth.token, communityContract: ${COMMUNITY_CONTRACT_VERSION} })))
         ws.addEventListener('message', event => {
           if (event.data === 'pong') return
           const frame = JSON.parse(event.data)
-          const events = frame.type === 'community:events.batch' ? frame.events : [frame]
+          const events = frame.type === ${JSON.stringify(COMMUNITY_WS_EVENT_BATCH_TYPE)} ? frame.events : [frame]
           for (const item of events) {
             if (item.type === 'community:message.create' && item.channelId === ${JSON.stringify(channelId)}) {
               const row = document.createElement('div')
@@ -346,7 +348,7 @@ async function startMockStagingServer({
       if (sendDelayMs > 0) await new Promise(resolve => setTimeout(resolve, sendDelayMs))
       const message = { id: `msg_${nextMessageSeq++}`, clientNonce: body.nonce, content: body.content }
       const batch = {
-        type: 'community:events.batch',
+        type: COMMUNITY_WS_EVENT_BATCH_TYPE,
         events: [{ type: 'community:message.create', channelId, message }],
       }
       for (const client of activeSockets) {
@@ -393,12 +395,24 @@ async function startMockStagingServer({
       if (text === 'ping') { sendWsText(socket, 'pong'); return }
       try {
         const frame = JSON.parse(text)
-        if (frame.type === 'auth' && usersByToken.has(frame.token)) {
-          client.authed = true
-          const myIndex = wsAuthCount++
-          sendWsText(socket, { type: 'auth.ok' })
-          if (dropSubscriberIndex !== null && myIndex === dropSubscriberIndex) {
-            setTimeout(() => socket.destroy(), 30)
+        if (frame.type === 'auth') {
+          if (rejectWsAuth) {
+            sendWsText(socket, { type: 'auth.error', error: rejectWsAuth, communityContract: COMMUNITY_CONTRACT_VERSION })
+            socket.end()
+            return
+          }
+          if (frame.communityContract !== COMMUNITY_CONTRACT_VERSION) {
+            sendWsText(socket, { type: 'auth.error', error: 'Unsupported community contract', communityContract: COMMUNITY_CONTRACT_VERSION })
+            socket.end()
+            return
+          }
+          if (usersByToken.has(frame.token)) {
+            client.authed = true
+            const myIndex = wsAuthCount++
+            sendWsText(socket, { type: 'auth.ok', communityContract: COMMUNITY_CONTRACT_VERSION })
+            if (dropSubscriberIndex !== null && myIndex === dropSubscriberIndex) {
+              setTimeout(() => socket.destroy(), 30)
+            }
           }
         }
       } catch {}
@@ -612,13 +626,13 @@ test('channel-broadcast-300 control runs N-probes WS subscribers + browser probe
               emitPage('websocket', fakeSocket)
               wsSocket = new WebSocket(wsUrl)
               wsSocket.addEventListener('open', () => {
-                wsSocket.send(JSON.stringify({ type: 'auth', token: auth.token }))
+                wsSocket.send(JSON.stringify({ type: 'auth', token: auth.token, communityContract: COMMUNITY_CONTRACT_VERSION }))
               })
               wsSocket.addEventListener('message', event => {
                 emitWs('framereceived', { payload: event.data })
                 try {
                   const parsed = JSON.parse(event.data)
-                  const events = parsed.type === 'community:events.batch' ? parsed.events : [parsed]
+                  const events = parsed.type === COMMUNITY_WS_EVENT_BATCH_TYPE ? parsed.events : [parsed]
                   for (const item of events) {
                     if (item.type === 'community:message.create') {
                       const match = /lt:[a-f0-9-]+:(\d+):/.exec(item.message.content ?? '')
@@ -976,6 +990,36 @@ test('static-session end-to-end seedLoadtest --seed-d1 + runLoadtest verifies /a
       assert.ok(!text.includes(derivedToken0), `${file} leaked derived session token`)
       assert.ok(!text.includes('session_token='), `${file} leaked cookie`)
     }
+  } finally {
+    await mockApp.close()
+    await rm(outDir, { recursive: true, force: true })
+  }
+})
+
+test('channel-broadcast-300 surfaces a sample WS error when zero subscribers connect', async () => {
+  const mockApp = await startMockStagingServer({ rejectWsAuth: 'Unsupported community contract' })
+  const outDir = await mkdtemp(join(os.tmpdir(), 'alook-loadtest-ws-fail-'))
+  try {
+    await seedLoadtest({
+      baseUrl: mockApp.baseUrl,
+      password: 'Password123!',
+      users: 3,
+      concurrency: 3,
+    })
+    await assert.rejects(
+      runLoadtest({
+        scenario: 'channel-broadcast-300',
+        baseUrl: mockApp.baseUrl,
+        password: 'Password123!',
+        users: 3,
+        durationSec: 1,
+        ratePerSec: 1,
+        browserProbes: 0,
+        timeoutMs: 2000,
+        outDir: join(outDir, 'run'),
+      }),
+      new RegExp(`Zero WS subscribers connected \\(0/3\\): WS auth\\.error: Unsupported community contract \\(server communityContract=${COMMUNITY_CONTRACT_VERSION}\\)`),
+    )
   } finally {
     await mockApp.close()
     await rm(outDir, { recursive: true, force: true })
