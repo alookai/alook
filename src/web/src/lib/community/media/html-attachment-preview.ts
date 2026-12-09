@@ -38,13 +38,18 @@ export async function readHtmlPreview(body: ReadableStream<Uint8Array>, signal?:
 const CSS_SOURCE = /<!--[\s\S]*?(?:-->|$)|<style\b[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))/gi
 const VIEWPORT_HEIGHT = /(?<![\w.+/])(?:\d+(?:\.\d+)?|\.\d+)[sld]?vh(?![\w-])/i
 
-const BASE_CSS = "html{background:transparent;color:var(--foreground);font-family:var(--font-sans,system-ui);font-size:15px;line-height:1.6;color-scheme:light dark;overscroll-behavior:auto;scrollbar-width:none;-ms-overflow-style:none}body{margin:0;background:transparent;scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}code,pre,kbd,samp{font-family:var(--font-mono,monospace)}:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}"
+const BASE_CSS = "html{background:transparent;color:var(--foreground);font-family:var(--font-sans,system-ui);font-size:15px;line-height:1.6;color-scheme:light dark;overscroll-behavior:auto;scrollbar-width:none;-ms-overflow-style:none}body{margin:0;background:transparent;scrollbar-width:none;-ms-overflow-style:none}html::-webkit-scrollbar,body::-webkit-scrollbar{display:none;width:0;height:0}code,pre,kbd,samp{font-family:var(--font-mono,monospace)}:focus-visible{outline:2px solid var(--ring);outline-offset:-2px}table[data-alook-overflow-x=\"table\"]{display:block!important;max-width:100%!important;min-width:0!important;overflow-x:auto!important;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}[data-alook-overflow-x=\"container\"]{max-width:100%!important;min-width:0!important;overflow-x:auto!important;box-sizing:border-box;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}[data-alook-overflow-x]{scrollbar-width:thin;scrollbar-color:color-mix(in oklab,currentColor 24%,transparent) transparent}[data-alook-overflow-x]::-webkit-scrollbar{height:8px;width:8px}[data-alook-overflow-x]::-webkit-scrollbar-track,[data-alook-overflow-x]::-webkit-scrollbar-corner{background:transparent}[data-alook-overflow-x]::-webkit-scrollbar-thumb{border-radius:9999px;border:2px solid transparent;background-clip:content-box;background-color:color-mix(in oklab,currentColor 24%,transparent)}"
 const BOOTSTRAP = String.raw`(() => {
   const framed = window.parent !== window;
   const themeStyle = document.getElementById("alook-preview-theme");
   const fontStyle = document.getElementById("alook-preview-fonts");
   const darkQuery = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   const MAX_SELECTION_CHARS = ${MAX_SELECTION_QUOTE_CHARS};
+  const OVERFLOW_EPSILON = 2;
+  const MAX_OVERFLOW_SCAN = 500;
+  const BLOCK_OVERFLOW_DISPLAY = { block: 1, "flow-root": 1, flex: 1, "inline-flex": 1, grid: 1, "inline-grid": 1, "list-item": 1 };
+  const SKIP_CONTAINER_TAG = { TABLE: 1, THEAD: 1, TBODY: 1, TFOOT: 1, TR: 1, TD: 1, TH: 1, CAPTION: 1, COLGROUP: 1, COL: 1, SVG: 1, IMG: 1, CANVAS: 1, VIDEO: 1, AUDIO: 1, IFRAME: 1, SCRIPT: 1, STYLE: 1, INPUT: 1, TEXTAREA: 1, SELECT: 1, BUTTON: 1 };
+  const overflowNeededWidths = typeof WeakMap === "function" ? new WeakMap() : null;
   let lastHeight = 0;
   let lastScrollTop = -1;
   let lastScrollHeight = -1;
@@ -281,10 +286,119 @@ const BOOTSTRAP = String.raw`(() => {
     }
     emitEmptySelection("blur");
   }
+  function isHorizontalScrollBox(el) {
+    if (!el || typeof getComputedStyle !== "function") return false;
+    const ox = getComputedStyle(el).overflowX;
+    return ox === "auto" || ox === "scroll";
+  }
+  function hasHorizontalScrollAncestor(el) {
+    let cur = el ? el.parentElement : null;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      if (cur.hasAttribute("data-alook-overflow-x") || isHorizontalScrollBox(cur)) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
+  function getContentBoxMetrics(el) {
+    const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+    const padLeft = cs ? (parseFloat(cs.paddingLeft) || 0) : 0;
+    const padRight = cs ? (parseFloat(cs.paddingRight) || 0) : 0;
+    const borderRight = cs ? (parseFloat(cs.borderRightWidth) || 0) : 0;
+    const boxWidth = el.clientWidth > 0 ? el.clientWidth : (rect ? rect.width : 0);
+    return {
+      width: Math.max(0, boxWidth - padLeft - padRight),
+      right: rect ? (rect.right - borderRight - padRight) : 0,
+    };
+  }
+  function restoreOverflowElement(el, viewportWidth) {
+    if (!overflowNeededWidths) return false;
+    const needed = overflowNeededWidths.get(el) || 0;
+    const sw = el.scrollWidth || 0;
+    const cw = el.clientWidth || 0;
+    if (cw > 0 && sw > cw + OVERFLOW_EPSILON) {
+      if (sw > needed) overflowNeededWidths.set(el, Math.ceil(sw));
+      return false;
+    }
+    const parent = el.parentElement;
+    const parentWidth = parent && parent !== document.documentElement ? getContentBoxMetrics(parent).width : viewportWidth;
+    const available = parentWidth > 0 && viewportWidth > 0 ? Math.min(parentWidth, viewportWidth) : (parentWidth || viewportWidth);
+    if (needed > 0 && available >= needed + OVERFLOW_EPSILON) {
+      el.removeAttribute("data-alook-overflow-x");
+      overflowNeededWidths.delete(el);
+      return true;
+    }
+    return false;
+  }
+  function containHorizontalOverflow() {
+    const root = document.documentElement;
+    const body = document.body;
+    if (!root || !body) return;
+    const viewportWidth = root.clientWidth || window.innerWidth || 0;
+    if (viewportWidth <= 0) return;
+    const scrollX = Math.max(0, window.scrollX || root.scrollLeft || 0);
+
+    const tables = body.getElementsByTagName("table");
+    for (let i = 0; i < tables.length; i += 1) {
+      const table = tables[i];
+      if (table.getAttribute("data-alook-overflow-x") === "table") {
+        restoreOverflowElement(table, viewportWidth);
+        continue;
+      }
+      if (hasHorizontalScrollAncestor(table)) continue;
+      const rect = typeof table.getBoundingClientRect === "function" ? table.getBoundingClientRect() : null;
+      const rectWidth = rect ? rect.width : 0;
+      const rectHeight = rect ? rect.height : 0;
+      const tableWidth = Math.max(table.scrollWidth || 0, rectWidth);
+      if (tableWidth <= 0 || (rect && rectWidth === 0 && rectHeight === 0)) continue;
+      const parent = table.parentElement;
+      const parentBox = parent && parent !== root ? getContentBoxMetrics(parent) : null;
+      const overflowsParentWidth = Boolean(parentBox && parentBox.width > 0 && tableWidth > parentBox.width + OVERFLOW_EPSILON);
+      const overflowsParentRight = Boolean(rect && parentBox && parentBox.right > 0 && rect.right > parentBox.right + OVERFLOW_EPSILON);
+      const overflowsViewport = tableWidth > viewportWidth + OVERFLOW_EPSILON
+        || Boolean(rect && rect.right + scrollX > viewportWidth + OVERFLOW_EPSILON);
+      if (overflowsParentWidth || overflowsParentRight || overflowsViewport) {
+        if (overflowNeededWidths) overflowNeededWidths.set(table, Math.ceil(tableWidth));
+        table.setAttribute("data-alook-overflow-x", "table");
+      }
+    }
+
+    const markedContainers = body.querySelectorAll('[data-alook-overflow-x="container"]');
+    for (let i = 0; i < markedContainers.length; i += 1) {
+      restoreOverflowElement(markedContainers[i], viewportWidth);
+    }
+
+    if ((root.scrollWidth || 0) <= viewportWidth + OVERFLOW_EPSILON) return;
+
+    let visited = 0;
+    function scanContainers(parent) {
+      if (visited >= MAX_OVERFLOW_SCAN) return;
+      const children = parent.children;
+      for (let i = 0; i < children.length && visited < MAX_OVERFLOW_SCAN; i += 1) {
+        const el = children[i];
+        visited += 1;
+        if (!el || SKIP_CONTAINER_TAG[el.tagName]) continue;
+        if (el.hasAttribute("data-alook-overflow-x")) continue;
+        const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+        if (cs && (cs.overflowX === "auto" || cs.overflowX === "scroll")) continue;
+        scanContainers(el);
+        if (!cs || !BLOCK_OVERFLOW_DISPLAY[cs.display] || cs.overflowX !== "visible") continue;
+        if (cs.position === "fixed" || cs.position === "absolute") continue;
+        const cw = el.clientWidth || 0;
+        const sw = el.scrollWidth || 0;
+        if (cw > 0 && sw > cw + OVERFLOW_EPSILON) {
+          if (overflowNeededWidths) overflowNeededWidths.set(el, Math.ceil(sw));
+          el.setAttribute("data-alook-overflow-x", "container");
+        }
+      }
+    }
+    scanContainers(body);
+  }
   function measure() {
     pending = false;
     if (!document.body) return;
     reportColorScheme();
+    containHorizontalOverflow();
     const root = document.documentElement;
     const rootRect = root.getBoundingClientRect().height;
     const measured = Math.ceil(root.scrollHeight > root.clientHeight ? Math.max(root.scrollHeight, rootRect) : Math.max(rootRect, document.body.scrollHeight));
@@ -327,7 +441,7 @@ const BOOTSTRAP = String.raw`(() => {
         const root = document.documentElement;
         const max = Math.max(0, (root ? root.scrollHeight : 0) - (root ? root.clientHeight : window.innerHeight || 0));
         const target = Math.max(0, Math.min(max, data.top));
-        if (typeof window.scrollTo === "function") window.scrollTo(0, target);
+        if (typeof window.scrollTo === "function") window.scrollTo(window.scrollX || 0, target);
         else if (root) root.scrollTop = target;
         scheduleScroll();
         scheduleSelection();
@@ -353,7 +467,7 @@ const BOOTSTRAP = String.raw`(() => {
   if (darkQuery && typeof darkQuery.addEventListener === "function") darkQuery.addEventListener("change", reportColorScheme);
   if (window.MutationObserver) new MutationObserver(schedule).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
   window.addEventListener("scroll", () => { scheduleScroll(); scheduleSelection(); }, { passive: true });
-  window.addEventListener("resize", () => { scheduleScroll(); scheduleSelection(); }, { passive: true });
+  window.addEventListener("resize", () => { schedule(); scheduleScroll(); scheduleSelection(); }, { passive: true });
   document.addEventListener("scroll", scheduleSelection, { capture: true, passive: true });
   document.addEventListener("selectionchange", scheduleSelection);
   document.addEventListener("mouseup", scheduleSelection, { passive: true });

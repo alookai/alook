@@ -496,4 +496,141 @@ describe("generated HTML bootstrap", () => {
       expect(post).not.toHaveBeenCalled()
     } finally { frames.clear(); dom.window.close() }
   })
+
+  it("contains wide unwrapped tables without DOM mutation, skips wrapped/narrow tables, and restores when widened", async () => {
+    const frames = new Map<number, FrameRequestCallback>()
+    let frameId = 0
+    const prepared = prepareHtmlPreview(`<!doctype html><html><body>
+      <div id="card" style="background:#fff;padding:16px">
+        <table id="wide"><tr><th>A</th><th>B</th><th>C</th></tr><tr><td>1</td><td>2</td><td>3</td></tr></table>
+        <table id="narrow"><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>
+        <div id="author-wrap" style="overflow-x:auto"><table id="wrapped"><tr><th>A</th><th>B</th></tr></table></div>
+      </div>
+    </body></html>`)
+    expect(prepared).toContain('table[data-alook-overflow-x="table"]{display:block!important;max-width:100%!important;min-width:0!important;overflow-x:auto!important')
+    expect(prepared).toContain('overscroll-behavior-x:contain')
+
+    const dom = new JSDOM(prepared, {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window, "parent", { value: { postMessage: vi.fn() } })
+        window.requestAnimationFrame = (callback) => { frames.set(++frameId, callback); return frameId }
+        window.cancelAnimationFrame = (id) => { frames.delete(id) }
+      },
+    })
+    const flushFrames = () => {
+      for (let cycle = 0; cycle < 4; cycle += 1) {
+        for (const [id, callback] of [...frames]) {
+          frames.delete(id)
+          callback(0)
+        }
+      }
+    }
+    const mockBox = (el: Element, { clientWidth, scrollWidth, right, width = clientWidth }: { clientWidth: number; scrollWidth: number; right: number; width?: number }) => {
+      Object.defineProperty(el, "clientWidth", { configurable: true, value: clientWidth })
+      Object.defineProperty(el, "scrollWidth", { configurable: true, value: scrollWidth })
+      const left = right - width
+      el.getBoundingClientRect = () => ({
+        x: left, y: 0, top: 0, left, bottom: 100, right, width, height: 100,
+        toJSON: () => ({}),
+      })
+    }
+    try {
+      await new Promise<void>((resolve) => dom.window.document.addEventListener("DOMContentLoaded", () => resolve(), { once: true }))
+      const root = dom.window.document.documentElement
+      const card = dom.window.document.getElementById("card")!
+      const wide = dom.window.document.getElementById("wide")!
+      const narrow = dom.window.document.getElementById("narrow")!
+      const authorWrap = dom.window.document.getElementById("author-wrap")!
+      const wrapped = dom.window.document.getElementById("wrapped")!
+
+      mockBox(root, { clientWidth: 390, scrollWidth: 900, right: 390 })
+      mockBox(card, { clientWidth: 374, scrollWidth: 900, right: 382 })
+      mockBox(wide, { clientWidth: 860, scrollWidth: 860, right: 880 })
+      mockBox(narrow, { clientWidth: 342, scrollWidth: 342, right: 366 })
+      mockBox(authorWrap, { clientWidth: 342, scrollWidth: 860, right: 366 })
+      mockBox(wrapped, { clientWidth: 860, scrollWidth: 860, right: 880 })
+
+      dom.window.dispatchEvent(new dom.window.Event("resize"))
+      flushFrames()
+
+      expect(wide.getAttribute("data-alook-overflow-x")).toBe("table")
+      expect(wide.parentElement).toBe(card)
+      expect(narrow.getAttribute("data-alook-overflow-x")).toBeNull()
+      expect(wrapped.getAttribute("data-alook-overflow-x")).toBeNull()
+
+      // Still narrow -> stays contained without oscillating
+      mockBox(wide, { clientWidth: 342, scrollWidth: 860, right: 366 })
+      dom.window.dispatchEvent(new dom.window.Event("resize"))
+      flushFrames()
+      expect(wide.getAttribute("data-alook-overflow-x")).toBe("table")
+
+      // Widened past needed width -> restores native table layout
+      mockBox(root, { clientWidth: 1200, scrollWidth: 1200, right: 1200 })
+      mockBox(card, { clientWidth: 1168, scrollWidth: 1168, right: 1184 })
+      mockBox(wide, { clientWidth: 1136, scrollWidth: 860, right: 1152 })
+      dom.window.dispatchEvent(new dom.window.Event("resize"))
+      flushFrames()
+      expect(wide.getAttribute("data-alook-overflow-x")).toBeNull()
+    } finally { frames.clear(); dom.window.close() }
+  })
+
+  it("contains innermost non-table overflowing block container, skips absolute overlays, and preserves scrollX on vertical scroll-to", async () => {
+    const scrollTo = vi.fn()
+    const frames = new Map<number, FrameRequestCallback>()
+    let frameId = 0
+    const dom = new JSDOM(prepareHtmlPreview(`<!doctype html><html><body>
+      <div id="card" style="display:block;overflow-x:visible;background:#fff">
+        <div id="grid" style="display:grid;overflow-x:visible"></div>
+        <div id="overlay" style="display:block;position:absolute;overflow-x:visible"></div>
+      </div>
+    </body></html>`), {
+      runScripts: "dangerously",
+      beforeParse(window) {
+        Object.defineProperty(window, "parent", { value: { postMessage: vi.fn() } })
+        Object.defineProperty(window, "scrollX", { configurable: true, value: 145 })
+        window.scrollTo = scrollTo
+        window.requestAnimationFrame = (callback) => { frames.set(++frameId, callback); return frameId }
+        window.cancelAnimationFrame = (id) => { frames.delete(id) }
+      },
+    })
+    const flushFrames = () => {
+      for (const [id, callback] of [...frames]) {
+        frames.delete(id)
+        callback(0)
+      }
+    }
+    try {
+      await new Promise<void>((resolve) => dom.window.document.addEventListener("DOMContentLoaded", () => resolve(), { once: true }))
+      const root = dom.window.document.documentElement
+      const card = dom.window.document.getElementById("card")!
+      const grid = dom.window.document.getElementById("grid")!
+      const overlay = dom.window.document.getElementById("overlay")!
+
+      Object.defineProperty(root, "clientWidth", { configurable: true, value: 390 })
+      Object.defineProperty(root, "scrollWidth", { configurable: true, value: 920 })
+      Object.defineProperty(root, "scrollHeight", { configurable: true, value: 1200 })
+      Object.defineProperty(root, "clientHeight", { configurable: true, value: 400 })
+      // Once #grid gets marked, #card no longer overflows
+      Object.defineProperty(card, "clientWidth", { configurable: true, value: 374 })
+      Object.defineProperty(card, "scrollWidth", {
+        configurable: true,
+        get: () => (grid.getAttribute("data-alook-overflow-x") === "container" ? 374 : 920),
+      })
+      Object.defineProperty(grid, "clientWidth", { configurable: true, value: 342 })
+      Object.defineProperty(grid, "scrollWidth", { configurable: true, value: 900 })
+      Object.defineProperty(overlay, "clientWidth", { configurable: true, value: 100 })
+      Object.defineProperty(overlay, "scrollWidth", { configurable: true, value: 500 })
+
+      dom.window.dispatchEvent(new dom.window.Event("resize"))
+      flushFrames()
+
+      expect(grid.getAttribute("data-alook-overflow-x")).toBe("container")
+      expect(card.getAttribute("data-alook-overflow-x")).toBeNull()
+      expect(overlay.getAttribute("data-alook-overflow-x")).toBeNull()
+
+      dom.window.dispatchEvent(new dom.window.MessageEvent("message", { source: dom.window.parent, data: { type: "alook-html-scroll-to", top: 210 } }))
+      expect(scrollTo).toHaveBeenCalledWith(145, 210)
+    } finally { frames.clear(); dom.window.close() }
+  })
 })
