@@ -199,10 +199,7 @@ describe("OfflineMachineRailAlert", () => {
     expect(popover).toHaveTextContent("1 offline")
     expect(popover).toHaveTextContent("Work MacBook")
     expect(popover).toHaveTextContent("2 bots offline")
-    expect(popover).toHaveTextContent("Bots pause when your laptop sleeps and messages stay queued until it wakes.")
-    const setupLink = popover.querySelector('a[href="/security#self-host-heading"]')
-    expect(setupLink).not.toBeNull()
-    expect(setupLink).toHaveTextContent("Always-on setup")
+    expect(popover.querySelector("a")).toBeNull()
 
     fireEvent.click(getByTestId(tid.serverRailOfflineMachinesOpen))
     expect(onOpenMachines).toHaveBeenCalledTimes(1)

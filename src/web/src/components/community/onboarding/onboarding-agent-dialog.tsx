@@ -284,27 +284,7 @@ export function OnboardingAgentDialog({ harness, harnessLabel, onChooseAgent, on
                     <MachinePairMessageDiagram />
                     <div className="flex flex-col gap-2">
                       <h4 className="text-base font-semibold leading-tight">Your files stay on your computer</h4>
-                      <p className="text-sm leading-relaxed text-muted-foreground">
-                        Alook never automatically uploads your local files. Powered by open-source{" "}
-                        <a
-                          href="https://github.com/alookai/alook"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-foreground underline underline-offset-3 hover:opacity-80"
-                        >
-                          @alook/daemon
-                        </a>
-                        {" with optional local PII filters ("}
-                        <a
-                          href="/security"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-foreground underline underline-offset-3 hover:opacity-80"
-                        >
-                          Security
-                        </a>
-                        {")."}
-                      </p>
+                      <p className="text-sm leading-relaxed text-muted-foreground">Alook never automatically uploads your local files.</p>
                     </div>
                   </ScrollArea>
                 </PopoverContent>
