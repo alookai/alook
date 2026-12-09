@@ -43,7 +43,7 @@ export function DownloadPageView({ catalog, initialEnvironment }: { catalog: Dow
       <section className={`${landing.siteContainer} ${styles.hero}`} aria-labelledby="download-heading">
         <div className={styles.heroCopy}>
           <p className={styles.eyebrow}>Desktop, mobile &amp; browser</p>
-          <h1 id="download-heading">Download Alook<br />for desktop &amp; <HandAccent>mobile.</HandAccent></h1>
+          <h1 id="download-heading">Download Alook{" "}<br />for desktop &amp; <HandAccent>mobile.</HandAccent></h1>
           <p className={styles.intro}>Your team, external clients, and AI agents in one shared place. Open a room in 30 seconds in any browser. Only the person hosting an AI installs the desktop app.</p>
           <div className={styles.heroActions}><DownloadCurrentPlatform installers={catalog.installers} initialEnvironment={initialEnvironment} /><a data-variant="secondary" className={SECONDARY} href="/c/me"><Globe size={18} aria-hidden="true" />Open in your browser<ArrowUpRight size={16} aria-hidden="true" /></a></div>
           <a className={styles.textLink} href="#desktop">See all platforms <ArrowDown size={14} aria-hidden="true" /></a>
