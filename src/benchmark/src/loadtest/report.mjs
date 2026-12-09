@@ -121,7 +121,7 @@ export function loadtestMarkdown(report) {
   return [
     `# Staging Load Test: \`${report.scenario.id}\``,
     '',
-    `- **Target**: \`${report.config.baseUrl}\` (server \`${report.config.serverName}\`, channel \`${report.config.channelName}\`)`,
+    `- **Target**: \`${report.config.baseUrl}\` (server \`${report.config.serverName}\`, channel \`${report.config.channelName}\`, auth \`${report.config.authMode ?? 'email-password'}\`)`,
     `- **Run ID**: \`${report.runId}\` | **Duration**: ${report.config.durationSec}s @ ${report.config.ratePerSec} msg/s (achieved ${report.http.achievedRatePerSec ?? 'n/a'} msg/s)`,
     `- **Scale**: ${report.config.users} users (${report.ws.connectedSubscribers}/${report.ws.targetSubscribers} WS subscribers + ${report.browser.connectedProbes}/${report.browser.targetProbes} browser probes)`,
     '',

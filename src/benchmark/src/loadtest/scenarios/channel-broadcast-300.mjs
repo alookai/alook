@@ -3,6 +3,7 @@ import { api, connectReceiver } from '../../client.mjs'
 import { COMMUNITY_CONTRACT_VERSION } from '../../community-contract.mjs'
 import { distribution } from '../../report.mjs'
 import { loginLoadtestAccount, mapWithConcurrency } from '../auth.mjs'
+import { buildStaticSessionAccounts, verifyStaticSession } from '../static-session.mjs'
 import { findSeededTarget, seedLoadtest } from '../seed.mjs'
 import { launchBrowserProbes } from '../browser-probes.mjs'
 
@@ -52,11 +53,18 @@ export const channelBroadcast300Scenario = {
     }
   },
 
-  async run({ config, password, runId }) {
+  async run({ config, password, staticConfig, runId }) {
     if (config.seedIfMissing) {
       await seedLoadtest({
         baseUrl: config.baseUrl,
+        authMode: config.authMode,
         password,
+        ...(staticConfig
+          ? {
+              sessionSeed: staticConfig.sessionSeed,
+              stagingBetterAuthSecret: staticConfig.betterAuthSecret,
+            }
+          : {}),
         users: config.users,
         serverName: config.serverName,
         channelName: config.channelName,
@@ -68,19 +76,33 @@ export const channelBroadcast300Scenario = {
     }
 
     const loginStarted = performance.now()
-    const indices = Array.from({ length: config.users }, (_, idx) => idx)
-    const loginResults = await mapWithConcurrency(indices, config.loginConcurrency, idx =>
-      loginLoadtestAccount(config.baseUrl, idx, password, {
+    let accounts
+    let loginFailed = 0
+    if (config.authMode === 'static-session') {
+      accounts = buildStaticSessionAccounts({
+        baseUrl: config.baseUrl,
+        users: config.users,
+        sessionSeed: staticConfig.sessionSeed,
+        betterAuthSecret: staticConfig.betterAuthSecret,
         emailPrefix: config.emailPrefix,
         emailDomain: config.emailDomain,
-        timeoutMs: config.timeoutMs,
-      }),
-    )
+      })
+      await verifyStaticSession(config.baseUrl, accounts[0], config.timeoutMs)
+    } else {
+      const indices = Array.from({ length: config.users }, (_, idx) => idx)
+      const loginResults = await mapWithConcurrency(indices, config.loginConcurrency, idx =>
+        loginLoadtestAccount(config.baseUrl, idx, password, {
+          emailPrefix: config.emailPrefix,
+          emailDomain: config.emailDomain,
+          timeoutMs: config.timeoutMs,
+        }),
+      )
+      accounts = loginResults.filter(item => item.ok)
+      loginFailed = loginResults.length - accounts.length
+    }
     const loginMs = performance.now() - loginStarted
-    const accounts = loginResults.filter(item => item.ok)
-    const loginFailed = loginResults.length - accounts.length
     if (accounts.length < 2) {
-      throw new Error(`Fresh login succeeded for only ${accounts.length}/${config.users} accounts; run seed-loadtest first or pass --seed-if-missing`)
+      throw new Error(`Fresh authentication succeeded for only ${accounts.length}/${config.users} accounts; run seed-loadtest first or pass --seed-if-missing`)
     }
 
     const owner = accounts[0]

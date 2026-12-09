@@ -41,6 +41,10 @@ export function parseLoadtestFlags(args, spec) {
 
 export const SEED_FLAG_SPEC = {
   'base-url': { key: 'baseUrl', type: 'string' },
+  'auth-mode': { key: 'authMode', type: 'string' },
+  'seed-d1': { key: 'seedD1', type: 'boolean' },
+  'wrangler-config': { key: 'wranglerConfig', type: 'string' },
+  'wrangler-env': { key: 'wranglerEnv', type: 'string' },
   users: { key: 'users', type: 'int' },
   'server-name': { key: 'serverName', type: 'string' },
   'channel-name': { key: 'channelName', type: 'string' },
@@ -52,6 +56,7 @@ export const SEED_FLAG_SPEC = {
 
 export const LOAD_FLAG_SPEC = {
   scenario: { key: 'scenario', type: 'string' },
+  'auth-mode': { key: 'authMode', type: 'string' },
   'base-url': { key: 'baseUrl', type: 'string' },
   'ws-url': { key: 'wsUrl', type: 'string' },
   users: { key: 'users', type: 'int' },

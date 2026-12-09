@@ -1,12 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createHash, createHmac } from 'node:crypto'
+import { mkdtemp, readFile, rm, access } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import os from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
-import { assertAllowedLoadtestTarget } from '../src/loadtest/auth.mjs'
+import { assertAllowedLoadtestTarget, DEFAULT_LOADTEST_EMAIL_DOMAIN } from '../src/loadtest/auth.mjs'
+import {
+  EXPECTED_STAGING_D1_NAME,
+  STATIC_SESSION_EXPIRES_AT,
+  buildStaticD1SeedSql,
+  buildStaticSessionAccounts,
+  deriveStaticSessionToken,
+  resolveAuthMode,
+  seedStaticD1ViaWrangler,
+  signBetterAuthSessionCookie,
+} from '../src/loadtest/static-session.mjs'
 import { parseLoadtestFlags, LOAD_FLAG_SPEC, SEED_FLAG_SPEC } from '../src/loadtest/cli-args.mjs'
 import { listLoadScenarios, resolveLoadScenario } from '../src/loadtest/scenarios/index.mjs'
 import { seedLoadtest } from '../src/loadtest/seed.mjs'
@@ -59,6 +70,9 @@ async function startMockStagingServer({
   dropSubscriberIndex = null,
   accessPageSize = null,
   loopAccessCursor = false,
+  d1BetterAuthSecret = null,
+  d1Sessions = null,
+  d1Users = null,
 } = {}) {
   const usersByEmail = new Map()
   const usersByCookie = new Map()
@@ -77,8 +91,31 @@ async function startMockStagingServer({
   let postSendCounter = 0
   let wsAuthCount = 0
 
+  function verifySignedSessionCookie(rawCookie) {
+    if (!d1BetterAuthSecret || !d1Sessions || !d1Users) return null
+    for (const part of rawCookie.split(';')) {
+      const idx = part.indexOf('=')
+      if (idx < 1) continue
+      const name = part.slice(0, idx).trim()
+      if (name !== 'better-auth.session_token' && name !== '__Secure-better-auth.session_token') continue
+      const decoded = decodeURIComponent(part.slice(idx + 1).trim())
+      const dot = decoded.lastIndexOf('.')
+      if (dot < 1) continue
+      const token = decoded.slice(0, dot)
+      const sig = decoded.slice(dot + 1)
+      const expected = createHmac('sha256', d1BetterAuthSecret).update(token).digest('base64')
+      if (sig !== expected) continue
+      const session = d1Sessions.get(token)
+      if (!session || Date.parse(session.expiresAt) <= Date.now()) continue
+      return d1Users.get(session.userId) ?? null
+    }
+    return null
+  }
+
   function readCookieUser(request) {
     const raw = request.headers.cookie ?? ''
+    const mintedUser = verifySignedSessionCookie(raw)
+    if (mintedUser) return mintedUser
     for (const part of raw.split(';')) {
       const trimmed = part.trim()
       if (usersByCookie.has(trimmed)) return usersByCookie.get(trimmed)
@@ -169,6 +206,14 @@ async function startMockStagingServer({
     }
 
     const actor = readCookieUser(request)
+    if (request.method === 'GET' && url.pathname === '/api/auth/get-session') {
+      if (!actor) {
+        response.end(JSON.stringify(null))
+        return
+      }
+      response.end(JSON.stringify({ user: { id: actor.id, email: actor.email, name: actor.name }, session: { userId: actor.id } }))
+      return
+    }
     if (!actor) {
       response.statusCode = 401
       response.end(JSON.stringify({ error: 'unauthorized' }))
@@ -726,6 +771,213 @@ test('fast HTTP failures stay out of success ACK percentiles and WS subscriber d
     assert.ok(Math.abs(report.ws.deliveryRate - (6 / 9)) < 1e-6)
   } finally {
     await mock.close()
+    await rm(outDir, { recursive: true, force: true })
+  }
+})
+
+test('static-session auth mode auto-selection, deterministic HMAC token derivation, and Better Auth cookie signing', () => {
+  assert.equal(DEFAULT_LOADTEST_EMAIL_DOMAIN, 'staging.alook.invalid')
+
+  assert.equal(resolveAuthMode({}, {}), 'email-password')
+  assert.throws(() => resolveAuthMode({ authMode: 'static-session' }, {}), /LOADTEST_SESSION_SEED/)
+  assert.throws(
+    () => resolveAuthMode({ authMode: 'static-session' }, { LOADTEST_SESSION_SEED: 'seed-only' }),
+    /STAGING_BETTER_AUTH_SECRET/,
+  )
+
+  const staticEnv = {
+    LOADTEST_SESSION_SEED: 'test-session-seed-value',
+    STAGING_BETTER_AUTH_SECRET: 'test-better-auth-secret',
+  }
+  assert.equal(resolveAuthMode({}, staticEnv), 'static-session')
+  assert.equal(resolveAuthMode({ authMode: 'email-password' }, staticEnv), 'email-password')
+
+  const token0 = deriveStaticSessionToken('my-seed', 0)
+  const expected0 = createHmac('sha256', 'my-seed').update('alook-staging-loadtest-session:0').digest('hex')
+  assert.equal(token0, expected0)
+  assert.match(token0, /^[0-9a-f]{64}$/)
+  assert.notEqual(token0, deriveStaticSessionToken('my-seed', 1))
+
+  const secret = 'better-auth-test-secret-xyz'
+  const expectedSig = createHmac('sha256', secret).update(token0).digest('base64')
+  assert.equal(
+    signBetterAuthSessionCookie(token0, secret, 'https://staging.alook.ai'),
+    `__Secure-better-auth.session_token=${encodeURIComponent(`${token0}.${expectedSig}`)}`,
+  )
+  assert.equal(
+    signBetterAuthSessionCookie(token0, secret, 'http://127.0.0.1:3000'),
+    `better-auth.session_token=${encodeURIComponent(`${token0}.${expectedSig}`)}`,
+  )
+})
+
+test('seedStaticD1ViaWrangler enforces alook-app-staging guard, executes valid idempotent SQL, and cleans up temp file', async () => {
+  const sessionSeed = 'static-seed-sqlite-check'
+  const betterAuthSecret = 'static-secret-sqlite-check'
+  const accounts = buildStaticSessionAccounts({
+    baseUrl: 'https://staging.alook.ai',
+    users: 25,
+    sessionSeed,
+    betterAuthSecret,
+  })
+  assert.equal(accounts.length, 25)
+  assert.equal(new Set(accounts.map(a => a.discriminator)).size, 25)
+  assert.equal(new Set(accounts.map(a => a.token)).size, 25)
+
+  // Refuses any non-staging D1 database name before spawning wrangler
+  let wranglerCalled = false
+  await assert.rejects(
+    seedStaticD1ViaWrangler({
+      accounts,
+      d1DatabaseName: 'alook-app',
+      executeWrangler: async () => { wranglerCalled = true },
+    }),
+    /Refusing D1 database "alook-app"; --seed-d1 only allows "alook-app-staging"/,
+  )
+  assert.equal(wranglerCalled, false)
+
+  // Executes generated SQL twice against real SQLite to prove syntax + idempotency
+  const db = new DatabaseSync(':memory:')
+  db.exec(`
+    CREATE TABLE "user" (
+      "id" TEXT PRIMARY KEY,
+      "name" TEXT NOT NULL,
+      "email" TEXT UNIQUE NOT NULL,
+      "emailVerified" INTEGER,
+      "avatarVersion" INTEGER NOT NULL DEFAULT 0,
+      "createdAt" TEXT NOT NULL,
+      "updatedAt" TEXT NOT NULL,
+      "isBot" INTEGER NOT NULL DEFAULT 0,
+      "deletedAt" TEXT,
+      "discriminator" TEXT NOT NULL DEFAULT '0000'
+    );
+    CREATE TABLE "session" (
+      "id" TEXT PRIMARY KEY,
+      "userId" TEXT NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+      "token" TEXT UNIQUE NOT NULL,
+      "expiresAt" TEXT NOT NULL,
+      "createdAt" TEXT NOT NULL,
+      "updatedAt" TEXT NOT NULL
+    );
+  `)
+
+  let capturedArgs = null
+  let capturedSqlPath = null
+  const result = await seedStaticD1ViaWrangler({
+    accounts,
+    wranglerConfig: '../web/wrangler.toml',
+    executeWrangler: async ({ args, sqlPath, sql }) => {
+      capturedArgs = args
+      capturedSqlPath = sqlPath
+      db.exec(sql)
+      // Re-run to verify idempotent ON CONFLICT upserts
+      db.exec(buildStaticD1SeedSql(accounts))
+    },
+  })
+
+  assert.equal(result.databaseName, EXPECTED_STAGING_D1_NAME)
+  assert.equal(result.expiresAt, STATIC_SESSION_EXPIRES_AT)
+  assert.deepEqual(capturedArgs.slice(0, 5), ['d1', 'execute', 'alook-app-staging', '--remote', '--yes'])
+  assert.ok(capturedArgs.includes('--config') && capturedArgs.includes('../web/wrangler.toml'))
+  assert.ok(capturedArgs.includes('--env') && capturedArgs.includes('staging'))
+
+  // Temp SQL file is deleted in finally
+  await assert.rejects(access(capturedSqlPath))
+
+  const userRows = db.prepare('SELECT id, email, emailVerified, discriminator FROM "user" ORDER BY id').all()
+  const sessionRows = db.prepare('SELECT id, userId, token, expiresAt FROM "session" ORDER BY id').all()
+  assert.equal(userRows.length, 25)
+  assert.equal(sessionRows.length, 25)
+  assert.equal(userRows[0].id, 'lt_u_0001')
+  assert.equal(userRows[0].email, 'loadtest-0001@staging.alook.invalid')
+  assert.equal(userRows[0].emailVerified, 1)
+  assert.equal(sessionRows[0].id, 'lt_s_0001')
+  assert.equal(sessionRows[0].token, deriveStaticSessionToken(sessionSeed, 0))
+  assert.equal(sessionRows[0].expiresAt, '2036-01-01T00:00:00.000Z')
+  db.close()
+})
+
+test('static-session end-to-end seedLoadtest --seed-d1 + runLoadtest verifies /api/auth/get-session and keeps secrets out of artifacts', async () => {
+  const sessionSeed = 'secret-session-seed-never-log'
+  const betterAuthSecret = 'secret-better-auth-key-never-log'
+  const d1Users = new Map()
+  const d1Sessions = new Map()
+  const mockApp = await startMockStagingServer({
+    d1BetterAuthSecret: betterAuthSecret,
+    d1Users,
+    d1Sessions,
+  })
+  const outDir = await mkdtemp(join(os.tmpdir(), 'loadtest-static-e2e-'))
+  try {
+    const seeded = await seedLoadtest({
+      baseUrl: mockApp.baseUrl,
+      authMode: 'static-session',
+      seedD1: true,
+      sessionSeed,
+      stagingBetterAuthSecret: betterAuthSecret,
+      users: 4,
+      executeWrangler: async () => {
+        for (const account of buildStaticSessionAccounts({
+          baseUrl: mockApp.baseUrl,
+          users: 4,
+          sessionSeed,
+          betterAuthSecret,
+        })) {
+          d1Users.set(account.userId, { id: account.userId, name: account.name, email: account.email })
+          d1Sessions.set(account.token, { id: account.sessionId, userId: account.userId, token: account.token, expiresAt: STATIC_SESSION_EXPIRES_AT })
+        }
+      },
+    })
+    assert.equal(seeded.authMode, 'static-session')
+    assert.equal(seeded.seededD1, true)
+    assert.equal(seeded.verifiedVisibleMembers, 4)
+
+    // Wrong auth secret fails fast at /api/auth/get-session
+    await assert.rejects(
+      runLoadtest({
+        scenario: 'channel-broadcast-300',
+        authMode: 'static-session',
+        baseUrl: mockApp.baseUrl,
+        sessionSeed,
+        stagingBetterAuthSecret: 'wrong-better-auth-secret',
+        users: 4,
+        durationSec: 1,
+        ratePerSec: 1,
+        browserProbes: 0,
+        outDir: join(outDir, 'bad-secret'),
+      }),
+      /\/api\/auth\/get-session/,
+    )
+
+    const { report } = await runLoadtest({
+      scenario: 'channel-broadcast-300',
+      authMode: 'static-session',
+      baseUrl: mockApp.baseUrl,
+      sessionSeed,
+      stagingBetterAuthSecret: betterAuthSecret,
+      users: 4,
+      durationSec: 1,
+      ratePerSec: 2,
+      browserProbes: 0,
+      drainMs: 1000,
+      outDir: join(outDir, 'run'),
+    })
+
+    assert.equal(report.config.authMode, 'static-session')
+    assert.equal(report.http.succeeded, 2)
+    assert.equal(report.ws.connectedSubscribers, 4)
+    assert.equal(report.ws.delivered, 8)
+    assert.equal(report.ws.deliveryRate, 1)
+
+    const derivedToken0 = deriveStaticSessionToken(sessionSeed, 0)
+    for (const file of ['metadata.json', 'summary.json', 'summary.md', 'messages.jsonl']) {
+      const text = await readFile(join(outDir, 'run', file), 'utf8')
+      assert.ok(!text.includes(sessionSeed), `${file} leaked LOADTEST_SESSION_SEED`)
+      assert.ok(!text.includes(betterAuthSecret), `${file} leaked STAGING_BETTER_AUTH_SECRET`)
+      assert.ok(!text.includes(derivedToken0), `${file} leaked derived session token`)
+      assert.ok(!text.includes('session_token='), `${file} leaked cookie`)
+    }
+  } finally {
+    await mockApp.close()
     await rm(outDir, { recursive: true, force: true })
   }
 })

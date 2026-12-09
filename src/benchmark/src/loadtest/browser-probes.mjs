@@ -14,10 +14,18 @@ export const DEFAULT_BROWSER_SELECTORS = {
 
 function parseCookies(cookie, baseUrl) {
   if (!cookie) return []
+  const isHttps = new URL(baseUrl).protocol === 'https:'
   return cookie.split(';').map(part => {
     const index = part.indexOf('=')
     if (index < 1) throw new Error('Invalid participant cookie')
-    return { name: part.slice(0, index).trim(), value: part.slice(index + 1).trim(), url: baseUrl }
+    const name = part.slice(0, index).trim()
+    const value = part.slice(index + 1).trim()
+    return {
+      name,
+      value,
+      url: baseUrl,
+      ...(isHttps || name.startsWith('__Secure-') ? { secure: true } : {}),
+    }
   })
 }
 

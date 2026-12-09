@@ -144,29 +144,31 @@ Message cases must explicitly set `communityContractVersion: 11`; only the curre
 
 ## Staging load testing
 
-The self-contained load runner targets `https://staging.alook.ai` (or local loopback for control tests) and hard-refuses production `alook.ai`. Every run signs in fresh using `LOADTEST_PASSWORD` from the environment and writes no cookies, passwords, or tokens to disk.
+The self-contained load runner targets `https://staging.alook.ai` (or local loopback for control tests) and hard-refuses production `alook.ai`. It supports two authentication modes (`--auth-mode auto|static-session|email-password`):
+
+- **`static-session` (staging, auto-selected when `LOADTEST_SESSION_SEED` and `STAGING_BETTER_AUTH_SECRET` are set)**: derives deterministic per-user session tokens (`createHmac("sha256", seed).update("alook-staging-loadtest-session:" + i).digest("hex")`), signs Better Auth cookies with HMAC-SHA256 base64 (`__Secure-better-auth.session_token` on HTTPS, `better-auth.session_token` on HTTP), and verifies `/api/auth/get-session`. Requires zero Cloudflare credentials in GitHub Actions and zero changes to product auth code.
+- **Local one-time D1 seed (`seed-loadtest --seed-d1`)**: generates idempotent SQL for `lt_u_*` users (`@staging.alook.invalid`, `emailVerified=1`, unique 4-digit `discriminator`) and 10-year `lt_s_*` sessions (`2036-01-01T00:00:00.000Z`), executes it strictly against `alook-app-staging` via `wrangler d1 execute alook-app-staging --remote`, deletes the temp SQL file, and then runs HTTP server/channel/member seeding.
+- **`email-password` (local dev)**: uses `LOADTEST_PASSWORD` against `/api/auth/sign-in/email` and `/api/auth/sign-up/email`.
+
+No cookies, passwords, session seeds, or auth secrets are ever written to disk.
 
 ```sh
 cd src/benchmark
 npm ci
 npx playwright install chromium
 
-# Idempotently create/reuse accounts, server, channel, and memberships
-LOADTEST_PASSWORD="..." node src/cli.mjs seed-loadtest \
-  --base-url https://staging.alook.ai \
-  --users 300
+# One-time local seed of staging D1 users/sessions + server/channel/members
+LOADTEST_SESSION_SEED="..." STAGING_BETTER_AUTH_SECRET="..." \
+  node src/cli.mjs seed-loadtest --auth-mode static-session --seed-d1 \
+  --wrangler-config ../web/wrangler.toml --base-url https://staging.alook.ai --users 300
 
 # Run the default 300-user channel broadcast scenario (298 WS subscribers + 2 Playwright probes)
-LOADTEST_PASSWORD="..." node src/cli.mjs load \
-  --scenario channel-broadcast-300 \
-  --base-url https://staging.alook.ai \
-  --users 300 \
-  --duration-sec 60 \
-  --rate-per-sec 1 \
-  --browser-probes 2 \
+LOADTEST_SESSION_SEED="..." STAGING_BETTER_AUTH_SECRET="..." \
+  node src/cli.mjs load --auth-mode static-session --scenario channel-broadcast-300 \
+  --base-url https://staging.alook.ai --users 300 --duration-sec 60 --rate-per-sec 1 --browser-probes 2 \
   --out-dir artifacts/staging-300
 ```
 
-Pass `--seed-if-missing` to `load` to run `seed-loadtest` before fresh logins. Scenarios are registered in `src/loadtest/scenarios/index.mjs`; add new load scenarios by registering another module with `{ id, version, description, defaults, validate, run }`.
+Pass `--seed-if-missing` to `load` to ensure the staging server/channel/memberships exist before running. Scenarios are registered in `src/loadtest/scenarios/index.mjs`; add new load scenarios by registering another module with `{ id, version, description, defaults, validate, run }`.
 
-In GitHub Actions, run `.github/workflows/staging-loadtest.yml` via `workflow_dispatch` (gated by the `staging-loadtest` environment and a global concurrency lock).
+In GitHub Actions, run `.github/workflows/staging-loadtest.yml` via `workflow_dispatch` (gated by the `staging-loadtest` environment and a global concurrency lock; requires only `LOADTEST_SESSION_SEED` and `STAGING_BETTER_AUTH_SECRET`).
