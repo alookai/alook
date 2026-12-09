@@ -1,7 +1,6 @@
 import {
   COMMUNITY_BROWSER_EVENT_MAX_BYTES,
   decodeCommunityBrowserEvent,
-  validateCommunityWsEvent,
   type CommunityBrowserEventEnvelope,
   encodeCommunityBrowserEvent,
   utf8ByteLength,
@@ -41,6 +40,14 @@ export type CommunityBrowserEventBatch = {
   events: CommunityBrowserEventEnvelope[]
 }
 
+export type PreparedCommunityDeliveryEvent = {
+  contract: CommunityContract
+  event: CommunityWsEvent
+  envelope: CommunityBrowserEventEnvelope
+  body: string
+  bodyBytes: Uint8Array
+}
+
 export type PreparedCommunityDeliveryEvents = {
   contract: CommunityContract
   events: CommunityWsEvent[]
@@ -53,6 +60,14 @@ export type CommunityDeliveryPrepareFailureReason =
   | "invalid-event-count"
   | "invalid-child"
   | "oversized-child"
+
+export type CommunityDeliveryEventPrepareResult =
+  | { ok: true; prepared: PreparedCommunityDeliveryEvent }
+  | {
+      ok: false
+      reason: Exclude<CommunityDeliveryPrepareFailureReason, "invalid-event-count">
+      byteLength?: number
+    }
 
 export type CommunityDeliveryPrepareResult =
   | { ok: true; prepared: PreparedCommunityDeliveryEvents }
@@ -147,13 +162,15 @@ export function isCommunityDeliveryDigest(value: unknown): value is CommunityDel
     && DIGEST_RE.test(value)
 }
 
+const textEncoder = new TextEncoder()
+
 export async function deriveCommunityDeliveryOperationId(
   messageId: string,
 ): Promise<CommunityDeliveryOperationId> {
   if (messageId.length === 0 || !isWellFormedUnicode(messageId)) {
     throw new Error("invalid community delivery message id")
   }
-  const digest = await sha256(new TextEncoder().encode(messageId))
+  const digest = await sha256(textEncoder.encode(messageId))
   const operationId = `${COMMUNITY_DELIVERY_OPERATION_ID_PREFIX}${bytesToBase64Url(digest)}`
   if (!isCommunityDeliveryOperationId(operationId)) {
     throw new Error("invalid derived community delivery operation id")
@@ -161,15 +178,13 @@ export async function deriveCommunityDeliveryOperationId(
   return operationId
 }
 
-export async function computeCommunityDeliveryDigestFromBodies(
-  bodies: readonly string[],
+async function computeCommunityDeliveryDigestFromBodyBytes(
+  encoded: readonly Uint8Array[],
 ): Promise<CommunityDeliveryDigest> {
   let byteLength = 0
-  const encoded = bodies.map((body) => {
-    const bytes = new TextEncoder().encode(body)
+  for (const bytes of encoded) {
     byteLength += 4 + bytes.byteLength
-    return bytes
-  })
+  }
   const canonical = new Uint8Array(byteLength)
   const view = new DataView(canonical.buffer)
   let offset = 0
@@ -182,31 +197,56 @@ export async function computeCommunityDeliveryDigestFromBodies(
   return bytesToHex(await sha256(canonical))
 }
 
-export async function prepareCommunityDeliveryEvents(
-  values: readonly unknown[],
+export async function computeCommunityDeliveryDigestFromBodies(
+  bodies: readonly string[],
+): Promise<CommunityDeliveryDigest> {
+  return computeCommunityDeliveryDigestFromBodyBytes(bodies.map((body) => textEncoder.encode(body)))
+}
+
+export function prepareCommunityDeliveryEvent(
+  value: unknown,
+  contract: CommunityContract = COMMUNITY_CONTRACT_VERSION,
+): CommunityDeliveryEventPrepareResult {
+  const encoded = encodeCommunityBrowserEvent(value, contract)
+  if (!encoded.ok) {
+    return {
+      ok: false,
+      reason: encoded.reason === "oversized" ? "oversized-child" : "invalid-child",
+      ...(encoded.byteLength === undefined ? {} : { byteLength: encoded.byteLength }),
+    }
+  }
+  return {
+    ok: true,
+    prepared: {
+      contract,
+      event: encoded.event,
+      envelope: encoded.envelope,
+      body: encoded.body,
+      bodyBytes: textEncoder.encode(encoded.body),
+    },
+  }
+}
+
+export async function finalizePreparedCommunityDeliveryEvents(
+  items: readonly PreparedCommunityDeliveryEvent[],
   contract: CommunityContract = COMMUNITY_CONTRACT_VERSION,
 ): Promise<CommunityDeliveryPrepareResult> {
-  if (values.length < 1 || values.length > MESSAGE_DELIVERY_MAX_EVENTS_PER_USER) {
+  if (items.length < 1 || items.length > MESSAGE_DELIVERY_MAX_EVENTS_PER_USER) {
     return { ok: false, reason: "invalid-event-count" }
   }
   const events: CommunityWsEvent[] = []
   const envelopes: CommunityBrowserEventEnvelope[] = []
   const bodies: string[] = []
-  for (let eventIndex = 0; eventIndex < values.length; eventIndex += 1) {
-    const decoded = validateCommunityWsEvent(values[eventIndex], contract)
-    if (!decoded.ok) return { ok: false, reason: "invalid-child", eventIndex }
-    const encoded = encodeCommunityBrowserEvent(decoded.event, contract)
-    if (!encoded.ok) {
-      return {
-        ok: false,
-        reason: encoded.reason === "oversized" ? "oversized-child" : "invalid-child",
-        eventIndex,
-        ...(encoded.byteLength === undefined ? {} : { byteLength: encoded.byteLength }),
-      }
+  const bodyBytes: Uint8Array[] = []
+  for (let eventIndex = 0; eventIndex < items.length; eventIndex += 1) {
+    const item = items[eventIndex]!
+    if (item.contract !== contract || contract !== COMMUNITY_CONTRACT_VERSION) {
+      return { ok: false, reason: "invalid-child", eventIndex }
     }
-    events.push(decoded.event)
-    envelopes.push(encoded.envelope)
-    bodies.push(encoded.body)
+    events.push(item.event)
+    envelopes.push(item.envelope)
+    bodies.push(item.body)
+    bodyBytes.push(item.bodyBytes)
   }
   return {
     ok: true,
@@ -215,9 +255,32 @@ export async function prepareCommunityDeliveryEvents(
       events,
       envelopes,
       bodies,
-      digest: await computeCommunityDeliveryDigestFromBodies(bodies),
+      digest: await computeCommunityDeliveryDigestFromBodyBytes(bodyBytes),
     },
   }
+}
+
+export async function prepareCommunityDeliveryEvents(
+  values: readonly unknown[],
+  contract: CommunityContract = COMMUNITY_CONTRACT_VERSION,
+): Promise<CommunityDeliveryPrepareResult> {
+  if (values.length < 1 || values.length > MESSAGE_DELIVERY_MAX_EVENTS_PER_USER) {
+    return { ok: false, reason: "invalid-event-count" }
+  }
+  const preparedItems: PreparedCommunityDeliveryEvent[] = []
+  for (let eventIndex = 0; eventIndex < values.length; eventIndex += 1) {
+    const item = prepareCommunityDeliveryEvent(values[eventIndex], contract)
+    if (!item.ok) {
+      return {
+        ok: false,
+        reason: item.reason,
+        eventIndex,
+        ...(item.byteLength === undefined ? {} : { byteLength: item.byteLength }),
+      }
+    }
+    preparedItems.push(item.prepared)
+  }
+  return finalizePreparedCommunityDeliveryEvents(preparedItems, contract)
 }
 
 export async function encodeCommunityBrowserEventBatch(input: {

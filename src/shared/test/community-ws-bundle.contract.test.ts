@@ -14,9 +14,11 @@ import {
   encodeCommunityBrowserEvent,
   encodeCommunityBrowserEventBatch,
   encodePreparedCommunityBrowserEventBatch,
+  finalizePreparedCommunityDeliveryEvents,
   isCommunityBrowserEventBatchCandidate,
   isCommunityDeliveryDigest,
   isCommunityDeliveryOperationId,
+  prepareCommunityDeliveryEvent,
   prepareCommunityDeliveryEvents,
   utf8ByteLength,
   WS_EVENTS,
@@ -273,6 +275,47 @@ describe("community WS batch transport contract", () => {
     expect(encoded.byteLength).toBeLessThanOrEqual(COMMUNITY_BROWSER_EVENT_BATCH_MAX_BYTES)
     expect(COMMUNITY_BROWSER_EVENT_BATCH_MAX_BYTES - encoded.byteLength).toBeGreaterThanOrEqual(0)
     expect(decodeCommunityBrowserEventBatch(encoded.batch, encoded.byteLength)).toMatchObject({ ok: true })
+  })
+
+  it("produces byte-identical digest, envelopes, and bodies when finalizing pre-prepared events", async () => {
+    const direct = await prepareCommunityDeliveryEvents(children)
+    expect(direct.ok).toBe(true)
+    if (!direct.ok) return
+
+    const individual = children.map((event) => prepareCommunityDeliveryEvent(event))
+    expect(individual.every((item) => item.ok)).toBe(true)
+    const preparedItems = individual.flatMap((item) => item.ok ? [item.prepared] : [])
+    const finalized = await finalizePreparedCommunityDeliveryEvents(preparedItems)
+    expect(finalized).toEqual(direct)
+
+    expect(prepareCommunityDeliveryEvent({ type: "community:future" })).toEqual({
+      ok: false,
+      reason: "invalid-child",
+    })
+    expect(prepareCommunityDeliveryEvent({
+      ...communityWsEventFixtures["community:bot.audit_event"],
+      payload: { padding: "x".repeat(COMMUNITY_BROWSER_EVENT_MAX_BYTES) },
+    })).toMatchObject({
+      ok: false,
+      reason: "oversized-child",
+    })
+    await expect(finalizePreparedCommunityDeliveryEvents([])).resolves.toEqual({
+      ok: false,
+      reason: "invalid-event-count",
+    })
+    await expect(
+      finalizePreparedCommunityDeliveryEvents(Array.from({ length: 6 }, () => preparedItems[0]!)),
+    ).resolves.toEqual({
+      ok: false,
+      reason: "invalid-event-count",
+    })
+    await expect(
+      finalizePreparedCommunityDeliveryEvents([preparedItems[0]!], 1 as never),
+    ).resolves.toEqual({
+      ok: false,
+      reason: "invalid-child",
+      eventIndex: 0,
+    })
   })
 })
 

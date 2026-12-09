@@ -10,6 +10,7 @@ import {
 import { createMockCtx, createUserSocket } from "../__mocks__/cf"
 import { INTERNAL_USER_TARGET_HEADER } from "../internal-user-broadcast"
 import { createCountingSqliteD1, seedServerWithMembers } from "../test/sqlite-d1"
+import { ChannelAccessCache } from "./channel-access-cache"
 
 vi.mock("cloudflare:workers", () => ({
   DurableObject: class {
@@ -143,5 +144,73 @@ describe("in-DO channel access cache", () => {
     const revokedRes = await durable.fetch(await makeBundleRequest("m-after-leave"))
     expect(revokedRes.status).toBe(200)
     expect(await revokedRes.json()).toMatchObject({ status: "cancelled", reason: "access-revoked" })
+  })
+})
+
+describe("ChannelAccessCache TTL and jitter", () => {
+  const row = { id: "ch-1", serverId: "srv-1", parentChannelId: null }
+
+  it("uses 180s default TTL plus bounded 0..60s jitter driven by injected RNG", () => {
+    const baseNow = 1_000_000
+
+    const minCache = new ChannelAccessCache({ random: () => 0 })
+    minCache.setReadable("u-1", [row], baseNow)
+    expect(minCache.getReadable("u-1", "ch-1", baseNow + 179_999)).toEqual({ serverId: "srv-1", parentChannelId: null })
+    expect(minCache.getReadable("u-1", "ch-1", baseNow + 180_000)).toBeUndefined()
+
+    const midCache = new ChannelAccessCache({ random: () => 0.5 })
+    midCache.setReadable("u-1", [row], baseNow)
+    expect(midCache.getReadable("u-1", "ch-1", baseNow + 209_999)).toEqual({ serverId: "srv-1", parentChannelId: null })
+    expect(midCache.getReadable("u-1", "ch-1", baseNow + 210_000)).toBeUndefined()
+
+    const maxCache = new ChannelAccessCache({ random: () => 1 })
+    maxCache.setReadable("u-1", [row], baseNow)
+    expect(maxCache.getReadable("u-1", "ch-1", baseNow + 239_999)).toEqual({ serverId: "srv-1", parentChannelId: null })
+    expect(maxCache.getReadable("u-1", "ch-1", baseNow + 240_000)).toBeUndefined()
+  })
+
+  it("clamps out-of-range and non-finite RNG values and supports zero jitter", () => {
+    const baseNow = 5_000_000
+
+    const negativeRng = new ChannelAccessCache({ random: () => -0.5 })
+    negativeRng.setReadable("u-1", [row], baseNow)
+    expect(negativeRng.getReadable("u-1", "ch-1", baseNow + 179_999)).toBeDefined()
+    expect(negativeRng.getReadable("u-1", "ch-1", baseNow + 180_000)).toBeUndefined()
+
+    const nanRng = new ChannelAccessCache({ random: () => Number.NaN })
+    nanRng.setReadable("u-1", [row], baseNow)
+    expect(nanRng.getReadable("u-1", "ch-1", baseNow + 179_999)).toBeDefined()
+    expect(nanRng.getReadable("u-1", "ch-1", baseNow + 180_000)).toBeUndefined()
+
+    const overflowRng = new ChannelAccessCache({ random: () => 2.5 })
+    overflowRng.setReadable("u-1", [row], baseNow)
+    expect(overflowRng.getReadable("u-1", "ch-1", baseNow + 239_999)).toBeDefined()
+    expect(overflowRng.getReadable("u-1", "ch-1", baseNow + 240_000)).toBeUndefined()
+
+    const randomSpy = vi.fn(() => 0.75)
+    const zeroJitter = new ChannelAccessCache({ jitterMs: 0, random: randomSpy })
+    zeroJitter.setReadable("u-1", [row], baseNow)
+    expect(randomSpy).not.toHaveBeenCalled()
+    expect(zeroJitter.getReadable("u-1", "ch-1", baseNow + 179_999)).toBeDefined()
+    expect(zeroJitter.getReadable("u-1", "ch-1", baseNow + 180_000)).toBeUndefined()
+  })
+
+  it("samples independent jitter per channel row on multi-row writes", () => {
+    const baseNow = 2_000_000
+    const values = [0.1, 0.9]
+    let cursor = 0
+    const cache = new ChannelAccessCache({
+      random: () => values[cursor++] ?? 0,
+    })
+
+    cache.setReadable("u-1", [
+      { id: "ch-a", serverId: "srv-1", parentChannelId: null },
+      { id: "ch-b", serverId: "srv-1", parentChannelId: "ch-a" },
+    ], baseNow)
+
+    expect(cache.getReadable("u-1", "ch-a", baseNow + 186_000)).toBeUndefined()
+    expect(cache.getReadable("u-1", "ch-b", baseNow + 186_000)).toEqual({ serverId: "srv-1", parentChannelId: "ch-a" })
+    expect(cache.getReadable("u-1", "ch-b", baseNow + 233_999)).toEqual({ serverId: "srv-1", parentChannelId: "ch-a" })
+    expect(cache.getReadable("u-1", "ch-b", baseNow + 234_000)).toBeUndefined()
   })
 })

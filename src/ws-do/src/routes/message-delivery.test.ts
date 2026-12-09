@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   BUSINESS_SCHEMA_VERSION,
+  COMMUNITY_BROWSER_EVENT_MAX_BYTES,
   COMMUNITY_DELIVERY_OPERATION_ID_HEADER,
   MESSAGE_DELIVERY_MAX_EVENTS_PER_USER,
   WS_EVENTS,
   deriveCommunityDeliveryOperationId,
+  prepareCommunityDeliveryEvents,
+  type CommunityWsEvent,
   type MessageDeliveryBatch,
 } from "@alook/shared"
 import { createCommunityDeliveryReceipt } from "../community-delivery-receipt"
@@ -473,5 +476,199 @@ describe("message delivery route", () => {
     ), env as never)
     expect(response.status).toBe(400)
     expect(doMock.stubFetch).not.toHaveBeenCalled()
+  })
+
+  it("matches direct prepareCommunityDeliveryEvents bytes and digests across hoisted shared events", async () => {
+    const rawBodies = new Map<string, string>()
+    doMock.stubFetch.mockImplementation(async (request: Request) => {
+      const target = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
+      rawBodies.set(target, await request.clone().text())
+      return successfulReceipt(request)
+    })
+
+    const fullBatch: MessageDeliveryBatch = {
+      ...batch,
+      contentUserIds: ["author", "overlap", "plain-reader"],
+      unreadPlainUserIds: ["plain-reader"],
+      unreadMentionUserIds: ["overlap"],
+      mentionUserIds: ["overlap", "mention-only"],
+      joinedParticipantUserIds: ["author", "overlap"],
+      rosterRefreshUserId: "author",
+      parentProjectionUserIds: ["overlap", "parent-only"],
+    }
+
+    const response = await handler.fetch(await deliveryRequest(fullBatch), env as never)
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
+
+    const operationId = await deriveCommunityDeliveryOperationId(fullBatch.messageId)
+    const expectedByUser: Record<string, CommunityWsEvent[]> = {
+      author: [
+        fullBatch.messageEvent,
+        {
+          type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+          channelId: "thread-1",
+          serverId: "server-1",
+          userId: "author",
+          relation: "notify",
+          present: true,
+        },
+      ],
+      overlap: [
+        fullBatch.messageEvent,
+        {
+          type: WS_EVENTS.UNREAD_BUMP,
+          userId: "overlap",
+          channelId: "thread-1",
+          serverId: "server-1",
+          railChannelId: "forum-1",
+          isMention: true,
+        },
+        {
+          type: WS_EVENTS.MENTION_CREATE,
+          userId: "overlap",
+          messageId: "message-1",
+          channelId: "thread-1",
+          authorName: "Alice",
+        },
+        {
+          type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+          channelId: "thread-1",
+          serverId: "server-1",
+          userId: "overlap",
+          relation: "notify",
+          present: true,
+        },
+        fullBatch.parentProjection!,
+      ],
+      "plain-reader": [
+        fullBatch.messageEvent,
+        {
+          type: WS_EVENTS.UNREAD_BUMP,
+          userId: "plain-reader",
+          channelId: "thread-1",
+          serverId: "server-1",
+          railChannelId: "forum-1",
+          isMention: false,
+        },
+        {
+          type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+          channelId: "thread-1",
+          serverId: "server-1",
+          userId: "author",
+          relation: "notify",
+          present: true,
+        },
+      ],
+      "mention-only": [
+        {
+          type: WS_EVENTS.UNREAD_BUMP,
+          userId: "mention-only",
+          channelId: "thread-1",
+          serverId: "server-1",
+          railChannelId: "forum-1",
+          isMention: true,
+        },
+        {
+          type: WS_EVENTS.MENTION_CREATE,
+          userId: "mention-only",
+          messageId: "message-1",
+          channelId: "thread-1",
+          authorName: "Alice",
+        },
+      ],
+      "parent-only": [fullBatch.parentProjection!],
+    }
+
+    for (const [userId, expectedEvents] of Object.entries(expectedByUser)) {
+      const prepared = await prepareCommunityDeliveryEvents(expectedEvents, BUSINESS_SCHEMA_VERSION)
+      if (!prepared.ok) throw new Error(`expected valid fixture for ${userId}`)
+      const expectedJson = JSON.stringify({
+        operationId,
+        operationDigest: prepared.prepared.digest,
+        events: prepared.prepared.envelopes,
+        communityContract: BUSINESS_SCHEMA_VERSION,
+      })
+      expect(rawBodies.get(userId)).toBe(expectedJson)
+    }
+  })
+
+  it("fans out via a sliding worker pool up to 80 concurrent targets without waiting on a slow straggler", async () => {
+    const userIds = Array.from({ length: 120 }, (_, index) => `user-${index}`)
+    let active = 0
+    let maxActive = 0
+    const started = new Set<string>()
+    let releaseSlow!: () => void
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve
+    })
+    let releaseInitial!: () => void
+    const initialGate = new Promise<void>((resolve) => {
+      releaseInitial = resolve
+    })
+
+    doMock.stubFetch.mockImplementation(async (request: Request) => {
+      const target = decodeURIComponent(request.headers.get(INTERNAL_USER_TARGET_HEADER)!)
+      const index = Number(target.slice("user-".length))
+      started.add(target)
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      try {
+        if (index === 0) {
+          await slowGate
+        } else if (index < 80) {
+          await initialGate
+        }
+        return await successfulReceipt(request)
+      } finally {
+        active -= 1
+      }
+    })
+
+    const responsePromise = handler.fetch(await deliveryRequest({
+      ...batch,
+      contentUserIds: userIds,
+      unreadPlainUserIds: [],
+      unreadMentionUserIds: [],
+      mentionUserIds: [],
+      parentProjection: undefined,
+      parentProjectionUserIds: undefined,
+    }), env as never)
+
+    await vi.waitFor(() => expect(started.size).toBe(80))
+    expect(maxActive).toBe(80)
+
+    releaseInitial()
+    await vi.waitFor(() => expect(started.size).toBe(120))
+    expect(maxActive).toBe(80)
+
+    releaseSlow()
+    const response = await responsePromise
+    expect(response.status).toBe(200)
+    await expect(response.json()).resolves.toEqual({ failedUserIds: [] })
+  })
+
+  it("isolates oversized hoisted messageEvent failures to content targets while mention-only and parent-only succeed", async () => {
+    doMock.stubFetch.mockImplementation(successfulReceipt)
+    const oversizedBatch: MessageDeliveryBatch = {
+      ...batch,
+      messageEvent: {
+        ...batch.messageEvent,
+        message: {
+          ...batch.messageEvent.message,
+          content: "x".repeat(COMMUNITY_BROWSER_EVENT_MAX_BYTES),
+        },
+      },
+      contentUserIds: ["author", "reader"],
+      unreadPlainUserIds: ["reader"],
+      unreadMentionUserIds: [],
+      mentionUserIds: ["mention-only"],
+      parentProjectionUserIds: ["parent-only"],
+    }
+
+    const response = await handler.fetch(await deliveryRequest(oversizedBatch), env as never)
+    expect(response.status).toBe(207)
+    await expect(response.json()).resolves.toEqual({ failedUserIds: ["author", "reader"] })
+    expect(doMock.stubFetch).toHaveBeenCalledTimes(2)
   })
 })
