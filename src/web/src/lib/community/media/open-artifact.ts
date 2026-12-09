@@ -40,6 +40,8 @@ export type AlookPageOpenTarget = AlookPageEmbed & {
 const PageViewerTokenResponseSchema = z.object({
   embedUrl: z.string().trim().min(1),
   directUrl: z.string().trim().min(1).optional(),
+  staticDirect: z.boolean().optional(),
+  contentVersion: z.string().optional(),
   openAction: z.string().trim().min(1).optional(),
   openAssertion: z.string().trim().min(1).optional(),
   contentOrigin: z.string().trim().min(1).optional(),
@@ -48,7 +50,9 @@ const PageViewerTokenResponseSchema = z.object({
   canManageShare: z.boolean().optional(),
 })
 
-type PageViewerTokenResponse = z.infer<typeof PageViewerTokenResponseSchema>
+export type PageViewerTokenResponse = z.infer<typeof PageViewerTokenResponseSchema>
+
+export const PAGE_VIEWER_PREFETCH_TTL_MS = 30_000
 
 const PageShareStateSchema = z.object({
   canManage: z.boolean(),

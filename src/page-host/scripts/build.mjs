@@ -36,7 +36,7 @@ export function alookPluginFetch(env: ProductEnv): typeof fetch | undefined {
 });
 function patchSiteCore(text) {
   text = replaceOnce(text, "import { startCloudflarePlugins, type PluginModules }", "import { alookPluginFetch, startCloudflarePlugins, type PluginModules }");
-  text = replaceOnce(text, "  signPageToken,", "  signPageToken,\n  shellBoot,\n  inlineBoot,\n  builtPage,\n  SHELL_BOOT_PLACEHOLDER,\n  type ArtifactRole,\n  type Principal,");
+  text = replaceOnce(text, "  signPageToken,", "  signPageToken,\n  pageHostFits,\n  pageHostOpaque,\n  pageOriginOf,\n  shellBoot,\n  inlineBoot,\n  builtPage,\n  SHELL_BOOT_PLACEHOLDER,\n  type ArtifactRole,\n  type Principal,");
   text = replaceOnce(text, "vars: stringVars(env),\n        modules:", "vars: stringVars(env),\n        fetch: alookPluginFetch(env),\n        modules:");
   text = replaceOnce(text,
 `  async scheduled(): Promise<void> {
@@ -63,18 +63,48 @@ function patchSiteCore(text) {
     } catch { return undefined; }
   }
 
+  async computePageHostOpaque(artifactId: string, userId: string): Promise<{ opaque: string; epoch: number } | null> {
+    if (!pageHostFits(artifactId)) return null;
+    const catalog = await this.ready();
+    const epoch = await catalog.siteEpoch();
+    const opaque = await pageHostOpaque(this.config.signingKeys, artifactId, { kind: 'user', id: userId }, epoch);
+    return { opaque, epoch };
+  }
+
   async mintDirectPageUrl(exec: ExecutionContext, input: {
     artifact: ArtifactRow;
     principal: Principal;
     role: ArtifactRole;
-  }): Promise<{ directUrl: string; contentOrigin: string }> {
+    staticDirectMeta?: { staticPage: boolean; ver: string; rev?: number } | null;
+    isPublic?: boolean;
+  }): Promise<{ directUrl: string; contentOrigin: string; staticDirect: boolean; contentVersion: string; opaque?: string }> {
+    const meta = input.staticDirectMeta ?? null;
+    if (input.artifact.type === PAGE_TYPE && meta?.staticPage && meta.ver && pageHostFits(input.artifact.id)) {
+      const catalog = await this.ready();
+      const epoch = await catalog.siteEpoch();
+      const opaque = await pageHostOpaque(this.config.signingKeys, input.artifact.id, { kind: input.principal.kind, id: input.principal.id }, epoch);
+      const origin = pageOriginOf(this.config, input.artifact.id, opaque);
+      return {
+        directUrl: \`\${origin}/_f/\${encodeURIComponent(meta.ver)}/\`,
+        contentOrigin: origin,
+        staticDirect: true,
+        contentVersion: meta.ver,
+        opaque,
+      };
+    }
     const services = this.services(exec);
     const page = await services.pageFor(input.artifact, input.principal, input.role);
     const parsed = new URL(page.pageUrl);
     if (this.#types.has(input.artifact.type) && input.artifact.type !== PAGE_TYPE && parsed.pathname.endsWith('/')) {
       parsed.pathname += 'index.html';
+      if (input.isPublic && meta?.rev) parsed.searchParams.set('v', String(meta.rev));
     }
-    return { directUrl: parsed.href, contentOrigin: parsed.origin };
+    return {
+      directUrl: parsed.href,
+      contentOrigin: parsed.origin,
+      staticDirect: false,
+      contentVersion: meta?.ver || (meta?.rev ? String(meta.rev) : ''),
+    };
   }
 
   async renderDirectShell(exec: ExecutionContext, input: {
@@ -127,7 +157,7 @@ function patchWorkerCore(text) {
   text = replaceOnce(text, "const ROOM_IMPORT_MAX_FILES = 20_000;", "const ROOM_IMPORT_MAX_FILES = 2000;");
   text = replaceOnce(text, "        vars,\n        modules:", "        vars,\n        fetch: alookPluginFetch(env),\n        modules:");
   text = replaceOnce(text, "import { parseCloudflareConfig, parseRoomTimings, stringVars } from './config.ts';", "import { isLocalHostName, parseCloudflareConfig, parseRoomTimings, stringVars } from './config.ts';");
-  text = replaceOnce(text, "      rootOf: (id) => room!.rootOf(id),", "      rootOf: (id) => room!.rootOf(id),\n      accessMaxAgeMs: isLocalHostName(new URL(parsed.config.appOrigin).hostname) && Number(vars.ALOOK_AUTHZ_MAX_AGE_MS) > 0 ? Number(vars.ALOOK_AUTHZ_MAX_AGE_MS) : 30_000,");
+  text = replaceOnce(text, "      rootOf: (id) => room!.rootOf(id),", "      rootOf: (id) => room!.rootOf(id),\n      alookEmbedOrigins: (() => { try { const parsed = JSON.parse(String(vars.ALOOK_EMBED_ORIGINS ?? '')); return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []; } catch { return []; } })(),\n      accessMaxAgeMs: isLocalHostName(new URL(parsed.config.appOrigin).hostname) && Number(vars.ALOOK_AUTHZ_MAX_AGE_MS) > 0 ? Number(vars.ALOOK_AUTHZ_MAX_AGE_MS) : 30_000,");
   text = replaceOnce(text, "  async fetch(request: Request): Promise<Response> {\n    if (this.#error", `
   #alookAccessTimer: ReturnType<typeof setTimeout> | null = null;
   #alookWatchAccess(id: string | null): void {
@@ -147,7 +177,7 @@ function patchWorkerCore(text) {
     const alookId = request.headers.get('x-open-artifact-artifact') ?? (isRoomCall(request) ? new URL(request.url).searchParams.get('id') : null);
     if (this.#error`);
   text = replaceOnce(text, "      return handleRoomCall(this.#room, {", "      const response = await handleRoomCall(this.#room, {");
-  text = replaceOnce(text, "        refresh: (room, id) => host.refresh(room, id),", "        refresh: (room, id) => host.refresh(room, id),\n        warm: (id, userId, role) => host.warm(id, userId, role),");
+  text = replaceOnce(text, "        refresh: (room, id) => host.refresh(room, id),", "        refresh: (room, id) => host.refresh(room, id),\n        warm: (room, id, userId, role, registerOpaque) => host.warm(id, userId, role, registerOpaque ? (opaque, ref) => room.registerPageHost(opaque, ref) : undefined),");
   text = replaceOnce(text, "      }, request);\n    }\n    return this.#room.fetch(request);", "      }, request);\n      this.#alookWatchAccess(alookId);\n      return response;\n    }\n    const response = await this.#room.fetch(request);\n    this.#alookWatchAccess(alookId);\n    return response;");
   return text;
 }
@@ -160,8 +190,35 @@ patch("packages/host-cloudflare/src/worker.ts", (text) =>
 patchWorkerPrevious);
 
 patch("packages/host-cloudflare/src/room.ts", text => {
+  text = replaceOnce(text,
+    "import { dirname, join } from 'node:path';",
+    "import { dirname, join, resolve, sep } from 'node:path';");
+  text = replaceOnce(text,
+    "import { PAGE_HOSTS_TABLE, PAGE_TYPE, pageScaffold, pageTitleOf, RoomFrames, sqlPageHostIndex, type PageHostIndex, type RoomPages } from './frames.ts';",
+    "import { pageStaticMeta } from '@open-artifact/server-sdk/frame/core';\nimport { PAGE_HOSTS_TABLE, PAGE_TYPE, pageScaffold, pageTitleOf, RoomFrames, sqlPageHostIndex, type PageHostIndex, type RoomPages } from './frames.ts';");
   const signature = "  async importArtifact(bytes: Uint8Array, options: { id: string; limits?: ImportLimits }): Promise<{ type: string; title: string }> {";
   return replaceOnce(text, signature, `
+  registerPageHost(opaque: string, ref: PrincipalRef): void {
+    this.pageIndex ??= sqlPageHostIndex(this.state.storage.sql);
+    this.pageIndex.set(opaque, ref);
+  }
+
+  async alookMeta(): Promise<{ staticPage: boolean; ver: string }> {
+    const id = this.requireId();
+    await this.boot();
+    const root = this.rootOf(id);
+    if (!existsSync(root)) return { staticPage: false, ver: '' };
+    const guard = {
+      inside: (base: string, file: string) => {
+        const top = resolve(base);
+        const at = resolve(file);
+        return at === top || at.startsWith(top + sep);
+      },
+      real: (p: string) => resolve(p),
+    };
+    return pageStaticMeta(root, guard);
+  }
+
   private alookImport: Promise<{ type: string; title: string }> | null = null;
   async importArtifact(bytes: Uint8Array, options: { id: string; limits?: ImportLimits }): Promise<{ type: string; title: string }> {
     const prior = this.state.storage.sql.exec<{ value: string }>("SELECT value FROM oa_room_meta WHERE key = 'alook-import'").toArray()[0];
@@ -191,6 +248,12 @@ patch("packages/host-cloudflare/src/frames.ts", text => {
     "    return {\n      file: (name): FrameFile | null => {",
     "    return {\n      base: build.base,\n      file: (name): FrameFile | null => {");
   text = replaceOnce(text,
+    "  origins(artifactId: string): { shell: string; template: string; frameSrc: string; app: string };",
+    "  origins(artifactId: string): { shell: string; template: string; frameSrc: string; app: string; outer?: string[] };");
+  text = replaceOnce(text,
+    "        outer: [origins.app],",
+    "        outer: [...new Set([origins.app, ...(origins.outer ?? [])])],");
+  text = replaceOnce(text,
     "        core.onComments = () => this.#touchComments();",
     "        core.onComments = null;");
   return replaceOnce(text,
@@ -204,12 +267,12 @@ patch("packages/type-server/src/server.ts", text => {
   text = replaceOnce(text,
     "inside(resolve(editorDir(type), 'assets'), file)",
     "inside(resolve(options.assetsDir, 'editors/_shared/assets'), file)");
-  return replaceOnce(text,
+  text = replaceOnce(text,
     "      const page = withStableAssets(html, artifact.type);",
     `      const stable = withStableAssets(html, artifact.type);
-      let page = hosting?.appOrigin ? stable.replace(/(\\s(?:src|href)=["'])\\/_open-artifact\\/editors\\/_shared\\/assets\\//g, \`$1\${hosting.appOrigin}/_open-artifact/editors/_shared/assets/\`) : stable;
+      const isAlookPublicViewer = Boolean(hosting && who.role === 'viewer' && who.id.startsWith('alook_') && (() => { try { return Buffer.from(who.id.slice(6), 'base64url').toString('utf8').startsWith('public:'); } catch { return false; } })());
+      let page = (hosting?.appOrigin && !isAlookPublicViewer) ? stable.replace(/(\\s(?:src|href)=["'])\\/_open-artifact\\/editors\\/_shared\\/assets\\//g, \`$1\${hosting.appOrigin}/_open-artifact/editors/_shared/assets/\`) : stable;
       if (hosting) {
-        const isAlookPublicViewer = who.role === 'viewer' && who.id.startsWith('alook_') && (() => { try { return Buffer.from(who.id.slice(6), 'base64url').toString('utf8').startsWith('public:'); } catch { return false; } })();
         const stores = {
           ...(artifact.db ? { db: artifact.db.documents, comments: false } : {}),
           ...(artifact.history ? { history: true } : {}),
@@ -252,6 +315,9 @@ patch("packages/type-server/src/server.ts", text => {
         const directBridge = \`(function(){try{var p=new URLSearchParams(location.search);var t=p.get('theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;if(p.has('open_artifact_shell')||!window.parent||window.parent===window)return;var a=window.__OA_PRELOAD__.artifact;var notify=function(){try{window.parent.postMessage({openArtifact:'shell_hello',protocol:1,version:'direct',artifact:a.id,id:a.id,title:a.title,type:a.type},'*');window.parent.postMessage({openArtifact:'shell_ready',artifact:a.id},'*');}catch{}};window.addEventListener('message',function(e){if(e.source!==window.parent||!e.data||e.data.openArtifact!=='host_hello')return;var s=e.data.theme&&e.data.theme.scheme;if(s==='dark'||s==='light')document.documentElement.dataset.theme=s;});if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',notify,{once:true});else notify();}catch{}})();\`;
         page = page.replace('<head>', \`<head><script>window.__OA_PRELOAD__=\${preloadJson};\${directBridge}</script>\`);
       }`);
+  return replaceOnce(text,
+    "      const pageHeaders: Record<string, string> = { 'content-security-policy': `${pageAncestors ? `frame-ancestors ${pageAncestors}; ` : ''}object-src 'none'` };",
+    "      const pageHeaders: Record<string, string> = { 'content-security-policy': `${pageAncestors ? `frame-ancestors ${pageAncestors}; ` : ''}object-src 'none'`, ...(isAlookPublicViewer ? { 'x-alook-public': '1' } : {}) };");
 });
 patch("packages/host-cloudflare/src/fs/assets.ts", text => {
   text = replaceOnce(text,
@@ -302,13 +368,36 @@ patch("packages/host-cloudflare/src/fs/assets.ts", text => {
 patch("packages/host-cloudflare/src/room-calls.ts", text => {
   text = replaceOnce(text,
     "  refresh(room: ArtifactRoom, artifactId: string): Promise<{ dropped: number }>;",
-    "  refresh(room: ArtifactRoom, artifactId: string): Promise<{ dropped: number }>;\n  warm?(artifactId: string, userId: string, role: 'editor' | 'viewer'): Promise<void>;");
+    "  refresh(room: ArtifactRoom, artifactId: string): Promise<{ dropped: number }>;\n  warm?(room: ArtifactRoom, artifactId: string, userId: string, role: 'editor' | 'viewer', registerOpaque?: boolean): Promise<{ opaque?: string } | void>;");
   text = replaceOnce(text,
     "      case 'refresh':\n        await room.ready(id);\n        return Response.json(await host.refresh(room, id));",
-    "      case 'refresh':\n        await room.ready(id);\n        return Response.json(await host.refresh(room, id));\n      case 'warm': {\n        await room.ready(id);\n        const body = (await request.json().catch(() => null)) as { userId?: unknown; role?: unknown } | null;\n        if (typeof body?.userId === 'string' && (body.role === 'editor' || body.role === 'viewer')) {\n          await host.warm?.(id, body.userId, body.role);\n        }\n        return Response.json({ ok: true });\n      }");
+    `      case 'refresh':
+        await room.ready(id);
+        return Response.json(await host.refresh(room, id));
+      case 'alookMeta':
+        await room.ready(id);
+        return Response.json(await room.alookMeta());
+      case 'warm': {
+        await room.ready(id);
+        const body = (await request.json().catch(() => null)) as { userId?: unknown; role?: unknown; registerOpaque?: unknown; includeMeta?: unknown } | null;
+        let warmed: { opaque?: string } | void;
+        if (typeof body?.userId === 'string' && (body.role === 'editor' || body.role === 'viewer')) {
+          warmed = await host.warm?.(room, id, body.userId, body.role, body.registerOpaque === true);
+        }
+        const meta = body?.includeMeta === true ? await room.alookMeta() : undefined;
+        return Response.json({ ok: true, ...(warmed && typeof warmed === 'object' ? warmed : {}), ...(meta ? { staticPage: meta.staticPage, ver: meta.ver } : {}) });
+      }`);
   return replaceOnce(text,
     "  async refresh(): Promise<{ dropped: number }> {\n    return (await this.call('refresh', { method: 'POST' })).json() as Promise<{ dropped: number }>;\n  }",
-    "  async refresh(): Promise<{ dropped: number }> {\n    return (await this.call('refresh', { method: 'POST' })).json() as Promise<{ dropped: number }>;\n  }\n  async warm(userId: string, role: 'editor' | 'viewer'): Promise<void> {\n    await (await this.call('warm', { method: 'POST', json: { userId, role } })).body?.cancel();\n  }");
+    `  async refresh(): Promise<{ dropped: number }> {
+    return (await this.call('refresh', { method: 'POST' })).json() as Promise<{ dropped: number }>;
+  }
+  async alookMeta(): Promise<{ staticPage: boolean; ver: string }> {
+    return (await this.call('alookMeta', { method: 'POST' })).json() as Promise<{ staticPage: boolean; ver: string }>;
+  }
+  async warm(userId: string, role: 'editor' | 'viewer', options?: { registerOpaque?: boolean; includeMeta?: boolean }): Promise<{ ok: boolean; opaque?: string; staticPage?: boolean; ver?: string }> {
+    return (await this.call('warm', { method: 'POST', json: { userId, role, registerOpaque: options?.registerOpaque === true, includeMeta: options?.includeMeta === true } })).json() as Promise<{ ok: boolean; opaque?: string; staticPage?: boolean; ver?: string }>;
+  }`);
 });
 patch("packages/host-cloudflare/src/room-host.ts", text => {
   text = replaceOnce(text, "export const ACCESS_MAX_AGE_MS = 2_000;", "export const ACCESS_MAX_AGE_MS = 30_000;");
@@ -391,13 +480,19 @@ patch("packages/host-cloudflare/src/room-host.ts", text => {
         return [];
       },`);
   text = replaceOnce(text,
+    "  pages?: { types: RoomFrameTypes; network: PageNetwork };",
+    "  pages?: { types: RoomFrameTypes; network: PageNetwork };\n  alookEmbedOrigins?: string[];");
+  text = replaceOnce(text,
+    "      origins: (id) => ({ shell: contentOriginOf(config, id), template: pageOriginOf(config, id, 'a'.repeat(24)), frameSrc: pageHostSource(config), app: appOrigin }),",
+    "      origins: (id) => ({ shell: contentOriginOf(config, id), template: pageOriginOf(config, id, 'a'.repeat(24)), frameSrc: pageHostSource(config), app: appOrigin, ...(options.alookEmbedOrigins?.length ? { outer: options.alookEmbedOrigins } : {}) }),");
+  text = replaceOnce(text,
     "  refresh(room: RoomConnections, artifactId: string): Promise<{ dropped: number }>;",
-    "  refresh(room: RoomConnections, artifactId: string): Promise<{ dropped: number }>;\n  warm(artifactId: string, userId: string, role: ArtifactRole): Promise<void>;");
+    "  refresh(room: RoomConnections, artifactId: string): Promise<{ dropped: number }>;\n  warm(artifactId: string, userId: string, role: ArtifactRole, registerPageHost?: (opaque: string, ref: PrincipalRef) => void): Promise<{ opaque?: string } | void>;");
   text = replaceOnce(text,
 `    invalidate,
     async refresh(room, id) {`,
 `    invalidate,
-    async warm(id, userId, role) {
+    async warm(id, userId, role, registerPageHost) {
       const [artifact, stamp, user] = await Promise.all([
         catalog.getArtifact(id),
         catalog.accessStamp(),
@@ -409,6 +504,11 @@ patch("packages/host-cloudflare/src/room-host.ts", text => {
       access.prime(id, ref, role, artifact, stamp.epoch, principal, stamp.generation);
       const key = \`\${id}\\n\${refKey(ref)}\`;
       memo.set(key, { value: { role, principal, artifact, epoch: stamp.epoch }, until: now().getTime() + maxAgeMs });
+      if (registerPageHost && artifact.type === 'page' && pageHostFits(id)) {
+        const opaque = await pageHostOpaque(config.signingKeys, id, ref, stamp.epoch);
+        registerPageHost(opaque, ref);
+        return { opaque };
+      }
     },
     async refresh(room, id) {`);
   return replaceOnce(text,
@@ -1160,8 +1260,122 @@ patch("packages/server-sdk/src/frame/core.ts", text => {
     "import { randomBytes } from 'node:crypto';",
     "import { createHash, randomBytes } from 'node:crypto';");
   text = replaceOnce(text,
-    "`<script src=\"${RUNTIME_SRC}\"></script>`;",
-    "`<script src=\"${this.env.client.base ? `${this.env.client.base}runtime.js` : RUNTIME_SRC}\"></script>`;");
+    "export function pageDeclaration(root: string): Declaration {",
+    `export function pageStaticMeta(root: string, guard: FrameEnv['guard']): { staticPage: boolean; ver: string } {
+  const decl = pageDeclaration(root);
+  const caps = Object.keys(decl.capabilities ?? {});
+  let hasIndex = false;
+  try { hasIndex = statSync(join(root, 'index.html')).isFile(); } catch { hasIndex = false; }
+  const ver = new FileStore(root, { ownIndex: true, guard }).manifest().ver;
+  return { staticPage: hasIndex && caps.length === 0, ver };
+}
+
+export function pageDeclaration(root: string): Declaration {`);
+  text = replaceOnce(text,
+    `    if (rel === '' || rel === 'index.html') {
+      if (!this.loadedByShell(req)) return deny(403, 'This page opens inside its Open Artifact page.');
+      return this.sendIndex(req, reader);
+    }`,
+    `    if (rel === '' || rel === 'index.html') {
+      if (!this.loadedByShell(req)) return deny(403, 'This page opens inside its Open Artifact page.');
+      if (m[1]! !== this.ver) return { status: 302, headers: { Location: \`/_f/\${this.ver}/\${url.search}\`, 'Cache-Control': 'no-store' }, body: null };
+      return this.sendIndex(req, reader);
+    }`);
+  text = replaceOnce(text,
+    "    return this.sendStored(req, file, contentTypeOf(file));",
+    `    const isPublic = this.isPublicReader(reader);
+    const immutable = m[1]! === this.ver;
+    return this.sendStored(req, file, contentTypeOf(file), immutable, immutable ? {
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      ...(isPublic ? { 'X-Alook-Public': '1' } : {}),
+    } : {});`);
+  text = replaceOnce(text,
+    `  private loadedByShell(req: FrameRequest): boolean {
+    const dest = req.headers['sec-fetch-dest'];
+    const site = req.headers['sec-fetch-site'];
+    if (dest === 'document' || site === 'same-origin') return true;
+    const referer = req.headers.referer;
+    if (!referer) return dest === undefined && site === undefined;
+    try {
+      return this.shellOrigins.has(new URL(referer).origin);
+    } catch {
+      return false;
+    }
+  }`,
+    `  private isStaticDirect(): boolean {
+    return this.pageMode && Object.keys(this.declaration.capabilities ?? {}).length === 0;
+  }
+
+  private isPublicReader(reader: FrameViewer): boolean {
+    if (!reader?.id?.startsWith('alook_')) return false;
+    try {
+      return Buffer.from(reader.id.slice(6), 'base64url').toString('utf8').startsWith('public:');
+    } catch {
+      return false;
+    }
+  }
+
+  private loadedByShell(req: FrameRequest): boolean {
+    const dest = req.headers['sec-fetch-dest'];
+    const site = req.headers['sec-fetch-site'];
+    if (dest === 'document' || site === 'same-origin') return true;
+    const referer = req.headers.referer;
+    if (!referer) return dest === undefined && site === undefined;
+    try {
+      const refOrigin = new URL(referer).origin;
+      if (this.shellOrigins.has(refOrigin)) return true;
+      if (this.isStaticDirect() && this.env.origins.outer?.includes(refOrigin)) return true;
+      return false;
+    } catch {
+      return false;
+    }
+  }`);
+  text = replaceOnce(text,
+    `    const safe = (v: unknown): string => JSON.stringify(v).replace(/[<\\u2028\\u2029]/g, (c) => \`\\\\u\${c.charCodeAt(0).toString(16).padStart(4, '0')}\`);
+    const inject =
+      \`<script>window.__FRAME_PREAMBLE=\${safe({ origins: [this.shellOrigin] })};window.__OPEN_ARTIFACT_FRAME=\${safe(boot)};</script>\` +
+      \`<script src="\${RUNTIME_SRC}"></script>\`;
+    const head = /<head\\b[^>]*>/i.exec(html);
+    const out = head ? html.slice(0, head.index + head[0].length) + inject + html.slice(head.index + head[0].length) : inject + html;
+    const body = Buffer.from(out, 'utf8');
+    return {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Length': body.length,
+        'Cache-Control': 'no-store',
+        // No frame-ancestors: who framed it is checked when it is asked for (loadedByShell).
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+      },
+      body: req.method === 'HEAD' ? null : body,
+    };`,
+    `    const staticDirect = this.isStaticDirect();
+    const isPublic = this.isPublicReader(reader);
+    const safe = (v: unknown): string => JSON.stringify(v).replace(/[<\\u2028\\u2029]/g, (c) => \`\\\\u\${c.charCodeAt(0).toString(16).padStart(4, '0')}\`);
+    const out = staticDirect
+      ? html
+      : (() => {
+          const inject =
+            \`<script>window.__FRAME_PREAMBLE=\${safe({ origins: [this.shellOrigin] })};window.__OPEN_ARTIFACT_FRAME=\${safe(boot)};</script>\` +
+            \`<script src="\${this.env.client.base ? \`\${this.env.client.base}runtime.js\` : RUNTIME_SRC}"></script>\`;
+          const head = /<head\\b[^>]*>/i.exec(html);
+          return head ? html.slice(0, head.index + head[0].length) + inject + html.slice(head.index + head[0].length) : inject + html;
+        })();
+    const body = Buffer.from(out, 'utf8');
+    return {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Length': body.length,
+        'Cache-Control': 'no-store',
+        ...(staticDirect ? { 'X-Alook-Direct-Static': '1' } : {}),
+        ...(isPublic ? { 'X-Alook-Public': '1' } : {}),
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+      },
+      body: req.method === 'HEAD' ? null : body,
+    };`);
   return replaceOnce(text,
 `    if (name === 'shell.html') {
       return sendFile(req, this.env.client.file(name), 'text/html; charset=utf-8', false, {
@@ -1451,6 +1665,8 @@ patch("deploy/cloudflare/build.mjs", (text) => {
   return replaceOnce(text,
     "    '/_open-artifact/frame/*',",
     [
+      "    '/alook.svg',",
+      "    '  Cache-Control: public, max-age=86400',",
       "    '/_open-artifact/editors/_shared/assets/*',",
       "    '  Cache-Control: public, max-age=31536000, immutable',",
       "    '  Access-Control-Allow-Origin: *',",
@@ -1479,3 +1695,4 @@ run("node", ["build.mjs"], resolve(upstream, "deploy/cloudflare"), {
 });
 
 copyFileSync(resolve(here, "LICENSE.open-artifact"), resolve(here, "dist/assets/LICENSE.open-artifact.txt"));
+copyFileSync(resolve(here, "../web/public/alook.svg"), resolve(here, "dist/assets/alook.svg"));

@@ -15,6 +15,8 @@ interface SmokeInput {
   pageDirectUrl: string
   pageContentOrigin: string
   pageArtifactId: string
+  staticPublicShareUrl?: string
+  privateStaticDirectUrl?: string
   fallbackOpenAction: string
   fallbackOpenAssertion: string
   fallbackEmbedUrl: string
@@ -86,6 +88,16 @@ const server = createServer(async (req, res) => {
       await writeWebResponse(res, response)
       return
     }
+    if (pathname === "/in-app-private-static-ok" && input.privateStaticDirectUrl) {
+      res.setHeader("content-type", "text/html; charset=utf-8")
+      res.end(`<!doctype html><html><body><iframe data-testid="in-app-frame" src="${input.privateStaticDirectUrl}" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox" referrerpolicy="strict-origin" style="width:100%;height:100vh;border:0"></iframe></body></html>`)
+      return
+    }
+    if (pathname === "/in-app-private-static-no-referrer" && input.privateStaticDirectUrl) {
+      res.setHeader("content-type", "text/html; charset=utf-8")
+      res.end(`<!doctype html><html><body><iframe data-testid="in-app-frame" src="${input.privateStaticDirectUrl}" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" style="width:100%;height:100vh;border:0"></iframe></body></html>`)
+      return
+    }
     res.statusCode = 404
     res.end("Not found")
   } catch (error) {
@@ -127,14 +139,16 @@ try {
     const optionsReqs = requests.filter((r) => r.method === "OPTIONS")
     const apiReqs = requests.filter((r) => r.url.includes("/_api/"))
     const shellReqs = requests.filter((r) => r.url.includes("/alook/open/") || r.url.includes("/alook/session") || r.url.includes("/a/art_"))
+    const appOriginReqs = requests.filter((r) => r.url.startsWith(`${input.app}/`))
     assert.deepEqual(consoleErrors, [], `docs console errors: ${consoleErrors.join("; ")}`)
     assert.deepEqual(pageErrors, [], `docs page errors: ${pageErrors.join("; ")}`)
     assert.deepEqual(badResponses, [], `docs HTTP >= 400: ${badResponses.join("; ")}`)
     assert.deepEqual(optionsReqs, [], `docs must emit 0 OPTIONS preflights: ${JSON.stringify(optionsReqs)}`)
     assert.deepEqual(apiReqs, [], `public docs zero-Shell preload must emit 0 _api/* HTTP fetches: ${JSON.stringify(apiReqs)}`)
     assert.deepEqual(shellReqs, [], `public docs direct embed must skip outer Shell: ${JSON.stringify(shellReqs)}`)
+    assert.deepEqual(appOriginReqs, [], `public docs must load shared assets same-origin with 0 page.alook.ai requests: ${JSON.stringify(appOriginReqs)}`)
     await context.close()
-    console.log("Real Chromium public docs zero-Shell direct embed (0 errors, 0 OPTIONS, 0 _api/* fetches): PASS")
+    console.log("Real Chromium public docs zero-Shell direct embed (0 errors, 0 OPTIONS, 0 _api/*, 0 page.alook.ai fetches): PASS")
   }
 
   // 2. Public type:page zero-Shell direct embed: renders inside nested --<opaque> sandbox iframe with 0 CSP/frame-ancestors errors.
@@ -179,7 +193,96 @@ try {
     assert.deepEqual(commentAssets, [], `type:page must not load dead comments assets: ${JSON.stringify(commentAssets)}`)
     assert.deepEqual(frameSessionReqs, [], `type:page must inline __FRAME_SESSION without fetching api/frame/session: ${JSON.stringify(frameSessionReqs)}`)
     await context.close()
-    console.log("Real Chromium public type:page direct embed + nested --<opaque> sandbox (0 CSP errors, 0 comments/session fetches): PASS")
+    console.log("Real Chromium public capability type:page direct embed + nested --<opaque> sandbox (0 CSP errors, 0 comments/session fetches): PASS")
+  }
+
+  // 2b. Public static type:page via alook.page apex on alook-page-host: 1 single iframe straight to --<opaque>/_f/<ver>/ (0 shell.html, 0 shell.js, 0 runtime.js).
+  if (input.staticPublicShareUrl) {
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    const consoleErrors: string[] = []
+    const pageErrors: string[] = []
+    const badResponses: string[] = []
+    const requests: Array<{ method: string; url: string }> = []
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text())
+    })
+    page.on("pageerror", (err) => pageErrors.push(err.message))
+    page.on("request", (req) => requests.push({ method: req.method(), url: req.url() }))
+    page.on("response", (res) => {
+      if (res.status() >= 400) badResponses.push(`${res.status()} ${res.url()}`)
+    })
+
+    await page.goto(input.staticPublicShareUrl, { waitUntil: "domcontentloaded" })
+    const staticFrame = page.frameLocator('[data-testid="public-page-frame"]')
+    await staticFrame.locator("#static-body").waitFor({ state: "visible", timeout: 15_000 })
+    const bodyText = await staticFrame.locator("#static-body").textContent()
+    assert.equal(bodyText, "Zero-hop static sandbox v1.")
+    const computedColor = await staticFrame.locator("body").evaluate((el) => getComputedStyle(el).color)
+    assert.equal(computedColor, "rgb(17, 24, 39)", "Static direct page must load versioned style.css")
+    await page.locator('[data-testid="public-page-loading"]').waitFor({ state: "hidden", timeout: 10_000 })
+
+    const childFrames = page.frames().filter((f) => f !== page.mainFrame())
+    assert.equal(childFrames.length, 1, `Static type:page must render in 1 single sandbox iframe (no nested shell frame), got ${JSON.stringify(childFrames.map((f) => f.url()))}`)
+    assert.match(childFrames[0]!.url(), /--[a-z2-7]{24}\..*\/_f\/[^/]+\/$/)
+    const shellOrRuntimeReqs = requests.filter((r) =>
+      r.url.includes("/page/")
+      || r.url.includes("shell.js")
+      || r.url.includes("runtime.js")
+      || r.url.includes("api/frame/session"),
+    )
+    assert.deepEqual(consoleErrors, [], `static type:page console errors: ${consoleErrors.join("; ")}`)
+    assert.deepEqual(pageErrors, [], `static type:page page errors: ${pageErrors.join("; ")}`)
+    assert.deepEqual(badResponses, [], `static type:page HTTP >= 400: ${badResponses.join("; ")}`)
+    assert.deepEqual(shellOrRuntimeReqs, [], `static type:page must skip Frame Shell & runtime.js: ${JSON.stringify(shellOrRuntimeReqs)}`)
+    await context.close()
+    console.log("Real Chromium public static type:page via alook.page apex (1 single --<opaque> iframe, 0 shell/runtime fetches, CSS applied): PASS")
+  }
+
+  // 2c. Real Chromium cross-origin in-app embed (OpenArtifactSheet) of private static type:page:
+  //     positive control with referrerpolicy="strict-origin" -> 200 OK & rendered;
+  //     negative control with referrerpolicy="no-referrer" -> 403 Forbidden.
+  if (input.privateStaticDirectUrl) {
+    {
+      const context = await browser.newContext()
+      const page = await context.newPage()
+      const consoleErrors: string[] = []
+      const pageErrors: string[] = []
+      const badResponses: string[] = []
+      let frameStatus: number | null = null
+      page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text())
+      })
+      page.on("pageerror", (err) => pageErrors.push(err.message))
+      page.on("response", (res) => {
+        if (res.url() === input.privateStaticDirectUrl) frameStatus = res.status()
+        if (res.status() >= 400) badResponses.push(`${res.status()} ${res.url()}`)
+      })
+      await page.goto(`${parentOrigin}/in-app-private-static-ok`, { waitUntil: "domcontentloaded" })
+      const frame = page.frameLocator('[data-testid="in-app-frame"]')
+      await frame.locator("#static-body").waitFor({ state: "visible", timeout: 15_000 })
+      assert.equal(await frame.locator("#static-body").textContent(), "Zero-hop static sandbox v1.")
+      assert.equal(await frame.locator("body").evaluate((el) => getComputedStyle(el).color), "rgb(17, 24, 39)")
+      assert.equal(frameStatus, 200, `In-app strict-origin static type:page must return 200, got ${String(frameStatus)}`)
+      assert.deepEqual(consoleErrors, [], `in-app static type:page console errors: ${consoleErrors.join("; ")}`)
+      assert.deepEqual(pageErrors, [], `in-app static type:page page errors: ${pageErrors.join("; ")}`)
+      assert.deepEqual(badResponses, [], `in-app static type:page HTTP >= 400: ${badResponses.join("; ")}`)
+      await context.close()
+    }
+    {
+      const context = await browser.newContext()
+      const page = await context.newPage()
+      let noReferrerStatus: number | null = null
+      page.on("response", (res) => {
+        if (res.url() === input.privateStaticDirectUrl) noReferrerStatus = res.status()
+      })
+      await page.goto(`${parentOrigin}/in-app-private-static-no-referrer`, { waitUntil: "load" })
+      assert.equal(noReferrerStatus, 403, `In-app no-referrer static type:page must be rejected with 403, got ${String(noReferrerStatus)}`)
+      const rendered = await page.frameLocator('[data-testid="in-app-frame"]').locator("#static-body").count()
+      assert.equal(rendered, 0, "403 no-referrer iframe must not render page body")
+      await context.close()
+    }
+    console.log("Real Chromium in-app cross-origin private static type:page (strict-origin=200 rendered, no-referrer=403 blocked): PASS")
   }
 
   // 3. Cross-origin fallback POST /alook/open/:id via real renderPublicPageResponse: verifies Referrer-Policy sends real Origin (not null) -> 200 & renders.

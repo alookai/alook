@@ -2,13 +2,147 @@ import { Buffer } from "node:buffer";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { filterAlookActions, validateAlookActionCall } from "./actions.mjs";
 import { alookUserId, alookWebFetch } from "./plugin.mjs";
+import { renderPublicSharePageResponse, renderPublicShareUnavailableResponse } from "./public-shell.mjs";
 
 const artifactIdPattern = /^art_[a-z0-9]{10,40}$/;
 const shellPathPattern = /^\/a\/art_[a-z0-9]{10,40}$/;
+const publicShareTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const openAssertionNoncePattern = /^[A-Za-z0-9_-]{16,64}$/;
 const OPEN_ASSERTION_MAX_TTL_MS = 120_000;
+const USER_CACHE_TTL_MS = 300_000;
+const USER_CACHE_MAX = 5_000;
+const PUBLIC_EDGE_CACHE_TTL_S = 15;
+const PLUGIN_KV_ID = "alook";
 const usedAssertionNonces = new Map();
+const userCache = new Map();
+const registeredOpaques = new Set();
+const cachedPublicUrlsByArtifact = new Map();
 const privateHeaders = { "cache-control": "private, no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
+
+export function resetHostMemoForTests() {
+  usedAssertionNonces.clear();
+  userCache.clear();
+  registeredOpaques.clear();
+  cachedPublicUrlsByArtifact.clear();
+}
+
+function getEdgeCache() {
+  return typeof caches !== "undefined" && caches && caches.default ? caches.default : null;
+}
+
+function artifactIdFromContentHostname(hostname) {
+  if (typeof hostname !== "string" || !hostname) return null;
+  const label = hostname.split(".")[0]?.toLowerCase() ?? "";
+  const base = label.includes("--") ? label.slice(0, label.indexOf("--")) : label;
+  if (!base.startsWith("art-")) return null;
+  const id = `art_${base.slice(4)}`;
+  return artifactIdPattern.test(id) ? id : null;
+}
+
+function publicShareHostFromEnv(env) {
+  const raw = typeof env?.ALOOK_PUBLIC_SHARE_ORIGIN === "string" ? env.ALOOK_PUBLIC_SHARE_ORIGIN.trim() : "";
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function recordPublicCacheUrl(artifactId, cacheUrl) {
+  if (!artifactId || !cacheUrl) return;
+  let set = cachedPublicUrlsByArtifact.get(artifactId);
+  if (!set) {
+    if (cachedPublicUrlsByArtifact.size >= 2_000) {
+      cachedPublicUrlsByArtifact.delete(cachedPublicUrlsByArtifact.keys().next().value);
+    }
+    set = new Set();
+    cachedPublicUrlsByArtifact.set(artifactId, set);
+  }
+  if (set.size >= 64) set.delete(set.values().next().value);
+  set.add(cacheUrl);
+}
+
+async function purgeArtifactPublicCache(artifactId, extraUrls = []) {
+  const cache = getEdgeCache();
+  const urls = new Set(extraUrls.filter((u) => typeof u === "string" && u.length > 0));
+  const tracked = cachedPublicUrlsByArtifact.get(artifactId);
+  if (tracked) {
+    for (const u of tracked) urls.add(u);
+    cachedPublicUrlsByArtifact.delete(artifactId);
+  }
+  for (const key of [...registeredOpaques]) {
+    if (key.startsWith(`${artifactId}:`)) registeredOpaques.delete(key);
+  }
+  if (!cache || urls.size === 0) return;
+  await Promise.all([...urls].map((u) => cache.delete(u).catch(() => false)));
+}
+
+function isAllowedDirectFrameRequest(request, origins, selfOrigin) {
+  const dest = request.headers.get("sec-fetch-dest");
+  const site = request.headers.get("sec-fetch-site");
+  if (dest === "document" || site === "same-origin") return true;
+  const referer = request.headers.get("referer");
+  if (!referer) return dest === null && site === null;
+  try {
+    const refOrigin = new URL(referer).origin;
+    if (refOrigin === selfOrigin) return true;
+    return origins.includes(refOrigin);
+  } catch {
+    return false;
+  }
+}
+
+async function kvGet(catalog, key) {
+  if (!catalog?.driver?.get) return null;
+  try {
+    const row = await catalog.driver.get(
+      "SELECT value FROM plugin_kv WHERE plugin_id = ? AND key = ?",
+      [PLUGIN_KV_ID, key],
+    );
+    return row && typeof row.value === "string" ? JSON.parse(row.value) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function kvSet(catalog, key, value) {
+  if (!catalog?.driver?.run) return;
+  try {
+    await catalog.driver.run(
+      "INSERT OR REPLACE INTO plugin_kv (plugin_id, key, value, expires_at) VALUES (?, ?, ?, NULL)",
+      [PLUGIN_KV_ID, key, JSON.stringify(value)],
+    );
+  } catch { /* best-effort metadata cache */ }
+}
+
+async function kvDelete(catalog, key) {
+  if (!catalog?.driver?.run) return;
+  try {
+    await catalog.driver.run(
+      "DELETE FROM plugin_kv WHERE plugin_id = ? AND key = ?",
+      [PLUGIN_KV_ID, key],
+    );
+  } catch { /* best-effort cleanup */ }
+}
+
+function publicShareTokenHash(token) {
+  return createHash("sha256").update(token).digest("hex").slice(0, 24);
+}
+
+function isPublicSubject(subject) {
+  return typeof subject === "string" && subject.startsWith("public:");
+}
+
+function makeEdgeResponse(body, response, cacheControl, extraHeaders = {}) {
+  const headers = new Headers(response.headers);
+  headers.set("cache-control", cacheControl);
+  headers.delete("set-cookie");
+  headers.delete("vary");
+  for (const [k, v] of Object.entries(extraHeaders)) headers.set(k, v);
+  return new Response(body, { status: response.status, statusText: response.statusText, headers });
+}
 
 export function verifyOpenAssertion(token, secret, expectedOrigin, expectedArtifactId, nowMs = Date.now()) {
   if (typeof token !== "string" || token.length < 20 || token.length > 2048) return null;
@@ -107,26 +241,42 @@ export function embedOrigins(value) {
   }))];
 }
 
-export function allowContentEmbedding(response, appOrigin, origins, hostname = "") {
+export function allowContentEmbedding(response, appOrigin, origins, hostname = "", options = {}) {
+  const isStaticDirect = options.isStaticDirect === true || response.headers.get("x-alook-direct-static") === "1";
+  const hasInternalHeaders = response.headers.has("x-alook-direct-static") || response.headers.has("x-alook-public");
   const csp = response.headers.get("content-security-policy");
-  if (!csp) return response;
-  let changed = false;
+  if (!csp) {
+    if (!hasInternalHeaders && !isStaticDirect) return response;
+    const headers = new Headers(response.headers);
+    headers.delete("x-alook-direct-static");
+    headers.delete("x-alook-public");
+    if (isStaticDirect && response.headers.get("content-type")?.includes("text/html")) {
+      headers.set("content-security-policy", `frame-ancestors ${origins.join(" ")}`);
+    }
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+  let changed = hasInternalHeaders;
   let hasFrameAncestors = false;
   const directives = csp.split(";").map((value) => value.trim()).filter(Boolean).map((directive) => {
     if (!/^frame-ancestors\s+/i.test(directive)) return directive;
     hasFrameAncestors = true;
     const tokens = directive.split(/\s+/).slice(1);
-    if (!tokens.includes(appOrigin)) return directive;
+    if (!tokens.includes(appOrigin) && !isStaticDirect) return directive;
     changed = true;
     return `frame-ancestors ${[...new Set([...tokens, ...origins])].join(" ")}`;
   });
   const isOpaquePageHost = typeof hostname === "string" && hostname.split(".")[0].includes("--");
-  if (!hasFrameAncestors && !isOpaquePageHost && response.headers.get("content-type")?.includes("text/html") && directives.some((d) => /^frame-src\s+/i.test(d))) {
+  if (!hasFrameAncestors && isStaticDirect && response.headers.get("content-type")?.includes("text/html")) {
+    directives.push(`frame-ancestors ${origins.join(" ")}`);
+    changed = true;
+  } else if (!hasFrameAncestors && !isOpaquePageHost && response.headers.get("content-type")?.includes("text/html") && directives.some((d) => /^frame-src\s+/i.test(d))) {
     directives.push(`frame-ancestors ${[...new Set([appOrigin, ...origins])].join(" ")}`);
     changed = true;
   }
   if (!changed) return response;
   const headers = new Headers(response.headers);
+  headers.delete("x-alook-direct-static");
+  headers.delete("x-alook-public");
   headers.set("content-security-policy", directives.join("; "));
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
@@ -192,14 +342,210 @@ function webFetch(env, path, body) {
 
 async function ensureUser(catalog, subject, name) {
   const id = alookUserId(subject);
+  const now = Date.now();
+  const cached = userCache.get(id);
+  if (cached && cached.until > now && cached.user.name === name && !cached.user.disabledAt) {
+    return cached.user;
+  }
   let user = await catalog.getUser(id);
   if (!user) {
     try { user = await catalog.createUser({ id, name, siteRole: "member" }); }
     catch (error) { user = await catalog.getUser(id); if (!user) throw error; }
   }
-  if (user.disabledAt) throw Object.assign(new Error("Page account disabled"), { status: 403 });
+  if (user.disabledAt) {
+    userCache.delete(id);
+    throw Object.assign(new Error("Page account disabled"), { status: 403 });
+  }
   if (user.name !== name) user = await catalog.updateUser(id, { name });
+  if (userCache.size >= USER_CACHE_MAX) userCache.delete(userCache.keys().next().value);
+  userCache.set(id, { user, until: now + USER_CACHE_TTL_MS });
   return user;
+}
+
+async function resolveStaticMeta(site, catalog, artifact, userId, role) {
+  const stored = await kvGet(catalog, `meta:${artifact.id}`);
+  if (stored && typeof stored.rev === "number" && (artifact.type !== "page" || typeof stored.staticPage === "boolean")) {
+    return stored;
+  }
+  if (artifact.type !== "page") {
+    const meta = { staticPage: false, ver: "", rev: 1 };
+    await kvSet(catalog, `meta:${artifact.id}`, meta);
+    return meta;
+  }
+  const room = site.room?.(artifact.id);
+  if (!room?.warm) return { staticPage: false, ver: "", rev: 1 };
+  const warmed = await room.warm(userId, role, { registerOpaque: true, includeMeta: true }).catch(() => null);
+  if (!warmed || typeof warmed.staticPage !== "boolean") return { staticPage: false, ver: "", rev: 1 };
+  if (warmed.opaque) registeredOpaques.add(`${artifact.id}:${warmed.opaque}`);
+  const meta = { staticPage: warmed.staticPage, ver: typeof warmed.ver === "string" ? warmed.ver : "", rev: 1 };
+  await kvSet(catalog, `meta:${artifact.id}`, meta);
+  return meta;
+}
+
+async function mintDirectForSubject(site, catalog, ctx, input) {
+  const [user, artifact] = await Promise.all([
+    ensureUser(catalog, input.subject, input.name),
+    catalog.getArtifact(input.artifactId),
+  ]);
+  if (!artifact || artifact.trashedAt !== null) return null;
+  const principal = { kind: "user", id: user.id, name: user.name, siteRole: user.siteRole ?? "member" };
+  const isPublic = input.isPublic === true || isPublicSubject(input.subject);
+  const meta = await resolveStaticMeta(site, catalog, artifact, user.id, input.role);
+  const minted = await site.mintDirectPageUrl(ctx, {
+    artifact,
+    principal,
+    role: input.role,
+    staticDirectMeta: meta,
+    isPublic,
+  });
+  const room = site.room?.(artifact.id);
+  if (room?.warm) {
+    const needsOpaqueSync = minted.staticDirect && minted.opaque && !registeredOpaques.has(`${artifact.id}:${minted.opaque}`);
+    if (needsOpaqueSync) {
+      await room.warm(user.id, input.role, { registerOpaque: true }).catch(() => {});
+      registeredOpaques.add(`${artifact.id}:${minted.opaque}`);
+    } else {
+      const warm = room.warm(user.id, input.role, { registerOpaque: Boolean(minted.staticDirect) })
+        .then((res) => { if (res?.opaque) registeredOpaques.add(`${artifact.id}:${res.opaque}`); })
+        .catch(() => {});
+      if (ctx?.waitUntil) ctx.waitUntil(warm);
+    }
+  }
+  return {
+    directUrl: minted.directUrl,
+    contentOrigin: minted.contentOrigin,
+    artifactId: artifact.id,
+    type: artifact.type,
+    staticDirect: Boolean(minted.staticDirect),
+    contentVersion: minted.contentVersion || "",
+  };
+}
+
+async function handlePublicShareHostRequest(request, url, env, ctx, site) {
+  if (request.method === "GET" && url.pathname === "/robots.txt") {
+    return new Response("User-agent: *\nDisallow: /\n", {
+      status: 200,
+      headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=86400" },
+    });
+  }
+  if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/favicon.ico") {
+    return new Response(null, {
+      status: 204,
+      headers: { "cache-control": "public, max-age=86400" },
+    });
+  }
+  if ((request.method === "GET" || request.method === "HEAD") && url.pathname === "/alook.svg" && env.ASSETS) {
+    const asset = await env.ASSETS.fetch(request);
+    if (asset.status !== 404) return asset;
+  }
+  const viewerTokenMatch = /^\/api\/public\/pages\/([A-Za-z0-9_-]{43})\/viewer-token$/.exec(url.pathname);
+  if (viewerTokenMatch && request.method === "POST") {
+    const token = viewerTokenMatch[1];
+    const tokenHash = publicShareTokenHash(token);
+    const catalog = await site.ready();
+    let pub = await kvGet(catalog, `pub:${tokenHash}`);
+    if (!pub) {
+      const resolved = await webFetch(env, "/api/community/pages/public-resolve", { token });
+      if (resolved.status === 404) return json({ error: "Page not found" }, 404);
+      if (!resolved.ok) return json({ error: "Page host unavailable" }, 503);
+      const data = await bodyJson(resolved);
+      if (!data?.artifactId || data.publicTokenHash !== tokenHash) return json({ error: "Page not found" }, 404);
+      pub = { artifactId: data.artifactId, title: String(data.title ?? "Alook Page"), type: String(data.type ?? "page"), tokenHash };
+      await Promise.all([
+        kvSet(catalog, `pub:${tokenHash}`, pub),
+        kvSet(catalog, `pub-art:${pub.artifactId}`, { tokenHash }),
+      ]);
+    }
+    const minted = await mintDirectForSubject(site, catalog, ctx, {
+      artifactId: pub.artifactId,
+      subject: `public:${tokenHash}`,
+      name: "Guest",
+      role: "viewer",
+      isPublic: true,
+    });
+    if (!minted) return json({ error: "Page not found" }, 404);
+    return json({
+      embedUrl: `${site.config.appOrigin}/alook/open/${encodeURIComponent(minted.artifactId)}`,
+      directUrl: minted.directUrl,
+      contentOrigin: minted.contentOrigin,
+      staticDirect: minted.staticDirect,
+      contentVersion: minted.contentVersion,
+      allowedOrigins: [site.config.appOrigin, minted.contentOrigin],
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    });
+  }
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return renderPublicShareUnavailableResponse(404);
+  }
+  const rawToken = url.pathname.startsWith("/p/") ? url.pathname.slice(3) : url.pathname.slice(1);
+  if (!publicShareTokenPattern.test(rawToken)) {
+    return renderPublicShareUnavailableResponse(404);
+  }
+  const tokenHash = publicShareTokenHash(rawToken);
+  const cache = getEdgeCache();
+  const shellCacheUrl = `${url.origin}/__alook_edge/shell/${tokenHash}`;
+  if (cache) {
+    const hit = await cache.match(shellCacheUrl);
+    if (hit) {
+      const headers = new Headers(hit.headers);
+      headers.set("cache-control", "private, no-store");
+      headers.set("x-alook-cache", "HIT");
+      return new Response(request.method === "HEAD" ? null : hit.body, { status: hit.status, statusText: hit.statusText, headers });
+    }
+  }
+  const catalog = await site.ready();
+  let pub = await kvGet(catalog, `pub:${tokenHash}`);
+  if (!pub) {
+    const resolved = await webFetch(env, "/api/community/pages/public-resolve", { token: rawToken });
+    if (resolved.status === 404) {
+      await resolved.body?.cancel?.().catch(() => {});
+      return renderPublicShareUnavailableResponse(404);
+    }
+    if (!resolved.ok) {
+      await resolved.body?.cancel?.().catch(() => {});
+      return renderPublicShareUnavailableResponse(503);
+    }
+    const data = await bodyJson(resolved);
+    if (!data?.artifactId || !artifactIdPattern.test(data.artifactId) || data.publicTokenHash !== tokenHash) {
+      return renderPublicShareUnavailableResponse(404);
+    }
+    pub = { artifactId: data.artifactId, title: String(data.title ?? "Alook Page"), type: String(data.type ?? "page"), tokenHash };
+    await Promise.all([
+      kvSet(catalog, `pub:${tokenHash}`, pub),
+      kvSet(catalog, `pub-art:${pub.artifactId}`, { tokenHash, shellCacheUrl }),
+    ]);
+  }
+  const minted = await mintDirectForSubject(site, catalog, ctx, {
+    artifactId: pub.artifactId,
+    subject: `public:${tokenHash}`,
+    name: "Guest",
+    role: "viewer",
+    isPublic: true,
+  });
+  if (!minted) {
+    await kvDelete(catalog, `pub:${tokenHash}`);
+    return renderPublicShareUnavailableResponse(404);
+  }
+  const response = renderPublicSharePageResponse({
+    token: rawToken,
+    title: pub.title,
+    pageOrigin: site.config.appOrigin,
+    directUrl: minted.directUrl,
+    contentOrigin: minted.contentOrigin,
+    staticDirect: minted.staticDirect,
+  }, { "x-alook-cache": "MISS" });
+  if (cache && request.method === "GET") {
+    const bodyBuf = await response.arrayBuffer();
+    recordPublicCacheUrl(pub.artifactId, shellCacheUrl);
+    const cachePut = Promise.all([
+      cache.put(shellCacheUrl, makeEdgeResponse(bodyBuf, response, `public, max-age=${PUBLIC_EDGE_CACHE_TTL_S}`)).catch(() => {}),
+      kvSet(catalog, `pub-art:${pub.artifactId}`, { tokenHash, shellCacheUrl, contentCacheUrl: minted.directUrl }),
+    ]);
+    if (ctx?.waitUntil) ctx.waitUntil(cachePut);
+    else await cachePut;
+    return new Response(bodyBuf, { status: response.status, statusText: response.statusText, headers: response.headers });
+  }
+  return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
 }
 
 export function pageSessionCookie(cookie, origin) {
@@ -267,14 +613,78 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
   let sessionTiming;
   try {
     const origins = embedOrigins(env.ALOOK_EMBED_ORIGINS);
+    const publicShareHost = publicShareHostFromEnv(env);
+    if (publicShareHost && url.hostname.toLowerCase() === publicShareHost && url.origin !== site.config.appOrigin) {
+      return handlePublicShareHostRequest(request, url, env, ctx, site);
+    }
     if (url.origin !== site.config.appOrigin) {
       const preflight = edgeCorsPreflight(request, site.config.appOrigin);
       if (preflight) return preflight;
-      if ((request.method === "GET" || request.method === "HEAD") && url.pathname.startsWith("/_open-artifact/frame/") && env.ASSETS) {
+      if (
+        (request.method === "GET" || request.method === "HEAD")
+        && (url.pathname.startsWith("/_open-artifact/frame/") || url.pathname.startsWith("/_open-artifact/editors/_shared/assets/"))
+        && env.ASSETS
+      ) {
         const asset = await env.ASSETS.fetch(request);
         if (asset.status !== 404) return asset;
       }
-      return allowContentEmbedding(await site.fetch(request, ctx), site.config.appOrigin, origins, url.hostname);
+      const isWebsocket = request.headers.get("upgrade")?.toLowerCase() === "websocket";
+      const cache = !isWebsocket ? getEdgeCache() : null;
+      const cacheableMethod = !isWebsocket && (request.method === "GET" || request.method === "HEAD");
+      const cacheKeyUrl = cache && cacheableMethod ? `${url.origin}${url.pathname}${url.search}` : null;
+      if (cache && cacheKeyUrl) {
+        const hit = await cache.match(cacheKeyUrl);
+        if (hit) {
+          const isCachedStatic = hit.headers.get("x-alook-edge-static") === "1";
+          if (isCachedStatic && !isAllowedDirectFrameRequest(request, origins, url.origin)) {
+            return new Response("Forbidden\n", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+          }
+          const headers = new Headers(hit.headers);
+          const isCachedImmutable = headers.get("x-alook-edge-immutable") === "1";
+          headers.delete("x-alook-edge-static");
+          headers.delete("x-alook-edge-immutable");
+          headers.delete("x-alook-public");
+          headers.delete("x-alook-direct-static");
+          headers.set("cache-control", isCachedImmutable ? "private, max-age=31536000, immutable" : "no-cache");
+          headers.set("x-alook-cache", "HIT");
+          return new Response(request.method === "HEAD" ? null : hit.body, { status: hit.status, statusText: hit.statusText, headers });
+        }
+      }
+      const raw = await site.fetch(request, ctx);
+      if (raw.status === 101) return raw;
+      const isPublic = raw.headers.get("x-alook-public") === "1";
+      const isStaticDirect = raw.headers.get("x-alook-direct-static") === "1";
+      const out = allowContentEmbedding(raw, site.config.appOrigin, origins, url.hostname, { isStaticDirect });
+      if (cache && cacheKeyUrl && request.method === "GET" && out.status === 200 && isPublic) {
+        const bodyBuf = await out.arrayBuffer();
+        const artifactId = artifactIdFromContentHostname(url.hostname);
+        if (artifactId) recordPublicCacheUrl(artifactId, cacheKeyUrl);
+        const isImmutable = out.headers.get("cache-control")?.includes("immutable") ?? false;
+        // Always cap Cloudflare per-POP caches.default TTL to PUBLIC_EDGE_CACHE_TTL_S so
+        // revocation/deletion converges quickly across all POPs, even for immutable /_f/<ver>/* assets.
+        const edgeCopy = makeEdgeResponse(
+          bodyBuf,
+          out,
+          `public, max-age=${PUBLIC_EDGE_CACHE_TTL_S}`,
+          {
+            ...(isStaticDirect ? { "x-alook-edge-static": "1" } : {}),
+            ...(isImmutable ? { "x-alook-edge-immutable": "1" } : {}),
+          },
+        );
+        const putTask = cache.put(cacheKeyUrl, edgeCopy).catch(() => {});
+        if (ctx?.waitUntil) ctx.waitUntil(putTask);
+        else await putTask;
+        const clientHeaders = new Headers(out.headers);
+        if (isImmutable) clientHeaders.set("cache-control", "private, max-age=31536000, immutable");
+        clientHeaders.set("x-alook-cache", "MISS");
+        return new Response(bodyBuf, { status: out.status, statusText: out.statusText, headers: clientHeaders });
+      }
+      if (cacheKeyUrl) {
+        const headers = new Headers(out.headers);
+        headers.set("x-alook-cache", isPublic ? "MISS" : "BYPASS");
+        return new Response(out.body, { status: out.status, statusText: out.statusText, headers });
+      }
+      return out;
     }
     const directOpen = /^\/alook\/direct-open\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
     if (directOpen && request.method === "POST") {
@@ -293,21 +703,42 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
       const role = body.role === "editor" || body.role === "viewer" ? body.role : null;
       if (!subject || subject.length > 128 || !role) return json({ error: "Invalid direct open request" }, 400);
       const catalog = await measure("oa_catalog", () => site.ready());
-      const [user, artifact] = await measure("oa_lookup", () => Promise.all([
-        ensureUser(catalog, subject, name),
-        catalog.getArtifact(directOpen[1]),
-      ]));
-      if (!artifact || artifact.trashedAt !== null) return json({ error: "Page not found" }, 404, { "server-timing": sessionTiming() });
-      const principal = { kind: "user", id: user.id, name: user.name, siteRole: user.siteRole ?? "member" };
-      const warm = site.room?.(artifact.id)?.warm?.(user.id, role)?.catch?.(() => {});
-      if (warm) ctx?.waitUntil?.(warm);
-      const minted = await measure("oa_mint", () => site.mintDirectPageUrl(ctx, { artifact, principal, role }));
-      return json({
-        directUrl: minted.directUrl,
-        contentOrigin: minted.contentOrigin,
-        artifactId: artifact.id,
-        type: artifact.type,
-      }, 200, { "server-timing": sessionTiming() });
+      const minted = await measure("oa_mint", () => mintDirectForSubject(site, catalog, ctx, {
+        artifactId: directOpen[1],
+        subject,
+        name,
+        role,
+        isPublic: isPublicSubject(subject),
+      }));
+      if (!minted) return json({ error: "Page not found" }, 404, { "server-timing": sessionTiming() });
+      return json(minted, 200, { "server-timing": sessionTiming() });
+    }
+    const publicShareSync = /^\/alook\/public-share\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
+    if (publicShareSync && request.method === "POST") {
+      if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
+      const body = await bodyJson(request, 4096);
+      const tokenHash = typeof body.tokenHash === "string" && /^[a-f0-9]{24}$/.test(body.tokenHash) ? body.tokenHash : null;
+      if (!tokenHash) return json({ error: "Invalid public share payload" }, 400);
+      const catalog = await site.ready();
+      const [prev, artifact] = await Promise.all([
+        kvGet(catalog, `pub-art:${publicShareSync[1]}`),
+        catalog.getArtifact(publicShareSync[1]),
+      ]);
+      const title = typeof body.title === "string" && body.title.trim() ? body.title.slice(0, 256) : (artifact?.title || "Alook Page");
+      const type = typeof body.type === "string" && body.type.trim() ? body.type.slice(0, 64) : (artifact?.type || "page");
+      if (prev?.tokenHash && prev.tokenHash !== tokenHash) {
+        await kvDelete(catalog, `pub:${prev.tokenHash}`);
+      }
+      await purgeArtifactPublicCache(publicShareSync[1], [prev?.shellCacheUrl, prev?.contentCacheUrl]);
+      await Promise.all([
+        kvSet(catalog, `pub:${tokenHash}`, { artifactId: publicShareSync[1], title, type, tokenHash }),
+        kvSet(catalog, `pub-art:${publicShareSync[1]}`, { tokenHash }),
+      ]);
+      const publicUser = await ensureUser(catalog, `public:${tokenHash}`, "Guest");
+      if (artifact && artifact.trashedAt === null) {
+        await resolveStaticMeta(site, catalog, artifact, publicUser.id, "viewer");
+      }
+      return json({ synced: true });
     }
     const open = /^\/alook\/open\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
     if (open && request.method === "GET") return bootstrap(open[1], origins, { contentOrigin: site.config.contentOrigin, shellHtml: site.build?.shellHtml });
@@ -386,8 +817,25 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
     const invalidation = /^\/alook\/invalidate\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
     if (invalidation && request.method === "POST") {
       if (!serviceAuthorized(request, env.ALOOK_PAGE_SERVICE_KEY)) return json({ error: "Unauthorized" }, 401);
-      site.access?.invalidate?.(invalidation[1]);
-      await site.room?.(invalidation[1])?.refresh?.().catch(() => {});
+      const artId = invalidation[1];
+      site.access?.invalidate?.(artId);
+      const catalog = await site.ready().catch(() => null);
+      const [pubArt, prevMeta] = catalog
+        ? await Promise.all([kvGet(catalog, `pub-art:${artId}`), kvGet(catalog, `meta:${artId}`)])
+        : [null, null];
+      if (catalog && pubArt?.tokenHash) {
+        await Promise.all([
+          kvDelete(catalog, `pub:${pubArt.tokenHash}`),
+          kvDelete(catalog, `pub-art:${artId}`),
+        ]);
+      }
+      if (catalog && prevMeta && typeof prevMeta.rev === "number") {
+        await kvSet(catalog, `meta:${artId}`, { ...prevMeta, rev: prevMeta.rev + 1 });
+      }
+      await Promise.all([
+        purgeArtifactPublicCache(artId, [pubArt?.shellCacheUrl, pubArt?.contentCacheUrl]),
+        site.room?.(artId)?.refresh?.().catch(() => {}),
+      ]);
       return json({ invalidated: true });
     }
     const deletion = /^\/alook\/resources\/(art_[a-z0-9]{10,40})$/.exec(url.pathname);
@@ -402,6 +850,13 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
       if (artifact && !allowedOwners.has(artifact.ownerUser)) return json({ error: "Page not found" }, 404);
       if (artifact) {
         site.access?.invalidate?.(artifact.id);
+        const pubArt = await kvGet(catalog, `pub-art:${artifact.id}`);
+        await Promise.all([
+          pubArt?.tokenHash ? kvDelete(catalog, `pub:${pubArt.tokenHash}`) : Promise.resolve(),
+          kvDelete(catalog, `pub-art:${artifact.id}`),
+          kvDelete(catalog, `meta:${artifact.id}`),
+          purgeArtifactPublicCache(artifact.id, [pubArt?.shellCacheUrl, pubArt?.contentCacheUrl]),
+        ]);
         await catalog.trashArtifact(artifact.id);
         await purgeArtifact(catalog, id => site.removeArtifact(id), { id: artifact.id, actor: { kind: "user", id: artifact.ownerUser }, reason: "owner" });
       }
@@ -430,12 +885,42 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
         return file ? json({ content: Buffer.from(file.bytes).toString("base64"), etag: file.etag }) : json({ error: "File not found" }, 404);
       }
       if (body.kind === "write" && Array.isArray(body.writes) && body.writes.length > 0 && body.writes.length <= 16 && body.writes.every(write => Object.hasOwn(write, "if_match"))) {
-        return json({ results: await room.writeFiles(body.writes, "agent") });
+        const results = await room.writeFiles(body.writes, "agent");
+        const [prevMeta, pubArt, freshMeta] = await Promise.all([
+          kvGet(catalog, `meta:${artifact.id}`),
+          kvGet(catalog, `pub-art:${artifact.id}`),
+          artifact.type === "page" && room.alookMeta ? room.alookMeta().catch(() => null) : Promise.resolve(null),
+        ]);
+        const nextRev = (typeof prevMeta?.rev === "number" ? prevMeta.rev : 1) + 1;
+        await Promise.all([
+          kvSet(catalog, `meta:${artifact.id}`, {
+            staticPage: freshMeta ? freshMeta.staticPage : Boolean(prevMeta?.staticPage),
+            ver: freshMeta ? freshMeta.ver : (typeof prevMeta?.ver === "string" ? prevMeta.ver : ""),
+            rev: nextRev,
+          }),
+          purgeArtifactPublicCache(artifact.id, [pubArt?.shellCacheUrl, pubArt?.contentCacheUrl]),
+        ]);
+        return json({ results });
       }
       if (body.kind === "action" && typeof body.name === "string" && body.args && typeof body.args === "object") {
         const actionError = validateAlookActionCall(artifact.type, body.name, body.args);
         if (actionError) return json({ error: actionError }, 400);
-        return json({ result: await room.action(body.name, body.args) });
+        const result = await room.action(body.name, body.args);
+        const [prevMeta, pubArt, freshMeta] = await Promise.all([
+          kvGet(catalog, `meta:${artifact.id}`),
+          kvGet(catalog, `pub-art:${artifact.id}`),
+          artifact.type === "page" && room.alookMeta ? room.alookMeta().catch(() => null) : Promise.resolve(null),
+        ]);
+        const nextRev = (typeof prevMeta?.rev === "number" ? prevMeta.rev : 1) + 1;
+        await Promise.all([
+          kvSet(catalog, `meta:${artifact.id}`, {
+            staticPage: freshMeta ? freshMeta.staticPage : Boolean(prevMeta?.staticPage),
+            ver: freshMeta ? freshMeta.ver : (typeof prevMeta?.ver === "string" ? prevMeta.ver : ""),
+            rev: nextRev,
+          }),
+          purgeArtifactPublicCache(artifact.id, [pubArt?.shellCacheUrl, pubArt?.contentCacheUrl]),
+        ]);
+        return json({ result });
       }
       return json({ error: "Invalid Page operation" }, 400);
     }
@@ -460,6 +945,12 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
       } catch (error) {
         artifact = await catalog.getArtifact(upload[1]);
         if (!artifact || artifact.ownerUser !== owner.id || artifact.trashedAt !== null) throw error;
+      }
+      if (artifact.type === "page" && site.room?.(artifact.id)?.alookMeta) {
+        const meta = await site.room(artifact.id).alookMeta().catch(() => null);
+        if (meta) await kvSet(catalog, `meta:${artifact.id}`, { staticPage: meta.staticPage, ver: meta.ver, rev: 1 });
+      } else {
+        await kvSet(catalog, `meta:${artifact.id}`, { staticPage: false, ver: "", rev: 1 });
       }
       return json({ artifactId: artifact.id, type: artifact.type, title: artifact.title }, 201);
     }

@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -16,7 +16,12 @@ const { Miniflare, convertV4MiniflareOptions } = wranglerRequire("miniflare");
 const { checkZip } = await import(pathToFileURL(resolve(root, "src/daemon/src/vendor/open-artifact/zip.ts")).href);
 const dir = await mkdtemp(join(tmpdir(), "alook-page-native-"));
 const app = "http://pages.alook-native.localhost:49126";
+const publicShareOrigin = "http://alook-share.localhost:49126";
 const parent = "http://alook-native.localhost:49127";
+const staticShareToken = "S".repeat(43);
+const staticShareTokenHash = createHash("sha256").update(staticShareToken).digest("hex").slice(0, 24);
+let staticShareEnabled = true;
+let publicResolveCalls = 0;
 let artifactId = "art_native1234567890";
 const key = randomBytes(32).toString("base64url");
 const tickets = new Map();
@@ -40,7 +45,7 @@ try {
     bindings: {
       OA_APP_ORIGIN: app, OA_CONTENT_ORIGIN: "http://{id}.content.oa-native.localhost:49126", OA_SIGNING_KEYS: randomBytes(32).toString("base64url"),
       OA_OWNER_KEY: randomBytes(32).toString("base64url"), OA_SIGNUP: "owners-only", OA_PUBLIC_ACCESS: "false", OA_TYPES_PUBLISH: "off",
-      ALOOK_WEB_ORIGIN: parent, ALOOK_EMBED_ORIGINS: JSON.stringify([parent]), ALOOK_PAGE_SERVICE_KEY: key,
+      ALOOK_WEB_ORIGIN: parent, ALOOK_PUBLIC_SHARE_ORIGIN: publicShareOrigin, ALOOK_EMBED_ORIGINS: JSON.stringify([parent, publicShareOrigin]), ALOOK_PAGE_SERVICE_KEY: key,
       ALOOK_AUTHZ_MAX_AGE_MS: "2000", ALOOK_ACCESS_WATCH_MS: "2000",
       OA_PLUGINS: JSON.stringify([{ use: "alook", config: { origin: parent, secret: { env: "ALOOK_PAGE_SERVICE_KEY" } } }]),
     },
@@ -55,6 +60,18 @@ try {
           if (!allowed || !sources.has(sourceMessageId) || body.origin !== app) return Response.json({ error: "denied" }, { status: 404 });
           return Response.json({ subject: "native-reader", name: "Native reader", pageId: "native-page", artifactId });
         }
+        if (new URL(request.url).pathname.endsWith("/public-resolve")) {
+          publicResolveCalls++;
+          if (staticShareEnabled && body.token === staticShareToken) {
+            return Response.json({
+              artifactId: "art_static1234567890",
+              title: "Static Page",
+              type: "page",
+              publicTokenHash: staticShareTokenHash,
+            });
+          }
+          return Response.json({ error: "not found" }, { status: 404 });
+        }
         if (new URL(request.url).pathname.endsWith("/access")) {
           checks++;
           if (holdAccess) {
@@ -64,10 +81,16 @@ try {
             await gate.release;
             return Response.json({ role: gate.role });
           }
+          if (staticShareEnabled && body.subject === `public:${staticShareTokenHash}` && body.artifactId === "art_static1234567890") {
+            return Response.json({ role: "viewer" });
+          }
           if (allowed && sources.size > 0 && body.subject === "public:native-share-hash" && (body.artifactId === artifactId || body.artifactId === "art_docsnative123456" || body.artifactId === "art_native1234567890")) {
             return Response.json({ role: "viewer" });
           }
-          return Response.json({ role: allowed && sources.size > 0 && ["native-reader", "native-bot", "forwarding-bot"].includes(body.subject) && body.artifactId === artifactId ? "editor" : null });
+          if (allowed && sources.size > 0 && ["native-reader", "native-bot", "forwarding-bot"].includes(body.subject) && (body.artifactId === artifactId || body.artifactId === "art_static1234567890")) {
+            return Response.json({ role: "editor" });
+          }
+          return Response.json({ role: null });
         }
         return new Response(null, { status: 404 });
       },
@@ -118,7 +141,12 @@ try {
         const file = (await request.formData()).get("file");
         const bytes = new Uint8Array(await file.arrayBuffer());
         const checked = checkZip(bytes, { noun: "Page", maxFiles: 2000, maxBytes: 32 * 1024 * 1024, maxFileBytes: 32 * 1024 * 1024 });
-        assert.deepEqual(checked.files.map(file => file.path), uploadCount === 1 ? [".artifact.json", "index.html"] : [".artifact.json"]);
+        const expectedFiles = uploadCount === 1
+          ? [".artifact.json", "index.html"]
+          : uploadCount === 2
+            ? [".artifact.json"]
+            : [".artifact.json", "index.html", "style.css"];
+        assert.deepEqual(checked.files.map(file => file.path), expectedFiles);
         await writeFile(zipPath, bytes);
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify({ id: "archive-native", filename: "page.zip", contentType: "application/zip", size: bytes.length }));
@@ -520,12 +548,25 @@ try {
     });
     assert.equal(directMintRes.status, 200, await directMintRes.clone().text());
     const directMinted = await directMintRes.json();
-    assert.ok(directMinted.directUrl.endsWith("/index.html"), `Expected direct editor URL ending with /index.html, got ${directMinted.directUrl}`);
+    assert.ok(new URL(directMinted.directUrl).pathname.endsWith("/index.html"), `Expected direct editor URL pathname ending with /index.html, got ${directMinted.directUrl}`);
     assert.equal(new URL(directMinted.directUrl).origin, directMinted.contentOrigin);
     const publicInnerRes = await mf.dispatchFetch(directMinted.directUrl);
     assert.equal(publicInnerRes.status, 200, await publicInnerRes.clone().text());
+    assert.equal(publicInnerRes.headers.get("x-alook-cache"), "MISS");
+    assert.equal(publicInnerRes.headers.get("x-alook-public"), null, "Internal x-alook-public header must be stripped");
     assert.ok(publicInnerRes.headers.get("content-security-policy")?.includes(parent), "Direct content HTML must allow embedding by Alook origin");
     const publicInnerHtml = await publicInnerRes.text();
+    assert.equal(publicInnerHtml.includes(`${app}/_open-artifact/editors/_shared/assets/`), false, "Public read-only docs must serve shared editor assets same-origin without extra page.alook.ai TLS hop");
+    assert.ok(publicInnerHtml.includes("/_open-artifact/editors/_shared/assets/"), "Public read-only docs must reference relative shared editor assets");
+    const publicInnerHit = await mf.dispatchFetch(directMinted.directUrl);
+    assert.equal(publicInnerHit.status, 200);
+    assert.equal(publicInnerHit.headers.get("x-alook-cache"), "HIT", "Second public docs fetch must hit Cloudflare Edge Cache");
+    await publicInnerHit.body?.cancel();
+    const sharedAssetMatch = /\/_open-artifact\/editors\/_shared\/assets\/[^"']+/.exec(publicInnerHtml);
+    assert.ok(sharedAssetMatch, "Expected shared editor asset URL in public docs HTML");
+    const sameOriginSharedAsset = await mf.dispatchFetch(new URL(sharedAssetMatch[0], directMinted.contentOrigin));
+    assert.equal(sameOriginSharedAsset.status, 200, "Shared editor asset must be served same-origin from content host");
+    await sameOriginSharedAsset.body?.cancel();
     const preloadMatch = /window\.__OA_PRELOAD__\s*=\s*(.*?);\(function\(\)/.exec(publicInnerHtml);
     assert.ok(preloadMatch, "Public read-only docs HTML must inline window.__OA_PRELOAD__");
     const preloadData = JSON.parse(preloadMatch[1]);
@@ -574,6 +615,7 @@ try {
     });
     assert.equal(pageDirectRes.status, 200, await pageDirectRes.clone().text());
     const pageDirectMinted = await pageDirectRes.json();
+    assert.equal(pageDirectMinted.staticDirect, false, "Capability-bearing type:page must retain Frame Shell broker");
     const pageInnerRes = await mf.dispatchFetch(pageDirectMinted.directUrl);
     assert.equal(pageInnerRes.status, 200);
     assert.ok(pageInnerRes.headers.get("content-security-policy")?.includes(`frame-ancestors ${app} ${parent}`), "Direct type:page shell.html must set frame-ancestors for Alook");
@@ -584,7 +626,7 @@ try {
     assert.match(pageInnerHtml, /\/_open-artifact\/frame\/[0-9a-f]+\/shell\.js/);
     const pageFrameSession = JSON.parse(/window\.__FRAME_SESSION=(.*?);<\/script>/.exec(pageInnerHtml)[1]);
     assert.ok(pageFrameSession.contentOrigin, "type:page FrameSession must include opaque contentOrigin");
-    const opaquePageRes = await mf.dispatchFetch(`${pageFrameSession.contentOrigin}/_f/1/`, {
+    const opaquePageRes = await mf.dispatchFetch(`${pageFrameSession.contentOrigin}/_f/${pageFrameSession.ver}/`, {
       headers: { referer: `${new URL(pageDirectMinted.directUrl).origin}/`, "sec-fetch-dest": "iframe", "sec-fetch-site": "same-site" },
     });
     assert.equal(opaquePageRes.status, 200, await opaquePageRes.clone().text());
@@ -593,12 +635,98 @@ try {
       false,
       "type:page opaque sandbox frame must not inject frame-ancestors that blocks its parent art-xxx shell",
     );
-    console.log("Real Worker zero-Shell POST /alook/direct-open, zero-fetch local-provider preload, edge OPTIONS 204, shared editor assets, and fast type:page shell: PASS");
+
+    // Static zero-capability type:page: zero middle Frame Shell hop + immutable versioned assets + public edge cache + private bypass + alook.page apex + immediate revoke/edit invalidation
+    artifactId = "art_static1234567890";
+    const staticFolder = join(dir, "static-page");
+    await mkdir(staticFolder);
+    await writeFile(join(staticFolder, ".artifact.json"), JSON.stringify({ type: "page", title: "Static Page", capabilities: {} }));
+    await writeFile(join(staticFolder, "style.css"), "body { color: rgb(17, 24, 39); }\n");
+    await writeFile(join(staticFolder, "index.html"), '<!doctype html><html><head><meta charset="utf-8"><title>Static Page</title><link rel="stylesheet" href="./style.css"></head><body><h1>Static Page</h1><p id="static-body">Zero-hop static sandbox v1.</p></body></html>');
+    const uploadedStatic = JSON.parse((await cli("page", "upload", "--dir", staticFolder, "--cover", coverPath)).stdout);
+    assert.equal(uploadedStatic.success?.type, "page", JSON.stringify(uploadedStatic));
+
+    const staticPublicShellMiss = await mf.dispatchFetch(`${publicShareOrigin}/${staticShareToken}`);
+    assert.equal(staticPublicShellMiss.status, 200, await staticPublicShellMiss.clone().text());
+    assert.equal(staticPublicShellMiss.headers.get("x-alook-cache"), "MISS");
+    assert.equal(publicResolveCalls, 1);
+    const staticShellHtml = await staticPublicShellMiss.text();
+    const staticDirectSrcMatch = /id="alook-public-frame"[^>]*src="([^"]+)"/.exec(staticShellHtml);
+    assert.ok(staticDirectSrcMatch, "alook.page shell must embed direct sandbox iframe src");
+    const staticPublicDirectUrl = staticDirectSrcMatch[1];
+    assert.match(staticPublicDirectUrl, /art-static1234567890--[a-z2-7]{24}\.content\.oa-native\.localhost:49126\/_f\/[^/]+\/$/);
+    assert.equal(staticPublicDirectUrl.includes("/page/"), false, "Static type:page must skip /page/<token>/ shell hop");
+
+    const staticPublicShellHit = await mf.dispatchFetch(`${publicShareOrigin}/${staticShareToken}`);
+    assert.equal(staticPublicShellHit.status, 200);
+    assert.equal(staticPublicShellHit.headers.get("x-alook-cache"), "HIT", "Second alook.page/<token> fetch must hit Edge Cache");
+    assert.equal(publicResolveCalls, 1, "Edge-cached alook.page/<token> must make 0 /public-resolve calls");
+    await staticPublicShellHit.body?.cancel();
+
+    const staticContentMiss = await mf.dispatchFetch(staticPublicDirectUrl, {
+      headers: { referer: `${publicShareOrigin}/`, "sec-fetch-dest": "iframe", "sec-fetch-site": "same-site" },
+    });
+    assert.equal(staticContentMiss.status, 200, await staticContentMiss.clone().text());
+    assert.equal(staticContentMiss.headers.get("x-alook-cache"), "MISS");
+    assert.equal(staticContentMiss.headers.get("x-alook-direct-static"), null);
+    assert.equal(staticContentMiss.headers.get("x-alook-public"), null);
+    assert.ok(staticContentMiss.headers.get("content-security-policy")?.includes(`frame-ancestors ${parent} ${publicShareOrigin}`));
+    const staticContentHtml = await staticContentMiss.text();
+    assert.ok(staticContentHtml.includes("Zero-hop static sandbox v1."));
+    assert.equal(staticContentHtml.includes("runtime.js"), false, "Static direct page must omit unused frame runtime.js");
+    assert.equal(staticContentHtml.includes("__FRAME_PREAMBLE"), false);
+
+    const staticContentHit = await mf.dispatchFetch(staticPublicDirectUrl, {
+      headers: { referer: `${publicShareOrigin}/`, "sec-fetch-dest": "iframe", "sec-fetch-site": "same-site" },
+    });
+    assert.equal(staticContentHit.status, 200);
+    assert.equal(staticContentHit.headers.get("x-alook-cache"), "HIT", "Second public static page fetch must hit Edge Cache");
+    await staticContentHit.body?.cancel();
+
+    const evilFrame = await mf.dispatchFetch(staticPublicDirectUrl, {
+      headers: { referer: "https://evil.example/", "sec-fetch-dest": "iframe", "sec-fetch-site": "cross-site" },
+    });
+    assert.equal(evilFrame.status, 403, "Edge-cached static page must still block untrusted referer framing");
+    await evilFrame.body?.cancel();
+
+    const staticCssRes = await mf.dispatchFetch(new URL("style.css", staticPublicDirectUrl));
+    assert.equal(staticCssRes.status, 200);
+    assert.equal(staticCssRes.headers.get("cache-control"), "private, max-age=31536000, immutable");
+    await staticCssRes.body?.cancel();
+
+    const privateStaticMint = await mf.dispatchFetch(`${app}/alook/direct-open/${artifactId}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ subject: "native-reader", name: "Native reader", role: "editor" }),
+    });
+    assert.equal(privateStaticMint.status, 200, await privateStaticMint.clone().text());
+    const privateStaticData = await privateStaticMint.json();
+    assert.equal(privateStaticData.staticDirect, true);
+    assert.ok(privateStaticData.contentVersion);
+    const privateStaticFirst = await mf.dispatchFetch(privateStaticData.directUrl, {
+      headers: { referer: `${parent}/`, "sec-fetch-dest": "iframe", "sec-fetch-site": "cross-site" },
+    });
+    assert.equal(privateStaticFirst.status, 200, await privateStaticFirst.clone().text());
+    assert.equal(privateStaticFirst.headers.get("x-alook-cache"), "BYPASS", "Private page must NEVER enter public Edge Cache");
+    await privateStaticFirst.body?.cancel();
+    const privateStaticSecond = await mf.dispatchFetch(privateStaticData.directUrl, {
+      headers: { referer: `${parent}/`, "sec-fetch-dest": "iframe", "sec-fetch-site": "cross-site" },
+    });
+    assert.equal(privateStaticSecond.status, 200);
+    assert.equal(privateStaticSecond.headers.get("x-alook-cache"), "BYPASS", "Second private page fetch must remain BYPASS");
+    await privateStaticSecond.body?.cancel();
+    const privateCssRes = await mf.dispatchFetch(new URL("style.css", privateStaticData.directUrl));
+    assert.equal(privateCssRes.status, 200);
+    assert.equal(privateCssRes.headers.get("cache-control"), "private, max-age=31536000, immutable");
+    await privateCssRes.body?.cancel();
+
+    console.log("Real Worker zero-hop static type:page, Edge Cache HIT/private BYPASS, immutable /_f/<ver>/*, alook.page apex, and same-origin public docs assets: PASS");
 
     if (process.env.ALOOK_SKIP_BROWSER_SMOKE !== "1") {
+      const fallbackArtifactId = "art_native1234567890";
       const fallbackPayload = Buffer.from(JSON.stringify({
         v: 1,
-        artifactId,
+        artifactId: fallbackArtifactId,
         subject: "public:native-share-hash",
         name: "Guest",
         role: "viewer",
@@ -614,10 +742,12 @@ try {
         docsContentOrigin: directMinted.contentOrigin,
         pageDirectUrl: pageDirectMinted.directUrl,
         pageContentOrigin: pageDirectMinted.contentOrigin,
-        pageArtifactId: artifactId,
-        fallbackOpenAction: `${app}/alook/open/${artifactId}`,
+        pageArtifactId: fallbackArtifactId,
+        staticPublicShareUrl: `${publicShareOrigin}/${staticShareToken}`,
+        privateStaticDirectUrl: privateStaticData.directUrl,
+        fallbackOpenAction: `${app}/alook/open/${fallbackArtifactId}`,
         fallbackOpenAssertion: fallbackAssertion,
-        fallbackEmbedUrl: `${app}/alook/open/${artifactId}`,
+        fallbackEmbedUrl: `${app}/alook/open/${fallbackArtifactId}`,
       });
       const smoke = await promisify(execFile)(
         "pnpm",
@@ -627,6 +757,56 @@ try {
       if (smoke.stdout) process.stdout.write(smoke.stdout);
       if (smoke.stderr) process.stderr.write(smoke.stderr);
     }
+
+    // Edit invalidation: updating index.html bumps <ver>, purges public cache immediately, and redirects stale private /_f/<oldVer>/ to live /_f/<newVer>/
+    const readStatic = await (await mf.dispatchFetch(`${app}/alook/operate/${artifactId}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "x-alook-subject": "native-bot", "content-type": "application/json" },
+      body: JSON.stringify({ kind: "read", path: "index.html" }),
+    })).json();
+    const editStaticRes = await mf.dispatchFetch(`${app}/alook/operate/${artifactId}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}`, "x-alook-subject": "native-bot", "content-type": "application/json" },
+      body: JSON.stringify({
+        kind: "write",
+        writes: [{
+          path: "index.html",
+          if_match: readStatic.etag,
+          content: Buffer.from('<!doctype html><html><head><meta charset="utf-8"><title>Static Page</title><link rel="stylesheet" href="./style.css"></head><body><h1>Static Page</h1><p id="static-body">Zero-hop static sandbox v2.</p></body></html>').toString("base64"),
+        }],
+      }),
+    });
+    assert.equal(editStaticRes.status, 200, await editStaticRes.clone().text());
+    const stalePrivateRedirect = await mf.dispatchFetch(privateStaticData.directUrl, {
+      redirect: "manual",
+      headers: { referer: `${parent}/`, "sec-fetch-dest": "iframe", "sec-fetch-site": "cross-site" },
+    });
+    assert.equal(stalePrivateRedirect.status, 302, "Stale prefetched private /_f/<oldVer>/ must redirect to live /_f/<newVer>/");
+    const updatedShell = await mf.dispatchFetch(`${publicShareOrigin}/${staticShareToken}`);
+    assert.equal(updatedShell.status, 200);
+    assert.equal(updatedShell.headers.get("x-alook-cache"), "MISS", "Edit must synchronously purge alook.page Edge Cache");
+    const updatedSrc = /id="alook-public-frame"[^>]*src="([^"]+)"/.exec(await updatedShell.text())[1];
+    assert.notEqual(updatedSrc, staticPublicDirectUrl, "Edit must mint a brand-new /_f/<newVer>/ URL");
+    const updatedContent = await mf.dispatchFetch(updatedSrc, {
+      headers: { referer: `${publicShareOrigin}/`, "sec-fetch-dest": "iframe", "sec-fetch-site": "same-site" },
+    });
+    assert.equal(updatedContent.status, 200);
+    assert.ok((await updatedContent.text()).includes("Zero-hop static sandbox v2."));
+
+    // Immediate share-off revocation: /alook/invalidate synchronously purges alook.page + public content cache (0ms wait, not waiting 30s TTL)
+    staticShareEnabled = false;
+    const invStatic = await mf.dispatchFetch(`${app}/alook/invalidate/${artifactId}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}` },
+    });
+    assert.equal(invStatic.status, 200);
+    const revokedShell = await mf.dispatchFetch(`${publicShareOrigin}/${staticShareToken}`);
+    assert.equal(revokedShell.status, 404, "Revoked alook.page/<token> must return 404 immediately");
+    const revokedContent = await mf.dispatchFetch(updatedSrc, {
+      headers: { referer: `${publicShareOrigin}/`, "sec-fetch-dest": "iframe", "sec-fetch-site": "same-site" },
+    });
+    assert.equal(revokedContent.status, 403, "Revoked public static directUrl must return 403 immediately without waiting 30s TTL");
+    console.log("Edit version bump + stale private redirect + immediate share-off Edge Cache purge: PASS");
   }
   if (process.env.KEEP_NATIVE_PAGE_HOST !== "1") {
     artifactId = "art_native1234567890"; allowed = true;
@@ -636,7 +816,7 @@ try {
     const remove = (subject) => mf.dispatchFetch(`${app}/alook/resources/${artifactId}`, { method: "DELETE", headers: { authorization: `Bearer ${key}`, "x-alook-subject": subject } });
     assert.equal((await remove("forwarding-bot")).status, 404);
     const listed = JSON.parse((await cli("page", "list", "--limit", "100")).stdout);
-    assert.equal(listed.success?.total, 2);
+    assert.equal(listed.success?.total, 3);
     assert.deepEqual(JSON.parse((await cli("page", "delete", "--id", "page_native")).stdout), { success: { deleted: true } });
     let timer; try { await Promise.race([closed, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Deleted Page connection stayed open")), 2000); })]); } finally { clearTimeout(timer); }
     assert.equal((await remove("native-bot")).status, 200);

@@ -139,7 +139,7 @@ async function mintDirectPageOpen(
     name: string
     role: "editor" | "viewer"
   },
-): Promise<{ directUrl: string; contentOrigin: string } | null> {
+): Promise<{ directUrl: string; contentOrigin: string; staticDirect?: boolean; contentVersion?: string } | null> {
   if (!secret || Buffer.byteLength(secret) < 32) return null
   if (!binding && process.env.NODE_ENV !== "development") return null
   try {
@@ -165,12 +165,22 @@ async function mintDirectPageOpen(
       await response.body?.cancel().catch(() => {})
       return null
     }
-    const body = (await response.json()) as { directUrl?: unknown; contentOrigin?: unknown }
+    const body = (await response.json()) as {
+      directUrl?: unknown
+      contentOrigin?: unknown
+      staticDirect?: unknown
+      contentVersion?: unknown
+    }
     if (typeof body.directUrl !== "string" || typeof body.contentOrigin !== "string") return null
     const parsedUrl = new URL(body.directUrl)
     const normalizedOrigin = pageHostOrigin(body.contentOrigin)
     if (!normalizedOrigin || parsedUrl.origin !== normalizedOrigin || parsedUrl.username || parsedUrl.password) return null
-    return { directUrl: parsedUrl.href, contentOrigin: normalizedOrigin }
+    return {
+      directUrl: parsedUrl.href,
+      contentOrigin: normalizedOrigin,
+      ...(typeof body.staticDirect === "boolean" ? { staticDirect: body.staticDirect } : {}),
+      ...(typeof body.contentVersion === "string" && body.contentVersion ? { contentVersion: body.contentVersion } : {}),
+    }
   } catch {
     return null
   }
@@ -187,6 +197,7 @@ export async function issuePageViewer(
     serviceKey?: string
     publicShareOrigin?: string
     pageHost?: { fetch(request: Request): Promise<Response> }
+    writeDb?: Database
   },
 ) {
   const linkedPage = await queries.communityPage.getReadablePage(db, pageId, userId, sourceMessageId)
@@ -233,7 +244,7 @@ export async function issuePageViewer(
   if (!direct) {
     const token = randomBytes(32).toString("base64url")
     const hash = pageTicketHash(token)!
-    await queries.communityPage.createPageViewerTicket(db, {
+    await queries.communityPage.createPageViewerTicket(options?.writeDb ?? db, {
       hash,
       kind: "user",
       userId,
@@ -249,6 +260,8 @@ export async function issuePageViewer(
   return {
     embedUrl,
     ...(direct ? { directUrl: direct.directUrl } : {}),
+    ...(direct?.staticDirect !== undefined ? { staticDirect: direct.staticDirect } : {}),
+    ...(direct?.contentVersion ? { contentVersion: direct.contentVersion } : {}),
     ...(openAssertion ? { openAction: buildOpenActionUrl(origin, page.artifactId), openAssertion } : {}),
     ...(contentOrigin ? { contentOrigin } : {}),
     allowedOrigins,
@@ -313,11 +326,34 @@ export async function issuePublicPageViewer(
     artifactId: page.artifactId,
     embedUrl,
     ...(direct ? { directUrl: direct.directUrl } : {}),
+    ...(direct?.staticDirect !== undefined ? { staticDirect: direct.staticDirect } : {}),
+    ...(direct?.contentVersion ? { contentVersion: direct.contentVersion } : {}),
     ...(openAssertion ? { openAction: buildOpenActionUrl(origin, page.artifactId), openAssertion } : {}),
     ...(contentOrigin ? { contentOrigin } : {}),
     allowedOrigins,
     expiresAt,
   }
+}
+
+export async function syncPageHostPublicShare(
+  env: Pick<Env, "ALOOK_PAGE_ORIGIN" | "ALOOK_PAGE_HOST" | "ALOOK_PAGE_SERVICE_KEY">,
+  artifactId: string,
+  tokenHash: string,
+): Promise<void> {
+  const origin = pageHostOrigin(env.ALOOK_PAGE_ORIGIN)
+  if (!origin || !env.ALOOK_PAGE_SERVICE_KEY || Buffer.byteLength(env.ALOOK_PAGE_SERVICE_KEY) < 32) return
+  try {
+    const response = await fetchPageHost(env.ALOOK_PAGE_HOST, origin, `/alook/public-share/${encodeURIComponent(artifactId)}`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ tokenHash }),
+      signal: AbortSignal.timeout(5_000),
+    })
+    await response.body?.cancel()
+  } catch { /* best-effort; alook-page-host lazily backfills via /public-resolve on first miss */ }
 }
 
 export async function invalidatePageHostAccess(env: Pick<Env, "ALOOK_PAGE_ORIGIN" | "ALOOK_PAGE_HOST" | "ALOOK_PAGE_SERVICE_KEY">, artifactId: string): Promise<void> {

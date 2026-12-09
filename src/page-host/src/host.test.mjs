@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { test } from "vitest";
 import { alookUserId } from "./plugin.mjs";
 import { filterAlookActions, validateAlookActionCall } from "./actions.mjs";
-import { allowContentEmbedding, allowShellEmbedding, embedOrigins, handlePageHostRequest, isAllowedAppOriginRoute, pageSessionCookie, adaptSessionResponse, verifyOpenAssertion } from "./host.mjs";
+import { allowContentEmbedding, allowShellEmbedding, embedOrigins, handlePageHostRequest, isAllowedAppOriginRoute, pageSessionCookie, adaptSessionResponse, resetHostMemoForTests, verifyOpenAssertion } from "./host.mjs";
 
 const id = "art_1234567890abcdef";
 const app = "http://localhost:8795";
@@ -590,4 +590,180 @@ test("POST /alook/direct-open/:id requires service auth, warms DO, and mints a d
     "art-1234567890--opaque999.alook.page",
   );
   assert.equal(opaqueSandbox.headers.get("content-security-policy"), "default-src 'self'; frame-src 'self'");
+
+  const staticDirectSandbox = allowContentEmbedding(
+    new Response("<html>static</html>", {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'",
+        "x-alook-direct-static": "1",
+        "x-alook-public": "1",
+      },
+    }),
+    app,
+    [parent],
+    "art-1234567890--opaque999.alook.page",
+  );
+  assert.equal(staticDirectSandbox.headers.get("content-security-policy"), `default-src 'self'; frame-ancestors ${parent}`);
+  assert.equal(staticDirectSandbox.headers.get("x-alook-direct-static"), null);
+  assert.equal(staticDirectSandbox.headers.get("x-alook-public"), null);
+});
+
+test("alook.page apex, public-only edge cache, private bypass, and synchronous revocation purge", async () => {
+  resetHostMemoForTests();
+  const f = fixture();
+  const kv = new Map();
+  const edgeStore = new Map();
+  const savedCaches = globalThis.caches;
+  globalThis.caches = {
+    default: {
+      async match(key) {
+        const hit = edgeStore.get(typeof key === "string" ? key : key.url);
+        return hit ? hit.clone() : undefined;
+      },
+      async put(key, res) {
+        edgeStore.set(typeof key === "string" ? key : key.url, res.clone());
+      },
+      async delete(key) {
+        return edgeStore.delete(typeof key === "string" ? key : key.url);
+      },
+    },
+  };
+  try {
+    const shareOrigin = "https://alook.page";
+    const token = "T".repeat(43);
+    const tokenHash = createHash("sha256").update(token).digest("hex").slice(0, 24);
+    let shareActive = true;
+    let resolveCalls = 0;
+    let contentFetches = 0;
+    f.env.ALOOK_PUBLIC_SHARE_ORIGIN = shareOrigin;
+    f.env.ALOOK_EMBED_ORIGINS = JSON.stringify([parent, shareOrigin]);
+    f.env.ALOOK_WEB = {
+      async fetch(req) {
+        if (new URL(req.url).pathname === "/api/community/pages/public-resolve") {
+          resolveCalls++;
+          if (!shareActive) return Response.json({ error: "Not found" }, { status: 404 });
+          return Response.json({ artifactId: id, title: "Fast Static", type: "page", publicTokenHash: tokenHash });
+        }
+        return Response.json({ error: "Not found" }, { status: 404 });
+      },
+    };
+    const origReady = f.site.ready;
+    f.site.ready = async () => {
+      const cat = await origReady();
+      cat.driver = {
+        async get(_sql, params) {
+          const val = kv.get(`${params[0]}:${params[1]}`);
+          return val !== undefined ? { value: val } : null;
+        },
+        async run(sql, params) {
+          if (sql.startsWith("DELETE")) kv.delete(`${params[0]}:${params[1]}`);
+          else kv.set(`${params[0]}:${params[1]}`, params[2]);
+        },
+      };
+      return cat;
+    };
+    f.artifacts.set(id, { id, type: "page", title: "Fast Static", ownerUser: alookUserId("owner"), trashedAt: null, grantsVersion: 1 });
+    f.site.room = () => ({
+      async warm(_userId, _role, opts) {
+        return { ok: true, opaque: "abcdefghijklmnopqrstuvwx", ...(opts?.includeMeta ? { staticPage: true, ver: "v1hash" } : {}) };
+      },
+      async refresh() { return { dropped: 0 }; },
+      async alookMeta() { return { staticPage: true, ver: "v1hash" }; },
+    });
+    const staticDirectUrl = "https://art-1234567890abcdef--abcdefghijklmnopqrstuvwx.alook.page/_f/v1hash/";
+    f.site.mintDirectPageUrl = async () => ({
+      directUrl: staticDirectUrl,
+      contentOrigin: "https://art-1234567890abcdef--abcdefghijklmnopqrstuvwx.alook.page",
+      staticDirect: true,
+      contentVersion: "v1hash",
+      opaque: "abcdefghijklmnopqrstuvwx",
+    });
+    f.site.fetch = async (req) => {
+      contentFetches++;
+      const parsed = new URL(req.url);
+      const isPrivate = parsed.hostname.includes("private");
+      const isAsset = parsed.pathname.endsWith("/style.css");
+      return new Response(isAsset ? "body{color:#111}" : "<html>ok</html>", {
+        status: 200,
+        headers: {
+          "content-type": isAsset ? "text/css; charset=utf-8" : "text/html; charset=utf-8",
+          "content-security-policy": "default-src 'self'",
+          ...(isAsset ? { "cache-control": "public, max-age=31536000, immutable" } : { "x-alook-direct-static": "1" }),
+          ...(isPrivate ? {} : { "x-alook-public": "1" }),
+        },
+      });
+    };
+
+    const call = (req) => handlePageHostRequest(req, f.env, {}, { site: f.site, startSession: f.startSession, actionsOfType: () => [], purgeArtifact: async () => {} });
+
+    const robots = await call(new Request(`${shareOrigin}/robots.txt`));
+    assert.equal(robots.status, 200);
+    assert.match(await robots.text(), /Disallow: \//);
+
+    const badToken = await call(new Request(`${shareOrigin}/too-short`));
+    assert.equal(badToken.status, 404);
+
+    const shellMiss = await call(new Request(`${shareOrigin}/${token}`));
+    assert.equal(shellMiss.status, 200);
+    assert.equal(shellMiss.headers.get("x-alook-cache"), "MISS");
+    assert.equal(resolveCalls, 1);
+    assert.match(await shellMiss.text(), /_f\/v1hash\//);
+
+    const shellHit = await call(new Request(`${shareOrigin}/${token}`));
+    assert.equal(shellHit.status, 200);
+    assert.equal(shellHit.headers.get("x-alook-cache"), "HIT");
+    assert.equal(resolveCalls, 1);
+
+    const pubMiss = await call(new Request(staticDirectUrl, { headers: { referer: `${shareOrigin}/`, "sec-fetch-dest": "iframe" } }));
+    assert.equal(pubMiss.status, 200);
+    assert.equal(pubMiss.headers.get("x-alook-cache"), "MISS");
+    assert.equal(contentFetches, 1);
+
+    const pubHit = await call(new Request(staticDirectUrl, { headers: { referer: `${shareOrigin}/`, "sec-fetch-dest": "iframe" } }));
+    assert.equal(pubHit.status, 200);
+    assert.equal(pubHit.headers.get("x-alook-cache"), "HIT");
+    assert.equal(contentFetches, 1);
+
+    const staticCssUrl = `${staticDirectUrl}style.css`;
+    const cssMiss = await call(new Request(staticCssUrl));
+    assert.equal(cssMiss.status, 200);
+    assert.equal(cssMiss.headers.get("x-alook-cache"), "MISS");
+    assert.equal(cssMiss.headers.get("cache-control"), "private, max-age=31536000, immutable");
+    const cachedCss = edgeStore.get(staticCssUrl);
+    assert.ok(cachedCss, "Public /_f/<ver>/* asset must enter edge cache");
+    const maxAgeMatch = /max-age=(\d+)/.exec(cachedCss.headers.get("cache-control") ?? "");
+    assert.ok(maxAgeMatch && Number(maxAgeMatch[1]) <= 15, `caches.default must cap public /_f/<ver>/* TTL to <= 15s, got: ${cachedCss.headers.get("cache-control")}`);
+    const cssHit = await call(new Request(staticCssUrl));
+    assert.equal(cssHit.status, 200);
+    assert.equal(cssHit.headers.get("x-alook-cache"), "HIT");
+    assert.equal(cssHit.headers.get("cache-control"), "private, max-age=31536000, immutable");
+    assert.equal(cssHit.headers.get("x-alook-edge-immutable"), null);
+    assert.equal(contentFetches, 2);
+
+    const evilRef = await call(new Request(staticDirectUrl, { headers: { referer: "https://evil.example/", "sec-fetch-dest": "iframe" } }));
+    assert.equal(evilRef.status, 403);
+
+    const privUrl = "https://art-1234567890--privateopaque000000000000.alook.page/_f/v1hash/";
+    const priv1 = await call(new Request(privUrl, { headers: { referer: `${parent}/`, "sec-fetch-dest": "iframe" } }));
+    assert.equal(priv1.headers.get("x-alook-cache"), "BYPASS");
+    const priv2 = await call(new Request(privUrl, { headers: { referer: `${parent}/`, "sec-fetch-dest": "iframe" } }));
+    assert.equal(priv2.headers.get("x-alook-cache"), "BYPASS");
+    assert.equal(contentFetches, 4);
+    assert.equal(edgeStore.has(privUrl), false);
+
+    shareActive = false;
+    const inv = await call(new Request(`${app}/alook/invalidate/${id}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${serviceKey}` },
+    }));
+    assert.equal(inv.status, 200);
+    assert.equal(edgeStore.size, 0);
+
+    const afterRevoke = await call(new Request(`${shareOrigin}/${token}`));
+    assert.equal(afterRevoke.status, 404);
+  } finally {
+    globalThis.caches = savedCaches;
+    resetHostMemoForTests();
+  }
 });

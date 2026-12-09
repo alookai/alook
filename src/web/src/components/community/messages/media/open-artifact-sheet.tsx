@@ -48,6 +48,7 @@ import {
 } from "@/lib/community/media/open-artifact"
 import { useOpenArtifactShellBridge } from "@/hooks/community/use-open-artifact-shell-bridge"
 import { usePageSharePopover } from "@/hooks/community/use-page-share-popover"
+import { useConsumePrefetchedPageViewer } from "@/hooks/community/use-page-viewer-prefetch"
 import { useFlipMorph } from "@/hooks/use-flip-morph"
 import {
   normalizeAllowedOrigin,
@@ -327,6 +328,12 @@ function OpenArtifactSheetSurface({
   const themeScheme: OpenArtifactThemeScheme = resolvedTheme === "dark" ? "dark" : "light"
   const typeInfo = describePageType(page?.type ?? "page")
 
+  const { initialData: prefetchedInitial, clearPrefetch, consumeInFlightPrefetch } = useConsumePrefetchedPageViewer(
+    page?.id ?? null,
+    sourceMessageId,
+    open,
+  )
+
   // One-time viewer tickets must never auto-refetch on window focus or reconnect,
   // which would replace the iframe URL and discard in-progress edits. A fresh ticket
   // is fetched only on a new open session (openNonce) or explicit Retry.
@@ -339,6 +346,7 @@ function OpenArtifactSheetSurface({
       openNonce,
     ),
     enabled: open && page !== null,
+    initialData: prefetchedInitial,
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -351,6 +359,9 @@ function OpenArtifactSheetSurface({
       assert()
       if (!page) throw new Error("No page selected")
       try {
+        const inFlight = await consumeInFlightPrefetch(signal)
+        assert()
+        if (inFlight) return inFlight
         const result = await fetchPageViewerToken(page.id, { signal, sourceMessageId })
         assert()
         return result
@@ -420,10 +431,11 @@ function OpenArtifactSheetSurface({
   })
 
   const handleRetry = useCallback(() => {
+    clearPrefetch()
     setDirectLoadedKey(null)
     setRetryNonce((current) => current + 1)
     void tokenQuery.refetch()
-  }, [tokenQuery])
+  }, [clearPrefetch, tokenQuery])
 
   const handleDirectFrameLoad = useCallback(() => {
     if (verifiedDirectContent && bridgeResetKey) {
@@ -669,7 +681,7 @@ function OpenArtifactSheetSurface({
               onLoad={verifiedDirectContent ? handleDirectFrameLoad : undefined}
               sandbox={OPEN_ARTIFACT_SANDBOX}
               allow={OPEN_ARTIFACT_FRAME_ALLOW}
-              referrerPolicy="no-referrer"
+              referrerPolicy="strict-origin"
               aria-hidden={!contentVisible || undefined}
               className={cn(
                 "block size-full flex-1 border-0 bg-background transition-opacity duration-200",

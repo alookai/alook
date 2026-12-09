@@ -3,11 +3,13 @@ import { NextRequest, NextResponse } from "next/server"
 
 const mocks = vi.hoisted(() => ({
   env: { DB: {}, ALOOK_PAGE_ORIGIN: "https://pages.example.invalid", ALOOK_PAGE_SERVICE_KEY: "a-private-test-key-that-is-long-enough" },
+  readDb: { __kind: "read-replica" },
+  primaryDb: { __kind: "primary" },
   userId: "reader" as string | null,
   read: vi.fn(), own: vi.fn(), register: vi.fn(), consume: vi.fn(), access: vi.fn(), communication: vi.fn(), user: vi.fn(), rate: vi.fn(),
 }))
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: async () => ({ env: mocks.env }) }))
-vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
+vi.mock("@/lib/db", () => ({ getDb: () => mocks.readDb, getPrimaryDb: () => mocks.primaryDb }))
 vi.mock("@/lib/middleware/auth", () => ({ humanAuthPolicy: {
   resolve: async () => mocks.userId ? { context: { env: mocks.env, userId: mocks.userId } }
     : NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
@@ -59,7 +61,8 @@ describe("Page viewer authentication", () => {
     const token = new URLSearchParams(url.hash.slice(1)).get("ticket")!
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/)
     expect(result.allowedOrigins).toEqual([url.origin])
-    expect(mocks.read).toHaveBeenCalledWith({}, "page", "reader", undefined)
+    expect(mocks.read).toHaveBeenCalledWith(mocks.readDb, "page", "reader", undefined)
+    expect(mocks.register).toHaveBeenCalledWith(mocks.primaryDb, expect.objectContaining({ userId: "reader", pageId: "page", origin: url.origin }))
     const registered = mocks.register.mock.calls[0]![1]
     expect(registered).toMatchObject({ userId: "reader", pageId: "page", origin: url.origin, hash: expect.stringMatching(/^[0-9a-f]{64}$/) })
     expect(JSON.stringify(registered)).not.toContain(token)
@@ -82,6 +85,15 @@ describe("Page viewer authentication", () => {
     expect(mocks.register).not.toHaveBeenCalled()
   })
 
+  it("falls back to primary DB when read replica misses a newly created Page", async () => {
+    mocks.read.mockImplementation(async (db: unknown) => (db === mocks.primaryDb ? page : null))
+    mocks.own.mockResolvedValue(null)
+    const response = await viewer(request(), route)
+    expect(response.status).toBe(200)
+    expect(mocks.read).toHaveBeenCalledWith(mocks.readDb, "page", "reader", undefined)
+    expect(mocks.read).toHaveBeenCalledWith(mocks.primaryDb, "page", "reader", undefined)
+  })
+
   it("permits only the dedicated host to exchange a ticket for the current live account", async () => {
     const body = { ticket: "a".repeat(43), origin: mocks.env.ALOOK_PAGE_ORIGIN }
     expect((await exchange(request(body))).status).toBe(401)
@@ -89,7 +101,7 @@ describe("Page viewer authentication", () => {
     const response = await exchange(request(body, mocks.env.ALOOK_PAGE_SERVICE_KEY))
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ subject: "reader", name: "A person", pageId: "page", artifactId: "art_page" })
-    expect(mocks.consume).toHaveBeenCalledWith({}, expect.stringMatching(/^[0-9a-f]{64}$/), body.origin, expect.any(String))
+    expect(mocks.consume).toHaveBeenCalledWith(mocks.primaryDb, expect.stringMatching(/^[0-9a-f]{64}$/), body.origin, expect.any(String))
     mocks.consume.mockResolvedValueOnce({ kind: "public", page, subject: "public:0123456789abcdef01234567", name: "Guest" })
     const pubResponse = await exchange(request(body, mocks.env.ALOOK_PAGE_SERVICE_KEY))
     expect(pubResponse.status).toBe(200)
@@ -111,7 +123,7 @@ describe("Page viewer authentication", () => {
     expect((await access(request(body))).status).toBe(401)
     expect(mocks.access).not.toHaveBeenCalled()
     expect(await (await access(request(body, mocks.env.ALOOK_PAGE_SERVICE_KEY))).json()).toEqual({ role: "editor" })
-    expect(mocks.access).toHaveBeenCalledWith({}, "art_page", "reader", "artifactId")
+    expect(mocks.access).toHaveBeenCalledWith(mocks.primaryDb, "art_page", "reader", "artifactId")
     mocks.communication.mockResolvedValue({ ok: false, status: 403 })
     expect(await (await access(request(body, mocks.env.ALOOK_PAGE_SERVICE_KEY))).json()).toEqual({ role: "viewer" })
     mocks.access.mockResolvedValue(null)

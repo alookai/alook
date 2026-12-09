@@ -70,14 +70,18 @@ describe("Page public share management route", () => {
     expect(enabledBody.canManage).toBe(true)
     expect(enabledBody.publicAccess).toBe(true)
     expect(enabledBody.shareUrl).toMatch(/^https:\/\/alook\.page\/[A-Za-z0-9_-]{43}$/)
-    expect(mocks.env.ALOOK_PAGE_HOST.fetch).not.toHaveBeenCalled()
+    expect(mocks.env.ALOOK_PAGE_HOST.fetch).toHaveBeenCalledTimes(1)
+    const syncReq = mocks.env.ALOOK_PAGE_HOST.fetch.mock.calls[0]![0] as Request
+    expect(syncReq.method).toBe("POST")
+    expect(syncReq.url).toBe("https://pages.example.invalid/alook/public-share/art_1234567890ab")
+    expect(await syncReq.json()).toEqual({ tokenHash: expect.stringMatching(/^[0-9a-f]{24}$/) })
 
     const disabled = await PATCH(req("PATCH", { publicAccess: false }), route)
     expect(disabled.status).toBe(200)
     expect(await disabled.json()).toEqual({ canManage: true, publicAccess: false, shareUrl: null })
     expect(mocks.setToken).toHaveBeenLastCalledWith({}, "page_1", "owner", null)
-    expect(mocks.env.ALOOK_PAGE_HOST.fetch).toHaveBeenCalledOnce()
-    const invalidationReq = mocks.env.ALOOK_PAGE_HOST.fetch.mock.calls[0]![0] as Request
+    expect(mocks.env.ALOOK_PAGE_HOST.fetch).toHaveBeenCalledTimes(2)
+    const invalidationReq = mocks.env.ALOOK_PAGE_HOST.fetch.mock.calls[1]![0] as Request
     expect(invalidationReq.method).toBe("POST")
     expect(invalidationReq.url).toBe("https://pages.example.invalid/alook/invalidate/art_1234567890ab")
   })

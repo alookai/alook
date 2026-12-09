@@ -4,7 +4,7 @@ import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { getPrimaryDb } from "@/lib/db"
-import { buildPublicShareUrl, invalidatePageHostAccess } from "@/lib/community/server/page-viewer.server"
+import { buildPublicShareUrl, invalidatePageHostAccess, syncPageHostPublicShare } from "@/lib/community/server/page-viewer.server"
 
 const headers = { "Cache-Control": "private, no-store" }
 
@@ -30,7 +30,10 @@ export const PATCH = withAuth(humanAuthPolicy, async (req, ctx) => {
   const nextToken = parsed.data.publicAccess ? randomBytes(32).toString("base64url") : null
   const updated = await queries.communityPage.setPagePublicShareToken(db, ctx.params!.id!, ctx.userId, nextToken)
   if (!updated) return NextResponse.json({ error: "Page not found" }, { status: 404, headers })
-  if (!parsed.data.publicAccess) {
+  if (parsed.data.publicAccess && updated.publicShareToken) {
+    const tokenHash = await queries.communityPage.publicShareTokenHash(updated.publicShareToken)
+    await syncPageHostPublicShare(ctx.env, updated.artifactId, tokenHash)
+  } else if (!parsed.data.publicAccess) {
     await invalidatePageHostAccess(ctx.env, updated.artifactId)
   }
   return NextResponse.json(sharePayload(ctx.env.ALOOK_PUBLIC_SHARE_ORIGIN, req.url, updated.publicShareToken), { headers })
