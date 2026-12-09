@@ -163,17 +163,12 @@ export async function updateProfile(
   return row!;
 }
 
-/**
- * Atomically update a bot's public bio (`community_user_profile.about_me`) and
- * mirror it to `community_bot_binding.instruction` for zero-downtime rollout
- * safety. Preserves existing banner and custom status fields on conflict.
- */
 export async function updateBotProfileAboutMe(
   db: Database,
   botId: string,
   aboutMe: string,
 ) {
-  const upsertProfile = db
+  const [row] = await db
     .insert(communityUserProfile)
     .values({
       userId: botId,
@@ -187,15 +182,7 @@ export async function updateBotProfileAboutMe(
       set: { aboutMe },
     })
     .returning();
-  const mirrorInstruction = db
-    .update(communityBotBinding)
-    .set({ instruction: aboutMe })
-    .where(eq(communityBotBinding.userId, botId));
-  const results = (await db.batch([upsertProfile, mirrorInstruction] as any)) as unknown as [
-    Array<typeof communityUserProfile.$inferSelect>,
-    unknown,
-  ];
-  return results[0]![0]!;
+  return row!;
 }
 
 

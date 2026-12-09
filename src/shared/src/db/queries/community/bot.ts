@@ -1007,7 +1007,6 @@ export function buildBotCreationStatements(
       userId: botId,
       machineId: data.machineId,
       runtime: data.runtime,
-      instruction: description,
       modelName: data.modelName ?? null,
       reasoningEffort: data.reasoningEffort ?? null,
       createdAt: nowIso,
@@ -1114,11 +1113,6 @@ export async function updateBot(
       .from(communityBotBinding)
       .where(inArray(communityBotBinding.userId, ownerScopedIds));
     const s1 = db
-      .update(communityBotBinding)
-      .set({ instruction: data.description })
-      .where(inArray(communityBotBinding.userId, ownerScopedIds))
-      .returning({ userId: communityBotBinding.userId });
-    const s2 = db
       .update(user)
       .set(set)
       .where(
@@ -1147,14 +1141,14 @@ export async function updateBot(
       })
       .from(communityBotBinding)
       .where(inArray(communityBotBinding.userId, ownerScopedIds));
-    const s3 = db
+    const s2 = db
       .insert(communityUserProfile)
       .select(profileUpsertSource)
       .onConflictDoUpdate({
         target: communityUserProfile.userId,
         set: { aboutMe: sql`excluded.about_me` },
       });
-    const statements = beforeAvatarQuery ? [beforeAvatarQuery, s1, s2, s3] : [s1, s2, s3];
+    const statements = beforeAvatarQuery ? [beforeAvatarQuery, s1, s2] : [s1, s2];
     const results = (await db.batch(statements as any)) as any[];
     const offset = beforeAvatarQuery ? 1 : 0;
     const beforeRow = beforeAvatarQuery && Array.isArray(results?.[0])
@@ -1162,9 +1156,7 @@ export async function updateBot(
       : undefined;
     previousImage = beforeRow?.image ?? null;
     previousAvatarObjectKey = beforeRow?.avatarObjectKey ?? null;
-    const bindingRows = Array.isArray(results?.[offset]) ? results[offset] : [];
-    rows = Array.isArray(results?.[offset + 1]) ? results[offset + 1] : [];
-    if (bindingRows.length === 0) rows = [];
+    rows = Array.isArray(results?.[offset]) ? results[offset] : [];
   } else if (beforeAvatarQuery) {
     const updateUser = db
       .update(user)

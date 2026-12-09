@@ -90,7 +90,7 @@ describe("Suite 1: Bot bio bidirectional cross-endpoint round-trip (real migrate
     vi.clearAllMocks()
   })
 
-  it("keeps profile, bots list, machine list, wake candidates, fanout, and mirror columns aligned across owner and bot writes including clearing to empty string", async () => {
+  it("keeps profile, bots list, machine list, wake candidates, fanout, and about_me aligned across owner and bot writes without mirroring deprecated instruction", async () => {
     const { sqlite, db } = createMigratedDb()
     try {
       fixture.db = db
@@ -145,7 +145,7 @@ describe("Suite 1: Bot bio bidirectional cross-endpoint round-trip (real migrate
              WHERE p.user_id = ?`,
           )
           .get(botId) as { aboutMe: string; instruction: string }
-        expect(dbRow).toEqual({ aboutMe: expectedBio, instruction: expectedBio })
+        expect(dbRow).toEqual({ aboutMe: expectedBio, instruction: "" })
       }
 
       await assertAllReadsEqual("Initial bio")
