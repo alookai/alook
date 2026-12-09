@@ -611,7 +611,7 @@ describe("DecisionCard", () => {
     expect(triggerStackBlock).toMatch(/z-index:\s*1/)
 
     const darkActiveTriggerBlock = technostalgiaCss.match(
-      /\.theme\[data-tn-mode="dark"\] \[data-slot="tabs-trigger"\]\[data-active\],\s*\[data-tn-mode="dark"\] \.theme \[data-slot="tabs-trigger"\]\[data-active\]\s*\{([^}]*color:[^}]*)\}/,
+      /\.theme\[data-tn-mode="dark"\] \[data-slot="tabs-trigger"\]\[data-active\],\s*\[data-tn-mode="dark"\] \.theme(?::not\(\[data-tn-mode="light"\]\))? \[data-slot="tabs-trigger"\]\[data-active\]\s*\{([^}]*color:[^}]*)\}/,
     )?.[1] ?? ""
     expect(darkActiveTriggerBlock).toMatch(/color:\s*#f2f5ff/)
 

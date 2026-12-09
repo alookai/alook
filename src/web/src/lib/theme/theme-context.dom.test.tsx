@@ -6,7 +6,7 @@ import {
   THEME_PACK_CHANGE_EVENT,
   THEME_PACK_STORAGE_KEY,
 } from "./registry"
-import { THEME_PACK_BODY_CLASSES } from "./theme-styles"
+import { DEFAULT_THEME_PACK_BODY_CLASS } from "./theme-styles"
 
 const mocks = vi.hoisted(() => ({
   pathname: "/c",
@@ -73,7 +73,7 @@ describe("ThemePackProvider", () => {
       expect(screen.getByTestId("active-pack-id")).toHaveTextContent("technostalgia")
       expect(screen.getByTestId("is-app-route")).toHaveTextContent("true")
       expect(document.documentElement.getAttribute(THEME_PACK_ATTR)).toBe("technostalgia")
-      expect(document.body.classList.contains(THEME_PACK_BODY_CLASSES.technostalgia)).toBe(true)
+      expect(document.body.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
       expect(events.length).toBeGreaterThanOrEqual(1)
 
       fireEvent.click(screen.getByRole("button", { name: "Reset" }))
@@ -92,7 +92,7 @@ describe("ThemePackProvider", () => {
     )
     expect(screen.getByTestId("is-app-route")).toHaveTextContent("false")
     expect(screen.getByTestId("active-pack-id")).toHaveTextContent("technostalgia")
-    expect(document.body.classList.contains(THEME_PACK_BODY_CLASSES.technostalgia)).toBe(true)
+    expect(document.body.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
   })
 
   it("updates startup background and notifies listeners when resolved mode switches to dark", () => {

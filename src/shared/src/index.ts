@@ -601,6 +601,7 @@ export type {
   StoredBotPrivateInboxSummary,
 } from "./db/queries/community/bot-private-inbox";
 export * from "./community/bot-webhook";
+export * from "./community/server-theme";
 export * from "./community/state-machines";
 
 export type {

@@ -15,6 +15,7 @@ import { DOMParser as PMDOMParser } from "@tiptap/pm/model"
 import { useFileAttachments } from "@/hooks/use-file-attachments"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { tid } from "@/lib/community/testids"
+import { emitThemeInteraction } from "@/lib/theme/pack-registry-runtime"
 import {
   clearComposerDraft,
   flushComposerDraft,
@@ -550,6 +551,7 @@ export function useComposerController(
           await deferredSubmit?.(markdown, payload, mentionType)
         }
         if (!isCurrent() || forumMode) return
+        if (markdown) emitThemeInteraction({ type: "message_sent", text: markdown })
         const accepted = contract === "accepted"
         if (accepted) clearTypingTimer()
         protocol.setState((state) => ({ ...state, suppress: accepted }))

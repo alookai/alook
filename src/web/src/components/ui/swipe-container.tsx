@@ -8,6 +8,7 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { cn } from "@/lib/utils"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
+import { NestedPortalBoundary, useBaseUiPortalContainer } from "@/lib/theme/portal-container"
 import { canStartSwipe, isSystemSwipeStart, type SwipeDirection } from "./swipe-gesture-policy"
 import styles from "./swipe-container.module.css"
 
@@ -212,18 +213,23 @@ export function SwipeBackdrop({ className, ...props }: Drawer.Backdrop.Props) {
 }
 
 export function SwipePortal({
+  container,
+  children,
   onPointerDown, onPointerMove, onPointerUp, onPointerCancel,
   onTouchStart, onTouchMove, onTouchEnd, onTouchCancel,
   onClick, onContextMenu, ...props
 }: Drawer.Portal.Props) {
   const { kind } = React.useContext(SwipeContext)
+  const resolvedContainer = useBaseUiPortalContainer(container)
+  const portalContainerProps = props.inline ? {} : { container: resolvedContainer }
+  const portalChildren = <NestedPortalBoundary>{children}</NestedPortalBoundary>
   if (kind !== "overlay") {
-    return <Drawer.Portal {...props}
+    return <Drawer.Portal {...props} {...portalContainerProps}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}
       onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchCancel}
-      onClick={onClick} onContextMenu={onContextMenu} />
+      onClick={onClick} onContextMenu={onContextMenu}>{portalChildren}</Drawer.Portal>
   }
-  return <Drawer.Portal {...props}
+  return <Drawer.Portal {...props} {...portalContainerProps}
     onPointerDown={(event) => { onPointerDown?.(event); stopReactPropagation(event) }}
     onPointerMove={(event) => { onPointerMove?.(event); stopReactPropagation(event) }}
     onPointerUp={(event) => { onPointerUp?.(event); stopReactPropagation(event) }}
@@ -233,7 +239,7 @@ export function SwipePortal({
     onTouchEnd={(event) => { onTouchEnd?.(event); stopReactPropagation(event) }}
     onTouchCancel={(event) => { onTouchCancel?.(event); stopReactPropagation(event) }}
     onClick={(event) => { onClick?.(event); event.stopPropagation() }}
-    onContextMenu={(event) => { onContextMenu?.(event); event.stopPropagation() }} />
+    onContextMenu={(event) => { onContextMenu?.(event); event.stopPropagation() }}>{portalChildren}</Drawer.Portal>
 }
 export const SwipeTrigger = Drawer.Trigger
 export const SwipeClose = Drawer.Close

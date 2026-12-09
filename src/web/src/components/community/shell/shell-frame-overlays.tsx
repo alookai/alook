@@ -7,6 +7,8 @@ import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { QuickSwitcherDialog } from "./quick-switcher-dialog"
 import type { useShellProfileController } from "./user-bar/use-shell-profile-controller"
+import type { ResolvedThemeScope } from "@/lib/theme/pack-contract"
+import { ThemeScopeProvider } from "@/lib/theme/theme-scope"
 
 const UserSettings = dynamic(
   () => import("../settings/user-settings").then((m) => m.UserSettings),
@@ -40,11 +42,13 @@ export function ShellFrameOverlays({
   breakpoint,
   extraDialogs,
   suppressProfileCard = false,
+  serverThemeScope = null,
 }: {
   controller: ProfileController
   breakpoint: Breakpoint
   extraDialogs?: ReactNode
   suppressProfileCard?: boolean
+  serverThemeScope?: ResolvedThemeScope | null
 }) {
   const settingsTitleId = useId()
   const { profile, currentUser } = controller
@@ -74,37 +78,39 @@ export function ShellFrameOverlays({
   }
   return (
     <>
-      {profile && !suppressProfileCard && (
-        <ProfileCard
-          key={`${profile.data.userId ?? profile.data.name}:${profile.x}:${profile.y}`}
-          data={profile.data}
-          x={profile.x}
-          y={profile.y}
-          bp={breakpoint}
-          onClose={controller.closeProfile}
-          onMessage={controller.profileMessage}
-          canMessage={controller.canMessage}
-          isSelf={!!profile.data.userId && profile.data.userId === currentUser.id}
-          onUpdateStatus={controller.updateOwnStatus}
-          onOpenOwnerProfile={controller.openOwnerProfile}
-          onOpenBotAudit={controller.openBotAudit}
-        />
-      )}
-      {nextPreview && <ImageLightbox image={controller.preview} onClose={controller.closePreview} />}
-      {nextAttachment && (
-        <AttachmentPreviewSheet
-          attachment={controller.attachmentPreview}
-          open={!!controller.attachmentPreview}
-          onOpenChange={controller.onAttachmentPreviewOpenChange}
-        />
-      )}
-      {nextPage && (
-        <OpenArtifactSheet
-          page={controller.activePage}
-          open={!!controller.activePage}
-          onOpenChange={controller.onActivePageOpenChange}
-        />
-      )}
+      <ThemeScopeProvider scope={serverThemeScope} mountPortalHost={Boolean(serverThemeScope)}>
+        {profile && !suppressProfileCard && (
+          <ProfileCard
+            key={`${profile.data.userId ?? profile.data.name}:${profile.x}:${profile.y}`}
+            data={profile.data}
+            x={profile.x}
+            y={profile.y}
+            bp={breakpoint}
+            onClose={controller.closeProfile}
+            onMessage={controller.profileMessage}
+            canMessage={controller.canMessage}
+            isSelf={!!profile.data.userId && profile.data.userId === currentUser.id}
+            onUpdateStatus={controller.updateOwnStatus}
+            onOpenOwnerProfile={controller.openOwnerProfile}
+            onOpenBotAudit={controller.openBotAudit}
+          />
+        )}
+        {nextPreview && <ImageLightbox image={controller.preview} onClose={controller.closePreview} />}
+        {nextAttachment && (
+          <AttachmentPreviewSheet
+            attachment={controller.attachmentPreview}
+            open={!!controller.attachmentPreview}
+            onOpenChange={controller.onAttachmentPreviewOpenChange}
+          />
+        )}
+        {nextPage && (
+          <OpenArtifactSheet
+            page={controller.activePage}
+            open={!!controller.activePage}
+            onOpenChange={controller.onActivePageOpenChange}
+          />
+        )}
+      </ThemeScopeProvider>
       <Dialog
         open={controller.editingProfile}
         onOpenChange={controller.onUserSettingsOpenChange}

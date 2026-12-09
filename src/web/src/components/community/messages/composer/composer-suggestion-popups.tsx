@@ -4,6 +4,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { memo, useCallback, useEffect, useRef } from "react"
 import { createPortal } from "react-dom"
+import { usePortalContainer } from "@/lib/theme/theme-scope"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { Users } from "@/components/icons/lucide";
 import {
@@ -90,6 +91,7 @@ export function CommunityMentionList({
 }) {
   const listRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
+  const portalContainer = usePortalContainer()
   const { items, selectedIndex, command, getRect } = state
   const geometry = useAnchoredPopover(
     getRect,
@@ -200,7 +202,7 @@ export function CommunityMentionList({
         )}
       </ScrollArea>
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   )
 }
 
@@ -252,6 +254,7 @@ export function ChannelRefList({
   presentation?: ChannelRefCandidatePresentation
 }) {
   const listRef = useRef<HTMLDivElement>(null)
+  const portalContainer = usePortalContainer()
   const { items, selectedIndex, command, getRect } = state
   const visible = command !== null && (items.length > 0 || presentation !== undefined)
   const geometry = useAnchoredPopover(
@@ -344,7 +347,7 @@ export function ChannelRefList({
         )}
       </ScrollArea>
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   )
 }
 

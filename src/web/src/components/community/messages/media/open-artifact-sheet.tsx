@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
 import { useQuery } from "@tanstack/react-query"
-import { useTheme } from "next-themes"
+import { useThemeScope } from "@/lib/theme/theme-scope"
 import {
   AlertCircle,
   Check,
@@ -312,7 +312,7 @@ function OpenArtifactSheetSurface({
   onLeaveLosesWorkChange: (value: boolean) => void
 }) {
   const owner = useApplicationOwner()
-  const { resolvedTheme } = useTheme()
+  const { mode: scopedMode, revisionKey: themeRevisionKey } = useThemeScope()
   const resize = useSheetResize({
     defaultWidth: DEFAULT_ARTIFACT_SHEET_WIDTH,
     minWidth: MIN_ARTIFACT_SHEET_WIDTH,
@@ -325,7 +325,7 @@ function OpenArtifactSheetSurface({
 
   useFlipMorph(sheetRef, fullscreen, open)
 
-  const themeScheme: OpenArtifactThemeScheme = resolvedTheme === "dark" ? "dark" : "light"
+  const themeScheme: OpenArtifactThemeScheme = scopedMode === "dark" ? "dark" : "light"
   const typeInfo = describePageType(page?.type ?? "page")
 
   const { initialData: prefetchedInitial, clearPrefetch, consumeInFlightPrefetch } = useConsumePrefetchedPageViewer(
@@ -426,6 +426,7 @@ function OpenArtifactSheetSurface({
     verifiedOrigin,
     resetKey: bridgeResetKey,
     themeScheme,
+    themeRevisionKey,
     onConfirmClose,
     onLeaveLosesWorkChange,
   })

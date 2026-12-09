@@ -95,7 +95,7 @@
 /* Dark: pure black like the reference night scene, neutral greys (no
  * purple cast), keys lit from inside like neon tubes (dream pop). */
 .theme[data-tn-mode="dark"],
-[data-tn-mode="dark"] .theme {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) {
   --tn-paper: #000;
   --tn-paper-raised: #0d0d0d;
   --tn-plastic-top: #1c1c1c;
@@ -177,7 +177,7 @@
 /* Dark keys: the plastic reflection becomes neon scatter. Light comes
  * from inside the key and bleeds outward; the face stays dark glass. */
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]) {
   --neon: 140 160 200;
   border-width: 1px;
   border-color: rgb(var(--neon) / 50%);
@@ -193,7 +193,7 @@
 }
 
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="default"]:not([data-slot="badge"]) {
   --neon: 91 124 255;
   --tn-neon-inner: 35%;
   --tn-neon-edge: 70%;
@@ -206,7 +206,7 @@
 }
 
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="unread"],
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="unread"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="unread"] {
   --neon: 255 153 21;
   --tn-neon-inner: 26%;
   --tn-neon-edge: 72%;
@@ -221,7 +221,7 @@
 }
 
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]) {
   border-width: 1px;
   border-color: rgb(255 255 255 / 18%);
   background: var(--card);
@@ -231,20 +231,20 @@
 }
 
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover,
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="outline"]:not([data-slot="badge"]):hover {
   background: var(--popover);
   filter: none;
 }
 
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="destructive"]:not([data-slot="badge"]) {
   border-color: #d29a8b;
   --neon: 255 125 110;
   color: #ffd9d2;
 }
 
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"])::before,
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"])::before {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"])::before {
   background: linear-gradient(var(--tn-key-reflection, rgb(255 255 255 / 16%)), transparent);
 }
 
@@ -577,7 +577,7 @@
 }
 
 .theme[data-tn-mode="dark"],
-[data-tn-mode="dark"] .theme,
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]),
 :global(.dark) .theme:not([data-tn-mode="light"]) {
   --tn-sticker-rim: #2a2e38;
   --tn-sticker-face: #101114;
@@ -1084,14 +1084,14 @@
 }
 
 .theme[data-tn-mode="dark"] :is([data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]), [data-testid="community-status-pill"]),
-[data-tn-mode="dark"] .theme :is([data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]), [data-testid="community-status-pill"]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]), [data-testid="community-status-pill"]) {
   background-image: none;
   box-shadow: 0 0 12px rgb(91 124 255 / 18%) !important;
 }
 
 /* Dark status pill: dark paper, light text */
 .theme[data-tn-mode="dark"] :is([data-testid="community-status-pill"], [data-testid="community-profile-card"] button[title], [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="outline"]),
-[data-tn-mode="dark"] .theme :is([data-testid="community-status-pill"], [data-testid="community-profile-card"] button[title], [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="outline"]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-testid="community-status-pill"], [data-testid="community-profile-card"] button[title], [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="outline"]) {
   background-color: var(--tn-surface-2) !important;
   color: var(--tn-text) !important;
 }
@@ -1140,15 +1140,15 @@
 }
 
 .theme[data-tn-mode="dark"] :is([data-slot="input"]:not([class~="border-0"]), [data-slot="textarea"]:not([class~="border-0"]), [data-slot="input-otp-slot"]),
-[data-tn-mode="dark"] .theme :is([data-slot="input"]:not([class~="border-0"]), [data-slot="textarea"]:not([class~="border-0"]), [data-slot="input-otp-slot"]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-slot="input"]:not([class~="border-0"]), [data-slot="textarea"]:not([class~="border-0"]), [data-slot="input-otp-slot"]) {
   background: #070707 !important;
   box-shadow: inset 0 1px 2px rgb(0 0 0 / 80%), inset 0 0 0 1px rgb(255 255 255 / 6%) !important;
 }
 
 .theme[data-tn-mode="dark"] :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"]):focus,
-[data-tn-mode="dark"] .theme :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"]):focus,
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-slot="input"], [data-slot="textarea"]):not([class~="border-0"]):focus,
 .theme[data-tn-mode="dark"] [data-slot="input-otp-slot"][data-active="true"],
-[data-tn-mode="dark"] .theme [data-slot="input-otp-slot"][data-active="true"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="input-otp-slot"][data-active="true"] {
   background: #0b0b0f !important;
   box-shadow: inset 0 0 0 1px rgb(120 150 255 / 55%), 0 0 16px rgb(91 124 255 / 30%) !important;
 }
@@ -1181,13 +1181,13 @@
 }
 
 .theme[data-tn-mode="dark"] [data-slot="tabs-list"],
-[data-tn-mode="dark"] .theme [data-slot="tabs-list"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="tabs-list"] {
   background: #070707 !important;
   box-shadow: inset 0 1px 2px rgb(0 0 0 / 80%), inset 0 0 0 1px rgb(255 255 255 / 6%);
 }
 
 .theme[data-tn-mode="dark"] [data-slot="tabs-trigger"][data-active],
-[data-tn-mode="dark"] .theme [data-slot="tabs-trigger"][data-active] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="tabs-trigger"][data-active] {
   background: radial-gradient(120% 140% at 50% 120%, rgb(91 124 255 / 35%), transparent 65%), #141414 !important;
   color: #f2f5ff;
   box-shadow: inset 0 0 0 1px rgb(120 150 255 / 45%), 0 0 14px rgb(91 124 255 / 30%) !important;
@@ -1223,14 +1223,14 @@
 }
 
 .theme[data-tn-mode="dark"] :is([data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]), [data-testid="community-status-pill"], [data-testid="community-profile-card"] button[title]),
-[data-tn-mode="dark"] .theme :is([data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]), [data-testid="community-status-pill"], [data-testid="community-profile-card"] button[title]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]), [data-testid="community-status-pill"], [data-testid="community-profile-card"] button[title]) {
   background-color: #222 !important;
   color: #e8eaf0 !important;
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 10%), inset 0 0 0 1px rgb(255 255 255 / 12%) !important;
 }
 
 .theme[data-tn-mode="dark"] [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="default"][data-variant],
-[data-tn-mode="dark"] .theme [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="default"][data-variant] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="default"][data-variant] {
   background-color: #17204a !important;
   color: #c9d4ff !important;
   box-shadow: inset 0 0 0 1px rgb(120 150 255 / 40%), 0 0 10px rgb(91 124 255 / 25%) !important;
@@ -1245,7 +1245,7 @@
 }
 
 .theme[data-tn-mode="dark"] [data-slot="avatar"],
-[data-tn-mode="dark"] .theme [data-slot="avatar"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="avatar"] {
   outline: 0;
 }
 
@@ -1256,14 +1256,14 @@
 }
 
 .theme[data-tn-mode="dark"] [data-slot="avatar-fallback"],
-[data-tn-mode="dark"] .theme [data-slot="avatar-fallback"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="avatar-fallback"] {
   background: #2a2d36;
   color: #f1f3f8;
 }
 
 /* Dark keys: no visible border, same as light. The neon lives in the glow. */
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]) {
   border-width: 0 !important;
 }
 
@@ -1324,7 +1324,7 @@
 }
 
 .theme[data-tn-mode="dark"] :is([data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]), [data-testid="community-status-pill"], [data-testid="community-profile-card"] button[title]),
-[data-tn-mode="dark"] .theme :is([data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]), [data-testid="community-status-pill"], [data-testid="community-profile-card"] button[title]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]), [data-testid="community-status-pill"], [data-testid="community-profile-card"] button[title]) {
   background-image: none !important;
   background-color: #23252c !important;
   color: #eceef4 !important;
@@ -1335,7 +1335,7 @@
 }
 
 .theme[data-tn-mode="dark"] [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="default"][data-variant],
-[data-tn-mode="dark"] .theme [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="default"][data-variant] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime])[data-variant="default"][data-variant] {
   background-color: #1b2552 !important;
   color: #d3dcff !important;
   box-shadow:
@@ -1458,11 +1458,11 @@
   transform: scale(0.92);
 }
 .theme[data-tn-mode="dark"] [data-testid^="community-reaction-chip-"],
-[data-tn-mode="dark"] .theme [data-testid^="community-reaction-chip-"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-testid^="community-reaction-chip-"] {
   background: #1a1a1a !important;
 }
 .theme[data-tn-mode="dark"] [data-testid^="community-reaction-chip-"][aria-pressed="true"],
-[data-tn-mode="dark"] .theme [data-testid^="community-reaction-chip-"][aria-pressed="true"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-testid^="community-reaction-chip-"][aria-pressed="true"] {
   background: color-mix(in oklab, var(--tn-blue) 22%, #000) !important;
   box-shadow: 0 0 12px -4px color-mix(in oklab, var(--tn-blue) 70%, transparent);
 }
@@ -1499,7 +1499,7 @@
   --forum-tag-bg-c: 0.035;
 }
 .theme[data-tn-mode="dark"],
-[data-tn-mode="dark"] .theme {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) {
   --forum-tag-bg-l: 0.25;
   --forum-tag-bg-c: 0.045;
   --forum-tag-text-l: 0.84;
@@ -1530,7 +1530,7 @@
   --tn-paper-lift: inset 0 1px 0 rgb(255 255 255 / 60%), 0 1px 0 rgb(60 45 20 / 8%), 0 3px 6px -3px rgb(60 45 20 / 30%);
 }
 .theme[data-tn-mode="dark"],
-[data-tn-mode="dark"] .theme {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) {
   --tn-body-top: #0b0b0c;
   --tn-body: #050505;
   --tn-led-on: #7d97ff;
@@ -1559,7 +1559,7 @@
   box-shadow: 0 0 0 var(--shell-edge-width) var(--shell-edge-color) !important;
 }
 .theme[data-tn-mode="dark"] [data-slot="community-app-surface"],
-[data-tn-mode="dark"] .theme [data-slot="community-app-surface"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="community-app-surface"] {
   --shell-edge-color: rgb(255 255 255 / 12%);
   --tn-shell-edge-color: var(--shell-edge-color);
 }
@@ -1622,7 +1622,7 @@
   box-shadow: var(--tn-paper-lift);
 }
 .theme[data-tn-mode="dark"] [data-testid^="community-channel-row-"][class~="bg-sidebar-accent"],
-[data-tn-mode="dark"] .theme [data-testid^="community-channel-row-"][class~="bg-sidebar-accent"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-testid^="community-channel-row-"][class~="bg-sidebar-accent"] {
   background: #141414 !important;
 }
 
@@ -1637,7 +1637,7 @@
     0 1.5px 0 rgb(60 45 20 / 25%);
 }
 .theme[data-tn-mode="dark"] [data-channel-header-icon],
-[data-tn-mode="dark"] .theme [data-channel-header-icon] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-channel-header-icon] {
   background: linear-gradient(#1c1c1f, #111113) !important;
   color: #c4cfff !important;
   box-shadow: inset 0 0 6px rgb(110 135 255 / 25%), 0 1.5px 0 rgb(110 135 255 / 35%);
@@ -1675,7 +1675,7 @@
   background: var(--tn-rose) !important;
 }
 .theme[data-tn-mode="dark"] [data-testid="community-new-divider"] > span,
-[data-tn-mode="dark"] .theme [data-testid="community-new-divider"] > span {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-testid="community-new-divider"] > span {
   background: #be3d2f !important;
 }
 .theme [data-testid="community-forum-tag-scroller"] { padding-block: 4px; }
@@ -1683,7 +1683,7 @@
 .theme [data-testid^="community-forum-tag-chip-"]:active { transform: scale(0.94); }
 .theme [class~="max-w-[160px]"][class~="rounded-md"] { background: var(--tn-chip) !important; }
 .theme[data-tn-mode="dark"] [class~="max-w-[160px]"][class~="rounded-md"],
-[data-tn-mode="dark"] .theme [class~="max-w-[160px]"][class~="rounded-md"] { background: #1a1a1a !important; }
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [class~="max-w-[160px]"][class~="rounded-md"] { background: #1a1a1a !important; }
 
 /* Object icons sit in beige plastic keycaps (machines, empty states) */
 .theme :is([class~="size-10"][class~="rounded-xl"][class~="bg-secondary"], [class~="size-14"][class~="rounded-full"][class~="bg-muted"]) {
@@ -1696,7 +1696,7 @@
     0 var(--tn-key-depth) 0 rgb(60 45 20 / 25%);
 }
 .theme[data-tn-mode="dark"] :is([class~="size-10"][class~="rounded-xl"][class~="bg-secondary"], [class~="size-14"][class~="rounded-full"][class~="bg-muted"]),
-[data-tn-mode="dark"] .theme :is([class~="size-10"][class~="rounded-xl"][class~="bg-secondary"], [class~="size-14"][class~="rounded-full"][class~="bg-muted"]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([class~="size-10"][class~="rounded-xl"][class~="bg-secondary"], [class~="size-14"][class~="rounded-full"][class~="bg-muted"]) {
   background: linear-gradient(#1c1c1f, #111113) !important;
   color: #c4cfff !important;
   box-shadow: inset 0 0 10px rgb(110 135 255 / 22%), 0 var(--tn-key-depth) 0 rgb(110 135 255 / 35%);
@@ -1716,7 +1716,7 @@
   border-radius: 16px !important;
 }
 .theme[data-tn-mode="dark"] [data-testid="community-profile-running-bots-card"],
-[data-tn-mode="dark"] .theme [data-testid="community-profile-running-bots-card"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-testid="community-profile-running-bots-card"] {
   background-color: #0d0d0d !important;
   background-image: radial-gradient(circle, rgb(110 135 255 / 35%) 1px, transparent 1.3px) !important;
 }
@@ -1901,7 +1901,7 @@
     0 0 0 var(--tn-blue-side) !important;
 }
 .theme[data-tn-mode="dark"] [data-sonner-toast][data-styled="true"] [data-button],
-[data-tn-mode="dark"] .theme [data-sonner-toast][data-styled="true"] [data-button] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-sonner-toast][data-styled="true"] [data-button] {
   --neon: 91 124 255;
   --tn-neon-inner: 18%;
   --tn-neon-edge: 70%;
@@ -1918,7 +1918,7 @@
   text-shadow: 0 0 8px rgb(var(--neon) / 55%) !important;
 }
 .theme[data-tn-mode="dark"] [data-sonner-toast][data-styled="true"] [data-button]::before,
-[data-tn-mode="dark"] .theme [data-sonner-toast][data-styled="true"] [data-button]::before {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-sonner-toast][data-styled="true"] [data-button]::before {
   background: linear-gradient(var(--tn-key-reflection, rgb(255 255 255 / 16%)), transparent);
 }
 .theme [data-sonner-toast][data-styled="true"] [data-cancel] {
@@ -1935,7 +1935,7 @@
     0 var(--tn-key-depth) 0 var(--tn-plastic-side) !important;
 }
 .theme[data-tn-mode="dark"] [data-sonner-toast][data-styled="true"] [data-cancel],
-[data-tn-mode="dark"] .theme [data-sonner-toast][data-styled="true"] [data-cancel] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-sonner-toast][data-styled="true"] [data-cancel] {
   --neon: 140 160 200;
   background: linear-gradient(#1c1c1f, #111113) !important;
   color: var(--tn-text) !important;
@@ -1982,7 +1982,7 @@
 }
 
 .theme[data-tn-mode="dark"] :is([data-slot="community-user-bar-base"], [data-slot="community-composer-base"]:not([class~="bg-transparent"])),
-[data-tn-mode="dark"] .theme :is([data-slot="community-user-bar-base"], [data-slot="community-composer-base"]:not([class~="bg-transparent"])) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-slot="community-user-bar-base"], [data-slot="community-composer-base"]:not([class~="bg-transparent"])) {
   background: #121212 !important;
 }
 
@@ -2006,7 +2006,7 @@
   pointer-events: none;
 }
 .theme[data-tn-mode="dark"] [data-community-rail] > nav::before,
-[data-tn-mode="dark"] .theme [data-community-rail] > nav::before {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-community-rail] > nav::before {
   background: linear-gradient(90deg, rgb(255 255 255 / 3%), transparent);
   box-shadow: inset 0 2px 3px -1px rgb(0 0 0 / 90%);
 }
@@ -2022,12 +2022,12 @@
 }
 .theme [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"] > * { color: var(--tn-chip-text) !important; }
 .theme[data-tn-mode="dark"] [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"],
-[data-tn-mode="dark"] .theme [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"] {
   background: linear-gradient(#1c1c1f, #111113) !important;
   box-shadow: inset 0 0 10px rgb(110 135 255 / 22%), 0 var(--tn-key-depth) 0 rgb(110 135 255 / 35%);
 }
 .theme[data-tn-mode="dark"] [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"] > *,
-[data-tn-mode="dark"] .theme [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"] > * { color: #c4cfff !important; }
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [class~="size-12"][class~="rounded-full"][class~="bg-muted/60"] > * { color: #c4cfff !important; }
 
 /* User bar avatar: one ring only (the running-bots signal); no glow halo, no avatar outline */
 .theme [data-slot="community-user-bar-base"] .user-bar-running-bots-glow,
@@ -2041,7 +2041,7 @@
 /* Dark rail keys: a brown lip vanishes on black, so the lip and press read as
  * neon, like the dark buttons: a lit edge under the key, gone when pressed. */
 .theme[data-tn-mode="dark"] [data-testid^="community-server-icon-"] > div,
-[data-tn-mode="dark"] .theme [data-testid^="community-server-icon-"] > div {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-testid^="community-server-icon-"] > div {
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 35%),
     inset 0 -2px 0 rgb(0 0 0 / 30%),
@@ -2049,7 +2049,7 @@
     0 6px 14px -4px rgb(91 124 255 / 45%);
 }
 .theme[data-tn-mode="dark"] [data-testid^="community-server-icon-"]:is(:active, [aria-current="page"]) > div,
-[data-tn-mode="dark"] .theme [data-testid^="community-server-icon-"]:is(:active, [aria-current="page"]) > div {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-testid^="community-server-icon-"]:is(:active, [aria-current="page"]) > div {
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 20%),
     inset 0 2px 6px rgb(0 0 0 / 45%),
@@ -2071,7 +2071,7 @@
     inset 0 -1px 0 rgb(255 255 255 / 55%) !important;
 }
 .theme[data-tn-mode="dark"] :is([data-testid^="community-channel-row-"], [data-testid^="community-forum-sidebar-thread-"])[class~="bg-sidebar-accent"],
-[data-tn-mode="dark"] .theme :is([data-testid^="community-channel-row-"], [data-testid^="community-forum-sidebar-thread-"])[class~="bg-sidebar-accent"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-testid^="community-channel-row-"], [data-testid^="community-forum-sidebar-thread-"])[class~="bg-sidebar-accent"] {
   background: var(--tn-recessed-background) !important;
   box-shadow: var(--tn-recessed-shadow) !important;
 }
@@ -2100,7 +2100,7 @@
   transition: none;
 }
 .theme[data-tn-mode="dark"] [data-slot="tabs-indicator"],
-[data-tn-mode="dark"] .theme [data-slot="tabs-indicator"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="tabs-indicator"] {
   background: radial-gradient(120% 140% at 50% 120%, rgb(91 124 255 / 35%), transparent 65%), #141414;
   box-shadow: inset 0 0 0 1px rgb(120 150 255 / 45%), 0 0 14px rgb(91 124 255 / 30%);
 }
@@ -2111,7 +2111,7 @@
 }
 .theme [data-slot="tabs-trigger"][data-active],
 .theme[data-tn-mode="dark"] [data-slot="tabs-trigger"][data-active],
-[data-tn-mode="dark"] .theme [data-slot="tabs-trigger"][data-active] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="tabs-trigger"][data-active] {
   background: transparent !important;
   box-shadow: none !important;
 }
@@ -2147,7 +2147,7 @@
   box-shadow: inset 0 1px 2px rgb(60 45 20 / 16%);
 }
 .theme[data-tn-mode="dark"] :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"]):is([data-highlighted], :hover),
-[data-tn-mode="dark"] .theme :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"]):is([data-highlighted], :hover) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-slot$="menu-item"], [data-slot$="menu-checkbox-item"], [data-slot$="menu-radio-item"], [data-slot$="menu-sub-trigger"], [data-slot="select-item"]):is([data-highlighted], :hover) {
   background: radial-gradient(120% 140% at 50% 120%, rgb(91 124 255 / 28%), transparent 65%), #151515 !important;
   color: #f2f5ff !important;
   box-shadow: inset 0 0 0 1px rgb(120 150 255 / 35%);
@@ -2162,7 +2162,7 @@
   box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 16%), inset 0 -1px 0 rgb(255 255 255 / 55%);
 }
 .theme[data-tn-mode="dark"] [data-slot="dm-sidebar-shortcut-indicator"],
-[data-tn-mode="dark"] .theme [data-slot="dm-sidebar-shortcut-indicator"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="dm-sidebar-shortcut-indicator"] {
   background: var(--tn-recessed-background) !important;
   box-shadow: var(--tn-recessed-shadow);
 }
@@ -2198,7 +2198,7 @@
     0 7px 14px -8px rgb(60 45 20 / 30%) !important;
 }
 .theme[data-tn-mode="dark"] [data-shell],
-[data-tn-mode="dark"] .theme [data-shell] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-shell] {
   background:
     radial-gradient(120% 90% at 50% 130%, rgb(91 124 255 / 16%), transparent 60%),
     linear-gradient(#151517, #0e0e10) !important;
@@ -2215,7 +2215,7 @@
   background-color: var(--tn-paper-raised) !important;
 }
 .theme[data-tn-mode="dark"] [data-testid="community-profile-running-bots-card"],
-[data-tn-mode="dark"] .theme [data-testid="community-profile-running-bots-card"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-testid="community-profile-running-bots-card"] {
   background-color: #0d0d0d !important;
 }
 
@@ -2245,7 +2245,7 @@
     0 3px 6px -4px rgb(60 45 20 / 25%) !important;
 }
 .theme[data-tn-mode="dark"] [data-shell]:active:not(:has(button:active, a:active, [role="menuitem"]:active)),
-[data-tn-mode="dark"] .theme [data-shell]:active:not(:has(button:active, a:active, [role="menuitem"]:active)) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-shell]:active:not(:has(button:active, a:active, [role="menuitem"]:active)) {
   box-shadow:
     inset 0 0 0 1px rgb(140 160 220 / 22%),
     inset 0 2px 6px rgb(0 0 0 / 50%),
@@ -2277,7 +2277,7 @@
   color: var(--tn-rose) !important;
 }
 .theme[data-tn-mode="dark"] :is(button, a)[class~="text-destructive"],
-[data-tn-mode="dark"] .theme :is(button, a)[class~="text-destructive"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[class~="text-destructive"] {
   color: #ff8f80 !important;
 }
 
@@ -2303,7 +2303,7 @@
     0 4px 8px -6px rgb(60 45 20 / 25%) !important;
 }
 .theme[data-tn-mode="dark"] [data-shell],
-[data-tn-mode="dark"] .theme [data-shell] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-shell] {
   box-shadow:
     inset 0 0 0 1px rgb(140 160 220 / 14%),
     inset 0 1px 0 rgb(255 255 255 / 8%),
@@ -2342,7 +2342,7 @@
   box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 16%), inset 0 -1px 0 rgb(255 255 255 / 55%) !important;
 }
 .theme[data-tn-mode="dark"] [data-testid^="community-dm-row-"][class~="bg-sidebar-accent"],
-[data-tn-mode="dark"] .theme [data-testid^="community-dm-row-"][class~="bg-sidebar-accent"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-testid^="community-dm-row-"][class~="bg-sidebar-accent"] {
   background: var(--tn-recessed-background) !important;
   box-shadow: var(--tn-recessed-shadow) !important;
 }
@@ -2361,7 +2361,7 @@
 }
 
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"]) {
   box-shadow:
     inset 0 0 10px rgb(var(--neon) / var(--tn-neon-inner, 20%)),
     0 var(--tn-key-depth) 0 rgb(var(--neon) / var(--tn-neon-edge, 38%)),
@@ -2369,7 +2369,7 @@
 }
 
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active,
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant]:not([data-variant="ghost"], [data-variant="link"], [data-slot="badge"], :disabled, [aria-disabled="true"], [data-disabled]):active {
   box-shadow: inset 0 2px 5px rgb(0 0 0 / 65%), inset 0 1px 0 rgb(var(--neon) / 20%) !important;
   text-shadow: none !important;
 }
@@ -2435,7 +2435,7 @@
   box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 14%), inset 0 -1px 0 rgb(255 255 255 / 45%);
 }
 .theme[data-tn-mode="dark"] [data-page-swipe-reply-row]:active:not(:has(button:active, a:active, [role="button"]:active, input:active, textarea:active)),
-[data-tn-mode="dark"] .theme [data-page-swipe-reply-row]:active:not(:has(button:active, a:active, [role="button"]:active, input:active, textarea:active)) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-page-swipe-reply-row]:active:not(:has(button:active, a:active, [role="button"]:active, input:active, textarea:active)) {
   background-color: rgb(255 255 255 / 3%) !important;
   box-shadow: inset 0 1.5px 3px rgb(0 0 0 / 80%), inset 0 0 0 1px rgb(125 151 255 / 14%);
 }
@@ -2535,19 +2535,19 @@
   border-top-color: var(--tn-blue) !important;
 }
 .theme[data-tn-mode="dark"] [data-slot="step-number"],
-[data-tn-mode="dark"] .theme [data-slot="step-number"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="step-number"] {
   background: linear-gradient(#1c1c1f, #111113) !important;
   color: #c4cfff !important;
   box-shadow: inset 0 0 8px rgb(110 135 255 / 22%), 0 2px 0 rgb(110 135 255 / 35%);
 }
 .theme[data-tn-mode="dark"] [data-slot="step-number"][data-state="active"],
-[data-tn-mode="dark"] .theme [data-slot="step-number"][data-state="active"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="step-number"][data-state="active"] {
   background: radial-gradient(110% 130% at 50% 110%, rgb(91 124 255 / 75%), transparent 70%), linear-gradient(#2a3a8a, #18215a) !important;
   color: #f2f5ff !important;
   box-shadow: inset 0 0 10px rgb(160 180 255 / 40%), 0 2px 0 #3349c4, 0 0 14px -2px rgb(91 124 255 / 60%);
 }
 .theme[data-tn-mode="dark"] [data-slot="step-number"][data-state="done"],
-[data-tn-mode="dark"] .theme [data-slot="step-number"][data-state="done"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="step-number"][data-state="done"] {
   background: radial-gradient(110% 130% at 50% 110%, rgb(95 224 160 / 55%), transparent 70%), #0f2a1e !important;
   color: #c9ffe4 !important;
   box-shadow: inset 0 0 8px rgb(95 224 160 / 35%), 0 2px 0 rgb(95 224 160 / 45%);
@@ -2582,7 +2582,7 @@
   color: #f1e3c2 !important;
 }
 .theme[data-tn-mode="dark"] [data-slot="command-block"],
-[data-tn-mode="dark"] .theme [data-slot="command-block"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="command-block"] {
   background: #050506 !important;
   color: #c4cfff !important;
   box-shadow:
@@ -2594,7 +2594,7 @@
   text-shadow: 0 0 8px rgb(125 151 255 / 45%);
 }
 .theme[data-tn-mode="dark"] [data-slot="command-block"]::before,
-[data-tn-mode="dark"] .theme [data-slot="command-block"]::before { color: #5fe0a0; }
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="command-block"]::before { color: #5fe0a0; }
 /* Waiting step: the key breathes like a busy LED instead of a spinning square */
 .theme [data-slot="step-number"] > span[class~="animate-spin"] { display: none !important; }
 .theme [data-slot="step-number"]:has(> span[class~="animate-spin"]) {
@@ -2646,7 +2646,7 @@
   background-attachment: fixed;
 }
 :global(.dark) .theme :global(.landing),
-[data-tn-mode="dark"] .theme :global(.landing) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :global(.landing) {
   --landing-bg: #000;
   --landing-bg-translucent: rgb(0 0 0 / 88%);
   --landing-section-bg: #0d0d0d;
@@ -2686,7 +2686,7 @@
   background-size: var(--tn-paper-grid-size) !important;
 }
 :global(.dark) .theme [data-slot="auth-page"] > [aria-hidden][class~="fixed"],
-[data-tn-mode="dark"] .theme [data-slot="auth-page"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="auth-page"] {
   background-color: #000 !important;
   background-image: var(--tn-paper-grid-image) !important;
 }
@@ -2737,8 +2737,8 @@
 .theme [data-slot="step-number"][data-state],
 .theme[data-tn-mode="dark"] [data-slot="step-number"],
 .theme[data-tn-mode="dark"] [data-slot="step-number"][data-state],
-[data-tn-mode="dark"] .theme [data-slot="step-number"],
-[data-tn-mode="dark"] .theme [data-slot="step-number"][data-state] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="step-number"],
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="step-number"][data-state] {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%) !important;
   translate: none !important;
   transform: none !important;
@@ -2751,7 +2751,7 @@
   background-color: rgb(120 96 60 / 14%) !important;
 }
 .theme[data-tn-mode="dark"] [class~="isolate"][class~="bg-black/10"],
-[data-tn-mode="dark"] .theme [class~="isolate"][class~="bg-black/10"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [class~="isolate"][class~="bg-black/10"] {
   background-color: rgb(0 0 0 / 55%) !important;
 }
 
@@ -2852,7 +2852,7 @@
 
 /* #10 dark running-bots card: no leftover dot screen */
 .theme[data-tn-mode="dark"] [data-testid="community-profile-running-bots-card"],
-[data-tn-mode="dark"] .theme [data-testid="community-profile-running-bots-card"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-testid="community-profile-running-bots-card"] {
   background-image: none !important;
 }
 
@@ -2925,7 +2925,7 @@
   box-shadow: inset 0 1.5px 2px rgb(60 45 20 / 22%), 0 0 0 rgb(60 45 20 / 25%) !important;
 }
 .theme[data-tn-mode="dark"] [data-slot="empty-state"] [data-slot="empty-state-icon"]:active,
-[data-tn-mode="dark"] .theme [data-slot="empty-state"] [data-slot="empty-state-icon"]:active {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="empty-state"] [data-slot="empty-state-icon"]:active {
   box-shadow: inset 0 1.5px 4px rgb(0 0 0 / 70%), 0 0 0 rgb(110 135 255 / 35%) !important;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -2956,7 +2956,7 @@
   box-shadow: inset 0 2px 4px -1px rgb(60 45 20 / 18%) !important;
 }
 .theme[data-tn-mode="dark"] :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]):focus,
-[data-tn-mode="dark"] .theme :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]):focus {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(input, textarea)[class~="border-0"][class~="bg-transparent"]:is([class~="px-0"], [class~="p-0"]):focus {
   background-color: #0f0f11 !important;
   box-shadow: inset 0 2px 5px -1px rgb(0 0 0 / 85%) !important;
 }
@@ -2991,9 +2991,9 @@
   box-shadow: none !important;
 }
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant]:is(:disabled, [aria-disabled="true"], [data-disabled]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:is(:disabled, [aria-disabled="true"], [data-disabled]),
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant]:is(:disabled, [aria-disabled="true"], [data-disabled]),
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="default"]:is(:disabled, [aria-disabled="true"], [data-disabled]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="default"]:is(:disabled, [aria-disabled="true"], [data-disabled]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="default"]:is(:disabled, [aria-disabled="true"], [data-disabled]) {
   border-color: rgb(255 255 255 / 6%) !important;
   background: #18181b !important;
   color: #7c8090 !important;
@@ -3001,7 +3001,7 @@
   text-shadow: none !important;
 }
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant]:is([data-variant="ghost"], [data-variant="link"]):is(:disabled, [aria-disabled="true"], [data-disabled]),
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant]:is([data-variant="ghost"], [data-variant="link"]):is(:disabled, [aria-disabled="true"], [data-disabled]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant]:is([data-variant="ghost"], [data-variant="link"]):is(:disabled, [aria-disabled="true"], [data-disabled]) {
   background: transparent !important;
   border-color: transparent !important;
 }
@@ -3022,7 +3022,7 @@
   box-shadow: inset 0 1px 2px rgb(60 45 20 / 18%) !important;
 }
 .theme[data-tn-mode="dark"] [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]):active,
-[data-tn-mode="dark"] .theme [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]):active {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="badge"]:where(:not([data-variant="ghost"]), [data-machine-runtime]):active {
   box-shadow: inset 0 1px 3px rgb(0 0 0 / 70%) !important;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -3080,7 +3080,7 @@
   background-color: color-mix(in oklab, var(--tn-text) 5%, transparent) !important;
 }
 .theme[data-tn-mode="dark"] [data-slot="people-picker-row"]:hover,
-[data-tn-mode="dark"] .theme [data-slot="people-picker-row"]:hover,
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="people-picker-row"]:hover,
 :global(.dark) .theme:not([data-tn-mode="light"]) [data-slot="people-picker-row"]:hover {
   background-color: rgb(255 255 255 / 5.5%) !important;
 }
@@ -3093,7 +3093,7 @@
     0 1px 0 rgb(255 255 255 / 65%);
 }
 .theme[data-tn-mode="dark"] [data-slot="invite-link-well"],
-[data-tn-mode="dark"] .theme [data-slot="invite-link-well"],
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) [data-slot="invite-link-well"],
 :global(.dark) .theme:not([data-tn-mode="light"]) [data-slot="invite-link-well"] {
   border-color: rgb(255 255 255 / 8%);
   background: rgb(255 255 255 / 3.5%);
@@ -3107,7 +3107,7 @@
   background-color: color-mix(in oklab, var(--tn-text) 4.5%, transparent) !important;
 }
 .theme[data-tn-mode="dark"] :is([data-testid^="community-channel-row-"], [data-testid^="community-dm-row-"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover,
-[data-tn-mode="dark"] .theme :is([data-testid^="community-channel-row-"], [data-testid^="community-dm-row-"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is([data-testid^="community-channel-row-"], [data-testid^="community-dm-row-"], [class~="hover:bg-sidebar-accent/60"], [class~="hover:bg-sidebar-accent"]):not([class~="bg-sidebar-accent"]):hover {
   background-color: rgb(255 255 255 / 5%) !important;
 }
 
@@ -3141,13 +3141,13 @@
 .theme [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"])):active {
   transform: translateY(1px);
 }
-:is(.theme[data-tn-mode="dark"], [data-tn-mode="dark"] .theme) [data-slot="field-label"][data-selected],
-:is(.theme[data-tn-mode="dark"], [data-tn-mode="dark"] .theme) [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"])):active {
+:is(.theme[data-tn-mode="dark"], [data-tn-mode="dark"] .theme:not([data-tn-mode="light"])) [data-slot="field-label"][data-selected],
+:is(.theme[data-tn-mode="dark"], [data-tn-mode="dark"] .theme:not([data-tn-mode="light"])) [data-slot="field-label"]:has(:is([data-slot="radio-group-item"], [data-slot="checkbox"])):active {
   background: var(--tn-recessed-background) !important;
   box-shadow: var(--tn-recessed-shadow) !important;
 }
 .theme [data-slot="badge"][data-machine-runtime][data-variant],
-:is(.theme[data-tn-mode="dark"], [data-tn-mode="dark"] .theme) [data-slot="badge"][data-machine-runtime][data-variant] {
+:is(.theme[data-tn-mode="dark"], [data-tn-mode="dark"] .theme:not([data-tn-mode="light"])) [data-slot="badge"][data-machine-runtime][data-variant] {
   rotate: var(--runtime-badge-tilt, 0deg) !important;
   background: color-mix(in oklab, var(--tn-text) 3%, var(--card)) !important;
   color: var(--tn-text) !important;
@@ -3163,7 +3163,7 @@
 }
 
 .theme[data-tn-mode="dark"] :is(button, a)[data-variant][data-variant="unread"]:not(:disabled, [aria-disabled="true"], [data-disabled]):focus-visible,
-[data-tn-mode="dark"] .theme :is(button, a)[data-variant][data-variant="unread"]:not(:disabled, [aria-disabled="true"], [data-disabled]):focus-visible {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant][data-variant="unread"]:not(:disabled, [aria-disabled="true"], [data-disabled]):focus-visible {
   box-shadow:
     0 0 0 2px var(--ring),
     inset 0 0 10px rgb(var(--neon) / var(--tn-neon-inner, 26%)),
@@ -3179,7 +3179,7 @@
  * via opacity + scale instead of snapping on background-image / display: none. */
 .theme button[class~="community-composer-send"][data-variant][data-slot="button"],
 .theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled]),
-[data-tn-mode="dark"] .theme button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled]),
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled]),
 .theme button[class~="community-composer-send"][data-variant][data-variant="default"][data-slot="button"]:is(:disabled, [aria-disabled="true"], [data-disabled]) {
   border-width: 0 !important;
   border-color: transparent !important;
@@ -3237,11 +3237,11 @@
   opacity: 0.55;
 }
 .theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled]),
-[data-tn-mode="dark"] .theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled]) {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant="default"][data-slot="button"]:not(:disabled, [data-disabled]) {
   color: #f2f5ff !important;
 }
 .theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"],
-[data-tn-mode="dark"] .theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"] {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"] {
   --neon: 91 124 255;
   --tn-neon-inner: 35%;
   --tn-key-reflection: rgb(131 160 255 / 14%);
@@ -3253,7 +3253,7 @@
     inset 0 1px 0 rgb(180 200 255 / 22%);
 }
 .theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"]::before,
-[data-tn-mode="dark"] .theme button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"]::before {
+[data-tn-mode="dark"] .theme:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant="default"][data-slot="button"] > [data-slot="composer-send-fill"]::before {
   background: linear-gradient(var(--tn-key-reflection, rgb(255 255 255 / 16%)), transparent);
 }
 @media (prefers-reduced-motion: reduce) {
@@ -3275,7 +3275,7 @@
 /* App functional colors need text/icon contrast on their actual surfaces.
  * The route marker also scopes portal content through body inheritance;
  * marketing materials keep their accepted palette. */
-:global(html[data-community-shell-active]) :global(body).theme {
+:global(html[data-community-shell-active]) .theme {
   background-color: var(--app-edge-fade-color, var(--app-frame));
   --primary: var(--link);
   --primary-foreground: var(--tn-paper-raised);
@@ -3284,12 +3284,12 @@
   --destructive: #973f32;
 }
 
-:global(html[data-community-startup-active]) :global(body).theme {
+:global(html[data-community-startup-active]) .theme {
   background-color: var(--app-edge-fade-color, var(--app-startup-background));
 }
 
-:global(html.dark[data-community-shell-active]) :global(body).theme,
-:global(html[data-community-shell-active]) :global(body).theme[data-tn-mode="dark"] {
+:global(html.dark[data-community-shell-active]) .theme:not([data-tn-mode="light"]),
+:global(html[data-community-shell-active]) .theme[data-tn-mode="dark"] {
   --primary: var(--tn-blue);
   --primary-foreground: #0d0d0d;
   --status-online: #22c55e;
@@ -3297,59 +3297,61 @@
   --destructive: var(--tn-rose);
 }
 
-:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-category-header-"], [data-slot="dm-sidebar-contacts-header"], h3[class~="mb-2"][class~="px-1"][class~="text-xs"]) {
+:global(html[data-community-shell-active]) .theme :is([data-testid^="community-category-header-"], [data-slot="dm-sidebar-contacts-header"], h3[class~="mb-2"][class~="px-1"][class~="text-xs"]) {
   color: var(--primary) !important;
 }
 
-:global(html[data-community-shell-active]) :global(body).theme :is(input, textarea)::placeholder,
-:global(html[data-community-shell-active]) :global(body).theme :is(input, textarea):focus::placeholder {
+:global(html[data-community-shell-active]) .theme :is(input, textarea)::placeholder,
+:global(html[data-community-shell-active]) .theme :is(input, textarea):focus::placeholder {
   color: var(--muted-foreground) !important;
   opacity: 1;
 }
 
-:global(html[data-community-shell-active]) :global(body).theme :global(.tiptap) p[class~="is-editor-empty"]:first-child::before,
-:global(html[data-community-shell-active]) :global(body).theme :global(.chat-placeholder-overlay):not([data-visible="false"]) {
+:global(html[data-community-shell-active]) .theme :global(.tiptap) p[class~="is-editor-empty"]:first-child::before,
+:global(html[data-community-shell-active]) .theme :global(.chat-placeholder-overlay):not([data-visible="false"]) {
   color: var(--muted-foreground);
   opacity: 1;
 }
 
-:global(html[data-community-shell-active]) :global(body).theme [data-testid^="community-channel-row-"] [class~="opacity-70"] {
+:global(html[data-community-shell-active]) .theme [data-testid^="community-channel-row-"] [class~="opacity-70"] {
   opacity: 0.85;
 }
 
 
-:global(html[data-community-shell-active]) :global(body).theme :is(button, a):is([class~="text-destructive"], [data-variant="destructive"]) {
+:global(html[data-community-shell-active]) .theme :is(button, a):is([class~="text-destructive"], [data-variant="destructive"]) {
   color: var(--destructive) !important;
 }
 
 /* White labels must remain readable through the primary key's reflection. */
-:global(html[data-community-shell-active]:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]) :is(button, a)[data-variant="default"]:not([data-slot="badge"]) {
+:global(html[data-community-shell-active]) .theme[data-tn-mode="light"] :is(button, a)[data-variant="default"]:not([data-slot="badge"]),
+:global(html[data-community-shell-active]:not(.dark)) .theme:not([data-tn-mode="dark"]) :is(button, a)[data-variant="default"]:not([data-slot="badge"]) {
   --tn-blue-side: #1d365d;
   background:
     linear-gradient(rgb(255 255 255 / 8%), transparent 45%),
     linear-gradient(#284d80, #254776 55%, #203f6b);
 }
 
-:global(html[data-community-shell-active]:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]) :is(button, a)[data-variant="default"]:not([data-slot="badge"])::before {
+:global(html[data-community-shell-active]) .theme[data-tn-mode="light"] :is(button, a)[data-variant="default"]:not([data-slot="badge"])::before,
+:global(html[data-community-shell-active]:not(.dark)) .theme:not([data-tn-mode="dark"]) :is(button, a)[data-variant="default"]:not([data-slot="badge"])::before {
   background: linear-gradient(rgb(255 255 255 / 12%), rgb(255 255 255 / 2%));
 }
 
 /* Muted channels remain available navigation, with a quiet but legible label. */
-:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-channel-row-"], [data-testid^="community-forum-sidebar-thread-"])[class~="text-muted-foreground/50"] {
+:global(html[data-community-shell-active]) .theme :is([data-testid^="community-channel-row-"], [data-testid^="community-forum-sidebar-thread-"])[class~="text-muted-foreground/50"] {
   color: color-mix(in srgb, var(--muted-foreground) 94%, transparent);
 }
 
-:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-channel-row-"], [data-testid^="community-forum-sidebar-thread-"])[class~="text-muted-foreground/50"]:is(:hover, :focus-visible) {
+:global(html[data-community-shell-active]) .theme :is([data-testid^="community-channel-row-"], [data-testid^="community-forum-sidebar-thread-"])[class~="text-muted-foreground/50"]:is(:hover, :focus-visible) {
   color: var(--muted-foreground);
 }
 
-:global(html[data-community-shell-active]) :global(body).theme [data-code-preview-line-numbers] {
+:global(html[data-community-shell-active]) .theme [data-code-preview-line-numbers] {
   color: var(--muted-foreground);
 }
 
 /* Keep the dark primary label clear of the internal light, as well as its base. */
-:global(html.dark[data-community-shell-active]) :global(body).theme :is(button, a)[data-variant="default"]:not([data-slot="badge"]),
-:global(html[data-community-shell-active]) :global(body).theme[data-tn-mode="dark"] :is(button, a)[data-variant="default"]:not([data-slot="badge"]) {
+:global(html.dark[data-community-shell-active]) .theme:not([data-tn-mode="light"]) :is(button, a)[data-variant="default"]:not([data-slot="badge"]),
+:global(html[data-community-shell-active]) .theme[data-tn-mode="dark"] :is(button, a)[data-variant="default"]:not([data-slot="badge"]) {
   --tn-neon-inner: 18%;
   --tn-key-reflection: rgb(131 160 255 / 6%);
   background:
@@ -3359,60 +3361,62 @@
 
 /* Match community-shell primary contrast on the layered send-button fill too,
  * while keeping the outer button shell transparent in both light & dark modes. */
-:global(html[data-community-shell-active]:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] {
+:global(html[data-community-shell-active]) .theme[data-tn-mode="light"] button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] ,
+:global(html[data-community-shell-active]:not(.dark)) .theme:not([data-tn-mode="dark"]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] {
   background:
     linear-gradient(rgb(255 255 255 / 8%), transparent 45%),
     linear-gradient(#284d80, #254776 55%, #203f6b);
 }
-:global(html[data-community-shell-active]:not(.dark)) :global(body).theme:not([data-tn-mode="dark"]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before {
+:global(html[data-community-shell-active]) .theme[data-tn-mode="light"] button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before ,
+:global(html[data-community-shell-active]:not(.dark)) .theme:not([data-tn-mode="dark"]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before {
   background: linear-gradient(rgb(255 255 255 / 12%), rgb(255 255 255 / 2%));
 }
-:global(html.dark[data-community-shell-active]) :global(body).theme button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"],
-:global(html[data-community-shell-active]) :global(body).theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] {
+:global(html.dark[data-community-shell-active]) .theme:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"],
+:global(html[data-community-shell-active]) .theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"] {
   --tn-neon-inner: 18%;
   --tn-key-reflection: rgb(131 160 255 / 6%);
   background:
     radial-gradient(ellipse at 50% 50%, rgb(129 159 255 / 8%), transparent 80%),
     linear-gradient(#263ba2, #324ac0 50%, #263994);
 }
-:global(html.dark[data-community-shell-active]) :global(body).theme button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before,
-:global(html[data-community-shell-active]) :global(body).theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before {
+:global(html.dark[data-community-shell-active]) .theme:not([data-tn-mode="light"]) button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before,
+:global(html[data-community-shell-active]) .theme[data-tn-mode="dark"] button[class~="community-composer-send"][data-variant="default"] > [data-slot="composer-send-fill"]::before {
   background: linear-gradient(var(--tn-key-reflection, rgb(255 255 255 / 16%)), transparent);
 }
 
-:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-forum-tag-chip-"], [data-testid^="community-forum-tag-dialog-chip-"]):not(:disabled):not([aria-disabled="true"]) {
+:global(html[data-community-shell-active]) .theme :is([data-testid^="community-forum-tag-chip-"], [data-testid^="community-forum-tag-dialog-chip-"]):not(:disabled):not([aria-disabled="true"]) {
   opacity: 1;
 }
 
-:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-forum-tag-chip-"], [data-testid^="community-forum-tag-dialog-chip-"])[class~="ring-current/20"] {
+:global(html[data-community-shell-active]) .theme :is([data-testid^="community-forum-tag-chip-"], [data-testid^="community-forum-tag-dialog-chip-"])[class~="ring-current/20"] {
   --tw-ring-color: currentColor;
 }
 
 /* Compose the filter's selection/focus ring with its paper lift. */
-:global(html[data-community-shell-active]) :global(body).theme :is([data-testid^="community-forum-tag-chip-"], [data-testid="community-forum-tag-all"]) {
+:global(html[data-community-shell-active]) .theme :is([data-testid^="community-forum-tag-chip-"], [data-testid="community-forum-tag-all"]) {
   box-shadow: var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tn-paper-lift) !important;
 }
 
 /* These metadata fields remain necessary reading, rather than decoration. */
-:global(html[data-community-shell-active]) :global(body).theme :is([data-testid="bot-activity-row"], [data-testid="community-bot-audit-preview"]) [class~="text-muted-foreground/70"],
-:global(html[data-community-shell-active]) :global(body).theme [data-testid="bot-card-model"][class~="text-muted-foreground/70"],
-:global(html[data-community-shell-active]) :global(body).theme [data-slot="inbox-mention-context"],
-:global(html[data-community-shell-active]) :global(body).theme [data-slot="empty-state"] [class~="text-muted-foreground/80"] {
+:global(html[data-community-shell-active]) .theme :is([data-testid="bot-activity-row"], [data-testid="community-bot-audit-preview"]) [class~="text-muted-foreground/70"],
+:global(html[data-community-shell-active]) .theme [data-testid="bot-card-model"][class~="text-muted-foreground/70"],
+:global(html[data-community-shell-active]) .theme [data-slot="inbox-mention-context"],
+:global(html[data-community-shell-active]) .theme [data-slot="empty-state"] [class~="text-muted-foreground/80"] {
   color: var(--muted-foreground);
 }
 
-:global(html[data-community-shell-active]) :global(body).theme [data-testid="community-bot-audit-preview"] [class~="text-primary/70"] {
+:global(html[data-community-shell-active]) .theme [data-testid="community-bot-audit-preview"] [class~="text-primary/70"] {
   color: var(--primary);
 }
 
-:global(html[data-community-shell-active]) :global(body).theme [aria-label="Randomize name"]:not(:hover) {
+:global(html[data-community-shell-active]) .theme [aria-label="Randomize name"]:not(:hover) {
   color: var(--muted-foreground);
 }
 
-:global(html[data-community-shell-active]) :global(body).theme [data-testid="community-settings-channels"] [class~="text-muted-foreground/80"]:not(:hover) {
+:global(html[data-community-shell-active]) .theme [data-testid="community-settings-channels"] [class~="text-muted-foreground/80"]:not(:hover) {
   color: var(--muted-foreground);
 }
 
-:global(html[data-community-shell-active]) :global(body).theme [data-testid="community-settings-channels"] [class~="opacity-70"] {
+:global(html[data-community-shell-active]) .theme [data-testid="community-settings-channels"] [class~="opacity-70"] {
   opacity: 0.85;
 }

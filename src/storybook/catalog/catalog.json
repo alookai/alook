@@ -5570,7 +5570,9 @@
       "source": "src/web/src/components/community/shell/community-shell-layout.tsx",
       "application": "Web",
       "candidates": [
-        "CommunityShellLayout"
+        "CommunityShellLayout",
+        "MainBackdrop",
+        "SidebarBackdrop"
       ],
       "kind": "composition",
       "examples": [

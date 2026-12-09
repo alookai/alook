@@ -32,7 +32,7 @@ describe("ServerRail Home brand mark", () => {
     expect(match).not.toBeNull()
     const block = match![1]!
     expect(block).toMatch(
-      /box-shadow:\s*0\s+calc\(var\(--shell-edge-width,\s*1px\)\s*\*\s*-1\)\s+0\s+0\s+var\(--shell-edge-color,\s*var\(--border\)\),\s*0\s+calc\(var\(--shell-edge-width,\s*1px\)\s*\*\s*-1\)\s+0\s+0\s+var\(--app-frame\)/s,
+      /box-shadow:\s*0\s+calc\(var\(--shell-edge-width,\s*1px\)\s*\*\s*-1\)\s+0\s+0\s+var\(--shell-active-sidebar-edge,\s*var\(--shell-edge-color,\s*var\(--border\)\)\),\s*0\s+calc\(var\(--shell-edge-width,\s*1px\)\s*\*\s*-1\)\s+0\s+0\s+var\(--app-frame\)/s,
     )
   })
 })

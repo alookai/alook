@@ -490,6 +490,7 @@ export function useHtmlPreviewBridge({
   mounted,
   frameRef,
   resolvedTheme,
+  themeRevisionKey,
   fontSheet,
   recordHeight,
   reportScrollMetrics,
@@ -499,6 +500,7 @@ export function useHtmlPreviewBridge({
   mounted: boolean
   frameRef: RefObject<HTMLIFrameElement | null>
   resolvedTheme: string | undefined
+  themeRevisionKey?: string
   fontSheet: string | undefined
   recordHeight: (height: number) => void
   reportScrollMetrics: (metrics: HtmlPreviewScrollMetrics) => void
@@ -713,7 +715,7 @@ export function useHtmlPreviewBridge({
       cancelAnimationFrame(themeFrame)
       window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
     }
-  }, [mounted, resolvedTheme, fontSheet, postTheme])
+  }, [mounted, resolvedTheme, themeRevisionKey, fontSheet, postTheme])
 
   const handleFrameLoad = useCallback(() => {
     if (!themeAppliedRef.current) {

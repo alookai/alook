@@ -12,6 +12,7 @@ import { useAuthenticatedContextMenuPolicy } from "@/components/runtime/authenti
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "./scroll-area"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
+import { useBaseUiPortalContainer } from "@/lib/theme/portal-container"
 
 type NativeContextGesture = {
   token: number
@@ -128,9 +129,10 @@ function ContextMenu({ disabled, ...props }: ContextMenuPrimitive.Root.Props) {
   )
 }
 
-function ContextMenuPortal({ ...props }: ContextMenuPrimitive.Portal.Props) {
+function ContextMenuPortal({ container, ...props }: ContextMenuPrimitive.Portal.Props) {
+  const resolvedContainer = useBaseUiPortalContainer(container)
   return (
-    <ContextMenuPrimitive.Portal data-slot="context-menu-portal" {...props} />
+    <ContextMenuPrimitive.Portal data-slot="context-menu-portal" container={resolvedContainer} {...props} />
   )
 }
 
@@ -218,8 +220,9 @@ function ContextMenuContent({
   const popupRef = React.useRef<HTMLDivElement>(null)
   const mergedRef = useOverlayPopupRef(popupRef, ref)
   const resolvedFinalFocus = useOverlayFinalFocus(finalFocus, popupRef)
+  const portalContainer = useBaseUiPortalContainer()
   return (
-    <ContextMenuPrimitive.Portal>
+    <ContextMenuPrimitive.Portal container={portalContainer}>
       <ContextMenuSafeAreaPositioner
         className="isolate z-50 outline-none"
         align={align}

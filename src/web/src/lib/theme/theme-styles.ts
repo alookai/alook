@@ -1,10 +1,65 @@
-import technostalgia from "@/components/brand/technostalgia.module.css"
-import type { ThemePackId } from "./registry"
+"use client"
 
-export const THEME_PACK_BODY_CLASSES: Readonly<Record<ThemePackId, string>> = {
-  technostalgia: technostalgia.theme,
+import type { ThemePackId } from "./registry"
+import {
+  getLoadedThemePackBundle,
+  isThemePackLoaded,
+  registerLoadedThemePack,
+  type ThemePackRuntimeBundle,
+} from "./pack-registry-runtime"
+
+export {
+  DEFAULT_THEME_PACK_BODY_CLASS,
+  getLoadedThemePackBodyClass,
+  getLoadedThemePackBodyClasses,
+  getLoadedThemePackBundle,
+  getLoadedThemePackDecorations,
+  getThemePackLoadVersion,
+  isThemePackLoaded,
+  subscribeThemePackLoads,
+  type ThemePackBackdropProps,
+  type ThemePackDecorations,
+  type ThemePackRuntimeBundle,
+} from "./pack-registry-runtime"
+
+type LazyPackLoader = () => Promise<{ default: ThemePackRuntimeBundle }>
+
+/**
+ * Client-only dynamic loaders for non-default server theme packs.
+ * Kept strictly behind `"use client"` so Server Components never hoist optional
+ * pack CSS into initial route `<link rel="stylesheet">` manifests.
+ */
+const LAZY_PACK_LOADERS: Partial<Record<ThemePackId, LazyPackLoader>> = {
+  shipmas: () => import("./packs/shipmas"),
 }
 
-export const ALL_THEME_PACK_BODY_CLASSES: readonly string[] = Array.from(
-  new Set(Object.values(THEME_PACK_BODY_CLASSES).filter(Boolean)),
-)
+const inFlightLoads = new Map<ThemePackId, Promise<ThemePackRuntimeBundle | null>>()
+
+export function ensureThemePackLoaded(packId: ThemePackId): Promise<ThemePackRuntimeBundle | null> {
+  const existing = getLoadedThemePackBundle(packId)
+  if (existing) return Promise.resolve(existing)
+
+  const inFlight = inFlightLoads.get(packId)
+  if (inFlight) return inFlight
+
+  const loader = LAZY_PACK_LOADERS[packId]
+  if (!loader) return Promise.resolve(null)
+
+  const promise = loader()
+    .then((mod) => registerLoadedThemePack(packId, mod.default))
+    .catch((error) => {
+      console.error(`[theme] Failed to load theme pack "${packId}"`, error)
+      return null
+    })
+    .finally(() => {
+      inFlightLoads.delete(packId)
+    })
+
+  inFlightLoads.set(packId, promise)
+  return promise
+}
+
+export function preloadThemePack(packId: ThemePackId): void {
+  if (isThemePackLoaded(packId) || inFlightLoads.has(packId)) return
+  void ensureThemePackLoaded(packId)
+}

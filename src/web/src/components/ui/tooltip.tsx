@@ -5,6 +5,7 @@ import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 import { useSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 
 import { cn } from "@/lib/utils"
+import { useBaseUiPortalContainer } from "@/lib/theme/portal-container"
 
 function TooltipProvider({
   delay = 350,
@@ -58,8 +59,9 @@ function TooltipContent({
     TooltipPrimitive.Positioner.Props,
     "anchor" | "align" | "alignOffset" | "side" | "sideOffset"
   >) {
+  const portalContainer = useBaseUiPortalContainer()
   return (
-    <TooltipPrimitive.Portal>
+    <TooltipPrimitive.Portal container={portalContainer}>
       <TooltipSafeAreaPositioner
         anchor={anchor}
         align={align}

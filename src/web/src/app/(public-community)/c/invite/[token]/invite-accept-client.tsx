@@ -20,12 +20,22 @@ import { ServerIcon } from "@/components/community/server-icon"
 import { Avatar } from "@/components/community/community-avatar"
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { tid } from "@/lib/community/testids"
+import { getThemeScopeDomProps } from "@/lib/theme/pack-contract"
+import { useThemePackDecorations } from "@/lib/theme/pack-decorations"
+import { useScopedThemeHost } from "@/lib/theme/theme-context"
+import {
+  ThemeScopeProvider,
+  resolveServerThemeScope,
+  useHydratedThemeScope,
+  useShellThemeScope,
+} from "@/lib/theme/theme-scope"
 
 type InviteInfo = {
   serverId: string
   serverName: string
   serverIcon: string | null
   serverDescription: string
+  serverTheme?: string | null
   memberCount: number
   memberPreview: { id: string; avatar: string }[]
   inviter: { id: string; name: string; avatar: string } | null
@@ -65,6 +75,18 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
   const info = query.data
   const loading = query.isPending
   const error = query.error ? { message: query.error instanceof Error ? query.error.message : "This invite is no longer valid", dead: isDeadInvite(query.error) } : null
+  const shellScope = useShellThemeScope()
+  const previewThemeParam = searchParams.get("serverTheme")?.trim() || null
+  const rawServerTheme = previewThemeParam ?? info?.serverTheme ?? null
+  const inviteScope = rawServerTheme
+    ? resolveServerThemeScope({
+      serverId: info?.serverId ?? `invite:${token}`,
+      serverThemeRaw: rawServerTheme,
+      shellPackId: shellScope.packId,
+      shellMode: shellScope.mode,
+    })
+    : null
+  useScopedThemeHost(Boolean(inviteScope))
   const command = useMutation({ mutationKey: applicationKey(owner, "community-invite", token, "join"),
     scope: { id: JSON.stringify(applicationKey(owner, "community-invite", token, "join")) },
     mutationFn: async (original: ReturnType<typeof source.capture>) => {
@@ -129,7 +151,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
 
   if (loading) {
     return (
-      <Shell>
+      <Shell scope={inviteScope}>
         <Skeleton className="size-21 rounded-2xl" />
         <Skeleton className="mt-5 h-3 w-28 rounded" />
         <Skeleton className="mt-1 h-10 w-56 rounded" />
@@ -158,7 +180,7 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
 
   if (error) {
     return (
-      <Shell>
+      <Shell scope={inviteScope}>
         <div className="grid size-16 place-items-center rounded-full bg-destructive/10 text-destructive">
           <CircleAlert className="size-7" />
         </div>
@@ -178,9 +200,13 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
   }
 
   return (
-    <Shell>
+    <Shell scope={inviteScope}>
       {info && (
-        <div data-testid={tid.serverIcon(info.serverId)} className="cursor-default select-none">
+        <div
+          data-testid={tid.serverIcon(info.serverId)}
+          data-alook="invite-landing-icon"
+          className="cursor-default select-none"
+        >
           <ServerIcon
             id={info.serverId}
             name={info.serverName}
@@ -192,8 +218,8 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
         </div>
       )}
 
-      <p className="mt-5 text-xs font-medium text-muted-foreground">You&apos;re invited to join</p>
-      <h1 className="mt-1 font-brand text-4xl leading-tight font-bold">{info?.serverName}</h1>
+      <p data-alook="invite-landing-eyebrow" className="mt-5 text-xs font-medium text-muted-foreground">You&apos;re invited to join</p>
+      <h1 data-alook="invite-landing-title" className="mt-1 font-brand text-4xl leading-tight font-bold">{info?.serverName}</h1>
 
       {info?.serverDescription && (
         <p className="mt-3 max-w-xs text-sm leading-relaxed text-muted-foreground">{info.serverDescription}</p>
@@ -241,10 +267,31 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
 // Frameless landing shell — full-screen centered content, no floating card
 // (the old bordered `bg-card` box). Everything the flow renders (loading /
 // error / ready) shares this frame so the layout doesn't shift between states.
-function Shell({ children }: { children: React.ReactNode }) {
+function Shell({
+  scope,
+  children,
+}: {
+  scope?: ReturnType<typeof resolveServerThemeScope> | null
+  children: React.ReactNode
+}) {
+  const hydratedScope = useHydratedThemeScope(scope ?? null)
+  const scopeDomProps = hydratedScope ? getThemeScopeDomProps(hydratedScope) : null
+  const InviteBackdrop = useThemePackDecorations(hydratedScope?.packId)?.inviteBackdrop
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-background px-6 text-center">
-      <div className="flex w-full max-w-sm flex-col items-center">{children}</div>
-    </div>
+    <ThemeScopeProvider scope={hydratedScope} mountPortalHost={Boolean(hydratedScope)}>
+      <div
+        data-alook="invite-landing"
+        {...scopeDomProps}
+        className={`relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-background px-6 text-center${scopeDomProps?.className ? ` ${scopeDomProps.className}` : ""}`}
+      >
+        {InviteBackdrop && hydratedScope ? <InviteBackdrop mode={hydratedScope.mode} /> : null}
+        <div
+          data-alook="invite-landing-card"
+          className="relative z-10 flex w-full max-w-sm flex-col items-center"
+        >
+          {children}
+        </div>
+      </div>
+    </ThemeScopeProvider>
   )
 }

@@ -1,0 +1,38 @@
+"use client"
+
+import { useEffect, useSyncExternalStore } from "react"
+import type { ThemePackId } from "./registry"
+import {
+  ensureThemePackLoaded,
+  getLoadedThemePackBundle,
+  getThemePackLoadVersion,
+  isThemePackLoaded,
+  subscribeThemePackLoads,
+  type ThemePackRuntimeBundle,
+} from "./theme-styles"
+
+function readServerVersion(): number {
+  return 0
+}
+
+export function useThemePackLoadVersion(): number {
+  return useSyncExternalStore(
+    subscribeThemePackLoads,
+    getThemePackLoadVersion,
+    readServerVersion,
+  )
+}
+
+export function useEnsureThemePack(
+  packId: ThemePackId | null | undefined,
+): ThemePackRuntimeBundle | null {
+  useThemePackLoadVersion()
+  const loaded = packId ? isThemePackLoaded(packId) : true
+
+  useEffect(() => {
+    if (!packId || loaded) return
+    void ensureThemePackLoaded(packId)
+  }, [loaded, packId])
+
+  return packId ? getLoadedThemePackBundle(packId) : null
+}

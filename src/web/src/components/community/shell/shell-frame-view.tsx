@@ -33,6 +33,7 @@ import type { OpenProfile } from "../social/profile-types"
 import { useRunningOwnedBots } from "@/hooks/community/use-running-owned-bots"
 import { ProfileRunningBotsCard } from "@/components/community/social/profile-running-bots-card"
 import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import { useServerThemeScope } from "@/lib/theme/theme-scope"
 import type { CommunityDbRegistry } from "@/lib/community-db/collections"
 import { sortDmsByActivity } from "@/lib/community/channels/dm-order"
 
@@ -151,6 +152,11 @@ export function ShellFrameView({
     ? (rail.railProps.servers?.findIndex((server) => server.id === targetSidebar.serverId) ?? -1)
     : -1
   const communityDb = useOptionalCommunityDbRegistry()
+  const activeServerId = targetSidebar.kind === "server" ? targetSidebar.serverId : null
+  const activeServerRecord = activeServerId
+    ? communityDb?.collections.servers.get(activeServerId) as ({ theme?: string | null } | undefined)
+    : undefined
+  const serverThemeScope = useServerThemeScope(activeServerId, activeServerRecord?.theme)
   const mainKind = checkpoint.main.kind
   const mainHref = checkpoint.main.kind === "keep" ? "" : checkpoint.main.href
   const mainDmId = checkpoint.main.kind === "dm-route" ? checkpoint.main.dmId : ""
@@ -286,6 +292,7 @@ export function ShellFrameView({
       surface={surface}
       motionKey={checkpoint.targetHref}
       mobileMotionRef={mobileMotionRef}
+      serverThemeScope={serverThemeScope}
       rail={(
         <ServerRail
           {...rail.railProps}
@@ -338,6 +345,7 @@ export function ShellFrameView({
           breakpoint={breakpoint}
           extraDialogs={extraDialogs}
           suppressProfileCard={profileInExtension}
+          serverThemeScope={serverThemeScope}
         />
       )}
     />

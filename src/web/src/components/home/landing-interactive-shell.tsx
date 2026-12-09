@@ -39,13 +39,25 @@ import { DEMO_CHANNELS, DEMO_DMS, DEMO_MESSAGES, DEMO_PROFILES, DEMO_SERVERS, DE
 import { LandingBotLog } from "./landing-bot-log"
 import { LandingShellBotAnnotation } from "./landing-shell-bot-annotation"
 import { LandingWorkspaceSkeleton } from "./landing-workspace-skeleton"
+import type { ResolvedThemeScope } from "@/lib/theme/pack-contract"
+import {
+  ThemeScopeProvider,
+  resolveServerThemeScope,
+  useShellThemeScope,
+} from "@/lib/theme/theme-scope"
 import styles from "./landing-interactive-shell.module.css"
 
 const WorkspaceHome = dynamic(() => import("./landing-workspace-home").then((module) => module.WorkspaceHome), {
   loading: () => <LandingWorkspaceSkeleton />,
 })
 
-export default function LandingInteractiveShell() {
+export default function LandingInteractiveShell({
+  shellThemeScope,
+  serverThemeMap,
+}: {
+  shellThemeScope?: ResolvedThemeScope
+  serverThemeMap?: Readonly<Record<string, string>>
+} = {}) {
   useDocumentAttribute("data-preview-root", "true")
   useEffect(() => {
     window.parent.postMessage({ type: "alook-demo-ready" }, window.location.origin)
@@ -62,7 +74,7 @@ export default function LandingInteractiveShell() {
   }, [registry, queryClient])
   return <QueryClientProvider client={queryClient}><CommunityDbProvider registry={registry}>
     <CommunityPreviewProfileOwner profiles={DEMO_PROFILES}><CommunityPreviewNavigation value={true}>
-      <InteractiveShell />
+      <InteractiveShell shellThemeScope={shellThemeScope} serverThemeMap={serverThemeMap} />
     </CommunityPreviewNavigation></CommunityPreviewProfileOwner>
   </CommunityDbProvider></QueryClientProvider>
 }
@@ -75,8 +87,16 @@ function profileData(id: string): Profile {
 }
 const members: Member[] = [...DEMO_PROFILES.values()].map((person) => ({ id: person.id, userId: person.id, name: person.name!, avatar: person.avatar!, avatarVersion: 0, discriminator: person.discriminator ?? "", status: person.presence ?? "online", sub: person.aboutMe ?? "", role: person.id === "demo-gus" ? "owner" : "member" }))
 
-function InteractiveShell() {
+function InteractiveShell({
+  shellThemeScope,
+  serverThemeMap,
+}: {
+  shellThemeScope?: ResolvedThemeScope
+  serverThemeMap?: Readonly<Record<string, string>>
+}) {
   const breakpoint = useBreakpoint()
+  const defaultShellScope = useShellThemeScope()
+  const effectiveShellScope = shellThemeScope ?? defaultShellScope
   const [serverId, setServerId] = useState("demo-studio")
   const [conversation, setConversation] = useState("demo-general")
   const [homePage, setHomePage] = useState<"friends" | "bots" | "machines" | "dm" | null>(null)
@@ -209,13 +229,24 @@ function InteractiveShell() {
       </ConversationFooterSlotProvider>
     </main>
   </>
+  const activeServerThemeRaw = !homePage ? serverThemeMap?.[serverId] : undefined
+  const activeServerThemeScope = activeServerThemeRaw
+    ? resolveServerThemeScope({
+      serverId,
+      serverThemeRaw: activeServerThemeRaw,
+      shellPackId: effectiveShellScope.packId,
+      shellMode: effectiveShellScope.mode,
+    })
+    : null
   return <CommunityShellLayout breakpoint={breakpoint} surface={surface} testId="landing-interactive-shell" label="Alook workspace"
+    shellThemeScope={shellThemeScope}
+    serverThemeScope={activeServerThemeScope}
     rail={<ServerRail servers={DEMO_SERVERS.map((item) => ({ ...item, active: !homePage && item.id === serverId, unread: unreadServers.some((room) => room.serverId === item.id) }))} folders={[]} view={homePage ? "dm" : "server"} activeServerId={homePage ? "" : serverId} onHome={() => { showHome("friends"); setSurface("list") }} onServerNavigate={pickServer} />}
     sidebar={sidebar} main={<div className="flex min-h-0 flex-1 flex-col bg-background">{homePage && homePage !== "dm" ? <WorkspaceHome page={homePage} onBack={() => setSurface("list")} onDm={messagePerson} onOpenProfile={openProfile} onMachines={() => showHome("machines")} /> : conversationView}</div>}
     userBar={<UserBar breakpoint={breakpoint} user={{ id: "demo-gus", name: "Gus", avatar: DEMO_PROFILES.get("demo-gus")!.avatar!, runningBotCount: 1 }} inbox={inbox} hasUnread={totalUnread > 0} unreadCount={totalUnread}
       inboxOpen={extension === "inbox"} onInboxOpenChange={(open) => setExtension(open ? "inbox" : "none")} onOpenProfile={() => setExtension((current) => current === "profile" ? "none" : "profile")} onEditProfile={() => setExtension("profile")}
       extension={{ active: extension, inbox, profile: selfProfile, profileCompanion, update: null, updateBadgePhase: null, eligibleMachines: [], onOpenUpdate: () => {}, onRequestUpdate: () => {}, onDismiss: () => setExtension("none") }} />}
-    overlays={<>
+    overlays={<ThemeScopeProvider scope={activeServerThemeScope} mountPortalHost={Boolean(activeServerThemeScope)}>
       {!annotationRemoved && !homePage && conversation === "demo-general" && (
         <LandingShellBotAnnotation scrollRoot={scrollRoot} visible={!annotationDismissed} onExited={() => setAnnotationRemoved(true)} />
       )}
@@ -224,5 +255,5 @@ function InteractiveShell() {
         onOpenOwnerProfile={(owner) => setProfile({ ...profile, id: owner.id })} />}
       <Sheet open={membersOpen} onOpenChange={setMembersOpen}><SheetContent><SheetHeader><SheetTitle>Members</SheetTitle></SheetHeader><MemberList members={members} onOpenProfile={openProfile} /></SheetContent></Sheet>
       <Sheet open={!!thread} onOpenChange={(open) => { if (!open) setThread(null) }}><SheetContent className="flex flex-col p-0"><SheetHeader className="p-4"><SheetTitle>Thread</SheetTitle></SheetHeader>{thread && <ConversationFooterSlotProvider><MessageList channel="Thread" kind="thread" messages={[thread, ...(threadMessages[thread.id] ?? [])]} onOpenThread={() => {}} onOpenProfile={openProfile} viewerUserId="demo-gus" /><ConversationFooterShell><Composer channel="Thread" context="channel" members={members} sendContract="accepted" autoFocus={false} onAcceptSend={(text) => { if (!text.trim()) return false; setThreadMessages((items) => ({ ...items, [thread.id]: [...(items[thread.id] ?? []), { id: crypto.randomUUID(), type: "chat", authorId: "demo-gus", content: text, createdAt: new Date().toISOString() }] })); return true }} /></ConversationFooterShell></ConversationFooterSlotProvider>}</SheetContent></Sheet>
-    </>} />
+    </ThemeScopeProvider>} />
 }

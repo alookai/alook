@@ -1,3 +1,5 @@
+import type { ThemePackCustomizability } from "./pack-contract"
+
 export const THEME_PACK_STORAGE_KEY = "alook-theme-pack"
 export const THEME_PACK_ATTR = "data-alook-theme"
 export const THEME_MODE_ATTR = "data-color-mode"
@@ -19,13 +21,14 @@ export interface ThemePackDefinition {
   readonly defaultMode: ThemeMode
   readonly startupBackground: Readonly<Record<ThemeMode, string>>
   readonly paletteTokens: readonly ThemePaletteToken[]
+  readonly customizability: ThemePackCustomizability
 }
 
-export type ThemePackId = "technostalgia"
+export type ThemePackId = "technostalgia" | "shipmas"
 
 export const DEFAULT_THEME_PACK_ID: ThemePackId = "technostalgia"
 
-const TECHNOSTALGIA_PALETTE_TOKENS: readonly ThemePaletteToken[] = [
+const STANDARD_PALETTE_TOKENS: readonly ThemePaletteToken[] = [
   { label: "Canvas", variable: "--background" },
   { label: "Surface", variable: "--card" },
   { label: "Recessed", variable: "--muted" },
@@ -49,7 +52,33 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
       light: "#faf6ee",
       dark: "#000000",
     },
-    paletteTokens: TECHNOSTALGIA_PALETTE_TOKENS,
+    paletteTokens: STANDARD_PALETTE_TOKENS,
+    customizability: {
+      accent: true,
+      surfaceTint: true,
+      radiusScale: false,
+      fontPreset: false,
+      surfaceTexture: true,
+    },
+  },
+  {
+    id: "shipmas",
+    label: "Shipmas",
+    description: "Warm late-night broadcast studio aesthetic inspired by merryshipmas.com: obsidian walnut, cream ink, seafoam teal, vermilion & brushed gold.",
+    supportedModes: ["dark"],
+    defaultMode: "dark",
+    startupBackground: {
+      light: "#0f0d09",
+      dark: "#0f0d09",
+    },
+    paletteTokens: STANDARD_PALETTE_TOKENS,
+    customizability: {
+      accent: true,
+      surfaceTint: true,
+      radiusScale: true,
+      fontPreset: true,
+      surfaceTexture: true,
+    },
   },
 ] as const
 

@@ -86,6 +86,7 @@ export const SortableCategory = memo(function SortableCategory({
   }
   const headerProps = {
     ref: setActivatorNodeRef,
+    "data-slot": "channel-category-header",
     "data-testid": tid.categoryHeader(catDndId),
     "data-dragging": isDragging || undefined,
     onPointerEnter: activateMenu,

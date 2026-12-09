@@ -6,7 +6,13 @@
 @source "../node_modules/@streamdown/cjk/dist/*.js";
 @source "../node_modules/@streamdown/math/dist/*.js";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (
+  &:where(
+    [data-theme-mode="dark"],
+    [data-theme-mode="dark"] *,
+    :is(.dark, .dark *):not([data-theme-mode="light"], [data-theme-mode="light"] *)
+  )
+);
 
 @media (min-width: 640px) {
   html[data-community-shell-layout] [data-slot="community-shell-root"] [data-slot="resizable-panel-group"][data-testid="community-shell"] > [data-slot="resizable-panel"][data-testid="sidebar"] {
@@ -102,6 +108,7 @@
   user-select: none;
 }
 
+[data-theme-mode="light"],
 :root {
   --inbox-unread: #ff9915;
   --inbox-unread-foreground: #171313;
@@ -208,6 +215,7 @@
   --diagram-line: var(--muted-foreground);
 }
 
+[data-theme-mode="dark"],
 .dark {
   --app-startup-background: #000;
   --background: oklch(0.16 0.008 60);
@@ -2321,6 +2329,14 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   }
 }
 
+html[data-community-shell-active] body {
+  background-color: var(--app-edge-fade-color, var(--app-frame));
+}
+
+html[data-community-startup-active] body {
+  background-color: var(--app-edge-fade-color, var(--app-startup-background));
+}
+
 .community-shell-extended {
   overflow: visible;
   z-index: 1;
@@ -3008,8 +3024,8 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   right: 0;
   z-index: 0;
   pointer-events: none;
-  background-color: var(--sidebar);
-  box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border));
+  background-color: var(--shell-active-sidebar-bg, var(--sidebar));
+  box-shadow: 0 0 0 var(--shell-edge-width, 1px) var(--shell-active-sidebar-edge, var(--shell-edge-color, var(--border)));
   border-top-left-radius: 16px;
   border-bottom-left-radius: 16px;
 }
@@ -3037,7 +3053,7 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   bottom: -1px;
   right: -2px;
   width: 2.5px;
-  background-color: var(--sidebar);
+  background-color: var(--shell-active-sidebar-bg, var(--sidebar));
 }
 
 .alook-rail-active-tab[data-flush-top="true"]::after {
@@ -3060,8 +3076,8 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   height: 20px;
   border-radius: 9999px;
   box-shadow:
-    0 0 0 var(--shell-edge-width, 1px) var(--shell-edge-color, var(--border)),
-    0 0 0 14px var(--sidebar);
+    0 0 0 var(--shell-edge-width, 1px) var(--shell-active-sidebar-edge, var(--shell-edge-color, var(--border))),
+    0 0 0 14px var(--shell-active-sidebar-bg, var(--sidebar));
 }
 
 .alook-rail-active-tab-scoop[data-corner="top"] {
@@ -3092,9 +3108,9 @@ html[data-alook-kb-animating="true"] .alook-kb-gpu-layer {
   right: -12px;
   width: 12px;
   height: 14px;
-  background-color: var(--sidebar);
+  background-color: var(--shell-active-sidebar-bg, var(--sidebar));
   box-shadow:
-    0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--shell-edge-color, var(--border)),
+    0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--shell-active-sidebar-edge, var(--shell-edge-color, var(--border))),
     0 calc(var(--shell-edge-width, 1px) * -1) 0 0 var(--app-frame);
   opacity: 0;
   transition: opacity 200ms ease-out;
