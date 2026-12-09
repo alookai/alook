@@ -89,6 +89,7 @@ test("mobile onboarding Step 1, Step 2, and Explore preview stay within dialog b
   }
 
   await safeButton.click()
-  await expect(page.getByRole("link", { name: "@alook/daemon" })).toBeVisible({ timeout: 10_000 })
-  await expect(page.getByRole("link", { name: "Security" })).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByText("Alook never automatically uploads your local files.")).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByRole("link", { name: "@alook/daemon" })).toHaveCount(0)
+  await expect(page.getByRole("link", { name: "Security" })).toHaveCount(0)
 })
