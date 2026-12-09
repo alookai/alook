@@ -78,13 +78,20 @@ function InviteAcceptInner({ token, autojoinIntent }: { token: string; autojoinI
   const shellScope = useShellThemeScope()
   const previewThemeParam = searchParams.get("serverTheme")?.trim() || null
   const rawServerTheme = previewThemeParam ?? info?.serverTheme ?? null
-  const inviteScope = rawServerTheme
+  const resolvedInviteScope = rawServerTheme
     ? resolveServerThemeScope({
       serverId: info?.serverId ?? `invite:${token}`,
       serverThemeRaw: rawServerTheme,
       shellPackId: shellScope.packId,
       shellMode: shellScope.mode,
     })
+    : null
+  const inviteScope = resolvedInviteScope && (
+    resolvedInviteScope.packId !== shellScope.packId
+    || resolvedInviteScope.mode !== shellScope.mode
+    || Boolean(resolvedInviteScope.inlineStyle)
+  )
+    ? resolvedInviteScope
     : null
   useScopedThemeHost(Boolean(inviteScope))
   const command = useMutation({ mutationKey: applicationKey(owner, "community-invite", token, "join"),

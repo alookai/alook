@@ -222,7 +222,9 @@ export function SwipePortal({
   const { kind } = React.useContext(SwipeContext)
   const resolvedContainer = useBaseUiPortalContainer(container)
   const portalContainerProps = props.inline ? {} : { container: resolvedContainer }
-  const portalChildren = <NestedPortalBoundary>{children}</NestedPortalBoundary>
+  const portalChildren = !props.inline && kind === "overlay"
+    ? <NestedPortalBoundary>{children}</NestedPortalBoundary>
+    : children
   if (kind !== "overlay") {
     return <Drawer.Portal {...props} {...portalContainerProps}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}

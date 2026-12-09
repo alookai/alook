@@ -301,7 +301,7 @@ export function useServerThemeScope(
     if (!serverId) return null
     const queryConfig = parseQueryServerTheme(querySearch)
     const effectiveRaw = queryConfig ? JSON.stringify(queryConfig) : serverThemeRaw
-    return resolveServerThemeScope({
+    const scope = resolveServerThemeScope({
       serverId,
       serverThemeRaw: effectiveRaw,
       userModeOverride: modeOverrides[serverId],
@@ -309,6 +309,10 @@ export function useServerThemeScope(
       shellPackId: activePackId,
       shellMode: effectiveMode,
     })
+    if (scope.packId === activePackId && scope.mode === effectiveMode && !scope.inlineStyle) {
+      return null
+    }
+    return scope
   }, [activePackId, effectiveMode, modeOverrides, optOuts, packLoadVersion, querySearch, serverId, serverThemeRaw])
   return useHydratedThemeScope(resolved)
 }

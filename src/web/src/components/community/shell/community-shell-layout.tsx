@@ -131,15 +131,21 @@ export function CommunityShellLayout({
   serverThemeScope = null,
 }: CommunityShellLayoutProps) {
   const preview = useCommunityPreviewNavigation()
-  const scopedThemeActive = !preview || Boolean(serverThemeScope) || Boolean(shellThemeScope)
-  useScopedThemeHost(scopedThemeActive)
   const defaultShellScope = useShellThemeScope()
   const hydratedShellScope = useHydratedThemeScope(shellThemeScope)
   const hydratedServerScope = useHydratedThemeScope(serverThemeScope)
   const shellScope = hydratedShellScope ?? defaultShellScope
   const contentScope = hydratedServerScope ?? shellScope
-  const shellScopeDomProps = useMemo(() => getThemeScopeDomProps(shellScope), [shellScope])
-  const contentScopeDomProps = useMemo(() => getThemeScopeDomProps(contentScope), [contentScope])
+  const scopedThemeActive = Boolean(hydratedServerScope) || Boolean(hydratedShellScope)
+  useScopedThemeHost(scopedThemeActive)
+  const shellScopeDomProps = useMemo(
+    () => (scopedThemeActive ? getThemeScopeDomProps(shellScope) : undefined),
+    [scopedThemeActive, shellScope],
+  )
+  const contentScopeDomProps = useMemo(
+    () => (scopedThemeActive ? getThemeScopeDomProps(contentScope) : undefined),
+    [contentScope, scopedThemeActive],
+  )
   const decorations = useThemePackDecorations(contentScope.packId)
   const SidebarBackdrop = decorations?.sidebarBackdrop
   const MainBackdrop = decorations?.mainBackdrop
@@ -148,7 +154,7 @@ export function CommunityShellLayout({
   useSyncShellActiveSidebarSeam({
     shellRootRef,
     surfaceRef: appSurfaceRef,
-    active: Boolean(serverThemeScope),
+    active: Boolean(hydratedServerScope),
     revisionKey: contentScope.revisionKey,
   })
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
@@ -716,7 +722,7 @@ export function CommunityShellLayout({
   } as CSSProperties), [resolvedDesktopUserBarWidth])
 
   return (
-    <ThemeScopeProvider scope={shellScope} mountPortalHost={scopedThemeActive}>
+    <ThemeScopeProvider scope={scopedThemeActive ? shellScope : null} mountPortalHost={scopedThemeActive}>
     <Shell
       ref={shellRootRef}
       edgePaint={Boolean(preview)}
@@ -744,7 +750,7 @@ export function CommunityShellLayout({
           inert={isMobileDetail || isInitialDetail}
           aria-hidden={isMobileDetail || isInitialDetail || undefined}
           className={cn(
-            shellScopeDomProps.className,
+            shellScopeDomProps?.className,
             "flex min-h-0",
             isInitialDetail && "invisible sm:visible sm:contents",
           )}
@@ -762,11 +768,11 @@ export function CommunityShellLayout({
           data-slot="community-app-surface"
           data-alook="app-surface"
           {...contentScopeDomProps}
-          className={cn(contentScopeDomProps.className, SHELL_SURFACE_CLASS, !preview && "community-app-surface-extended")}
+          className={cn(contentScopeDomProps?.className, SHELL_SURFACE_CLASS, !preview && "community-app-surface-extended")}
         >
           <ThemeScopeProvider
-            scope={serverThemeScope}
-            mountPortalHost={scopedThemeActive && Boolean(serverThemeScope)}
+            scope={hydratedServerScope}
+            mountPortalHost={Boolean(hydratedServerScope)}
           >
           <ResizablePanelGroup
             id="community-shell"
@@ -888,7 +894,7 @@ export function CommunityShellLayout({
             inert={isMobileDetail}
             aria-hidden={isMobileDetail || undefined}
             className={cn(
-              shellScopeDomProps.className,
+              shellScopeDomProps?.className,
               "absolute bottom-0 left-0 z-10",
               isDesktop && "w-(--community-desktop-user-bar-width)",
               isInitial && "w-[calc(100%+3.5rem)] sm:w-(--community-desktop-user-bar-width)",
@@ -896,7 +902,7 @@ export function CommunityShellLayout({
 
             )}
             style={{
-              ...shellScopeDomProps.style,
+              ...shellScopeDomProps?.style,
               ...(breakpoint === "mobile" ? {
                 width: `calc(100% + ${COMMUNITY_RAIL_WIDTH}px)`,
                 marginLeft: -COMMUNITY_RAIL_WIDTH,

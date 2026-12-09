@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render, screen, waitFor } from "@/test/react-dom-harness"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { SwipePortal, SwipeRoot } from "@/components/ui/swipe-container"
 import { THEME_PACK_ATTR } from "./registry"
 import {
   DEFAULT_THEME_PACK_BODY_CLASS,
@@ -17,6 +18,7 @@ import {
   resolveServerThemeScope,
   setServerThemeModeOverride,
   setServerThemeOptOut,
+  useServerThemeScope,
   useThemeScope,
 } from "./theme-scope"
 
@@ -278,5 +280,57 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(localStorage.getItem("alook-server-theme-opt-outs")).toBe(JSON.stringify({ "srv-shipmas": true }))
     setServerThemeOptOut("srv-shipmas", false)
     expect(localStorage.getItem("alook-server-theme-opt-outs")).toBeNull()
+  })
+
+  it("returns null from useServerThemeScope when a server inherits the shell theme and keeps page SwipePortal dialogs scoped", () => {
+    function ServerScopeProbe({ themeRaw }: { themeRaw: string | null }) {
+      const serverScope = useServerThemeScope("srv-default", themeRaw)
+      return (
+        <span data-testid="resolved-server-scope">
+          {serverScope ? `${serverScope.packId}:${serverScope.mode}` : "none"}
+        </span>
+      )
+    }
+
+    const view = render(
+      <ThemePackProvider>
+        <ServerScopeProbe themeRaw={null} />
+      </ThemePackProvider>,
+    )
+    expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent("none")
+    expect(document.body.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(true)
+
+    view.rerender(
+      <ThemePackProvider>
+        <ServerScopeProbe themeRaw="shipmas" />
+      </ThemePackProvider>,
+    )
+    expect(screen.getByTestId("resolved-server-scope")).toHaveTextContent("shipmas:dark")
+
+    const pageScopedHost = createThemeScope({
+      scopeId: "server:srv-page",
+      packId: "shipmas",
+      mode: "dark",
+    })
+    view.rerender(
+      <ThemePackProvider>
+        <ThemeScopeProvider scope={pageScopedHost}>
+          <SwipeRoot kind="page" open>
+            <SwipePortal inline>
+              <Dialog open>
+                <DialogContent>
+                  <DialogTitle>Dialog Inside Page Swipe</DialogTitle>
+                </DialogContent>
+              </Dialog>
+            </SwipePortal>
+          </SwipeRoot>
+        </ThemeScopeProvider>
+      </ThemePackProvider>,
+    )
+
+    const host = document.body.querySelector<HTMLDivElement>(
+      `[${THEME_PORTAL_HOST_ATTR}="server:srv-page"]`,
+    )
+    expect(host?.contains(screen.getByText("Dialog Inside Page Swipe"))).toBe(true)
   })
 })
