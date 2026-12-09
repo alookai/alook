@@ -33,7 +33,10 @@ export function ThreadPanelActions({
         variant="ghost"
         size="icon-sm"
         data-testid={tid.threadSplitClose}
-        onClick={onClose}
+        onClick={(event) => {
+          event.currentTarget.blur()
+          onClose()
+        }}
         className="text-muted-foreground hover:text-foreground"
         tooltip="Close thread"
       >

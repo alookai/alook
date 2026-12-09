@@ -20,6 +20,7 @@ export function ConversationSurface({
   channelId,
   subtype,
   embedded = false,
+  secondary = false,
   loadingPending = false,
   loadingPendingLabel,
   header,
@@ -35,6 +36,7 @@ export function ConversationSurface({
   channelId: string
   subtype?: ConversationSurfaceSubtype
   embedded?: boolean
+  secondary?: boolean
   loadingPending?: boolean
   loadingPendingLabel?: string
   header: ReactNode
@@ -48,6 +50,7 @@ export function ConversationSurface({
   dialogs?: ReactNode
 }) {
   const Body = embedded ? "div" : "main"
+  const isSecondary = embedded || secondary
   const keyboard = useNativeKeyboard()
   const presented = useConversationPresentation()
   const overlayGpuKeyboard = presented && keyboard?.mode === "overlay-gpu"
@@ -58,9 +61,9 @@ export function ConversationSurface({
       <Body
         data-slot="community-conversation-surface"
         data-channel-id={channelId}
-        data-testid={!embedded && loadingPending ? tid.conversationResolutionPending : undefined}
-        aria-busy={!embedded && loadingPending ? true : undefined}
-        aria-label={!embedded && loadingPending ? loadingPendingLabel : undefined}
+        data-testid={!isSecondary && loadingPending ? tid.conversationResolutionPending : undefined}
+        aria-busy={!isSecondary && loadingPending ? true : undefined}
+        aria-label={!isSecondary && loadingPending ? loadingPendingLabel : undefined}
         data-community-conversation-subtype={subtype && subtype !== "dm" ? subtype : undefined}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       >
