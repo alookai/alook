@@ -127,6 +127,7 @@ const MODEL_PRICING: Readonly<Record<string, ModelPricing>> = {
   "qwen3.6-flash": { inputPerM: 0.25, outputPerM: 1.5, cacheReadPerM: 0.025, cacheWritePerM: 0.3125 },
   "kimi-k3.1-pro": { inputPerM: 2, outputPerM: 10, cacheReadPerM: 0.2, cacheWritePerM: 2 },
   "kimi-k3": { inputPerM: 3, outputPerM: 15, cacheReadPerM: 0.3, cacheWritePerM: 3 },
+  "minimax-m4": { inputPerM: 0.8, outputPerM: 3.1, cacheReadPerM: 0.05, cacheWritePerM: 0.8 },
   "minimax-m3": { inputPerM: 0.3, outputPerM: 1.2, cacheReadPerM: 0.06, cacheWritePerM: 0.3 },
   "minimax-m3.1-flash": { inputPerM: 0.15, outputPerM: 0.6, cacheReadPerM: 0.015, cacheWritePerM: 0.15 },
   "minimax-m2.7": { inputPerM: 0.3, outputPerM: 1.2, cacheReadPerM: 0.06, cacheWritePerM: 0.375 },
