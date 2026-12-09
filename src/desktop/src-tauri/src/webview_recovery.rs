@@ -2689,6 +2689,125 @@ for(const state of ['loading','complete']) {
     }
 
     #[test]
+    fn native_webview_iframe_contract_matches_rust_navigation_policy() {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct InlineHtmlPreviewContract {
+            expected_relative_url: String,
+            allowed_production: Vec<String>,
+            allowed_development: Vec<String>,
+            rejected_legacy_api: Vec<String>,
+        }
+
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct EmbeddedAlookPageContract {
+            allowed_production: Vec<String>,
+            allowed_development: Vec<String>,
+            rejected_production: Vec<String>,
+        }
+
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct NativeWebviewIframeContract {
+            inline_html_preview: InlineHtmlPreviewContract,
+            embedded_alook_page: EmbeddedAlookPageContract,
+        }
+
+        let contract: NativeWebviewIframeContract =
+            serde_json::from_str(include_str!("../native-webview-iframe-contract.json"))
+                .expect("native-webview-iframe-contract.json must be valid JSON");
+
+        assert!(!contract.inline_html_preview.allowed_production.is_empty());
+        assert!(!contract.inline_html_preview.allowed_development.is_empty());
+        assert!(!contract.inline_html_preview.rejected_legacy_api.is_empty());
+        assert!(!contract.embedded_alook_page.allowed_production.is_empty());
+        assert!(!contract.embedded_alook_page.allowed_development.is_empty());
+        assert!(!contract.embedded_alook_page.rejected_production.is_empty());
+
+        let expected_prod = Url::parse("https://alook.ai")
+            .unwrap()
+            .join(&contract.inline_html_preview.expected_relative_url)
+            .unwrap();
+        assert!(
+            main_webview_navigation_allowed(&expected_prod, false),
+            "main webview rejected canonical inline HTML preview {expected_prod}"
+        );
+        assert!(
+            navigation_allowed(&expected_prod, false),
+            "app-route policy rejected canonical inline HTML preview {expected_prod}"
+        );
+
+        for target in &contract.inline_html_preview.allowed_production {
+            let url = Url::parse(target).unwrap();
+            assert!(
+                main_webview_navigation_allowed(&url, false),
+                "prod main webview rejected inline HTML preview {target}"
+            );
+            assert!(
+                navigation_allowed(&url, false),
+                "prod app-route policy rejected inline HTML preview {target}"
+            );
+        }
+
+        for target in &contract.inline_html_preview.allowed_development {
+            let url = Url::parse(target).unwrap();
+            assert!(
+                main_webview_navigation_allowed(&url, true),
+                "dev main webview rejected inline HTML preview {target}"
+            );
+            assert!(
+                !main_webview_navigation_allowed(&url, false),
+                "prod main webview accepted dev inline HTML preview {target}"
+            );
+        }
+
+        for target in &contract.inline_html_preview.rejected_legacy_api {
+            let url = Url::parse(target).unwrap();
+            assert!(
+                !main_webview_navigation_allowed(&url, false),
+                "prod main webview accepted legacy /api attachment URL {target}"
+            );
+            assert!(
+                !main_webview_navigation_allowed(&url, true),
+                "dev main webview accepted legacy /api attachment URL {target}"
+            );
+        }
+
+        for target in &contract.embedded_alook_page.allowed_production {
+            let url = Url::parse(target).unwrap();
+            assert!(
+                main_webview_navigation_allowed(&url, false),
+                "prod main webview rejected embedded Alook Page {target}"
+            );
+            assert!(
+                !navigation_allowed(&url, false),
+                "prod recovery/app policy must still reject embedded Alook Page {target}"
+            );
+        }
+
+        for target in &contract.embedded_alook_page.allowed_development {
+            let url = Url::parse(target).unwrap();
+            assert!(
+                main_webview_navigation_allowed(&url, true),
+                "dev main webview rejected embedded Alook Page {target}"
+            );
+            assert!(
+                !navigation_allowed(&url, true),
+                "dev recovery/app policy must still reject embedded Alook Page {target}"
+            );
+        }
+
+        for target in &contract.embedded_alook_page.rejected_production {
+            let url = Url::parse(target).unwrap();
+            assert!(
+                !main_webview_navigation_allowed(&url, false),
+                "prod main webview accepted rejected embedded URL {target}"
+            );
+        }
+    }
+
+    #[test]
     fn ios_release_app_bound_domains_include_alook_ai_and_alook_page() {
         let plist = include_str!("../Info.ios.release.plist");
         assert!(plist.contains("<key>WKAppBoundDomains</key>"));

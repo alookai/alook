@@ -1,0 +1,37 @@
+{
+  "inlineHtmlPreview": {
+    "channelId": "c1",
+    "attachmentId": "att_1",
+    "appVersion": "0.1.89",
+    "expectedRelativeUrl": "/c/preview/channels/c1/attachments/att_1?preview=html&v=0.1.89",
+    "allowedProduction": [
+      "https://alook.ai/c/preview/channels/c1/attachments/att_1?preview=html&v=0.1.89",
+      "https://alook.ai/c/preview/channels/a453ycd6/attachments/a3PgFQB5alkV0NovgoPn9?preview=html&v=0.1.89"
+    ],
+    "allowedDevelopment": [
+      "http://localhost:3000/c/preview/channels/c1/attachments/att_1?preview=html&v=0.1.89"
+    ],
+    "rejectedLegacyApi": [
+      "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html&v=0.1.89",
+      "https://alook.ai/api/community/channels/c1/attachments/att_1",
+      "http://localhost:3000/api/community/channels/c1/attachments/att_1?preview=html&v=0.1.89"
+    ]
+  },
+  "embeddedAlookPage": {
+    "allowedProduction": [
+      "https://page.alook.ai/alook/open/art_abc123456789#ticket=xyz",
+      "https://art-abc123456789.alook.page/slides/token/",
+      "about:srcdoc"
+    ],
+    "allowedDevelopment": [
+      "http://localhost:8795/alook/open/art_abc123456789",
+      "http://art-abc123456789.content.localhost:8795/slides/token/"
+    ],
+    "rejectedProduction": [
+      "https://alook.page/",
+      "https://alook.page/a/art_abc123456789",
+      "http://page.alook.ai/a/art_abc123456789",
+      "https://alook.ai.evil.test/c/preview/channels/c1/attachments/att_1?preview=html"
+    ]
+  }
+}

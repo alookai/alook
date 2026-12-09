@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   isCommunityRoutePath,
@@ -5,7 +7,33 @@ import {
   NATIVE_APP_HOME_PATH,
   resolveErrorHomeHref,
 } from "./native-app-routes"
+import { htmlAttachmentPreviewUrl } from "./community/media/html-preview-policy"
+import { attachmentUrl } from "./community/storage"
 import { safeNativeAppRedirectPath } from "./safe-redirect"
+
+type NativeWebviewIframeContract = {
+  inlineHtmlPreview: {
+    channelId: string
+    attachmentId: string
+    appVersion: string
+    expectedRelativeUrl: string
+    allowedProduction: string[]
+    allowedDevelopment: string[]
+    rejectedLegacyApi: string[]
+  }
+  embeddedAlookPage: {
+    allowedProduction: string[]
+    allowedDevelopment: string[]
+    rejectedProduction: string[]
+  }
+}
+
+const nativeWebviewIframeContract: NativeWebviewIframeContract = JSON.parse(
+  readFileSync(
+    resolve(import.meta.dirname, "../../../desktop/src-tauri/native-webview-iframe-contract.json"),
+    "utf8",
+  ),
+)
 
 describe("native app route allowlist", () => {
   it("recognizes /c and its subpaths without prefix collisions", () => {
@@ -87,5 +115,28 @@ describe("native app route allowlist", () => {
     expect(resolveErrorHomeHref(undefined, "/c/unknown", false)).toBe("/c/me")
     expect(resolveErrorHomeHref(undefined, "/pricing", false)).toBe("/")
     expect(resolveErrorHomeHref(undefined, null, false)).toBe("/")
+  })
+
+  it("keeps inline HTML preview iframe URLs inside the shared native WebView contract and off /api/*", () => {
+    const { channelId, attachmentId, appVersion, expectedRelativeUrl, allowedProduction, rejectedLegacyApi } =
+      nativeWebviewIframeContract.inlineHtmlPreview
+
+    const rawAttachmentUrl = attachmentUrl(channelId, attachmentId)
+    expect(isNativeAllowedAppPath(new URL(rawAttachmentUrl, "https://alook.ai").pathname)).toBe(false)
+
+    const previewUrl = htmlAttachmentPreviewUrl(rawAttachmentUrl, appVersion)
+    expect(previewUrl).toBe(expectedRelativeUrl)
+
+    const resolvedProd = new URL(previewUrl, "https://alook.ai")
+    expect(allowedProduction).toContain(resolvedProd.href)
+    expect(isNativeAllowedAppPath(resolvedProd.pathname)).toBe(true)
+
+    for (const allowed of allowedProduction) {
+      expect(isNativeAllowedAppPath(new URL(allowed).pathname), allowed).toBe(true)
+    }
+
+    for (const rejected of rejectedLegacyApi) {
+      expect(isNativeAllowedAppPath(new URL(rejected).pathname), rejected).toBe(false)
+    }
   })
 })
