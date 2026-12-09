@@ -9,8 +9,7 @@ import { authorizeAttachment } from "@/lib/community/server/attachment-authoriza
 import { ATTACHMENT_PRIVATE_IMMUTABLE_CACHE } from "@/lib/community/storage"
 import { resolveAttachmentPresentation, resolveMediaContentType } from "@/lib/community/media/attachment-presentation"
 import { isInlineAttachmentContentType } from "@/lib/community/media/attachment-content-type"
-import { isHtmlPreviewFile, MAX_HTML_PREVIEW_BYTES } from "@/lib/community/media/html-preview-policy"
-import { HTML_PREVIEW_CSP, HtmlPreviewValidationError, prepareHtmlPreview, readHtmlPreview } from "@/lib/community/media/html-attachment-preview"
+import { serveSandboxedHtmlPreview } from "@/lib/community/server/html-attachment-preview-response.server"
 import { withR2Retry } from "@/lib/community/media/r2-retry"
 
 const log = createLogger({ service: "community-attachments-download" })
@@ -72,30 +71,7 @@ export const GET = withPrivateMediaCache(withAuth(communityActorPolicy(), async 
     const row = authz.row
 
     if (ctx.actor.kind === "human" && req.nextUrl.searchParams.get("preview") === "html") {
-      if (!isHtmlPreviewFile(row.filename, row.contentType)) {
-        return NextResponse.json({ error: "HTML preview unavailable" }, { status: 415 })
-      }
-      if (row.size !== null && row.size > MAX_HTML_PREVIEW_BYTES) {
-        return NextResponse.json({ error: "HTML exceeds the preview limit" }, { status: 422 })
-      }
-      const object = await withR2Retry(() => ctx.env.COMMUNITY_MEDIA.get(row.r2Key), { op: "get" })
-      if (!object) return NextResponse.json({ error: "attachment storage unavailable" }, { status: 502 })
-      try {
-        const html = prepareHtmlPreview(await readHtmlPreview(object.body, req.signal))
-        return new Response(html, { headers: {
-          "Content-Type": "text/html; charset=utf-8",
-          "Content-Disposition": contentDisposition("inline", row.filename),
-          "Content-Security-Policy": HTML_PREVIEW_CSP,
-          "Cache-Control": ATTACHMENT_PRIVATE_IMMUTABLE_CACHE,
-          "X-Content-Type-Options": "nosniff",
-          "Referrer-Policy": "no-referrer",
-        } })
-      } catch (error) {
-        if (error instanceof HtmlPreviewValidationError) {
-          return NextResponse.json({ error: error.message }, { status: 422 })
-        }
-        throw error
-      }
+      return await serveSandboxedHtmlPreview(req, ctx.env, row)
     }
 
     const storedPresentation = resolveAttachmentPresentation(row.filename, row.contentType)
