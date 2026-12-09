@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useThemePack } from "@/lib/theme/theme-context";
-import { useEnsureThemePack } from "@/lib/theme/use-theme-pack-assets";
+import { useEnsureThemePack } from "@/hooks/use-theme-pack-assets";
 
 export function ToasterProvider() {
   const { resolvedTheme } = useTheme();

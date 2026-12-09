@@ -9,7 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { cn } from "@/lib/utils"
 import { useThemePack } from "@/lib/theme/theme-context"
-import { useEnsureThemePack } from "@/lib/theme/use-theme-pack-assets"
+import { useEnsureThemePack } from "@/hooks/use-theme-pack-assets"
 
 export type MessageNotificationData = {
   bareIcon?: boolean

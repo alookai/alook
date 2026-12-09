@@ -325,7 +325,7 @@ function SettingsOverview({
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="general" className="space-y-8 outline-none">
+        <TabsContent value="general" className="w-full space-y-8 outline-none">
           <section className="space-y-8">
             {/* Server icon and the shared change-icon action. */}
             <div className="flex flex-col items-center gap-2">

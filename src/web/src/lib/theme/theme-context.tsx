@@ -23,7 +23,7 @@ import {
   getLoadedThemePackBodyClass,
   getLoadedThemePackBodyClasses,
 } from "./theme-styles"
-import { useEnsureThemePack } from "./use-theme-pack-assets"
+import { useEnsureThemePack } from "@/hooks/use-theme-pack-assets"
 
 export interface ThemePackContextValue {
   packId: ThemePackId

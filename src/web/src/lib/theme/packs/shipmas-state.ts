@@ -14,7 +14,7 @@ export interface ShipmasInteractiveState {
 
 const LIGHT_MODE_ORDER: readonly ShipmasLightMode[] = ["twinkle", "chase", "steady"]
 const SNOW_DURATION_MS = 4600
-const FESTIVE_TRIGGER_PATTERN = /🎄|🎅|❄️|☃️|⛄|🎁|shipmas|merry\s*christmas|ho\s*ho\s*ho|let\s*it\s*snow|圣诞/i
+const FESTIVE_TRIGGER_PATTERN = /🎄|🎅|❄️|☃️|⛄|🎁|shipmas|merry\s*christmas|ho\s*ho\s*ho|let\s*it\s*snow/i
 
 let state: ShipmasInteractiveState = {
   lightMode: "twinkle",

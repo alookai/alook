@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 384,
+    "composition": 385,
     "environment": 15,
     "direct": 172,
     "nonvisual": 33
@@ -777,6 +777,7 @@
       "candidates": [
         "InviteAcceptClient",
         "InviteAcceptInner",
+        "InviteBackdrop",
         "Shell"
       ],
       "kind": "composition",
@@ -5293,6 +5294,23 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/settings/server-settings-theme.tsx",
+      "application": "Web",
+      "candidates": [
+        "ServerSettingsAdminTheme",
+        "ServerSettingsPersonalAppearance",
+        "ThemePackSwatch"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-product-compositions--user-and-server-settings",
+          "region": "ServerSettings Overview Theme tab and Personal Appearance tab (theme pack cards and per-server opt-out switch)."
+        }
+      ],
+      "reason": "The authored story mounts ServerSettings with the Overview Theme and Personal Appearance compositions; theme persistence and per-server opt-out toggles require live runtime evidence."
     },
     {
       "source": "src/web/src/components/community/settings/server-settings-trust.tsx",

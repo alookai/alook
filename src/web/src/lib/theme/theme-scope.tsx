@@ -36,7 +36,7 @@ import {
   createThemeScope,
   type ResolvedThemeScope,
 } from "./pack-contract"
-import { useEnsureThemePack, useThemePackLoadVersion } from "./use-theme-pack-assets"
+import { useEnsureThemePack, useThemePackLoadVersion } from "@/hooks/use-theme-pack-assets"
 
 const SERVER_THEME_MODE_OVERRIDES_STORAGE_KEY = "alook-server-theme-mode-overrides"
 const SERVER_THEME_OPT_OUTS_STORAGE_KEY = "alook-server-theme-opt-outs"

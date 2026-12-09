@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useSyncExternalStore } from "react"
-import type { ThemePackId } from "./registry"
+import type { ThemePackId } from "@/lib/theme/registry"
 import {
   ensureThemePackLoaded,
   getLoadedThemePackBundle,
@@ -9,7 +9,7 @@ import {
   isThemePackLoaded,
   subscribeThemePackLoads,
   type ThemePackRuntimeBundle,
-} from "./theme-styles"
+} from "@/lib/theme/theme-styles"
 
 function readServerVersion(): number {
   return 0

@@ -15,6 +15,7 @@ import { FriendsPage } from "@/components/community/social/friends-page"
 import { Link2, Search } from "@/components/icons/lucide"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { InviteFriendRow } from "@/components/community/social/invite-dialog"
 import { StatusEditor } from "@/components/community/social/status-editor"
 import { CommunityInviteCard } from "@/components/community/social/community-invite-card"
@@ -419,11 +420,11 @@ function InviteSpecimens() {
                   />
                 </label>
               </div>
-              <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1.5">
+              <ScrollArea className="min-h-0 flex-1" contentClassName="px-2 py-1.5">
                 {visibleFriends.map((f) => (
                   <InviteFriendRow key={f.id} friend={f} tokenReady inviting={inviting.has(f.userId!)} invited={invited.has(f.userId!)} onInvite={invite} />
                 ))}
-              </div>
+              </ScrollArea>
               <footer data-slot="invite-link-well" className="mx-5 mt-2 mb-5 rounded-2xl px-4 py-3.5">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
                   <Link2 aria-hidden className="size-3.5 shrink-0" />
