@@ -15,7 +15,7 @@ import {
   CommunityResourceWsEventSchema,
   communityChannelResourceFromStorage,
 } from "@alook/shared"
-import type { MentionType } from "@alook/shared"
+import type { CommunityResourceProfile, MentionType } from "@alook/shared"
 import type { Database } from "@alook/shared"
 import { nanoid } from "nanoid"
 import { dispatchCommittedMessage } from "./message-dispatcher.server"
@@ -120,6 +120,12 @@ type CreateMessageOk = {
   row: FullMessageRow
   attachments: CreatedAttachment[]
   /**
+   * Author profile resource fetched inside `insertMessageRow`'s atomic batch so
+   * callers can skip the post-insert `readCommunityMessageProfiles` round-trip
+   * on plain messages.
+   */
+  authorResourceProfile?: CommunityResourceProfile
+  /**
    * Present ONLY when the caller passed `deferBroadcast: true`. Invoking it
    * dispatches the committed message through the same D1-rehydrated delivery
    * plan that `createCommunityMessage` would otherwise schedule immediately.
@@ -152,6 +158,12 @@ export async function createCommunityMessage(params: {
    * thread posts), which keep the unconditional, always-succeeds claim.
    */
   expectedSeq?: number
+  /**
+   * Non-aligned prefetched seq hint from parallel preflight (`handleHumanSend`).
+   * Used on attempt 0 to skip `getIssuedSeq`; on CAS conflict `createMessage`
+   * refreshes from `community_message_seq` and retries normally.
+   */
+  initialSeq?: number
   attachmentIds?: string[]
   /**
    * Do NOT run any WS side effect inline. Instead, on success, return a
@@ -195,6 +207,7 @@ export async function createCommunityMessage(params: {
     body,
     source,
     expectedSeq,
+    initialSeq,
     deferBroadcast,
     attachmentIds,
     clientNonce,
@@ -488,7 +501,7 @@ export async function createCommunityMessage(params: {
       : [...mentionTargets].filter((userId) => userId !== authorId))
     : undefined
 
-  const baseMessageData: Omit<Parameters<typeof queries.communityMessage.createMessage>[1], "expectedSeq"> = {
+  const baseMessageData: Omit<Parameters<typeof queries.communityMessage.createMessage>[1], "expectedSeq" | "initialSeq"> = {
     ...(messageId ? { id: messageId } : {}),
     authorId,
     authorKind,
@@ -500,6 +513,7 @@ export async function createCommunityMessage(params: {
     replyToId,
     mentionType,
     clientNonce,
+    includeAuthorProfile: true,
     ...(messageStatements.length || funnelStatements.length
       ? { extraStatements: [...messageStatements, ...funnelStatements] }
       : {}),
@@ -526,7 +540,9 @@ export async function createCommunityMessage(params: {
     created =
       expectedSeq !== undefined
         ? await queries.communityMessage.createMessage(db, { ...baseMessageData, expectedSeq })
-        : await queries.communityMessage.createMessage(db, baseMessageData)
+        : initialSeq !== undefined
+          ? await queries.communityMessage.createMessage(db, { ...baseMessageData, initialSeq })
+          : await queries.communityMessage.createMessage(db, baseMessageData)
   } catch (err) {
     const attachmentConflict = queries.communityMessage.isMessageAttachmentConflict(err)
     if (clientNonce !== undefined && (attachmentConflict || isUniqueConstraintError(err))) {
@@ -587,18 +603,62 @@ export async function createCommunityMessage(params: {
     }
   }
 
-  const inFlightMessagePromise = getInFlightCommittedDispatch<
-    unknown,
-    unknown,
-    unknown,
-    Awaited<ReturnType<typeof queries.communityMessage.getMessage>>
-  >(db, created.id)?.messagePromise
+  const createdAuthorProfile = (created as typeof created & {
+    authorProfile?: {
+      name: string
+      email: string
+      image: string | null
+      avatarVersion: number
+      resourceProfile: CommunityResourceProfile
+    }
+  }).authorProfile
+
+  const buildRowFromCreated = (): FullMessageRow | null => {
+    if (!createdAuthorProfile) return null
+    let parsedEmbeds: unknown = undefined
+    if (created.embeds) {
+      try {
+        parsedEmbeds = JSON.parse(created.embeds)
+      } catch (err) {
+        log.warn("embeds_parse_failed", { messageId: created.id, err })
+      }
+    }
+    return {
+      id: created.id,
+      authorId: created.authorId,
+      content: created.content,
+      type: created.type,
+      mentionType: created.mentionType,
+      replyToId: created.replyToId,
+      embeds: parsedEmbeds,
+      createdAt: created.createdAt,
+      channelId: created.channelId,
+      seq: created.seq,
+      clientNonce: created.clientNonce,
+      authorName: createdAuthorProfile.name,
+      authorEmail: createdAuthorProfile.email,
+      authorImage: createdAuthorProfile.image,
+      authorAvatarVersion: createdAuthorProfile.avatarVersion,
+    }
+  }
+
+  const inlineRow = buildRowFromCreated()
+  const inFlightMessagePromise = inlineRow
+    ? undefined
+    : getInFlightCommittedDispatch<
+        unknown,
+        unknown,
+        unknown,
+        Awaited<ReturnType<typeof queries.communityMessage.getMessage>>
+      >(db, created.id)?.messagePromise
   const [attachments, row] = await Promise.all([
     attachmentIds?.length ? hydrateStoredAttachments(db, created.id) : Promise.resolve([]),
-    inFlightMessagePromise ?? withD1Retry(
-      () => queries.communityMessage.getMessage(db, created.id),
-      { route: "message-handler:read-back" },
-    ),
+    inlineRow
+      ? Promise.resolve(inlineRow)
+      : inFlightMessagePromise ?? withD1Retry(
+          () => queries.communityMessage.getMessage(db, created.id),
+          { route: "message-handler:read-back" },
+        ),
   ])
   if (!row) {
     // createMessage just inserted this row; getMessage returning null means
@@ -607,8 +667,20 @@ export async function createCommunityMessage(params: {
   }
 
   const postedRow = { ...row, clientNonce: created.clientNonce }
+  const authorResourceProfile = createdAuthorProfile?.resourceProfile
   if (deferBroadcast) {
-    return { ok: true, row: postedRow, attachments, broadcast: doBroadcast }
+    return {
+      ok: true,
+      row: postedRow,
+      attachments,
+      ...(authorResourceProfile ? { authorResourceProfile } : {}),
+      broadcast: doBroadcast,
+    }
   }
-  return { ok: true, row: postedRow, attachments }
+  return {
+    ok: true,
+    row: postedRow,
+    attachments,
+    ...(authorResourceProfile ? { authorResourceProfile } : {}),
+  }
 }

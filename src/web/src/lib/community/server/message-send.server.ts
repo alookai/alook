@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { flattenError } from "zod"
-import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, type AgentWakeCommand, type CommunityContract, type SendFollowResult } from "@alook/shared"
+import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS_EVENTS, PARTICIPANT_SOURCE, COMMUNITY_CONTRACT_HEADER, COMMUNITY_RESOURCE_CONTRACT_VERSION, CommunityMessagePostedSchema, communityMessageProfileIds, type AgentWakeCommand, type CommunityContract, type CommunityResourceProfile, type SendFollowResult } from "@alook/shared"
 import { getDb } from "@/lib/db"
 import { mapPostedMessageForApi, readCommunityMessageProfiles } from "./message-payload.server"
 import { checkRateLimit } from "@/lib/rate-limit"
@@ -79,11 +79,34 @@ export async function handleHumanSend(
   contract: CommunityContract,
   options: { prepare?: () => Promise<{ content: string; attachments: string[] }>; localMachineId?: string } = {},
 ): Promise<NextResponse> {
-  const canParallelizeTargetResolve = descriptor.ref === undefined
+  const body = raw as { nonce?: unknown; attachments?: unknown; preserveReadState?: unknown }
+  const clientNonce = typeof body?.nonce === "string" ? body.nonce : undefined
+  const preserveReadState = body?.preserveReadState === true
+  const isDirectChannelId = descriptor.ref === undefined
+  const canParallelizeTargetResolve = isDirectChannelId
     || (!descriptor.createDmIfMissing && !descriptor.createThreadIfMissing)
   let rateLimit: Awaited<ReturnType<typeof checkRateLimit>>
   let resolved: Awaited<ReturnType<typeof resolveMessageTarget>>
-  if (canParallelizeTargetResolve) {
+  let prefetchedReplay: Awaited<ReturnType<typeof getCommunityMessageReplay>> = null
+  let prefetchedSeq: number | undefined
+  if (isDirectChannelId) {
+    ;[rateLimit, resolved, prefetchedReplay, prefetchedSeq] = await Promise.all([
+      checkRateLimit(env, "community:msgSend", userId),
+      resolveMessageTarget(db, userId, descriptor, "human", "communicate"),
+      clientNonce !== undefined
+        ? getCommunityMessageReplay({
+            db,
+            authorId: userId,
+            channelId: descriptor.id,
+            clientNonce,
+          })
+        : Promise.resolve(null),
+      typeof queries.communityMessage.getIssuedSeq === "function"
+        && typeof (db as unknown as { select?: unknown })?.select === "function"
+        ? queries.communityMessage.getIssuedSeq(db, descriptor.id)
+        : Promise.resolve(undefined),
+    ])
+  } else if (canParallelizeTargetResolve) {
     ;[rateLimit, resolved] = await Promise.all([
       checkRateLimit(env, "community:msgSend", userId),
       resolveMessageTarget(db, userId, descriptor, "human", "communicate"),
@@ -100,9 +123,6 @@ export async function handleHumanSend(
   }
   if (!resolved.ok) return NextResponse.json({ error: resolved.error }, { status: resolved.status })
 
-  const body = raw as { nonce?: unknown; attachments?: unknown; preserveReadState?: unknown }
-  const clientNonce = typeof body?.nonce === "string" ? body.nonce : undefined
-  const preserveReadState = body?.preserveReadState === true
   const target = resolved.value.target
 
   let attachmentIds = Array.isArray(body.attachments)
@@ -123,11 +143,14 @@ export async function handleHumanSend(
       serverId: target.serverId,
       body: { content, mentionType: forumBody.mentionType },
       clientNonce,
+      ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
       source: "web",
     })
     if (!created.ok) return NextResponse.json({ error: created.error }, { status: created.status })
     const [mapped, localWakes] = await Promise.all([
-      mapPostedMessageForApi(db, target.channelId, { ...created.message, clientNonce }, contract),
+      mapPostedMessageForApi(db, target.channelId, { ...created.message, clientNonce }, contract, {
+        hasAttachments: created.deduped === true,
+      }),
       created.deduped ? Promise.resolve(undefined) : resolveHumanLocalWakes(db, userId, created.message.id, options.localMachineId),
     ])
     const response = humanMessageConfirmation(db, contract, target.channelId, {
@@ -135,16 +158,18 @@ export async function handleHumanSend(
       threadId: created.thread.id,
       deduped: created.deduped,
       ...(localWakes ? { localWakes } : {}),
-    }, created.deduped ? 200 : 201)
+    }, created.deduped ? 200 : 201, created.deduped ? undefined : created.authorResourceProfile)
     return response
   }
 
-  const replay = await getCommunityMessageReplay({
-    db,
-    authorId: userId,
-    channelId: target.channelId,
-    clientNonce,
-  })
+  const replay = isDirectChannelId
+    ? prefetchedReplay
+    : await getCommunityMessageReplay({
+        db,
+        authorId: userId,
+        channelId: target.channelId,
+        clientNonce,
+      })
   if (replay) {
     return humanMessageConfirmation(db, contract, target.channelId, { ...await mapPostedMessageForApi(db, target.channelId, { ...replay.row, clientNonce }, contract), deduped: true }, 200)
   }
@@ -164,25 +189,41 @@ export async function handleHumanSend(
     source: "web",
     clientNonce,
     skipNoncePrecheck: true,
+    ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
     attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
     ...(preserveReadState ? { preserveReadState: true } : {}),
   })
   if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status })
   const [mapped, localWakes] = await Promise.all([
-    mapPostedMessageForApi(db, target.channelId, { ...result.row, clientNonce }, contract),
+    mapPostedMessageForApi(db, target.channelId, { ...result.row, clientNonce }, contract, {
+      hasAttachments: result.deduped === true || attachmentIds.length > 0,
+    }),
     result.deduped ? Promise.resolve(undefined) : resolveHumanLocalWakes(db, userId, result.row.id, options.localMachineId),
   ])
   const response = humanMessageConfirmation(db, contract, target.channelId, {
     ...mapped,
     deduped: result.deduped,
     ...(localWakes ? { localWakes } : {}),
-  }, 201)
+  }, 201, result.deduped ? undefined : result.authorResourceProfile)
   return response
 }
 
-async function humanMessageConfirmation(db: ReturnType<typeof getDb>, contract: CommunityContract, channelId: string, payload: { message: unknown; relatedMessages?: import("@alook/shared").CommunityMessageResource[]; deduped?: boolean; threadId?: string; localWakes?: AgentWakeCommand[] }, status: number): Promise<NextResponse> {
+async function humanMessageConfirmation(
+  db: ReturnType<typeof getDb>,
+  contract: CommunityContract,
+  channelId: string,
+  payload: { message: unknown; relatedMessages?: import("@alook/shared").CommunityMessageResource[]; deduped?: boolean; threadId?: string; localWakes?: AgentWakeCommand[] },
+  status: number,
+  prefetchedAuthorProfile?: CommunityResourceProfile,
+): Promise<NextResponse> {
   const message = CommunityMessagePostedSchema.shape.message.parse(payload.message)
-  const profiles = await readCommunityMessageProfiles(db, [message, ...(payload.relatedMessages ?? [])])
+  const allMessages = [message, ...(payload.relatedMessages ?? [])]
+  const requiredProfileIds = communityMessageProfileIds(allMessages)
+  const profiles = prefetchedAuthorProfile
+    && requiredProfileIds.length === 1
+    && requiredProfileIds[0] === prefetchedAuthorProfile.id
+    ? [prefetchedAuthorProfile]
+    : await readCommunityMessageProfiles(db, allMessages)
   return NextResponse.json(CommunityMessagePostedSchema.parse({ contractVersion: contract, channelId, ...payload, profiles, deduped: payload.deduped === true }), {
     status, headers: { [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_RESOURCE_CONTRACT_VERSION) },
   })

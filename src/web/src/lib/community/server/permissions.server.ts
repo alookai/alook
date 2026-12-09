@@ -23,6 +23,13 @@ export type PermissionResult<T> = Ok<T> | PermissionError
 const ok = <T>(value: T): Ok<T> => ({ ok: true, value })
 const err = (status: 401 | 403 | 404, error: string): PermissionError => ({ ok: false, status, error })
 
+function canUseSurfaceAccessContext(db: Database): boolean {
+  return (
+    typeof queries.communityChannel.getMessageSurfaceAccessContext === "function"
+    && typeof (db as unknown as { select?: unknown })?.select === "function"
+  )
+}
+
 export async function requireServerMember(
   db: Database,
   serverId: string,
@@ -230,6 +237,24 @@ export async function requireDMAccess(
   channelId: string,
   userId: string,
 ): Promise<PermissionResult<DMAccess>> {
+  if (canUseSurfaceAccessContext(db)) {
+    const ctx = await withD1Retry(
+      () => queries.communityChannel.getMessageSurfaceAccessContext(db, channelId, userId, {
+        includeCommunicationChecks: false,
+      }),
+      { route: "community/permissions:dm-access" },
+    )
+    if (!ctx || !visibilityIsDmParticipant(ctx.channel.type) || !ctx.hasAnchorAccess || !ctx.dmOtherUserId) {
+      return err(404, "dm not found")
+    }
+    if (ctx.dmBlocked) return err(403, "blocked")
+    return ok({
+      id: ctx.channel.id,
+      lastMessageAt: ctx.channel.lastMessageAt,
+      createdAt: ctx.channel.createdAt,
+      otherUserId: ctx.dmOtherUserId,
+    })
+  }
   const [dm, peer] = await Promise.all([
     queries.communityDm.getDM(db, channelId),
     queries.communityDm.getDMPeer(db, channelId, userId),
@@ -259,6 +284,25 @@ export async function requireDMCommunicationAccess(
   channelId: string,
   userId: string,
 ): Promise<PermissionResult<DMAccess>> {
+  if (canUseSurfaceAccessContext(db)) {
+    const ctx = await withD1Retry(
+      () => queries.communityChannel.getMessageSurfaceAccessContext(db, channelId, userId, {
+        includeCommunicationChecks: true,
+      }),
+      { route: "community/permissions:dm-communication" },
+    )
+    if (!ctx || !visibilityIsDmParticipant(ctx.channel.type) || !ctx.hasAnchorAccess || !ctx.dmOtherUserId) {
+      return err(404, "dm not found")
+    }
+    if (ctx.dmBlocked) return err(403, "blocked")
+    if (!ctx.dmAreFriends) return err(403, "accepted friendship required")
+    return ok({
+      id: ctx.channel.id,
+      lastMessageAt: ctx.channel.lastMessageAt,
+      createdAt: ctx.channel.createdAt,
+      otherUserId: ctx.dmOtherUserId,
+    })
+  }
   const access = await requireDMAccess(db, channelId, userId)
   if (!access.ok) return access
   const accepted = await queries.communityFriendship.areFriends(
@@ -302,11 +346,107 @@ export type MessageSurfaceAccess =
  * The dm-block fold (requireDMAccess) is exactly the P0 the trunk closes: the
  * old plain-channel message path never ran it.
  */
+type MessageSurfaceAccessContext = NonNullable<
+  Awaited<ReturnType<typeof queries.communityChannel.getMessageSurfaceAccessContext>>
+>
+
+function evaluateMessageSurfaceAccessContext(
+  ctx: MessageSurfaceAccessContext | null,
+  userId: string,
+  opts: { checkCommunication: boolean; enforcePostingPolicy: boolean },
+): PermissionResult<MessageSurfaceAccess> {
+  if (!ctx) return err(404, "not found")
+  const { channel } = ctx
+
+  if (visibilityIsDmParticipant(channel.type)) {
+    if (!ctx.hasAnchorAccess || !ctx.dmOtherUserId) {
+      return err(404, "not found")
+    }
+    if (ctx.dmBlocked) {
+      return err(403, "blocked")
+    }
+    if (opts.checkCommunication && !ctx.dmAreFriends) {
+      return err(403, "accepted friendship required")
+    }
+    return ok({
+      surface: "dm",
+      dm: {
+        id: channel.id,
+        lastMessageAt: channel.lastMessageAt,
+        createdAt: channel.createdAt,
+        otherUserId: ctx.dmOtherUserId,
+      },
+      channel,
+    })
+  }
+
+  if (visibilityIsGroupMember(channel.type)) {
+    if (!ctx.hasAnchorAccess) return err(404, "not found")
+    return ok({ surface: "group_dm", channel })
+  }
+
+  // Group DM side threads inherit the opaque 404 existence mask of their
+  // parent group_dm so non-members cannot distinguish a valid thread id from
+  // a nonexistent channel id.
+  const isGroupDmSideThread = !channel.serverId && channel.type === "thread" && !!channel.parentChannelId
+  const anchorExists = channel.parentChannelId ? ctx.parentExists : true
+  const anchorServerId = channel.parentChannelId ? ctx.parentServerId : channel.serverId
+  const anchorCreatorId = channel.parentChannelId ? ctx.parentCreatorId : channel.creatorId
+  const serverMemberOk = channel.serverId === null || ctx.serverMemberRole !== null
+  const anchorReadable = anchorExists && (
+    (anchorServerId !== null && !ctx.anchorCategoryPrivate)
+    || anchorCreatorId === userId
+    || ctx.hasAnchorAccess
+  )
+  const canRead = serverMemberOk && anchorReadable
+
+  if (isGroupDmSideThread) {
+    if (!canRead) return err(404, "not found")
+    return ok({ surface: "channel", channel })
+  }
+
+  if (!canRead) return err(403, "forbidden")
+
+  if (opts.checkCommunication && opts.enforcePostingPolicy && channel.serverId) {
+    const rawPolicy = channel.parentChannelId && ctx.parentExists
+      ? ctx.parentPostingPolicy
+      : channel.postingPolicy
+    const effectivePostingPolicy = normalizeChannelPostingPolicy(rawPolicy)
+    if (effectivePostingPolicy !== "everyone") {
+      const allowed = ctx.serverMemberRole !== null && evaluateChannelCapability(
+        { userId, role: ctx.serverMemberRole },
+        channel.parentChannelId ? "channel.reply_thread" : "channel.post",
+        {
+          isPrivate: false,
+          isCreator: false,
+          isChannelMember: true,
+          postingPolicy: effectivePostingPolicy,
+        },
+      )
+      if (!allowed) return err(403, "This channel is read-only")
+    }
+  }
+
+  return ok({ surface: "channel", channel })
+}
+
 export async function requireMessageSurfaceAccess(
   db: Database,
   channelId: string,
   userId: string,
 ): Promise<PermissionResult<MessageSurfaceAccess>> {
+  if (canUseSurfaceAccessContext(db)) {
+    const ctx = await withD1Retry(
+      () => queries.communityChannel.getMessageSurfaceAccessContext(db, channelId, userId, {
+        includeCommunicationChecks: false,
+      }),
+      { route: "community/permissions:message-surface" },
+    )
+    return evaluateMessageSurfaceAccessContext(ctx, userId, {
+      checkCommunication: false,
+      enforcePostingPolicy: false,
+    })
+  }
   return requireMessageSurfaceAccessWithDmGate(db, channelId, userId, requireDMAccess)
 }
 
@@ -404,6 +544,18 @@ export async function requireMessageSurfaceCommunicationAccess(
   userId: string,
   opts?: { enforcePostingPolicy?: boolean },
 ): Promise<PermissionResult<MessageSurfaceAccess>> {
+  if (canUseSurfaceAccessContext(db)) {
+    const ctx = await withD1Retry(
+      () => queries.communityChannel.getMessageSurfaceAccessContext(db, channelId, userId, {
+        includeCommunicationChecks: true,
+      }),
+      { route: "community/permissions:message-surface-communication" },
+    )
+    return evaluateMessageSurfaceAccessContext(ctx, userId, {
+      checkCommunication: true,
+      enforcePostingPolicy: opts?.enforcePostingPolicy !== false,
+    })
+  }
   const access = await requireMessageSurfaceAccessWithDmGate(
     db,
     channelId,

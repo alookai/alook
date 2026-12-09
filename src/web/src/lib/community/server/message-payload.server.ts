@@ -206,8 +206,42 @@ function mapMessageResource(row: MessagePayloadRow, ctx: Omit<ApiMessageContext,
   })
 }
 
-export async function mapPostedMessageForApi(db: Database, channelId: string, row: MessagePayloadRow, contract: number = BUSINESS_SCHEMA_VERSION) {
+const HYDRATED_CARD_MESSAGE_TYPES = new Set<string>([
+  "bot_creation_request",
+  "server_setup_request",
+  "bot_trigger_request",
+  DECISION_CARD_MESSAGE_TYPE,
+])
+
+function canMapPostedMessageWithoutHydration(
+  row: Pick<MessagePayloadRow, "replyToId" | "friendshipId" | "type">,
+): boolean {
+  if (row.replyToId) return false
+  if (row.friendshipId) return false
+  if (row.type && HYDRATED_CARD_MESSAGE_TYPES.has(row.type)) return false
+  return true
+}
+
+export async function mapPostedMessageForApi(
+  db: Database,
+  channelId: string,
+  row: MessagePayloadRow,
+  contract: number = BUSINESS_SCHEMA_VERSION,
+  options?: { hasAttachments?: boolean },
+) {
   if (contract !== BUSINESS_SCHEMA_VERSION) throw new Error("Posted message protocol mismatch")
+  if (options?.hasAttachments === false && canMapPostedMessageWithoutHydration(row)) {
+    const emptyCtx: ApiMessageContext = {
+      viewerId: row.authorId,
+      replyMap: new Map(),
+      attachmentsByMessage: {},
+      reactionsByMessage: {},
+    }
+    return {
+      message: mapMessageForApi(row, emptyCtx, contract, channelId),
+      relatedMessages: [] as CommunityMessageResource[],
+    }
+  }
   return readCommunityMessageResource(db, row.authorId, { ...row, channelId }, contract, { rootReactions: false })
 }
 
