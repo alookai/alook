@@ -8,6 +8,7 @@ import {
   packSupportsMode,
   resolveEffectiveMode,
   resolveThemePackId,
+  themePackBootstrapScript,
   type ThemePackDefinition,
 } from "./registry"
 
@@ -26,6 +27,7 @@ describe("theme registry", () => {
   it("scopes app theme packs strictly to /c, /demo, and /brand-visual", () => {
     expect(isAppThemeRoute("/c")).toBe(true)
     expect(isAppThemeRoute("/c/alook/general")).toBe(true)
+    expect(isAppThemeRoute("/c/demo")).toBe(true)
     expect(isAppThemeRoute("/demo")).toBe(true)
     expect(isAppThemeRoute("/brand-visual")).toBe(true)
     expect(isAppThemeRoute("/")).toBe(false)
@@ -54,5 +56,39 @@ describe("theme registry", () => {
     expect(packSupportsMode(darkOnly, "dark")).toBe(true)
     expect(resolveEffectiveMode(darkOnly, "light", "light")).toBe("dark")
     expect(resolveEffectiveMode(darkOnly, "system", "light")).toBe("dark")
+  })
+
+  it("marks /c/demo as preview root rather than community shell in bootstrap script", () => {
+    const runFor = (pathname: string) => {
+      const attrs = new Map<string, string>()
+      const root = {
+        setAttribute: (k: string, v: string) => attrs.set(k, v),
+        classList: { add: () => {}, remove: () => {}, contains: () => false },
+        style: { setProperty: () => {}, colorScheme: "", backgroundColor: "" },
+        appendChild: () => {},
+      }
+      const doc = {
+        documentElement: root,
+        head: root,
+        querySelectorAll: () => [],
+        createElement: () => ({ name: "", content: "" }),
+      }
+      const storage = { getItem: () => null }
+      const fn = new Function("location", "document", "localStorage", "window", themePackBootstrapScript)
+      fn({ pathname, search: "" }, doc, storage, {})
+      return attrs
+    }
+
+    const cDemoAttrs = runFor("/c/demo")
+    expect(cDemoAttrs.get("data-preview-root")).toBe("true")
+    expect(cDemoAttrs.get("data-community-shell-active")).toBeUndefined()
+
+    const demoAttrs = runFor("/demo")
+    expect(demoAttrs.get("data-preview-root")).toBe("true")
+    expect(demoAttrs.get("data-community-shell-active")).toBeUndefined()
+
+    const communityAttrs = runFor("/c/me")
+    expect(communityAttrs.get("data-community-shell-active")).toBe("true")
+    expect(communityAttrs.get("data-preview-root")).toBeUndefined()
   })
 })

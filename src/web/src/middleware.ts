@@ -66,6 +66,14 @@ export async function middleware(request: NextRequest) {
       return NextResponse.next({ request: { headers: forwardedHeaders } })
     }
   }
+  if (pathname === "/c/demo") {
+    const rewriteUrl = request.nextUrl.clone()
+    rewriteUrl.pathname = "/demo"
+    return NextResponse.rewrite(
+      rewriteUrl,
+      forwardedHeaders ? { request: { headers: forwardedHeaders } } : undefined,
+    )
+  }
   if ((pathname === "/sign-in" || pathname === "/sign-up") &&
     (request.headers.has("Cookie") || request.headers.has("Authorization"))) {
     const [{ getCloudflareContext }, { getAuth }] = await Promise.all([
