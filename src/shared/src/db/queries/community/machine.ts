@@ -174,6 +174,7 @@ export interface MachineMetadataInput {
   osRelease?: string;
   daemonVersion?: string;
   timeZone?: string;
+  deviceFingerprint?: string | null;
   metadata?: string | null;
   /** Agent CLIs detected on the host. Pass `undefined` to leave unchanged. */
   availableRuntimes?: CommunityMachineRuntime[];
@@ -189,6 +190,7 @@ export interface MachineRow {
   osRelease: string;
   daemonVersion: string;
   timeZone: string | null;
+  deviceFingerprint: string | null;
   metadata: string | null;
   availableRuntimes: CommunityMachineRuntime[];
   /** Source of truth for machine presence — written by WsDurableObject. */

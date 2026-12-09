@@ -47,6 +47,7 @@ export interface PreparedDaemon {
   arch: string;
   osRelease: string;
   daemonVersion: string;
+  deviceFingerprint?: string;
   ownerToken: string;
   startedAt: string;
 }
@@ -366,6 +367,7 @@ export async function runPreparedDaemon(
       arch: prepared.arch,
       osRelease: prepared.osRelease,
       daemonVersion: prepared.daemonVersion,
+      deviceFingerprint: prepared.deviceFingerprint,
       useProxyUpstreamPool: true,
       logger: log,
       handleSelfUpdate,

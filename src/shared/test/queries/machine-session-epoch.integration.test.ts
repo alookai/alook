@@ -268,4 +268,198 @@ describe("machine session epoch SQL transaction", () => {
       SELECT status, last_used_at AS lastUsedAt FROM community_machine_token WHERE id = 'cmt_rotate'
     `).get()).toEqual({ status: "revoked", lastUsedAt: expect.any(String) });
   });
+
+  it("deduplicates activate without targetMachineId by (user_id, device_fingerprint), prefers bot-bound then oldest, kicks old sockets, and backfills null on ready", async () => {
+    const fp = "f".repeat(64);
+    const otherFp = "e".repeat(64);
+
+    // 1. Verify non-unique index exists on (user_id, device_fingerprint)
+    const indexes = sqlite.prepare("PRAGMA index_list('community_machine')").all() as Array<{ name: string; unique: number }>;
+    expect(indexes).toContainEqual(expect.objectContaining({
+      name: "idx_community_machine_user_device_fingerprint",
+      unique: 0,
+    }));
+
+    // 2. Backfill device_fingerprint on ready when NULL (even if already online with unchanged metadata)
+    const loggedQueries: string[] = [];
+    const loggedDb = drizzle(sqlite, {
+      logger: { logQuery(query) { loggedQueries.push(query); } },
+    });
+    const backfillResult = await transitionMachineSessionEpoch(loggedDb as never, {
+      type: "ready",
+      epoch: { userId: "u_1", machineId: "cm_machine", credentialHash: OLD_HASH },
+      metadata: {
+        hostname: "old-host",
+        platform: "darwin",
+        arch: "arm64",
+        osRelease: "23",
+        daemonVersion: "0.1.0",
+        deviceFingerprint: fp,
+        availableRuntimes: [],
+      },
+    });
+    expect(backfillResult.type).toBe("transitioned");
+    expect(sqlite.prepare("SELECT device_fingerprint AS fp FROM community_machine WHERE id = 'cm_machine'").get()).toEqual({ fp });
+
+    // Non-null device_fingerprint is preserved on subsequent ready (never overwritten) and takes steady-state fast path
+    loggedQueries.length = 0;
+    await transitionMachineSessionEpoch(loggedDb as never, {
+      type: "ready",
+      epoch: { userId: "u_1", machineId: "cm_machine", credentialHash: OLD_HASH },
+      metadata: {
+        hostname: "old-host",
+        platform: "darwin",
+        arch: "arm64",
+        osRelease: "23",
+        daemonVersion: "0.1.0",
+        deviceFingerprint: otherFp,
+        availableRuntimes: [],
+      },
+    });
+    expect(sqlite.prepare("SELECT device_fingerprint AS fp FROM community_machine WHERE id = 'cm_machine'").get()).toEqual({ fp });
+    const steadyUpdate = loggedQueries.find((q) => q.startsWith('update "community_machine" set '));
+    expect(steadyUpdate).toContain('set "last_seen_at" = ? where');
+    expect(steadyUpdate).not.toContain('"device_fingerprint" = ?');
+
+    // 3. Repeat activate WITHOUT targetMachineId for same (user_id, device_fingerprint) rotates cm_machine in-place (even at Free cap = 1) and returns revokedDoNames
+    sqlite.prepare("UPDATE community_machine_token SET status = 'revoked' WHERE id = 'cmt_rotate'").run();
+    sqlite.prepare(`
+      INSERT INTO community_machine_token
+        (id, user_id, machine_id, status, expires_at, created_at)
+      VALUES ('cmt_add_same_box', 'u_1', NULL, 'pending', '9999-01-01', '2026-08-19')
+    `).run();
+    const dedupRotated = await transitionMachineSessionEpoch(db as never, {
+      type: "rotate",
+      tokenId: "cmt_add_same_box",
+      metadata: {
+        hostname: "repaired-mac",
+        platform: "darwin",
+        arch: "arm64",
+        daemonVersion: "0.1.88",
+        deviceFingerprint: fp,
+        availableRuntimes: [],
+      },
+    });
+    expect(dedupRotated.machineId).toBe("cm_machine");
+    expect(dedupRotated.revokedDoNames).toEqual([OLD_DO]);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM community_machine WHERE user_id = 'u_1'").get()).toEqual({ n: 1 });
+    expect(sqlite.prepare("SELECT hostname, status, device_fingerprint AS fp FROM community_machine WHERE id = 'cm_machine'").get()).toEqual({
+      hostname: "repaired-mac",
+      status: "offline",
+      fp,
+    });
+    expect(sqlite.prepare("SELECT revoked_at AS revokedAt FROM community_agent_runner_key WHERE id = 'runner_old'").get()).toEqual({
+      revokedAt: expect.any(String),
+    });
+
+    // 4. Different account (u_2) activating with the SAME deviceFingerprint creates its own machine row
+    sqlite.prepare(`
+      INSERT INTO community_machine_token
+        (id, user_id, machine_id, status, expires_at, created_at)
+      VALUES ('cmt_u2', 'u_2', NULL, 'pending', '9999-01-01', '2026-08-19')
+    `).run();
+    const u2Activated = await transitionMachineSessionEpoch(db as never, {
+      type: "rotate",
+      tokenId: "cmt_u2",
+      metadata: {
+        hostname: "shared-mac",
+        platform: "darwin",
+        arch: "arm64",
+        deviceFingerprint: fp,
+        availableRuntimes: [],
+      },
+    });
+    expect(u2Activated.machineId).not.toBe("cm_machine");
+    expect(u2Activated.revokedDoNames).toEqual([]);
+    expect(sqlite.prepare("SELECT device_fingerprint AS fp FROM community_machine WHERE id = ?").get(u2Activated.machineId)).toEqual({ fp });
+
+    // 5. When duplicate pre-existing rows share (user_id, device_fingerprint), prefer bot-bound over older unbound, and leave other old rows untouched
+    sqlite.prepare("INSERT INTO user_product_plan (user_id, plan_id) VALUES ('u_2', 'house'), ('u_3', 'house'), ('u_4', 'house')").run();
+    const dupFp = "d".repeat(64);
+    sqlite.prepare(`
+      INSERT INTO community_machine
+        (id, user_id, display_name, hostname, platform, arch, os_release, daemon_version, device_fingerprint, available_runtimes, status, created_at, updated_at)
+      VALUES
+        ('cm_dup_oldest_unbound', 'u_3', 'old', 'old', 'darwin', 'arm64', '23', '0.1.0', ?, '[]', 'online', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+        ('cm_dup_newer_bound', 'u_3', 'bound', 'bound', 'darwin', 'arm64', '23', '0.1.0', ?, '[]', 'online', '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z')
+    `).run(dupFp, dupFp);
+    sqlite.prepare(`
+      INSERT INTO community_machine_credential
+        (id, user_id, machine_id, credential_hash, do_name, created_at)
+      VALUES ('cred_dup_bound', 'u_3', 'cm_dup_newer_bound', ?, ?, '2026-02-01')
+    `).run("c".repeat(64), "c".repeat(32));
+    sqlite.prepare(`
+      INSERT INTO community_bot_binding
+        (user_id, machine_id, runtime, instruction, runtime_config_revision, is_active, created_at)
+      VALUES ('bot_u3', 'cm_dup_newer_bound', 'codex-cli', '', 0, 1, '2026-02-01')
+    `).run();
+    sqlite.prepare(`
+      INSERT INTO community_machine_token
+        (id, user_id, machine_id, status, expires_at, created_at)
+      VALUES ('cmt_u3_dup', 'u_3', NULL, 'pending', '9999-01-01', '2026-08-19')
+    `).run();
+    const u3Rotated = await transitionMachineSessionEpoch(db as never, {
+      type: "rotate",
+      tokenId: "cmt_u3_dup",
+      metadata: {
+        hostname: "bound-refreshed",
+        platform: "darwin",
+        arch: "arm64",
+        deviceFingerprint: dupFp,
+        availableRuntimes: [],
+      },
+    });
+    expect(u3Rotated.machineId).toBe("cm_dup_newer_bound");
+    expect(u3Rotated.revokedDoNames).toEqual(["c".repeat(32)]);
+    // Both pre-existing rows still exist (no destructive merge/delete of old duplicates)
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM community_machine WHERE user_id = 'u_3'").get()).toEqual({ n: 2 });
+
+    // 6. When multiple matching rows are all unbound, prefer the oldest (created_at ASC)
+    const unboundFp = "9".repeat(64);
+    sqlite.prepare(`
+      INSERT INTO community_machine
+        (id, user_id, display_name, hostname, platform, arch, os_release, daemon_version, device_fingerprint, available_runtimes, status, created_at, updated_at)
+      VALUES
+        ('cm_u4_newer', 'u_4', 'newer', 'newer', 'linux', 'x64', '6', '0.1.0', ?, '[]', 'online', '2026-05-01T00:00:00.000Z', '2026-05-01T00:00:00.000Z'),
+        ('cm_u4_oldest', 'u_4', 'oldest', 'oldest', 'linux', 'x64', '6', '0.1.0', ?, '[]', 'online', '2026-04-01T00:00:00.000Z', '2026-04-01T00:00:00.000Z')
+    `).run(unboundFp, unboundFp);
+    sqlite.prepare(`
+      INSERT INTO community_machine_token
+        (id, user_id, machine_id, status, expires_at, created_at)
+      VALUES ('cmt_u4_dup', 'u_4', NULL, 'pending', '9999-01-01', '2026-08-19')
+    `).run();
+    const u4Rotated = await transitionMachineSessionEpoch(db as never, {
+      type: "rotate",
+      tokenId: "cmt_u4_dup",
+      metadata: {
+        hostname: "oldest-refreshed",
+        platform: "linux",
+        arch: "x64",
+        deviceFingerprint: unboundFp,
+        availableRuntimes: [],
+      },
+    });
+    expect(u4Rotated.machineId).toBe("cm_u4_oldest");
+
+    // 7. Activate WITHOUT deviceFingerprint still creates a fresh machine row (never matches fingerprinted rows)
+    sqlite.prepare("UPDATE community_machine_token SET status = 'revoked' WHERE id = 'cmt_u2'").run();
+    sqlite.prepare(`
+      INSERT INTO community_machine_token
+        (id, user_id, machine_id, status, expires_at, created_at)
+      VALUES ('cmt_u2_no_fp', 'u_2', NULL, 'pending', '9999-01-01', '2026-08-19')
+    `).run();
+    const u2NoFp = await transitionMachineSessionEpoch(db as never, {
+      type: "rotate",
+      tokenId: "cmt_u2_no_fp",
+      metadata: {
+        hostname: "no-fp-host",
+        platform: "linux",
+        arch: "x64",
+        availableRuntimes: [],
+      },
+    });
+    expect(u2NoFp.machineId).not.toBe(u2Activated.machineId);
+    expect(u2NoFp.revokedDoNames).toEqual([]);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM community_machine WHERE user_id = 'u_2'").get()).toEqual({ n: 2 });
+  });
 });

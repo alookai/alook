@@ -16,6 +16,7 @@ import type { DaemonStatusSnapshot } from "../util/status-file.js";
 import { resolveAlookCliPathWithFallback, detectRuntimes, type RuntimeInfo } from "../discovery.js";
 import { createLogger } from "../logger.js";
 import { readDaemonVersion } from "../version.js";
+import { readDeviceFingerprint } from "../util/device-fingerprint.js";
 import { withoutNpmExecPackage } from "../npm-environment.js";
 import { runPreparedDaemon, type DaemonReadyReceipt, type PreparedDaemon } from "./daemon-runner.js";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -322,6 +323,7 @@ async function activatePairingToken(
   daemonVersion: string,
   runtimeReport: RuntimeInfo[],
   expectedMachineId?: string,
+  deviceFingerprint?: string,
 ): Promise<{ credential: string; machineId: string }> {
   let res: Response;
   let json: unknown;
@@ -346,6 +348,7 @@ async function activatePairingToken(
         osRelease,
         daemonVersion,
         runtimeReport,
+        ...(deviceFingerprint ? { deviceFingerprint } : {}),
         ...(expectedMachineId ? { expectedMachineId } : {}),
       }),
       signal: controller.signal,
@@ -437,6 +440,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
       }
     }
     const runtimeReport: RuntimeInfo[] = await detectRuntimes();
+    const deviceFingerprint = readDeviceFingerprint();
     const healthyRuntimeIds = runtimeReport
       .filter((runtime) => runtime.status === "healthy")
       .map((runtime) => runtime.id);
@@ -452,6 +456,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         daemonVersion,
         runtimeReport,
         opts.expectedMachineId,
+        deviceFingerprint,
       );
       machineKey = activated.credential;
       machineId = validateMachineId(activated.machineId);
@@ -501,6 +506,7 @@ async function prepareDaemonStart(opts: DaemonStartOpts): Promise<PreparedStart>
         arch: process.arch,
         osRelease: os.release(),
         daemonVersion,
+        ...(deviceFingerprint ? { deviceFingerprint } : {}),
         ownerToken,
         startedAt,
       },

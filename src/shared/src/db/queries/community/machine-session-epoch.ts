@@ -1,11 +1,13 @@
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   communityAgentRunnerKey,
+  communityBotBinding,
   communityMachine,
   communityMachineCredential,
   communityMachineToken,
 } from "../../community-machine-schema";
 import type { Database } from "../..";
+import { DeviceFingerprintSchema } from "../../../schemas";
 import {
   doNameFromHash,
   hashCredential,
@@ -17,6 +19,43 @@ import { recordRuntimeConnectedStatement } from "./funnel-analytics";
 import { assertMachineCapacity, getMachineCapacitySummary, MachineLimitReachedError, machinesMaxForUserSql } from "../product-plan";
 
 const CREDENTIAL_PREFIX = "cmk_";
+
+function normalizeDeviceFingerprint(value: string | null | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
+  return DeviceFingerprintSchema.safeParse(value).success ? value : undefined;
+}
+
+async function findMachineForDeviceFingerprint(
+  db: Database,
+  userId: string,
+  deviceFingerprint: string,
+): Promise<{ id: string; status: string } | null> {
+  const hasBoundBot = exists(
+    db
+      .select({ one: sql`1` })
+      .from(communityBotBinding)
+      .where(eq(communityBotBinding.machineId, communityMachine.id)),
+  );
+  const rows = await db
+    .select({
+      id: communityMachine.id,
+      status: communityMachine.status,
+    })
+    .from(communityMachine)
+    .where(
+      and(
+        eq(communityMachine.userId, userId),
+        eq(communityMachine.deviceFingerprint, deviceFingerprint),
+      ),
+    )
+    .orderBy(
+      sql`CASE WHEN ${hasBoundBot} THEN 0 ELSE 1 END ASC`,
+      asc(communityMachine.createdAt),
+      asc(communityMachine.id),
+    )
+    .limit(1);
+  return rows[0] ?? null;
+}
 
 export type MachineSessionEpochCommand =
   | {
@@ -145,6 +184,8 @@ async function transitionLiveLease(
       const nextOsRelease = command.metadata.osRelease ?? prior.osRelease;
       const nextDaemonVersion = command.metadata.daemonVersion ?? prior.daemonVersion;
       const nextTimeZone = command.metadata.timeZone ?? prior.timeZone;
+      const incomingFingerprint = normalizeDeviceFingerprint(command.metadata.deviceFingerprint);
+      const nextDeviceFingerprint = prior.deviceFingerprint ?? incomingFingerprint ?? null;
       const nextMetadata = command.metadata.metadata !== undefined
         ? command.metadata.metadata
         : prior.metadata;
@@ -159,6 +200,7 @@ async function transitionLiveLease(
         osRelease: nextOsRelease,
         daemonVersion: nextDaemonVersion,
         timeZone: nextTimeZone,
+        deviceFingerprint: nextDeviceFingerprint,
         metadata: nextMetadata,
         availableRuntimes: nextAvailableRuntimes,
         status: "online" as const,
@@ -183,6 +225,7 @@ async function transitionLiveLease(
     && values.osRelease === prior.osRelease
     && values.daemonVersion === prior.daemonVersion
     && values.timeZone === prior.timeZone
+    && values.deviceFingerprint === prior.deviceFingerprint
     && values.metadata === prior.metadata
     && JSON.stringify(values.availableRuntimes) === JSON.stringify(prior.availableRuntimes)
   ) {
@@ -302,12 +345,20 @@ async function rotateMachineSessionEpoch(
     );
   }
 
-  if (!token.machineId) {
+  const incomingFingerprint = normalizeDeviceFingerprint(command.metadata.deviceFingerprint);
+  const matchedMachine = !token.machineId && incomingFingerprint
+    ? await findMachineForDeviceFingerprint(db, token.userId, incomingFingerprint)
+    : null;
+  const resolvedTargetMachineId = token.machineId ?? matchedMachine?.id ?? null;
+
+  if (!resolvedTargetMachineId) {
     await assertMachineCapacity(db, token.userId, "owned");
-  } else {
+  } else if (token.machineId) {
     const machine = await db.select({ status: communityMachine.status }).from(communityMachine)
       .where(and(eq(communityMachine.id, token.machineId), eq(communityMachine.userId, token.userId))).limit(1);
     if (machine[0]?.status !== "online") await assertMachineCapacity(db, token.userId, "online");
+  } else if (matchedMachine?.status !== "online") {
+    await assertMachineCapacity(db, token.userId, "online");
   }
 
   const claimed = await db
@@ -336,10 +387,10 @@ async function rotateMachineSessionEpoch(
     throw error;
   }
 
-  if (!token.machineId) {
+  const insertFreshMachine = async (): Promise<Extract<MachineSessionEpochResult, { type: "rotated" }>> => {
     let machine: MachineRow;
     try {
-      machine = await insertOfflineMachine(db, token.userId, command.metadata, nowIso);
+      machine = await insertOfflineMachine(db, token.userId, command.metadata, incomingFingerprint ?? null, nowIso);
       await db.insert(communityMachineCredential).values({
         userId: token.userId,
         machineId: machine.id,
@@ -359,10 +410,14 @@ async function rotateMachineSessionEpoch(
       userId: token.userId,
       revokedDoNames: [],
     };
+  };
+
+  if (!resolvedTargetMachineId) {
+    return insertFreshMachine();
   }
 
-  let prior: MachineRow;
-  let revokedDoNames: string[];
+  let prior: MachineRow | null = null;
+  let revokedDoNames: string[] = [];
   try {
     const existing = await db
       .select()
@@ -370,34 +425,47 @@ async function rotateMachineSessionEpoch(
       .where(
         and(
           eq(communityMachine.userId, token.userId),
-          eq(communityMachine.id, token.machineId),
+          eq(communityMachine.id, resolvedTargetMachineId),
         ),
       )
       .limit(1);
     if (existing.length === 0) {
-      throw new MachineSessionRotationError(
-        "unknown",
-        "reconnect token references missing machine",
-        "unknown",
-      );
+      if (token.machineId) {
+        throw new MachineSessionRotationError(
+          "unknown",
+          "reconnect token references missing machine",
+          "unknown",
+        );
+      }
+    } else {
+      prior = existing[0] as MachineRow;
+      const priorCredentials = await db
+        .select({ doName: communityMachineCredential.doName })
+        .from(communityMachineCredential)
+        .where(
+          and(
+            eq(communityMachineCredential.machineId, resolvedTargetMachineId),
+            isNull(communityMachineCredential.revokedAt),
+          ),
+        );
+      revokedDoNames = priorCredentials.map((row) => row.doName);
     }
-    prior = existing[0] as MachineRow;
-    const priorCredentials = await db
-      .select({ doName: communityMachineCredential.doName })
-      .from(communityMachineCredential)
-      .where(
-        and(
-          eq(communityMachineCredential.machineId, token.machineId),
-          isNull(communityMachineCredential.revokedAt),
-        ),
-      );
-    revokedDoNames = priorCredentials.map((row) => row.doName);
   } catch (error) {
     if (error instanceof MachineSessionRotationError && error.sessionOutcome === "unknown") {
       throw error;
     }
     await restoreClaimedToken(db, command.tokenId);
     throw error;
+  }
+
+  if (!prior) {
+    try {
+      await assertMachineCapacity(db, token.userId, "owned");
+    } catch (error) {
+      await restoreClaimedToken(db, command.tokenId);
+      throw error;
+    }
+    return insertFreshMachine();
   }
 
   const hostname = command.metadata.hostname ?? prior.hostname;
@@ -411,6 +479,7 @@ async function rotateMachineSessionEpoch(
       osRelease: command.metadata.osRelease ?? prior.osRelease,
       daemonVersion: command.metadata.daemonVersion ?? prior.daemonVersion,
       timeZone: command.metadata.timeZone ?? prior.timeZone,
+      deviceFingerprint: prior.deviceFingerprint ?? incomingFingerprint ?? null,
       metadata: command.metadata.metadata !== undefined ? command.metadata.metadata : prior.metadata,
       availableRuntimes: command.metadata.availableRuntimes !== undefined
         ? command.metadata.availableRuntimes
@@ -422,7 +491,7 @@ async function rotateMachineSessionEpoch(
     .where(
       and(
         eq(communityMachine.userId, token.userId),
-        eq(communityMachine.id, token.machineId),
+        eq(communityMachine.id, resolvedTargetMachineId),
       ),
     )
     .returning();
@@ -431,13 +500,13 @@ async function rotateMachineSessionEpoch(
     .set({ revokedAt: nowIso })
     .where(
       and(
-        eq(communityMachineCredential.machineId, token.machineId),
+        eq(communityMachineCredential.machineId, resolvedTargetMachineId),
         isNull(communityMachineCredential.revokedAt),
       ),
     );
   const insertCredential = db.insert(communityMachineCredential).values({
     userId: token.userId,
-    machineId: token.machineId,
+    machineId: resolvedTargetMachineId,
     credentialHash: credential.hash,
     doName: credential.doName,
     createdAt: nowIso,
@@ -447,7 +516,7 @@ async function rotateMachineSessionEpoch(
     .set({ revokedAt: nowIso })
     .where(
       and(
-        eq(communityAgentRunnerKey.machineId, token.machineId),
+        eq(communityAgentRunnerKey.machineId, resolvedTargetMachineId),
         isNull(communityAgentRunnerKey.revokedAt),
       ),
     );
@@ -467,7 +536,7 @@ async function rotateMachineSessionEpoch(
   return {
     type: "rotated",
     credential: credential.bearer,
-    machineId: token.machineId,
+    machineId: resolvedTargetMachineId,
     userId: token.userId,
     revokedDoNames,
   };
@@ -491,6 +560,7 @@ async function insertOfflineMachine(
   db: Database,
   userId: string,
   metadata: MachineMetadataInput,
+  deviceFingerprint: string | null,
   nowIso: string,
 ): Promise<MachineRow> {
   const hostname = metadata.hostname ?? "";
@@ -505,6 +575,7 @@ async function insertOfflineMachine(
       osRelease: metadata.osRelease ?? "",
       daemonVersion: metadata.daemonVersion ?? "",
       timeZone: metadata.timeZone ?? null,
+      deviceFingerprint,
       metadata: metadata.metadata ?? null,
       availableRuntimes: metadata.availableRuntimes ?? [],
       status: "offline",

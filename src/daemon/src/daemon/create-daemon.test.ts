@@ -2050,8 +2050,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     } finally { wait.resolve({ status: "error", sourceEpoch: "A".repeat(22), code: "network", retryable: true }); await daemon.stop(); }
   });
 
-  it("includes hostname/os/arch/daemonVersion in the ready frame", async () => {
+  it("includes hostname/os/arch/daemonVersion/deviceFingerprint in the ready frame", async () => {
     const sockets: FakeSocket[] = [];
+    const deviceFingerprint = "c".repeat(64);
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_zzz",
       runtimeReport: [],
@@ -2061,6 +2062,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       arch: "arm64",
       daemonVersion: "1.2.3",
       osRelease: "23.0.0",
+      deviceFingerprint,
     });
     sockets[0].emit("open");
     const ready = sockets[0].sent
@@ -2076,6 +2078,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       arch: "arm64",
       daemonVersion: "1.2.3",
       osRelease: "23.0.0",
+      deviceFingerprint,
     });
     await daemon.stop();
   });
