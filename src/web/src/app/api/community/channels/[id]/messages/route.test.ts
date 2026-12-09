@@ -665,9 +665,18 @@ describe("POST /api/community/channels/[id]/messages", () => {
     expect(mockListMembers).not.toHaveBeenCalled()
     expect(mockCreateMessage.mock.calls[0][1].mentions).toEqual([{ userId: "u2", kind: "mention" }, { userId: "u3", kind: "mention" }])
 
-    // Delivery receives only the committed identity. The dispatcher reads the
-    // mention rows back from D1 and derives policy/audience itself.
-    expect(mockDispatchCommittedMessage).toHaveBeenCalledWith({}, "m1", {})
+    // Delivery receives only the committed identity and pre-loaded facts. The
+    // dispatcher reads the mention rows back from D1 and derives policy/audience itself.
+    expect(mockDispatchCommittedMessage).toHaveBeenCalledWith(
+      {},
+      "m1",
+      {},
+      {
+        channel: { id: "c1", serverId: "s1", type: "text", parentChannelId: null },
+        attachments: [],
+        clientNonce: null,
+      },
+    )
   })
 
   it("resolves @Bob candidate via findServerMembersByHandles when content includes an @mention handle", async () => {
@@ -732,7 +741,12 @@ describe("POST /api/community/channels/[id]/messages", () => {
     const res = await POST(postReq({ content: "in-thread" }), ctx)
     expect(res.status).toBe(201)
 
-    expect(mockDispatchCommittedMessage).toHaveBeenCalledWith({}, "m1", {})
+    expect(mockDispatchCommittedMessage).toHaveBeenCalledWith(
+      {},
+      "m1",
+      {},
+      { attachments: [], clientNonce: null },
+    )
     expect(mockFanOutToChannel).not.toHaveBeenCalled()
   })
 

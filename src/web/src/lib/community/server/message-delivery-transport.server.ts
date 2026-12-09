@@ -16,7 +16,8 @@ import { fetchViaBindingOrDevFallback } from "../../dev-binding-fetch"
 
 const log = createLogger({ service: "message-delivery-transport" })
 const maxAttempts = 3
-const maxActiveChunks = 3
+const maxActiveChunks = 6
+const maxChunkUsers = Math.min(50, MESSAGE_DELIVERY_MAX_USERS)
 
 class RetryableMessageDeliveryError extends Error {}
 
@@ -203,7 +204,7 @@ export async function sendMessageDeliveryBatch(
   const chunks: PreparedDeliveryChunk[] = []
   let index = 0
   while (index < targets.length) {
-    const maxEnd = Math.min(index + MESSAGE_DELIVERY_MAX_USERS, targets.length)
+    const maxEnd = Math.min(index + maxChunkUsers, targets.length)
     let accepted: PreparedDeliveryChunk | null = null
     let acceptedEnd = index
     const fullCandidate = selectTargets(batch, new Set(targets.slice(index, maxEnd)))

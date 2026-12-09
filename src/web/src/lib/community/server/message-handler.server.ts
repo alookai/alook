@@ -18,7 +18,7 @@ import {
 import type { CommunityResourceProfile, MentionType } from "@alook/shared"
 import type { Database } from "@alook/shared"
 import { nanoid } from "nanoid"
-import { dispatchCommittedMessage } from "./message-dispatcher.server"
+import { dispatchCommittedMessage, type CommittedMessageDispatchContext } from "./message-dispatcher.server"
 import { getInFlightCommittedDispatch } from "../messages/committed-dispatch-cache"
 import { attachmentThumbnailUrl, attachmentUrl } from "../storage"
 import { broadcastToUserSafe, fanOutToChannel } from "./fanout.server"
@@ -182,6 +182,7 @@ export async function createCommunityMessage(params: {
   clientNonce?: string
   skipNoncePrecheck?: boolean
   resolvedReplyMessage?: { id: string; authorId?: string | null; type?: string | null }
+  resolvedChannel?: CommittedMessageDispatchContext["channel"]
   extraStatementsForMessage?: (messageId: string) => unknown[]
   forumThread?: Parameters<typeof queries.communityMessage.createMessage>[1]["forumThread"]
   type?: string
@@ -213,6 +214,7 @@ export async function createCommunityMessage(params: {
     clientNonce,
     skipNoncePrecheck,
     resolvedReplyMessage,
+    resolvedChannel,
     extraStatementsForMessage,
     type,
     embeds,
@@ -563,15 +565,74 @@ export async function createCommunityMessage(params: {
 
   const joinedParticipantUserIds = created.joinedParticipantUserIds ?? []
 
+  const createdAuthorProfile = (created as typeof created & {
+    authorProfile?: {
+      name: string
+      email: string
+      image: string | null
+      avatarVersion: number
+      resourceProfile: CommunityResourceProfile
+    }
+  }).authorProfile
+
+  const buildRowFromCreated = (): (FullMessageRow & { friendshipId: string | null }) | null => {
+    if (!createdAuthorProfile) return null
+    let parsedEmbeds: unknown = undefined
+    if (created.embeds) {
+      try {
+        parsedEmbeds = JSON.parse(created.embeds)
+      } catch (err) {
+        log.warn("embeds_parse_failed", { messageId: created.id, err })
+      }
+    }
+    return {
+      id: created.id,
+      authorId: created.authorId,
+      content: created.content,
+      type: created.type,
+      mentionType: created.mentionType,
+      replyToId: created.replyToId,
+      embeds: parsedEmbeds,
+      createdAt: created.createdAt,
+      channelId: created.channelId,
+      seq: created.seq,
+      friendshipId: created.friendshipId ?? null,
+      clientNonce: created.clientNonce,
+      authorName: createdAuthorProfile.name,
+      authorEmail: createdAuthorProfile.email,
+      authorImage: createdAuthorProfile.image,
+      authorAvatarVersion: createdAuthorProfile.avatarVersion,
+    }
+  }
+
+  const inlineRow = buildRowFromCreated()
+  const committedContext: CommittedMessageDispatchContext = {
+    ...(inlineRow ? { message: inlineRow } : {}),
+    ...(resolvedChannel && resolvedChannel.id === target.channelId && !resolvedChannel.parentChannelId
+      ? { channel: resolvedChannel }
+      : {}),
+    ...(!hasAttachments ? { attachments: [] } : {}),
+    ...(created.clientNonce !== undefined ? { clientNonce: created.clientNonce } : {}),
+    ...(createdAuthorProfile?.resourceProfile
+      ? { authorResourceProfile: createdAuthorProfile.resourceProfile }
+      : {}),
+  }
+  const hasCommittedContext = Object.keys(committedContext).length > 0
+
   // Delivery is planned from committed D1 facts. The handler contributes only
   // structural outcomes that cannot be safely reconstructed later.
   const readStateRevision = (created as typeof created & {
     readStateRevision?: number
   }).readStateRevision
   const doBroadcast = async (): Promise<void> => {
-    const deliveries: Promise<void>[] = [dispatchCommittedMessage(db, created.id, {
+    const structuralOutcome = {
       ...(joinedParticipantUserIds.length ? { joinedParticipantUserIds } : {}),
-    })]
+    }
+    const deliveries: Promise<void>[] = [
+      hasCommittedContext
+        ? dispatchCommittedMessage(db, created.id, structuralOutcome, committedContext)
+        : dispatchCommittedMessage(db, created.id, structuralOutcome),
+    ]
     if (readStateRevision !== undefined) {
       deliveries.push(broadcastToUserSafe(authorId, {
         type: WS_EVENTS.READ_STATE_ADVANCED,
@@ -603,46 +664,6 @@ export async function createCommunityMessage(params: {
     }
   }
 
-  const createdAuthorProfile = (created as typeof created & {
-    authorProfile?: {
-      name: string
-      email: string
-      image: string | null
-      avatarVersion: number
-      resourceProfile: CommunityResourceProfile
-    }
-  }).authorProfile
-
-  const buildRowFromCreated = (): FullMessageRow | null => {
-    if (!createdAuthorProfile) return null
-    let parsedEmbeds: unknown = undefined
-    if (created.embeds) {
-      try {
-        parsedEmbeds = JSON.parse(created.embeds)
-      } catch (err) {
-        log.warn("embeds_parse_failed", { messageId: created.id, err })
-      }
-    }
-    return {
-      id: created.id,
-      authorId: created.authorId,
-      content: created.content,
-      type: created.type,
-      mentionType: created.mentionType,
-      replyToId: created.replyToId,
-      embeds: parsedEmbeds,
-      createdAt: created.createdAt,
-      channelId: created.channelId,
-      seq: created.seq,
-      clientNonce: created.clientNonce,
-      authorName: createdAuthorProfile.name,
-      authorEmail: createdAuthorProfile.email,
-      authorImage: createdAuthorProfile.image,
-      authorAvatarVersion: createdAuthorProfile.avatarVersion,
-    }
-  }
-
-  const inlineRow = buildRowFromCreated()
   const inFlightMessagePromise = inlineRow
     ? undefined
     : getInFlightCommittedDispatch<

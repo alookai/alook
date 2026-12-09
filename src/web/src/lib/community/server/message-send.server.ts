@@ -180,6 +180,7 @@ export async function handleHumanSend(
     attachmentIds = prepared.attachments
   }
 
+  const resolvedChannel = resolved.value.access?.channel
   const result = await createCommunityMessage({
     db,
     authorId: userId,
@@ -189,6 +190,7 @@ export async function handleHumanSend(
     source: "web",
     clientNonce,
     skipNoncePrecheck: true,
+    ...(resolvedChannel ? { resolvedChannel } : {}),
     ...(prefetchedSeq !== undefined ? { initialSeq: prefetchedSeq } : {}),
     attachmentIds: attachmentIds.length > 0 ? attachmentIds : undefined,
     ...(preserveReadState ? { preserveReadState: true } : {}),
@@ -529,6 +531,7 @@ export async function handleBotSend(
       ]
     : undefined
 
+  const resolvedChannel = resolved.value.access?.channel
   let result: Awaited<ReturnType<typeof createCommunityMessage>>
   try {
     result = await createCommunityMessage({
@@ -538,6 +541,7 @@ export async function handleBotSend(
       target,
       body: { content: effectiveContent, replyToId },
       source: "cli",
+      ...(resolvedChannel ? { resolvedChannel } : {}),
       ...(latestSeq !== undefined ? { expectedSeq: latestSeq } : {}),
       attachmentIds: body.attachments.length > 0 ? body.attachments : undefined,
       clientNonce: body.nonce,

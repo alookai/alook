@@ -361,7 +361,7 @@ describe("createCommunityMessage — committed delivery handoff", () => {
       body: { content: "reply" },
     })
 
-    expect(mockDispatchCommittedMessage).toHaveBeenCalledWith({}, "msg_1", {})
+    expect(mockDispatchCommittedMessage).toHaveBeenCalledWith({}, "msg_1", {}, { attachments: [] })
   })
 
   it("broadcasts the human author watermark as one bounded revision hint", async () => {
@@ -597,7 +597,7 @@ describe("createCommunityMessage — private-channel mention scoping (no auto-ad
     expect(mockCreateChannelMember).not.toHaveBeenCalled()
     expect(mockDispatchCommittedMessage).toHaveBeenCalledWith({}, "msg_1", {
       joinedParticipantUserIds: ["author_1"],
-    })
+    }, { attachments: [] })
   })
 
   it("thread: an in-audience @mention joins as a participant + gets a mention row", async () => {
@@ -740,7 +740,7 @@ describe("createCommunityMessage — private-channel mention scoping (no auto-ad
     })
 
     expect(result.ok).toBe(true)
-    expect(mockDispatchCommittedMessage).toHaveBeenCalledWith({}, "msg_1", {})
+    expect(mockDispatchCommittedMessage).toHaveBeenCalledWith({}, "msg_1", {}, { attachments: [] })
   })
 
   it("starts dispatch only when a deferred broadcast thunk is invoked", async () => {
@@ -759,7 +759,7 @@ describe("createCommunityMessage — private-channel mention scoping (no auto-ad
     if (!result.ok) return
     expect(mockDispatchCommittedMessage).not.toHaveBeenCalled()
     await expect(result.broadcast?.()).resolves.toBeUndefined()
-    expect(mockDispatchCommittedMessage).toHaveBeenCalledWith({}, "msg_1", {})
+    expect(mockDispatchCommittedMessage).toHaveBeenCalledWith({}, "msg_1", {}, { attachments: [] })
   })
 })
 
@@ -1331,5 +1331,126 @@ describe("createCommunityMessage — read deduplication and parallelization", ()
       parentMessageId: "msg_1",
       channel,
     })
+  })
+
+  it("passes committed message, top-level channel, empty attachments, clientNonce, and authorResourceProfile to dispatchCommittedMessage", async () => {
+    const authorResourceProfile = {
+      id: "author_1",
+      name: "Alice",
+      discriminator: "0042",
+      avatar: null,
+      avatarVersion: 1,
+    }
+    mockCreateMessage.mockResolvedValueOnce({
+      id: "msg_1",
+      authorId: "author_1",
+      content: "fast path",
+      type: "default",
+      mentionType: null,
+      replyToId: null,
+      embeds: null,
+      createdAt: "2026-08-18T00:00:00.000Z",
+      channelId: "c1",
+      seq: 5,
+      friendshipId: null,
+      clientNonce: "nonce_fast",
+      authorProfile: {
+        name: "Alice",
+        email: "alice@test.local",
+        image: null,
+        avatarVersion: 1,
+        resourceProfile: authorResourceProfile,
+      },
+    })
+    const topChannel = {
+      id: "c1",
+      serverId: "srv_1",
+      categoryId: null,
+      name: "general",
+      type: "text",
+      topic: "",
+      position: 0,
+      parentChannelId: null,
+      creatorId: "author_1",
+      messageCount: 4,
+      archived: 0,
+      postingPolicy: "everyone",
+      parentMessageId: null,
+      lastMessageAt: null,
+      createdAt: "2026-08-18T00:00:00.000Z",
+    }
+
+    const res = await createCommunityMessage({
+      authorKind: "human",
+      db: {} as never,
+      authorId: "author_1",
+      target: { kind: "channel", channelId: "c1", serverId: "srv_1" },
+      resolvedChannel: topChannel,
+      body: { content: "fast path" },
+      clientNonce: "nonce_fast",
+      skipNoncePrecheck: true,
+    })
+
+    expect(res.ok).toBe(true)
+    expect(mockGetMessage).not.toHaveBeenCalled()
+    expect(mockDispatchCommittedMessage).toHaveBeenCalledWith(
+      {},
+      "msg_1",
+      {},
+      {
+        message: expect.objectContaining({
+          id: "msg_1",
+          channelId: "c1",
+          seq: 5,
+          friendshipId: null,
+          authorName: "Alice",
+          authorEmail: "alice@test.local",
+        }),
+        channel: topChannel,
+        attachments: [],
+        clientNonce: "nonce_fast",
+        authorResourceProfile,
+      },
+    )
+  })
+
+  it("omits pre-insert thread channel and non-empty attachments from committed dispatch context", async () => {
+    const threadChannel = {
+      id: "t1",
+      serverId: "srv_1",
+      categoryId: null,
+      name: "thread",
+      type: "thread",
+      topic: "",
+      position: 0,
+      parentChannelId: "c1",
+      creatorId: "author_1",
+      messageCount: 4,
+      archived: 0,
+      postingPolicy: "everyone",
+      parentMessageId: "parent_msg",
+      lastMessageAt: null,
+      createdAt: "2026-08-18T00:00:00.000Z",
+    }
+    mockCreateMessage.mockResolvedValueOnce({ id: "msg_1", clientNonce: null })
+    mockGetMessage.mockResolvedValueOnce(messageRow({ channelId: "t1" }))
+
+    const res = await createCommunityMessage({
+      authorKind: "human",
+      db: {} as never,
+      authorId: "author_1",
+      target: { kind: "thread", channelId: "t1", parentChannelId: "c1", serverId: "srv_1" },
+      resolvedChannel: threadChannel,
+      body: { content: "with attachment" },
+      attachmentIds: ["att_1"],
+    })
+
+    expect(res.ok).toBe(true)
+    expect(mockDispatchCommittedMessage).toHaveBeenCalledWith(
+      {},
+      "msg_1",
+      {},
+      { clientNonce: null },
+    )
   })
 })

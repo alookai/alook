@@ -2,6 +2,7 @@ import { BUSINESS_SCHEMA_VERSION } from "@alook/shared"
 import { getCloudflareContext } from "@opennextjs/cloudflare"
 import {
   buildUnreadWakeCommandFromResolved,
+  communityMessageProfileIds,
   deriveCommunityDeliveryOperationId,
   validateCommunityWsEvent,
   reachIsParticipantSet,
@@ -12,6 +13,7 @@ import {
   withD1Retry,
   type AgentWakeCommand,
   type CommunityDeliveryOperationId,
+  type CommunityResourceProfile,
   type Database,
   type HostCommand,
   type MessageDeliveryBatch,
@@ -77,12 +79,21 @@ type CommittedMessageCore = {
   channel: NonNullable<Awaited<ReturnType<typeof queries.communityChannel.getChannel>>>
   attachments: Awaited<ReturnType<typeof queries.communityAttachment.listMessageAttachments>>
   clientNonce: Awaited<ReturnType<typeof queries.communityMessage.getMessageClientNonceForDelivery>>
+  authorResourceProfile?: CommunityResourceProfile
   replyTargetPromise: Promise<Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInScope>>[number] | null>
   contentUserIds: string[]
   notificationUserIds: string[]
   attentionIds: string[]
   eligibilityUserIds: string[]
   joinedParticipantUserIds: string[]
+}
+
+export type CommittedMessageDispatchContext = {
+  message?: CommittedMessageCore["message"]
+  channel?: CommittedMessageCore["channel"]
+  attachments?: CommittedMessageCore["attachments"]
+  clientNonce?: CommittedMessageCore["clientNonce"]
+  authorResourceProfile?: CommunityResourceProfile
 }
 
 type WakeCandidateRow = Awaited<ReturnType<typeof queries.communityBot.findWakeCandidates>>[number]
@@ -111,58 +122,119 @@ async function loadCommittedMessageCore(
   messageId: string,
   structural: CommittedMessageStructuralOutcome,
   messagePromise?: Promise<CommittedMessageRow>,
+  committed?: CommittedMessageDispatchContext,
 ): Promise<CommittedMessageCore> {
-  const [message, attentionTargets, attachments, clientNonce] = await Promise.all([
-    messagePromise
-      ? messagePromise
-      : withD1Retry(
-          () => queries.communityMessage.getMessage(db, messageId),
-          { route: "message-dispatcher:message" },
-        ),
-    withD1Retry(
-      () => queries.communityMention.listMessageAttentionTargets(db, messageId),
-      { route: "message-dispatcher:attention" },
-    ),
-    withD1Retry(
-      () => queries.communityAttachment.listMessageAttachments(db, messageId),
-      { route: "message-dispatcher:attachments" },
-    ),
-    withD1Retry(
-      () => queries.communityMessage.getMessageClientNonceForDelivery(db, messageId),
-      { route: "message-dispatcher:client-nonce" },
-    ),
-  ])
-  if (!message) throw new Error("committed message not found")
+  const knownMessage = committed?.message && committed.message.id === messageId
+    ? committed.message
+    : undefined
+  const knownChannel = knownMessage && committed?.channel && committed.channel.id === knownMessage.channelId
+    ? committed.channel
+    : undefined
 
-  const replyTargetPromise = message.replyToId
-    ? withD1Retry(
-        () => queries.communityMessage
-          .getMessagesByIdsInScope(db, [message.replyToId!], { channelId: message.channelId })
-          .then((rows) => rows[0] ?? null),
-        { route: "message-dispatcher:reply" },
-      )
-    : Promise.resolve(null)
-
-  const channel = await withD1Retry(
-    () => queries.communityChannel.getChannel(db, message.channelId),
-    { route: "message-dispatcher:channel" },
+  const attentionTargetsPromise = withD1Retry(
+    () => queries.communityMention.listMessageAttentionTargets(db, messageId),
+    { route: "message-dispatcher:attention" },
   )
-  if (!channel || channel.id !== message.channelId) {
-    void replyTargetPromise.catch(() => {})
-    throw new Error("committed message scope not found")
-  }
+  const attachmentsPromise = committed?.attachments !== undefined
+    ? Promise.resolve(committed.attachments)
+    : withD1Retry(
+        () => queries.communityAttachment.listMessageAttachments(db, messageId),
+        { route: "message-dispatcher:attachments" },
+      )
+  const clientNoncePromise = committed?.clientNonce !== undefined
+    ? Promise.resolve(committed.clientNonce)
+    : withD1Retry(
+        () => queries.communityMessage.getMessageClientNonceForDelivery(db, messageId),
+        { route: "message-dispatcher:client-nonce" },
+      )
 
-  const [contentCandidates, participantCandidates] = await Promise.all([
-    resolveRecipients(db, channel),
-    reachIsParticipantSet(channel.type)
-      ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
-          db,
-          channel.id,
-          (phase, query) => withD1Retry(query, { route: recipientRetryRoute[phase] }),
-          channel,
+  let message: CommittedMessageCore["message"]
+  let channel: CommittedMessageCore["channel"]
+  let replyTargetPromise: CommittedMessageCore["replyTargetPromise"]
+  let attentionTargets: Awaited<typeof attentionTargetsPromise>
+  let attachments: CommittedMessageCore["attachments"]
+  let clientNonce: CommittedMessageCore["clientNonce"]
+  let contentCandidates: string[]
+  let participantCandidates: string[] | null
+
+  if (knownMessage && knownChannel) {
+    message = knownMessage
+    channel = knownChannel
+    replyTargetPromise = message.replyToId
+      ? withD1Retry(
+          () => queries.communityMessage
+            .getMessagesByIdsInScope(db, [message.replyToId!], { channelId: message.channelId })
+            .then((rows) => rows[0] ?? null),
+          { route: "message-dispatcher:reply" },
         )
-      : Promise.resolve(null),
-  ])
+      : Promise.resolve(null)
+    ;[attentionTargets, attachments, clientNonce, contentCandidates, participantCandidates] = await Promise.all([
+      attentionTargetsPromise,
+      attachmentsPromise,
+      clientNoncePromise,
+      resolveRecipients(db, channel),
+      reachIsParticipantSet(channel.type)
+        ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
+            db,
+            channel.id,
+            (phase, query) => withD1Retry(query, { route: recipientRetryRoute[phase] }),
+            channel,
+          )
+        : Promise.resolve(null),
+    ])
+  } else {
+    const [loadedMessage, loadedAttentionTargets, loadedAttachments, loadedClientNonce] = await Promise.all([
+      messagePromise
+        ? messagePromise
+        : knownMessage
+          ? Promise.resolve(knownMessage)
+          : withD1Retry(
+              () => queries.communityMessage.getMessage(db, messageId),
+              { route: "message-dispatcher:message" },
+            ),
+      attentionTargetsPromise,
+      attachmentsPromise,
+      clientNoncePromise,
+    ])
+    if (!loadedMessage) throw new Error("committed message not found")
+    message = loadedMessage
+    attentionTargets = loadedAttentionTargets
+    attachments = loadedAttachments
+    clientNonce = loadedClientNonce
+
+    replyTargetPromise = message.replyToId
+      ? withD1Retry(
+          () => queries.communityMessage
+            .getMessagesByIdsInScope(db, [message.replyToId!], { channelId: message.channelId })
+            .then((rows) => rows[0] ?? null),
+          { route: "message-dispatcher:reply" },
+        )
+      : Promise.resolve(null)
+
+    const loadedChannel = committed?.channel && committed.channel.id === message.channelId
+      ? committed.channel
+      : await withD1Retry(
+          () => queries.communityChannel.getChannel(db, message.channelId),
+          { route: "message-dispatcher:channel" },
+        )
+    if (!loadedChannel || loadedChannel.id !== message.channelId) {
+      void replyTargetPromise.catch(() => {})
+      throw new Error("committed message scope not found")
+    }
+    channel = loadedChannel
+
+    ;[contentCandidates, participantCandidates] = await Promise.all([
+      resolveRecipients(db, channel),
+      reachIsParticipantSet(channel.type)
+        ? queries.communityMembersResolver.resolveChannelNotificationRecipientUserIds(
+            db,
+            channel.id,
+            (phase, query) => withD1Retry(query, { route: recipientRetryRoute[phase] }),
+            channel,
+          )
+        : Promise.resolve(null),
+    ])
+  }
 
   const contentUserIds = unique(contentCandidates)
   const contentSet = new Set(contentUserIds)
@@ -184,6 +256,7 @@ async function loadCommittedMessageCore(
     channel,
     attachments,
     clientNonce,
+    ...(committed?.authorResourceProfile ? { authorResourceProfile: committed.authorResourceProfile } : {}),
     replyTargetPromise,
     contentUserIds,
     notificationUserIds,
@@ -342,7 +415,13 @@ async function hydrateBrowserMessage(
       resourceAttachments: groupAttachments(attachments)[message.id] ?? [],
     }, contract, message.channelId),
   }
-  const profiles = await readCommunityMessageProfiles(db, [messageInput.message, ...(relatedContext.relatedMessages ?? [])])
+  const allMessages = [messageInput.message, ...(relatedContext.relatedMessages ?? [])]
+  const requiredProfileIds = communityMessageProfileIds(allMessages)
+  const profiles = core.authorResourceProfile
+    && requiredProfileIds.length === 1
+    && requiredProfileIds[0] === core.authorResourceProfile.id
+    ? [core.authorResourceProfile]
+    : await readCommunityMessageProfiles(db, allMessages)
   const messageResult = validateCommunityWsEvent({ ...messageInput, profiles }, contract)
   if (!messageResult.ok || messageResult.event.type !== WS_EVENTS.MESSAGE_CREATE) throw new Error("Invalid committed message event")
   return { operationId, messageEvent: messageResult.event }
@@ -748,12 +827,18 @@ function createCommittedMessageDispatchHandle(
   db: Database,
   messageId: string,
   structural: CommittedMessageStructuralOutcome,
+  committed?: CommittedMessageDispatchContext,
 ): CommittedMessageDispatchHandle {
-  const messagePromise = withD1Retry(
-    () => queries.communityMessage.getMessage(db, messageId),
-    { route: "message-dispatcher:message" },
-  )
-  const corePromise = loadCommittedMessageCore(db, messageId, structural, messagePromise)
+  const prefetchedMessage = committed?.message && committed.message.id === messageId
+    ? committed.message
+    : undefined
+  const messagePromise = prefetchedMessage
+    ? Promise.resolve(prefetchedMessage)
+    : withD1Retry(
+        () => queries.communityMessage.getMessage(db, messageId),
+        { route: "message-dispatcher:message" },
+      )
+  const corePromise = loadCommittedMessageCore(db, messageId, structural, messagePromise, committed)
   const audiencePromise = corePromise.then((core) => resolveAudienceAndWake(db, core))
   const sharedChannelRefPromise = corePromise.then((core): Promise<SharedChannelRefOutcome | null> | null => {
     if (core.channel.type === "dm" || core.notificationUserIds.length === 0) return null
@@ -881,6 +966,7 @@ export function dispatchCommittedMessage(
   db: Database,
   messageId: string,
   structural: CommittedMessageStructuralOutcome = {},
+  committed?: CommittedMessageDispatchContext,
 ): Promise<void> {
   let executionContext: ExecutionContext | undefined
   try {
@@ -889,7 +975,7 @@ export function dispatchCommittedMessage(
   } catch {
     // Unit tests and non-Cloudflare callers may not expose a request context.
   }
-  const handle = createCommittedMessageDispatchHandle(db, messageId, structural)
+  const handle = createCommittedMessageDispatchHandle(db, messageId, structural, committed)
   const work = runCommittedMessageDispatch(db, handle, executionContext).catch((err) => {
     log.warn("committed_message_dispatch_failed", { messageId, err: String(err) })
   })
