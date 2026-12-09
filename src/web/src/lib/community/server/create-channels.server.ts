@@ -308,6 +308,7 @@ export type CreateMessageWithThreadResult =
     ok: true
     message: CreateMessageSuccess["row"]
     attachments: CreateMessageSuccess["attachments"]
+    authorResourceProfile?: CreateMessageSuccess["authorResourceProfile"]
     thread: Awaited<ReturnType<typeof queries.communityChannel.createChannel>>
     deduped?: boolean
   }
@@ -325,6 +326,7 @@ export async function createMessageWithThread(params: {
   clientNonce?: string
   skipNoncePrecheck?: boolean
   expectedSeq?: number
+  initialSeq?: number
   source?: "cli" | "daemon-http" | "web"
   extraStatementsForMessage?: (messageId: string) => unknown[]
   extraStatementsForThread?: (threadId: string) => unknown[]
@@ -352,6 +354,7 @@ export async function createMessageWithThread(params: {
     clientNonce: params.clientNonce,
     ...(params.skipNoncePrecheck ? { skipNoncePrecheck: true } : {}),
     expectedSeq: params.expectedSeq,
+    ...(params.initialSeq !== undefined ? { initialSeq: params.initialSeq } : {}),
     extraStatementsForMessage,
     embeds: params.embeds,
     forumThread: {
@@ -368,6 +371,7 @@ export async function createMessageWithThread(params: {
     ok: true,
     message: created.row,
     attachments: created.attachments,
+    ...(created.authorResourceProfile ? { authorResourceProfile: created.authorResourceProfile } : {}),
     thread: childChannel,
     ...(created.deduped ? { deduped: true } : {}),
   }

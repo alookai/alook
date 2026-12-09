@@ -12,11 +12,17 @@ import {
   communityAttachment,
   communityMessageAttachment,
   communityServerMember,
+  communityUserProfile,
 } from "../../community-schema";
 import { user } from "../../schema";
 import { nanoid } from "nanoid";
 import type { Database } from "../..";
-import type { CommunityMessagePosition } from "../../../community/resources";
+import {
+  CommunityResourceProfileSchema,
+  canonicalCommunityUserImage,
+  type CommunityMessagePosition,
+  type CommunityResourceProfile,
+} from "../../../community/resources";
 import { DECISION_CARD_MESSAGE_TYPE } from "../../../community/decision-card";
 import { attachmentReadableSql } from "./attachment";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "../../../constants/community";
@@ -30,7 +36,7 @@ import { chunk, D1_MAX_IN_PARAMS, maxRowsPerInsert, queryInChunks } from "../chu
 // their first seq conflict returns null below.
 const MAX_SEQ_CLAIM_ATTEMPTS = 64;
 
-async function getIssuedSeq(db: Database, channelId: string): Promise<number> {
+export async function getIssuedSeq(db: Database, channelId: string): Promise<number> {
   const rows = await db
     .select({ nextSeq: communityMessageSeq.nextSeq })
     .from(communityMessageSeq)
@@ -146,6 +152,12 @@ export type CreateMessageData = {
    */
   markReplyMentionRead?: boolean;
   /**
+   * When true, select the author's user + profile fields inside the same atomic
+   * `db.batch` so callers (such as `POST /messages`) can build the API message
+   * and profile resources without post-insert read-back round-trips.
+   */
+  includeAuthorProfile?: boolean;
+  /**
    * When true, omit the author's `community_read_state` watermark upsert so
    * system-authored bot cards (e.g. `bot_error` DM alerts) do not advance the
    * bot's cursor past unread peer messages sent before the bot failed.
@@ -153,20 +165,28 @@ export type CreateMessageData = {
   skipAuthorWatermark?: boolean;
 };
 
+export type InsertedMessageAuthorProfile = {
+  name: string;
+  email: string;
+  image: string | null;
+  avatarVersion: number;
+  resourceProfile: CommunityResourceProfile;
+};
+
 export async function createMessage(
   db: Database,
-  data: CreateMessageData & { expectedSeq?: undefined }
+  data: CreateMessageData & { expectedSeq?: undefined; initialSeq?: number }
 ): Promise<Awaited<ReturnType<typeof insertMessageRow>>>;
 export async function createMessage(
   db: Database,
-  data: CreateMessageData & { expectedSeq: number }
+  data: CreateMessageData & { expectedSeq: number; initialSeq?: undefined }
 ): Promise<Awaited<ReturnType<typeof insertMessageRow>> | null>;
 export async function createMessage(
   db: Database,
-  data: CreateMessageData & { expectedSeq?: number }
+  data: CreateMessageData & { expectedSeq?: number; initialSeq?: number }
 ) {
   const aligned = data.expectedSeq !== undefined;
-  let expectedSeq = data.expectedSeq ?? await getIssuedSeq(db, data.channelId);
+  let expectedSeq = data.expectedSeq ?? data.initialSeq ?? await getIssuedSeq(db, data.channelId);
 
   for (let attempt = 0; ; attempt++) {
     try {
@@ -450,6 +470,52 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
       target: [communityChannelMember.channelId, communityChannelMember.userId, communityChannelMember.relation],
     }).returning({ userId: communityChannelMember.userId })
   );
+  const selectAuthorProfile = data.includeAuthorProfile
+    ? db
+        .select({
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          discriminator: user.discriminator,
+          image: user.image,
+          avatarVersion: user.avatarVersion,
+          profileUserId: communityUserProfile.userId,
+          aboutMe: communityUserProfile.aboutMe,
+          bannerColor: communityUserProfile.bannerColor,
+          statusEmoji: communityUserProfile.statusEmoji,
+          statusText: communityUserProfile.statusText,
+        })
+        .from(user)
+        .leftJoin(communityUserProfile, eq(communityUserProfile.userId, user.id))
+        .where(eq(user.id, data.authorId))
+        .limit(1)
+    : null;
+  type AuthorProfileRow = NonNullable<Awaited<NonNullable<typeof selectAuthorProfile>>>[number];
+  const parseAuthorProfile = (rows: AuthorProfileRow[] | undefined): InsertedMessageAuthorProfile | undefined => {
+    const author = rows?.[0];
+    if (!author || typeof author.id !== "string" || typeof author.name !== "string") return undefined;
+    return {
+      name: author.name,
+      email: author.email,
+      image: author.image,
+      avatarVersion: author.avatarVersion,
+      resourceProfile: CommunityResourceProfileSchema.parse({
+        id: author.id,
+        name: author.name,
+        discriminator: author.discriminator,
+        ...(author.profileUserId !== null
+          ? {
+              aboutMe: author.aboutMe,
+              bannerColor: author.bannerColor,
+              statusEmoji: author.statusEmoji,
+              statusText: author.statusText,
+            }
+          : {}),
+        avatar: canonicalCommunityUserImage(author.id, author.image, author.avatarVersion),
+        avatarVersion: author.avatarVersion,
+      }),
+    };
+  };
   const humanRevision = authorIsHuman
     ? db
         .insert(communityReadStateRevision)
@@ -460,11 +526,13 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
         })
         .returning({ revision: communityReadStateRevision.revision })
     : null;
+  const authorProfileStatements = selectAuthorProfile ? [selectAuthorProfile] : [];
   const humanRevisionStatements = humanRevision ? [humanRevision] : [];
   const baseStatements = [
     claimSeq,
     insertMsg,
     scopeUpdate,
+    ...authorProfileStatements,
     // Bump account revision BEFORE author watermark upsert so the
     // community_read_state revision-stamping trigger records the new revision.
     ...humanRevisionStatements,
@@ -477,7 +545,8 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
     ...questionTodoStatements,
     ...participantStatements,
   ];
-  const humanRevisionIndex = humanRevision ? 3 : -1;
+  const authorProfileIndex = selectAuthorProfile ? 3 : -1;
+  const humanRevisionIndex = humanRevision ? 3 + authorProfileStatements.length : -1;
   const participantStart = baseStatements.length - participantStatements.length;
   const joinedParticipants = (results: any[]): string[] => results
     .slice(participantStart, participantStart + participantStatements.length)
@@ -485,15 +554,21 @@ async function insertMessageRow(db: Database, data: CreateMessageData, expectedS
   const createdThread = data.forumThread ? { id: data.forumThread.id, name: data.forumThread.name, createdAt: now } : undefined;
   if (!authorIsHuman) {
     const results = (await db.batch(baseStatements as any)) as any[];
-    return { ...(results[1] as InsertedMessage[])[0]!, joinedParticipantUserIds: joinedParticipants(results), createdThread };
+    const authorProfile = authorProfileIndex >= 0
+      ? parseAuthorProfile(results[authorProfileIndex] as AuthorProfileRow[] | undefined)
+      : undefined;
+    return { ...(results[1] as InsertedMessage[])[0]!, ...(authorProfile ? { authorProfile } : {}), joinedParticipantUserIds: joinedParticipants(results), createdThread };
   }
 
   const results = (await db.batch(baseStatements as any)) as any[];
   const msg = (results[1] as InsertedMessage[])[0]!;
+  const authorProfile = authorProfileIndex >= 0
+    ? parseAuthorProfile(results[authorProfileIndex] as AuthorProfileRow[] | undefined)
+    : undefined;
   const revisionRows = results[humanRevisionIndex] as Array<{ revision: number }> | undefined;
   const revision = revisionRows?.[0]?.revision;
   if (revision === undefined) throw new Error("human author read-state revision missing");
-  return { ...msg, readStateRevision: revision, joinedParticipantUserIds: joinedParticipants(results), createdThread };
+  return { ...msg, readStateRevision: revision, ...(authorProfile ? { authorProfile } : {}), joinedParticipantUserIds: joinedParticipants(results), createdThread };
 }
 
 const messageProjection = {

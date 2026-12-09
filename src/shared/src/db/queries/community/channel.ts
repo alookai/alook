@@ -1,12 +1,14 @@
 import { readServerRailSnapshot } from "./server-rail";
 import { sortServerRailRows } from "../../../community/server-rail";
-import { eq, and, asc, desc, exists, isNotNull, isNull, inArray, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { aliasedTable, eq, and, asc, desc, exists, isNotNull, isNull, inArray, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import type { SQLWrapper } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import {
   communityBotChannelFollow,
   communityChannel,
   communityCategory,
   communityChannelMember,
+  communityFriendship,
   communityMessageMark,
   communityServer,
   communityServerMember,
@@ -248,6 +250,221 @@ export async function getChannelForMember(db: Database, channelId: string, userI
     .where(and(eq(communityChannel.id, channelId), channelReadableSql(userId, CHANNEL_COLUMNS)))
     .limit(1);
   return channel ?? null;
+}
+
+export type MessageSurfaceAccessContext = {
+  channel: NonNullable<Awaited<ReturnType<typeof getChannel>>>;
+  serverMemberRole: string | null;
+  parentExists: boolean;
+  parentServerId: string | null;
+  parentCreatorId: string | null;
+  parentPostingPolicy: string | null;
+  anchorCategoryPrivate: boolean;
+  hasAnchorAccess: boolean;
+  dmOtherUserId: string | null;
+  dmBlocked: boolean;
+  dmAreFriends: boolean;
+};
+
+/**
+ * Single-query access context for message-surface read and communication gates
+ * (`requireMessageSurfaceAccess`, `requireMessageSurfaceCommunicationAccess`,
+ * `requireDMAccess`, `requireDMCommunicationAccess`).
+ *
+ * Fetches the channel row, server membership role, parent anchor metadata and
+ * `posting_policy`, anchor category privacy, access-member row, and (for DMs)
+ * peer identity, block status, and optionally accepted/own-bot friendship in
+ * one D1 round-trip using bounded PK and unique/indexed seeks.
+ */
+export async function getMessageSurfaceAccessContext(
+  db: Database,
+  channelId: string,
+  userId: string,
+  opts?: { includeCommunicationChecks?: boolean },
+): Promise<MessageSurfaceAccessContext | null> {
+  const parentChannel = aliasedTable(communityChannel, "surface_parent");
+  const anchorCategory = alias(communityCategory, "surface_anchor_category");
+  const serverMember = alias(communityServerMember, "surface_server_member");
+  const selfAccess = alias(communityChannelMember, "surface_self_access");
+  const dmPeer = alias(communityChannelMember, "surface_dm_peer");
+  const blockFwd = alias(communityFriendship, "surface_block_fwd");
+  const blockRev = alias(communityFriendship, "surface_block_rev");
+
+  const anchorCategoryIdExpr = sql`CASE WHEN ${communityChannel.parentChannelId} IS NOT NULL THEN ${parentChannel.categoryId} ELSE ${communityChannel.categoryId} END`;
+  const anchorChannelIdExpr = sql`COALESCE(${communityChannel.parentChannelId}, ${communityChannel.id})`;
+
+  const hasBlockForward = exists(
+    db
+      .select({ one: sql<number>`1` })
+      .from(blockFwd)
+      .where(
+        and(
+          sql`+${blockFwd.requesterId} = ${userId}`,
+          eq(blockFwd.status, "blocked"),
+          eq(blockFwd.addresseeId, dmPeer.userId),
+        ),
+      ),
+  );
+  const hasBlockReverse = exists(
+    db
+      .select({ one: sql<number>`1` })
+      .from(blockRev)
+      .where(
+        and(
+          eq(blockRev.requesterId, dmPeer.userId),
+          eq(blockRev.status, "blocked"),
+          eq(blockRev.addresseeId, userId),
+        ),
+      ),
+  );
+  const dmBlockedExpr = sql<number>`CASE WHEN ${communityChannel.type} = 'dm' AND ${dmPeer.userId} IS NOT NULL THEN (${hasBlockForward} OR ${hasBlockReverse}) ELSE 0 END`;
+
+  const baseSelection = {
+    channel: CHANNEL_COLUMNS,
+    serverMemberRole: serverMember.role,
+    parentId: parentChannel.id,
+    parentServerId: parentChannel.serverId,
+    parentCreatorId: parentChannel.creatorId,
+    parentPostingPolicy: parentChannel.postingPolicy,
+    anchorCategoryPrivate: anchorCategory.private,
+    selfAccessId: selfAccess.id,
+    dmOtherUserId: dmPeer.userId,
+    dmBlocked: dmBlockedExpr,
+  };
+
+  if (!opts?.includeCommunicationChecks) {
+    const [row] = await db
+      .select(baseSelection)
+      .from(communityChannel)
+      .leftJoin(parentChannel, eq(parentChannel.id, communityChannel.parentChannelId))
+      .leftJoin(anchorCategory, eq(anchorCategory.id, anchorCategoryIdExpr))
+      .leftJoin(
+        serverMember,
+        and(eq(serverMember.serverId, communityChannel.serverId), eq(serverMember.userId, userId)),
+      )
+      .leftJoin(
+        selfAccess,
+        and(
+          eq(selfAccess.channelId, anchorChannelIdExpr),
+          eq(selfAccess.userId, userId),
+          eq(selfAccess.relation, "access"),
+        ),
+      )
+      .leftJoin(
+        dmPeer,
+        and(
+          eq(communityChannel.type, "dm"),
+          eq(dmPeer.channelId, communityChannel.id),
+          eq(dmPeer.relation, "access"),
+          ne(dmPeer.userId, userId),
+        ),
+      )
+      .where(eq(communityChannel.id, channelId))
+      .limit(1);
+
+    if (!row || !row.channel) return null;
+    return {
+      channel: row.channel,
+      serverMemberRole: row.serverMemberRole,
+      parentExists: row.parentId !== null,
+      parentServerId: row.parentServerId as string | null,
+      parentCreatorId: row.parentCreatorId as string | null,
+      parentPostingPolicy: row.parentPostingPolicy as string | null,
+      anchorCategoryPrivate: Boolean(row.anchorCategoryPrivate),
+      hasAnchorAccess: row.selfAccessId !== null,
+      dmOtherUserId: row.dmOtherUserId,
+      dmBlocked: Boolean(row.dmBlocked),
+      dmAreFriends: false,
+    };
+  }
+
+  const selfUser = alias(user, "surface_self_user");
+  const peerUser = alias(user, "surface_peer_user");
+  const friendFwd = alias(communityFriendship, "surface_friend_fwd");
+  const friendRev = alias(communityFriendship, "surface_friend_rev");
+
+  const hasAcceptedForward = exists(
+    db
+      .select({ one: sql<number>`1` })
+      .from(friendFwd)
+      .where(
+        and(
+          sql`+${friendFwd.requesterId} = ${userId}`,
+          eq(friendFwd.status, "accepted"),
+          eq(friendFwd.addresseeId, dmPeer.userId),
+        ),
+      ),
+  );
+  const hasAcceptedReverse = exists(
+    db
+      .select({ one: sql<number>`1` })
+      .from(friendRev)
+      .where(
+        and(
+          eq(friendRev.requesterId, dmPeer.userId),
+          eq(friendRev.status, "accepted"),
+          eq(friendRev.addresseeId, userId),
+        ),
+      ),
+  );
+  const dmAcceptedFriendExpr = sql<number>`CASE WHEN ${communityChannel.type} = 'dm' AND ${dmPeer.userId} IS NOT NULL THEN (${hasAcceptedForward} OR ${hasAcceptedReverse}) ELSE 0 END`;
+
+  const [row] = await db
+    .select({
+      ...baseSelection,
+      selfIsBot: selfUser.isBot,
+      selfOwnerUserId: selfUser.ownerUserId,
+      peerIsBot: peerUser.isBot,
+      peerOwnerUserId: peerUser.ownerUserId,
+      dmAcceptedFriend: dmAcceptedFriendExpr,
+    })
+    .from(communityChannel)
+    .leftJoin(parentChannel, eq(parentChannel.id, communityChannel.parentChannelId))
+    .leftJoin(anchorCategory, eq(anchorCategory.id, anchorCategoryIdExpr))
+    .leftJoin(
+      serverMember,
+      and(eq(serverMember.serverId, communityChannel.serverId), eq(serverMember.userId, userId)),
+    )
+    .leftJoin(
+      selfAccess,
+      and(
+        eq(selfAccess.channelId, anchorChannelIdExpr),
+        eq(selfAccess.userId, userId),
+        eq(selfAccess.relation, "access"),
+      ),
+    )
+    .leftJoin(
+      dmPeer,
+      and(
+        eq(communityChannel.type, "dm"),
+        eq(dmPeer.channelId, communityChannel.id),
+        eq(dmPeer.relation, "access"),
+        ne(dmPeer.userId, userId),
+      ),
+    )
+    .leftJoin(selfUser, and(eq(communityChannel.type, "dm"), eq(selfUser.id, userId)))
+    .leftJoin(peerUser, and(eq(communityChannel.type, "dm"), eq(peerUser.id, dmPeer.userId)))
+    .where(eq(communityChannel.id, channelId))
+    .limit(1);
+
+  if (!row || !row.channel) return null;
+  const isOwnBotPair = row.dmOtherUserId !== null && (
+    (Boolean(row.selfIsBot) && row.selfOwnerUserId === row.dmOtherUserId)
+    || (Boolean(row.peerIsBot) && row.peerOwnerUserId === userId)
+  );
+  return {
+    channel: row.channel,
+    serverMemberRole: row.serverMemberRole,
+    parentExists: row.parentId !== null,
+    parentServerId: row.parentServerId as string | null,
+    parentCreatorId: row.parentCreatorId as string | null,
+    parentPostingPolicy: row.parentPostingPolicy as string | null,
+    anchorCategoryPrivate: Boolean(row.anchorCategoryPrivate),
+    hasAnchorAccess: row.selfAccessId !== null,
+    dmOtherUserId: row.dmOtherUserId,
+    dmBlocked: Boolean(row.dmBlocked),
+    dmAreFriends: isOwnBotPair || Boolean(row.dmAcceptedFriend),
+  };
 }
 
 export async function updateChannel(
