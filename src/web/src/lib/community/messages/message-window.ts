@@ -121,12 +121,11 @@ export function messagePageNeighbors(data: MessageWindowData, page: string, bott
   const oldest = data.pages[data.pages.length - 1]
   const newest = data.pages[0]
   const firstParam = data.pageParams[0]
-  const lookahead = data.pages.length >= 3 ? 2 : 1
   const canLoadOlder = !!oldest && !!(oldest.hasMoreOlder ?? oldest.hasMore) && !!(oldest.olderCursor ?? oldest.cursor)
   const canLoadNewer = !!newest && (!!(newest.hasMoreNewer && newest.newerCursor) || pageHasEvictedNewer(newest, firstParam))
   return {
-    older: canLoadOlder && index >= data.pages.length - lookahead,
-    newer: canLoadNewer && effectiveBottomIndex < lookahead,
+    older: canLoadOlder && index === data.pages.length - 1,
+    newer: canLoadNewer && effectiveBottomIndex === 0,
   }
 }
 
