@@ -521,6 +521,103 @@ fn windows_recovers(error_code: i32) -> bool {
     matches!(error_code, 1..=7 | 9..=13)
 }
 
+#[cfg(any(target_os = "linux", test))]
+const LINUX_WEBKIT_NETWORK_ERROR_DOMAIN: &str = "WebKitNetworkError";
+#[cfg(any(target_os = "linux", test))]
+const LINUX_GIO_ERROR_DOMAIN: &str = "g-io-error-quark";
+#[cfg(any(target_os = "linux", test))]
+const LINUX_GIO_RESOLVER_ERROR_DOMAIN: &str = "g-resolver-error-quark";
+#[cfg(any(target_os = "linux", test))]
+const LINUX_GIO_TLS_ERROR_DOMAIN: &str = "g-tls-error-quark";
+
+#[cfg(any(target_os = "linux", test))]
+const WEBKIT_NETWORK_ERROR_TRANSPORT: i32 = 300;
+#[cfg(any(target_os = "linux", test))]
+const WEBKIT_NETWORK_ERROR_FAILED: i32 = 399;
+
+#[cfg(any(target_os = "linux", test))]
+const G_IO_ERROR_CLOSED: i32 = 18;
+#[cfg(any(target_os = "linux", test))]
+const G_IO_ERROR_TIMED_OUT: i32 = 24;
+#[cfg(any(target_os = "linux", test))]
+const G_IO_ERROR_HOST_NOT_FOUND: i32 = 28;
+#[cfg(any(target_os = "linux", test))]
+const G_IO_ERROR_PARTIAL_INPUT: i32 = 34;
+#[cfg(any(target_os = "linux", test))]
+const G_IO_ERROR_HOST_UNREACHABLE: i32 = 37;
+#[cfg(any(target_os = "linux", test))]
+const G_IO_ERROR_NETWORK_UNREACHABLE: i32 = 38;
+#[cfg(any(target_os = "linux", test))]
+const G_IO_ERROR_CONNECTION_REFUSED: i32 = 39;
+#[cfg(any(target_os = "linux", test))]
+const G_IO_ERROR_PROXY_FAILED: i32 = 40;
+#[cfg(any(target_os = "linux", test))]
+const G_IO_ERROR_BROKEN_PIPE: i32 = 44;
+#[cfg(any(target_os = "linux", test))]
+const G_IO_ERROR_NOT_CONNECTED: i32 = 45;
+
+#[cfg(any(target_os = "linux", test))]
+const G_RESOLVER_ERROR_NOT_FOUND: i32 = 0;
+#[cfg(any(target_os = "linux", test))]
+const G_RESOLVER_ERROR_TEMPORARY_FAILURE: i32 = 1;
+#[cfg(any(target_os = "linux", test))]
+const G_RESOLVER_ERROR_INTERNAL: i32 = 2;
+
+#[cfg(any(target_os = "linux", test))]
+const G_TLS_ERROR_UNAVAILABLE: i32 = 0;
+#[cfg(any(target_os = "linux", test))]
+const G_TLS_ERROR_MISC: i32 = 1;
+#[cfg(any(target_os = "linux", test))]
+const G_TLS_ERROR_BAD_CERTIFICATE: i32 = 2;
+#[cfg(any(target_os = "linux", test))]
+const G_TLS_ERROR_NOT_TLS: i32 = 3;
+#[cfg(any(target_os = "linux", test))]
+const G_TLS_ERROR_HANDSHAKE: i32 = 4;
+#[cfg(any(target_os = "linux", test))]
+const G_TLS_ERROR_EOF: i32 = 6;
+#[cfg(any(target_os = "linux", test))]
+const G_TLS_ERROR_INAPPROPRIATE_FALLBACK: i32 = 7;
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_recovers(domain: &str, error_code: i32) -> bool {
+    match domain {
+        LINUX_WEBKIT_NETWORK_ERROR_DOMAIN => matches!(
+            error_code,
+            WEBKIT_NETWORK_ERROR_TRANSPORT | WEBKIT_NETWORK_ERROR_FAILED
+        ),
+        LINUX_GIO_ERROR_DOMAIN => matches!(
+            error_code,
+            G_IO_ERROR_CLOSED
+                | G_IO_ERROR_TIMED_OUT
+                | G_IO_ERROR_HOST_NOT_FOUND
+                | G_IO_ERROR_PARTIAL_INPUT
+                | G_IO_ERROR_HOST_UNREACHABLE
+                | G_IO_ERROR_NETWORK_UNREACHABLE
+                | G_IO_ERROR_CONNECTION_REFUSED
+                | G_IO_ERROR_PROXY_FAILED
+                | G_IO_ERROR_BROKEN_PIPE
+                | G_IO_ERROR_NOT_CONNECTED
+        ),
+        LINUX_GIO_RESOLVER_ERROR_DOMAIN => matches!(
+            error_code,
+            G_RESOLVER_ERROR_NOT_FOUND
+                | G_RESOLVER_ERROR_TEMPORARY_FAILURE
+                | G_RESOLVER_ERROR_INTERNAL
+        ),
+        LINUX_GIO_TLS_ERROR_DOMAIN => matches!(
+            error_code,
+            G_TLS_ERROR_UNAVAILABLE
+                | G_TLS_ERROR_MISC
+                | G_TLS_ERROR_BAD_CERTIFICATE
+                | G_TLS_ERROR_NOT_TLS
+                | G_TLS_ERROR_HANDSHAKE
+                | G_TLS_ERROR_EOF
+                | G_TLS_ERROR_INAPPROPRIATE_FALLBACK
+        ),
+        _ => false,
+    }
+}
+
 #[cfg(any(desktop, target_os = "ios"))]
 pub fn finish_native_creation(window: &tauri::WebviewWindow) {
     #[cfg(desktop)]
@@ -1451,9 +1548,9 @@ mod platform {
 mod platform {
     use std::{cell::RefCell, rc::Rc};
 
-    use webkit2gtk::{glib, NetworkError, WebView, WebViewExt};
+    use webkit2gtk::{glib, WebView, WebViewExt};
 
-    use super::{handle_process_terminated, recovery_url, CrashRecoveryAction};
+    use super::{handle_process_terminated, linux_recovers, recovery_url, CrashRecoveryAction};
 
     pub fn attach(platform: tauri::webview::PlatformWebview) -> Result<(), String> {
         let webview = platform.inner();
@@ -1464,7 +1561,7 @@ mod platform {
                 generic_tls_owner.borrow_mut().take();
                 return true;
             }
-            if !error.matches(NetworkError::Failed) && !error.matches(NetworkError::Transport) {
+            if !linux_error_recovers(error) {
                 return false;
             }
             show_recovery(webview, failing_uri)
@@ -1496,6 +1593,13 @@ mod platform {
         Ok(())
     }
 
+    fn linux_error_recovers(error: &glib::Error) -> bool {
+        let domain = error.domain().as_str().as_str();
+        let stash = glib::translate::ToGlibPtr::<*const glib::ffi::GError>::to_glib_none(error);
+        let code = unsafe { (*stash.0).code };
+        linux_recovers(domain, code)
+    }
+
     fn show_recovery(webview: &WebView, target: &str) -> bool {
         let Some(recovery) = recovery_url(target) else {
             return false;
@@ -1503,6 +1607,71 @@ mod platform {
         webview.stop_loading();
         webview.load_uri(recovery.as_str());
         true
+    }
+
+    #[cfg(test)]
+    mod linux_error_tests {
+        use webkit2gtk::{gio, glib, NetworkError, PolicyError};
+
+        use super::linux_error_recovers;
+
+        #[test]
+        fn glib_error_dispatch_matches_typed_webkit_and_gio_domains() {
+            for error in [
+                glib::Error::new(NetworkError::Transport, "transport"),
+                glib::Error::new(NetworkError::Failed, "failed"),
+                glib::Error::new(gio::IOErrorEnum::Closed, "closed"),
+                glib::Error::new(gio::IOErrorEnum::TimedOut, "timed out"),
+                glib::Error::new(gio::IOErrorEnum::HostNotFound, "host not found"),
+                glib::Error::new(gio::IOErrorEnum::PartialInput, "partial input"),
+                glib::Error::new(gio::IOErrorEnum::HostUnreachable, "host unreachable"),
+                glib::Error::new(gio::IOErrorEnum::NetworkUnreachable, "network unreachable"),
+                glib::Error::new(gio::IOErrorEnum::ConnectionRefused, "connection refused"),
+                glib::Error::new(gio::IOErrorEnum::ProxyFailed, "proxy failed"),
+                glib::Error::new(gio::IOErrorEnum::BrokenPipe, "broken pipe"),
+                glib::Error::new(gio::IOErrorEnum::NotConnected, "not connected"),
+                glib::Error::new(gio::ResolverError::NotFound, "dns not found"),
+                glib::Error::new(gio::ResolverError::TemporaryFailure, "dns temporary"),
+                glib::Error::new(gio::ResolverError::Internal, "dns internal"),
+                glib::Error::new(gio::TlsError::Unavailable, "tls unavailable"),
+                glib::Error::new(gio::TlsError::Misc, "tls misc"),
+                glib::Error::new(gio::TlsError::BadCertificate, "bad cert"),
+                glib::Error::new(gio::TlsError::NotTls, "not tls"),
+                glib::Error::new(gio::TlsError::Handshake, "tls handshake"),
+                glib::Error::new(gio::TlsError::Eof, "tls eof"),
+                glib::Error::new(gio::TlsError::InappropriateFallback, "tls fallback"),
+            ] {
+                assert!(
+                    linux_error_recovers(&error),
+                    "expected recovery for {error:?}"
+                );
+            }
+
+            for error in [
+                glib::Error::new(NetworkError::Cancelled, "cancelled"),
+                glib::Error::new(NetworkError::UnknownProtocol, "unknown protocol"),
+                glib::Error::new(NetworkError::FileDoesNotExist, "missing file"),
+                glib::Error::new(PolicyError::Failed, "policy failed"),
+                glib::Error::new(PolicyError::CannotShowMimeType, "mime"),
+                glib::Error::new(PolicyError::CannotShowUri, "uri"),
+                glib::Error::new(PolicyError::FrameLoadInterruptedByPolicyChange, "policy"),
+                glib::Error::new(PolicyError::CannotUseRestrictedPort, "port"),
+                glib::Error::new(gio::IOErrorEnum::Failed, "generic io"),
+                glib::Error::new(gio::IOErrorEnum::NotFound, "not found"),
+                glib::Error::new(gio::IOErrorEnum::PermissionDenied, "permission denied"),
+                glib::Error::new(gio::IOErrorEnum::Cancelled, "gio cancelled"),
+                glib::Error::new(gio::IOErrorEnum::FailedHandled, "handled"),
+                glib::Error::new(gio::IOErrorEnum::ProxyAuthFailed, "proxy auth failed"),
+                glib::Error::new(gio::IOErrorEnum::ProxyNeedAuth, "proxy need auth"),
+                glib::Error::new(gio::IOErrorEnum::ProxyNotAllowed, "proxy not allowed"),
+                glib::Error::new(gio::TlsError::CertificateRequired, "client cert required"),
+            ] {
+                assert!(
+                    !linux_error_recovers(&error),
+                    "must not recover for {error:?}"
+                );
+            }
+        }
     }
 }
 
@@ -1897,6 +2066,88 @@ mod tests {
         }
         for code in [0, 8, 14, 15, 16, 17, 18] {
             assert!(!windows_recovers(code));
+        }
+
+        for (domain, code) in [
+            (LINUX_WEBKIT_NETWORK_ERROR_DOMAIN, WEBKIT_NETWORK_ERROR_TRANSPORT),
+            (LINUX_WEBKIT_NETWORK_ERROR_DOMAIN, WEBKIT_NETWORK_ERROR_FAILED),
+            (LINUX_GIO_ERROR_DOMAIN, G_IO_ERROR_CLOSED),
+            (LINUX_GIO_ERROR_DOMAIN, G_IO_ERROR_TIMED_OUT),
+            (LINUX_GIO_ERROR_DOMAIN, G_IO_ERROR_HOST_NOT_FOUND),
+            (LINUX_GIO_ERROR_DOMAIN, G_IO_ERROR_PARTIAL_INPUT),
+            (LINUX_GIO_ERROR_DOMAIN, G_IO_ERROR_HOST_UNREACHABLE),
+            (LINUX_GIO_ERROR_DOMAIN, G_IO_ERROR_NETWORK_UNREACHABLE),
+            (LINUX_GIO_ERROR_DOMAIN, G_IO_ERROR_CONNECTION_REFUSED),
+            (LINUX_GIO_ERROR_DOMAIN, G_IO_ERROR_PROXY_FAILED),
+            (LINUX_GIO_ERROR_DOMAIN, G_IO_ERROR_BROKEN_PIPE),
+            (LINUX_GIO_ERROR_DOMAIN, G_IO_ERROR_NOT_CONNECTED),
+            (LINUX_GIO_RESOLVER_ERROR_DOMAIN, G_RESOLVER_ERROR_NOT_FOUND),
+            (
+                LINUX_GIO_RESOLVER_ERROR_DOMAIN,
+                G_RESOLVER_ERROR_TEMPORARY_FAILURE,
+            ),
+            (LINUX_GIO_RESOLVER_ERROR_DOMAIN, G_RESOLVER_ERROR_INTERNAL),
+            (LINUX_GIO_TLS_ERROR_DOMAIN, G_TLS_ERROR_UNAVAILABLE),
+            (LINUX_GIO_TLS_ERROR_DOMAIN, G_TLS_ERROR_MISC),
+            (LINUX_GIO_TLS_ERROR_DOMAIN, G_TLS_ERROR_BAD_CERTIFICATE),
+            (LINUX_GIO_TLS_ERROR_DOMAIN, G_TLS_ERROR_NOT_TLS),
+            (LINUX_GIO_TLS_ERROR_DOMAIN, G_TLS_ERROR_HANDSHAKE),
+            (LINUX_GIO_TLS_ERROR_DOMAIN, G_TLS_ERROR_EOF),
+            (
+                LINUX_GIO_TLS_ERROR_DOMAIN,
+                G_TLS_ERROR_INAPPROPRIATE_FALLBACK,
+            ),
+        ] {
+            assert!(
+                linux_recovers(domain, code),
+                "expected Linux recovery for ({domain}, {code})"
+            );
+        }
+
+        for (domain, code) in [
+            (LINUX_WEBKIT_NETWORK_ERROR_DOMAIN, 301),
+            (LINUX_WEBKIT_NETWORK_ERROR_DOMAIN, 302),
+            (LINUX_WEBKIT_NETWORK_ERROR_DOMAIN, 303),
+            (LINUX_WEBKIT_NETWORK_ERROR_DOMAIN, 304),
+            ("WebKitPolicyError", 100),
+            ("WebKitPolicyError", 101),
+            ("WebKitPolicyError", 102),
+            ("WebKitPolicyError", 103),
+            ("WebKitPolicyError", 199),
+            ("WebKitPluginError", 200),
+            ("WebKitDownloadError", 400),
+            (LINUX_GIO_ERROR_DOMAIN, 0),
+            (LINUX_GIO_ERROR_DOMAIN, 1),
+            (LINUX_GIO_ERROR_DOMAIN, 14),
+            (LINUX_GIO_ERROR_DOMAIN, 19),
+            (LINUX_GIO_ERROR_DOMAIN, 27),
+            (LINUX_GIO_ERROR_DOMAIN, 30),
+            (LINUX_GIO_ERROR_DOMAIN, 35),
+            (LINUX_GIO_ERROR_DOMAIN, 41),
+            (LINUX_GIO_ERROR_DOMAIN, 42),
+            (LINUX_GIO_ERROR_DOMAIN, 43),
+            (LINUX_GIO_ERROR_DOMAIN, 46),
+            (LINUX_GIO_ERROR_DOMAIN, 47),
+            (LINUX_GIO_RESOLVER_ERROR_DOMAIN, 3),
+            (LINUX_GIO_TLS_ERROR_DOMAIN, 5),
+            (LINUX_GIO_TLS_ERROR_DOMAIN, 8),
+            ("soup-session-error-quark", 0),
+            ("soup-session-error-quark", 1),
+            ("soup-session-error-quark", 2),
+            ("soup-session-error-quark", 3),
+            ("soup-session-error-quark", 4),
+            ("soup-session-error-quark", 5),
+            ("soup-session-error-quark", 6),
+            ("soup-http-error-quark", 401),
+            ("soup-http-error-quark", 403),
+            ("soup-http-error-quark", 404),
+            ("soup-http-error-quark", 500),
+            ("unknown-domain", 0),
+        ] {
+            assert!(
+                !linux_recovers(domain, code),
+                "must not recover on Linux for ({domain}, {code})"
+            );
         }
     }
 
