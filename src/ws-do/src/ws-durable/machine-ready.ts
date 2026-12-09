@@ -1,6 +1,7 @@
 import { publishMachinePresence } from "./machine-presence"
 import { IM_CONNECTOR_CAPABILITY, PII_CAPABILITY } from "@alook/shared"
 import {
+  COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS,
   CONTROL_HEARTBEAT_CAPABILITY,
   MACHINE_STOP_CAPABILITY,
   MACHINE_REFRESH_CAPABILITY,
@@ -24,7 +25,12 @@ import type {
   CommunityMachineIdentity,
   WsDurableContext,
 } from "./internal"
-import { scheduleHeartbeatAlarm } from "./machine-lifecycle"
+import {
+  clearLocalMachineLifecycle,
+  hasLiveMachineSocket,
+  markIdentityOffline,
+  scheduleHeartbeatAlarm,
+} from "./machine-lifecycle"
 import { broadcastToAudience } from "./presence-typing"
 import { prepareQuotaReplace } from "./provider-telemetry-persistence"
 
@@ -39,6 +45,52 @@ function canonicalRuntimes(list: CommunityMachineRuntime[]): string {
       ...(runtime.reasoning !== undefined ? { reasoning: runtime.reasoning } : {}),
     }))
   )
+}
+
+async function isReadyEpochStillLive(
+  context: WsDurableContext,
+  identity: CommunityMachineIdentity,
+): Promise<boolean> {
+  if (!hasLiveMachineSocket(context, identity.userId, identity.machineId)) return false
+  const currentIdentity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
+  return (
+    currentIdentity !== undefined &&
+    currentIdentity.userId === identity.userId &&
+    currentIdentity.machineId === identity.machineId &&
+    currentIdentity.credentialHash === identity.credentialHash
+  )
+}
+
+async function recoverClosedReady(
+  context: WsDurableContext,
+  identity: CommunityMachineIdentity,
+): Promise<void> {
+  const currentIdentity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
+  if (
+    currentIdentity &&
+    (currentIdentity.userId !== identity.userId ||
+      currentIdentity.machineId !== identity.machineId ||
+      currentIdentity.credentialHash !== identity.credentialHash)
+  ) {
+    return
+  }
+  try {
+    const flipped = await markIdentityOffline(context, identity, "close")
+    if (!flipped && !hasLiveMachineSocket(context, identity.userId, identity.machineId)) {
+      await clearLocalMachineLifecycle(context)
+    }
+    await scheduleHeartbeatAlarm(context)
+  } catch (err) {
+    context.log.warn("session close recovery after ready failed", {
+      machineId: identity.machineId,
+      err: err instanceof Error ? err : new Error(String(err)),
+    })
+    if (!hasLiveMachineSocket(context, identity.userId, identity.machineId)) {
+      await context.ctx.storage.put(IDENTITY_KEY, identity)
+      await context.ctx.storage.setAlarm(Date.now() + COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS)
+    }
+    await scheduleHeartbeatAlarm(context)
+  }
 }
 
 async function summaryWithOverlay(
@@ -145,6 +197,10 @@ export async function handleReadyFrame(
       try { ws.close(1008, "Credential no longer current") } catch { }
       return true
     }
+    if (!(await isReadyEpochStillLive(context, identity))) {
+      await recoverClosedReady(context, identity)
+      return true
+    }
     const { machine, priorAvailableRuntimes, priorDaemonVersion, priorStatus } = result
     if (timeZone) {
       context.telemetryCache?.updateMachineTimeZone(identity.machineId, timeZone)
@@ -203,6 +259,11 @@ export async function handleReadyFrame(
     )
 
     const summary = await summaryWithOverlay(context, machine)
+
+    if (!(await isReadyEpochStillLive(context, identity))) {
+      await recoverClosedReady(context, identity)
+      return true
+    }
 
     await context.ctx.storage.put<CommunityMachineHandle>(HANDLE_KEY, {
       userId: identity.userId,

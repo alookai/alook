@@ -178,7 +178,7 @@ describe("WebSocketDurableObject", () => {
       // ready and `last_seen_at` would never refresh. This test drives the exact
       // shape the daemon emits.
       it("accepts a flat daemon-shaped ready frame and calls upsertMachineByMachineId", async () => {
-        const { durable, store } = createMachineDO()
+        const { durable, getWebSockets } = createMachineDO()
         mockUpsertMachineByMachineId.mockResolvedValue({
           machine: {
             id: "cm_1",
@@ -193,6 +193,7 @@ describe("WebSocketDurableObject", () => {
         })
 
         const ws = createMachineSocket()
+        getWebSockets.mockReturnValue([ws])
 
         // The wire frame the daemon actually sends — see WsControlChannel.reportReady.
         const frame = JSON.stringify({
@@ -240,7 +241,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("replaces an older catalog with an honestly absent current snapshot", async () => {
-        const { durable, store } = createMachineDO()
+        const { durable, getWebSockets } = createMachineDO()
         mockUpsertMachineByMachineId.mockResolvedValue({
           machine: { id: "cm_1", availableRuntimes: [{ id: "codex" }], status: "online" },
           priorAvailableRuntimes: [{
@@ -253,6 +254,7 @@ describe("WebSocketDurableObject", () => {
           priorStatus: "online",
         })
         const ws = createMachineSocket()
+        getWebSockets.mockReturnValue([ws])
 
         await durable.webSocketMessage(ws as any, JSON.stringify({
           type: "ready",
@@ -298,6 +300,8 @@ describe("WebSocketDurableObject", () => {
           userId: "u_1",
           authenticated: true,
         })
+        first.getWebSockets.mockReturnValue([socketA])
+        second.getWebSockets.mockReturnValue([socketB])
         const frame = (modelId: string) => JSON.stringify({
           type: "ready",
           capabilities: ["control-heartbeat-v1"],
@@ -324,7 +328,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("persists only valid quotas for backends present in the accepted runtime report", async () => {
-        const { durable, store, storage, env } = createDO()
+        const { durable, store, storage, env, getWebSockets } = createDO()
         const sqlite = quotaSqlite(env.DB)
         try {
           store.set("community-machine-identity", {
@@ -336,6 +340,7 @@ describe("WebSocketDurableObject", () => {
           })
           const ws = createMockWebSocket()
           ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
+          getWebSockets.mockReturnValue([ws])
 
           await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
             type: "ready",
@@ -387,7 +392,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("persists all four backend quotas through ready into final rows", async () => {
-        const { durable, store, storage, env } = createDO()
+        const { durable, store, storage, env, getWebSockets } = createDO()
         const sqlite = quotaSqlite(env.DB)
         try {
           store.set("community-machine-identity", {
@@ -399,6 +404,7 @@ describe("WebSocketDurableObject", () => {
           })
           const ws = createMockWebSocket()
           ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
+          getWebSockets.mockReturnValue([ws])
           const providerQuotas = [
             availableQuota("claude", "C".repeat(22), 10),
             availableQuota("codex-cli", "D".repeat(22), 20),
@@ -438,7 +444,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("persists agy quota while ignoring unsupported legacy antigravity and codex quotas without dropping valid peer quotas", async () => {
-        const { durable, store, env } = createDO()
+        const { durable, store, env, getWebSockets } = createDO()
         const sqlite = quotaSqlite(env.DB)
         try {
           store.set("community-machine-identity", {
@@ -450,6 +456,7 @@ describe("WebSocketDurableObject", () => {
           })
           const ws = createMockWebSocket()
           ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
+          getWebSockets.mockReturnValue([ws])
           const claudeQuota = availableQuota("claude", "C".repeat(22), 25)
           const agyQuota = availableQuota("agy", "D".repeat(22), 35)
           await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
@@ -518,7 +525,7 @@ describe("WebSocketDurableObject", () => {
           agentBackendId: "unknown", observation: availableQuota("claude", "E".repeat(22), 60).observation,
         }]],
       ])("preserves saved quotas and completes core ready for a %s optional quota list", async (_name, providerQuotas) => {
-        const { durable, store, storage, env } = createDO()
+        const { durable, store, storage, env, getWebSockets } = createDO()
         const sqlite = quotaSqlite(env.DB)
         try {
           store.set("community-machine-identity", {
@@ -530,6 +537,7 @@ describe("WebSocketDurableObject", () => {
           })
           const ws = createMockWebSocket()
           ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
+          getWebSockets.mockReturnValue([ws])
           const ready = { type: "ready", runtimeReport: [{ id: "codex-cli" }], capabilities: ["control-heartbeat-v1"], runningAgents: [] }
           await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
             ...ready, providerQuotas: [availableQuota("codex-cli", "C".repeat(22), 10)],
@@ -559,7 +567,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("continues core ready reconciliation when optional quota persistence fails", async () => {
-        const { durable, store, storage } = createMachineDO()
+        const { durable, storage, getWebSockets } = createMachineDO()
         mockUpsertMachineByMachineId.mockResolvedValue({
           machine: {
             id: "cm_1",
@@ -575,6 +583,7 @@ describe("WebSocketDurableObject", () => {
         })
         mockD1Batch.mockRejectedValueOnce(new Error("quota D1 unavailable"))
         const ws = createMachineSocket()
+        getWebSockets.mockReturnValue([ws])
 
         await durable.webSocketMessage(ws as any, JSON.stringify({
           type: "ready",
@@ -606,10 +615,11 @@ describe("WebSocketDurableObject", () => {
       })
 
       it.each([true, false])("retains the advertised machine Stop support=%s in the socket attachment", async (supported) => {
-        const { durable, store } = createDO()
+        const { durable, store, getWebSockets } = createDO()
         store.set("community-machine-identity", { userId: "u_1", machineId: "cm_1", credentialHash: "epoch" })
         const ws = createMockWebSocket()
         ws.serializeAttachment({ type: "community-machine", machineId: "cm_1", userId: "u_1", authenticated: true })
+        getWebSockets.mockReturnValue([ws])
         mockUpsertMachineByMachineId.mockResolvedValueOnce({
           machine: { id: "cm_1", hostname: "host", availableRuntimes: [], status: "online", lastSeenAt: "now" },
           priorLastSeenAt: "before", priorAvailableRuntimes: [], priorDaemonVersion: "0.1.0", priorStatus: "online",
@@ -626,8 +636,9 @@ describe("WebSocketDurableObject", () => {
         ["heartbeat-capable ready", ["control-heartbeat-v1"], true],
       ] as const)("capability-gates the app heartbeat lease for %s", async (_name, capabilities, expected) => {
         vi.spyOn(Date, "now").mockReturnValue(9_000_000)
-        const { durable, store } = createMachineDO({ credentialHash: "hash" })
+        const { durable, getWebSockets } = createMachineDO({ credentialHash: "hash" })
         const ws = createMachineSocket()
+        getWebSockets.mockReturnValue([ws])
         if (expected) {
           mockUpsertMachineByMachineId.mockResolvedValueOnce({
             machine: {
@@ -708,7 +719,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("a ready frame whose runningAgents disagrees with persisted state fans out community:status.update for each cleared bot", async () => {
-        const { durable, store } = createMachineDO()
+        const { durable, getWebSockets } = createMachineDO()
         mockUpsertMachineByMachineId.mockResolvedValue({
           machine: {
             id: "cm_1",
@@ -728,6 +739,7 @@ describe("WebSocketDurableObject", () => {
         mockGetFriendUserIds.mockResolvedValue(["viewer-1"])
 
         const ws = createMachineSocket()
+        getWebSockets.mockReturnValue([ws])
 
         const frame = JSON.stringify({
           type: "ready",
@@ -750,7 +762,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("emits no status.update fan-out when reconciliation finds no changes", async () => {
-        const { durable, store } = createMachineDO()
+        const { durable, getWebSockets } = createMachineDO()
         mockUpsertMachineByMachineId.mockResolvedValue({
           machine: {
             id: "cm_1",
@@ -766,6 +778,7 @@ describe("WebSocketDurableObject", () => {
         mockReconcileBotActivityFromRunningAgents.mockResolvedValue([])
 
         const ws = createMachineSocket()
+        getWebSockets.mockReturnValue([ws])
 
         const frame = JSON.stringify({
           type: "ready",
@@ -934,7 +947,7 @@ describe("WebSocketDurableObject", () => {
         ["0.1.62", "0.1.63", true],
         ["0.1.63", "0.1.63", true],
       ] as const)("publishes one full online machine on ready %s to %s, owner failure=%s", async (priorDaemonVersion, daemonVersion, ownerFailure) => {
-        const { durable, store, storage } = createDO()
+        const { durable, store, storage, getWebSockets } = createDO()
         seedIdentity(store)
         const machine = { id: "cm_1", hostname: "host", daemonVersion, availableRuntimes: [], status: "online", lastSeenAt: "2026-11-02T00:00:00.000Z" }
         mockUpsertMachineByMachineId.mockResolvedValue({ machine, priorAvailableRuntimes: [], priorDaemonVersion, priorStatus: "offline" })
@@ -944,6 +957,7 @@ describe("WebSocketDurableObject", () => {
 
         const frame = JSON.stringify({ type: "ready", runtimeReport: [], capabilities: ["control-heartbeat-v1"], runningAgents: [], daemonVersion })
         const ws = machineWs()
+        getWebSockets.mockReturnValue([ws])
         await durable.webSocketMessage(ws as WebSocket, frame)
         const bodies = await Promise.all(mockStubFetch.mock.calls.map(async ([request]) => await (request as Request).clone().json() as { type: string; machine?: { id: string; status: string; daemonVersion: string }; userId?: string; online?: boolean }))
         const machineEvents = bodies.filter(body => body.type.startsWith("community:machine."))
@@ -957,18 +971,21 @@ describe("WebSocketDurableObject", () => {
         mockStubFetch.mockClear()
         mockListBotsForMachine.mockClear()
         mockUpsertMachineByMachineId.mockResolvedValue({ machine, priorAvailableRuntimes: [], priorDaemonVersion: daemonVersion, priorStatus: "online" })
-        await durable.webSocketMessage(machineWs() as WebSocket, frame)
+        const secondWs = machineWs()
+        getWebSockets.mockReturnValue([secondWs])
+        await durable.webSocketMessage(secondWs as WebSocket, frame)
         expect(mockStubFetch).not.toHaveBeenCalled()
         expect(mockListBotsForMachine).not.toHaveBeenCalled()
       })
 
       it("keeps the complete owner publication and heartbeat when bound-bot lookup fails", async () => {
-        const { durable, store, storage } = createDO()
+        const { durable, store, storage, getWebSockets } = createDO()
         seedIdentity(store)
         const machine = { id: "cm_1", hostname: "host", daemonVersion: "0.1.63", availableRuntimes: [], status: "online", lastSeenAt: "2026-11-02T00:00:00.000Z" }
         mockUpsertMachineByMachineId.mockResolvedValue({ machine, priorAvailableRuntimes: [], priorDaemonVersion: "0.1.62", priorStatus: "offline" })
         mockListBotsForMachine.mockRejectedValueOnce(new Error("D1 unavailable"))
         const ws = machineWs()
+        getWebSockets.mockReturnValue([ws])
 
         await durable.webSocketMessage(ws as WebSocket, JSON.stringify({
           type: "ready", runtimeReport: [], capabilities: ["control-heartbeat-v1"], runningAgents: [], daemonVersion: "0.1.63",
@@ -984,7 +1001,7 @@ describe("WebSocketDurableObject", () => {
       })
 
       it("emits machine.updated for status or lastError drift and emits nothing for steady metadata", async () => {
-        const { durable, store } = createDO()
+        const { durable, store, getWebSockets } = createDO()
         seedIdentity(store)
         const baseMachine = {
           id: "cm_1",
@@ -1007,7 +1024,9 @@ describe("WebSocketDurableObject", () => {
           capabilities: ["control-heartbeat-v1"],
           runningAgents: [],
         })
-        await durable.webSocketMessage(machineWs() as any, driftFrame)
+        const ws = machineWs()
+        getWebSockets.mockReturnValue([ws])
+        await durable.webSocketMessage(ws as any, driftFrame)
 
         const driftBodies = await Promise.all(
           mockStubFetch.mock.calls.map((call: any[]) => (call[0] as Request).clone().json() as Promise<any>),
@@ -1025,13 +1044,13 @@ describe("WebSocketDurableObject", () => {
           priorStatus: "online",
         })
 
-        await durable.webSocketMessage(machineWs() as any, driftFrame)
+        await durable.webSocketMessage(ws as any, driftFrame)
 
         expect(mockStubFetch).not.toHaveBeenCalled()
       })
 
       it("emits machine.updated when daemonVersion alone changes", async () => {
-        const { durable, store } = createDO()
+        const { durable, store, getWebSockets } = createDO()
         seedIdentity(store)
         mockUpsertMachineByMachineId.mockResolvedValue({
           machine: {
@@ -1048,8 +1067,10 @@ describe("WebSocketDurableObject", () => {
           priorStatus: "online",
         })
 
+        const ws = machineWs()
+        getWebSockets.mockReturnValue([ws])
         await durable.webSocketMessage(
-          machineWs() as any,
+          ws as any,
           JSON.stringify({
             type: "ready",
             runtimeReport: [],

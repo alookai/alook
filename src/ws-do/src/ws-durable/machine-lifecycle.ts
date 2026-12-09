@@ -44,6 +44,21 @@ function authenticatedMachineSockets(context: WsDurableContext): WebSocket[] {
   })
 }
 
+export function hasLiveMachineSocket(
+  context: WsDurableContext,
+  userId: string,
+  machineId: string,
+  excludeSockets?: WebSocket | ReadonlySet<WebSocket>,
+): boolean {
+  return authenticatedMachineSockets(context).some((socket) => {
+    if (excludeSockets instanceof Set ? excludeSockets.has(socket) : socket === excludeSockets) {
+      return false
+    }
+    const state = socket.deserializeAttachment() as CommunityMachineConnectionState
+    return state.userId === userId && state.machineId === machineId
+  })
+}
+
 export async function scheduleHeartbeatAlarm(context: WsDurableContext): Promise<void> {
   const now = Date.now()
   const hint = await context.ctx.storage.get<DiagnosticAlarmHint>(DIAGNOSTIC_ALARM_HINT_KEY)
@@ -124,7 +139,7 @@ export function handleDiagnosticCommandAck(
   return true
 }
 
-async function clearLocalMachineLifecycle(
+export async function clearLocalMachineLifecycle(
   context: WsDurableContext,
   options?: { readonly clearCaches?: boolean; readonly deleteIdentity?: boolean },
 ): Promise<void> {
@@ -138,10 +153,11 @@ async function clearLocalMachineLifecycle(
   }
 }
 
-async function markIdentityOffline(
+export async function markIdentityOffline(
   context: WsDurableContext,
   identity: CommunityMachineIdentity,
   cause: "close" | "expire",
+  excludeSockets?: WebSocket | ReadonlySet<WebSocket>,
 ): Promise<boolean> {
   const db = createDb(context.env.DB)
   const result = await queries.communityMachineSession.transitionMachineSessionEpoch(db, {
@@ -155,7 +171,9 @@ async function markIdentityOffline(
     status: "offline",
     lastSeenAt: result.machine.lastSeenAt ?? new Date().toISOString(),
   }).catch(() => { })
-  await clearLocalMachineLifecycle(context, { clearCaches: true })
+  if (!hasLiveMachineSocket(context, identity.userId, identity.machineId, excludeSockets)) {
+    await clearLocalMachineLifecycle(context, { clearCaches: true })
+  }
   return true
 }
 
@@ -196,21 +214,25 @@ export async function handleCommunityMachineClose(
   context.log.debug("community machine websocket closed", { machineId: state.machineId, userId: state.userId })
   const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
   if (!identity) {
+    if (
+      !hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket) &&
+      (await context.ctx.storage.get(HANDLE_KEY)) !== undefined
+    ) {
+      await clearLocalMachineLifecycle(context, { deleteIdentity: false })
+    }
     await scheduleHeartbeatAlarm(context)
     return
   }
-  const replacementIsLive = authenticatedMachineSockets(context).some((socket) => {
-    if (socket === closingSocket) return false
-    const candidate = socket.deserializeAttachment() as CommunityMachineConnectionState
-    return candidate.userId === state.userId && candidate.machineId === state.machineId
-  })
-  if (replacementIsLive) return
+  if (hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket)) return
   try {
-    const flipped = await markIdentityOffline(context, identity, "close")
+    const flipped = await markIdentityOffline(context, identity, "close", closingSocket)
     if (!flipped) {
       // The guarded row belongs to a newer credential (or is already
-      // offline), so this close is terminal for the old DO identity.
-      await clearLocalMachineLifecycle(context)
+      // offline), so this close is terminal for the old DO identity unless a
+      // replacement socket connected while the D1 transition was in flight.
+      if (!hasLiveMachineSocket(context, state.userId, state.machineId, closingSocket)) {
+        await clearLocalMachineLifecycle(context)
+      }
       return
     }
   } catch (err) {
@@ -232,6 +254,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
     presenceRenewedAt?: number
   }> = []
   let expiredMachineSocket = false
+  const expiredSockets = new Set<WebSocket>()
   let earliestReadyDeadline: number | null = null
   for (const ws of authenticatedMachineSockets(context)) {
     const state = ws.deserializeAttachment() as CommunityMachineConnectionState
@@ -248,12 +271,14 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
         continue
       }
       expiredMachineSocket = true
+      expiredSockets.add(ws)
       try { ws.close(1008, "Daemon upgrade required") } catch { }
       continue
     }
     const lastAckAt = state.lastHeartbeatAckAt ?? 0
     if (now - lastAckAt >= COMMUNITY_MACHINE_OFFLINE_THRESHOLD_MS) {
       expiredMachineSocket = true
+      expiredSockets.add(ws)
       try { ws.close(1011, "Heartbeat lease expired") } catch { }
       continue
     }
@@ -285,6 +310,7 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
             for (const ws of authenticatedMachineSockets(context)) {
               const state = ws.deserializeAttachment() as CommunityMachineConnectionState
               if (state.userId === machine.userId && state.machineId === machine.machineId) {
+                expiredSockets.add(ws)
                 try { ws.close(1008, "Credential no longer current") } catch { }
               }
             }
@@ -345,8 +371,8 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
   const identity = await context.ctx.storage.get<CommunityMachineIdentity>(IDENTITY_KEY)
   if (expiredMachineSocket && identity) {
     try {
-      const flipped = await markIdentityOffline(context, identity, "expire")
-      if (!flipped) {
+      const flipped = await markIdentityOffline(context, identity, "expire", expiredSockets)
+      if (!flipped && !hasLiveMachineSocket(context, identity.userId, identity.machineId, expiredSockets)) {
         // A guarded no-op means this credential no longer owns the D1 row
         // (or another actor already won the offline transition). Forget only
         // this DO's stale lifecycle state; do not broadcast over the current
@@ -361,15 +387,25 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
     await scheduleHeartbeatAlarm(context)
     return
   }
-  if (!stored) {
+  const handle = stored ?? (identity ? { userId: identity.userId, machineId: identity.machineId } : undefined)
+  if (!handle) {
     await scheduleHeartbeatAlarm(context)
     return
   }
 
   const db = createDb(context.env.DB)
-  const machine = await queries.communityMachine.getMachineByIdForUser(db, stored.userId, stored.machineId)
+  let machine: Awaited<ReturnType<typeof queries.communityMachine.getMachineByIdForUser>>
+  try {
+    machine = await queries.communityMachine.getMachineByIdForUser(db, handle.userId, handle.machineId)
+  } catch (err) {
+    context.log.warn("stale session lookup failed", { err: String(err) })
+    await context.ctx.storage.setAlarm(now + COMMUNITY_MACHINE_HEARTBEAT_MS)
+    return
+  }
   if (!machine) {
-    await clearLocalMachineLifecycle(context)
+    if (!hasLiveMachineSocket(context, handle.userId, handle.machineId)) {
+      await clearLocalMachineLifecycle(context)
+    }
     await scheduleHeartbeatAlarm(context)
     return
   }
@@ -389,17 +425,19 @@ export async function handleMachineAlarm(context: WsDurableContext): Promise<voi
       // observation is stale, drop the local lifecycle record even when the
       // guarded flip was already won elsewhere. A thrown update is transient
       // and retains the identity for the retry path above.
-      if (!flipped) {
+      if (!flipped && !hasLiveMachineSocket(context, identity.userId, identity.machineId)) {
         await clearLocalMachineLifecycle(context)
       }
     } else {
-      await publishMachinePresence(context, stored.userId, {
+      await publishMachinePresence(context, handle.userId, {
         type: WS_EVENTS.MACHINE_STATUS,
-        machineId: stored.machineId,
+        machineId: handle.machineId,
         status: "offline",
         lastSeenAt: machine.lastSeenAt ?? new Date().toISOString(),
       }).catch(() => { })
-      await clearLocalMachineLifecycle(context, { deleteIdentity: false })
+      if (!hasLiveMachineSocket(context, handle.userId, handle.machineId)) {
+        await clearLocalMachineLifecycle(context, { deleteIdentity: false })
+      }
     }
     await scheduleHeartbeatAlarm(context)
     return
