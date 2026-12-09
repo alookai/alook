@@ -170,7 +170,7 @@ describe("sendMessageDeliveryBatch", () => {
     expect(bindingFetch).not.toHaveBeenCalled()
   })
 
-  it("chunks 1,000 targets into 400-user chunks with bounded concurrency without dropping or duplicating a target", async () => {
+  it("chunks 1,000 targets into 50-user chunks with bounded concurrency (6) without dropping or duplicating a target", async () => {
     const ids = Array.from({ length: 1_000 }, (_, index) => `user-${index}`)
     let active = 0
     let maxActive = 0
@@ -191,19 +191,91 @@ describe("sendMessageDeliveryBatch", () => {
       parentProjectionUserIds: undefined,
     }))
 
-    expect(bindingFetch).toHaveBeenCalledTimes(3)
-    expect(maxActive).toBeLessThanOrEqual(3)
+    expect(bindingFetch).toHaveBeenCalledTimes(20)
+    expect(maxActive).toBeLessThanOrEqual(6)
+    expect(maxActive).toBe(6)
     const delivered = bindingFetch.mock.calls.flatMap((_, index) => requestBatch(index).contentUserIds)
     expect(delivered).toEqual(ids)
-    expect(bindingFetch.mock.calls.map((_, index) => requestBatch(index).contentUserIds.length)).toEqual([400, 400, 200])
+    expect(bindingFetch.mock.calls.map((_, index) => requestBatch(index).contentUserIds.length))
+      .toEqual(Array.from({ length: 20 }, () => 50))
   })
 
-  it("splits fewer than 400 targets when repeated escaped ids exceed the byte cap", async () => {
+  it("shards 300 targets into 6x50 concurrent chunks with identical operationId and isolated 207 retries", async () => {
+    const ids = Array.from({ length: 300 }, (_, index) => `user-${index}`)
+    let active = 0
+    let maxActive = 0
+    let retriedChunkOnce = false
+    const gates = Array.from({ length: 6 }, () => {
+      let release!: () => void
+      const promise = new Promise<void>((resolve) => { release = resolve })
+      return { promise, release }
+    })
+    let initialChunkIndex = 0
+
+    bindingFetch.mockImplementation(async (_url: unknown, init: unknown) => {
+      const parsed = JSON.parse((init as RequestInit).body as string) as MessageDeliveryBatch
+      const isInitial = parsed.contentUserIds.length === 50
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      try {
+        if (isInitial) {
+          const gate = gates[initialChunkIndex++]
+          if (initialChunkIndex === 6) {
+            for (const g of gates) g.release()
+          }
+          if (gate) await gate.promise
+          if (!retriedChunkOnce && parsed.contentUserIds.includes("user-75")) {
+            retriedChunkOnce = true
+            return Response.json({ failedUserIds: ["user-75"] }, { status: 207 })
+          }
+        }
+        return Response.json({ failedUserIds: [] })
+      } finally {
+        active -= 1
+      }
+    })
+
+    await sendMessageDeliveryBatch(batch({
+      contentUserIds: ids,
+      unreadPlainUserIds: ids.slice(1),
+      unreadMentionUserIds: [],
+      mentionUserIds: [],
+      joinedParticipantUserIds: undefined,
+      rosterRefreshUserId: undefined,
+      parentProjection: undefined,
+      parentProjectionUserIds: undefined,
+    }))
+
+    expect(maxActive).toBe(6)
+    expect(bindingFetch).toHaveBeenCalledTimes(7)
+    const initialCalls = bindingFetch.mock.calls
+      .map((_, index) => requestBatch(index))
+      .filter((item) => item.contentUserIds.length === 50)
+    const retryCalls = bindingFetch.mock.calls
+      .map((_, index) => requestBatch(index))
+      .filter((item) => item.contentUserIds.length !== 50)
+    expect(initialCalls).toHaveLength(6)
+    expect(initialCalls.flatMap((item) => item.contentUserIds)).toEqual(ids)
+    expect(retryCalls).toHaveLength(1)
+    expect(retryCalls[0]?.contentUserIds).toEqual(["user-75"])
+    expect(retryCalls[0]?.unreadPlainUserIds).toEqual(["user-75"])
+    expect(new Set(bindingFetch.mock.calls.map((_, index) => requestOperationId(index))))
+      .toEqual(new Set([await deriveCommunityDeliveryOperationId("message-1")]))
+  })
+
+  it("splits fewer than 50 targets when message + repeated escaped ids exceed the byte cap", async () => {
     const ids = Array.from(
-      { length: 300 },
+      { length: 40 },
       (_, index) => `u${index}-${String.fromCharCode(1).repeat(120)}`,
     )
     const oversized = batch({
+      messageEvent: {
+        ...batch().messageEvent,
+        message: {
+          ...batch().messageEvent.message,
+          content: "x".repeat(MESSAGE_DELIVERY_BODY_MAX_BYTES - 40_000),
+        },
+      },
       contentUserIds: ids,
       unreadPlainUserIds: [],
       unreadMentionUserIds: ids,
@@ -348,13 +420,13 @@ describe("sendMessageDeliveryBatch", () => {
     expect(globalFetch).not.toHaveBeenCalled()
   })
 
-  it("serializes a fitting 400-recipient batch once without binary-search probes", async () => {
-    const recipients = Array.from({ length: 400 }, (_, i) => `user_${String(i).padStart(4, "0")}`)
+  it("serializes a fitting 50-recipient chunk once without binary-search probes", async () => {
+    const recipients = Array.from({ length: 50 }, (_, i) => `user_${String(i).padStart(4, "0")}`)
     const stringifySpy = vi.spyOn(JSON, "stringify")
     try {
       await sendMessageDeliveryBatch(batch({
         contentUserIds: recipients,
-        unreadPlainUserIds: recipients.slice(1, 200),
+        unreadPlainUserIds: recipients.slice(1, 25),
         unreadMentionUserIds: [],
         mentionUserIds: [],
         joinedParticipantUserIds: undefined,

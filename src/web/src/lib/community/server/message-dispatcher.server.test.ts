@@ -1375,4 +1375,57 @@ describe("dispatchCommittedMessage", () => {
     expect(mockResolveUnreadNoticeChannel).toHaveBeenCalledTimes(1)
   })
 
+  it("reuses committed message, channel, attachments, clientNonce, and authorResourceProfile to skip redundant D1 reads", async () => {
+    await dispatchCommittedMessage({} as never, "msg_1")
+    const fallbackCall = mockSendMessageDeliveryBatch.mock.calls[0]!
+    vi.clearAllMocks()
+
+    let releaseAttention!: (rows: unknown[]) => void
+    mockListAttention.mockImplementationOnce(
+      () => new Promise((resolve) => { releaseAttention = resolve }),
+    )
+    mockResolveRecipients.mockResolvedValueOnce(["author_1"])
+
+    const authorResourceProfile = {
+      id: "author_1",
+      name: "Alice",
+      discriminator: "0042",
+      avatar: null,
+      avatarVersion: 0,
+    }
+    const work = dispatchCommittedMessage({} as never, "msg_1", {}, {
+      message: message as never,
+      channel: channel as never,
+      attachments: [],
+      clientNonce: "nonce_1",
+      authorResourceProfile,
+    })
+
+    await vi.waitFor(() => expect(mockResolveRecipients).toHaveBeenCalledTimes(1))
+    releaseAttention([])
+    await work
+
+    expect(mockGetMessage).not.toHaveBeenCalled()
+    expect(mockGetChannel).not.toHaveBeenCalled()
+    expect(mockListAttachments).not.toHaveBeenCalled()
+    expect(mockGetMessageClientNonceForDelivery).not.toHaveBeenCalled()
+    expect(mockGetResourceProfiles).not.toHaveBeenCalled()
+    expect(mockListAttention).toHaveBeenCalledTimes(1)
+    expect(mockSendMessageDeliveryBatch).toHaveBeenCalledTimes(1)
+    expect(mockSendMessageDeliveryBatch.mock.calls[0]).toEqual(fallbackCall)
+  })
+
+  it("falls back to D1 when committed context has mismatched message or channel IDs or omits fields", async () => {
+    await dispatchCommittedMessage({} as never, "msg_1", {}, {
+      message: { ...message, id: "other_msg" } as never,
+      channel: { ...channel, id: "other_channel" } as never,
+    })
+
+    expect(mockGetMessage).toHaveBeenCalledWith(expect.anything(), "msg_1")
+    expect(mockGetChannel).toHaveBeenCalledWith(expect.anything(), "c1")
+    expect(mockListAttachments).toHaveBeenCalledWith(expect.anything(), "msg_1")
+    expect(mockGetMessageClientNonceForDelivery).toHaveBeenCalledWith(expect.anything(), "msg_1")
+    expect(mockSendMessageDeliveryBatch).toHaveBeenCalledTimes(1)
+  })
+
 })
