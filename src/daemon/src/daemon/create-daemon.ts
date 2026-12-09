@@ -78,6 +78,8 @@ import { resolveLocalBridgePath } from "../credentials/local-paths.js";
 // Cold-start warmup backoff schedule (ms).
 const WARMUP_BACKOFF_MS = [250, 500, 1000, 2000, 4000] as const;
 const WARMUP_CEILING_MS = 30_000;
+const FOLLOW_HYDRATION_TIMEOUT_MS = 10_000;
+const FOLLOW_HYDRATION_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000] as const;
 /** Per-file cap for opt-in raw runtime stdout trace (independent of FSM trace). */
 const RUNTIME_RAW_TRACE_MAX_BYTES = 8 * 1024 * 1024;
 export const RUNTIME_RAW_TRACE_AGENT_IDS_ENV = "ALOOK_RUNTIME_RAW_TRACE_AGENT_IDS";
@@ -307,6 +309,8 @@ export interface CreateDaemonOptions {
   reportDiagnosticFailure?: (failure: DiagnosticFailureReport) => void | Promise<void>;
   /** Injectable daemon-local channel follow clock; tests only, defaults to Node timers. */
   channelFollowClock?: Pick<ChannelFollowWatchdogOptions, "now" | "setTimer" | "clearTimer" | "scheduleMs" | "maxConsecutiveErrors">;
+  /** Override follow-hydration retry backoff delays (ms) when startup/reconnect hydration fails transiently; tests only. */
+  followHydrationRetryDelaysMs?: readonly number[];
   providerQuotaReader?: (backend: BuiltinBackendId) => Promise<ProviderQuotaObservation | null>;
   /** Called after one continuous 7-day window with no new message and no working agent. */
   onSelfSleep?: () => void;
@@ -731,6 +735,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     },
     follow: {
       applyMutation: (input) => {
+        followMutationGeneration += 1;
         followWatchdogRef?.applyMutation(input);
         if (input.state === "following") {
           if (input.channelId) {
@@ -1233,48 +1238,131 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
     }
   }
 
+  let followMutationGeneration = 0;
+  let followHydrationRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  const followHydrationRetryDelaysMs = opts.followHydrationRetryDelaysMs && opts.followHydrationRetryDelaysMs.length > 0
+    ? opts.followHydrationRetryDelaysMs
+    : FOLLOW_HYDRATION_RETRY_DELAYS_MS;
+
+  function cancelFollowHydrationRetry(): void {
+    if (followHydrationRetryTimer !== null) {
+      clearTimeout(followHydrationRetryTimer);
+      followHydrationRetryTimer = null;
+    }
+  }
+
+  function applyFollowSnapshot(followSnapshot: Record<string, DaemonFollowedChannelEntry[]>): void {
+    const agentsSnapshot = manager.snapshot().agents;
+    for (const agentId of Object.keys(followSnapshot)) {
+      followWatchdogRef?.observeAgentActivity(agentId, isAgentBusy(agentsSnapshot[agentId]));
+    }
+    followWatchdogRef?.hydrateAll(followSnapshot);
+    for (const agentId of Object.keys(followSnapshot)) {
+      if (manager.agentActivity(agentId) === "running") {
+        activateFollowedTypingChannels(agentId);
+      }
+    }
+  }
+
+  function scheduleFollowHydrationRetry(epoch: number, attempt: number): void {
+    if (stopping || epoch !== restoreEpoch) return;
+    cancelFollowHydrationRetry();
+    const delayMs = followHydrationRetryDelaysMs[Math.min(attempt, followHydrationRetryDelaysMs.length - 1)]!;
+    followHydrationRetryTimer = setTimeout(() => {
+      followHydrationRetryTimer = null;
+      void (async () => {
+        if (stopping || epoch !== restoreEpoch) return;
+        const startMutationGen = followMutationGeneration;
+        const result = await fetchBotFollowsHttp();
+        if (stopping || epoch !== restoreEpoch) return;
+        if (result.ok) {
+          if (followMutationGeneration !== startMutationGen) {
+            scheduleFollowHydrationRetry(epoch, 0);
+            return;
+          }
+          applyFollowSnapshot(result.follows);
+          log.info("follow snapshot hydration recovered", {
+            bots: Object.keys(result.follows).length,
+            attempt: attempt + 1,
+          });
+          return;
+        }
+        if (result.retryable) {
+          scheduleFollowHydrationRetry(epoch, attempt + 1);
+        }
+      })();
+    }, delayMs);
+    followHydrationRetryTimer.unref?.();
+  }
+
   async function fetchBotFollowsHttp(
     botId?: string,
-  ): Promise<Record<string, DaemonFollowedChannelEntry[]> | null> {
+  ): Promise<
+    | { ok: true; follows: Record<string, DaemonFollowedChannelEntry[]> }
+    | { ok: false; retryable: boolean }
+  > {
     try {
       const query = botId ? `?botId=${encodeURIComponent(botId)}` : "";
       const res = await fetch(`${opts.serverUrl}/api/community/daemon/follow${query}`, {
         method: "GET",
         headers: { authorization: `Bearer ${opts.machineKey}` },
-        signal: AbortSignal.any([stopAbort.signal, AbortSignal.timeout(5_000)]),
+        signal: AbortSignal.any([stopAbort.signal, AbortSignal.timeout(FOLLOW_HYDRATION_TIMEOUT_MS)]),
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        const retryable = res.status === 408 || res.status === 429 || res.status >= 500;
+        if (!stopping) {
+          log.warn("follow snapshot fetch failed", {
+            ...(botId ? { botId } : {}),
+            status: res.status,
+            retryable,
+          });
+        }
+        return { ok: false, retryable };
+      }
       const json = (await res.json()) as Partial<DaemonFollowListResponse>;
       if (!json || typeof json.follows !== "object" || json.follows === null || Array.isArray(json.follows)) {
-        return null;
+        if (!stopping) {
+          log.warn("follow snapshot fetch failed", {
+            ...(botId ? { botId } : {}),
+            reason: "invalid_payload",
+            retryable: false,
+          });
+        }
+        return { ok: false, retryable: false };
       }
-      return json.follows;
-    } catch {
-      return null;
+      return { ok: true, follows: json.follows };
+    } catch (err) {
+      if (!stopping) {
+        log.warn("follow snapshot fetch failed", {
+          ...(botId ? { botId } : {}),
+          err: err instanceof Error ? err.message : String(err),
+          retryable: true,
+        });
+      }
+      return { ok: false, retryable: !stopping };
     }
   }
 
   async function restoreLocalWork(): Promise<void> {
     const myRestoreEpoch = ++restoreEpoch;
+    cancelFollowHydrationRetry();
     const startLocalEpochs = new Map(localMessageEpochs);
     const startWakeEpochs = new Map(serverWakeEpochs);
-    const [warmed, resync, followSnapshot] = await Promise.all([
+    const followStartMutationGen = followMutationGeneration;
+    const [warmed, resync, followResult] = await Promise.all([
       coldStartWarmup(),
       resyncPendingWakes(),
       fetchBotFollowsHttp(),
     ]);
     if (!warmed || stopping || myRestoreEpoch !== restoreEpoch) return;
-    if (followSnapshot) {
-      const agentsSnapshot = manager.snapshot().agents;
-      for (const agentId of Object.keys(followSnapshot)) {
-        followWatchdogRef?.observeAgentActivity(agentId, isAgentBusy(agentsSnapshot[agentId]));
+    if (followResult.ok) {
+      if (followMutationGeneration === followStartMutationGen) {
+        applyFollowSnapshot(followResult.follows);
+      } else {
+        scheduleFollowHydrationRetry(myRestoreEpoch, 0);
       }
-      followWatchdogRef?.hydrateAll(followSnapshot);
-      for (const agentId of Object.keys(followSnapshot)) {
-        if (manager.agentActivity(agentId) === "running") {
-          activateFollowedTypingChannels(agentId);
-        }
-      }
+    } else if (followResult.retryable) {
+      scheduleFollowHydrationRetry(myRestoreEpoch, 0);
     }
     const recovered = new Set<string>();
     for (const record of [...interruptedTurns]) {
@@ -1754,9 +1842,9 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       return deliverLocalMessage(agentId, message);
     },
     syncAgentFollow: async (agentId) => {
-      const snapshot = await fetchBotFollowsHttp(agentId);
-      if (!snapshot) return null;
-      return snapshot[agentId] ?? [];
+      const result = await fetchBotFollowsHttp(agentId);
+      if (!result.ok) return null;
+      return result.follows[agentId] ?? [];
     },
     ...opts.channelFollowClock,
   });
@@ -2013,6 +2101,7 @@ export async function createDaemon(opts: CreateDaemonOptions): Promise<RunningDa
       });
       manager.beginShutdown();
       selfSleepScheduler?.stop();
+      cancelFollowHydrationRetry();
       followWatchdogRef?.stop();
 
       for (const agentId of [...typingHeartbeats.keys()]) {

@@ -6398,4 +6398,318 @@ describe("createDaemon — scoped bot typing lifecycle", () => {
       await daemon.stop();
     }
   });
+
+  it("retries transient startup follow-hydration failures, immediately restores running-bot typing, and preserves typing across plain replies", async () => {
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-follow-retry-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_evan"), { recursive: true });
+    const sockets: FakeSocket[] = [];
+    const realFetch = globalThis.fetch;
+    let capturedVoucher = "";
+    let followAttempts = 0;
+
+    const upstream = http.createServer((req, res) => {
+      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
+        let body = "";
+        req.on("data", (c) => { body += c; });
+        req.on("end", () => {
+          const parsed = JSON.parse(body) as { channel: string };
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            state: "sent",
+            message: { id: "msg_plain", channel: parsed.channel, seq: "#6220", createdAt: "2026-12-09T17:27:47Z" },
+          }));
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+    const serverUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+
+    let pendingPullChannels: Array<{ channelId: string; channel: string; seq: number }> = [
+      { channelId: "ch_other", channel: "/Alook#5620/gus-board", seq: 2160 },
+    ];
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) return realFetch(input, init);
+      if (url.includes("/daemon/bots")) {
+        return Response.json({ bots: [{ id: "bot_evan", name: "Evan", discriminator: "6524", runtime: "codex" }] });
+      }
+      if (url.includes("/daemon/enroll-agent")) return Response.json({ runnerKey: "rk_evan" });
+      if (url.includes("/api/community/daemon/follow")) {
+        followAttempts += 1;
+        if (followAttempts === 1) throw new TypeError("fetch failed");
+        if (followAttempts === 2) return new Response("unavailable", { status: 503 });
+        return Response.json({
+          follows: {
+            bot_evan: [
+              { channelId: "ch_uiux", channel: "/Alook#5620/gus-uiux", updatedAt: "2026-12-09T16:55:42Z" },
+            ],
+          },
+        });
+      }
+      if (url.includes("/api/community/users/me/inbox/pull")) {
+        const batch = pendingPullChannels;
+        pendingPullChannels = [];
+        if (batch.length === 0) return Response.json({ messages: [], hasMore: false, markedCount: 0 });
+        return Response.json({
+          messages: batch.map((next) => ({
+            seq: `#${next.seq}`,
+            channel: next.channel,
+            sender: "@gus#1813",
+            content: { text: "fix theme" },
+            time: "2026-12-09T17:10:03Z",
+          })),
+          ackCursors: batch.map((next) => ({ channelId: next.channelId, channel: next.channel, seq: next.seq })),
+          hasMore: false,
+          markedCount: 0,
+        });
+      }
+      if (url.includes("/api/community/users/me/inbox/ack")) return Response.json({ ok: true, applied: [], failed: [] });
+      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
+      return Response.json({ attempted: 0 });
+    }));
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_follow_retry",
+      serverUrl,
+      followHydrationRetryDelaysMs: [40, 40],
+      sessionSupportsBatchPreparation: true,
+      sessionFactory: ({ ctx, prepareDeliveryBatch }) => {
+        if (ctx.credentialProxy) {
+          capturedVoucher = ctx.credentialProxy.broker.mint(
+            ctx.agentId,
+            "launch_evan",
+            ctx.credentialProxy.capabilities,
+            ctx.credentialProxy.runnerKey,
+          ).voucher;
+        }
+        const base = daemonFakeSession();
+        const acceptCommand = async (msg: { id: string }, delivery: "prompt" | "steer") => {
+          const resolved = prepareDeliveryBatch ? [...await prepareDeliveryBatch([msg] as never)] : [msg];
+          if (resolved.length === 0) return { status: "skipped", commandId: msg.id };
+          if (delivery === "prompt") {
+            await base.fire("runtime_event", { kind: "session_init", sessionId: "sess_evan" });
+          }
+          const ids = resolved.map((m) => m.id);
+          for (const m of resolved) {
+            await base.fire("agent_event", { type: "command_accepted", commandId: m.id, turnId: "turn_evan_1", delivery });
+          }
+          await base.fire("agent_event", { type: "turn_started", turnId: "turn_evan_1", commandIds: ids });
+          return { status: "accepted", delivery, commandId: resolved.at(-1)!.id, turnId: "turn_evan_1" };
+        };
+        base.start = async (msg) => acceptCommand(msg, "prompt") as never;
+        base.send = async (msg) => acceptCommand(msg, "steer") as never;
+        return base;
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      const ws = sockets[0]!;
+      const typingFramesOf = (sock: FakeSocket) =>
+        sock.sent
+          .map((m) => JSON.parse(m) as { type: string; agentId?: string; channelId?: string })
+          .filter((f) => f.type === "agent_typing" || f.type === "agent_typing_stop");
+
+      ws.emit("open");
+      await vi.waitFor(() => expect(ws.sent.some((m) => m.includes('"type":"ready"'))).toBe(true));
+      await vi.waitFor(() => expect(followAttempts).toBeGreaterThanOrEqual(1));
+
+      // Wake the bot on an unrelated channel while follow hydration has not yet succeeded.
+      ws.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_evan",
+        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_evan",
+        unreadNotice: { kind: "unread_notice", channel: "/Alook#5620/gus-board", latestSeq: 2160, channelId: "ch_other" },
+      }));
+
+      await vi.waitFor(() => expect(capturedVoucher.length).toBeGreaterThan(0), { timeout: 3000 });
+      await vi.waitFor(() => expect(followAttempts).toBe(3), { timeout: 3000 });
+      // Retry #3 hydrates followed ch_uiux and immediately emits agent_typing for the already-running bot.
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws)).toContainEqual({
+          type: "agent_typing",
+          agentId: "bot_evan",
+          channelId: "ch_uiux",
+        }),
+      { timeout: 3000 });
+
+      // Once follow hydration recovers, a plain mid-progress reply (without --follow) MUST NOT stop typing
+      // and MUST immediately re-emit agent_typing on 200.
+      const beforePlainSend = typingFramesOf(ws).length;
+      const plainReply = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/Alook#5620/gus-uiux", content: { text: "progress update" } }),
+      });
+      expect(plainReply.status).toBe(200);
+      await vi.waitFor(() =>
+        expect(typingFramesOf(ws).slice(beforePlainSend)).toEqual([
+          { type: "agent_typing", agentId: "bot_evan", channelId: "ch_uiux" },
+        ]),
+      { timeout: 3000 });
+    } finally {
+      await daemon.stop();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+
+  it("discards a stale in-flight follow hydration retry if a local follow mutation landed meanwhile and re-fetches fresh state", async () => {
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-follow-stale-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    mkdirSync(join(workingDirectoryBase, "bot_stale"), { recursive: true });
+    const sockets: FakeSocket[] = [];
+    const realFetch = globalThis.fetch;
+    let capturedVoucher = "";
+    let followAttempts = 0;
+    let releaseSecondFetch!: () => void;
+    const secondFetchGate = new Promise<void>((resolve) => { releaseSecondFetch = resolve; });
+    let secondFetchStarted!: () => void;
+    const secondFetchStartedPromise = new Promise<void>((resolve) => { secondFetchStarted = resolve; });
+
+    const upstream = http.createServer((req, res) => {
+      if (req.url === "/api/community/channels/resolve/messages" && req.method === "POST") {
+        let body = "";
+        req.on("data", (c) => { body += c; });
+        req.on("end", () => {
+          const parsed = JSON.parse(body) as { channel: string; follow?: "start" | "end" };
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({
+            state: "sent",
+            message: { id: "msg_mut", channel: parsed.channel, seq: "#10", createdAt: "2026-12-09T17:30:00Z" },
+            ...(parsed.follow === "start"
+              ? { follow: { state: "following", channel: parsed.channel, channelId: "ch_new" } }
+              : {}),
+          }));
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+    const serverUrl = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.startsWith("http://127.0.0.1:") && !url.startsWith(serverUrl)) return realFetch(input, init);
+      if (url.includes("/daemon/bots")) {
+        return Response.json({ bots: [{ id: "bot_stale", name: "StaleBot", discriminator: "0001", runtime: "codex-cli" }] });
+      }
+      if (url.includes("/daemon/enroll-agent")) return Response.json({ runnerKey: "rk_stale" });
+      if (url.includes("/api/community/daemon/follow")) {
+        followAttempts += 1;
+        if (followAttempts === 1) return new Response("err", { status: 502 });
+        if (followAttempts === 2) {
+          secondFetchStarted();
+          await secondFetchGate;
+          // Stale snapshot taken before local --follow on ch_new.
+          return Response.json({ follows: {} });
+        }
+        return Response.json({
+          follows: {
+            bot_stale: [
+              { channelId: "ch_new", channel: "/Alook#5620/ch-new", updatedAt: "2026-12-09T17:30:00Z" },
+            ],
+          },
+        });
+      }
+      if (url.includes("/daemon/im-triggers")) return Response.json({ triggers: [] });
+      return Response.json({ attempted: 0 });
+    }));
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_follow_stale",
+      serverUrl,
+      runtimeReport: [{ id: "codex-cli" }],
+      followHydrationRetryDelaysMs: [20],
+      sessionFactory: ({ ctx }) => {
+        if (ctx.credentialProxy) {
+          capturedVoucher = ctx.credentialProxy.broker.mint(
+            ctx.agentId,
+            "launch_stale",
+            ctx.credentialProxy.capabilities,
+            ctx.credentialProxy.runnerKey,
+          ).voucher;
+        }
+        return daemonFakeSession();
+      },
+      providerQuotaReader: async () => null,
+      capabilities: ["send", "read"],
+      workingDirectoryBase,
+    });
+
+    try {
+      const ws = sockets[0]!;
+      ws.emit("open");
+      await vi.waitFor(() => expect(ws.sent.some((m) => m.includes('"type":"ready"'))).toBe(true));
+
+      // Trigger enrollment so we have a valid voucher for a local --follow mutation while retry #2 is in flight.
+      ws.emit("message", JSON.stringify({
+        type: "agent:wake",
+        agentId: "bot_stale",
+        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
+        launchId: "launch_stale",
+        unreadNotice: { channel: "/Alook#5620/ch-new", latestSeq: 1 },
+      }));
+      await secondFetchStartedPromise;
+      await vi.waitFor(() => expect(capturedVoucher.length).toBeGreaterThan(0), { timeout: 3000 });
+
+      const followStart = await realFetch(`${daemon.proxyUrl}/api/community/channels/resolve/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${capturedVoucher}`, "content-type": "application/json" },
+        body: JSON.stringify({ channel: "/Alook#5620/ch-new", content: { text: "claim" }, follow: "start" }),
+      });
+      expect(followStart.status).toBe(200);
+
+      // Release the stale empty snapshot: daemon must discard it and re-fetch attempt #3 with ch_new.
+      releaseSecondFetch();
+      await vi.waitFor(() => expect(followAttempts).toBe(3), { timeout: 3000 });
+    } finally {
+      releaseSecondFetch();
+      await daemon.stop();
+      await new Promise<void>((resolve) => upstream.close(() => resolve()));
+    }
+  });
+
+  it("does not retry non-retryable follow-hydration 404 errors", async () => {
+    const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-follow-404-"));
+    startupSweepDirs.push(workingDirectoryBase);
+    const sockets: FakeSocket[] = [];
+    let followAttempts = 0;
+
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/daemon/bots")) return Response.json({ bots: [] });
+      if (url.includes("/api/community/daemon/follow")) {
+        followAttempts += 1;
+        return new Response("not found", { status: 404 });
+      }
+      return Response.json({ attempted: 0 });
+    }));
+
+    const daemon = await makeTestDaemon(sockets, {
+      machineKey: "cmk_follow_404",
+      serverUrl: "http://server.invalid",
+      followHydrationRetryDelaysMs: [15],
+      providerQuotaReader: async () => null,
+      workingDirectoryBase,
+    });
+
+    try {
+      sockets[0]!.emit("open");
+      await vi.waitFor(() => expect(followAttempts).toBe(1), { timeout: 2000 });
+      await new Promise((r) => setTimeout(r, 80));
+      expect(followAttempts).toBe(1);
+    } finally {
+      await daemon.stop();
+    }
+  });
 });
