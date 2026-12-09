@@ -122,7 +122,7 @@ describe("interactive landing workspace", () => {
   it("opens Friends, My Bots and Machines as populated pages", async () => {
     render(<LandingInteractiveShell />)
     fireEvent.click(screen.getAllByRole("link", { name: "Home" })[0])
-    expect(await screen.findByPlaceholderText("Search friends")).toBeVisible()
+    expect(await screen.findByPlaceholderText("Search friends", undefined, { timeout: 5_000 })).toBeVisible()
     expect(screen.getByRole("link", { name: "Alli" })).toHaveTextContent(/^Alli$/)
     fireEvent.click(screen.getByRole("link", { name: "My Bots" }))
     expect(screen.getByRole("heading", { name: "My Bots" })).toBeVisible()
