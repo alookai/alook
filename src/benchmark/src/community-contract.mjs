@@ -1,6 +1,17 @@
-export const COMMUNITY_CONTRACT_VERSION = 11
-export const COMMUNITY_WS_EVENT_BATCH_PREFIX = 'community:events.batch'
-export const COMMUNITY_WS_EVENT_BATCH_TYPE = `${COMMUNITY_WS_EVENT_BATCH_PREFIX}.v${COMMUNITY_CONTRACT_VERSION}`
+import {
+  COMMUNITY_BROWSER_EVENT_BATCH_TYPE,
+  COMMUNITY_CONTRACT_HEADER,
+  COMMUNITY_CONTRACT_VERSION,
+  communityBrowserEventBatchType,
+} from '@alook/shared/community-contract'
+
+export {
+  COMMUNITY_BROWSER_EVENT_BATCH_TYPE,
+  COMMUNITY_CONTRACT_HEADER,
+  COMMUNITY_CONTRACT_VERSION,
+  communityBrowserEventBatchType,
+}
+export const COMMUNITY_WS_EVENT_BATCH_TYPE = communityBrowserEventBatchType(COMMUNITY_CONTRACT_VERSION)
 
 export function assertCommunityContractVersion(version) {
   if (version !== COMMUNITY_CONTRACT_VERSION) throw new Error(`communityContractVersion must explicitly be ${COMMUNITY_CONTRACT_VERSION}`)

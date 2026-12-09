@@ -1,13 +1,18 @@
 import {
+  COMMUNITY_CONTRACT_HEADER,
   COMMUNITY_CONTRACT_VERSION,
-  COMMUNITY_WS_EVENT_BATCH_TYPE,
+  communityBrowserEventBatchType,
+} from '@alook/shared/community-contract'
+import {
   assertCommunityContractVersion,
   readChannelEnvelope,
   readAccessMembers,
   fixtureErrorCode,
-} from "./community-contract.mjs"
+} from './community-contract.mjs'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { randomUUID } from 'node:crypto'
+
+const COMMUNITY_WS_EVENT_BATCH_TYPE = communityBrowserEventBatchType(COMMUNITY_CONTRACT_VERSION)
 
 export async function api(baseUrl, account, path, { method = 'GET', body, timeoutMs = 15000, requestId, communityContractVersion } = {}) {
   const community = new URL(path, baseUrl).pathname.startsWith('/api/community/')
@@ -16,7 +21,7 @@ export async function api(baseUrl, account, path, { method = 'GET', body, timeou
   const started = performance.now()
   const response = await fetch(new URL(path, baseUrl), {
     method, redirect: 'error', headers: { Cookie: account.cookie, Origin: new URL(baseUrl).origin,
-      'Content-Type': 'application/json', ...(community ? { 'X-Alook-Community-Contract': String(communityContractVersion) } : {}), ...(requestId ? { 'x-alook-benchmark-id': requestId } : {}) },
+      'Content-Type': 'application/json', ...(community ? { [COMMUNITY_CONTRACT_HEADER]: String(communityContractVersion) } : {}), ...(requestId ? { 'x-alook-benchmark-id': requestId } : {}) },
     body: encoded, signal: AbortSignal.timeout(timeoutMs),
   })
   const bytes = Buffer.from(await response.arrayBuffer())
@@ -24,7 +29,7 @@ export async function api(baseUrl, account, path, { method = 'GET', body, timeou
   let data = null
   let parseError = false
   try { data = JSON.parse(bytes.toString('utf8')) } catch { parseError = true }
-  return { status: response.status, ok: response.ok, protocolError: community && response.headers.get('X-Alook-Community-Contract') !== String(communityContractVersion), data, parseError, wallMs,
+  return { status: response.status, ok: response.ok, protocolError: community && response.headers.get(COMMUNITY_CONTRACT_HEADER) !== String(communityContractVersion), data, parseError, wallMs,
     requestBodyBytes: encoded === undefined ? 0 : Buffer.byteLength(encoded), responseBodyBytes: bytes.byteLength }
 }
 

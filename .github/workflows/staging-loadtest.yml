@@ -47,14 +47,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
+          cache: pnpm
 
       - name: Install benchmark dependencies and Chromium
         run: |
-          npm --prefix src/benchmark ci
-          npx --prefix src/benchmark playwright install --with-deps chromium
+          pnpm install --frozen-lockfile --filter @alook/benchmark...
+          pnpm --filter @alook/benchmark exec playwright install --with-deps chromium
 
       - name: Seed staging load-test fixture
         if: ${{ inputs.seed_if_missing }}
@@ -64,7 +67,7 @@ jobs:
           LOADTEST_BASE_URL: ${{ vars.LOADTEST_BASE_URL || 'https://staging.alook.ai' }}
           USERS: ${{ inputs.users }}
         run: |
-          node src/benchmark/src/cli.mjs seed-loadtest \
+          pnpm --filter @alook/benchmark exec tsx src/cli.mjs seed-loadtest \
             --auth-mode static-session \
             --base-url "$LOADTEST_BASE_URL" \
             --users "$USERS"
@@ -80,14 +83,14 @@ jobs:
           RATE_PER_SEC: ${{ inputs.rate_per_sec }}
           OUT_DIR: src/benchmark/artifacts/run-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          node src/benchmark/src/cli.mjs load \
+          pnpm --filter @alook/benchmark exec tsx src/cli.mjs load \
             --auth-mode static-session \
             --scenario "$SCENARIO" \
             --base-url "$LOADTEST_BASE_URL" \
             --users "$USERS" \
             --duration-sec "$DURATION_SEC" \
             --rate-per-sec "$RATE_PER_SEC" \
-            --out-dir "$OUT_DIR"
+            --out-dir "$GITHUB_WORKSPACE/$OUT_DIR"
 
       - name: Publish step summary
         if: always()

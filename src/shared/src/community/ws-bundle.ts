@@ -9,14 +9,14 @@ import {
   type CommunityWsEvent,
 } from "./ws-events"
 import { MESSAGE_DELIVERY_MAX_EVENTS_PER_USER } from "./message-delivery"
-import { COMMUNITY_CONTRACT_VERSION, type CommunityContract } from "./contract"
+import {
+  COMMUNITY_BROWSER_EVENT_BATCH_TYPE,
+  COMMUNITY_CONTRACT_VERSION,
+  communityBrowserEventBatchType,
+  type CommunityContract,
+} from "./contract"
 
-export const COMMUNITY_BROWSER_EVENT_BATCH_TYPE = "community:events.batch" as const
-
-export function communityBrowserEventBatchType(contract: number = COMMUNITY_CONTRACT_VERSION) {
-  if (contract !== COMMUNITY_CONTRACT_VERSION) throw new Error("unsupported community event contract")
-  return `${COMMUNITY_BROWSER_EVENT_BATCH_TYPE}.v${COMMUNITY_CONTRACT_VERSION}` as const
-}
+export { COMMUNITY_BROWSER_EVENT_BATCH_TYPE, communityBrowserEventBatchType }
 
 export const COMMUNITY_DELIVERY_OPERATION_ID_PREFIX = "message:" as const
 export const COMMUNITY_DELIVERY_OPERATION_ID_HEADER = "x-alook-community-operation-id" as const

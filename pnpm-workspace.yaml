@@ -11,6 +11,7 @@ packages:
   - "src/desktop"
   - "tests/utils"
   - "src/storybook"
+  - "src/benchmark"
 
 packageExtensions:
   "@next/mdx@16.4.6":

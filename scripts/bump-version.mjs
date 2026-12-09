@@ -5,7 +5,7 @@ import { execSync } from "node:child_process";
 import { workspacePackageRoots } from "./workspace-packages.mjs";
 
 const ROOT = new URL("..", import.meta.url).pathname.replace(/\/$/, "");
-const INDEPENDENT_VERSION_ROOTS = new Set(["tests/utils"]);
+const INDEPENDENT_VERSION_ROOTS = new Set(["tests/utils", "src/benchmark"]);
 const WORKSPACE_DIRS = workspacePackageRoots(ROOT).filter((root) => !INDEPENDENT_VERSION_ROOTS.has(root));
 const DEPLOY_TRIGGER_DIRS = ["src/web", "src/email-worker", "src/ws-do", "src/queue-worker"];
 
