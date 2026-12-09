@@ -195,7 +195,7 @@ function CommunityOnboardingSteps({
         </div>
         <Card className="min-w-0 bg-background py-0">
           <iframe
-            src="/demo"
+            src="/c/demo"
             title="Interactive Alook workspace preview"
             className="block h-80 w-full border-0 sm:h-112"
           />

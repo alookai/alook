@@ -24,7 +24,7 @@ describe("immutable anonymous community shell", () => {
   it.each(["/c", "/c/me", "/c/me/machines", "/c/me/bots", "/c/me/friends", "/c/me/dm-a?seq=3", "/c/channels/s", "/c/channels/s/forum-a", "/c/channels/s/settings", "/c/messages/message-a"])("serves the same public shell for a known navigation %s", path => {
     expect(isCommunityShellNavigation(navigation(path, { Cookie: "session=fixture" }), origin)).toBe(true)
   })
-  it.each(["/", "/sign-in", "/auth/native/return", "/api/auth/get-session", "/api/community/users/me/profile", "/c/invite/token", "/c/invite/token/extra", "/c/unknown/extra"])("leaves non-app path %s outside navigation routing", path => {
+  it.each(["/", "/sign-in", "/auth/native/return", "/api/auth/get-session", "/api/community/users/me/profile", "/c/invite/token", "/c/invite/token/extra", "/c/demo", "/c/preview/channels/c1/attachments/a1", "/c/unknown/extra"])("leaves non-app path %s outside navigation routing", path => {
     expect(isCommunityShellNavigation(navigation(path), origin)).toBe(false)
   })
   it("never handles RSC, ordinary fetches, writes or cross-origin documents", () => {

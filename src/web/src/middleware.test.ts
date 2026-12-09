@@ -121,6 +121,32 @@ describe("middleware", () => {
       expect(mockGetSession).not.toHaveBeenCalled();
     });
 
+    it("rewrites /c/demo to /demo without session lookup so native WebViews stay inside /c", async () => {
+      expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url: "https://alook.ai/c/demo" })).toBe(true);
+      const res = await middleware(
+        makeReq("https://alook.ai/c/demo?tn=dark&theme=technostalgia", {
+          "x-forwarded-proto": "https",
+          Cookie: "session=fixture",
+          [SIGN_OUT_ENTRY_HEADER]: "1",
+        }),
+      );
+      expect(res.headers.get("x-middleware-rewrite")).toBe("https://alook.ai/demo?tn=dark&theme=technostalgia");
+      expect(res.headers.get(`x-middleware-request-${SIGN_OUT_ENTRY_HEADER}`)).toBeNull();
+      expect(res.headers.get("location")).toBeNull();
+      expect(res.headers.get("set-cookie")).toBeNull();
+      expect(mockGetSession).not.toHaveBeenCalled();
+    });
+
+    it("301-upgrades http://alook.ai/c/demo to https before rewriting and keeps alook.page/c/demo redirected", async () => {
+      const httpRes = await middleware(makeReq("http://alook.ai/c/demo", { "x-forwarded-proto": "http" }));
+      expect(httpRes.status).toBe(301);
+      expect(httpRes.headers.get("location")).toBe("https://alook.ai/c/demo");
+
+      const shareRes = await middleware(makeReq("https://alook.page/c/demo", { "x-forwarded-proto": "https" }));
+      expect(shareRes.status).toBe(302);
+      expect(shareRes.headers.get("location")).toBe("https://alook.ai/");
+    });
+
 
   });
 

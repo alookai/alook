@@ -59,9 +59,12 @@ test("mobile onboarding Step 1, Step 2, and Explore preview stay within dialog b
   expect(exploreBox).not.toBeNull()
   expect(exploreBox!.y + exploreBox!.height).toBeLessThan(844)
 
-  // Explore inline /demo preview stays within bounds on mobile.
+  // Explore inline /c/demo preview loads the interactive shell and stays within bounds on mobile.
   await exploreButton.click()
-  await expect(page.getByTestId(tid.onboardingExplorePreview)).toBeVisible({ timeout: 15_000 })
+  const explorePreview = page.getByTestId(tid.onboardingExplorePreview)
+  await expect(explorePreview).toBeVisible({ timeout: 15_000 })
+  await expect(explorePreview.locator("iframe")).toHaveAttribute("src", "/c/demo")
+  await expect(explorePreview.frameLocator("iframe").getByTestId("landing-interactive-shell")).toBeVisible({ timeout: 15_000 })
   await assertNoSurfaceOverflow(page, "explore-mobile")
 
   // Return to Step 1 and select first AI agent to reach Step 2 mobile cards.
