@@ -195,6 +195,8 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
     expect(memberView.queryByTestId(tid.settingsTab("channels"))).toBeNull()
     expect(memberView.queryByTestId(tid.settingsTab("invites"))).toBeNull()
     expect(memberView.queryByTestId(tid.serverTrustPanel)).toBeNull()
+    expect(memberView.queryByText("Admin")).toBeNull()
+    expect(memberView.getByText("Personal")).toBeInTheDocument()
     expect(memberView.getByTestId(tid.settingsTab("notifications"))).toBeInTheDocument()
     expect(memberView.getByTestId(tid.settingsTab("bot-privacy"))).toBeInTheDocument()
   })

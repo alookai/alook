@@ -102,6 +102,8 @@ describe("ServerSettings permissions & notifications split", () => {
       />,
       { wrapper },
     )
+    expect(adminView.getByText("Admin")).toBeInTheDocument()
+    expect(adminView.getByText("Personal")).toBeInTheDocument()
     expect(adminView.getByTestId(tid.settingsTab("notifications"))).toBeInTheDocument()
     expect(adminView.getByTestId(tid.settingsTab("bot-privacy"))).toBeInTheDocument()
     expect(adminView.queryByRole("button", { name: /Delete Server/i })).toBeNull()

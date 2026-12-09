@@ -151,14 +151,14 @@ export function ServerSettings({
   const nav: SettingsShellTab<SettingsSection>[] = [
     ...(isAdmin
       ? [
-          { value: "overview" as const, label: "Overview", icon: Settings },
+          { value: "overview" as const, label: "Overview", icon: Settings, groupLabel: "Admin" },
           { value: "trust" as const, label: "Trust", icon: Shield },
           { value: "members" as const, label: "Members", icon: Users },
           { value: "channels" as const, label: "Channels", icon: Hash },
           { value: "invites" as const, label: "Invites", icon: Link2 },
         ]
       : []),
-    { value: "notifications", label: "Notifications", icon: Bell, dividerBefore: isAdmin },
+    { value: "notifications", label: "Notifications", icon: Bell, groupLabel: "Personal" },
     { value: "bot-privacy", label: "Bot privacy", icon: Bot },
   ]
   const visibleTitle = nav.find((tab) => tab.value === visibleSection)?.label ?? visibleSection
