@@ -9,7 +9,7 @@ import { useTheme } from "next-themes"
 import { Button } from "@/components/ui/button"
 import { collectHtmlPreviewFonts, loadHtmlPreviewFonts } from "@/lib/community/media/html-preview-fonts"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApplicationOwner } from "@/lib/application-owner"
-import { HTML_PREVIEW_SANDBOX } from "@/lib/community/media/html-preview-policy"
+import { HTML_PREVIEW_SANDBOX, htmlAttachmentPreviewUrl } from "@/lib/community/media/html-preview-policy"
 import { useHtmlPreviewHeight } from "@/hooks/community/use-html-preview-height"
 import { useHtmlPreviewBridge, useHtmlPreviewViewport, useHtmlPreviewVisibility } from "@/hooks/community/use-html-preview-viewport"
 import { useMessageSelectionQuoteHost } from "@/hooks/community/use-message-selection-quote"
@@ -150,7 +150,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     onSelectionChange: selectionQuoteHost?.reportIframeSelection,
     onSelectionClear: selectionQuoteHost?.clearIframeSelection,
   })
-  const url = `${attachment.url}?preview=html&v=${encodeURIComponent(process.env.NEXT_PUBLIC_APP_VERSION ?? "")}`
+  const url = htmlAttachmentPreviewUrl(attachment.url, process.env.NEXT_PUBLIC_APP_VERSION ?? "")
 
   const isDarkTheme = resolvedTheme !== undefined
     ? resolvedTheme === "dark"

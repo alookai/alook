@@ -57,7 +57,7 @@ describe("HTML attachment frame", () => {
     try {
       const view = setup()
       const frame = view.getByTestId(tid.htmlPreviewFrame("a1")) as HTMLIFrameElement
-      expect(frame).toHaveAttribute("src", `${file.url}?preview=html&v=1.2.3`)
+      expect(frame).toHaveAttribute("src", "/c/preview/channels/c1/attachments/a1?preview=html&v=1.2.3")
       expect(frame.getAttribute("sandbox")).toBe("allow-scripts allow-forms")
       expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin")
       expect(frame.getAttribute("sandbox")).not.toContain("allow-popups")
@@ -86,12 +86,12 @@ describe("HTML attachment frame", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_VERSION", "1.2.3")
     const view = setup()
     const frame = view.getByTestId(tid.htmlPreviewFrame("a1"))
-    expect(frame).toHaveAttribute("src", `${file.url}?preview=html&v=1.2.3`)
+    expect(frame).toHaveAttribute("src", "/c/preview/channels/c1/attachments/a1?preview=html&v=1.2.3")
     const download = view.owner.queryClient.getQueryCache().find({ queryKey: fileDownloadKey(view.owner, file), exact: true })
     expect(download).toBeUndefined()
     vi.stubEnv("NEXT_PUBLIC_APP_VERSION", "1.2.4+build &next=2")
     view.rerender(view.tree(<HtmlAttachmentPreview attachment={file} />))
-    expect(frame).toHaveAttribute("src", `${file.url}?preview=html&v=1.2.4%2Bbuild%20%26next%3D2`)
+    expect(frame).toHaveAttribute("src", "/c/preview/channels/c1/attachments/a1?preview=html&v=1.2.4%2Bbuild%20%26next%3D2")
     expect(view.owner.queryClient.getQueryCache().find({ queryKey: fileDownloadKey(view.owner, file), exact: true })).toBeUndefined()
     expect(file.url).toBe("/api/community/channels/c1/attachments/a1")
   })
