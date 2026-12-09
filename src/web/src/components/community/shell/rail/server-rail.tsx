@@ -533,6 +533,16 @@ function ServerRailContent({
               setCreateOpen(true)
             }}
           />
+          {!isPreview && (
+            <RailIcon
+              label={<Search className="size-5" />}
+              round
+              accent
+              tooltip="Quick Switcher (⌘K)"
+              testId={tid.serverRailQuickSwitcher}
+              onClick={openQuickSwitcher}
+            />
+          )}
           {showDownload && (
             <RailIcon
               label={<Download className="size-5" />}
@@ -543,16 +553,6 @@ function ServerRailContent({
               href="/download"
               target="_blank"
               rel="noopener noreferrer"
-            />
-          )}
-          {!isPreview && (
-            <RailIcon
-              label={<Search className="size-5" />}
-              round
-              accent
-              tooltip="Quick Switcher (⌘K)"
-              testId={tid.serverRailQuickSwitcher}
-              onClick={openQuickSwitcher}
             />
           )}
         </>
