@@ -1,7 +1,11 @@
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { act, fireEvent } from "@/test/react-dom-harness"
 import { renderCommunity as render } from "@/test/community-owner-harness"
 import { applicationKey, ApplicationOwnerProvider, createApplicationOwner, retireApplicationOwner } from "@/lib/application-owner"
+import { attachmentUrl } from "@/lib/community/storage"
+import { isNativeAllowedAppPath } from "@/lib/native-app-routes"
 import { Message } from "../message"
 import { ThreadOpener } from "../thread-opener"
 import { HtmlAttachmentPreview } from "./html-attachment-preview"
@@ -525,5 +529,44 @@ describe("HTML preview full message compositions", () => {
     expect(view.queryByTestId(tid.htmlPreviewFrame("a1"))).toBeNull()
     expect(firstRoot.style.height).toBe("260px")
     expect(view.getByTestId(tid.htmlPreviewFrame("a2"))).toBeInTheDocument()
+  })
+
+  it("renders inline and fullscreen iframe src matching the shared native WebView navigation contract", () => {
+    const contract = JSON.parse(
+      readFileSync(
+        resolve(import.meta.dirname, "../../../../../../desktop/src-tauri/native-webview-iframe-contract.json"),
+        "utf8",
+      ),
+    ) as {
+      inlineHtmlPreview: {
+        channelId: string
+        attachmentId: string
+        appVersion: string
+        expectedRelativeUrl: string
+        allowedProduction: string[]
+      }
+    }
+    const { channelId, attachmentId, appVersion, expectedRelativeUrl, allowedProduction } = contract.inlineHtmlPreview
+    vi.stubEnv("NEXT_PUBLIC_APP_VERSION", appVersion)
+
+    const rawUrl = attachmentUrl(channelId, attachmentId)
+    expect(isNativeAllowedAppPath(new URL(rawUrl, "https://alook.ai").pathname)).toBe(false)
+
+    const contractFile = { ...file, id: attachmentId, url: rawUrl }
+    const view = setup(<HtmlAttachmentPreview attachment={contractFile} />)
+    const inlineFrame = view.getByTestId(tid.htmlPreviewFrame(attachmentId)) as HTMLIFrameElement
+    const inlineSrc = inlineFrame.getAttribute("src")
+    expect(inlineSrc).toBe(expectedRelativeUrl)
+    expect(allowedProduction).toContain(new URL(inlineSrc!, "https://alook.ai").href)
+    expect(isNativeAllowedAppPath(new URL(inlineSrc!, "https://alook.ai").pathname)).toBe(true)
+
+    frameMessage(inlineFrame, { type: "alook-html-ready" })
+    fireEvent.click(view.getByRole("button", { name: "View fullscreen" }))
+    const allFrames = Array.from(document.querySelectorAll("iframe"))
+    const fullscreenFrame = allFrames.find((candidate) => candidate !== inlineFrame)
+    expect(fullscreenFrame).toBeDefined()
+    const fullscreenSrc = fullscreenFrame!.getAttribute("src")
+    expect(fullscreenSrc).toBe(expectedRelativeUrl)
+    expect(isNativeAllowedAppPath(new URL(fullscreenSrc!, "https://alook.ai").pathname)).toBe(true)
   })
 })
