@@ -5,10 +5,7 @@
     "column": "instruction",
     "drizzleProperty": "instruction",
     "replacement": "community_user_profile.about_me",
-    "mode": "write-mirror-only",
-    "allowedWriteFiles": [
-      "src/shared/src/db/queries/community/bot.ts",
-      "src/shared/src/db/queries/community/user-profile.ts"
-    ]
+    "mode": "zero-refs",
+    "allowedWriteFiles": []
   }
 ]

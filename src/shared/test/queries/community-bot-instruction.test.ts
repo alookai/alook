@@ -74,11 +74,11 @@ describe("bot owner bio unification updates", () => {
 
   afterEach(() => sqlite.close());
 
-  it("atomically updates community_user_profile.about_me and mirrors instruction while preserving banner/status", async () => {
+  it("atomically updates community_user_profile.about_me while preserving banner/status and leaving deprecated instruction untouched", async () => {
     const result = await updateBot(db as never, "bot_1", "owner_1", { description: "new role" });
     expect(result?.description).toBe("new role");
     expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_1'").get())
-      .toEqual({ instruction: "new role" });
+      .toEqual({ instruction: "owner role" });
     expect(sqlite.prepare(`
       SELECT about_me, banner_color, status_emoji, status_text
       FROM community_user_profile WHERE user_id='bot_1'
@@ -90,7 +90,7 @@ describe("bot owner bio unification updates", () => {
     });
   });
 
-  it("inserts a community_user_profile row when missing and mirrors clearing to empty string", async () => {
+  it("inserts a community_user_profile row when missing and clears about_me without writing deprecated instruction", async () => {
     sqlite.prepare("DELETE FROM community_user_profile WHERE user_id='bot_1'").run();
 
     const updated = await updateBot(db as never, "bot_1", "owner_1", { description: "fresh bio" });
@@ -98,14 +98,14 @@ describe("bot owner bio unification updates", () => {
     expect(sqlite.prepare("SELECT about_me FROM community_user_profile WHERE user_id='bot_1'").get())
       .toEqual({ about_me: "fresh bio" });
     expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_1'").get())
-      .toEqual({ instruction: "fresh bio" });
+      .toEqual({ instruction: "owner role" });
 
     const cleared = await updateBot(db as never, "bot_1", "owner_1", { description: "" });
     expect(cleared?.description).toBe("");
     expect(sqlite.prepare("SELECT about_me FROM community_user_profile WHERE user_id='bot_1'").get())
       .toEqual({ about_me: "" });
     expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_1'").get())
-      .toEqual({ instruction: "" });
+      .toEqual({ instruction: "owner role" });
   });
 
   it("reads canonical about_me on name-only updateBot and getBotOwnedBy", async () => {

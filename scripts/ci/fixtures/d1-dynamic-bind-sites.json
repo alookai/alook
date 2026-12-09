@@ -258,9 +258,6 @@
     "key": "src/shared/src/db/queries/community/bot.ts:updateBot:inArray:3"
   },
   {
-    "key": "src/shared/src/db/queries/community/bot.ts:updateBot:inArray:4"
-  },
-  {
     "key": "src/shared/src/db/queries/community/bot.ts:updateBotRuntimeConfig:inArray:1"
   },
   {

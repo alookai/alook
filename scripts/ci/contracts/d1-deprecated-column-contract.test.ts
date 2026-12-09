@@ -21,19 +21,9 @@ describe("D1 deprecated column contract", () => {
     expect(violations).toEqual([])
   })
 
-  it("proves Rule A2 detects the exact 3 live write-mirror sites when switched to zero-refs mode", () => {
-    const zeroRefsManifest: DeprecatedColumnEntry[] = [
-      {
-        ...botBindingEntry,
-        mode: "zero-refs",
-      },
-    ]
-    const violations = scanDeprecatedColumnViolations(root, zeroRefsManifest)
-    expect(violations.map((v) => `${v.file}:${v.rule}`)).toEqual([
-      "src/shared/src/db/queries/community/bot.ts:A2",
-      "src/shared/src/db/queries/community/bot.ts:A2",
-      "src/shared/src/db/queries/community/user-profile.ts:A2",
-    ])
+  it("enforces zero-refs mode with empty allowedWriteFiles for community_bot_binding.instruction", () => {
+    expect(botBindingEntry.mode).toBe("zero-refs")
+    expect(botBindingEntry.allowedWriteFiles).toEqual([])
   })
 
   it("Rule A1: rejects direct, aliased, namespace, aliasedTable, element-access, and destructured reads even in allowedWriteFiles", () => {
@@ -104,12 +94,17 @@ describe("D1 deprecated column contract", () => {
         }
       `,
     }
+    const writeMirrorEntry: DeprecatedColumnEntry = {
+      ...botBindingEntry,
+      mode: "write-mirror-only",
+      allowedWriteFiles: ["src/shared/src/db/queries/community/bot.ts"],
+    }
 
-    expect(scanDeprecatedColumnViolations(root, [botBindingEntry], [mirrorSource])).toEqual([])
+    expect(scanDeprecatedColumnViolations(root, [writeMirrorEntry], [mirrorSource])).toEqual([])
 
     const zeroRefsViolations = scanDeprecatedColumnViolations(
       root,
-      [{ ...botBindingEntry, mode: "zero-refs" }],
+      [botBindingEntry],
       [mirrorSource],
     )
     expect(zeroRefsViolations).toHaveLength(1)
@@ -137,9 +132,12 @@ describe("D1 deprecated column contract", () => {
     expect(violations).toHaveLength(5)
     expect(violations.every((v) => v.rule === "B")).toBe(true)
 
-    // In allowedWriteFiles, a pure UPDATE SET mirror is allowed in write-mirror-only mode,
-    // while reading the deprecated column in WHERE is still rejected.
-    const allowedFileViolations = scanDeprecatedColumnViolations(root, [botBindingEntry], [
+    const writeMirrorEntry: DeprecatedColumnEntry = {
+      ...botBindingEntry,
+      mode: "write-mirror-only",
+      allowedWriteFiles: ["src/shared/src/db/queries/community/bot.ts"],
+    }
+    const mirrorSqlSource = [
       {
         file: "src/shared/src/db/queries/community/bot.ts",
         source: `
@@ -151,9 +149,14 @@ describe("D1 deprecated column contract", () => {
           }
         `,
       },
-    ])
+    ]
+    const allowedFileViolations = scanDeprecatedColumnViolations(root, [writeMirrorEntry], mirrorSqlSource)
     expect(allowedFileViolations).toHaveLength(2)
     expect(allowedFileViolations.every((v) => v.rule === "B")).toBe(true)
+
+    const zeroRefsSqlViolations = scanDeprecatedColumnViolations(root, [botBindingEntry], mirrorSqlSource)
+    expect(zeroRefsSqlViolations).toHaveLength(3)
+    expect(zeroRefsSqlViolations.every((v) => v.rule === "B")).toBe(true)
   })
 
   it("Rule C: produces zero false positives on homonyms like communityBotWebhook.instruction, DTOs, and joined tables", () => {

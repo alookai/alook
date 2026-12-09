@@ -238,7 +238,7 @@ describe("updateProfile", () => {
 });
 
 describe("updateBotProfileAboutMe", () => {
-  it("atomically upserts community_user_profile.about_me and mirrors community_bot_binding.instruction while preserving banner/status", async () => {
+  it("upserts community_user_profile.about_me while preserving banner/status and leaving deprecated instruction untouched", async () => {
     const { sqlite, db } = createMigratedDb();
     try {
       sqlite.prepare(`
@@ -276,14 +276,12 @@ describe("updateBotProfileAboutMe", () => {
         status_text: "Working",
       });
       expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_1'").get()).toEqual({
-        instruction: "new CLI bio",
+        instruction: "old instruction",
       });
-      // Unrelated bot untouched.
       expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_2'").get()).toEqual({
         instruction: "other instruction",
       });
 
-      // Missing profile row: inserts profile and mirrors instruction.
       const inserted = await profileQueries.updateBotProfileAboutMe(db, "bot_2", "created bio");
       expect(inserted).toEqual({
         userId: "bot_2",
@@ -292,17 +290,19 @@ describe("updateBotProfileAboutMe", () => {
         statusEmoji: null,
         statusText: "",
       });
+      expect(sqlite.prepare("SELECT about_me FROM community_user_profile WHERE user_id='bot_2'").get()).toEqual({
+        about_me: "created bio",
+      });
       expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_2'").get()).toEqual({
-        instruction: "created bio",
+        instruction: "other instruction",
       });
 
-      // Clearing bio clears both columns.
       await profileQueries.updateBotProfileAboutMe(db, "bot_1", "");
       expect(sqlite.prepare("SELECT about_me FROM community_user_profile WHERE user_id='bot_1'").get()).toEqual({
         about_me: "",
       });
       expect(sqlite.prepare("SELECT instruction FROM community_bot_binding WHERE user_id='bot_1'").get()).toEqual({
-        instruction: "",
+        instruction: "old instruction",
       });
     } finally {
       sqlite.close();
