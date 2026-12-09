@@ -11,7 +11,7 @@ import { communityKeys } from "@/lib/query-keys"
 import { communityUserProfilePatch } from "@/lib/community/social/profile-seed"
 import type { ChannelRefDirectory } from "@/lib/community/messages/channel-ref"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
-import { channelMembershipKey, canonicalChannelMembershipRow, channelLocalSchema, canonicalChannelRow, folderItemKey, serverMembershipKey, serverMembershipSchema, serverSchema, type CommunityCollectionRows, type CategoryRow, type ChannelMembershipRow, type ChannelRow, type FolderItemRow, type FolderRow, type FriendshipRow, type ServerMembershipRow, type ServerRow } from "./schema"
+import { channelMembershipKey, canonicalChannelMembershipRow, channelLocalSchema, canonicalChannelRow, canonicalServerRow, folderItemKey, serverMembershipKey, serverMembershipSchema, type CommunityCollectionRows, type CategoryRow, type ChannelMembershipRow, type ChannelRow, type FolderItemRow, type FolderRow, type FriendshipRow, type ServerMembershipRow, type ServerRow } from "./schema"
 import { readCommunityCollectionRow, afterCommunityCollectionWrites } from "./write"
 import type { CommunityThreadResources } from "@/lib/community/channels/forum-feed-window"
 import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
@@ -28,10 +28,14 @@ export function ingestServers(
   const removedServerIds = currentServers
     .filter((server) => !incomingServerIds.has(server.id))
     .map((server) => server.id)
-  const servers: ServerRow[] = response.servers.map((server, position) => serverSchema.parse({
+  const servers: ServerRow[] = response.servers.map((server, position) => canonicalServerRow({
     id: server.id, position, name: server.name, discriminator: server.discriminator,
     description: server.description, ownerId: server.ownerId, icon: server.icon, official: server.official, isOwner: server.isOwner,
-  }))
+    invitePolicy: server.invitePolicy,
+    privateChannelCreatePolicy: server.privateChannelCreatePolicy,
+    defaultNotificationLevel: server.defaultNotificationLevel,
+    theme: server.theme,
+  }, registry.collections.servers.get(server.id)))
   const viewerId = registry.accountId
   const memberships: ServerMembershipRow[] = viewerId ? response.servers.map(server => serverMembershipSchema.parse({
     id: serverMembershipKey(server.id, viewerId), serverId: server.id, userId: viewerId, memberId: server.memberId, role: server.role, viewer: true,
@@ -65,7 +69,7 @@ export function ingestServerDetail(
   const nextIds = new Set(channels.map(row => row.id))
   notifyManager.batch(() => {
     for (const id of previousIds) if (!nextIds.has(id)) purgeCommunityChannel(registry, id)
-    upsertRows(registry, "servers", [detail.server])
+    upsertRows(registry, "servers", [canonicalServerRow(detail.server, registry.collections.servers.get(detail.server.id))])
     replaceRows(registry, "categories", categories, row => row.serverId === serverId)
     replaceRows(registry, "channels", channels, row => row.serverId === serverId && row.parentChannelId === null)
     void afterCommunityCollectionWrites(registry, () => { recordServerDirectoryWindow(registry, serverId) }, `directory:${serverId}`)
@@ -128,6 +132,7 @@ export function ingestDms(
         preview: dm.preview,
         memberCount: dm.memberCount,
         memberPreviewIds: parsedPreviews.map((profile) => profile.id),
+        ...(dm.pinnedAt !== undefined ? { pinnedAt: dm.pinnedAt } : {}),
       }, registry.collections.channels.get(dm.id)))
       for (const parsedProfile of parsedPreviews) {
         profilePatches.push(communityUserProfilePatch(parsedProfile.id, parsedProfile))
@@ -148,7 +153,11 @@ export function ingestDms(
       || dm.memberships.length !== 2 || !dm.memberships.every(row => row.channelId === dm.id && row.relation === "access")
       || !dm.memberships.some(row => row.userId === viewerId) || !dm.memberships.some(row => row.userId === dm.userId)) throw new Error("DM resource scope mismatch")
     directDmIds.add(dm.id)
-    channels.push(canonicalChannelRow({ ...channel, preview: dm.preview }, registry.collections.channels.get(dm.id)))
+    channels.push(canonicalChannelRow({
+      ...channel,
+      preview: dm.preview,
+      ...(dm.pinnedAt !== undefined ? { pinnedAt: dm.pinnedAt } : {}),
+    }, registry.collections.channels.get(dm.id)))
     dmMemberships.push(...dm.memberships.map(row => canonicalChannelMembershipRow(row.channelId, row.userId, row.relation, {
       source: row.source,
     })))
@@ -298,7 +307,11 @@ export function ingestCommunityResources(registry: CommunityDbRegistry, input: C
   validateCommunityMessagePublication(registry, resources.messages, resources.profiles)
   for (const server of resources.servers) registry.runtime.ws.actions.grantServerAccess(server.id)
   for (const channel of resources.channels) registry.runtime.ws.actions.rememberChannelAccess(channel.serverId, channel.id, channel.parentChannelId ?? undefined)
-  upsertRows(registry, "servers", resources.servers)
+  upsertRows(
+    registry,
+    "servers",
+    resources.servers.map((server) => canonicalServerRow(server, registry.collections.servers.get(server.id))),
+  )
   upsertRows(registry, "serverMemberships", resources.serverMemberships.map(row => ({
     ...registry.collections.serverMemberships.get(serverMembershipKey(row.serverId, row.userId)),
     ...row, id: serverMembershipKey(row.serverId, row.userId), viewer: true,

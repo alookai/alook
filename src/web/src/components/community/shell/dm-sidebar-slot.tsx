@@ -8,9 +8,12 @@ import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
 import { DmFollowingBotsProvider } from "@/components/community/channels/channel-following-bots"
 import { CreateGroupDmDialog } from "@/components/community/channels/dm/create-group-dm-dialog"
 import { useDms } from "@/hooks/community/use-dms"
+import { usePinDm } from "@/hooks/community/mutations/dm"
 import { useFriends, useFriendsPresence } from "@/hooks/community/use-friends"
 import { useInboxUnreads } from "@/hooks/community/use-inbox"
 import { useRouteChannelProjection } from "@/lib/community-db/projections"
+import type { DM } from "@/lib/community/models/people"
+import { toastApiError } from "@/lib/api/client"
 
 export function DmSidebarSlot({ visible = true, href, routeCommitted = true }: { visible?: boolean; href?: string; routeCommitted?: boolean }) {
   const { frame } = useCommunityRouteFrame()
@@ -88,6 +91,14 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
   )
 
   const [createGroupOpen, setCreateGroupOpen] = useState(false)
+  const pinDm = usePinDm()
+  const handleTogglePinDm = useCallback((dm: DM) => {
+    const nextPinned = !dm.pinnedAt
+    pinDm.mutate(
+      { channelId: dm.id, pinned: nextPinned },
+      { onError: (error) => toastApiError(error, nextPinned ? "Failed to pin conversation" : "Failed to unpin conversation") },
+    )
+  }, [pinDm])
   const retryDms = useCallback(() => { void refetch({ cancelRefetch: false }) }, [refetch])
   const openCreateGroup = useCallback(() => setCreateGroupOpen(true), [])
 
@@ -100,6 +111,7 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
         loading={dmsLoading}
         loadError={initialError ? { retrying: isFetching, onRetry: retryDms } : undefined}
         onPickDm={enterDm}
+        onTogglePinDm={handleTogglePinDm}
         onCreateGroupDm={openCreateGroup}
         onShowFriends={onShowFriends}
         friendRequestCount={friendRequestCount}
@@ -121,7 +133,7 @@ function MeSidebar({ pathname, routeCommitted }: { pathname: string; routeCommit
         />
       )}
     </DmFollowingBotsProvider>
-  ), [routeCommitted, isDisplayReady, dms, currentChannelId, dmsLoading, initialError, isFetching, retryDms, blockedUserIds, enterDm, openCreateGroup, createGroupOpen, onShowFriends, friendRequestCount, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule, privacyActive, scheduleActive, friendsActive, machinesActive, botsActive])
+  ), [routeCommitted, isDisplayReady, dms, currentChannelId, dmsLoading, initialError, isFetching, retryDms, blockedUserIds, enterDm, handleTogglePinDm, openCreateGroup, createGroupOpen, onShowFriends, friendRequestCount, onShowMachines, onShowBots, onShowPrivacy, onShowSchedule, privacyActive, scheduleActive, friendsActive, machinesActive, botsActive])
 
   return sidebar()
 }

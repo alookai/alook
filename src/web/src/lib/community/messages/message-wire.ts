@@ -1,4 +1,4 @@
-import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, messagePreview, type CommunityMessageResource } from "@alook/shared"
+import { BUSINESS_SCHEMA_VERSION, CommunityMessageResourceSchema, extractBotErrorFromEmbeds, extractDecisionCardFromEmbeds, extractForwardedMessageFromEmbeds, messagePreview, type CommunityMessageResource } from "@alook/shared"
 import { MessageEmbedSchema, type Msg, type CanonicalMessage } from "@/lib/community/models/message"
 import { avatarInitial } from "@/lib/community/media/avatar"
 import { presentMessageAttachment } from "@/lib/community/media/attachment-presentation"
@@ -21,7 +21,7 @@ function projectEmbed(value: unknown): UiEmbed | undefined {
   return parsed.success ? omitUndefined(parsed.data) : undefined
 }
 
-type RichContentProjection = Pick<Msg, "attachments" | "embeds" | "pages" | "decisionCard" | "botError">
+type RichContentProjection = Pick<Msg, "attachments" | "embeds" | "pages" | "decisionCard" | "botError" | "forwarded">
 const NO_REPLY_TARGET: object = {}
 const richContentCache = new WeakMap<CommunityMessageResource, RichContentProjection>()
 const presentedMessageCache = new WeakMap<CommunityMessageResource, WeakMap<object, Msg>>()
@@ -33,7 +33,8 @@ function projectMessageRichContent(value: CommunityMessageResource): RichContent
   const extracted = extractDecisionCardFromEmbeds(embeds)
   const extractedPages = extractAlookPagesFromEmbeds(extracted.otherEmbeds)
   const extractedBotError = extractBotErrorFromEmbeds(extractedPages.otherEmbeds)
-  const genericEmbeds = extractedBotError.otherEmbeds.flatMap((entry) => {
+  const extractedForward = extractForwardedMessageFromEmbeds(extractedBotError.otherEmbeds)
+  const genericEmbeds = extractedForward.otherEmbeds.flatMap((entry) => {
     const embed = projectEmbed(entry)
     return embed ? [embed] : []
   })
@@ -45,6 +46,7 @@ function projectMessageRichContent(value: CommunityMessageResource): RichContent
     ...(extractedPages.pages.length > 0 ? { pages: extractedPages.pages } : {}),
     ...(extracted.card ? { decisionCard: extracted.card } : {}),
     ...(extractedBotError.card ? { botError: extractedBotError.card } : {}),
+    ...(extractedForward.card ? { forwarded: extractedForward.card } : {}),
   }
   richContentCache.set(value, projected)
   return projected

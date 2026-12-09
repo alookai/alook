@@ -14,7 +14,7 @@
   /* ── Surface & Chrome Tokens ── */
   --background: #0f0d09;
   --app-bg: #0f0d09;
-  --app-frame: #15110c;
+  --app-frame: #0c0907;
   --foreground: #f6e7c8;
   --card: #1a1510;
   --card-foreground: #f6e7c8;
@@ -67,13 +67,13 @@
   --bubble-glow: rgba(242, 184, 75, 0.32);
 
   /* ── Sidebar Tokens ── */
-  --sidebar: #15110c;
+  --sidebar: #0b0907;
   --sidebar-foreground: #f6e7c8;
   --sidebar-primary: #f2b84b;
   --sidebar-primary-foreground: #140f0a;
-  --sidebar-accent: #241d15;
+  --sidebar-accent: #1a1510;
   --sidebar-accent-foreground: #f6e7c8;
-  --sidebar-border: rgba(246, 231, 200, 0.14);
+  --sidebar-border: rgba(246, 231, 200, 0.12);
   --sidebar-ring: #f2b84b;
 
   /* ── Code, Diagram & Forum Tag Tokens ── */
@@ -180,7 +180,7 @@
 }
 
 .theme [data-channel-tree-row][data-active="true"] {
-  background-color: var(--shipmas-cream);
+  background: var(--shipmas-cream);
   color: var(--shipmas-ink);
   border-color: var(--shipmas-ink);
   box-shadow: 3px 3px 0 var(--shipmas-vermilion);

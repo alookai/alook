@@ -16,6 +16,7 @@ export * as communityForumPostDelete from "./queries/community/forum-post-delete
 export * as communityDeleteMedia from "./queries/community/delete-media";
 export * as communityFriendship from "./queries/community/friendship";
 export * as communityDm from "./queries/community/dm";
+export * as communityDmPin from "./queries/community/dm-pin";
 export * as communityGroupDm from "./queries/community/group-dm";
 export * as communityInvite from "./queries/community/invite";
 export * as communityReaction from "./queries/community/reaction";

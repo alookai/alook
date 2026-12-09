@@ -19,7 +19,7 @@ import type { ServerRow } from "@/lib/community-db/schema"
 import { apiFetch } from "@/lib/api/client"
 import { communityKeys } from "@/lib/query-keys"
 import { avatarInitial } from "@/lib/community/media/avatar"
-import { isServerOwner, type CommunityRole } from "@alook/shared"
+import { isServerOwner, type CommunityRole, type ServerDefaultNotificationLevel, type ServerPolicyScope } from "@alook/shared"
 import type { NavigationServer,NavigationChannel,ServersResponse,ServerDetail } from "@/lib/community/models/navigation"
 import { useCommunityWsStore } from "@/stores/community/ws"
 import { useCommunityRuntime } from "@/stores/community/runtime"
@@ -57,6 +57,10 @@ type RawServerRow = {
   unread?: boolean
   description?: string | null
   ownerId: string
+  invitePolicy?: ServerPolicyScope
+  privateChannelCreatePolicy?: ServerPolicyScope
+  defaultNotificationLevel?: ServerDefaultNotificationLevel
+  theme?: string | null
   unreadSources?: Array<{ channelId: string; lastUnreadSeq: number }>
   mentionSources?: Array<{ channelId: string; count: number; lastSeq: number }>
 }
@@ -70,7 +74,21 @@ export const serversQueryFn = async (
   const token = captureCommunityLiveSnapshotToken(context.client)
   const data = await apiFetch<{ servers: RawServerRow[] }>("/api/community/servers", communityRequestOptions(context.client, token, context.signal))
   const servers: NavigationServer[] = data.servers.map((s, position) => ({
-    ...serverSchema.parse({ id: s.id, position, name: s.name, discriminator: s.discriminator, description: s.description, ownerId: s.ownerId, icon: s.icon, official: s.official, isOwner: isServerOwner(s.role) }),
+    ...serverSchema.parse({
+      id: s.id,
+      position,
+      name: s.name,
+      discriminator: s.discriminator,
+      description: s.description,
+      ownerId: s.ownerId,
+      icon: s.icon,
+      official: s.official,
+      isOwner: isServerOwner(s.role),
+      ...(s.invitePolicy !== undefined ? { invitePolicy: s.invitePolicy } : {}),
+      ...(s.privateChannelCreatePolicy !== undefined ? { privateChannelCreatePolicy: s.privateChannelCreatePolicy } : {}),
+      ...(s.defaultNotificationLevel !== undefined ? { defaultNotificationLevel: s.defaultNotificationLevel } : {}),
+      ...(s.theme !== undefined ? { theme: s.theme } : {}),
+    }),
     initial: avatarInitial(s.name),
     active: false,
     unread: false,

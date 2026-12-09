@@ -10,6 +10,9 @@
     "overlay:src/web/src/components/community/messages/composer/composer-view.tsx": [
       "composer_typing"
     ],
+    "overlay:src/web/src/components/community/messages/forward-message-dialog.tsx": [
+      "message_click"
+    ],
     "overlay:src/web/src/components/community/shell/community-panel.tsx": [
       "member_sidebar"
     ],

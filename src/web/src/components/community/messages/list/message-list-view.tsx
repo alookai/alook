@@ -13,6 +13,7 @@ import type { MessageListController } from "./message-list-controller"
 import type { ResolvedMessageListProps } from "./message-list-types"
 
 const MessageShareDialog = dynamic(() => import("../message-share-dialog").then((module) => module.MessageShareDialog), { loading: () => null })
+const ForwardMessageDialog = dynamic(() => import("../forward-message-dialog").then((module) => module.ForwardMessageDialog), { loading: () => null })
 
 type SelectionQuoteViewState = {
   selectionQuote: ResolvedMessageSelectionQuote | null
@@ -49,6 +50,7 @@ export function renderMessageListView(
           selectedCount={controller.selectedIds.size}
           onCancel={controller.exitSelect}
           onCopy={() => { void controller.copySelectedMessages() }}
+          onForward={props.channelId ? () => controller.setForwardOpen(true) : undefined}
           onShare={() => controller.setShareOpen(true)}
         />,
         footerSlot,
@@ -89,6 +91,15 @@ export function renderMessageListView(
           m={controller.selectedMessages}
           open={controller.shareOpen}
           onClose={controller.closeShare}
+        />
+      )}
+      {controller.forwardOpen && props.channelId && controller.selectedMessages.length > 0 && (
+        <ForwardMessageDialog
+          open={controller.forwardOpen}
+          onOpenChange={(open) => { if (!open) controller.closeForward() }}
+          sourceChannelId={props.channelId}
+          messages={controller.selectedMessages}
+          onForwarded={controller.closeForward}
         />
       )}
       <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 flex-1">

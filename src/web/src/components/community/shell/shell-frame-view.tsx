@@ -65,6 +65,7 @@ function resolveMainSurfaceOrderIndex(
         .map((channel) => ({
           id: channel.id,
           activityAt: channel.lastMessageAt ?? channel.createdAt ?? undefined,
+          pinnedAt: channel.pinnedAt ?? null,
         })),
     )
     const dmIndex = dms.findIndex((dm) => dm.id === targetDmId)

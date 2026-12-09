@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { PARTICIPANT_SOURCE } from "@alook/shared/constants/community"
 import { AttentionScopeSchema, AttentionItemSchema } from "@alook/shared"
 import {
-  canonicalChannelRow, channelSchema, messageSchema, profileSchema,
+  canonicalChannelRow, canonicalServerRow, channelSchema, messageSchema, profileSchema,
   channelMembershipKey,
   channelMembershipSchema,
   communityCollectionSchemas,
@@ -117,6 +117,28 @@ describe("canonical full resource admission", () => {
     expect(canonicalChannelRow({ id: full.id, type: full.type, name: "Renamed", topic: undefined }, loaded)).toEqual({ ...loaded, name: "Renamed" })
     expect(() => canonicalChannelRow({ id: "stub", type: "thread", name: "Preview" })).toThrow()
     expect(channelSchema.safeParse({ ...loaded, topic: undefined }).success).toBe(false)
+  })
+
+  it("preserves server theme and policies when a partial resource update omits them", () => {
+    const themed = canonicalServerRow({
+      ...serverResourceFixture({ name: "Holiday HQ" }),
+      theme: "shipmas",
+      invitePolicy: "admins_only",
+    })
+    expect(themed.theme).toBe("shipmas")
+
+    const afterIncludeRefs = canonicalServerRow(
+      serverResourceFixture({ id: themed.id, name: "Holiday HQ" }),
+      themed,
+    )
+    expect(afterIncludeRefs.theme).toBe("shipmas")
+    expect(afterIncludeRefs.invitePolicy).toBe("admins_only")
+
+    const resetTheme = canonicalServerRow(
+      { ...serverResourceFixture({ id: themed.id, name: "Holiday HQ" }), theme: null },
+      afterIncludeRefs,
+    )
+    expect(resetTheme.theme).toBeNull()
   })
   it("requires profile identity facts and accepts actual nullable fields without markers", () => {
     const profile = { id: "author", name: "Author", discriminator: "0042", avatar: null, avatarVersion: 0 }

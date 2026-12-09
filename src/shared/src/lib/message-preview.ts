@@ -10,6 +10,11 @@ import {
   formatBotErrorFallbackContent,
   type BotErrorEmbed,
 } from "../community/bot-error-card"
+import {
+  extractForwardedMessageFromEmbeds,
+  formatForwardedMessagePreview,
+  type ForwardedMessageEmbed,
+} from "../community/forward"
 import { truncateMessagePreview } from "../constants/community"
 import { chatMarkdownProcessor } from "./chat-markdown"
 import { replaceHtmlPreviewMarkers, type HtmlPreviewAttachment } from "./html-preview"
@@ -25,6 +30,7 @@ export type MessagePreviewInput = Partial<Pick<CommunityMessageResource,
   botTrigger?: Pick<NonNullable<CommunityMessageResource["botTrigger"]>, "requestId" | "targetName" | "action">
   decisionCard?: DecisionCardEmbed
   botError?: BotErrorEmbed
+  forwarded?: ForwardedMessageEmbed
 }
 
 type TextNode = {
@@ -332,10 +338,16 @@ export function messagePreviewText(message: MessagePreviewInput): string {
   if (botError) {
     return formatBotErrorFallbackContent(botError).replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
   }
+  const forwarded = message.forwarded ?? extractForwardedMessageFromEmbeds(message.embeds).card
   const content = message.content ?? ""
   const tree = chatMarkdownProcessor.runSync(chatMarkdownProcessor.parse(content)) as Root
   const selected = replaceHtmlPreviewMarkers(tree, { text: content, attachments: message.attachments })
   const text = readableNode(tree as TextNode)
+  if (forwarded) {
+    const cleanComment = text.replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
+    const forwardSummary = formatForwardedMessagePreview(forwarded).replace(REDACTED, "[redacted]").replace(/\s+/gu, " ").trim()
+    return cleanComment ? `${cleanComment} · ${forwardSummary}` : forwardSummary
+  }
   const attachments = (message.attachments ?? []).filter((attachment) => !attachment.id || !selected.has(attachment.id)).map(attachmentText)
   const embeds = !text.trim() ? (message.embeds ?? []).flatMap((embed) => {
     if (!embed || typeof embed !== "object" || !("title" in embed) || typeof embed.title !== "string") return []

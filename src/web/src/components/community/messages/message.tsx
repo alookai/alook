@@ -20,6 +20,7 @@ import { BotCreationRequestCard } from "../social/bot-creation-request-card"
 import { ServerSetupRequestCard } from "../social/server-setup-request-card"
 import { BotTriggerRequestCard } from "../social/bot-trigger-request-card"
 import { BotErrorCard } from "./bot-error-card"
+import { ForwardedMessageCard } from "./forwarded-message-card"
 import { DecisionCard } from "./decision-card"
 import { EmojiPickerPopover } from "./emoji-picker"
 import { useCommunityPreviewNavigation } from "@/components/community/shell/community-preview-navigation"
@@ -537,20 +538,23 @@ function useMessageRowView({
             ) : m.botError ? (
               <BotErrorCard key={m.id} card={m.botError} readOnly={readOnly} />
             ) : (
-              visibleContent && (
-                <MessageBody
-                  key={bodyKey ?? m.id}
-                  messageId={m.id}
-                  text={visibleContent}
-                  attachments={m.attachments}
-                  onOpenProfile={onOpenProfile}
-                  perspective={
-                    viewerUserId
-                      ? m.authorId === viewerUserId ? "sender" : "recipient"
-                      : "neutral"
-                  }
-                />
-              )
+              <>
+                {visibleContent && (
+                  <MessageBody
+                    key={bodyKey ?? m.id}
+                    messageId={m.id}
+                    text={visibleContent}
+                    attachments={m.attachments}
+                    onOpenProfile={onOpenProfile}
+                    perspective={
+                      viewerUserId
+                        ? m.authorId === viewerUserId ? "sender" : "recipient"
+                        : "neutral"
+                    }
+                  />
+                )}
+                {m.forwarded && <ForwardedMessageCard card={m.forwarded} />}
+              </>
             )}
 
             <MessageEmbedList

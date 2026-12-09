@@ -4,7 +4,7 @@ import { queries, withD1Retry, createLogger, CommunityAgentSendRequestSchema, WS
 import { getDb } from "@/lib/db"
 import { mapPostedMessageForApi, readCommunityMessageProfiles } from "./message-payload.server"
 import { checkRateLimit } from "@/lib/rate-limit"
-import { createCommunityMessage, getCommunityMessageReplay } from "./message-handler.server"
+import { createCommunityMessage, getCommunityMessageReplay, type MessageTarget } from "./message-handler.server"
 import { buildLocalMachineWakeCommands } from "./message-dispatcher.server"
 import { createMessageWithThread } from "./create-channels.server"
 import { resolveMessageTarget, type MessageTargetDescriptor } from "../messages/message-door"
@@ -640,4 +640,48 @@ export async function postChannelSystemMessage(
   })
   if (!res.ok) return null
   return { createdAt: res.row.createdAt, content: params.content }
+}
+
+export async function sendHumanForwardedMessage(params: {
+  db: ReturnType<typeof getDb>
+  authorId: string
+  target: MessageTarget
+  content: string
+  embeds: string
+  attachmentIds?: string[]
+  clientNonce?: string
+  contract: CommunityContract
+}): Promise<NextResponse> {
+  const created = await createCommunityMessage({
+    db: params.db,
+    authorId: params.authorId,
+    authorKind: "human",
+    target: params.target,
+    body: { content: params.content },
+    source: "web",
+    clientNonce: params.clientNonce,
+    attachmentIds: params.attachmentIds,
+    embeds: params.embeds,
+    allowEmbedOnly: true,
+  })
+  if (!created.ok) {
+    return NextResponse.json({ error: created.error }, { status: created.status })
+  }
+
+  const mapped = await mapPostedMessageForApi(
+    params.db,
+    params.target.channelId,
+    { ...created.row, clientNonce: params.clientNonce },
+    params.contract,
+    { hasAttachments: created.deduped === true || (params.attachmentIds?.length ?? 0) > 0 },
+  )
+
+  return humanMessageConfirmation(
+    params.db,
+    params.contract,
+    params.target.channelId,
+    { ...mapped, deduped: created.deduped },
+    created.deduped ? 200 : 201,
+    created.deduped ? undefined : created.authorResourceProfile,
+  )
 }

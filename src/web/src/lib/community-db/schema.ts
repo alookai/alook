@@ -1,6 +1,14 @@
-import { CommunityChannelResourceSchema } from "@alook/shared/community-resources"
-import { channelLocalSchema, channelSchema, type ChannelRow, type ChannelMembershipRow, type NotificationSettingRow } from "@alook/shared/community-cache"
+import { CommunityChannelResourceSchema, CommunityServerResourceSchema } from "@alook/shared/community-resources"
+import { channelLocalSchema, channelSchema, serverSchema, type ChannelRow, type ChannelMembershipRow, type NotificationSettingRow, type ServerRow } from "@alook/shared/community-cache"
 export { serverSchema, categorySchema, channelLocalSchema, channelSchema, serverMembershipSchema, channelMembershipSchema, profileSchema, messageSchema, readStateSchema, friendshipSchema, readStateClockSchema, folderSchema, serverRailSchema, folderItemSchema, notificationSettingSchema, communityCollectionSchemas, type CommunityCollectionName, type CommunityCollectionRows, type ServerRow, type CategoryRow, type ChannelRow, type ServerMembershipRow, type ChannelMembershipRow, type ProfileRow, type MessageRow, type FriendshipRow, type ReadStateRow, type ReadStateClockRow, type AttentionScopeRow, type AttentionItemRow, type FolderRow, type FolderItemRow, type NotificationSettingRow } from "@alook/shared/community-cache"
+
+export function canonicalServerRow(
+  input: Pick<ServerRow, "id" | "name"> & Partial<Omit<ServerRow, "id" | "name">>,
+  previous?: ServerRow,
+): ServerRow {
+  const fields = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined))
+  return serverSchema.parse(CommunityServerResourceSchema.strip().parse({ ...previous, ...fields }))
+}
 
 export function canonicalChannelRow(
   input: Pick<ChannelRow, "id" | "type"> & Partial<Omit<ChannelRow, "id" | "type" | "name">> & { name?: string | null },

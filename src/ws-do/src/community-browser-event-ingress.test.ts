@@ -72,7 +72,7 @@ function worstEscapingTarget(index: number) {
 describe("community browser event ingress", () => {
   it("normalizes all 49 current versioned wire fixtures", () => {
     const fixtures = Object.values(communityWsEventFixtures)
-    expect(fixtures).toHaveLength(50)
+    expect(fixtures).toHaveLength(51)
     for (const fixture of fixtures) {
       const encoded = encodeCommunityBrowserEvent(fixture)
       if (!encoded.ok) throw new Error("invalid current fixture")

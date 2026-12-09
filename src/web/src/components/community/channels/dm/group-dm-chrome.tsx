@@ -1,8 +1,11 @@
 "use client"
 
 import type { ReactNode } from "react"
+import { PinOff } from "lucide-react"
 import { MAX_GROUP_DM_MEMBERS, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
+import { Pin } from "@/components/icons/lucide"
 import { Badge } from "@/components/ui/badge"
+import { IconButton } from "@/components/ui/icon-button"
 import { ChannelHeader } from "@/components/community/channels/channel-header"
 import { GroupDmAvatar } from "@/components/community/group-dm-avatar"
 import { CommunityPanel } from "@/components/community/shell/community-panel"
@@ -12,17 +15,39 @@ import type { GroupDmViewController } from "./use-group-dm-view"
 
 export function GroupDmHeader({
   group,
+  pinned,
+  onTogglePin,
   notifLevel,
   onSetNotifLevel,
   onBack,
   extraActions,
 }: {
   group: GroupDmViewController
+  pinned?: boolean
+  onTogglePin?: () => void
   notifLevel: NotifLevel
   onSetNotifLevel: (level: NotifLevel) => void
   onBack: () => void
   extraActions?: ReactNode
 }) {
+  const combinedExtraActions = (extraActions || onTogglePin) ? (
+    <>
+      {extraActions}
+      {onTogglePin && (
+        <IconButton
+          variant="ghost"
+          size="icon-sm"
+          data-testid={tid.dmHeaderPinToggle}
+          aria-pressed={Boolean(pinned)}
+          tooltip={pinned ? "Unpin group chat" : "Pin group chat to top"}
+          className={pinned ? "text-primary hover:text-primary" : "text-muted-foreground hover:text-foreground"}
+          onClick={onTogglePin}
+        >
+          {pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+        </IconButton>
+      )}
+    </>
+  ) : undefined
   return (
     <ChannelHeader
       channel={group.displayName}
@@ -39,7 +64,7 @@ export function GroupDmHeader({
       )}
       rightPanel={group.rightPanel}
       onToggle={group.toggleRightPanel}
-      extraActions={extraActions}
+      extraActions={combinedExtraActions}
       tools={{ threads: true, pinned: false, members: true }}
       mobileBack={onBack}
       noServerDefaultNotif

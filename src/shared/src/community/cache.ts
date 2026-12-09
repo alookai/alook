@@ -20,6 +20,7 @@ export const channelLocalSchema = z.strictObject({
   participantCount: z.number().int().nonnegative().optional(),
   memberCount: z.number().int().nonnegative().optional(),
   memberPreviewIds: z.array(z.string().min(1)).max(4).optional(),
+  pinnedAt: optionalNullableString,
 })
 
 export const channelSchema = CommunityChannelResourceSchema.extend(channelLocalSchema.shape)

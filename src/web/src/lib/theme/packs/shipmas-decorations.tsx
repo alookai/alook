@@ -147,14 +147,14 @@ export function ShipmasSidebarBackdrop() {
         fill="none"
       >
         <defs>
-          <radialGradient id="shipmas-sidebar-glow" cx="52%" cy="88%" r="58%">
-            <stop offset="0%" stopColor="var(--shipmas-gold)" stopOpacity="0.2" />
-            <stop offset="44%" stopColor="var(--muted-foreground)" stopOpacity="0.06" />
+          <radialGradient id="shipmas-sidebar-glow" cx="52%" cy="88%" r="54%">
+            <stop offset="0%" stopColor="var(--shipmas-gold)" stopOpacity="0.08" />
+            <stop offset="44%" stopColor="var(--muted-foreground)" stopOpacity="0.025" />
             <stop offset="100%" stopColor="var(--sidebar)" stopOpacity="0" />
           </radialGradient>
-          <radialGradient id="shipmas-sidebar-rays" cx="52%" cy="88%" r="76%">
-            <stop offset="0%" stopColor="var(--shipmas-cream)" stopOpacity="0.12" />
-            <stop offset="54%" stopColor="var(--shipmas-gold)" stopOpacity="0.045" />
+          <radialGradient id="shipmas-sidebar-rays" cx="52%" cy="88%" r="72%">
+            <stop offset="0%" stopColor="var(--shipmas-cream)" stopOpacity="0.045" />
+            <stop offset="54%" stopColor="var(--shipmas-gold)" stopOpacity="0.016" />
             <stop offset="100%" stopColor="var(--shipmas-gold)" stopOpacity="0" />
           </radialGradient>
 

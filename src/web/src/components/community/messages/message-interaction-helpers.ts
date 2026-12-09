@@ -23,8 +23,9 @@ export function messageCanShare(m: RenderMsg, compact?: boolean): boolean {
     && !m.decisionCard
     && !m.botError
     && (
-      !!(m.content ?? "")
-      || !!m.attachments?.some((attachment) => attachment.kind === "image")
+      !!(m.content ?? "").trim()
+      || !!m.forwarded
+      || !!m.attachments?.some((a) => a.kind === "image")
     )
 }
 

@@ -248,6 +248,45 @@ describe("DmSidebar navigation intent", () => {
     }))
     expect(unreadDots()).toHaveLength(1)
   })
+
+  it("shows pinned indicator, separator, and triggers onTogglePinDm for pinned and unpinned conversations", async () => {
+    const onTogglePinDm = vi.fn()
+    const renderer = render(createElement(DmSidebar, {
+      dms: [
+        {
+          id: "dm_pinned",
+          userId: "user_1",
+          name: "Alice",
+          avatar: "A",
+          status: "online" as const,
+          preview: "",
+          pinnedAt: "2026-12-09T10:00:00.000Z",
+        },
+        {
+          id: "dm_regular",
+          userId: "user_2",
+          name: "Bob",
+          avatar: "B",
+          status: "offline" as const,
+          preview: "",
+          pinnedAt: null,
+        },
+      ],
+      activeDm: null,
+      onPickDm: vi.fn(),
+      onShowFriends: vi.fn(),
+      onTogglePinDm,
+    }))
+
+    expect(renderer.getByTestId(tid.dmPinnedBadge("dm_pinned"))).toBeInTheDocument()
+    expect(renderer.queryByTestId(tid.dmPinnedBadge("dm_regular"))).toBeNull()
+
+    fireEvent.click(renderer.getByTestId(tid.dmPinToggle("dm_pinned")))
+    expect(onTogglePinDm).toHaveBeenCalledWith(expect.objectContaining({ id: "dm_pinned", pinnedAt: "2026-12-09T10:00:00.000Z" }))
+
+    fireEvent.click(renderer.getByTestId(tid.dmPinToggle("dm_regular")))
+    expect(onTogglePinDm).toHaveBeenCalledWith(expect.objectContaining({ id: "dm_regular", pinnedAt: null }))
+  })
 })
 
 vi.mock("next/link", async () => ({ default: (await import("@/test/community-link-mock")).CommunityLinkMock }))

@@ -7,7 +7,7 @@ import { messageProfilePatches } from "@/lib/community/social/profile-seed"
 import { channelRefAccessQualification, type ChannelRefTarget } from "@/lib/community/messages/channel-ref"
 import { upsertChannelRefPointers } from "@/lib/community/messages/channel-ref-pointers"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
-import { canonicalChannelRow, messageSchema, serverMembershipKey, type CommunityCollectionRows, type MessageRow } from "./schema"
+import { canonicalChannelRow, canonicalServerRow, messageSchema, serverMembershipKey, type CommunityCollectionRows, type MessageRow } from "./schema"
 import { readCommunityCollectionRow, afterCommunityCollectionWrites } from "./write"
 import { canonicalMessageResources } from "./resources"
 import { type CommunityFreshQueryProof, type CommunityLiveSnapshotToken, afterCanonicalWrites, assertCommunityLiveSnapshotTokenCurrent, canonicalEntityKey, canonicalRevisionState, canonicalWriteContexts, collectionRows, ingestResourceProfiles, patchRows, publishConfirmedFields, recordEventPatches, upsertRows, withCanonicalWriteContext, withCommunityQueryProof, writeCanonicalProfilePatches } from "./sync-internal"
@@ -249,7 +249,10 @@ function mergeChannelRefEntities(
   const mergedServers = resources.servers.map((raw) => {
     const server = CommunityServerResourceSchema.parse(raw)
     const existing = readCommunityCollectionRow(registry, "servers", server.id)
-    return existing ? { ...server, position: existing.position } : server
+    return canonicalServerRow(
+      existing ? { ...server, position: existing.position } : server,
+      existing,
+    )
   })
   if (mergedServers.length > 0) upsertRows(registry, "servers", mergedServers)
 
