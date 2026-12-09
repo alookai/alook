@@ -68,15 +68,25 @@ it("closes mobile navigation with Escape and restores its disclosure focus", () 
   expect(summary).toHaveFocus();
 });
 
-it("renders all five sticky subpage navigation links with compact mobile layout classes", () => {
+it("renders all five sticky subpage navigation links with compact tablet/mobile wrap layout and non-shrinking brand", () => {
   render(<MarketingNav isLoggedIn={false} sticky currentPath="/pricing" ariaLabel="Site navigation" />);
+  const brand = screen.getByRole("link", { name: "Alook home" });
+  expect(brand).toHaveClass("shrink-0", "whitespace-nowrap");
   const labels = ["Use Cases", "Download", "Pricing", "Blog", "Contact"];
   const links = labels.map((label) => screen.getByRole("link", { name: label }));
   const row = links[0]!.parentElement!;
 
-  expect(row).toHaveClass("max-sm:justify-between", "max-sm:gap-0");
+  expect(row).toHaveClass("max-lg:order-3", "max-sm:justify-between", "max-sm:gap-0");
   for (const link of links) {
     expect(link).toHaveClass("max-sm:px-1.5");
   }
   expect(screen.getByRole("link", { name: "Pricing" })).toHaveAttribute("aria-current", "page");
+});
+
+it("keeps landing collapse-nav links in the disclosure menu below lg to prevent tablet brand overlap", () => {
+  const { container } = render(<MarketingNav isLoggedIn={false} collapseLinksOnMobile />);
+  expect(screen.getByRole("link", { name: "Alook home" })).toHaveClass("shrink-0");
+  const inlineUseCases = container.querySelector("a.marketing-site-link")!;
+  expect(inlineUseCases).toHaveClass("hidden", "lg:block");
+  expect(container.querySelector("details")).toHaveClass("lg:hidden");
 });

@@ -104,10 +104,10 @@ export function MarketingNav({
       }}
     >
       <div
-        className={`${containerClassName ?? "mx-auto w-full max-w-5xl px-6"} flex items-center justify-between py-2${sticky ? " max-sm:flex-wrap max-sm:gap-y-0" : ""}`}
+        className={`${containerClassName ?? "mx-auto w-full max-w-5xl px-6"} flex items-center justify-between gap-4 py-2${sticky ? " max-lg:flex-wrap max-lg:gap-y-0" : ""}`}
         data-testid={containerTestId}
       >
-        <Link prefetch={prefetch} href={homeHref} aria-label="Alook home" className="flex min-h-11 items-center gap-1">
+        <Link prefetch={prefetch} href={homeHref} aria-label="Alook home" className="flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap">
           <Image src="/alook.svg" alt="Alook" width={22} height={22} />
           <span
             className="text-lg tracking-tight"
@@ -121,10 +121,10 @@ export function MarketingNav({
           </span>
         </Link>
 
-        <div className={`relative flex items-center gap-3${sticky ? " max-sm:contents" : ""}`}>
-          <div className={sticky ? "flex items-center gap-1 scrollbar-none max-sm:order-3 max-sm:-mx-1.5 max-sm:w-[calc(100%+0.75rem)] max-sm:justify-between max-sm:gap-0 max-sm:overflow-x-auto sm:gap-3" : "contents"}>
+        <div className={`relative flex shrink-0 items-center gap-2 lg:gap-3${sticky ? " max-lg:contents" : ""}`}>
+          <div className={sticky ? "flex items-center gap-1 scrollbar-none max-lg:order-3 max-lg:-mx-1.5 max-lg:w-[calc(100%+0.75rem)] max-lg:overflow-x-auto max-sm:justify-between max-sm:gap-0 lg:gap-2 xl:gap-3" : "contents"}>
           {MARKETING_SITE_LINKS.map((link) => {
-            const visibility = sticky ? "block max-sm:px-1.5" : collapseLinksOnMobile || link.usesDocumentNavigation ? "hidden sm:block" : "block";
+            const visibility = sticky ? "block max-sm:px-1.5" : collapseLinksOnMobile || link.usesDocumentNavigation ? "hidden lg:block" : "block";
             const className = `${visibility} marketing-site-link ${MARKETING_SITE_LINK_CLASS_NAME}`;
             const current = currentPath === link.href ? "page" : undefined;
 
@@ -139,7 +139,7 @@ export function MarketingNav({
             surface="public_nav"
             target="_blank"
             rel="noopener noreferrer"
-            className={`${collapseLinksOnMobile || sticky ? "hidden sm:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
+            className={`${collapseLinksOnMobile || sticky ? "hidden lg:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
             aria-label="GitHub"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill={highlightActions ? "var(--landing-accent)" : "var(--landing-text)"}>
@@ -150,7 +150,7 @@ export function MarketingNav({
             href={DISCORD_INVITE_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className={`${collapseLinksOnMobile || sticky ? "hidden sm:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
+            className={`${collapseLinksOnMobile || sticky ? "hidden lg:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
             aria-label="Discord"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill={highlightActions ? "var(--landing-accent)" : "var(--landing-text)"}>
@@ -161,16 +161,17 @@ export function MarketingNav({
             href="https://x.com/alook_ai"
             target="_blank"
             rel="noopener noreferrer"
-            className={`${collapseLinksOnMobile || sticky ? "hidden sm:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
+            className={`${collapseLinksOnMobile || sticky ? "hidden lg:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
             aria-label="Follow us on X"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill={highlightActions ? "var(--landing-accent)" : "var(--landing-text)"}>
               <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
             </svg>
           </a>
+          <div className="flex shrink-0 items-center gap-2 lg:gap-3">
           <ThemeToggle />
           {collapseLinksOnMobile && !sticky && (
-            <details ref={mobileMenuRef} className="group relative sm:hidden">
+            <details ref={mobileMenuRef} className="group relative lg:hidden">
               <summary
                 data-variant="outline"
                 className={cn(buttonVariants({ variant: "outline", size: "icon" }), "cursor-pointer list-none [&::-webkit-details-marker]:hidden")}
@@ -231,6 +232,7 @@ export function MarketingNav({
               {ctaLabel ?? "Get started"}
             </DocumentNavigationLink>
           )}
+          </div>
         </div>
       </div>
     </nav>
