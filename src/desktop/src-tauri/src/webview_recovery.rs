@@ -309,6 +309,66 @@ fn is_valid_single_dns_label(label: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
+fn is_safe_attachment_route_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment.len() <= 128
+        && segment
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+fn is_html_preview_attachment_url(url: &Url, development: bool) -> bool {
+    let origin_allowed = (url.scheme() == "https"
+        && url.host_str() == Some("alook.ai")
+        && url.port_or_known_default() == Some(443))
+        || (development
+            && url.scheme() == "http"
+            && url.host_str() == Some("localhost")
+            && url.port() == Some(3000));
+    if !origin_allowed {
+        return false;
+    }
+
+    let Some(mut segments) = url.path_segments() else {
+        return false;
+    };
+    let matched_path = matches!(
+        (
+            segments.next(),
+            segments.next(),
+            segments.next(),
+            segments.next(),
+            segments.next(),
+            segments.next(),
+            segments.next(),
+        ),
+        (
+            Some("api"),
+            Some("community"),
+            Some("channels"),
+            Some(channel_id),
+            Some("attachments"),
+            Some(attachment_id),
+            None,
+        ) if is_safe_attachment_route_segment(channel_id)
+            && is_safe_attachment_route_segment(attachment_id)
+    );
+    if !matched_path {
+        return false;
+    }
+
+    let mut has_html_preview = false;
+    for (key, value) in url.query_pairs() {
+        if key == "preview" {
+            if value != "html" {
+                return false;
+            }
+            has_html_preview = true;
+        }
+    }
+    has_html_preview
+}
+
 fn embedded_page_navigation_allowed(url: &Url, development: bool) -> bool {
     if !url.username().is_empty() || url.password().is_some() {
         return false;
@@ -316,6 +376,11 @@ fn embedded_page_navigation_allowed(url: &Url, development: bool) -> bool {
 
     // Sandboxed editor subframes (e.g. Sheets chart/interactive frames) load via `srcdoc`.
     if url.as_str() == "about:srcdoc" {
+        return true;
+    }
+
+    // Inline HTML attachment previews load in a sandboxed iframe from the app API.
+    if is_html_preview_attachment_url(url, development) {
         return true;
     }
 
@@ -2679,6 +2744,81 @@ for(const state of ['loading','complete']) {
             "http://a.b.content.localhost:8795/",
             "http://user@localhost:8795/",
             "http://localhost:8796/",
+        ] {
+            let url = Url::parse(bad_dev_target).unwrap();
+            assert!(
+                !main_webview_navigation_allowed(&url, true),
+                "dev main webview accepted {bad_dev_target}"
+            );
+        }
+    }
+
+    #[test]
+    fn embedded_html_preview_navigation_is_scoped_to_on_navigation_and_never_widens_recovery_origin()
+    {
+        for target in [
+            "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai/api/community/channels/a453ycd6/attachments/a3PgFQB5alkV0NovgoPn9?preview=html&v=0.1.88",
+            "https://alook.ai:443/api/community/channels/c-1_2/attachments/att-3_4?v=0.1.88%2Bbuild&preview=html",
+            "https://alook.ai/api/community/channels/resolve/attachments/FNWeLg2XCwTdpDVDjo-ww?preview=html&v=",
+        ] {
+            let url = Url::parse(target).unwrap();
+            assert!(
+                main_webview_navigation_allowed(&url, false),
+                "main webview rejected inline HTML preview {target}"
+            );
+            assert!(
+                !navigation_allowed(&url, false),
+                "recovery/main-origin policy must still reject inline HTML preview {target}"
+            );
+        }
+
+        for target in [
+            "https://alook.ai/api/community/channels/c1/attachments/att_1",
+            "https://alook.ai/api/community/channels/c1/attachments/att_1?v=0.1.88",
+            "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=other",
+            "https://alook.ai/api/community/channels/c1/attachments/att_1?preview=html&preview=other",
+            "https://alook.ai/api/community/channels/c1/attachments/att_1/thumbnail?preview=html",
+            "https://alook.ai/api/community/channels/c1/attachments/att_1/?preview=html",
+            "https://alook.ai/api/community/channels//attachments/att_1?preview=html",
+            "https://alook.ai/api/community/channels/c1/attachments/?preview=html",
+            "https://alook.ai/api/community/channels/%2e%2e/attachments/att_1?preview=html",
+            "https://alook.ai/api/community/channels/c1/attachments/att%2f1?preview=html",
+            "https://alook.ai/api/community/channels/c1/messages?preview=html",
+            "https://alook.ai/api/health?preview=html",
+            "http://alook.ai/api/community/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai:8443/api/community/channels/c1/attachments/att_1?preview=html",
+            "https://user@alook.ai/api/community/channels/c1/attachments/att_1?preview=html",
+            "https://alook.ai.evil.test/api/community/channels/c1/attachments/att_1?preview=html",
+            "http://localhost:3000/api/community/channels/c1/attachments/att_1?preview=html",
+        ] {
+            let url = Url::parse(target).unwrap();
+            assert!(
+                !main_webview_navigation_allowed(&url, false),
+                "production main webview accepted {target}"
+            );
+        }
+
+        for dev_target in [
+            "http://localhost:3000/api/community/channels/c1/attachments/att_1?preview=html",
+            "http://localhost:3000/api/community/channels/c1/attachments/att_1?preview=html&v=0.1.88",
+        ] {
+            let url = Url::parse(dev_target).unwrap();
+            assert!(
+                main_webview_navigation_allowed(&url, true),
+                "dev main webview rejected inline HTML preview {dev_target}"
+            );
+            assert!(
+                !navigation_allowed(&url, true),
+                "dev recovery/main-origin policy must still reject inline HTML preview {dev_target}"
+            );
+        }
+
+        for bad_dev_target in [
+            "http://localhost:3000/api/community/channels/c1/attachments/att_1",
+            "http://localhost:3001/api/community/channels/c1/attachments/att_1?preview=html",
+            "http://127.0.0.1:3000/api/community/channels/c1/attachments/att_1?preview=html",
+            "http://user@localhost:3000/api/community/channels/c1/attachments/att_1?preview=html",
         ] {
             let url = Url::parse(bad_dev_target).unwrap();
             assert!(
