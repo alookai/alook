@@ -1,0 +1,104 @@
+name: Staging Load Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Load test scenario from src/benchmark/src/loadtest/scenarios
+        type: choice
+        required: true
+        default: channel-broadcast-300
+        options:
+          - channel-broadcast-300
+      users:
+        description: Total load-test users (WS subscribers + browser probes)
+        type: number
+        required: true
+        default: 300
+      duration_sec:
+        description: Sustained load duration in seconds
+        type: number
+        required: true
+        default: 60
+      rate_per_sec:
+        description: Target message send rate per second
+        type: number
+        required: true
+        default: 1
+      seed_if_missing:
+        description: Idempotently seed accounts, server, and channel before running
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-loadtest
+  cancel-in-progress: false
+
+jobs:
+  loadtest:
+    name: Staging load test (${{ inputs.scenario }})
+    runs-on: ubuntu-latest
+    environment: staging-loadtest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+
+      - name: Install benchmark dependencies and Chromium
+        run: |
+          npm --prefix src/benchmark ci
+          npx --prefix src/benchmark playwright install --with-deps chromium
+
+      - name: Seed staging load-test fixture
+        if: ${{ inputs.seed_if_missing }}
+        env:
+          LOADTEST_PASSWORD: ${{ secrets.LOADTEST_PASSWORD }}
+          LOADTEST_BASE_URL: ${{ vars.LOADTEST_BASE_URL || 'https://staging.alook.ai' }}
+          USERS: ${{ inputs.users }}
+        run: |
+          node src/benchmark/src/cli.mjs seed-loadtest \
+            --base-url "$LOADTEST_BASE_URL" \
+            --users "$USERS"
+
+      - name: Run staging load test
+        env:
+          LOADTEST_PASSWORD: ${{ secrets.LOADTEST_PASSWORD }}
+          LOADTEST_BASE_URL: ${{ vars.LOADTEST_BASE_URL || 'https://staging.alook.ai' }}
+          SCENARIO: ${{ inputs.scenario }}
+          USERS: ${{ inputs.users }}
+          DURATION_SEC: ${{ inputs.duration_sec }}
+          RATE_PER_SEC: ${{ inputs.rate_per_sec }}
+          OUT_DIR: src/benchmark/artifacts/run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          node src/benchmark/src/cli.mjs load \
+            --scenario "$SCENARIO" \
+            --base-url "$LOADTEST_BASE_URL" \
+            --users "$USERS" \
+            --duration-sec "$DURATION_SEC" \
+            --rate-per-sec "$RATE_PER_SEC" \
+            --out-dir "$OUT_DIR"
+
+      - name: Publish step summary
+        if: always()
+        env:
+          OUT_DIR: src/benchmark/artifacts/run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          if [ -f "$OUT_DIR/summary.md" ]; then
+            cat "$OUT_DIR/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload load-test artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: staging-loadtest-${{ inputs.scenario }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: src/benchmark/artifacts/run-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 30
