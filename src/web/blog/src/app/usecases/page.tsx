@@ -4,7 +4,7 @@ import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
 import { useCaseCards, useCaseCategories } from "@/lib/usecases";
 import { RecentPosts } from "../blog/(index)/recent-posts";
 
-const description = "Real setups teams and solo builders run in Alook — from client Slack loops and shared marketing bots to automated code reviews. Teammates join free in any browser.";
+const description = "Real setups teams and solo builders run in Alook, from client Slack threads and shared marketing bots to automated code reviews. Teammates join free in any browser.";
 export const metadata = buildPublicPageMetadata({ title: "Use cases — Alook", description, path: "/usecases" });
 
 const populatedCategories = useCaseCategories
@@ -29,7 +29,7 @@ export default function UseCasesPage() {
         className="block h-auto w-full"
       />
       <figcaption className="border-t border-border/60 px-4 py-2.5 text-center text-xs text-muted-foreground">
-        Alook puts your team, clients, and local AI agents in one shared room — only one person connects an AI, everyone else joins free in any browser.
+        Alook puts your team, clients, and local AI agents in one shared room. Free up to 3 bots, no credit card, and teammates join in any browser.
       </figcaption>
     </figure>
     <RecentPosts posts={useCaseCards} topics={populatedCategories} hrefBase="/usecases" heading="All use cases" filterLabel="Filter use cases" />

@@ -22,7 +22,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "slack-webhook-local-ai-agent",
     title: "Solve customer Slack threads with your local AI agents",
-    description: "Connect Slack Event Subscriptions to Alook so customer questions trigger private local repo checks and multi-bot triage, then post approved answers straight back to Slack.",
+    description: "Answer customer Slack questions with real product context: your local AI checks the codebase on your computer, drafts the reply in Alook, and posts back to Slack only after a teammate clicks Approve.",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/slack-webhook-local-ai-agent/hero-20261128-comic.webp",
@@ -92,7 +92,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "sentry-webhook-auto-fix-errors",
     title: "Turn Sentry production crashes into tested hotfix PRs",
-    description: "Wire Sentry issue webhooks to local coding agents in Alook so new exceptions get blamed, pinned with a regression test, shipped in a hotfix PR, and resolved in Sentry.",
+    description: "Catch live app crashes before customers report them: local AI agents find the broken change, add a test, and wait for human approval before shipping the fix (via Sentry triggers).",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/sentry-webhook-auto-fix-errors/hero-20261128-comic.webp",
@@ -100,7 +100,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "grafana-alert-webhook-ai-oncall",
     title: "Investigate and fix Grafana latency spikes with AI agents",
-    description: "Connect Grafana Alerting webhooks to Alook agents that filter cron noise automatically, open benchmarked SQL or code fix PRs for real regressions, and confirm recovery.",
+    description: "Cut alert fatigue for your on-call team: Alook agents ignore harmless spikes, draft tested fixes for real slowdowns, and confirm recovery in chat (via Grafana alerts).",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/grafana-alert-webhook-ai-oncall/hero-20261128-comic.webp",
@@ -108,7 +108,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "datadog-webhook-multi-agent-incident",
     title: "Run a multi-agent incident loop from Datadog monitors",
-    description: "Route Datadog SLO alerts to an Alook coordinator bot that dispatches backend and frontend bots in parallel, executes approved mitigation, and writes the postmortem on recovery.",
+    description: "Respond to outages faster together: a coordinator bot splits investigation across specialists, asks your team to approve the fix, and writes the follow-up summary (via Datadog alerts).",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/datadog-webhook-multi-agent-incident/hero-20261128-comic.webp",
@@ -116,7 +116,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "stripe-webhook-payment-dispute-ai",
     title: "Recover failed Stripe payments and disputes with AI",
-    description: "Connect Stripe webhooks to revenue and support bots in Alook to verify account context, send approved recovery notes or dispute evidence, and track invoices until paid.",
+    description: "Recover failed charges and billing disputes faster: support bots gather account history, draft reply notes for your approval, and track invoices until paid (via Stripe events).",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/stripe-webhook-payment-dispute-ai/hero-20261128-comic.webp",
@@ -124,7 +124,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "polar-webhook-customer-onboarding",
     title: "Auto-fulfill Polar orders, perks, and onboarding with AI",
-    description: "Wire Polar order webhooks to your ops agent in Alook to grant private repo and community perks instantly, send tailored setup guides, and verify day-1 buyer activation.",
+    description: "Welcome new paying customers in minutes: your ops agent unlocks member perks, sends tailored getting-started guides for approval, and checks day-one activation (via Polar orders).",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/polar-webhook-customer-onboarding/hero-20261128-comic.webp",
@@ -132,7 +132,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "clerk-webhook-signup-onboarding-ai",
     title: "Turn high-intent Clerk sign-ups into activated teams",
-    description: "Connect Clerk organization and user webhooks to your growth bot in Alook to qualify real work domains in seconds, send approved personal welcomes, and unblock setup.",
+    description: "Spot promising new team sign-ups right away: your growth agent checks company context, drafts a personal welcome note for your approval, and helps unblock setup (via Clerk events).",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/clerk-webhook-signup-onboarding-ai/hero-20261128-comic.webp",
@@ -140,7 +140,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "resend-inbound-email-support-loop",
     title: "Close customer support and bug loops with Resend webhooks",
-    description: "Send Resend inbound email webhooks to support and coding bots in Alook so customer bug reports verify against real code, ship tested fixes, and reply straight back via Resend.",
+    description: "Answer customer bug emails with real answers instead of guesswork: support and engineering bots check the real product, prepare a tested fix, and draft the reply for your approval (via Resend).",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/resend-inbound-email-support-loop/hero-20261128-comic.webp",
@@ -148,7 +148,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "openai-batch-webhook-eval-loop",
     title: "Run overnight OpenAI Batch and fine-tune eval loops",
-    description: "Wire OpenAI completion webhooks to local eval and coding bots in Alook so finished batches score automatically, patch top failure clusters in a PR, and queue the next run.",
+    description: "Review overnight AI quality tests automatically: local bots score finished runs, highlight top failures, draft improvements for review, and queue the next test batch.",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/openai-batch-webhook-eval-loop/hero-20261128-comic.webp",
@@ -156,7 +156,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "n8n-webhook-local-ai-agent",
     title: "Extend n8n workflows with local AI agents that ship code",
-    description: "POST from any n8n workflow to an Alook Trigger so your local agents verify changes in a real browser, open tested website or docs PRs, and call n8n back to close your board.",
+    description: "Hand off complex steps from your existing automations to local AI teammates that check changes in a real browser, wait for your approval, and update your board (via n8n).",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/n8n-webhook-local-ai-agent/hero-20261128-comic.webp",
@@ -164,7 +164,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "trigger-local-ai-agent-webhook",
     title: "Turn any script or GPU job into a self-finishing AI loop",
-    description: "Add one curl POST to an Alook Custom app Trigger so failing scrapers auto-repair selectors, finished training jobs validate outputs, and verified results land on your phone.",
+    description: "Get notified and recover broken background jobs automatically: when a script or long run finishes or fails, your local AI checks the output and sends results to your phone.",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/trigger-local-ai-agent-webhook/hero-20261128-comic.webp",

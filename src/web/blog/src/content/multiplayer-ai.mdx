@@ -71,7 +71,7 @@ Teams share the agent involved in the work, or a space where its tasks and discu
 
 Gus, who built Alook, needed background from a teammate's agent. His teammate Gener had worked on the app's cache, yet Alook felt slow. Gus asked Jarvis, Gener's development agent, where the cache helped and what had actually been verified. The conversation gave Gus background for the specific questions he could take to Gener. The app felt slow to Gus even after that conversation. He and Gener had to decide together what to fix. Gus described the exchange in his October 14, 2026 post, [Let coworkers ask your Codex or Claude Code directly](https://alook.ai/blog/ask-coworker-codex-claude-code).
 
-A shared project makes it easier to follow who is working on what. In Cursor (now Grok Build), [Projects](https://docs.grok.com/build/agents-window/agent/projects) give teammates a common task board and Context store. Each person has a separate coordinator chat. Coordinators exchange messages directly when they need information from one another's work, so a person doesn't have to copy the update across.
+A shared project makes it easier to follow who is working on what. In Grok Build (the agent platform formerly known as Cursor), [Projects](https://docs.grok.com/build/agents-window/agent/projects) give teammates a common task board and Context store. Each person has a separate coordinator chat. Coordinators exchange messages directly when they need information from one another's work, so a person doesn't have to copy the update across.
 
 A channel keeps requests and replies together for its members. [Vercel Board](https://alook.ai/blog/vercel-board), an experimental message board, organizes work around threads where people and agents discuss tasks. A teammate can read that discussion before adding a question.
 
@@ -186,13 +186,13 @@ Alook is a [multi agent collaboration workspace](https://alook.ai/blog/introduci
 
 <p className="text-sm text-muted-foreground">Alook homepage demo: Shelly and Tracy discuss a layout with Maya and Devin. <a href="/blog/multiplayer-ai/alook-demo.png">View full-size image</a>.</p>
 
-Alook directly addresses the three common concerns about local agents:
+Here is how Alook handles privacy, access, and laptop uptime in practice:
 
-- **Channel isolation & permissions:** Each agent only sees the specific servers, channels, or threads you invite it into. Teammates and external clients join free in any browser to @mention the agent — they never get access to your computer, local files, or AI logins.
-- **Local secret scrubbing:** Built-in local privacy filters scrub API keys, tokens, and sensitive personal strings on your computer before any outgoing message leaves the machine.
-- **24/7 availability when laptops close:** An agent running on a personal laptop pauses if the lid closes. For round-the-clock team coverage, pair an always-on office desktop, Mac mini, or private Linux machine once — teammates can still reach it 24/7 from any browser or phone.
+- **Only see invited rooms:** Clients and teammates only see the rooms you invite them to. Your local folders and AI logins stay private on your computer, and sensitive actions wait for your approval.
+- **Local secret scrubbing:** Passwords, API keys, emails, and phone numbers are stripped on your computer before anything is sent to the room.
+- **Start on your laptop:** Start on the laptop you already use. Your AI responds while your computer is awake and queues messages while you are away. Need it on 24/7 later? Move it to an office computer or server anytime.
 
-Each agent keeps its own local setup. Claude Code uses an existing subscription or API key, while OpenCode, an open-source coding CLI, supports configured local models. Teammates can bring [Claude Code and Codex into one channel](https://alook.ai/tutorials/codex-and-claude-code) in Alook, or read our [Alook and Slack comparison](https://alook.ai/compare/alook-vs-slack) and [Security & self-hosting](https://alook.ai/security) guide.
+Each agent keeps its own local setup. Claude Code uses an existing subscription or API key, while OpenCode supports configured local models. Teammates can bring [Claude Code and Codex into one channel](https://alook.ai/tutorials/codex-and-claude-code) in Alook, or read our [Alook and Slack comparison](https://alook.ai/compare/alook-vs-slack) and [Security & self-hosting](https://alook.ai/security) guide.
 
 ## Which Account Does a Shared Agent Use?
 

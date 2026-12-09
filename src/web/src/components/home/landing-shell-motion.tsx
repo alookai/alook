@@ -649,6 +649,7 @@ export function LandingShellMotion({
   machineIntroDescription,
   overviewDetails = false,
   beat: controlledBeat,
+  initialBeat,
   children,
   dms,
   activeDm,
@@ -660,6 +661,7 @@ export function LandingShellMotion({
   machineIntroDescription?: string
   overviewDetails?: boolean
   beat?: number
+  initialBeat?: number
   children?: ReactNode
   dms?: DM[]
   activeDm?: string
@@ -667,7 +669,8 @@ export function LandingShellMotion({
   previewChannels?: Category[]
   userAvatar?: string
 }) {
-  const [localBeat, setLocalBeat] = useAtom(useCreateAtom(0))
+  const startBeat = initialBeat ?? 0
+  const [localBeat, setLocalBeat] = useAtom(useCreateAtom(startBeat))
   const {
     targetRef: playbackRef,
     isPlaying,
@@ -687,15 +690,15 @@ export function LandingShellMotion({
 
   useEffect(() => {
     if (controlledBeat === undefined) {
-      setLocalBeat(reducedMotion ? maxBeat : 0)
+      setLocalBeat(reducedMotion ? maxBeat : startBeat)
     }
-  }, [controlledBeat, scene, maxBeat, reducedMotion, setLocalBeat])
+  }, [controlledBeat, scene, maxBeat, reducedMotion, setLocalBeat, startBeat])
 
   useEffect(() => {
     if (controlledBeat === undefined && !reducedMotion && shouldReset) {
-      setLocalBeat(0)
+      setLocalBeat(startBeat)
     }
-  }, [controlledBeat, reducedMotion, setLocalBeat, shouldReset])
+  }, [controlledBeat, reducedMotion, setLocalBeat, shouldReset, startBeat])
 
   useEffect(() => {
     if (controlledBeat !== undefined || reducedMotion || !isPlaying) return

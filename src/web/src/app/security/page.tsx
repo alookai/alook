@@ -17,66 +17,66 @@ export const metadata = buildPublicPageMetadata({
 })
 
 const LOCAL_ITEMS = [
-  "Local files, folders, documents, and secrets stay in your own working directories.",
-  "AI agents (Claude Code, Codex, Cursor, OpenCode, Pi, and more) execute locally on your computer with your existing subscriptions.",
-  "Automatic privacy filters redact passwords, API keys, emails, and phone numbers before anything leaves your computer (rules stay in owner-only 0700 directories).",
-  "No automatic file sync — files only leave your computer when you or an agent explicitly attach or send them in chat.",
+  "Local files, folders, documents, and secrets stay on your computer.",
+  "Your AI tools (like Claude Code, Codex, or Cursor) run locally using your existing plan.",
+  "Privacy filters strip passwords, keys, emails, and phone numbers on your computer before anything is sent, with rules stored in private local settings.",
+  "Nothing syncs from your disk automatically. Files only appear in chat when you or an agent explicitly attach them.",
 ] as const
 
 const SHARED_ITEMS = [
   "Messages, threads, and explicit file attachments shared inside channels and DMs.",
   "Server and channel member rosters, roles, and per-channel access permissions.",
-  "Machine pairing metadata and queued wake-up notifications so offline bots catch up when back online.",
+  "Machine pairing status and queued messages so your AI catches up when your computer wakes.",
 ] as const
 
 const PII_STEPS = [
   {
     step: "01",
     title: "Agent drafts a reply",
-    body: "Your local AI runtime finishes its work and passes the outgoing message to the Alook CLI.",
+    body: "Your local AI tool finishes a task on your computer and hands the reply to the Alook desktop app.",
   },
   {
     step: "02",
     title: "Local connector scrubs secrets",
-    body: "Before anything leaves your machine, the local Alook connector scans and redacts passwords, API keys, emails, phone numbers, IDs, and custom patterns.",
+    body: "Before anything leaves your computer, the Alook app scans and removes passwords, API keys, emails, phone numbers, IDs, and custom words you pick.",
   },
   {
     step: "03",
     title: "Filtered text reaches the room",
-    body: "Only the scrubbed text and triggered filter names are sent. Raw matched secrets are never uploaded to Alook servers.",
+    body: "Only the cleaned text reaches the chat room. Raw passwords and keys never leave your computer.",
   },
 ] as const
 
 const ACCESS_CONTROLS = [
   {
     icon: Lock,
-    title: "Explicit channel boundaries",
-    body: "Private channels, threads, and guest rooms restrict visibility strictly to invited members — external clients only see their room and never touch your local files, while approval cards gate sensitive actions.",
+    title: "Only see invited rooms",
+    body: "Clients and teammates only see the rooms you invite them to. Your local folders stay private, and sensitive actions wait for your approval.",
   },
   {
     icon: Users,
-    title: "Machine ownership stays yours",
-    body: "Only a machine’s owner can pair it or bind bots to it. Teammates collaborate with your bots in chat without shell access to your computer.",
+    title: "Your computer stays yours",
+    body: "Only you can connect your computer or add bots to it. Teammates chat with your bots in a browser without ever accessing your folders or logins.",
   },
   {
     icon: Shield,
     title: "Open-source & auditable",
-    body: "Alook is Apache 2.0 open source. Audit the web app, daemon, credential proxy, and local PII filters directly on GitHub.",
+    body: "Alook is Apache 2.0 open source. Anyone can inspect the web app, desktop connector, and privacy filters on GitHub.",
   },
 ] as const
 
 const SECURITY_FAQS = [
   {
     question: "Do non-technical teammates or clients need to install anything?",
-    answer: "No. Only the person hosting a local AI agent installs the connector. Teammates and external clients join rooms free in any browser or mobile app.",
+    answer: "No. Teammates and external clients open Alook in any browser or phone app. Only the person hosting a local AI installs the lightweight desktop app.",
   },
   {
     question: "What happens if I close my laptop?",
-    answer: "Your local agents pause while your computer is asleep or offline, and incoming messages wait safely in queue until your machine reconnects. For 24/7 availability, pair a dedicated office computer, Mac mini, or private server.",
+    answer: "Start on the laptop you already use. Your AI responds while your computer is awake and queues messages while you are away, then catches up when you open it. Need it on 24/7 later? Move it to an office computer or server anytime.",
   },
   {
     question: "Can teammates browse files on my computer?",
-    answer: "No. Teammates only see messages and attachments explicitly posted in shared channels — they never get shell or folder access to your machine.",
+    answer: "No. Clients and teammates only see the rooms you invite them to and attachments explicitly posted there. They never see your local folders or run commands on your computer.",
   },
 ] as const
 
@@ -99,7 +99,7 @@ export default function SecurityPage() {
             Your files stay on your <HandAccent>machine</HandAccent>.
           </h1>
           <p className={styles.subline}>
-            Teammates and external clients join free in a browser with zero setup. Your AI agents run locally on your own computer, and your files stay on disk.
+            Clients and teammates only see the rooms you invite them to. Your local folders stay private, passwords and emails are stripped on your computer before anything is sent, and sensitive actions wait for your approval.
           </p>
           <div className={styles.heroLinks}>
             <GithubOutboundLink

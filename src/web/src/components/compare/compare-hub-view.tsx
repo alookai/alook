@@ -53,7 +53,7 @@ export function CompareHubView() {
           Alook vs. other <HandAccent>AI agents</HandAccent>
         </h1>
         <p>
-          See how local AI agents in shared rooms compare with cloud-hosted assistants and chat-app plugins — including when the other tool fits you better. Teammates and clients always join free in any browser.
+          See how running AI agents on your own computer in shared rooms compares with cloud-hosted assistants and chat-app plugins, including when the other tool fits better. Teammates and clients always join free in any browser.
         </p>
       </section>
 
@@ -74,7 +74,7 @@ export function CompareHubView() {
             className={`${styles.roomProofImg} ${styles.roomProofDark}`}
           />
           <figcaption className={styles.roomProofCaption}>
-            One shared room for teammates, external clients, and local AI agents — teammates join free in any browser, zero per-seat fees.
+            One shared room for teammates, external clients, and local AI agents. Free up to 3 bots, no credit card, and no per-seat fees.
           </figcaption>
         </figure>
 
@@ -106,7 +106,7 @@ export function CompareHubView() {
         ariaLabel="Get started with Alook"
         badge="Local-first · Open source"
         heading={<>Bring the agents you already run into one <HandAccent>room</HandAccent></>}
-        description="Only the person connecting an AI installs the local connector — invite teammates and external clients free in any browser."
+        description="Open a room in 30 seconds and invite teammates or clients by link in any browser. Only the person hosting an AI installs the lightweight desktop app."
         actions={(
           <>
             <DocumentNavigationLink

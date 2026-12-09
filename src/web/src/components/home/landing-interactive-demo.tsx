@@ -11,18 +11,18 @@ const WORKSPACE_HASHES = new Set(["#workspace", "#workspace-heading"])
 const TEAM_START_STEPS = [
   {
     step: "01",
-    title: "One person connects an AI",
-    detail: "Pair a computer running Claude Code, Codex, Cursor, or 6+ local tools. Files stay local.",
+    title: "Open a room in 30 seconds",
+    detail: "Start on your laptop before connecting any AI. Free up to 3 bots, no credit card.",
   },
   {
     step: "02",
-    title: "Share a room link",
-    detail: "Teammates and external clients join free in any browser or phone — zero CLI setup.",
+    title: "Invite teammates by link",
+    detail: "Teammates and clients join in any browser or phone. They only see their room, never your local folders.",
   },
   {
     step: "03",
-    title: "@mention AI together",
-    detail: "Ask questions, inspect drafts, and gate sensitive actions with one-tap approval cards in one thread.",
+    title: "Work together with approval",
+    detail: "Ask the AI in chat, review drafts, and approve sensitive actions with one tap. Passwords stay scrubbed locally.",
   },
 ] as const
 

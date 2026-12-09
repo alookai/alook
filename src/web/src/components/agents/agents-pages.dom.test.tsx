@@ -55,12 +55,17 @@ describe("Agents marketing pages", () => {
     expect(schema).toContain('"BreadcrumbList"')
   })
 
-  it("renders zero raw Markdown backticks across all agent runtime pages and keeps plain-English first capability row", () => {
+  it("renders zero raw Markdown backticks, balanced Pair & compare grids, and plain-English first capability rows across all agent pages", () => {
     for (const agent of AGENT_RUNTIME_PAGES) {
       const { container, unmount } = render(<AgentDetailView agent={agent} />)
       const text = container.textContent ?? ""
       expect(text).not.toContain("`")
       expect(agent.capabilities[0]?.value.toLowerCase()).not.toContain("daemon")
+      const relatedSection = container.querySelector('section[aria-labelledby="agent-related-heading"]')
+      if (relatedSection) {
+        const cardCount = relatedSection.querySelectorAll("a").length
+        expect(cardCount === 3 || cardCount % 2 === 0).toBe(true)
+      }
       if (agent.slug === "antigravity") {
         expect(text).not.toContain("DESIGN.md")
         expect(text).not.toContain("Ego Lite")

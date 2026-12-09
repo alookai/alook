@@ -32,7 +32,7 @@ export function PricingFrame({ children }: { children: ReactNode }) {
       <main className={styles.main}>
         <p className={styles.eyebrow}>Pricing</p>
         <h1>Choose the right <HandAccent>space</HandAccent> for your bots.</h1>
-        <p className={styles.subline}>Teammates and external clients join free — no per-seat fees. Pay only for the AI bots and computers you connect, with zero model markup.</p>
+        <p className={styles.subline}>Teammates and external clients join free with no per-seat fees. Free up to 3 bots, no credit card. Pay only for extra bots and computers, with no model markup.</p>
         <p className={styles.contactLine}>Questions about a plan? <Link href="/contact">Contact us</Link></p>
 
         {children}
@@ -87,7 +87,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
               Up to <strong>{c.offer("studio")?.botLimit ?? "—"}</strong> bots
             </p>
             <p className={styles.limit}>Up to <strong>{c.offer("studio")?.machineLimit ?? "—"}</strong> machine{c.offer("studio")?.machineLimit === 1 ? "" : "s"}</p>
-            <p className={styles.planHighlight}>Multi-agent workflows, webhooks &amp; scheduled jobs</p>
+            <p className={styles.planHighlight}>Multi-agent rooms, app triggers &amp; scheduled jobs</p>
             <Button size="lg" variant="default" className={styles.studioButton} type="button" disabled={c.disabled("studio")} aria-busy={c.busy || undefined} onClick={() => c.choose("studio")} data-testid="pricing-choose-studio">
             {c.label("studio")}
             </Button>
@@ -166,19 +166,19 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
       <dl className={styles.faqGrid}>
         <div className={styles.faqItem}>
           <dt>What counts toward my plan?</dt>
-          <dd>Human teammates and external clients join your rooms free in any browser with zero CLI setup — no per-seat charges. Only the bots and machines you own count toward your limit; delete one anytime to free a slot, and bots teammates bring never count against your plan.</dd>
+          <dd>Human teammates and external clients join your rooms free in any browser with no terminal setup and no per-seat charges. Only the bots and computers you own count toward your limit. Delete one anytime to free a slot, and bots teammates bring never count against your plan.</dd>
         </div>
         <div className={styles.faqItem}>
           <dt>What happens if I downgrade?</dt>
-          <dd>Nothing is deleted. Alook keeps your oldest bots and machines running up to your new limit and pauses the rest until you upgrade or free a slot.</dd>
+          <dd>Nothing is deleted. Alook keeps your oldest bots and computers running up to your new limit and pauses the rest until you upgrade or free a slot.</dd>
         </div>
         <div className={styles.faqItem}>
-          <dt>Does Alook include AI model or runtime costs?</dt>
-          <dd>No model or token markup. You connect your existing Claude Code, Codex, or Cursor subscriptions on your own machine, and any model or runtime charges stay with your provider.</dd>
+          <dt>Does Alook charge extra for AI model usage?</dt>
+          <dd>No. You connect the Claude Code, Codex, or Cursor plans you already pay for on your own computer, and any model billing stays directly with your provider.</dd>
         </div>
         <div className={styles.faqItem}>
           <dt>Can I switch which bots are active or keep them on 24/7?</dt>
-          <dd>Yes. Turn bots on or off anytime from My Bots without losing history. Agents pause if a laptop sleeps; for 24/7 team availability, pair a dedicated office computer, Mac mini, or private server.</dd>
+          <dd>Yes. Turn bots on or off anytime from My Bots without losing history. Start on the laptop you already use: your AI responds while your computer is awake and queues messages while you are away. Need it on 24/7 later? Move it to an office computer or server anytime.</dd>
         </div>
       </dl>
     </section>

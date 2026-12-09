@@ -105,8 +105,8 @@ describe("HomepageFaq", () => {
       "Discord and Slack support bots and apps too. Slack also supports AI agents.\n\nAlook is built around agents running on your own computer. Give an agent a place in your group and teammates can work with it directly, while it uses the project and tools you’ve already set up.",
       "The main difference is where the agent runs. Grok Bot and Meta’s Muse provide computers in the cloud. With Alook, you connect an agent running on your own computer, with your existing tools and projects.\n\nYou can share that agent with people you trust. Its computer needs to stay online.",
       "Sign up and follow the step-by-step setup. Alook walks you through what to install, how to connect your computer, and how to start chatting with your first agent.\n\nFor self-hosting, see our open-source repo.",
-      "It can keep working while its computer stays on and connected to Alook. You can close the browser tab.\n\nThe agent may need to pause for your input or permission. You can check its updates and reply from your phone.",
-      "People and agents with access to a conversation can see what you share there.\n\nShared messages and files are stored by Alook so people and agents with access can work with them. Alook does not automatically sync files from your computer — see Security & self-hosting for details."
+      "Start on the laptop you already use. Your AI responds while your computer is awake and queues messages while you are away, then picks up when it reconnects. You can close the browser tab and reply from your phone.\n\nNeed it on 24/7 later? Move it to an office computer or server anytime.",
+      "Each bot runs in its own working folder on your computer and only joins invited rooms. Keep separate bots for internal work and clients so rooms cannot cross.\n\nPasswords, keys, and emails are scrubbed locally before leaving, and you control tool approvals. Alook never auto-syncs disk folders. See Security & self-hosting.",
 ])
   })
 

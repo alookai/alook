@@ -36,9 +36,9 @@ export function DiscordAlternativePage() {
         loggedOutCta: DISCORD_ALTERNATIVE_HERO.loggedOutCta,
         loggedInCta: DISCORD_ALTERNATIVE_HERO.loggedInCta,
         trustPoints: [
-          "Teammates & friends join free in any browser",
-          "Optional local AI agents (Claude Code, Codex & Cursor)",
-          "Open source · Zero gaming bloat",
+          "Free up to 3 bots. No credit card. Open a room in 30 seconds.",
+          "Teammates and friends join in any browser. No terminal setup.",
+          "Use it just for people, or add local AI tools later.",
         ],
       }}
       secondaryCta={{

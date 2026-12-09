@@ -625,7 +625,7 @@ describe("sign-in client layout, consent-on-continue, and last-used method", () 
   it("shows concise local-agent expectation below sign-in methods without prohibited aria-label on p", () => {
     render(createElement(SignInPageClient, { isProd: true, appleEnabled: false }))
     const note = screen.getByText(
-      "Free to start, no card required. Your AI agents and files stay on your computer.",
+      "Free up to 3 bots, no credit card. Open a room in 30 seconds. Your local folders stay private.",
     )
     expect(note.tagName).toBe("P")
     expect(note).not.toHaveAttribute("aria-label")

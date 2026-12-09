@@ -4,7 +4,7 @@ import { ZoneLink } from "@/components/layout/public-layout";
 import { stepGuides } from "@/lib/step-guides";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
 
-const description = "Connect the AI agents on your computer into a shared Alook team room. Only one person connects a computer — teammates and external clients join free in any browser with zero terminal setup.";
+const description = "Connect the AI tools on your computer into a shared Alook team room. Free up to 3 bots, no credit card, and teammates join in any browser with no terminal setup.";
 export const metadata = buildPublicPageMetadata({ title: "Tutorials — Alook", description, path: "/tutorials" });
 
 export default function TutorialsPage() {
@@ -32,7 +32,7 @@ export default function TutorialsPage() {
         className="block h-auto w-full"
       />
       <figcaption className="border-t border-border/60 px-4 py-2.5 text-center text-xs text-muted-foreground">
-        One shared workspace for your team, clients, and local AI agents — non-technical teammates join free in any browser.
+        One shared workspace for your team, clients, and local AI agents. Non-technical teammates join free in any browser.
       </figcaption>
     </figure>
 

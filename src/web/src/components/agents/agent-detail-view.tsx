@@ -58,10 +58,18 @@ function buildAgentSchema(agent: AgentRuntimePage) {
 }
 
 export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
-  const tutorials = getRelatedTutorialsForAgent(agent)
-  const comparisons = agent.relatedCompareSlugs
+  const allTutorials = getRelatedTutorialsForAgent(agent)
+  const allComparisons = agent.relatedCompareSlugs
     .map((slug) => getComparisonPage(slug))
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
+  // Keep cross-link grids balanced (no lonely trailing orphan card in 2-col layouts)
+  const totalRaw = allTutorials.length + allComparisons.length
+  const tutorials = totalRaw % 2 === 1 && allTutorials.length > 3 ? allTutorials.slice(0, 3) : allTutorials
+  const comparisons =
+    (tutorials.length + allComparisons.length) % 2 === 1 && tutorials.length > 0 && allComparisons.length > 2
+      ? allComparisons.slice(0, 2)
+      : allComparisons
+  const useThreeColGrid = tutorials.length + comparisons.length === 3
   const otherAgents = AGENT_RUNTIME_PAGES.filter((item) => item.slug !== agent.slug)
 
   return (
@@ -101,7 +109,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
               </Badge>
             ))}
           </div>
-          <p className={styles.heroNote}>Only the person hosting {agent.name} pairs a computer — teammates and external clients join free in any browser.</p>
+          <p className={styles.heroNote}>Free up to 3 bots. No credit card. Teammates and clients join in any browser.</p>
         </div>
 
         <div className={styles.appPreviewFrame} role="img" aria-label={`Alook channel conversation with ${agent.name}`}>
@@ -189,10 +197,14 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
               <h2 id="agent-related-heading">
                 Go further with <HandAccent>{agent.name}</HandAccent>
               </h2>
-              <p>Pair {agent.name} with other AI tools in step-by-step tutorials, or compare Alook against cloud-hosted alternatives.</p>
+              <p>
+                {tutorials.length > 0
+                  ? `Pair ${agent.name} with other AI tools in step-by-step tutorials, or compare Alook with cloud-hosted alternatives.`
+                  : `Compare running ${agent.name} on your own computer in Alook against cloud-hosted alternatives.`}
+              </p>
             </div>
 
-            <div className={shared.crossGrid}>
+            <div className={useThreeColGrid ? shared.crossGridThree : shared.crossGrid}>
               {tutorials.map((guide) => (
                 <DocumentNavigationLink key={guide.slug} href={`/tutorials/${guide.slug}`} className={shared.cardLink}>
                   <Card className={styles.crossCard}>
@@ -247,7 +259,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
         ariaLabel={`Start with ${agent.name}`}
         badge="Local machine · Shared rooms"
         heading={<>Put {agent.name} in the room with your <HandAccent>team</HandAccent></>}
-        description="Pair your computer in under a minute, keep your local files private, and invite teammates, clients, or another AI tool into the same room."
+        description="Open a room in 30 seconds on the laptop you already use, keep your local files private, and invite teammates or clients by link."
         actions={(
           <>
             <DocumentNavigationLink

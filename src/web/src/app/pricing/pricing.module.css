@@ -20,11 +20,11 @@
 .main {
   width: min(100% - 64px, 1280px);
   margin-inline: auto;
-  padding: 64px 0 96px;
+  padding: 36px 0 88px;
 }
 
 .eyebrow {
-  margin: 0 0 16px;
+  margin: 0 0 12px;
   color: var(--muted-foreground);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -61,7 +61,7 @@
   gap: 28px;
   align-items: end;
   max-width: 1260px;
-  margin: 56px auto 0;
+  margin: 28px auto 0;
 }
 
 .plan {

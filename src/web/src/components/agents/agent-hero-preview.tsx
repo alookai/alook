@@ -95,7 +95,7 @@ export function AgentsHubPreview() {
                   Machines
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Your computers running the alook daemon.
+                  Your connected computers.
                 </p>
               </div>
             </header>
@@ -203,15 +203,15 @@ export function AgentChannelPreview({ agent }: { agent: AgentRuntimePage }) {
         <CommunityPreviewProfileOwner profiles={directory}>
           <ChannelHeader channel={channelName} kind="text" rightPanel={null} onToggle={ignore} />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex-1 overflow-hidden px-4 py-3">
+            <div className="flex-1 overflow-hidden px-5 py-3 text-lg [&_p]:text-lg [&_p]:leading-snug">
               {renderedMessages.map((message) => (
-                <div key={message.id} className="py-1.5">
+                <div key={message.id} className="py-1">
                   <Message m={message} onOpenThread={ignore} />
                 </div>
               ))}
             </div>
             <ComposerPreview>
-              <div className="min-h-6 text-base chat-input-line-height">
+              <div className="min-h-6 text-lg chat-input-line-height">
                 <span className="text-muted-foreground">Message /{channelName}</span>
               </div>
             </ComposerPreview>

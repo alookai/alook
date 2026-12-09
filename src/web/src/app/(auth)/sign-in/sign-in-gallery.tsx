@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button"
 import { LandingShellMotion } from "@/components/home/landing-shell-motion"
-import type { LandingScene } from "@/components/home/landing-shell-motion-timeline"
+import { SCENE_MAX_BEAT, type LandingScene } from "@/components/home/landing-shell-motion-timeline"
 import galleryStyles from "@/components/home/landing-shell-motion.module.css"
 import { useSignInGallery } from "@/hooks/use-sign-in-gallery"
 
@@ -15,7 +15,7 @@ const galleryScenes: readonly { scene: LandingScene; label: string; description:
   {
     scene: "spaces",
     label: "A room for every part of life",
-    description: "Keep work, life, and play separate—invite the friends and bots who belong.",
+    description: "Keep work, life, and play separate. Invite the friends and bots who belong.",
   },
   {
     scene: "machine",
@@ -43,6 +43,7 @@ export function SignInProductGallery() {
         <LandingShellMotion
           key={activeScene.scene}
           scene={activeScene.scene}
+          initialBeat={activeScene.scene === "server" ? SCENE_MAX_BEAT.server : undefined}
         />
       </div>
       <div className={`${galleryStyles.galleryFooter} mt-4`}>

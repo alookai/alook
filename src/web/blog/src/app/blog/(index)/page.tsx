@@ -1,6 +1,9 @@
 import { HandAccent } from "@/components/brand/hand-accent";
+import technostalgia from "@/components/brand/technostalgia.module.css";
+import { buttonVariants } from "@/components/ui/button";
 import { ZoneLink } from "@/components/layout/public-layout";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
+import { cn } from "@/lib/utils";
 import Image from "next/image";
 import Link from "next/link";
 import { getAllPosts } from "@blog/lib/blog/posts";
@@ -48,19 +51,21 @@ export default async function BlogPage() {
               <HandAccent>Blog</HandAccent>
             </h1>
             <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-              Alook is a shared workspace where your team, clients, and local AI agents collaborate in one room — one person pairs a computer, and teammates join free in any browser.
+              Connect your team&apos;s AI once, then invite teammates and clients by link in any browser. Free up to 3 bots. No credit card.
             </p>
-            <div className="mt-5 flex flex-wrap items-center gap-3">
+            <div className={`${technostalgia.theme} mt-5 flex flex-wrap items-center gap-3`}>
               <ZoneLink
                 href="/sign-in"
                 zone="blog"
-                className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg bg-foreground px-4 text-sm font-medium text-background transition-opacity hover:opacity-90"
+                data-variant="default"
+                className={cn(buttonVariants({ size: "default" }), "h-10 px-5")}
               >
                 Start free
               </ZoneLink>
               <Link
                 href="/usecases"
-                className="inline-flex h-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+                data-variant="secondary"
+                className={cn(buttonVariants({ variant: "secondary", size: "default" }), "h-10 px-4")}
               >
                 See team use cases
               </Link>

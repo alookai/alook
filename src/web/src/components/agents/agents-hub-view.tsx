@@ -25,18 +25,18 @@ import styles from "./agents-pages.module.css"
 const HOW_IT_WORKS = [
   {
     step: "01",
-    title: "One person pairs a computer",
-    description: "Run the Alook desktop app or connector on macOS, Windows, or Linux. Your files, credentials, and AI subscriptions stay local — teammates never need to install it.",
+    title: "Start on your laptop",
+    description: "Open a room in 30 seconds, then connect the lightweight Alook desktop app on macOS, Windows, or Linux. Your files and AI plan stay on your computer.",
   },
   {
     step: "02",
-    title: "Connect any AI tool you already use",
-    description: "Turn Claude Code, Codex, Cursor, Antigravity, Grok Build, OpenCode, Pi, Copilot, or Qoder into named teammates — and switch tools anytime without losing room history.",
+    title: "Add the AI tools you already use",
+    description: "Turn Claude Code, Codex, Cursor, or 6 more local AI tools into named teammates. Switch models or tools anytime without losing room history.",
   },
   {
     step: "03",
-    title: "Collaborate with teammates & clients in browser",
-    description: "Invite product, ops, designers, and external clients free in any browser. Everyone can @mention the AI, track progress, and approve work in one room.",
+    title: "Invite teammates and clients by link",
+    description: "Product, ops, designers, and external clients join in any browser. They only see the rooms you invite them to, and sensitive actions wait for approval.",
   },
 ] as const
 
@@ -78,7 +78,7 @@ export function AgentsHubView() {
             Bring your local <HandAccent>agents</HandAccent> into one room
           </h1>
           <p className={shared.heroLead}>
-            Connect Claude Code, Codex, Cursor, Antigravity, Grok Build, OpenCode, and more from your own computer. Keep your files local, reuse your existing subscriptions, and let non-technical teammates or clients collaborate free in any browser.
+            Connect Claude Code, Codex, Cursor, and 6 more local AI tools from your own computer. Your local folders stay private, your existing AI plans work as-is, and teammates or clients join in any browser.
           </p>
           <div className={shared.heroActions}>
             <DocumentNavigationLink
@@ -96,7 +96,7 @@ export function AgentsHubView() {
               Download desktop app
             </Link>
           </div>
-          <p className={styles.heroNote}>Free to start · 9 supported AI agents · Teammates join free in browser</p>
+          <p className={styles.heroNote}>Free up to 3 bots. No credit card. Open a room in 30 seconds.</p>
         </div>
 
         <div className={styles.appPreviewFrame} role="img" aria-label="Alook Machines and My Bots view with connected local agent runtimes">
@@ -112,7 +112,7 @@ export function AgentsHubView() {
               One workspace, every local <HandAccent>AI agent</HandAccent>
             </h2>
             <p>
-              Pick the AI tool already running on your computer. Only the person hosting an AI pairs a machine — non-technical teammates and clients join free in any browser.
+              Pick the AI tool already on your computer. Only the person hosting an AI installs the desktop app. Non-technical teammates and clients join free in any browser.
             </p>
           </div>
 
@@ -175,7 +175,7 @@ export function AgentsHubView() {
             <h2 id="agents-pairings-heading">
               Step-by-step team agent <HandAccent>pairings</HandAccent>
             </h2>
-            <p>Put two different AI tools in one team room so one drafts while the other reviews — and teammates steer in plain English.</p>
+            <p>Put two different AI tools in one team room so one drafts while the other reviews, and teammates steer in plain English.</p>
           </div>
 
           <div className={shared.crossGrid}>
