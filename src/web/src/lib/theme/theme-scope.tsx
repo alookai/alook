@@ -14,7 +14,7 @@ import {
   parseServerThemeConfig,
   type ServerThemeConfig,
   type ServerThemeMode,
-} from "@alook/shared"
+} from "@alook/shared/server-theme"
 import {
   THEME_MODE_ATTR,
   THEME_PACK_ATTR,

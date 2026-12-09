@@ -33,7 +33,8 @@
     "./redaction": "./src/lib/redaction.ts",
     "./billing": "./src/billing/billing.ts",
     "./native-oauth": "./src/lib/native-oauth-contract.ts",
-    "./safe-redirect": "./src/lib/safe-redirect.ts"
+    "./safe-redirect": "./src/lib/safe-redirect.ts",
+    "./server-theme": "./src/community/server-theme.ts"
   },
   "scripts": {
     "knip": "knip",
