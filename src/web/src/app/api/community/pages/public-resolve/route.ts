@@ -2,7 +2,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare"
 import { AlookPagePublicTokenSchema, queries, readBoundedJsonRequest } from "@alook/shared"
 import { NextResponse, type NextRequest } from "next/server"
 import { z } from "zod"
-import { getDb } from "@/lib/db"
+import { getDb, getPrimaryDb } from "@/lib/db"
 import { pageServiceAuthorized } from "@/lib/community/server/page-viewer.server"
 
 const bodySchema = z.strictObject({ token: AlookPagePublicTokenSchema })
@@ -18,7 +18,13 @@ export async function POST(req: NextRequest) {
   if (!body.success) {
     return NextResponse.json({ error: "Invalid public share token" }, { status: 400, headers })
   }
-  const page = await queries.communityPage.getPageByPublicShareToken(getDb(env.DB), body.data.token)
+  const readDb = getDb(env.DB)
+  const primaryDb = getPrimaryDb(env.DB)
+  let page = await queries.communityPage.getPageByPublicShareToken(readDb, body.data.token)
+  // Avoid spurious read-after-write 404 right after enabling public sharing on primary.
+  if ((!page || !page.publicShareToken) && primaryDb !== readDb) {
+    page = await queries.communityPage.getPageByPublicShareToken(primaryDb, body.data.token)
+  }
   if (!page || !page.publicShareToken) {
     return NextResponse.json({ error: "Page not found" }, { status: 404, headers })
   }

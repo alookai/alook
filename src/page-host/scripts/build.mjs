@@ -1286,7 +1286,7 @@ export function pageDeclaration(root: string): Declaration {`);
     `    const isPublic = this.isPublicReader(reader);
     const immutable = m[1]! === this.ver;
     return this.sendStored(req, file, contentTypeOf(file), immutable, immutable ? {
-      'Cache-Control': isPublic ? 'public, max-age=31536000, immutable' : 'private, max-age=31536000, immutable',
+      'Cache-Control': 'private, max-age=31536000, immutable',
       ...(isPublic ? { 'X-Alook-Public': '1' } : {}),
     } : {});`);
   text = replaceOnce(text,

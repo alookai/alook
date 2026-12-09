@@ -7,11 +7,12 @@ const mocks = vi.hoisted(() => ({
     ALOOK_PAGE_SERVICE_KEY: "a-private-test-key-that-is-long-enough",
   },
   readDb: { __kind: "read-replica" },
+  primaryDb: { __kind: "primary" },
   byToken: vi.fn(),
 }))
 
 vi.mock("@opennextjs/cloudflare", () => ({ getCloudflareContext: async () => ({ env: mocks.env }) }))
-vi.mock("@/lib/db", () => ({ getDb: () => mocks.readDb }))
+vi.mock("@/lib/db", () => ({ getDb: () => mocks.readDb, getPrimaryDb: () => mocks.primaryDb }))
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
   communityPage: {
     getPageByPublicShareToken: (...args: unknown[]) => mocks.byToken(...args),
@@ -66,7 +67,30 @@ describe("Internal public share resolve route (/api/community/pages/public-resol
       publicTokenHash: expect.stringMatching(/^[0-9a-f]{24}$/),
     })
 
-    mocks.byToken.mockResolvedValueOnce(null)
+    mocks.byToken.mockResolvedValue(null)
     expect((await POST(makeReq({ token: validToken }, mocks.env.ALOOK_PAGE_SERVICE_KEY))).status).toBe(404)
+  })
+
+  it("falls back to primary DB when read replica misses a newly shared Page", async () => {
+    mocks.byToken.mockImplementation(async (db: unknown) => (db === mocks.primaryDb
+      ? {
+          id: "page_new",
+          artifactId: "art_new123456789",
+          ownerUserId: "owner",
+          publicShareToken: validToken,
+          type: "page",
+          title: "Freshly Shared Page",
+        }
+      : null))
+    const res = await POST(makeReq({ token: validToken }, mocks.env.ALOOK_PAGE_SERVICE_KEY))
+    expect(res.status).toBe(200)
+    expect(mocks.byToken).toHaveBeenNthCalledWith(1, mocks.readDb, validToken)
+    expect(mocks.byToken).toHaveBeenNthCalledWith(2, mocks.primaryDb, validToken)
+    expect(await res.json()).toEqual({
+      artifactId: "art_new123456789",
+      title: "Freshly Shared Page",
+      type: "page",
+      publicTokenHash: expect.stringMatching(/^[0-9a-f]{24}$/),
+    })
   })
 })

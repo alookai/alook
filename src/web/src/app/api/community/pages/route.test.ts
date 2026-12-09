@@ -85,6 +85,15 @@ describe("Page viewer authentication", () => {
     expect(mocks.register).not.toHaveBeenCalled()
   })
 
+  it("falls back to primary DB when read replica misses a newly created Page", async () => {
+    mocks.read.mockImplementation(async (db: unknown) => (db === mocks.primaryDb ? page : null))
+    mocks.own.mockResolvedValue(null)
+    const response = await viewer(request(), route)
+    expect(response.status).toBe(200)
+    expect(mocks.read).toHaveBeenCalledWith(mocks.readDb, "page", "reader", undefined)
+    expect(mocks.read).toHaveBeenCalledWith(mocks.primaryDb, "page", "reader", undefined)
+  })
+
   it("permits only the dedicated host to exchange a ticket for the current live account", async () => {
     const body = { ticket: "a".repeat(43), origin: mocks.env.ALOOK_PAGE_ORIGIN }
     expect((await exchange(request(body))).status).toBe(401)

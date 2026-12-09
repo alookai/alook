@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { preconnect } from "react-dom"
+import type { QueryClient } from "@tanstack/react-query"
 import {
   applicationKey,
   assertApplicationOwner,
@@ -16,6 +17,51 @@ import {
 import { normalizeAllowedOrigin } from "@/lib/community/media/open-artifact-policy"
 
 const PREFETCH_INTENT_DELAY_MS = 50
+const inFlightByClient = new WeakMap<QueryClient, Map<string, Promise<PageViewerTokenResponse>>>()
+
+function getInFlightMap(client: QueryClient): Map<string, Promise<PageViewerTokenResponse>> {
+  let map = inFlightByClient.get(client)
+  if (!map) {
+    map = new Map()
+    inFlightByClient.set(client, map)
+  }
+  return map
+}
+
+function prefetchInFlightKey(userId: string, pageId: string, sourceMessageId: string | undefined): string {
+  return `${userId}\0${pageId}\0${sourceMessageId ?? ""}`
+}
+
+function extractFreshDirectViewer(
+  data: PageViewerTokenResponse | undefined,
+  updatedAt: number | undefined,
+): PageViewerTokenResponse | undefined {
+  if (!data?.directUrl || !updatedAt) return undefined
+  const now = Date.now()
+  if (now - updatedAt >= PAGE_VIEWER_PREFETCH_TTL_MS) return undefined
+  const expiresMs = Date.parse(data.expiresAt)
+  if (!Number.isFinite(expiresMs) || expiresMs <= now + 5_000) return undefined
+  return data
+}
+
+function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T | null> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.resolve(null)
+  return new Promise<T | null>((resolve, reject) => {
+    const onAbort = () => resolve(null)
+    signal.addEventListener("abort", onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort)
+        reject(error)
+      },
+    )
+  })
+}
 
 export function useDebouncedIntentCallback(
   callback: (() => void) | undefined,
@@ -58,8 +104,14 @@ export function usePageViewerPrefetchAction(
       pageId,
       trimmedSourceMessageId ?? null,
     )
+    const inFlightMap = getInFlightMap(owner.queryClient)
+    const flightKey = prefetchInFlightKey(owner.userId, pageId, trimmedSourceMessageId)
+    if (inFlightMap.has(flightKey)) return
+    const existing = owner.queryClient.getQueryState<PageViewerTokenResponse>(queryKey)
+    if (extractFreshDirectViewer(existing?.data, existing?.dataUpdatedAt)) return
+
     const token = captureApplicationOwner(owner)
-    void owner.queryClient.query({
+    const task = owner.queryClient.query({
       queryKey,
       staleTime: PAGE_VIEWER_PREFETCH_TTL_MS,
       gcTime: PAGE_VIEWER_PREFETCH_TTL_MS,
@@ -71,7 +123,11 @@ export function usePageViewerPrefetchAction(
         if (contentOrigin) preconnect(contentOrigin)
         return result
       },
-    }).catch(() => {})
+    })
+    inFlightMap.set(flightKey, task)
+    void task.catch(() => {}).finally(() => {
+      if (inFlightMap.get(flightKey) === task) inFlightMap.delete(flightKey)
+    })
   }, [owner, pageId, trimmedSourceMessageId])
 }
 
@@ -81,23 +137,18 @@ export function useConsumePrefetchedPageViewer(
   open: boolean,
 ) {
   const owner = useApplicationOwner()
+  const trimmedSourceMessageId = sourceMessageId?.trim() || undefined
   const prefetchKey = useMemo(() => applicationKey(
     owner,
     "open-artifact-viewer-token-prefetch",
     pageId,
-    sourceMessageId ?? null,
-  ), [owner, pageId, sourceMessageId])
+    trimmedSourceMessageId ?? null,
+  ), [owner, pageId, trimmedSourceMessageId])
 
   const [initialData] = useState<PageViewerTokenResponse | undefined>(() => {
     if (!open || !pageId) return undefined
     const state = owner.queryClient.getQueryState<PageViewerTokenResponse>(prefetchKey)
-    const data = state?.data
-    if (!data?.directUrl || !state?.dataUpdatedAt) return undefined
-    const now = Date.now()
-    if (now - state.dataUpdatedAt >= PAGE_VIEWER_PREFETCH_TTL_MS) return undefined
-    const expiresMs = Date.parse(data.expiresAt)
-    if (!Number.isFinite(expiresMs) || expiresMs <= now + 5_000) return undefined
-    return data
+    return extractFreshDirectViewer(state?.data, state?.dataUpdatedAt)
   })
 
   useEffect(() => {
@@ -107,8 +158,35 @@ export function useConsumePrefetchedPageViewer(
   }, [initialData, owner.queryClient, prefetchKey])
 
   const clearPrefetch = useCallback(() => {
+    if (pageId) {
+      getInFlightMap(owner.queryClient).delete(prefetchInFlightKey(owner.userId, pageId, trimmedSourceMessageId))
+    }
     owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
-  }, [owner.queryClient, prefetchKey])
+  }, [owner.queryClient, owner.userId, pageId, prefetchKey, trimmedSourceMessageId])
 
-  return { initialData, clearPrefetch }
+  const consumeInFlightPrefetch = useCallback(async (signal?: AbortSignal): Promise<PageViewerTokenResponse | null> => {
+    if (!pageId) return null
+    const state = owner.queryClient.getQueryState<PageViewerTokenResponse>(prefetchKey)
+    const ready = extractFreshDirectViewer(state?.data, state?.dataUpdatedAt)
+    if (ready) {
+      owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
+      return ready
+    }
+    const inFlightMap = getInFlightMap(owner.queryClient)
+    const flightKey = prefetchInFlightKey(owner.userId, pageId, trimmedSourceMessageId)
+    const pending = inFlightMap.get(flightKey)
+    if (!pending) return null
+    inFlightMap.delete(flightKey)
+    try {
+      const result = await awaitWithAbort(pending, signal)
+      owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
+      if (!result || signal?.aborted) return null
+      return extractFreshDirectViewer(result, Date.now()) ?? null
+    } catch {
+      owner.queryClient.removeQueries({ queryKey: prefetchKey, exact: true })
+      return null
+    }
+  }, [owner.queryClient, owner.userId, pageId, prefetchKey, trimmedSourceMessageId])
+
+  return { initialData, clearPrefetch, consumeInFlightPrefetch }
 }

@@ -328,7 +328,7 @@ function OpenArtifactSheetSurface({
   const themeScheme: OpenArtifactThemeScheme = resolvedTheme === "dark" ? "dark" : "light"
   const typeInfo = describePageType(page?.type ?? "page")
 
-  const { initialData: prefetchedInitial, clearPrefetch } = useConsumePrefetchedPageViewer(
+  const { initialData: prefetchedInitial, clearPrefetch, consumeInFlightPrefetch } = useConsumePrefetchedPageViewer(
     page?.id ?? null,
     sourceMessageId,
     open,
@@ -359,6 +359,9 @@ function OpenArtifactSheetSurface({
       assert()
       if (!page) throw new Error("No page selected")
       try {
+        const inFlight = await consumeInFlightPrefetch(signal)
+        assert()
+        if (inFlight) return inFlight
         const result = await fetchPageViewerToken(page.id, { signal, sourceMessageId })
         assert()
         return result
@@ -678,7 +681,7 @@ function OpenArtifactSheetSurface({
               onLoad={verifiedDirectContent ? handleDirectFrameLoad : undefined}
               sandbox={OPEN_ARTIFACT_SANDBOX}
               allow={OPEN_ARTIFACT_FRAME_ALLOW}
-              referrerPolicy="no-referrer"
+              referrerPolicy="strict-origin"
               aria-hidden={!contentVisible || undefined}
               className={cn(
                 "block size-full flex-1 border-0 bg-background transition-opacity duration-200",

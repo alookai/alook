@@ -691,7 +691,7 @@ try {
 
     const staticCssRes = await mf.dispatchFetch(new URL("style.css", staticPublicDirectUrl));
     assert.equal(staticCssRes.status, 200);
-    assert.equal(staticCssRes.headers.get("cache-control"), "public, max-age=31536000, immutable");
+    assert.equal(staticCssRes.headers.get("cache-control"), "private, max-age=31536000, immutable");
     await staticCssRes.body?.cancel();
 
     const privateStaticMint = await mf.dispatchFetch(`${app}/alook/direct-open/${artifactId}`, {
@@ -744,6 +744,7 @@ try {
         pageContentOrigin: pageDirectMinted.contentOrigin,
         pageArtifactId: fallbackArtifactId,
         staticPublicShareUrl: `${publicShareOrigin}/${staticShareToken}`,
+        privateStaticDirectUrl: privateStaticData.directUrl,
         fallbackOpenAction: `${app}/alook/open/${fallbackArtifactId}`,
         fallbackOpenAssertion: fallbackAssertion,
         fallbackEmbedUrl: `${app}/alook/open/${fallbackArtifactId}`,

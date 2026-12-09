@@ -25,8 +25,10 @@ function median(values) {
 
 const PROFILES = [
   { name: "Local (0ms)", edgeRttMs: 0, originDoMs: 0, usWestWebMs: 0, viewerTokenBeforeMs: 0, viewerTokenAfterColdMs: 0 },
-  { name: "Overseas Edge (40ms RTT)", edgeRttMs: 40, originDoMs: 120, usWestWebMs: 180, viewerTokenBeforeMs: 280, viewerTokenAfterColdMs: 90 },
-  { name: "China Proxy (150ms RTT)", edgeRttMs: 150, originDoMs: 200, usWestWebMs: 260, viewerTokenBeforeMs: 630, viewerTokenAfterColdMs: 210 },
+  // Honest cold viewer-token keeps us-west-1 + ws-do checkRateLimit RTT; only deducts
+  // parallel body-parse, D1 read-replica, isolate-cached ensureUser, and non-blocking room.warm.
+  { name: "Overseas Edge (40ms RTT)", edgeRttMs: 40, originDoMs: 120, usWestWebMs: 180, viewerTokenBeforeMs: 280, viewerTokenAfterColdMs: 220 },
+  { name: "China Proxy (150ms RTT)", edgeRttMs: 150, originDoMs: 200, usWestWebMs: 260, viewerTokenBeforeMs: 630, viewerTokenAfterColdMs: 520 },
 ];
 
 const dir = await mkdtemp(join(tmpdir(), "alook-page-bench-"));
@@ -158,10 +160,10 @@ try {
     return r.json();
   };
 
-  const beforePublicCap = await mintUrl("art_benchcap1234567", `public:${capTokenHash}`, "viewer");
-  const beforePublicDocs = await mintUrl("art_benchdocs123456", `public:${docsTokenHash}`, "viewer");
-  const beforeInternalCap = await mintUrl("art_benchcap1234567", "bench-user", "editor");
-  const afterInternalStatic = await mintUrl("art_benchstatic1234", "bench-user", "editor");
+  let beforePublicCap = await mintUrl("art_benchcap1234567", `public:${capTokenHash}`, "viewer");
+  let beforePublicDocs = await mintUrl("art_benchdocs123456", `public:${docsTokenHash}`, "viewer");
+  let beforeInternalCap = await mintUrl("art_benchcap1234567", "bench-user", "editor");
+  let afterInternalStatic = await mintUrl("art_benchstatic1234", "bench-user", "editor");
 
   let doMissCount = 0;
 
@@ -216,15 +218,20 @@ try {
         }
         if (fullUrl.pathname === "/internal-after-hover") {
           res.setHeader("content-type", "text/html; charset=utf-8");
-          res.setHeader("referrer-policy", "strict-origin");
           res.end(`<!doctype html><html><body><button id="open">Open</button><div id="mount"></div><script>
             let prefetched = null;
-            document.getElementById('open').addEventListener('pointerenter', async () => {
-              if (!prefetched) prefetched = await (await fetch('/api/after-viewer-token')).json();
-            });
+            let inFlight = null;
+            const loadToken = () => {
+              if (prefetched) return Promise.resolve(prefetched);
+              if (!inFlight) {
+                inFlight = fetch('/api/after-viewer-token').then(r => r.json()).then(d => { prefetched = d; return d; });
+              }
+              return inFlight;
+            };
+            document.getElementById('open').addEventListener('pointerenter', () => { void loadToken(); });
             document.getElementById('open').addEventListener('click', async () => {
-              const d = prefetched || await (await fetch('/api/after-viewer-token')).json();
-              const f = document.createElement('iframe'); f.id = 'f'; f.src = d.directUrl; f.style = 'width:100%;height:100vh;border:0';
+              const d = await loadToken();
+              const f = document.createElement('iframe'); f.id = 'f'; f.referrerPolicy = 'strict-origin'; f.src = d.directUrl; f.style = 'width:100%;height:100vh;border:0';
               document.getElementById('mount').appendChild(f);
             });
           </script></body></html>`);
@@ -247,6 +254,9 @@ try {
       const simulateBeforeNoEdgeCache = fullUrl.searchParams.has("__bench_before");
       if (!isStaticAsset && (simulateBeforeNoEdgeCache || cacheHeader !== "HIT")) {
         doMissCount++;
+        if (process.env.BENCH_DEBUG_MISS === "1") {
+          console.error(`[DO_MISS] ${req.method} ${fullUrl.href} status=${mfRes.status} cache=${cacheHeader}`);
+        }
         await sleep(activeProfile.originDoMs);
       }
       res.statusCode = mfRes.status;
@@ -321,6 +331,11 @@ try {
   console.log("# Alook Page Sub-300ms Benchmark (Real Miniflare + Real Chromium)\n");
   for (const profile of PROFILES) {
     activeProfile = profile;
+    // Refresh short-lived signed directUrls for each profile so tokens never expire mid-benchmark.
+    beforePublicCap = await mintUrl("art_benchcap1234567", `public:${capTokenHash}`, "viewer");
+    beforePublicDocs = await mintUrl("art_benchdocs123456", `public:${docsTokenHash}`, "viewer");
+    beforeInternalCap = await mintUrl("art_benchcap1234567", "bench-user", "editor");
+    afterInternalStatic = await mintUrl("art_benchstatic1234", "bench-user", "editor");
     // Prime Edge caches for warm measurements by doing 1 untimed pass on after URLs after measuring cold
     const runs = 3;
     const collect = async (fn) => {

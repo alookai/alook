@@ -640,12 +640,12 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
             return new Response("Forbidden\n", { status: 403, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
           }
           const headers = new Headers(hit.headers);
+          const isCachedImmutable = headers.get("x-alook-edge-immutable") === "1";
           headers.delete("x-alook-edge-static");
+          headers.delete("x-alook-edge-immutable");
           headers.delete("x-alook-public");
           headers.delete("x-alook-direct-static");
-          if (!headers.get("cache-control")?.includes("immutable")) {
-            headers.set("cache-control", "no-cache");
-          }
+          headers.set("cache-control", isCachedImmutable ? "private, max-age=31536000, immutable" : "no-cache");
           headers.set("x-alook-cache", "HIT");
           return new Response(request.method === "HEAD" ? null : hit.body, { status: hit.status, statusText: hit.statusText, headers });
         }
@@ -660,16 +660,22 @@ export async function handlePageHostRequest(request, env, ctx, { site, startSess
         const artifactId = artifactIdFromContentHostname(url.hostname);
         if (artifactId) recordPublicCacheUrl(artifactId, cacheKeyUrl);
         const isImmutable = out.headers.get("cache-control")?.includes("immutable") ?? false;
+        // Always cap Cloudflare per-POP caches.default TTL to PUBLIC_EDGE_CACHE_TTL_S so
+        // revocation/deletion converges quickly across all POPs, even for immutable /_f/<ver>/* assets.
         const edgeCopy = makeEdgeResponse(
           bodyBuf,
           out,
-          isImmutable ? "public, max-age=31536000, immutable" : `public, max-age=${PUBLIC_EDGE_CACHE_TTL_S}`,
-          isStaticDirect ? { "x-alook-edge-static": "1" } : {},
+          `public, max-age=${PUBLIC_EDGE_CACHE_TTL_S}`,
+          {
+            ...(isStaticDirect ? { "x-alook-edge-static": "1" } : {}),
+            ...(isImmutable ? { "x-alook-edge-immutable": "1" } : {}),
+          },
         );
         const putTask = cache.put(cacheKeyUrl, edgeCopy).catch(() => {});
         if (ctx?.waitUntil) ctx.waitUntil(putTask);
         else await putTask;
         const clientHeaders = new Headers(out.headers);
+        if (isImmutable) clientHeaders.set("cache-control", "private, max-age=31536000, immutable");
         clientHeaders.set("x-alook-cache", "MISS");
         return new Response(bodyBuf, { status: out.status, statusText: out.statusText, headers: clientHeaders });
       }

@@ -17,20 +17,35 @@ export const POST = withAuth(humanAuthPolicy, async (req, ctx) => {
   const body = AlookPageSourceSchema.safeParse(raw.ok ? raw.value : null)
   if (!body.success) return NextResponse.json({ error: "Invalid Page source" }, { status: 400 })
   const readDb = getDb(ctx.env.DB)
-  const result = await issuePageViewer(
+  const primaryDb = getPrimaryDb(ctx.env.DB)
+  const viewerOptions = {
+    serviceKey: ctx.env.ALOOK_PAGE_SERVICE_KEY,
+    publicShareOrigin: ctx.env.ALOOK_PUBLIC_SHARE_ORIGIN,
+    pageHost: ctx.env.ALOOK_PAGE_HOST,
+    writeDb: primaryDb,
+  }
+  const nowMs = Date.now()
+  let result = await issuePageViewer(
     readDb,
     ctx.params!.id!,
     ctx.userId,
     origin,
-    Date.now(),
+    nowMs,
     body.data.sourceMessageId,
-    {
-      serviceKey: ctx.env.ALOOK_PAGE_SERVICE_KEY,
-      publicShareOrigin: ctx.env.ALOOK_PUBLIC_SHARE_ORIGIN,
-      pageHost: ctx.env.ALOOK_PAGE_HOST,
-      writeDb: getPrimaryDb(ctx.env.DB),
-    },
+    viewerOptions,
   )
+  // Avoid spurious read-after-write 404 on brand-new Pages when the read replica lags.
+  if (!result && primaryDb !== readDb) {
+    result = await issuePageViewer(
+      primaryDb,
+      ctx.params!.id!,
+      ctx.userId,
+      origin,
+      nowMs,
+      body.data.sourceMessageId,
+      viewerOptions,
+    )
+  }
   return NextResponse.json(result ?? { error: "Page not found" }, {
     status: result ? 200 : 404, headers: { "Cache-Control": "private, no-store" },
   })

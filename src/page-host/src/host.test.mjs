@@ -671,23 +671,25 @@ test("alook.page apex, public-only edge cache, private bypass, and synchronous r
       async refresh() { return { dropped: 0 }; },
       async alookMeta() { return { staticPage: true, ver: "v1hash" }; },
     });
-    const staticDirectUrl = "https://art-1234567890--abcdefghijklmnopqrstuvwx.alook.page/_f/v1hash/";
+    const staticDirectUrl = "https://art-1234567890abcdef--abcdefghijklmnopqrstuvwx.alook.page/_f/v1hash/";
     f.site.mintDirectPageUrl = async () => ({
       directUrl: staticDirectUrl,
-      contentOrigin: "https://art-1234567890--abcdefghijklmnopqrstuvwx.alook.page",
+      contentOrigin: "https://art-1234567890abcdef--abcdefghijklmnopqrstuvwx.alook.page",
       staticDirect: true,
       contentVersion: "v1hash",
       opaque: "abcdefghijklmnopqrstuvwx",
     });
     f.site.fetch = async (req) => {
       contentFetches++;
-      const isPrivate = new URL(req.url).hostname.includes("private");
-      return new Response("<html>ok</html>", {
+      const parsed = new URL(req.url);
+      const isPrivate = parsed.hostname.includes("private");
+      const isAsset = parsed.pathname.endsWith("/style.css");
+      return new Response(isAsset ? "body{color:#111}" : "<html>ok</html>", {
         status: 200,
         headers: {
-          "content-type": "text/html; charset=utf-8",
+          "content-type": isAsset ? "text/css; charset=utf-8" : "text/html; charset=utf-8",
           "content-security-policy": "default-src 'self'",
-          "x-alook-direct-static": "1",
+          ...(isAsset ? { "cache-control": "public, max-age=31536000, immutable" } : { "x-alook-direct-static": "1" }),
           ...(isPrivate ? {} : { "x-alook-public": "1" }),
         },
       });
@@ -723,6 +725,22 @@ test("alook.page apex, public-only edge cache, private bypass, and synchronous r
     assert.equal(pubHit.headers.get("x-alook-cache"), "HIT");
     assert.equal(contentFetches, 1);
 
+    const staticCssUrl = `${staticDirectUrl}style.css`;
+    const cssMiss = await call(new Request(staticCssUrl));
+    assert.equal(cssMiss.status, 200);
+    assert.equal(cssMiss.headers.get("x-alook-cache"), "MISS");
+    assert.equal(cssMiss.headers.get("cache-control"), "private, max-age=31536000, immutable");
+    const cachedCss = edgeStore.get(staticCssUrl);
+    assert.ok(cachedCss, "Public /_f/<ver>/* asset must enter edge cache");
+    const maxAgeMatch = /max-age=(\d+)/.exec(cachedCss.headers.get("cache-control") ?? "");
+    assert.ok(maxAgeMatch && Number(maxAgeMatch[1]) <= 15, `caches.default must cap public /_f/<ver>/* TTL to <= 15s, got: ${cachedCss.headers.get("cache-control")}`);
+    const cssHit = await call(new Request(staticCssUrl));
+    assert.equal(cssHit.status, 200);
+    assert.equal(cssHit.headers.get("x-alook-cache"), "HIT");
+    assert.equal(cssHit.headers.get("cache-control"), "private, max-age=31536000, immutable");
+    assert.equal(cssHit.headers.get("x-alook-edge-immutable"), null);
+    assert.equal(contentFetches, 2);
+
     const evilRef = await call(new Request(staticDirectUrl, { headers: { referer: "https://evil.example/", "sec-fetch-dest": "iframe" } }));
     assert.equal(evilRef.status, 403);
 
@@ -731,7 +749,7 @@ test("alook.page apex, public-only edge cache, private bypass, and synchronous r
     assert.equal(priv1.headers.get("x-alook-cache"), "BYPASS");
     const priv2 = await call(new Request(privUrl, { headers: { referer: `${parent}/`, "sec-fetch-dest": "iframe" } }));
     assert.equal(priv2.headers.get("x-alook-cache"), "BYPASS");
-    assert.equal(contentFetches, 3);
+    assert.equal(contentFetches, 4);
     assert.equal(edgeStore.has(privUrl), false);
 
     shareActive = false;

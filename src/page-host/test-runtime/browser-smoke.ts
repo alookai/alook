@@ -16,6 +16,7 @@ interface SmokeInput {
   pageContentOrigin: string
   pageArtifactId: string
   staticPublicShareUrl?: string
+  privateStaticDirectUrl?: string
   fallbackOpenAction: string
   fallbackOpenAssertion: string
   fallbackEmbedUrl: string
@@ -85,6 +86,16 @@ const server = createServer(async (req, res) => {
         embedUrl: input.fallbackEmbedUrl,
       })
       await writeWebResponse(res, response)
+      return
+    }
+    if (pathname === "/in-app-private-static-ok" && input.privateStaticDirectUrl) {
+      res.setHeader("content-type", "text/html; charset=utf-8")
+      res.end(`<!doctype html><html><body><iframe data-testid="in-app-frame" src="${input.privateStaticDirectUrl}" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox" referrerpolicy="strict-origin" style="width:100%;height:100vh;border:0"></iframe></body></html>`)
+      return
+    }
+    if (pathname === "/in-app-private-static-no-referrer" && input.privateStaticDirectUrl) {
+      res.setHeader("content-type", "text/html; charset=utf-8")
+      res.end(`<!doctype html><html><body><iframe data-testid="in-app-frame" src="${input.privateStaticDirectUrl}" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" style="width:100%;height:100vh;border:0"></iframe></body></html>`)
       return
     }
     res.statusCode = 404
@@ -226,6 +237,52 @@ try {
     assert.deepEqual(shellOrRuntimeReqs, [], `static type:page must skip Frame Shell & runtime.js: ${JSON.stringify(shellOrRuntimeReqs)}`)
     await context.close()
     console.log("Real Chromium public static type:page via alook.page apex (1 single --<opaque> iframe, 0 shell/runtime fetches, CSS applied): PASS")
+  }
+
+  // 2c. Real Chromium cross-origin in-app embed (OpenArtifactSheet) of private static type:page:
+  //     positive control with referrerpolicy="strict-origin" -> 200 OK & rendered;
+  //     negative control with referrerpolicy="no-referrer" -> 403 Forbidden.
+  if (input.privateStaticDirectUrl) {
+    {
+      const context = await browser.newContext()
+      const page = await context.newPage()
+      const consoleErrors: string[] = []
+      const pageErrors: string[] = []
+      const badResponses: string[] = []
+      let frameStatus: number | null = null
+      page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text())
+      })
+      page.on("pageerror", (err) => pageErrors.push(err.message))
+      page.on("response", (res) => {
+        if (res.url() === input.privateStaticDirectUrl) frameStatus = res.status()
+        if (res.status() >= 400) badResponses.push(`${res.status()} ${res.url()}`)
+      })
+      await page.goto(`${parentOrigin}/in-app-private-static-ok`, { waitUntil: "domcontentloaded" })
+      const frame = page.frameLocator('[data-testid="in-app-frame"]')
+      await frame.locator("#static-body").waitFor({ state: "visible", timeout: 15_000 })
+      assert.equal(await frame.locator("#static-body").textContent(), "Zero-hop static sandbox v1.")
+      assert.equal(await frame.locator("body").evaluate((el) => getComputedStyle(el).color), "rgb(17, 24, 39)")
+      assert.equal(frameStatus, 200, `In-app strict-origin static type:page must return 200, got ${String(frameStatus)}`)
+      assert.deepEqual(consoleErrors, [], `in-app static type:page console errors: ${consoleErrors.join("; ")}`)
+      assert.deepEqual(pageErrors, [], `in-app static type:page page errors: ${pageErrors.join("; ")}`)
+      assert.deepEqual(badResponses, [], `in-app static type:page HTTP >= 400: ${badResponses.join("; ")}`)
+      await context.close()
+    }
+    {
+      const context = await browser.newContext()
+      const page = await context.newPage()
+      let noReferrerStatus: number | null = null
+      page.on("response", (res) => {
+        if (res.url() === input.privateStaticDirectUrl) noReferrerStatus = res.status()
+      })
+      await page.goto(`${parentOrigin}/in-app-private-static-no-referrer`, { waitUntil: "load" })
+      assert.equal(noReferrerStatus, 403, `In-app no-referrer static type:page must be rejected with 403, got ${String(noReferrerStatus)}`)
+      const rendered = await page.frameLocator('[data-testid="in-app-frame"]').locator("#static-body").count()
+      assert.equal(rendered, 0, "403 no-referrer iframe must not render page body")
+      await context.close()
+    }
+    console.log("Real Chromium in-app cross-origin private static type:page (strict-origin=200 rendered, no-referrer=403 blocked): PASS")
   }
 
   // 3. Cross-origin fallback POST /alook/open/:id via real renderPublicPageResponse: verifies Referrer-Policy sends real Origin (not null) -> 200 & renders.
