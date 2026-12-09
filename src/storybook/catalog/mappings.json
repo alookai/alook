@@ -2198,6 +2198,16 @@
     ],
     "reason": "The indicated original component is mounted in this named product region. Its supported local inputs are examples; runtime rendering and interactions still need qualification."
   },
+  "src/web/src/components/community/messages/markdown/inline-quote-pill.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-message-selection-quote--desktop-floating-quote",
+        "region": "Rendered inline quote pills with responsive truncation, hover preview tooltip, and click-to-jump inside the message selection quote workbench"
+      }
+    ],
+    "reason": "The story mounts InlineQuoteRefPill through MessageBody inside the MessageList workbench; hover preview and jump interactions are exercised in DOM and E2E tests."
+  },
   "src/web/src/components/community/messages/media/code-block-sheet.tsx": {
     "kind": "composition",
     "examples": [

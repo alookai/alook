@@ -7,6 +7,15 @@ import type { Plugin } from "unified"
 import { MENTION_IDENTIFIER_CHARACTERS, isMentionStartBoundary, isMentionEndBoundary } from "./community-mentions"
 import { CHANNEL_REF_RE, SERVER_REF_RE } from "./channel-ref-syntax"
 import { spoilerSyntax, spoilerFromMarkdown } from "./spoiler-syntax"
+import {
+  formatInlineQuote,
+  inlineQuoteFromMarkdown,
+  inlineQuoteSyntax,
+  isValidInlineQuoteSourceRef,
+  type InlineQuoteNode,
+} from "./inline-quote-syntax"
+
+export { formatInlineQuote, isValidInlineQuoteSourceRef, type InlineQuoteNode }
 
 // Refs use canonical full paths; #N is a channel message and /#N#M is a thread message.
 // Tagged mentions require a discriminator of at least four digits. Only @everyone broadcasts.
@@ -220,11 +229,12 @@ type TraversableSyntaxNode = {
   type: string
   children?: TraversableSyntaxNode[]
   value?: string
+  raw?: string
   discriminator?: string
   everyone?: boolean
 }
 
-function restoreProtectedMemberMentions(
+function restoreProtectedInlineNodes(
   node: TraversableSyntaxNode,
   protectedAncestor = false,
 ): void {
@@ -243,7 +253,13 @@ function restoreProtectedMemberMentions(
         value: `${child.value}#${child.discriminator}`,
       }
     }
-    restoreProtectedMemberMentions(child, childrenAreProtected)
+    if (childrenAreProtected && child.type === "inlineQuote" && child.raw) {
+      return {
+        type: "text",
+        value: child.raw,
+      }
+    }
+    restoreProtectedInlineNodes(child, childrenAreProtected)
     return child
   })
 }
@@ -279,11 +295,13 @@ export const chatSyntaxPlugin: Plugin<[], Root> = function chatSyntaxPlugin(this
   const fromMarkdownExtensions = (settings.fromMarkdownExtensions ??= [])
   micromarkExtensions.push(memberMentionSyntax())
   fromMarkdownExtensions.push(memberMentionFromMarkdown(), literalFromMarkdown())
+  micromarkExtensions.push(inlineQuoteSyntax())
+  fromMarkdownExtensions.push(inlineQuoteFromMarkdown())
   micromarkExtensions.push(spoilerSyntax())
   fromMarkdownExtensions.push(spoilerFromMarkdown())
 
   return function transform(tree: Root): void {
-    restoreProtectedMemberMentions(tree as TraversableSyntaxNode)
+    restoreProtectedInlineNodes(tree as TraversableSyntaxNode)
     findAndReplace(
       tree,
       [

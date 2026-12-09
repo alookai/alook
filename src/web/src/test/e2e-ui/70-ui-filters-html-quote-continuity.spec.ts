@@ -332,11 +332,93 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
 
     const outgoingReq = await outgoingPromise
     const payload = outgoingReq.postDataJSON() as { content: string }
-    expect(payload.content).toContain("critical telemetry delta")
+    expect(payload.content).toMatch(/^\[\[> \/[^\s"]+#\d+ "critical telemetry delta"\]\] follow-up on partial iframe quote$/)
     expect(payload.content).not.toContain("Alpha preamble")
     expect(payload.content).not.toContain("omega suffix")
-    expect(payload.content).toContain("follow-up on partial iframe quote")
-    await expect(page.getByTestId(tid.messageScroller)).toContainText("follow-up on partial iframe quote", { timeout: 15_000 })
+
+    // 4. Rendered message shows an inline quote pill with ellipsis/tooltip hover preview and click-to-jump
+    const scroller = page.getByTestId(tid.messageScroller)
+    await expect(scroller).toContainText("follow-up on partial iframe quote", { timeout: 15_000 })
+    const inlineQuotePill = scroller.locator('[data-slot="inline-quote-pill"]').filter({ hasText: "critical telemetry delta" }).last()
+    await expect(inlineQuotePill).toBeVisible({ timeout: 10_000 })
+    await expect(inlineQuotePill).toHaveAttribute("data-jumpable", "true")
+    await expect(inlineQuotePill).toHaveAttribute("data-canonical-text", /\[\[> \/[^\s"]+#\d+ "critical telemetry delta"\]\]/)
+
+    await inlineQuotePill.hover()
+    await expect(page.locator('[data-slot="inline-quote-preview"]')).toContainText("critical telemetry delta", { timeout: 10_000 })
+    await inlineQuotePill.click()
+
+    // 5. Multiple inline quote chips inside one sentence stay in a single paragraph and render two inline pills;
+    //    a standalone single-line quote without prose renders as a Markdown blockquote card.
+    const seedTwo = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/messages`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      data: { content: "First anchor phrase and second anchor phrase for inline multi-quote." },
+    }))
+    expect(seedTwo.status()).toBe(201)
+    await expect(scroller).toContainText("First anchor phrase and second anchor phrase", { timeout: 15_000 })
+
+    const selectPhraseInScroller = async (phrase: string) => {
+      await page.evaluate((target) => {
+        const bodies = Array.from(document.querySelectorAll("[data-community-message-body]"))
+        for (const body of bodies) {
+          const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT)
+          let node = walker.nextNode()
+          while (node) {
+            const text = node.textContent ?? ""
+            const idx = text.indexOf(target)
+            if (idx >= 0) {
+              const range = document.createRange()
+              range.setStart(node, idx)
+              range.setEnd(node, idx + target.length)
+              const sel = window.getSelection()
+              sel?.removeAllRanges()
+              sel?.addRange(range)
+              document.dispatchEvent(new Event("selectionchange"))
+              return
+            }
+            node = walker.nextNode()
+          }
+        }
+        throw new Error(`Phrase not found: ${target}`)
+      }, phrase)
+      const floatingPill = page.getByTestId(tid.messageSelectionQuotePill)
+      await expect(floatingPill).toBeVisible({ timeout: 10_000 })
+      await floatingPill.getByRole("button", { name: "Quote", exact: true }).click()
+    }
+
+    await editor.click()
+    await editor.pressSequentially("Compare ")
+    await selectPhraseInScroller("First anchor phrase")
+    await editor.pressSequentially("and ")
+    await selectPhraseInScroller("second anchor phrase")
+    await editor.pressSequentially("together.")
+
+    // Both chips remain inside the same composer paragraph
+    expect(await editor.locator("p").count()).toBe(1)
+    expect(await editor.locator('[data-slot="composer-quote-chip"]').count()).toBe(2)
+
+    const multiInlinePromise = page.waitForRequest((req) => (
+      req.method() === "POST"
+      && new URL(req.url()).pathname === `/api/community/channels/${channelId}/messages`
+    ))
+    await editor.press("Enter")
+    const multiInlinePayload = (await multiInlinePromise).postDataJSON() as { content: string }
+    expect(multiInlinePayload.content).toMatch(
+      /^Compare \[\[> \/[^\s"]+#\d+ "First anchor phrase"\]\] and \[\[> \/[^\s"]+#\d+ "second anchor phrase"\]\] together\.$/,
+    )
+    await expect(scroller.locator('[data-slot="inline-quote-pill"]').filter({ hasText: "First anchor phrase" })).toBeVisible({ timeout: 15_000 })
+    await expect(scroller.locator('[data-slot="inline-quote-pill"]').filter({ hasText: "second anchor phrase" })).toBeVisible({ timeout: 15_000 })
+
+    // Standalone single-line quote (no prose) sends as Markdown `>` blockquote card
+    await selectPhraseInScroller("First anchor phrase")
+    const standalonePromise = page.waitForRequest((req) => (
+      req.method() === "POST"
+      && new URL(req.url()).pathname === `/api/community/channels/${channelId}/messages`
+    ))
+    await editor.press("Enter")
+    const standalonePayload = (await standalonePromise).postDataJSON() as { content: string }
+    expect(standalonePayload.content).toMatch(/^> \/[^\s"]+#\d+\n> First anchor phrase$/)
+    await expect(scroller.locator('blockquote[data-slot="message-blockquote"]').filter({ hasText: "First anchor phrase" })).toBeVisible({ timeout: 15_000 })
   })
 
   test("inline HTML wide unwrapped table stays contained and scrollable inside dark-mode mobile inline and fullscreen frames", async ({ caseActors }) => {

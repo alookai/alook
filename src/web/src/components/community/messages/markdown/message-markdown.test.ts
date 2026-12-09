@@ -3,8 +3,11 @@ import {
   extractInviteTokens,
   mentionNameFromText,
   buildMdComponents,
+  MD_ALLOWED_TAGS,
   MD_COMPONENTS,
+  MD_LITERAL_TAGS,
 } from "./message-markdown"
+import { InlineQuoteRefPill } from "./inline-quote-pill"
 import { RemoteMarkdownImage } from "@/components/remote-image/remote-markdown-image"
 
 // `components.mention(...)` returns a plain React element (JSX under the
@@ -77,6 +80,13 @@ describe("buildMdComponents — mention pill onClick wiring", () => {
     const el = MD_COMPONENTS.mention({ children: "@Gus", "data-tag": "0042" }) as unknown as MentionElement
     expect(el.props.onClick).toBeUndefined()
     expect(el.props.canonicalText).toBe("@Gus#0042")
+  })
+
+  it("allowlists inlinequote attributes, marks inlinequote as literal content, and wires InlineQuoteRefPill", () => {
+    expect(MD_ALLOWED_TAGS.inlinequote).toEqual(["dataCanonicalText", "dataSourceRef"])
+    expect(MD_LITERAL_TAGS).toContain("inlinequote")
+    expect(MD_COMPONENTS.inlinequote).toBe(InlineQuoteRefPill)
+    expect(buildMdComponents(vi.fn()).inlinequote).toBe(InlineQuoteRefPill)
   })
 })
 

@@ -1,9 +1,19 @@
 import type { Handler, Handlers } from "mdast-util-to-hast"
 import type { Element } from "hast"
-import type { MentionNode, ChannelRefNode, ServerRefNode } from "@alook/shared/chat-syntax"
+import type {
+  MentionNode,
+  ChannelRefNode,
+  ServerRefNode,
+  InlineQuoteNode,
+} from "@alook/shared/chat-syntax"
 import type { SpoilerNode } from "@alook/shared/spoiler-syntax"
 export { chatSyntaxPlugin } from "@alook/shared/chat-syntax"
-export type { MentionNode, ChannelRefNode, ServerRefNode } from "@alook/shared/chat-syntax"
+export type {
+  MentionNode,
+  ChannelRefNode,
+  ServerRefNode,
+  InlineQuoteNode,
+} from "@alook/shared/chat-syntax"
 
 // `remarkRehypeOptions.handlers` — converts each custom mdast node directly
 // into a hast element, skipping the HTML-string round-trip entirely. Tag
@@ -36,6 +46,15 @@ export const chatSyntaxHandlers: Handlers = {
     type: "element",
     tagName: "serverref",
     properties: {},
+    children: [{ type: "text", value: node.value }],
+  })) as Handler,
+  inlineQuote: ((_state, node: InlineQuoteNode): Element => ({
+    type: "element",
+    tagName: "inlinequote",
+    properties: {
+      dataCanonicalText: node.raw,
+      ...(node.sourceRef ? { dataSourceRef: node.sourceRef } : {}),
+    },
     children: [{ type: "text", value: node.value }],
   })) as Handler,
 }

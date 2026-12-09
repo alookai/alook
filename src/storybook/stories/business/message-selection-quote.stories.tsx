@@ -120,10 +120,22 @@ const INITIAL_MESSAGES: Msg[] = [
     attachments: [HTML_PREVIEW_ATTACHMENT],
     createdAt: "2026-12-02T10:06:00.000Z",
   },
+  {
+    id: "story-quote-5",
+    type: "chat",
+    seq: 5,
+    authorId: "demo-shelly",
+    authorName: "Shelly",
+    authorAvatar: "S",
+    content:
+      'Inline quote pills stay right inside a sentence: compare [[> /Studio#4012/general#1 "We can ship multi-quote and collapsible blockquote cards purely on the frontend using standard `>` Markdown with leading canonical Alook refs."]] with [[> /Studio#4012/general#2 "flow and rollout table across all 5 embedded block types"]] — hover either pill for the full quote or click to jump.',
+    createdAt: "2026-12-02T10:08:00.000Z",
+  },
 ]
 
-const SEEDED_COMPOSER_QUOTES: Array<{ quote: ComposerQuoteInput; comment: string }> = [
+const SEEDED_COMPOSER_QUOTES: Array<{ prefix?: string; quote: ComposerQuoteInput; suffix: string }> = [
   {
+    prefix: "Compare ",
     quote: {
       messageId: "story-quote-1",
       sourceRef: "/Studio#4012/general#1",
@@ -133,7 +145,19 @@ const SEEDED_COMPOSER_QUOTES: Array<{ quote: ComposerQuoteInput; comment: string
       preview: "We can ship multi-quote and collapsible blockquote cards purely on the frontend",
       quotedText: "We can ship multi-quote and collapsible blockquote cards purely on the frontend",
     },
-    comment: "Ship this first",
+    suffix: "with ",
+  },
+  {
+    quote: {
+      messageId: "story-quote-2",
+      sourceRef: "/Studio#4012/general#2",
+      sourceSeq: 2,
+      sourceChannelId: STORY_CHANNEL_ID,
+      kind: "text",
+      preview: "flow and rollout table across all 5 embedded block types",
+      quotedText: "flow and rollout table across all 5 embedded block types",
+    },
+    suffix: "before shipping.",
   },
   {
     quote: {
@@ -152,19 +176,7 @@ const SEEDED_COMPOSER_QUOTES: Array<{ quote: ComposerQuoteInput; comment: string
         "```",
       ].join("\n"),
     },
-    comment: "Single-source replyToId works here",
-  },
-  {
-    quote: {
-      messageId: "story-quote-2",
-      sourceRef: "/Studio#4012/general#2",
-      sourceSeq: 2,
-      sourceChannelId: STORY_CHANNEL_ID,
-      kind: "table",
-      preview: "Table · Block type",
-      quotedText: "| Block type | Wire format |\n| --- | --- |\n| HTML preview | `[HTML preview: name]` |",
-    },
-    comment: "And multi-source clears replyToId",
+    suffix: "Rich block quotes still render as Markdown blockquote cards.",
   },
 ]
 
@@ -194,8 +206,9 @@ function InteractiveSelectionQuoteWorkbench({
       if (!handle || seededRef.current) return
       seededRef.current = true
       for (const item of SEEDED_COMPOSER_QUOTES) {
+        if (item.prefix) handle.insertTextAtCaret(item.prefix)
         handle.insertQuote(item.quote)
-        handle.insertTextAtCaret(item.comment)
+        handle.insertTextAtCaret(item.suffix)
       }
     }, 60)
     return () => clearTimeout(timer)

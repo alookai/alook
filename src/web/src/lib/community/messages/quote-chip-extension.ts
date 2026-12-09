@@ -365,10 +365,36 @@ export function createQuoteChipExtension(options: QuoteChipExtensionOptions = {}
   })
 }
 
+const IDENTIFIER_CHAR = /[\p{L}\p{N}_-]/u
+
+function isInlineAtomChip(node: ProseMirrorNode | null | undefined): boolean {
+  return Boolean(node?.isAtom && !node.isText && node.type.name !== "hardBreak")
+}
+
+function quoteCaretBoundarySpacing(state: Editor["state"]): {
+  leading: boolean
+  trailing: boolean
+} {
+  const { from, to, $from, $to } = state.selection
+  const beforeText = state.doc.textBetween(Math.max(0, from - 2), from, "\n", "\n")
+  const afterText = state.doc.textBetween(to, Math.min(state.doc.content.size, to + 2), "\n", "\n")
+  const before = Array.from(beforeText).at(-1)
+  const after = Array.from(afterText)[0]
+  const atBlockEnd = $to.parent.isTextblock && $to.parentOffset === $to.parent.content.size
+  return {
+    leading: isInlineAtomChip($from.nodeBefore) || (!!before && IDENTIFIER_CHAR.test(before)),
+    trailing:
+      atBlockEnd ||
+      after === undefined ||
+      after === "\n" ||
+      isInlineAtomChip($to.nodeAfter) ||
+      IDENTIFIER_CHAR.test(after),
+  }
+}
+
 export function insertQuoteChip(editor: Editor, input: ComposerQuoteInput): boolean {
   const quoteChipType = editor.schema.nodes.quoteChip
-  const paragraphType = editor.schema.nodes.paragraph
-  if (!quoteChipType || !paragraphType) return false
+  if (!quoteChipType) return false
 
   const quotedText = normalizeQuotedSelectionText(input.quotedText)
   if (!quotedText) return false
@@ -389,32 +415,19 @@ export function insertQuoteChip(editor: Editor, input: ComposerQuoteInput): bool
     preview,
     quotedText,
   })
-  const trailingSpace = editor.schema.text(" ")
 
   const { state } = editor
-  const { $from } = state.selection
-  const tr = state.tr
-  let caretPos: number
+  const { from, to } = state.selection
+  const spacing = quoteCaretBoundarySpacing(state)
+  const nodes: ProseMirrorNode[] = [
+    ...(spacing.leading ? [editor.schema.text(" ")] : []),
+    chipNode,
+    ...(spacing.trailing ? [editor.schema.text(" ")] : []),
+  ]
 
-  if ($from.parent.type === paragraphType && $from.parent.content.size === 0) {
-    const lineStart = $from.start()
-    tr.insert(lineStart, [chipNode, trailingSpace])
-    caretPos = lineStart + chipNode.nodeSize + trailingSpace.nodeSize
-  } else {
-    const lastChild = state.doc.lastChild
-    if (lastChild && lastChild.type === paragraphType && lastChild.content.size === 0) {
-      const lastLineStart = state.doc.content.size - 1
-      tr.insert(lastLineStart, [chipNode, trailingSpace])
-      caretPos = lastLineStart + chipNode.nodeSize + trailingSpace.nodeSize
-    } else {
-      const insertAt = state.doc.content.size
-      const nextParagraph = paragraphType.create(null, [chipNode, trailingSpace])
-      tr.insert(insertAt, nextParagraph)
-      caretPos = insertAt + 1 + chipNode.nodeSize + trailingSpace.nodeSize
-    }
-  }
-
-  tr.setSelection(TextSelection.create(tr.doc, caretPos))
+  const tr = state.tr.replaceWith(from, to, nodes)
+  const caretPos = tr.mapping.map(to, 1)
+  tr.setSelection(TextSelection.near(tr.doc.resolve(caretPos)))
   tr.scrollIntoView()
   editor.view.dispatch(tr)
   if (!editor.isDestroyed) {

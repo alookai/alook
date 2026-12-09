@@ -10,6 +10,8 @@ describe("semantic message previews", () => {
     expect(messagePreviewText({ content: "界**界** /team#0042/design#7" })).toBe("界界 /team#0042/design#7")
     expect(messagePreviewText({ content: "界**界**，~~界~~。 @user#0042 https://example.test。Next" }))
       .toBe("界界，界。 @user#0042 https://example.test。Next")
+    expect(messagePreviewText({ content: 'Agree with [[> /team#0042/design#7 "ship inline pills"]] today.' }))
+      .toBe("Agree with “ship inline pills” today.")
   })
 
   it("masks spoilers and the existing redaction syntax without exposing hidden text", () => {
