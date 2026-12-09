@@ -177,16 +177,25 @@ describe("server permissions system contract matrix (real SQLite)", () => {
       (await patchServer(jsonReq("/api/community/servers/s1", "PATCH", { invitePolicy: "admins_only" }), { params: { id: "s1" } } as any)).status,
     ).toBe(403)
 
-    // Admin tightens both policies to admins_only.
+    // Admin tightens both policies to admins_only and sets/clears server theme.
     asHuman("u_admin")
+    expect(
+      (await patchServer(jsonReq("/api/community/servers/s1", "PATCH", { theme: "INVALID THEME!" }), { params: { id: "s1" } } as any)).status,
+    ).toBe(400)
     const patchRes = await patchServer(
       jsonReq("/api/community/servers/s1", "PATCH", {
         invitePolicy: "admins_only",
         privateChannelCreatePolicy: "admins_only",
+        theme: "technostalgia-dark",
       }),
       { params: { id: "s1" } } as any,
     )
     expect(patchRes.status).toBe(200)
+    expect((await queries.communityServer.getServer(fixture.db, "s1"))?.theme).toBe("technostalgia-dark")
+    expect(
+      (await patchServer(jsonReq("/api/community/servers/s1", "PATCH", { theme: null }), { params: { id: "s1" } } as any)).status,
+    ).toBe(200)
+    expect((await queries.communityServer.getServer(fixture.db, "s1"))?.theme).toBeNull()
 
     // Regular member is now blocked; admin & owner remain allowed; outsider blocked.
     asHuman("u_member")

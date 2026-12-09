@@ -148,6 +148,7 @@ export async function updateServer(
     invitePolicy?: string;
     privateChannelCreatePolicy?: string;
     defaultNotificationLevel?: string;
+    theme?: string | null;
   }
 ) {
   const rows = await db
@@ -347,6 +348,7 @@ export async function listUserServers(db: Database, userId: string) {
       invitePolicy: communityServer.invitePolicy,
       privateChannelCreatePolicy: communityServer.privateChannelCreatePolicy,
       defaultNotificationLevel: communityServer.defaultNotificationLevel,
+      theme: communityServer.theme,
       createdAt: communityServer.createdAt,
       role: communityServerMember.role,
       memberId: communityServerMember.id,
@@ -389,6 +391,7 @@ export async function listUserServerSummariesByIds(
         invitePolicy: communityServer.invitePolicy,
         privateChannelCreatePolicy: communityServer.privateChannelCreatePolicy,
         defaultNotificationLevel: communityServer.defaultNotificationLevel,
+        theme: communityServer.theme,
         createdAt: communityServer.createdAt,
         role: communityServerMember.role,
         memberId: communityServerMember.id,

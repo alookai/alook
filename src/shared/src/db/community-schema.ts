@@ -30,6 +30,7 @@ export const communityServer = sqliteTable(
     invitePolicy: text("invite_policy").notNull().default("everyone"),
     privateChannelCreatePolicy: text("private_channel_create_policy").notNull().default("everyone"),
     defaultNotificationLevel: text("default_notification_level").notNull().default("all"),
+    theme: text("theme"),
   },
   /* istanbul ignore next -- exercised by real D1 migration/runtime */
   (t) => [

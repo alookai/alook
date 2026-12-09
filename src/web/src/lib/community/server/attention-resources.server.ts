@@ -95,6 +95,7 @@ export async function readCommunityResourceBundle(db: Database, viewerId: string
         ...("invitePolicy" in row && row.invitePolicy ? { invitePolicy: row.invitePolicy } : {}),
         ...("privateChannelCreatePolicy" in row && row.privateChannelCreatePolicy ? { privateChannelCreatePolicy: row.privateChannelCreatePolicy } : {}),
         ...("defaultNotificationLevel" in row && row.defaultNotificationLevel ? { defaultNotificationLevel: row.defaultNotificationLevel } : {}),
+        ...("theme" in row && row.theme !== undefined ? { theme: row.theme } : {}),
       })),
       serverMemberships: selectedServers.map(({ row }) => ({ serverId: row.id, userId: viewerId, memberId: row.memberId, role: row.role })),
       channels,

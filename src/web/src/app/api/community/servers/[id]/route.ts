@@ -10,6 +10,7 @@ import {
   isServerOwner,
   isServerPolicyScope,
   isServerDefaultNotificationLevel,
+  isValidServerTheme,
   MAX_SERVER_NAME_LENGTH,
   MAX_SERVER_DESCRIPTION_LENGTH,
   WS_EVENTS,
@@ -37,6 +38,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     invitePolicy?: unknown
     privateChannelCreatePolicy?: unknown
     defaultNotificationLevel?: unknown
+    theme?: unknown
   }>(req)
   if (bodyErr) return bodyErr
 
@@ -46,6 +48,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     invitePolicy?: ServerPolicyScope
     privateChannelCreatePolicy?: ServerPolicyScope
     defaultNotificationLevel?: ServerDefaultNotificationLevel
+    theme?: string | null
   } = {}
   if (body.name !== undefined) {
     if (typeof body.name !== "string") {
@@ -90,6 +93,12 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
       return writeError("defaultNotificationLevel must be 'all' or 'mentions'", 400)
     }
     changes.defaultNotificationLevel = body.defaultNotificationLevel
+  }
+  if (body.theme !== undefined) {
+    if (!isValidServerTheme(body.theme)) {
+      return writeError("theme must be null or a lowercase theme identifier", 400)
+    }
+    changes.theme = body.theme
   }
 
   if (Object.keys(changes).length === 0) {

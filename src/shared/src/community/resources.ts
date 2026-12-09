@@ -28,6 +28,7 @@ export const CommunityServerResourceSchema = z.strictObject({
   invitePolicy: z.enum(["everyone", "admins_only"]).optional(),
   privateChannelCreatePolicy: z.enum(["everyone", "admins_only"]).optional(),
   defaultNotificationLevel: z.enum(["all", "mentions"]).optional(),
+  theme: z.string().nullable().optional(),
 })
 
 export const CommunityCategoryResourceSchema = z.strictObject({

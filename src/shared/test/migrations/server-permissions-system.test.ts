@@ -149,12 +149,13 @@ describe("migration 0147 server permissions system", () => {
     sqlite.exec(migration0147);
 
     const server = sqlite
-      .prepare("SELECT invite_policy, private_channel_create_policy, default_notification_level FROM community_server WHERE id = 's1'")
-      .get() as Record<string, string>;
+      .prepare("SELECT invite_policy, private_channel_create_policy, default_notification_level, theme FROM community_server WHERE id = 's1'")
+      .get() as Record<string, string | null>;
     expect(server).toEqual({
       invite_policy: "everyone",
       private_channel_create_policy: "everyone",
       default_notification_level: "all",
+      theme: null,
     });
 
     const channel = sqlite

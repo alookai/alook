@@ -19,7 +19,8 @@ describe("official server migration and reads", () => {
         description TEXT DEFAULT '', icon TEXT, owner_id TEXT NOT NULL, created_at TEXT NOT NULL,
         invite_policy TEXT NOT NULL DEFAULT 'everyone',
         private_channel_create_policy TEXT NOT NULL DEFAULT 'everyone',
-        default_notification_level TEXT NOT NULL DEFAULT 'all'
+        default_notification_level TEXT NOT NULL DEFAULT 'all',
+        theme TEXT
       );
       INSERT INTO community_server (id, name, owner_id, created_at) VALUES ('existing', 'Alook', 'owner', '2026-09-10');
     `)

@@ -124,6 +124,7 @@ const communityServerUpdateSchema = z.strictObject({
     invitePolicy: true,
     privateChannelCreatePolicy: true,
     defaultNotificationLevel: true,
+    theme: true,
   }).partial(),
 })
 

@@ -37,6 +37,7 @@ export type PermissionSubject = {
 export const SERVER_CAPABILITIES = [
   "server.edit_profile",
   "server.manage_permissions",
+  "server.manage_theme",
   "server.manage_categories",
   "server.create_public_channel",
   "server.create_private_channel",
@@ -68,6 +69,14 @@ export function isServerPolicyScope(value: unknown): value is ServerPolicyScope 
 
 export function isServerDefaultNotificationLevel(value: unknown): value is ServerDefaultNotificationLevel {
   return typeof value === "string" && (SERVER_DEFAULT_NOTIFICATION_LEVELS as readonly string[]).includes(value)
+}
+
+export const MAX_SERVER_THEME_LENGTH = 64
+const SERVER_THEME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/
+
+export function isValidServerTheme(value: unknown): value is string | null {
+  if (value === null) return true
+  return typeof value === "string" && value.length <= MAX_SERVER_THEME_LENGTH && SERVER_THEME_PATTERN.test(value)
 }
 
 export function isChannelPostingPolicy(value: unknown): value is ChannelPostingPolicy {
@@ -122,6 +131,7 @@ export function evaluateServerCapability(
   switch (capability) {
     case "server.edit_profile":
     case "server.manage_permissions":
+    case "server.manage_theme":
     case "server.manage_categories":
     case "server.create_public_channel":
     case "server.view_private_directory":

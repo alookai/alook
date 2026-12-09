@@ -5,6 +5,8 @@ ALTER TABLE community_server
   ADD COLUMN private_channel_create_policy TEXT NOT NULL DEFAULT 'everyone';
 ALTER TABLE community_server
   ADD COLUMN default_notification_level TEXT NOT NULL DEFAULT 'all';
+ALTER TABLE community_server
+  ADD COLUMN theme TEXT;
 
 ALTER TABLE community_channel
   ADD COLUMN posting_policy TEXT NOT NULL DEFAULT 'everyone';
