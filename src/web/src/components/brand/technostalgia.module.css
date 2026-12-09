@@ -502,6 +502,20 @@
   border-radius: 6px;
 }
 
+.theme[data-tn-mode="dark"] [data-slot="checkbox"][data-message-selection-checkbox],
+[data-tn-mode="dark"] .theme [data-slot="checkbox"][data-message-selection-checkbox] {
+  border-color: rgba(255, 255, 255, 0.38) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  box-shadow: none;
+}
+
+.theme [data-slot="checkbox"][data-message-selection-checkbox][data-checked] {
+  border-color: var(--tn-blue) !important;
+  background: var(--tn-blue) !important;
+  color: #ffffff !important;
+  box-shadow: 0 1px 4px rgba(59, 130, 246, 0.38);
+}
+
 .theme [data-slot="radio-group-item"] [data-slot="radio-group-indicator"] span {
   width: 10px;
   height: 10px;

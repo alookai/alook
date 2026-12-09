@@ -21,6 +21,9 @@ import {
 import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-behavior"
 import { isReadRectVisible } from "@/hooks/community/use-read-observer"
 import { useLatestRef } from "@/hooks/use-latest-ref"
+import { toast } from "sonner"
+import { copyTextToClipboard } from "@/lib/clipboard"
+import { formatSelectedMessagesForCopy } from "@/lib/community/messages/format-selected-messages"
 import { useConversationFooterSlot } from "../composer/conversation-footer-shell"
 
 const MAX_REMEMBERED_FOLD_GROUPS = 500
@@ -107,6 +110,7 @@ export function useMessageListController({
   presentRequest,
   localSubmitVersion,
   unreadCount,
+  resolveUserName,
   onScrollRoot,
   onScrollTargetConsumed,
   onUserTakeover,
@@ -354,6 +358,24 @@ export function useMessageListController({
       return { ...message, grouped }
     })
   }, [items, selectedIds])
+  const copySelectedMessages = useCallback(async () => {
+    const text = formatSelectedMessagesForCopy(selectedMessages, {
+      resolveAuthorName: resolveUserName,
+    })
+    if (!text) return
+    try {
+      await copyTextToClipboard(text)
+      toast(
+        selectedMessages.length === 1
+          ? "Copied to clipboard"
+          : `Copied ${selectedMessages.length} messages`,
+      )
+      exitSelect()
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return
+      toast.error("Couldn't copy selected messages")
+    }
+  }, [exitSelect, resolveUserName, selectedMessages])
 
   const isLoading = (!!loading || !!initialLoadError) && messages.length === 0
   const tailPaddingEnd = messageRailTailPaddingEnd(items.at(-1), capsuleHeight)
@@ -737,6 +759,7 @@ export function useMessageListController({
     shareOpen,
     setShareOpen,
     exitSelect,
+    copySelectedMessages,
     closeShare,
     onEnterSelectId,
     onToggleSelectId,

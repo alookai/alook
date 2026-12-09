@@ -281,7 +281,7 @@ describe("Message memo comparator", () => {
     expect(screen.queryByRole("menu")).toBeNull()
     view.rerender(makeTree(props))
     await contextMenu(view)
-    expect(screen.getByRole("menuitem", { name: "Share as Image", exact: true })).toBeVisible()
+    expect(screen.getByRole("menuitem", { name: "Share Messages", exact: true })).toBeVisible()
     expect(row(view)).toBe(originalRow)
     expect(view.container.querySelector("[data-avatar-kind]")).toBe(avatar)
   })
@@ -500,7 +500,7 @@ describe("Message ordinary-link gesture ownership", () => {
       await waitFor(() => expect(screen.getByRole("menu")).toBeVisible())
     }
     await tapLink()
-    expect(screen.getAllByRole("menuitem").map(item => item.textContent?.trim()).slice(-3)).toEqual(["Share as Image", "Copy Link", "Open Link"])
+    expect(screen.getAllByRole("menuitem").map(item => item.textContent?.trim()).slice(-3)).toEqual(["Share Messages", "Copy Link", "Open Link"])
     expect(screen.getAllByRole("separator")).toHaveLength(1)
     fireEvent.click(screen.getByRole("menuitem", { name: "Copy Link", exact: true }))
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(secondHref))
@@ -518,7 +518,7 @@ describe("Message ordinary-link gesture ownership", () => {
     const view = mount({ m: baseMsg({ content: `first https://example.com/first second ${secondHref}` }), hoverCapable: false, onCopy: vi.fn(), onShareSingle: vi.fn() })
     const link = await view.findByRole("link", { name: `Link: ${secondHref}` })
     await contextMenu(view, link)
-    expect(screen.getAllByRole("menuitem").map(item => item.textContent?.trim()).slice(-3)).toEqual(["Share as Image", "Copy Link", "Open Link"])
+    expect(screen.getAllByRole("menuitem").map(item => item.textContent?.trim()).slice(-3)).toEqual(["Share Messages", "Copy Link", "Open Link"])
     expect(screen.getAllByRole("separator")).toHaveLength(1)
     expect(openWindow).not.toHaveBeenCalled()
     await closeMenu()
@@ -1740,6 +1740,22 @@ describe("Message selected-text menu focus", () => {
     const pill = view.getByTestId(tid.threadIndicator("m1"))
     expect(pill.parentElement?.className).toContain("-mt-1.5")
     expect(pill.parentElement?.className).not.toContain("mb-1.5")
+  })
+
+  it("renders high-contrast selection surface and checkbox markers in select mode", () => {
+    const view = mount({
+      m: baseMsg({ content: "Selectable message" }),
+      selectMode: true,
+      selected: true,
+      onToggleSelect: vi.fn(),
+    })
+    const messageRow = row(view)
+    expect(messageRow).toHaveAttribute("data-msg-selected", "true")
+    expect(messageRow.className).toContain("dark:bg-primary/24")
+    expect(messageRow.className).toContain("dark:ring-primary/55")
+    const checkbox = view.container.querySelector("[data-message-selection-checkbox]")
+    expect(checkbox).not.toBeNull()
+    expect(checkbox).toHaveAttribute("aria-checked", "true")
   })
 
 })

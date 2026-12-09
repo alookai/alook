@@ -45,7 +45,7 @@ export function messageMenuItems(handlers: {
     ? { label: "Unmark", onClick: handlers.onMark }
     : { label: "Mark", onClick: handlers.onMark })
   if (handlers.onCopy) items.push({ label: "Copy Text", onClick: handlers.onCopy })
-  if (handlers.onShare) items.push({ label: "Share as Image", icon: Share, onClick: handlers.onShare })
+  if (handlers.onShare) items.push({ label: "Share Messages", icon: Share, onClick: handlers.onShare })
   return items
 }
 

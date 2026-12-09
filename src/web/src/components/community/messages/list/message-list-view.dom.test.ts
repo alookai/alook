@@ -12,16 +12,22 @@ vi.mock("../composer/composer-accessory-rail", () => ({
   MessageSelectionFooter: ({
     selectedCount,
     onCancel,
+    onCopy,
     onShare,
   }: {
     selectedCount: number
     onCancel: () => void
+    onCopy?: () => void
     onShare: () => void
   }) => React.createElement("div", { "data-selection": "active" },
     React.createElement("button", {
       "aria-label": "Cancel message selection",
       onClick: onCancel,
     }),
+    onCopy ? React.createElement("button", {
+      "aria-label": `Copy ${selectedCount} selected messages`,
+      onClick: onCopy,
+    }) : null,
     React.createElement("button", {
       "aria-label": `Share ${selectedCount} selected messages as image`,
       onClick: onShare,
@@ -77,6 +83,7 @@ function controller(overrides: Partial<MessageListController> = {}): MessageList
     shareOpen: false,
     setShareOpen: vi.fn(),
     exitSelect: vi.fn(),
+    copySelectedMessages: vi.fn(),
     closeShare: vi.fn(),
     onEnterSelectId: vi.fn(),
     onToggleSelectId: vi.fn(),
@@ -315,6 +322,7 @@ describe("renderMessageListView", () => {
 
   it("wires selection actions through the footer slot and closes the share dialog", async () => {
     const exitSelect = vi.fn()
+    const copySelectedMessages = vi.fn()
     const setShareOpen = vi.fn()
     const closeShare = vi.fn()
     const state = controller({
@@ -323,6 +331,7 @@ describe("renderMessageListView", () => {
       selectedMessages: props().messages,
       shareOpen: true,
       exitSelect,
+      copySelectedMessages,
       setShareOpen,
       closeShare,
     })
@@ -339,11 +348,16 @@ describe("renderMessageListView", () => {
     const cancel = footerSlot.querySelector<HTMLButtonElement>(
       '[aria-label="Cancel message selection"]',
     )!
+    const copy = footerSlot.querySelector<HTMLButtonElement>(
+      '[aria-label="Copy 1 selected messages"]',
+    )!
     const share = footerSlot.querySelector<HTMLButtonElement>(
       '[aria-label="Share 1 selected messages as image"]',
     )!
     cancel.click()
     expect(exitSelect).toHaveBeenCalledOnce()
+    copy.click()
+    expect(copySelectedMessages).toHaveBeenCalledOnce()
     share.click()
     expect(setShareOpen).toHaveBeenCalledWith(true)
     await waitFor(() => expect(mockedShareDialog).toHaveBeenCalled())

@@ -8,7 +8,7 @@
  * context sheet (which renders rows through MessageRow → Message) — routes
  * through that one factory, so they are aligned by construction.
  *
- * "Share as Image" is the action most likely to silently diverge, because it is
+ * "Share Messages" is the action most likely to silently diverge, because it is
  * NOT passed in as a handler — `Message` derives it from the message via
  * `messageCanShare`. This guard pins that derivation and the resulting menu
  * shape so a future edit can't strip Share from (or reorder) the menu on any
@@ -68,21 +68,21 @@ describe("the menu a content message produces on any surface", () => {
     onShare: messageCanShare(msg(), false) ? () => {} : undefined,
   })
 
-  it("includes Share as Image in the locked order", () => {
+  it("includes Share Messages in the locked order", () => {
     expect(items.map((it) => it.label)).toEqual([
       "Add Reaction",
       "Reply",
       "Create Thread",
       "Pin Message",
       "Copy Text",
-      "Share as Image",
+      "Share Messages",
     ])
   })
 
   it("gives an icon only to the high-frequency actions (Reply, Share)", () => {
     expect(items.filter((it) => it.icon).map((it) => it.label)).toEqual([
       "Reply",
-      "Share as Image",
+      "Share Messages",
     ])
   })
 
@@ -94,7 +94,7 @@ describe("the menu a content message produces on any surface", () => {
       onOpenLink: () => {},
     })
 
-    expect(items.map((item) => item.label).at(-1)).toBe("Share as Image")
+    expect(items.map((item) => item.label).at(-1)).toBe("Share Messages")
     expect(suffix.map((item) => item.label)).toEqual(["Copy Link", "Open Link"])
   })
 })

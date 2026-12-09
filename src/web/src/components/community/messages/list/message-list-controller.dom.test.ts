@@ -42,6 +42,11 @@ const mocks = vi.hoisted(() => ({
   finishPosition: (_outcome: "pending" | "success") => {},
   captureOlderPageAnchor: vi.fn(),
   captureNewerPageAnchor: vi.fn(),
+  toast: Object.assign(vi.fn(), { error: vi.fn() }),
+}))
+
+vi.mock("sonner", () => ({
+  toast: mocks.toast,
 }))
 
 vi.mock("@/hooks/community/use-conversation-scroll", () => ({
@@ -1329,5 +1334,53 @@ describe("useMessageListController", () => {
     })
     expect(keydownListeners.size).toBe(0)
     view.unmount()
+  })
+
+  it("copies formatted selected messages to clipboard and exits select mode", async () => {
+    mocks.toast.mockClear()
+    mocks.toast.error.mockClear()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    const originalClipboard = navigator.clipboard
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
+    const messages = [
+      { ...baseMessage, id: "m1", authorId: "u1", authorName: "Alice", content: "First note", createdAt: "2026-06-01T12:00:00Z" },
+      { ...baseMessage, id: "m2", authorId: "u2", authorName: "Bob", content: "Second note", createdAt: "2026-06-01T12:02:00Z" },
+    ]
+    const view = rtlRender(React.createElement(Probe, {
+      value: props({
+        messages,
+        resolveUserName: (id) => (id === "u1" ? "Alice Live" : id === "u2" ? "Bob Live" : id),
+      }),
+    }))
+    try {
+      act(() => {
+        latest.onEnterSelectId("m1")
+        latest.onToggleSelectId("m2")
+      })
+      expect(latest.selectMode).toBe(true)
+      await act(async () => {
+        await latest.copySelectedMessages()
+      })
+      expect(writeText).toHaveBeenCalledOnce()
+      const copied = writeText.mock.calls[0]?.[0] as string
+      expect(copied).toContain("Alice Live (")
+      expect(copied).toContain("First note")
+      expect(copied).toContain("Bob Live (")
+      expect(copied).toContain("Second note")
+      expect(mocks.toast).toHaveBeenCalledWith("Copied 2 messages")
+      expect(latest.selectMode).toBe(false)
+      expect(latest.selectedIds.size).toBe(0)
+
+      writeText.mockRejectedValueOnce(new Error("Clipboard blocked"))
+      act(() => latest.onEnterSelectId("m1"))
+      await act(async () => {
+        await latest.copySelectedMessages()
+      })
+      expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't copy selected messages")
+      expect(latest.selectMode).toBe(true)
+    } finally {
+      Object.defineProperty(navigator, "clipboard", { value: originalClipboard, configurable: true })
+      view.unmount()
+    }
   })
 })
