@@ -64,7 +64,9 @@ test("mobile onboarding Step 1, Step 2, and Explore preview stay within dialog b
   const explorePreview = page.getByTestId(tid.onboardingExplorePreview)
   await expect(explorePreview).toBeVisible({ timeout: 15_000 })
   await expect(explorePreview.locator("iframe")).toHaveAttribute("src", "/c/demo")
-  await expect(explorePreview.frameLocator("iframe").getByTestId("landing-interactive-shell")).toBeVisible({ timeout: 15_000 })
+  const demoFrame = explorePreview.frameLocator("iframe")
+  await expect(demoFrame.locator('html[data-preview-root="true"]')).toHaveCount(1, { timeout: 15_000 })
+  await expect(demoFrame.getByLabel("Alook workspace")).toBeVisible({ timeout: 15_000 })
   await assertNoSurfaceOverflow(page, "explore-mobile")
 
   // Return to Step 1 and select first AI agent to reach Step 2 mobile cards.
