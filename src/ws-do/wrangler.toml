@@ -56,3 +56,25 @@ new_sqlite_classes = ["RateLimitDurableObject"]
 [[migrations]]
 tag = "v3"
 new_sqlite_classes = ["OwnerScheduleDurableObject"]
+
+[env.staging]
+name = "alook-ws-do-staging"
+workers_dev = false
+preview_urls = false
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_id = "e0740361-1859-494d-8b21-9e0279e549c2"
+database_name = "alook-app-staging"
+
+[[env.staging.durable_objects.bindings]]
+name = "WS_DO"
+class_name = "WebSocketDurableObject"
+
+[[env.staging.durable_objects.bindings]]
+name = "RATE_LIMIT_DO"
+class_name = "RateLimitDurableObject"
+
+[[env.staging.durable_objects.bindings]]
+name = "OWNER_SCHEDULE_DO"
+class_name = "OwnerScheduleDurableObject"

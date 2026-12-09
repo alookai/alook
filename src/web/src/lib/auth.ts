@@ -102,10 +102,17 @@ export async function sendOtpEmail(
       }),
     }
     let response: Response
-    try {
-      response = await env.EMAIL_WORKER.fetch("http://internal/send/otp", fetchOptions)
-    } catch {
+    const emailWorker = env.EMAIL_WORKER as Fetcher | undefined
+    if (emailWorker) {
+      try {
+        response = await emailWorker.fetch("http://internal/send/otp", fetchOptions)
+      } catch {
+        response = await fetch(`${DEV_EMAIL_WORKER_URL}/send/otp`, fetchOptions)
+      }
+    } else if (resolveMode({ nodeEnv: env.NODE_ENV ?? process.env.NODE_ENV }) !== "production") {
       response = await fetch(`${DEV_EMAIL_WORKER_URL}/send/otp`, fetchOptions)
+    } else {
+      throw new Error("EMAIL_WORKER binding is unavailable")
     }
     if (!response.ok) {
       const errorBody = await response.text()

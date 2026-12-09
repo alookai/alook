@@ -3,6 +3,19 @@ import { RATE_LIMITS, type RateLimitName, type RateLimitPolicy, type RateLimitRe
 
 export type { RateLimitName, RateLimitPolicy, RateLimitResult }
 
+const MIN_RATE_LIMIT_MAX_MULTIPLIER = 1
+const MAX_RATE_LIMIT_MAX_MULTIPLIER = 1000
+
+export function resolveRateLimitMaxMultiplier(raw: string | undefined): number {
+  const trimmed = raw?.trim()
+  if (!trimmed || !/^\d+$/.test(trimmed)) return MIN_RATE_LIMIT_MAX_MULTIPLIER
+  const parsed = Number.parseInt(trimmed, 10)
+  if (!Number.isSafeInteger(parsed) || parsed < MIN_RATE_LIMIT_MAX_MULTIPLIER || parsed > MAX_RATE_LIMIT_MAX_MULTIPLIER) {
+    return MIN_RATE_LIMIT_MAX_MULTIPLIER
+  }
+  return parsed
+}
+
 /**
  * Unified rate-limit entry point for every rate-limit-sensitive path in
  * this app. Adds a new rate limit? Register it in
@@ -33,7 +46,8 @@ export async function checkRateLimit(
 ): Promise<RateLimitResult> {
   const policy: RateLimitPolicy = RATE_LIMITS[name]
   const windowMs = overrides?.windowMs ?? policy.windowMs
-  const max = overrides?.max ?? policy.max
+  const multiplier = resolveRateLimitMaxMultiplier(env.RATE_LIMIT_MAX_MULTIPLIER)
+  const max = (overrides?.max ?? policy.max) * multiplier
   const unavailable: RateLimitResult = policy.failClosed ? { allowed: false, retryAfterSec: 60 } : { allowed: true }
   try {
     const res = await wsDoFetch(
