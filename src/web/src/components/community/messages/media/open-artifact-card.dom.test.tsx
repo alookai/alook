@@ -113,4 +113,35 @@ describe("OpenArtifactCard", () => {
     expect(surface.tagName).toBe("SPAN")
     expect(surface.className).toMatch(/surface/)
   })
+
+  it("debounces intent prefetch on hover/focus, cancels on quick leave, and skips when disabled", () => {
+    vi.useFakeTimers()
+    try {
+      const onPrefetch = vi.fn()
+      const docPage = { kind: "alook_page" as const, id: "pg_prefetch", type: "page", title: "Fast Page" }
+      const view = render(<OpenArtifactCard page={docPage} onPrefetch={onPrefetch} />)
+      const button = screen.getByTestId(tid.openArtifactCard("pg_prefetch"))
+
+      fireEvent.pointerEnter(button)
+      vi.advanceTimersByTime(30)
+      fireEvent.pointerLeave(button)
+      vi.advanceTimersByTime(50)
+      expect(onPrefetch).not.toHaveBeenCalled()
+
+      fireEvent.pointerEnter(button)
+      vi.advanceTimersByTime(50)
+      expect(onPrefetch).toHaveBeenCalledTimes(1)
+
+      fireEvent.focus(button)
+      vi.advanceTimersByTime(50)
+      expect(onPrefetch).toHaveBeenCalledTimes(2)
+
+      view.rerender(<OpenArtifactCard page={docPage} onPrefetch={onPrefetch} disabled />)
+      fireEvent.pointerEnter(button)
+      vi.advanceTimersByTime(100)
+      expect(onPrefetch).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

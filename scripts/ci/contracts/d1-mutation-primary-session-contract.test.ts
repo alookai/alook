@@ -31,6 +31,10 @@ const NON_D1_WRITE_MUTATION_ALLOWLIST: Readonly<Record<string, string>> = {
     "Hot UI pure-read batch lookup for messages and thread openers",
   "src/web/src/app/api/community/messages/tags/batch/route.ts:POST":
     "Hot UI pure-read batch lookup for forum message tags",
+  "src/web/src/app/api/community/pages/[id]/viewer-token/route.ts:POST":
+    "Zero-write direct-open read uses getDb(); legacy ticket fallback writes via explicit writeDb: getPrimaryDb()",
+  "src/web/src/app/api/community/pages/public-resolve/route.ts:POST":
+    "Service-key pure-read lookup of public share metadata for alook-page-host edge cache backfill (zero D1 writes)",
 }
 
 describe("D1 mutation primary-session contract", () => {

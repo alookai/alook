@@ -4,6 +4,10 @@ import { useState } from "react"
 import { preconnect } from "react-dom"
 import { ArrowUpRight, File, FileText, Presentation } from "@/components/icons/lucide"
 import {
+  useDebouncedIntentCallback,
+  usePageViewerPrefetchAction,
+} from "@/hooks/community/use-page-viewer-prefetch"
+import {
   buildPageCoverUrl,
   describePageType,
   resolvePageHostPreconnectOrigin,
@@ -231,11 +235,13 @@ export function OpenArtifactCard({
   page,
   sourceMessageId,
   onOpen,
+  onPrefetch,
   disabled = false,
 }: {
   page: AlookPageEmbed
   sourceMessageId?: string
   onOpen?: (page: AlookPageOpenTarget) => void
+  onPrefetch?: () => void
   disabled?: boolean
 }) {
   const typeInfo = describePageType(page.type)
@@ -248,6 +254,7 @@ export function OpenArtifactCard({
   const [coverStatus, setCoverStatus] = useState<{ url: string; state: "loaded" | "error" } | null>(null)
   const isLoaded = coverStatus?.url === coverUrl && coverStatus.state === "loaded"
   const isError = coverStatus?.url === coverUrl && coverStatus.state === "error"
+  const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useDebouncedIntentCallback(onPrefetch, disabled)
 
   return (
     <button
@@ -256,7 +263,14 @@ export function OpenArtifactCard({
       data-testid={tid.openArtifactCard(page.id)}
       data-page-type={page.type}
       data-has-cover={isError ? "false" : "true"}
-      onClick={() => onOpen?.(sourceMessageId ? { ...page, sourceMessageId } : page)}
+      onPointerEnter={schedulePrefetch}
+      onPointerLeave={cancelPrefetch}
+      onFocus={schedulePrefetch}
+      onBlur={cancelPrefetch}
+      onClick={() => {
+        cancelPrefetch()
+        onOpen?.(sourceMessageId ? { ...page, sourceMessageId } : page)
+      }}
       className={`${styles.card} focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}
     >
       <span className={styles.surface}>
@@ -309,11 +323,14 @@ function RuntimeOpenArtifactCard({
   disabled?: boolean
 }) {
   const uiHandlers = useUiHandlers()
+  const handlePrefetch = usePageViewerPrefetchAction(page.id, sourceMessageId)
+
   return (
     <OpenArtifactCard
       page={page}
       sourceMessageId={sourceMessageId}
       disabled={disabled}
+      onPrefetch={handlePrefetch}
       onOpen={(target) => uiHandlers.openPage?.(target)}
     />
   )

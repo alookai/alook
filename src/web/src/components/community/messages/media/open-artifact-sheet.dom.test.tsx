@@ -7,6 +7,7 @@ import * as apiClient from "@/lib/api/client"
 import { HTML_PREVIEW_SANDBOX } from "@/lib/community/media/html-preview-policy"
 import { OPEN_ARTIFACT_HOST_PROTOCOL, OPEN_ARTIFACT_SANDBOX } from "@/lib/community/media/open-artifact-policy"
 import { tid } from "@/lib/community/testids"
+import { MessageOpenArtifactCard } from "./open-artifact-card"
 import { OpenArtifactSheet } from "./open-artifact-sheet"
 
 const themeState = vi.hoisted(() => ({ resolvedTheme: "light" as "light" | "dark" }))
@@ -551,5 +552,71 @@ describe("OpenArtifactSheet", () => {
       expect(screen.queryByTestId(tid.publicPageLoading)).toBeNull()
     })
     expect(frame.className).toContain("opacity-100")
+  })
+
+  it("consumes a fresh hover-prefetched directUrl on click with 0 extra fetches and fetches fresh on reopen", async () => {
+    const fetchSpy = vi.spyOn(apiClient, "apiFetch")
+      .mockResolvedValueOnce({
+        embedUrl: "https://oa.alook.ai/alook/open/art_static",
+        directUrl: "https://art-static--opaque123456789012345678.alook.page/_f/v1/",
+        staticDirect: true,
+        contentVersion: "v1",
+        contentOrigin: "https://art-static--opaque123456789012345678.alook.page",
+        allowedOrigins: ["https://oa.alook.ai", "https://art-static--opaque123456789012345678.alook.page"],
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      })
+      .mockResolvedValueOnce({
+        embedUrl: "https://oa.alook.ai/alook/open/art_static",
+        directUrl: "https://art-static--opaque123456789012345678.alook.page/_f/v2/",
+        staticDirect: true,
+        contentVersion: "v2",
+        contentOrigin: "https://art-static--opaque123456789012345678.alook.page",
+        allowedOrigins: ["https://oa.alook.ai", "https://art-static--opaque123456789012345678.alook.page"],
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      })
+
+    const view = renderCommunity(
+      <>
+        <MessageOpenArtifactCard page={samplePage} />
+        <OpenArtifactSheet page={samplePage} open={false} onOpenChange={vi.fn()} />
+      </>,
+    )
+
+    fireEvent.pointerEnter(screen.getByTestId(tid.openArtifactCard(samplePage.id)))
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+    })
+
+    view.rerender(
+      <>
+        <MessageOpenArtifactCard page={samplePage} />
+        <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />
+      </>,
+    )
+
+    const frame = await waitFor(() => screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement)
+    expect(frame.getAttribute("src")).toBe("https://art-static--opaque123456789012345678.alook.page/_f/v1/?theme=light")
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+    view.rerender(
+      <>
+        <MessageOpenArtifactCard page={samplePage} />
+        <OpenArtifactSheet page={samplePage} open={false} onOpenChange={vi.fn()} />
+      </>,
+    )
+    view.rerender(
+      <>
+        <MessageOpenArtifactCard page={samplePage} />
+        <OpenArtifactSheet page={samplePage} open onOpenChange={vi.fn()} />
+      </>,
+    )
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+    })
+    await waitFor(() => {
+      const reopened = screen.getByTestId(tid.openArtifactFrame) as HTMLIFrameElement
+      expect(reopened.getAttribute("src")).toBe("https://art-static--opaque123456789012345678.alook.page/_f/v2/?theme=light")
+    })
   })
 })
