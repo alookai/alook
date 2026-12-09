@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { ChevronDownIcon, CheckIcon, ChevronUpIcon } from "@/components/icons/lucide";
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "./scroll-area"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
+import { useBaseUiPortalContainer } from "@/lib/theme/portal-container"
 
 function Select<Value, Multiple extends boolean | undefined = false>({ ...props }: SelectPrimitive.Root.Props<Value, Multiple>) {
   const back = useNativeBackRoot(props.onOpenChangeComplete)
@@ -87,8 +88,9 @@ function SelectContent({
     "align" | "alignOffset" | "side" | "sideOffset" | "alignItemWithTrigger"
   >) {
   const renderPopup = useNativeBackPopupRender<SelectPrimitive.Popup.State>(render)
+  const resolvedContainer = useBaseUiPortalContainer(portalContainer)
   return (
-    <SelectPrimitive.Portal container={portalContainer}>
+    <SelectPrimitive.Portal container={resolvedContainer}>
       <SelectSafeAreaPositioner
         side={side}
         sideOffset={sideOffset}

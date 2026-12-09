@@ -1,7 +1,9 @@
 import { createElement, useLayoutEffect, type ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { act, fireEvent, render } from "@/test/react-dom-harness"
+import { act, fireEvent, render, waitFor } from "@/test/react-dom-harness"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import type { Breakpoint } from "@/hooks/use-mobile"
+import { createThemeScope } from "@/lib/theme/theme-scope"
 import { CommunityShellLayout } from "./community-shell-layout"
 import { COMMUNITY_LAYOUT_PREPAINT_ATTRIBUTE } from "./shell-frame-geometry"
 
@@ -291,6 +293,53 @@ describe("CommunityShellLayout desktop sidebar restore", () => {
 
     view.rerender(createElement(CommunityShellLayout, { ...baseProps, motionKey: "/c/channels/s1/c3" }))
     expect(layoutMocks.groupRenderCount).toBe(initialCount + 2)
+
+    view.unmount()
+  })
+
+  it("keeps sidebar backdrop strictly non-interactive behind channel content and mounts footer controls below the list", async () => {
+    const serverThemeScope = createThemeScope({
+      scopeId: "server:s-shipmas",
+      packId: "shipmas",
+      mode: "dark",
+    })
+
+    const view = render(
+      createElement(
+        TooltipProvider,
+        null,
+        createElement(CommunityShellLayout, {
+          breakpoint: "desktop",
+          surface: "detail",
+          rail: createElement("div", null, "rail"),
+          sidebar: createElement("aside", { "data-alook": "channel-sidebar" }, "channel list"),
+          main: createElement("div", null, "main"),
+          userBar: createElement("div", null, "userbar"),
+          serverThemeScope,
+        }),
+      ),
+    )
+
+    await waitFor(() => {
+      expect(view.container.querySelector('[data-slot="community-sidebar-backdrop"]')).not.toBeNull()
+      expect(view.container.querySelector('[data-slot="community-sidebar-decoration-footer"]')).not.toBeNull()
+    })
+
+    const backdrop = view.container.querySelector<HTMLElement>('[data-slot="community-sidebar-backdrop"]')!
+    const panelContent = view.container.querySelector<HTMLElement>('[data-slot="community-sidebar-panel-content"]')!
+    const footer = view.container.querySelector<HTMLElement>('[data-slot="community-sidebar-decoration-footer"]')!
+
+    expect(backdrop.className).toContain("pointer-events-none")
+    expect(backdrop.className).toContain("z-0")
+    expect(backdrop.querySelectorAll('.pointer-events-auto, button, [role="button"]')).toHaveLength(0)
+
+    expect(panelContent.className).toContain("relative")
+    expect(panelContent.className).toContain("z-1")
+
+    expect(footer.className).toContain("shrink-0")
+    expect(footer.previousElementSibling).toBe(panelContent)
+    expect(footer.querySelector('button[aria-label="Winter snow"]')).not.toBeNull()
+    expect(footer.querySelector('button[aria-label="Fairy lights"]')).not.toBeNull()
 
     view.unmount()
   })

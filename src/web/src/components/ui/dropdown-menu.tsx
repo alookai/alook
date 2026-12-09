@@ -10,14 +10,16 @@ import { ChevronRightIcon, CheckIcon } from "@/components/icons/lucide";
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "./scroll-area"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
+import { useBaseUiPortalContainer } from "@/lib/theme/portal-container"
 
 function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
   const back = useNativeBackRoot(props.onOpenChangeComplete)
   return <NativeBackRoot value={back.owner}><MenuPrimitive.Root data-slot="dropdown-menu" {...props} onOpenChangeComplete={back.complete} /></NativeBackRoot>
 }
 
-function DropdownMenuPortal({ ...props }: MenuPrimitive.Portal.Props) {
-  return <MenuPrimitive.Portal data-slot="dropdown-menu-portal" {...props} />
+function DropdownMenuPortal({ container, ...props }: MenuPrimitive.Portal.Props) {
+  const resolvedContainer = useBaseUiPortalContainer(container)
+  return <MenuPrimitive.Portal data-slot="dropdown-menu-portal" container={resolvedContainer} {...props} />
 }
 
 function DropdownMenuTrigger({ ...props }: MenuPrimitive.Trigger.Props) {
@@ -66,8 +68,9 @@ function DropdownMenuContent({
   const initialFocusProps = (initialFocus === undefined
     ? undefined
     : { initialFocus }) as Partial<MenuPrimitive.Popup.Props> | undefined
+  const portalContainer = useBaseUiPortalContainer()
   return (
-    <MenuPrimitive.Portal>
+    <MenuPrimitive.Portal container={portalContainer}>
       <DropdownMenuSafeAreaPositioner
         className="isolate z-70 outline-none"
         align={align}

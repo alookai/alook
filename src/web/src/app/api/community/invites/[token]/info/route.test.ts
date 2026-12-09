@@ -164,4 +164,28 @@ describe("GET /api/community/invites/[token]/info", () => {
     const body = await res.json() as { serverIcon: string | null }
     expect(body.serverIcon).toBe("/api/community/servers/s1/icon?v=server-icon%2Fs1%2Fabc")
   })
+
+  it("exposes serverTheme when configured and null otherwise", async () => {
+    mockGetServer.mockResolvedValue({
+      id: "s1",
+      name: "Shipmas HQ",
+      icon: null,
+      description: "",
+      theme: "shipmas",
+    })
+    const themedRes = await GET(req(), ctx())
+    expect(themedRes.status).toBe(200)
+    expect((await themedRes.json() as { serverTheme: string | null }).serverTheme).toBe("shipmas")
+
+    mockGetServer.mockResolvedValue({
+      id: "s1",
+      name: "Default HQ",
+      icon: null,
+      description: "",
+      theme: null,
+    })
+    const defaultRes = await GET(req(), ctx())
+    expect(defaultRes.status).toBe(200)
+    expect((await defaultRes.json() as { serverTheme: string | null }).serverTheme).toBeNull()
+  })
 })

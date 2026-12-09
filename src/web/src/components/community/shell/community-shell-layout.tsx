@@ -46,6 +46,15 @@ import { useCommunityPreviewNavigation } from "./community-preview-navigation"
 import { Shell } from "./shell"
 import { MobilePageMotionContext, type MobileEntryMotion } from "@/contexts/community/mobile-page-motion"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
+import { getThemeScopeDomProps, type ResolvedThemeScope } from "@/lib/theme/pack-contract"
+import { useThemePackDecorations } from "@/lib/theme/pack-decorations"
+import { useScopedThemeHost } from "@/lib/theme/theme-context"
+import {
+  ThemeScopeProvider,
+  useHydratedThemeScope,
+  useShellThemeScope,
+  useSyncShellActiveSidebarSeam,
+} from "@/lib/theme/theme-scope"
 import styles from "./community-shell-layout.module.css"
 
 const SHELL_SURFACE_CLASS = "rounded-tl-xl rounded-tr-none rounded-br-none rounded-bl-none ring-0 border-l border-t border-border/40 shadow-none"
@@ -72,6 +81,8 @@ type CommunityShellLayoutProps = {
   preserveHiddenMobileModules?: boolean
   motionKey?: string
   mobileMotionRef?: RefObject<MobileEntryMotion | null>
+  shellThemeScope?: ResolvedThemeScope | null
+  serverThemeScope?: ResolvedThemeScope | null
 }
 
 type PendingDesktopRestore = {
@@ -116,8 +127,37 @@ export function CommunityShellLayout({
   preserveHiddenMobileModules = false,
   motionKey = "detail",
   mobileMotionRef,
+  shellThemeScope = null,
+  serverThemeScope = null,
 }: CommunityShellLayoutProps) {
   const preview = useCommunityPreviewNavigation()
+  const defaultShellScope = useShellThemeScope()
+  const hydratedShellScope = useHydratedThemeScope(shellThemeScope)
+  const hydratedServerScope = useHydratedThemeScope(serverThemeScope)
+  const shellScope = hydratedShellScope ?? defaultShellScope
+  const contentScope = hydratedServerScope ?? shellScope
+  const scopedThemeActive = Boolean(hydratedServerScope) || Boolean(hydratedShellScope)
+  useScopedThemeHost(scopedThemeActive)
+  const shellScopeDomProps = useMemo(
+    () => (scopedThemeActive ? getThemeScopeDomProps(shellScope) : undefined),
+    [scopedThemeActive, shellScope],
+  )
+  const contentScopeDomProps = useMemo(
+    () => (scopedThemeActive ? getThemeScopeDomProps(contentScope) : undefined),
+    [contentScope, scopedThemeActive],
+  )
+  const decorations = useThemePackDecorations(contentScope.packId)
+  const SidebarBackdrop = decorations?.sidebarBackdrop
+  const SidebarFooter = decorations?.sidebarFooter
+  const MainBackdrop = decorations?.mainBackdrop
+  const shellRootRef = useRef<HTMLDivElement>(null)
+  const appSurfaceRef = useRef<HTMLElement>(null)
+  useSyncShellActiveSidebarSeam({
+    shellRootRef,
+    surfaceRef: appSurfaceRef,
+    active: Boolean(hydratedServerScope),
+    revisionKey: contentScope.revisionKey,
+  })
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: preview ? "landing-workspace" : "community-shell",
     onlySaveAfterUserInteractions: true,
@@ -683,9 +723,11 @@ export function CommunityShellLayout({
   } as CSSProperties), [resolvedDesktopUserBarWidth])
 
   return (
-    <>
+    <ThemeScopeProvider scope={scopedThemeActive ? shellScope : null} mountPortalHost={scopedThemeActive}>
     <Shell
+      ref={shellRootRef}
       edgePaint={Boolean(preview)}
+      frameScopeProps={shellScopeDomProps}
       className={!preview ? "community-shell-extended" : undefined}
       aria-busy={busy ? "true" : undefined}
       aria-label={label}
@@ -703,11 +745,17 @@ export function CommunityShellLayout({
         </a>
       )}
       {(!isMobileDetail || preserveHiddenMobileModules) && (
-        <div data-community-rail inert={isMobileDetail || isInitialDetail} aria-hidden={isMobileDetail || isInitialDetail || undefined} className={cn(
-          "flex min-h-0",
-          isInitialDetail && "invisible sm:visible sm:contents",
-
-        )}>
+        <div
+          data-community-rail
+          {...shellScopeDomProps}
+          inert={isMobileDetail || isInitialDetail}
+          aria-hidden={isMobileDetail || isInitialDetail || undefined}
+          className={cn(
+            shellScopeDomProps?.className,
+            "flex min-h-0",
+            isInitialDetail && "invisible sm:visible sm:contents",
+          )}
+        >
           {rail}
         </div>
       )}
@@ -717,10 +765,16 @@ export function CommunityShellLayout({
         className={cn(styles.shellBody, "relative flex min-h-0 min-w-0 flex-1 flex-col pt-2")}
       >
         <AppSurface
+          ref={appSurfaceRef}
           data-slot="community-app-surface"
           data-alook="app-surface"
-          className={cn(SHELL_SURFACE_CLASS, !preview && "community-app-surface-extended")}
+          {...contentScopeDomProps}
+          className={cn(contentScopeDomProps?.className, SHELL_SURFACE_CLASS, !preview && "community-app-surface-extended")}
         >
+          <ThemeScopeProvider
+            scope={hydratedServerScope}
+            mountPortalHost={Boolean(hydratedServerScope)}
+          >
           <ResizablePanelGroup
             id="community-shell"
             groupRef={panelGroupHandleRef}
@@ -767,6 +821,14 @@ export function CommunityShellLayout({
               )}
             >
               {!preview && <div aria-hidden data-slot="community-sidebar-background" className="community-pane-background community-sidebar-background" />}
+              {SidebarBackdrop && (
+                <div
+                  data-slot="community-sidebar-backdrop"
+                  className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
+                >
+                  <SidebarBackdrop mode={contentScope.mode} />
+                </div>
+              )}
               <div
                 ref={sidebarPanelRef}
                 data-slot="community-sidebar-panel-content"
@@ -774,12 +836,25 @@ export function CommunityShellLayout({
                 inert={isMobileDetail}
                 aria-hidden={isMobileDetail || undefined}
                 className={cn(
-                  "flex min-h-0 min-w-0 flex-1 flex-col",
+                  "relative z-1 flex min-h-0 min-w-0 flex-1 flex-col",
                   isInitialDetail && "max-sm:hidden",
                 )}
               >
                 {sidebar}
               </div>
+              {SidebarFooter && (
+                <div
+                  data-slot="community-sidebar-decoration-footer"
+                  inert={isMobileDetail}
+                  aria-hidden={isMobileDetail || undefined}
+                  className={cn(
+                    "relative z-1 shrink-0",
+                    isInitialDetail && "max-sm:hidden",
+                  )}
+                >
+                  <SidebarFooter mode={contentScope.mode} />
+                </div>
+              )}
             </ResizablePanel>
             <ResizableHandle
               disabled={!isDesktop}
@@ -802,6 +877,11 @@ export function CommunityShellLayout({
               className={cn("relative flex min-w-0 flex-col sm:bg-background max-sm:absolute max-sm:inset-0 max-sm:pointer-events-none", isInitialDetail && "max-sm:bg-background", mainMobileHidden && "max-sm:hidden")}
             >
               {!preview && <div aria-hidden data-slot="community-main-background" className="community-pane-background community-main-background" />}
+              {MainBackdrop && (
+                <div aria-hidden className="pointer-events-none absolute inset-0 z-1 overflow-hidden">
+                  <MainBackdrop mode={contentScope.mode} />
+                </div>
+              )}
               <div
                 id="community-main-content"
                 tabIndex={-1}
@@ -820,26 +900,31 @@ export function CommunityShellLayout({
               </div>
             </ResizablePanel>
           </ResizablePanelGroup>
+          </ThemeScopeProvider>
         </AppSurface>
 
         {showUserBar && (
           <div
             ref={userBarOverlayRef}
             data-slot="community-user-bar-overlay"
+            {...shellScopeDomProps}
             inert={isMobileDetail}
             aria-hidden={isMobileDetail || undefined}
             className={cn(
+              shellScopeDomProps?.className,
               "absolute bottom-0 left-0 z-10",
               isDesktop && "w-(--community-desktop-user-bar-width)",
               isInitial && "w-[calc(100%+3.5rem)] sm:w-(--community-desktop-user-bar-width)",
               isInitialDetail && "max-sm:hidden",
 
             )}
-            style={breakpoint === "mobile" ? {
-                  width: `calc(100% + ${COMMUNITY_RAIL_WIDTH}px)`,
-                  marginLeft: -COMMUNITY_RAIL_WIDTH,
-                }
-              : initialUserBarStyle}
+            style={{
+              ...shellScopeDomProps?.style,
+              ...(breakpoint === "mobile" ? {
+                width: `calc(100% + ${COMMUNITY_RAIL_WIDTH}px)`,
+                marginLeft: -COMMUNITY_RAIL_WIDTH,
+              } : initialUserBarStyle),
+            }}
           >
             <div
               data-slot="community-user-bar-underlay"
@@ -847,7 +932,7 @@ export function CommunityShellLayout({
               className="pointer-events-none absolute inset-x-0 bottom-0 -z-10"
               style={{
                 height: COMMUNITY_USER_BAR_HEIGHT_CSS,
-                backgroundImage: "linear-gradient(to top, var(--app-frame), transparent), linear-gradient(to top, var(--sidebar), transparent)",
+                backgroundImage: "linear-gradient(to top, var(--app-frame), transparent), linear-gradient(to top, var(--shell-active-sidebar-bg, var(--sidebar)), transparent)",
                 backgroundSize: `${COMMUNITY_RAIL_WIDTH}px 100%, calc(100% - ${COMMUNITY_RAIL_WIDTH}px) 100%`,
                 backgroundPosition: "left bottom, right bottom",
                 backgroundRepeat: "no-repeat",
@@ -859,6 +944,6 @@ export function CommunityShellLayout({
       </div>
       {overlays}
     </Shell>
-    </>
+    </ThemeScopeProvider>
   )
 }

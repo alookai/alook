@@ -8,6 +8,7 @@ import { useSafeAreaBoundary } from "@/hooks/use-safe-area-boundary"
 import { cn } from "@/lib/utils"
 import { NativeBackRoot, useNativeBackPopupRender, useNativeBackRoot } from "./native-back-layer"
 import { useOverlayFinalFocus, useOverlayPopupRef } from "./overlay-focus"
+import { useBaseUiPortalContainer, useScopedPortalHost } from "@/lib/theme/portal-container"
 
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
   const back = useNativeBackRoot(props.onOpenChangeComplete)
@@ -19,8 +20,7 @@ function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
 }
 
 function PopoverPortal({ container, ...props }: PopoverPrimitive.Portal.Props) {
-  const resolvedContainer = container
-    ?? (typeof document !== "undefined" ? document.body : null)
+  const resolvedContainer = useBaseUiPortalContainer(container)
   return (
     <PopoverPrimitive.Portal
       data-slot="popover-portal"
@@ -134,8 +134,8 @@ function PopoverContent({
   // (e.g. Sheet/Dialog). Without this, base-ui's FloatingPortal falls back to
   // the nearest parentPortalNode, which inherits the Sheet's width constraint
   // and causes the popover to render inline inside the Sheet.
-  const container =
-    typeof document !== "undefined" ? document.body : null
+  const scopedPortalHost = useScopedPortalHost()
+  const container = scopedPortalHost ?? (typeof document !== "undefined" ? document.body : null)
   return (
     <PopoverPrimitive.Portal container={container}>
       <PopoverSafeAreaPositioner

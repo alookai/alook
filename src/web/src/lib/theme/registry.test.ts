@@ -16,12 +16,16 @@ describe("theme registry", () => {
   it("resolves default and unknown pack ids safely to technostalgia", () => {
     expect(DEFAULT_THEME_PACK_ID).toBe("technostalgia")
     expect(isThemePackId("technostalgia")).toBe(true)
+    expect(isThemePackId("shipmas")).toBe(true)
     expect(isThemePackId("nonexistent")).toBe(false)
     expect(resolveThemePackId(null)).toBe("technostalgia")
     expect(resolveThemePackId(undefined)).toBe("technostalgia")
     expect(resolveThemePackId("default")).toBe("technostalgia")
+    expect(resolveThemePackId("shipmas")).toBe("shipmas")
     expect(resolveThemePackId("unknown-pack")).toBe("technostalgia")
     expect(getThemePack("technostalgia").id).toBe("technostalgia")
+    expect(getThemePack("shipmas").id).toBe("shipmas")
+    expect(getThemePack("shipmas").supportedModes).toEqual(["dark"])
   })
 
   it("scopes app theme packs strictly to /c, /demo, and /brand-visual", () => {

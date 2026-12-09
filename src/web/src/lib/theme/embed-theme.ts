@@ -37,8 +37,14 @@ export interface ComputedEmbedTheme {
   variables: Record<string, string>
 }
 
-function readActiveThemePackId(doc: Document = document): ThemePackId {
-  return resolveThemePackId(doc.documentElement.getAttribute(THEME_PACK_ATTR) ?? DEFAULT_THEME_PACK_ID)
+function readActiveThemePackId(host: Element): ThemePackId {
+  const scopedAttr = typeof host.closest === "function"
+    ? host.closest(`[${THEME_PACK_ATTR}]`)?.getAttribute(THEME_PACK_ATTR)
+    : host.getAttribute?.(THEME_PACK_ATTR)
+  const ownerDoc = host.ownerDocument ?? document
+  return resolveThemePackId(
+    scopedAttr ?? ownerDoc.documentElement.getAttribute(THEME_PACK_ATTR) ?? DEFAULT_THEME_PACK_ID,
+  )
 }
 
 export function readComputedEmbedTheme(
@@ -58,9 +64,8 @@ export function readComputedEmbedTheme(
   if (keys.includes("font-sans") && resolvedSans) variables["--font-sans"] = resolvedSans
   if (keys.includes("font-mono") && resolvedMono) variables["--font-mono"] = resolvedMono
 
-  const ownerDoc = host.ownerDocument ?? document
   return {
-    themeId: readActiveThemePackId(ownerDoc),
+    themeId: readActiveThemePackId(host),
     scheme: dark ? "dark" : "light",
     dark,
     variables,

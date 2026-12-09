@@ -19,7 +19,11 @@ import {
   type ThemePackDefinition,
   type ThemePackId,
 } from "./registry"
-import { ALL_THEME_PACK_BODY_CLASSES, THEME_PACK_BODY_CLASSES } from "./theme-styles"
+import {
+  getLoadedThemePackBodyClass,
+  getLoadedThemePackBodyClasses,
+} from "./theme-styles"
+import { useEnsureThemePack } from "@/hooks/use-theme-pack-assets"
 
 export interface ThemePackContextValue {
   packId: ThemePackId
@@ -46,9 +50,15 @@ const DEFAULT_CONTEXT: ThemePackContextValue = {
 const ThemePackContext = createContext<ThemePackContextValue>(DEFAULT_CONTEXT)
 
 const packListeners = new Set<() => void>()
+const scopedHostListeners = new Set<() => void>()
+let scopedHostCount = 0
 
 function emitPackChange() {
   for (const listener of packListeners) listener()
+}
+
+function emitScopedHostChange() {
+  for (const listener of scopedHostListeners) listener()
 }
 
 function subscribePackStore(listener: () => void) {
@@ -63,6 +73,33 @@ function subscribePackStore(listener: () => void) {
     packListeners.delete(listener)
     window.removeEventListener("storage", onStorage)
   }
+}
+
+function subscribeScopedHostStore(listener: () => void) {
+  scopedHostListeners.add(listener)
+  return () => {
+    scopedHostListeners.delete(listener)
+  }
+}
+
+function readScopedHostActive(): boolean {
+  return scopedHostCount > 0
+}
+
+function readServerScopedHostActive(): boolean {
+  return false
+}
+
+export function useScopedThemeHost(enabled = true) {
+  useLayoutEffect(() => {
+    if (!enabled) return
+    scopedHostCount += 1
+    emitScopedHostChange()
+    return () => {
+      scopedHostCount = Math.max(0, scopedHostCount - 1)
+      emitScopedHostChange()
+    }
+  }, [enabled])
 }
 
 function readClientThemePackId(): ThemePackId {
@@ -95,6 +132,11 @@ export function ThemePackProvider({
     readClientThemePackId,
     readServerThemePackId,
   )
+  const scopedHostActive = useSyncExternalStore(
+    subscribeScopedHostStore,
+    readScopedHostActive,
+    readServerScopedHostActive,
+  )
   const wasForcedRef = useRef(false)
 
   const packId = forcedPackId ?? storedPackId
@@ -102,6 +144,8 @@ export function ThemePackProvider({
   const activePackId: ThemePackId = isAppRoute ? packId : DEFAULT_THEME_PACK_ID
   const pack = getThemePack(packId)
   const activePack = getThemePack(activePackId)
+  const loadedActiveBundle = useEnsureThemePack(activePackId)
+  const activePackBodyClass = loadedActiveBundle?.bodyClass ?? getLoadedThemePackBodyClass(activePackId)
   const systemMode: ThemeMode = systemTheme === "dark" || resolvedTheme === "dark" ? "dark" : "light"
   const effectiveMode = resolveEffectiveMode(activePack, hydrated ? theme : undefined, systemMode)
 
@@ -117,12 +161,12 @@ export function ThemePackProvider({
     if (!hydrated && !forcedPackId) return
     const root = document.documentElement
     const body = document.body
-    const targetClass = THEME_PACK_BODY_CLASSES[activePackId]
+    const targetClass = scopedHostActive ? "" : activePackBodyClass
     const prevPackAttr = root.getAttribute(THEME_PACK_ATTR)
 
     root.setAttribute(THEME_PACK_ATTR, activePackId)
 
-    for (const cls of ALL_THEME_PACK_BODY_CLASSES) {
+    for (const cls of getLoadedThemePackBodyClasses()) {
       if (cls !== targetClass && body.classList.contains(cls)) {
         body.classList.remove(cls)
       }
@@ -149,7 +193,7 @@ export function ThemePackProvider({
     if (prevPackAttr !== activePackId || modeForced || prevStartupBg !== nextStartupBg) {
       window.dispatchEvent(new CustomEvent(THEME_PACK_CHANGE_EVENT, { detail: { packId: activePackId, mode: effectiveMode } }))
     }
-  }, [activePack, activePackId, effectiveMode, forcedPackId, hydrated])
+  }, [activePack, activePackBodyClass, activePackId, effectiveMode, forcedPackId, hydrated, scopedHostActive])
 
   const value = useMemo<ThemePackContextValue>(
     () => ({

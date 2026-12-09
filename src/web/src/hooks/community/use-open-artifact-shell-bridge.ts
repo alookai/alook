@@ -35,6 +35,7 @@ export function useOpenArtifactShellBridge({
   verifiedOrigin,
   resetKey,
   themeScheme,
+  themeRevisionKey,
   fallbackRevealMs = DEFAULT_SHELL_READY_FALLBACK_MS,
   onConfirmClose,
   onLeaveLosesWorkChange,
@@ -44,6 +45,7 @@ export function useOpenArtifactShellBridge({
   verifiedOrigin: string | null
   resetKey?: string | null
   themeScheme: OpenArtifactThemeScheme
+  themeRevisionKey?: string
   fallbackRevealMs?: number
   onConfirmClose: () => void
   onLeaveLosesWorkChange: (value: boolean) => void
@@ -54,7 +56,7 @@ export function useOpenArtifactShellBridge({
     ...EMPTY_BRIDGE_STATE,
   })
   const themeSchemeRef = useRef(themeScheme)
-  const lastHelloRef = useRef<{ sessionKey: string; scheme: OpenArtifactThemeScheme } | null>(null)
+  const lastHelloRef = useRef<{ sessionKey: string; scheme: OpenArtifactThemeScheme; revisionKey?: string } | null>(null)
 
   useEffect(() => {
     themeSchemeRef.current = themeScheme
@@ -85,7 +87,7 @@ export function useOpenArtifactShellBridge({
     if (!frame?.contentWindow) return
     const embed = readComputedEmbedTheme(frame, scheme === "dark")
     if (targetSessionKey) {
-      lastHelloRef.current = { sessionKey: targetSessionKey, scheme }
+      lastHelloRef.current = { sessionKey: targetSessionKey, scheme, revisionKey: themeRevisionKey }
     }
     frame.contentWindow.postMessage(
       buildOpenArtifactHostHello(scheme, {
@@ -94,7 +96,7 @@ export function useOpenArtifactShellBridge({
       }),
       origin,
     )
-  }, [frameRef])
+  }, [frameRef, themeRevisionKey])
 
   useEffect(() => {
     if (!open || !verifiedOrigin || !sessionKey) return
@@ -170,13 +172,13 @@ export function useOpenArtifactShellBridge({
   useEffect(() => {
     if (!open || !verifiedOrigin || !sessionKey || !active.shellHelloReceived) return
     const last = lastHelloRef.current
-    if (!last || last.sessionKey !== sessionKey || last.scheme !== themeScheme) {
+    if (!last || last.sessionKey !== sessionKey || last.scheme !== themeScheme || last.revisionKey !== themeRevisionKey) {
       postHostHello(verifiedOrigin, themeScheme, sessionKey)
     }
     const onPackChange = () => postHostHello(verifiedOrigin, themeScheme, sessionKey)
     window.addEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
     return () => window.removeEventListener(THEME_PACK_CHANGE_EVENT, onPackChange)
-  }, [active.shellHelloReceived, open, postHostHello, sessionKey, themeScheme, verifiedOrigin])
+  }, [active.shellHelloReceived, open, postHostHello, sessionKey, themeRevisionKey, themeScheme, verifiedOrigin])
 
   return {
     shellReady: active.shellReady,

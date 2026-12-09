@@ -3,6 +3,7 @@
 import type { MouseEvent, PointerEvent } from "react"
 import { createPortal } from "react-dom"
 import { Reply } from "@/components/icons/lucide"
+import { usePortalContainer } from "@/lib/theme/theme-scope"
 import { Button } from "@/components/ui/button"
 import {
   computeFloatingQuotePosition,
@@ -32,6 +33,7 @@ export function SelectionQuotePill({
   hoverCapable?: boolean
   onQuote: () => void
 }) {
+  const portalContainer = usePortalContainer()
   if (typeof document === "undefined") return null
 
   const position = computeFloatingQuotePosition({
@@ -74,6 +76,6 @@ export function SelectionQuotePill({
         <span>Quote</span>
       </Button>
     </div>,
-    document.body,
+    portalContainer ?? document.body,
   )
 }

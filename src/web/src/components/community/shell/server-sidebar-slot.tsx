@@ -604,7 +604,16 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
               onError: (e) => toastApiError(e, "Failed to update notification level"),
             })}
             savingPolicy={updateServerMut.isPending}
+            savingTheme={updateServerMut.isPending}
             transferPending={transferServerOwnershipMut.isPending}
+            serverTheme={currentServer?.theme ?? null}
+            onUpdateTheme={(theme) => {
+              const assert = settingsView.capture()
+              updateServerMut.mutate({ serverId, theme }, {
+                onSuccess: () => { try { assert(); toast(theme ? "Server theme updated" : "Server theme reset to default") } catch {} },
+                onError: (e) => toastApiError(e, "Failed to update server theme", assert),
+              })
+            }}
             onUpdatePolicies={(patch: {
               invitePolicy?: ServerPolicyScope
               privateChannelCreatePolicy?: ServerPolicyScope

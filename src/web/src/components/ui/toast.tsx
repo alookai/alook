@@ -8,6 +8,8 @@ import { Card } from "@/components/ui/card"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useHoverCapable } from "@/hooks/use-hover-capable"
 import { cn } from "@/lib/utils"
+import { useThemePack } from "@/lib/theme/theme-context"
+import { useEnsureThemePack } from "@/hooks/use-theme-pack-assets"
 
 export type MessageNotificationData = {
   bareIcon?: boolean
@@ -27,11 +29,18 @@ function ToastPortal(props: ToastPrimitive.Portal.Props) {
 }
 
 function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
+  const { activePackId, effectiveMode } = useThemePack()
+  const packClass = useEnsureThemePack(activePackId)?.bodyClass ?? ""
   return (
     <ToastPrimitive.Viewport
       aria-label="Notifications"
       data-slot="message-notification-viewport"
+      data-alook-theme={activePackId}
+      data-theme-mode={effectiveMode}
+      data-color-mode={effectiveMode}
+      data-tn-mode={effectiveMode}
       className={cn(
+        packClass,
         "pointer-events-none fixed left-[calc(var(--app-safe-area-left)+1rem)] right-[calc(var(--app-safe-area-right)+1rem)] top-[calc(var(--app-safe-area-top)+1rem)] z-100 mx-auto w-auto max-w-lg outline-none",
         className,
       )}

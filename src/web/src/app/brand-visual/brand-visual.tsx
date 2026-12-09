@@ -49,7 +49,8 @@ import {
   getThemePack,
   type ThemePackId,
 } from "@/lib/theme/registry"
-import { ALL_THEME_PACK_BODY_CLASSES, THEME_PACK_BODY_CLASSES } from "@/lib/theme/theme-styles"
+import { getLoadedThemePackBodyClasses } from "@/lib/theme/theme-styles"
+import { useEnsureThemePack } from "@/hooks/use-theme-pack-assets"
 import { CommunityPreviewProfileOwner } from "@/stores/community/profile-preview"
 import tn from "@/components/brand/technostalgia.module.css"
 import { useTheme } from "next-themes"
@@ -243,12 +244,18 @@ export function BrandVisual() {
   const { resolvedTheme } = useTheme()
   const [previewPackId, setPreviewPackId] = useState<ThemePackId>(DEFAULT_THEME_PACK_ID)
   const [overrideMode, setOverrideMode] = useState<"light" | "dark" | null>(null)
+  const [serverSpecimenPackId, setServerSpecimenPackId] = useState<ThemePackId>("shipmas")
+  const [serverSpecimenMode, setServerSpecimenMode] = useState<"light" | "dark">("dark")
+  const serverSpecimenPack = getThemePack(serverSpecimenPackId)
+  const serverSpecimenSingleMode = serverSpecimenPack.supportedModes.length === 1 ? serverSpecimenPack.supportedModes[0] : null
+  const effectiveServerSpecimenMode: "light" | "dark" = serverSpecimenSingleMode ?? serverSpecimenMode
   const mounted = useHydratedClient()
   const previewPack = getThemePack(previewPackId)
   const singleMode = previewPack.supportedModes.length === 1 ? previewPack.supportedModes[0] : null
   const mode: "light" | "dark" = singleMode ?? overrideMode ?? (mounted && resolvedTheme === "dark" ? "dark" : "light")
   const setMode = (next: "light" | "dark") => setOverrideMode(next)
-  const packBodyClass = THEME_PACK_BODY_CLASSES[previewPackId]
+  const packBodyClass = useEnsureThemePack(previewPackId)?.bodyClass ?? ""
+  useEnsureThemePack(serverSpecimenPackId)
   const usesTechnostalgiaGrid = previewPackId === DEFAULT_THEME_PACK_ID
 
   // Apply local preview pack + mode to documentElement/body so portaled dialogs match the
@@ -265,7 +272,8 @@ export function BrandVisual() {
     const prevColorScheme = root.style.colorScheme
     const hadDark = root.classList.contains("dark")
     const hadLight = root.classList.contains("light")
-    const prevBodyClasses = ALL_THEME_PACK_BODY_CLASSES.filter((cls) => body.classList.contains(cls))
+    const knownBodyClasses = getLoadedThemePackBodyClasses()
+    const prevBodyClasses = knownBodyClasses.filter((cls) => body.classList.contains(cls))
     const apply = (
       nextPack: string | null,
       nextMode: string | null,
@@ -289,7 +297,7 @@ export function BrandVisual() {
         root.setAttribute("data-tn-mode", nextMode)
       }
       root.style.colorScheme = scheme
-      for (const cls of ALL_THEME_PACK_BODY_CLASSES) {
+      for (const cls of getLoadedThemePackBodyClasses()) {
         body.classList.toggle(cls, bodyClasses.includes(cls))
       }
       void window.getComputedStyle(document.body).opacity
@@ -663,6 +671,30 @@ export function BrandVisual() {
         <Section title="App">
           <p className={s.hint}>The whole workspace first: the real /demo app in this style. Click channels, send a message, open a profile.</p>
           <iframe key={`${previewPackId}-${mode}`} src={`/demo?tn=${mode}&theme=${previewPackId}`} title="Alook workspace, themed" className={s.realShell} />
+          <p className={s.hint}>Server-scoped theme isolation: outer shell (Server Rail, User Bar, Home) stays {previewPack.label} ({mode}), while the active Server switches pack and color mode independently.</p>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <Tabs value={serverSpecimenPackId} onValueChange={(v) => setServerSpecimenPackId(v as ThemePackId)}>
+              <TabsList>
+                {THEME_PACKS.map((pack) => (
+                  <TabsTrigger key={pack.id} value={pack.id}>Server: {pack.label}</TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            {!serverSpecimenSingleMode ? (
+              <Tabs value={effectiveServerSpecimenMode} onValueChange={(v) => setServerSpecimenMode(v as "light" | "dark")}>
+                <TabsList>
+                  <TabsTrigger value="light">Server Light</TabsTrigger>
+                  <TabsTrigger value="dark">Server Dark</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            ) : null}
+          </div>
+          <iframe
+            key={`scoped-${previewPackId}-${mode}-${serverSpecimenPackId}-${effectiveServerSpecimenMode}`}
+            src={`/demo?tn=${mode}&theme=${previewPackId}&serverTheme=${serverSpecimenPackId}:${effectiveServerSpecimenMode}`}
+            title="Alook server-scoped theme specimen"
+            className={s.realShell}
+          />
           <p className={s.hint}>Then each part on its own, with every state.</p>
           <AppComponents />
         </Section>

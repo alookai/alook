@@ -483,7 +483,7 @@ describe("ShellFrameView", () => {
     expect(hostTypes.indexOf("user-bar")).toBeLessThan(hostTypes.indexOf("shell-overlays"))
     expect(renderer.container.querySelectorAll("[data-shell-overlays]")).toHaveLength(1)
     expect(latestProps(mocks.railProps).bottomInset).toBe(60)
-    expect(renderer.container.querySelectorAll('[class="flex min-h-0"]')).toHaveLength(1)
+    expect(renderer.container.querySelectorAll("[data-community-rail].flex.min-h-0")).toHaveLength(1)
     const group = latestProps(mocks.groupProps)
     expect(group.id).toBe("community-shell")
     expect(group.orientation).toBe("horizontal")
@@ -729,7 +729,7 @@ describe("ShellFrameView", () => {
     }, createElement("main-content")))
 
     expect(renderer.container.querySelectorAll("[data-server-rail]")).toHaveLength(1)
-    expect(renderer.container.querySelectorAll('[class="flex min-h-0"]')).toHaveLength(1)
+    expect(renderer.container.querySelectorAll("[data-community-rail].flex.min-h-0")).toHaveLength(1)
     expect(renderer.container.querySelectorAll("sidebar-content")).toHaveLength(1)
     expect(renderer.container.querySelectorAll("main-content")).toHaveLength(1)
     expect(sidebar).toHaveBeenCalledWith()

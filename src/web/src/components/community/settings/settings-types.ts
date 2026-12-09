@@ -6,6 +6,7 @@ export type SettingsSection =
   | "invites"
   | "notifications"
   | "bot-privacy"
+  | "appearance"
 
 export function serverNotificationActorDescription({
   serverName,

@@ -1,0 +1,824 @@
+/* ── Shipmas Server Theme Pack ───────────────────────────────────────────
+   Inspired directly by merryshipmas.com's homepage:
+   warm obsidian brick/studio stage (#0f0d09), vintage cream ink (#f6e7c8),
+   bold neobrutalist cream/gold/teal color-block buttons with crisp black
+   borders and hard vermilion (#ff5433) offset shadows, glowing vintage
+   Christmas fairy light bulbs, and warm tungsten sunburst rays.
+
+   Single-mode dark pack: always renders in its authored dark palette whether
+   the outer Alook shell is Light or Dark. Zero body/html/data-testid selectors. */
+
+.theme {
+  color-scheme: dark;
+
+  /* ── Surface & Chrome Tokens ── */
+  --background: #0f0d09;
+  --app-bg: #0f0d09;
+  --app-frame: #15110c;
+  --foreground: #f6e7c8;
+  --card: #1a1510;
+  --card-foreground: #f6e7c8;
+  --popover: #1c1711;
+  --popover-foreground: #f6e7c8;
+  --paper: #17120d;
+  --settings-frame: #15110c;
+
+  /* ── Interactive & Accent Tokens ── */
+  --primary: #f2b84b;
+  --primary-foreground: #140f0a;
+  --secondary: #221c15;
+  --secondary-foreground: #f6e7c8;
+  --muted: #18130e;
+  --muted-foreground: #a89984;
+  --accent: #251e16;
+  --accent-foreground: #f6e7c8;
+  --link: #6fc2b0;
+  --running-bots-accent: #f2b84b;
+
+  /* ── Semantic Status Tokens ── */
+  --destructive: #ff5433;
+  --warning: #f2b84b;
+  --approval-pass: #6fc2b0;
+  --status-online: #6fc2b0;
+  --status-offline: #786c5c;
+  --inbox-unread: #ff5433;
+  --inbox-unread-foreground: #f6e7c8;
+
+  /* ── Border, Input & Elevation Tokens ── */
+  --border: rgba(246, 231, 200, 0.16);
+  --input: rgba(246, 231, 200, 0.22);
+  --ring: #f2b84b;
+  --radius: 0.25rem;
+  --shell-radius: 0.5rem;
+  --shell-edge-width: 1px;
+  --shell-edge-color: rgba(246, 231, 200, 0.16);
+  --surface-base: #0f0d09;
+  --surface-raised: #1a1510;
+  --surface-recessed: #130f0b;
+  --surface-recessed-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.5);
+  --surface-hover: #241d15;
+  --surface-selected: #f6e7c8;
+  --surface-border: rgba(246, 231, 200, 0.16);
+  --message-date-divider: rgba(246, 231, 200, 0.16);
+  --e1: 3px 3px 0 #050403;
+  --e2: 4px 4px 0 #050403;
+  --shimmer: rgba(246, 231, 200, 0.05);
+  --shimmer-peak: rgba(246, 231, 200, 0.11);
+  --bubble-glow: rgba(242, 184, 75, 0.32);
+
+  /* ── Sidebar Tokens ── */
+  --sidebar: #15110c;
+  --sidebar-foreground: #f6e7c8;
+  --sidebar-primary: #f2b84b;
+  --sidebar-primary-foreground: #140f0a;
+  --sidebar-accent: #241d15;
+  --sidebar-accent-foreground: #f6e7c8;
+  --sidebar-border: rgba(246, 231, 200, 0.14);
+  --sidebar-ring: #f2b84b;
+
+  /* ── Code, Diagram & Forum Tag Tokens ── */
+  --code-block-bg: #130f0b;
+  --code-block-fg: #f6e7c8;
+  --code-block-border: rgba(246, 231, 200, 0.16);
+  --diagram-bg: #17120d;
+  --diagram-surface: #211a13;
+  --diagram-border: rgba(246, 231, 200, 0.16);
+  --diagram-text: #f6e7c8;
+  --diagram-line: #a89984;
+  --forum-tag-text-l: 0.84;
+  --forum-tag-text-c: 0.09;
+  --forum-tag-bg-l: 0.23;
+  --forum-tag-bg-c: 0.03;
+
+  /* ── Typography & Palette Accents ── */
+  --font-heading: var(--font-dm-sans), system-ui, sans-serif;
+  --shipmas-ink: #120d09;
+  --shipmas-cream: #f6e7c8;
+  --shipmas-gold: #f2b84b;
+  --shipmas-teal: #6fc2b0;
+  --shipmas-vermilion: #ff5433;
+  --shipmas-crimson: #c73518;
+  --shipmas-cord: #3a3026;
+  --shipmas-bulb-amber: #f6c453;
+  --shipmas-bulb-red: #e84d3d;
+  --shipmas-bulb-teal: #5bc7c0;
+  --shipmas-bulb-warm: #fff0c2;
+  --shipmas-bulb-pine: #73c99b;
+
+  background-color: var(--background);
+  color: var(--foreground);
+  caret-color: var(--shipmas-gold);
+}
+
+/* ── Browser Surfaces: selection & subtle warm scrollbars ── */
+.theme ::selection {
+  background-color: rgba(242, 184, 75, 0.3);
+  color: var(--shipmas-cream);
+}
+
+.theme ::-webkit-scrollbar-thumb {
+  background-color: rgba(246, 231, 200, 0.16);
+  border-radius: 2px;
+}
+
+.theme ::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(246, 231, 200, 0.28);
+}
+
+/* ── Sidebar & Server Title ("Merry SHIPMAS" red-shadowed cream wordmark) ── */
+.theme [data-slot="sidebar-surface"] {
+  background-color: var(--sidebar);
+}
+
+.theme aside[data-alook="channel-sidebar"] {
+  background-color: transparent;
+}
+
+.theme [data-slot="community-sidebar-server-name"] {
+  color: var(--shipmas-cream);
+  text-shadow: 2px 2px 0 var(--shipmas-crimson);
+  letter-spacing: 0.02em;
+}
+
+/* Server Header Invite (+) Icon Button: Neobrutalist Cream/Vermilion Block Key */
+.theme aside[data-alook="channel-sidebar"] header [data-slot="button"] {
+  border-radius: 3px;
+  background-color: var(--shipmas-cream);
+  color: var(--shipmas-ink);
+  border: 2px solid var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.theme aside[data-alook="channel-sidebar"] header [data-slot="button"]:hover:not(:disabled) {
+  background-color: var(--shipmas-gold);
+  color: var(--shipmas-ink);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+}
+
+.theme aside[data-alook="channel-sidebar"] header [data-slot="button"]:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--shipmas-vermilion);
+}
+
+/* Category labels: exact mid-century seafoam teal eyebrow ("HEY, SPONSOR.") */
+.theme [data-slot="channel-category-header"] {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--shipmas-teal);
+}
+
+/* Channel rows: active channel = iconic "SHIP YOUR APP." Cream Sticker + Vermilion Hard Shadow */
+.theme [data-channel-tree-row] {
+  border-radius: 3px;
+  border: 2px solid transparent;
+  transition: transform 120ms ease, background-color 120ms ease, box-shadow 120ms ease, color 120ms ease;
+}
+
+.theme [data-channel-tree-row][data-active="true"] {
+  background-color: var(--shipmas-cream);
+  color: var(--shipmas-ink);
+  border-color: var(--shipmas-ink);
+  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  font-weight: 700;
+}
+
+.theme [data-channel-tree-row][data-active="true"] svg,
+.theme [data-channel-tree-row][data-active="true"] span {
+  color: var(--shipmas-ink);
+  opacity: 1;
+}
+
+/* ── Channel Header Neobrutalist Color-Block Keys ── */
+.theme [data-channel-header-icon] {
+  border-radius: 3px;
+  background-color: var(--shipmas-cream);
+  color: var(--shipmas-ink);
+  border: 2px solid var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+}
+
+.theme [data-channel-header-icon] svg {
+  color: var(--shipmas-ink);
+}
+
+.theme [data-slot="message-header-actions"] :is([data-slot="button"], button) {
+  border-radius: 3px;
+  background-color: var(--shipmas-cream);
+  color: var(--shipmas-ink);
+  border: 2px solid var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.theme [data-slot="message-header-actions"] :is([data-slot="button"], button):hover:not(:disabled) {
+  background-color: var(--shipmas-gold);
+  color: var(--shipmas-ink);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+}
+
+.theme [data-slot="message-header-actions"] :is([data-slot="button"], button):active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--shipmas-vermilion);
+}
+
+.theme [data-slot="message-header-actions"] :is([data-slot="button"], button)[data-popup-open],
+.theme [data-slot="message-header-actions"] :is([data-slot="button"], button)[aria-expanded="true"],
+.theme [data-slot="message-header-actions"] :is([data-slot="button"], button)[aria-pressed="true"] {
+  background-color: var(--shipmas-gold);
+  color: var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+}
+
+/* ── Channel Welcome Hero Icon: Tilted Neobrutalist Cream Sticker ("A NERDCONF EVENT") ── */
+.theme [data-slot="message-list-hero-icon"] {
+  border-radius: 3px;
+  background-color: var(--shipmas-cream);
+  color: var(--shipmas-ink);
+  border: 2px solid var(--shipmas-ink);
+  box-shadow: 4px 4px 0 var(--shipmas-vermilion);
+  transform: rotate(-2.5deg);
+}
+
+.theme [data-slot="message-list-hero-icon"] svg,
+.theme [data-slot="message-list-hero-icon"] * {
+  color: var(--shipmas-ink);
+  font-weight: 800;
+}
+
+/* ── New Unread Divider Neobrutalist Ticket Tag ── */
+.theme [data-new-divider] > span {
+  border-radius: 2px;
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background-color: var(--shipmas-vermilion);
+  color: var(--shipmas-cream);
+  border: 2px solid var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-gold);
+}
+
+/* ── Composer Neobrutalist Console Frame & Color-Block Keys ── */
+.theme [data-slot="community-composer-base"] {
+  border-radius: 4px;
+  background-color: #16110c;
+  border: 2px solid rgba(246, 231, 200, 0.32);
+  box-shadow: 3px 3px 0 #050403;
+}
+
+.theme [data-slot="community-composer-base"]:focus-within {
+  border-color: var(--shipmas-gold);
+  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+}
+
+/* Composer Attach (+) & Emoji Keys: Bold Neobrutalist Seafoam Teal Block Key */
+.theme [data-slot="community-composer-base"] [data-slot="button"][data-variant="ghost"] {
+  border-radius: 3px;
+  background-color: var(--shipmas-teal);
+  color: var(--shipmas-ink);
+  border: 2px solid var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.theme [data-slot="community-composer-base"] [data-slot="button"][data-variant="ghost"]:hover:not(:disabled) {
+  background-color: var(--shipmas-gold);
+  color: var(--shipmas-ink);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+}
+
+.theme [data-slot="community-composer-base"] [data-slot="button"][data-variant="ghost"]:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--shipmas-vermilion);
+}
+
+/* Composer Send Button: Neobrutalist Brushed Gold CTA ("BECOME A SPONSOR →") */
+.theme [data-slot="community-composer-base"] [data-composer-send-size] {
+  border-radius: 3px;
+  background-color: var(--shipmas-gold);
+  background-image: linear-gradient(
+    112deg,
+    #df9f34 0%,
+    #f7d680 38%,
+    #eab44c 72%,
+    #f4cc72 100%
+  );
+  color: var(--shipmas-ink);
+  border: 2px solid var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease;
+}
+
+.theme [data-slot="community-composer-base"] [data-composer-send-size]:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+}
+
+.theme [data-slot="community-composer-base"] [data-composer-send-size]:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--shipmas-vermilion);
+}
+
+/* ── Global Neobrutalist Primary, Outline & Secondary Buttons ── */
+.theme [data-slot="button"][data-variant="default"] {
+  border-radius: 3px;
+  background-color: var(--shipmas-gold);
+  background-image: linear-gradient(
+    112deg,
+    #df9f34 0%,
+    #f7d680 38%,
+    #eab44c 72%,
+    #f4cc72 100%
+  );
+  color: var(--shipmas-ink);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  border: 2px solid var(--shipmas-ink);
+  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  transition: transform 120ms ease, box-shadow 120ms ease, filter 120ms ease;
+}
+
+.theme [data-slot="button"][data-variant="default"]:hover:not(:disabled) {
+  filter: brightness(1.06);
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 var(--shipmas-vermilion);
+}
+
+.theme [data-slot="button"][data-variant="default"]:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--shipmas-vermilion);
+}
+
+.theme [data-slot="button"][data-variant="outline"],
+.theme [data-slot="button"][data-variant="secondary"] {
+  border-radius: 3px;
+  background-color: var(--shipmas-cream);
+  color: var(--shipmas-ink);
+  font-weight: 700;
+  border: 2px solid var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-teal);
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.theme [data-slot="button"][data-variant="outline"]:hover:not(:disabled),
+.theme [data-slot="button"][data-variant="secondary"]:hover:not(:disabled) {
+  background-color: var(--shipmas-gold);
+  color: var(--shipmas-ink);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+}
+
+.theme [data-slot="button"][data-variant="outline"]:active:not(:disabled),
+.theme [data-slot="button"][data-variant="secondary"]:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 var(--shipmas-vermilion);
+}
+
+.theme [data-slot="button"][data-variant="ghost"] {
+  border-radius: 3px;
+}
+
+/* ── Cream Ticket & Seafoam Badges ── */
+.theme [data-slot="badge"][data-variant="default"] {
+  border-radius: 2px;
+  background-color: var(--shipmas-cream);
+  color: var(--shipmas-ink);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 2px solid var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+}
+
+.theme [data-slot="badge"][data-variant="secondary"],
+.theme [data-slot="badge"][data-variant="outline"] {
+  border-radius: 2px;
+  background-color: #1c1610;
+  color: var(--shipmas-teal);
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  border: 2px solid var(--shipmas-teal);
+  box-shadow: 2px 2px 0 var(--shipmas-ink);
+}
+
+/* ── Inputs & Textareas ── */
+.theme [data-slot="input"],
+.theme [data-slot="textarea"] {
+  border-radius: 3px;
+  background-color: #16110c;
+  border: 2px solid rgba(246, 231, 200, 0.28);
+}
+
+.theme [data-slot="input"]:focus-visible,
+.theme [data-slot="textarea"]:focus-visible {
+  border-color: var(--shipmas-gold);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+}
+
+/* ── Neobrutalist Popovers, Menus, Dialogs & Tooltips ── */
+.theme [data-slot="popover-content"],
+.theme [data-slot="dropdown-menu-content"],
+.theme [data-slot="context-menu-content"],
+.theme [data-slot="select-content"],
+.theme [data-slot="dialog-content"] {
+  border-radius: 4px;
+  background-color: var(--popover);
+  border: 2px solid rgba(246, 231, 200, 0.34);
+  box-shadow: 5px 5px 0 #050403;
+}
+
+.theme [data-slot="tooltip-content"] {
+  border-radius: 3px;
+  background-color: var(--shipmas-cream);
+  color: var(--shipmas-ink);
+  font-weight: 700;
+  border: 2px solid var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+}
+
+/* ── Cards, Tabs & Switches ── */
+.theme [data-slot="card"] {
+  border-radius: 4px;
+  background-color: var(--card);
+  border: 2px solid rgba(246, 231, 200, 0.24);
+  box-shadow: 4px 4px 0 #050403;
+}
+
+.theme [data-slot="tabs-list"] {
+  border-radius: 3px;
+  background-color: #14100b;
+  border: 2px solid rgba(246, 231, 200, 0.24);
+}
+
+.theme [data-slot="tabs-trigger"][data-active] {
+  border-radius: 2px;
+  background-color: var(--shipmas-cream);
+  color: var(--shipmas-ink);
+  font-weight: 700;
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+}
+
+.theme [data-slot="switch"][data-checked] {
+  background-color: var(--shipmas-gold);
+}
+
+/* ── Server Settings Shell ("SHIPMAS" Neobrutalist Settings Modal & Nav) ── */
+.theme [data-alook="settings-dialog"] {
+  border-radius: 4px;
+  border: 2px solid rgba(246, 231, 200, 0.34);
+  box-shadow: 6px 6px 0 #050403;
+}
+
+.theme [data-alook="settings-nav"] {
+  background-color: var(--sidebar);
+  border-right: 1px solid rgba(246, 231, 200, 0.14);
+}
+
+.theme [data-alook="settings-nav"] [data-slot="tabs-list"] {
+  background-color: transparent;
+  border: 0;
+  gap: 0.25rem;
+}
+
+.theme [data-alook="settings-nav"] [data-slot="tabs-trigger"] {
+  border-radius: 3px;
+  border: 2px solid transparent;
+}
+
+.theme [data-alook="settings-nav"] [data-slot="tabs-trigger"][data-active] {
+  background-color: var(--shipmas-cream);
+  color: var(--shipmas-ink);
+  border-color: var(--shipmas-ink);
+  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  font-weight: 700;
+}
+
+.theme [data-alook="settings-nav"] [data-slot="tabs-trigger"][data-active] svg {
+  color: var(--shipmas-ink);
+}
+
+.theme [data-alook="settings-header"] {
+  background-color: var(--sidebar);
+  border-bottom: 1px solid rgba(246, 231, 200, 0.14);
+}
+
+.theme [data-alook="settings-header"] h1 {
+  color: var(--shipmas-cream);
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.theme [data-alook="settings-header"] [data-slot="button"],
+.theme [data-slot="dialog-close"][data-slot="dialog-close"] {
+  border-radius: 3px;
+  background-color: var(--shipmas-cream);
+  color: var(--shipmas-ink);
+  border: 2px solid var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+}
+
+.theme [data-alook="settings-header"] [data-slot="button"]:hover:not(:disabled),
+.theme [data-slot="dialog-close"][data-slot="dialog-close"]:hover:not(:disabled) {
+  background-color: var(--shipmas-gold);
+  color: var(--shipmas-ink);
+}
+
+.theme [data-alook="settings-content"] {
+  border-radius: 0;
+  background-color: var(--background);
+}
+
+/* ── Invite Dialog & People Picker ── */
+.theme [data-slot="invite-link-well"] {
+  border-radius: 4px;
+  background-color: #15110c;
+  border: 2px solid rgba(246, 231, 200, 0.24);
+  box-shadow: 3px 3px 0 #050403;
+}
+
+.theme [data-slot="people-picker-row"] {
+  border-radius: 3px;
+}
+
+/* ── /c/invite/:token Scoped Server Invite Landing Page ── */
+.theme[data-alook="invite-landing"] {
+  background-color: var(--background);
+}
+
+.theme [data-alook="invite-landing-card"] {
+  border-radius: 4px;
+  background-color: rgba(21, 17, 12, 0.92);
+  border: 2px solid rgba(246, 231, 200, 0.34);
+  box-shadow: 6px 6px 0 #050403;
+  padding: 2rem 1.75rem;
+}
+
+.theme [data-alook="invite-landing-icon"] > * {
+  border-radius: 4px;
+  border: 2px solid var(--shipmas-cream);
+  box-shadow: 4px 4px 0 var(--shipmas-vermilion);
+}
+
+.theme [data-alook="invite-landing-eyebrow"] {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--shipmas-teal);
+}
+
+.theme [data-alook="invite-landing-title"] {
+  color: var(--shipmas-cream);
+  text-shadow: 3px 3px 0 var(--shipmas-crimson);
+}
+
+/* ── Message Panel: Warm Cabin-Craft Atmosphere & Holiday Ticket Controls ── */
+.theme [data-slot="community-conversation-surface"] {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(56% 20% at 50% 0%, rgba(242, 184, 75, 0.065) 0%, rgba(242, 184, 75, 0.015) 55%, transparent 100%),
+    radial-gradient(circle at 1px 1px, rgba(246, 231, 200, 0.024) 1px, transparent 0);
+  background-size: 100% 100%, 28px 28px;
+}
+
+.theme [data-alook="shell-main"] > #community-main-content > header {
+  border-bottom-color: rgba(242, 184, 75, 0.24);
+  background-image: linear-gradient(180deg, rgba(242, 184, 75, 0.05) 0%, transparent 100%);
+}
+
+/* Welcome Hero Heading: Crimson Drop-Shadow Wordmark */
+.theme [data-slot="message-list-hero-icon"] ~ h2 {
+  color: var(--shipmas-cream);
+  text-shadow: 2px 2px 0 var(--shipmas-crimson);
+  letter-spacing: 0.01em;
+}
+
+/* Date Divider: Vintage Cream & Gold ✦ Ticket Stamp */
+.theme [data-slot="message-date-divider"] [data-slot="separator"] {
+  background: transparent;
+  border-top: 1px dashed rgba(242, 184, 75, 0.28);
+  height: 0;
+}
+
+.theme [data-slot="message-date-divider"] > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.625rem;
+  border-radius: 2px;
+  background-color: #1c1610;
+  color: var(--shipmas-cream);
+  border: 1.5px solid rgba(242, 184, 75, 0.55);
+  box-shadow: 2px 2px 0 #050403;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.theme [data-slot="message-date-divider"] > span::before,
+.theme [data-slot="message-date-divider"] > span::after {
+  content: "✦";
+  color: var(--shipmas-gold);
+  font-size: 0.625rem;
+}
+
+/* Reaction Chips: Tactile Holiday Stickers */
+.theme [data-message-reaction] {
+  border-radius: 3px;
+  background-color: #1d1711;
+  color: var(--shipmas-cream);
+  border: 1.5px solid rgba(246, 231, 200, 0.28);
+  box-shadow: 2px 2px 0 #050403;
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.theme [data-message-reaction]:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  border-color: var(--shipmas-gold);
+  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+}
+
+.theme [data-message-reaction][aria-pressed="true"] {
+  background-color: var(--shipmas-gold);
+  color: var(--shipmas-ink);
+  border-color: var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-vermilion);
+  font-weight: 700;
+}
+
+/* Floating Message Action Toolbar */
+.theme [data-message-controls] {
+  border-radius: 4px;
+  background-color: #1c1610;
+  border: 2px solid rgba(246, 231, 200, 0.34);
+  box-shadow: 3px 3px 0 #050403;
+}
+
+/* Blockquotes & Code Blocks */
+.theme [data-slot="message-blockquote"] {
+  border-radius: 3px;
+  background-color: #17120d;
+  border: 1.5px solid rgba(246, 231, 200, 0.18);
+  border-left: 3px solid var(--shipmas-teal);
+  box-shadow: 2px 2px 0 #050403;
+}
+
+.theme [data-streamdown="code-block"],
+.theme [data-community-message-body] pre {
+  border-radius: 4px;
+  border-color: rgba(246, 231, 200, 0.24);
+  box-shadow: 3px 3px 0 #050403;
+}
+
+/* Mention Pills: Pine-Teal & Festive Gold/Vermilion Stickers */
+.theme [data-slot="mention-pill"] {
+  border-radius: 3px;
+  background-color: rgba(111, 194, 176, 0.16);
+  color: var(--shipmas-teal);
+  border: 1px solid rgba(111, 194, 176, 0.38);
+  font-weight: 600;
+}
+
+.theme [data-slot="mention-pill"][data-everyone="true"] {
+  background-color: rgba(242, 184, 75, 0.2);
+  color: var(--shipmas-gold);
+  border-color: rgba(242, 184, 75, 0.48);
+}
+
+/* Composer Focus: Subtle Corner Holiday Stamp */
+.theme [data-slot="community-composer-base"] {
+  position: relative;
+}
+
+.theme [data-slot="community-composer-base"]:focus-within::after {
+  content: "✦ SHIPMAS";
+  position: absolute;
+  top: -18px;
+  right: 10px;
+  padding: 1px 6px;
+  border-radius: 2px;
+  background-color: var(--shipmas-vermilion);
+  color: var(--shipmas-cream);
+  border: 1.5px solid var(--shipmas-ink);
+  box-shadow: 2px 2px 0 var(--shipmas-gold);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  line-height: 1.3;
+  pointer-events: none;
+}
+
+/* ── Shipmas Easter Egg Control Keys ── */
+.easterEggIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 3px;
+  background-color: rgba(26, 21, 16, 0.88);
+  color: rgba(246, 231, 200, 0.82);
+  border: 1.5px solid rgba(246, 231, 200, 0.28);
+  box-shadow: 2px 2px 0 #050403;
+  cursor: pointer;
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.easterEggIconBtn:hover {
+  background-color: var(--shipmas-cream);
+  color: var(--shipmas-ink);
+  border-color: var(--shipmas-ink);
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+}
+
+.easterEggIconBtn:active {
+  transform: translate(1px, 1px);
+  box-shadow: 0 0 0 var(--shipmas-vermilion);
+}
+
+.easterEggIconBtn[data-light-mode="chase"] {
+  color: var(--shipmas-gold);
+  border-color: rgba(242, 184, 75, 0.55);
+}
+
+/* ── Pure GPU Fairy-Light & Snowfall Animations ── */
+@keyframes shipmasBulbTwinkle {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.64;
+  }
+}
+
+@keyframes shipmasBulbChase {
+  0%, 100% {
+    opacity: 0.45;
+  }
+  25% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes shipmasSnowFall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) rotate(0deg);
+  }
+  12% {
+    opacity: 0.88;
+  }
+  84% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--snow-drift, 18px), 92vh, 0) rotate(var(--snow-spin, 180deg));
+  }
+}
+
+.bulbTwinkle {
+  animation: shipmasBulbTwinkle 3.2s ease-in-out infinite;
+}
+
+.bulbChase {
+  animation: shipmasBulbChase 1.98s ease-in-out infinite;
+}
+
+.snowFlake {
+  position: absolute;
+  top: 0;
+  line-height: 1;
+  opacity: 0;
+  will-change: transform, opacity;
+  animation-name: shipmasSnowFall;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+  text-shadow: 0 0 6px rgba(242, 184, 75, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bulbTwinkle,
+  .bulbChase {
+    animation: none;
+  }
+  .snowFlake {
+    animation-duration: 1.8s !important;
+  }
+}

@@ -12,6 +12,10 @@ import { flattenMessageItems, MESSAGE_ROW_VERTICAL_PADDING_PX } from "@/lib/comm
 import type { Msg } from "@/lib/community/models/message"
 import type { PrivateEventItem } from "@/lib/community/private-events"
 import { FriendsPage } from "@/components/community/social/friends-page"
+import { Link2, Search } from "@/components/icons/lucide"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { InviteFriendRow } from "@/components/community/social/invite-dialog"
 import { StatusEditor } from "@/components/community/social/status-editor"
 import { CommunityInviteCard } from "@/components/community/social/community-invite-card"
@@ -366,6 +370,8 @@ function StatusSpecimen() {
 }
 
 function InviteSpecimens() {
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [query, setQuery] = useState("")
   const [invited, setInvited] = useState<Set<string>>(new Set(["demo-tracy"]))
   const [inviting, setInviting] = useState<Set<string>>(new Set())
   const invite = (f: Friend) => {
@@ -373,6 +379,7 @@ function InviteSpecimens() {
     setInviting((s) => new Set(s).add(id))
     setTimeout(() => { setInviting((s) => { const n = new Set(s); n.delete(id); return n }); setInvited((s) => new Set(s).add(id)) }, 900)
   }
+  const visibleFriends = INVITE_FRIENDS.filter((f) => !query.trim() || f.name.toLowerCase().includes(query.trim().toLowerCase()))
   return (
     <>
       <Specimen label="Server invite card" note="Recipient, sender, single member"><Pad>
@@ -382,14 +389,54 @@ function InviteSpecimens() {
           <CommunityInviteCard token="brand-invite-one" perspective="neutral" />
         </div>
       </Pad></Specimen>
-      <Specimen label="Invite dialog rows" note="Invite, sending, invited (full dialog skipped: needs live invite token)"><Pad>
-        <div style={{ ...stack, gap: 0, background: "var(--popover)", borderRadius: "var(--radius)" }}>
-          <PeoplePickerHeader title="Invite friends to Side Projects" />
-          <div style={{ padding: 8 }}>
-            {INVITE_FRIENDS.map((f) => (
-              <InviteFriendRow key={f.id} friend={f} tokenReady inviting={inviting.has(f.userId!)} invited={invited.has(f.userId!)} onInvite={invite} />
-            ))}
+      <Specimen label="Invite dialog rows" note="Invite, sending, invited, plus modal preview"><Pad>
+        <div style={{ ...stack, gap: 10 }}>
+          <div><Button variant="outline" size="sm" onClick={() => setDialogOpen(true)}>Open invite popup</Button></div>
+          <div style={{ ...stack, gap: 0, background: "var(--popover)", borderRadius: "var(--radius)" }}>
+            <PeoplePickerHeader title="Invite friends to Side Projects" />
+            <div style={{ padding: 8 }}>
+              {INVITE_FRIENDS.map((f) => (
+                <InviteFriendRow key={f.id} friend={f} tokenReady inviting={inviting.has(f.userId!)} invited={invited.has(f.userId!)} onInvite={invite} />
+              ))}
+            </div>
           </div>
+          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+            <DialogContent
+              data-own-padding=""
+              className="flex h-[max(75%,min(32rem,calc(100%-2rem)))] max-h-[calc(100%-2rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-120"
+            >
+              <PeoplePickerHeader
+                title="Invite friends to Side Projects"
+                subtitle="Send a direct invite or share a link below."
+              />
+              <div className="px-5 pt-3 pb-2">
+                <label className="relative block">
+                  <Search aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search for friends"
+                    className="h-10 rounded-xl pl-9.5 text-sm"
+                  />
+                </label>
+              </div>
+              <ScrollArea className="min-h-0 flex-1" contentClassName="px-2 py-1.5">
+                {visibleFriends.map((f) => (
+                  <InviteFriendRow key={f.id} friend={f} tokenReady inviting={inviting.has(f.userId!)} invited={invited.has(f.userId!)} onInvite={invite} />
+                ))}
+              </ScrollArea>
+              <footer data-slot="invite-link-well" className="mx-5 mt-2 mb-5 rounded-2xl px-4 py-3.5">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+                  <Link2 aria-hidden className="size-3.5 shrink-0" />
+                  <span>Or, send a server invite link to a friend</span>
+                </div>
+                <div className="mt-2.5 flex items-center gap-2">
+                  <Input readOnly value="https://alook.ai/c/invite/shipmas-2026" className="h-9 font-mono text-xs" />
+                  <Button size="sm">Copy</Button>
+                </div>
+              </footer>
+            </DialogContent>
+          </Dialog>
         </div>
       </Pad></Specimen>
     </>

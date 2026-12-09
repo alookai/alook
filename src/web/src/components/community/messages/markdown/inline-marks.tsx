@@ -47,12 +47,30 @@ export function MentionPill({
   const canonicalAttr = canonicalText || undefined
   if (onClick) {
     return (
-      <button type="button" onClick={onClick} title={title} className={className} data-canonical-text={canonicalAttr}>
+      <button
+        type="button"
+        onClick={onClick}
+        title={title}
+        className={className}
+        data-slot="mention-pill"
+        data-everyone={everyone ? "true" : undefined}
+        data-canonical-text={canonicalAttr}
+      >
         {children}
       </button>
     )
   }
-  return <span title={title} className={className} data-canonical-text={canonicalAttr}>{children}</span>
+  return (
+    <span
+      title={title}
+      className={className}
+      data-slot="mention-pill"
+      data-everyone={everyone ? "true" : undefined}
+      data-canonical-text={canonicalAttr}
+    >
+      {children}
+    </span>
+  )
 }
 
 // Channel-ref pill — leading channel icon + name. `onClick` navigates

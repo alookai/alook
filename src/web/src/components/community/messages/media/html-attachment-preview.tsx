@@ -5,7 +5,7 @@ import { useSelector } from "@tanstack/react-store"
 import { useMemo, useRef, useState } from "react"
 import { ChevronsDownUp, ChevronsUpDown, Quote } from "lucide-react"
 import { LoaderCircle, Maximize2 } from "@/components/icons/lucide";
-import { useTheme } from "next-themes"
+import { useThemeScope } from "@/lib/theme/theme-scope"
 import { Button } from "@/components/ui/button"
 import { collectHtmlPreviewFonts, loadHtmlPreviewFonts } from "@/lib/community/media/html-preview-fonts"
 import { applicationKey, assertApplicationOwner, captureApplicationOwner, useApplicationOwner } from "@/lib/application-owner"
@@ -32,11 +32,13 @@ function HtmlPreviewFullscreenFrame({
   name,
   url,
   resolvedTheme,
+  themeRevisionKey,
   fontSheet,
 }: {
   name: string
   url: string
   resolvedTheme: string | undefined
+  themeRevisionKey: string
   fontSheet: string | undefined
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null)
@@ -44,6 +46,7 @@ function HtmlPreviewFullscreenFrame({
     mounted: true,
     frameRef,
     resolvedTheme,
+    themeRevisionKey,
     fontSheet,
     recordHeight: noopHeight,
     reportScrollMetrics: noopMetrics,
@@ -99,7 +102,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
   const owner = useApplicationOwner()
   const { onQuoteBlock } = useMessageBlockActions()
   const selectionQuoteHost = useMessageSelectionQuoteHost()
-  const { resolvedTheme } = useTheme()
+  const { mode: resolvedTheme, revisionKey: themeRevisionKey } = useThemeScope()
   const fonts = useMemo(() => typeof document === "undefined" ? [] : collectHtmlPreviewFonts(document,
     getComputedStyle(document.documentElement).getPropertyValue("--font-dm-sans") + "," + getComputedStyle(document.documentElement).getPropertyValue("--font-dm-mono")), [])
   const id = attachment.id
@@ -144,6 +147,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
     mounted,
     frameRef: frame,
     resolvedTheme,
+    themeRevisionKey,
     fontSheet,
     recordHeight,
     reportScrollMetrics,
@@ -277,6 +281,7 @@ function HtmlPreviewDocument({ attachment }: { attachment: FileAttachment & { id
           name={attachment.name}
           url={url}
           resolvedTheme={resolvedTheme}
+          themeRevisionKey={themeRevisionKey}
           fontSheet={fontSheet}
         />
       </MessageBlockFullscreenModal>

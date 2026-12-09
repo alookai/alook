@@ -68,6 +68,7 @@ export const GET = withAuth(optionalAuthPolicy, async (_req, ctx) => {
     serverName: server.name,
     serverIcon: serverIconUrl(server),
     serverDescription: server.description ?? "",
+    serverTheme: server.theme ?? null,
     memberCount,
     memberPreview,
     inviter: inviter

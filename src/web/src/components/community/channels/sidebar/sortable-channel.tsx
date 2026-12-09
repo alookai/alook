@@ -110,6 +110,7 @@ export const SortableChannel = memo(function SortableChannel({
     ref: setNodeRef,
     style,
     "data-testid": tid.channelRow(ch.id),
+    "data-active": active ? "true" : undefined,
     "data-dragging": isDragging || undefined,
     "data-channel-tree-row": ch.id,
     "aria-roledescription": canReorder ? "draggable" : undefined,

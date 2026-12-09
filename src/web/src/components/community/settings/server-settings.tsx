@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef } from "react"
 import { toast } from "sonner"
 import type { ServerSettingsEditor } from "./server-settings-editor"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { Link2, Settings, Users, Trash2, X, Shield, Search, Camera, Hash, Bell, Bot, Lock } from "@/components/icons/lucide";
+import { Link2, Settings, Users, Trash2, X, Shield, Search, Camera, Hash, Bell, Bot, Lock, Palette, Eye } from "@/components/icons/lucide";
 import {
   canManageServerMember,
   NOTIF_LEVELS,
@@ -25,6 +25,7 @@ import { IconButton } from "@/components/ui/icon-button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { FieldLabel } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { Input } from "@/components/ui/input"
 import { AutoResizeTextarea } from "@/components/ui/auto-resize-textarea"
@@ -58,6 +59,7 @@ import {
 } from "@/hooks/community/use-notification-settings"
 import { toastApiError } from "@/lib/api/client"
 import { ServerSettingsChannels } from "./server-settings-channels"
+import { ServerSettingsAdminTheme, ServerSettingsPersonalAppearance } from "./server-settings-theme"
 import { ServerSettingsTrust } from "./server-settings-trust"
 import { useServerMyPreferences, useUpdateServerMyPreferences } from "@/hooks/community/use-server-preferences"
 import { VirtualRows } from "../messages/list/virtual-cursor-list"
@@ -69,11 +71,11 @@ function capitalize(s: string): string {
 }
 
 export function ServerSettings({
-  section, setSection, onClose, guardClose = true, serverId, serverName, serverIcon,
+  section, setSection, onClose, guardClose = true, serverId, serverName, serverIcon, serverTheme,
   isAdmin = false, isOwner = false, myRole, currentUserId,
   invitePolicy, privateChannelCreatePolicy, defaultNotificationLevel,
   notificationLevel, hasServerNotificationOverride, onSetNotificationLevel,
-  savingPolicy = false, transferPending = false, onUpdatePolicies, onTransferOwnership,
+  savingPolicy = false, savingTheme = false, transferPending = false, onUpdatePolicies, onUpdateTheme, onTransferOwnership,
   members, membersLoading, membersLoadingMore, membersHasMore, membersTotal, onLoadMoreMembers, onSearchMembers,
   membersKnown = true, membersFailed, membersRefreshing, onRetryMembers,
   onOpenProfile,
@@ -86,6 +88,7 @@ export function ServerSettings({
   serverId: string
   serverName: string
   serverIcon?: string | null
+  serverTheme?: string | null
   isAdmin?: boolean
   isOwner?: boolean
   myRole?: Role
@@ -97,12 +100,14 @@ export function ServerSettings({
   hasServerNotificationOverride?: boolean
   onSetNotificationLevel?: (level: string) => void
   savingPolicy?: boolean
+  savingTheme?: boolean
   transferPending?: boolean
   onUpdatePolicies?: (patch: {
     invitePolicy?: ServerPolicyScope
     privateChannelCreatePolicy?: ServerPolicyScope
     defaultNotificationLevel?: ServerDefaultNotificationLevel
   }) => void
+  onUpdateTheme?: (theme: string | null) => void
   onTransferOwnership?: (targetUserId: string, targetName: string) => void
   members: Member[]
   membersLoading?: boolean
@@ -160,6 +165,7 @@ export function ServerSettings({
       : []),
     { value: "notifications", label: "Notifications", icon: Bell, groupLabel: "Personal" },
     { value: "bot-privacy", label: "Bot privacy", icon: Bot },
+    { value: "appearance", label: "Appearance", icon: Eye },
   ]
   const visibleTitle = nav.find((tab) => tab.value === visibleSection)?.label ?? visibleSection
   return (
@@ -184,7 +190,21 @@ export function ServerSettings({
         onClose={guardClose ? () => standaloneCloseGuard.requestClose() : onClose}
       >
         {isAdmin && (
-          <SettingsShellPanel value="overview"><SettingsOverview key={serverId} serverId={serverId} serverIcon={serverIcon} onUploadIcon={onUploadIcon} editor={editor} captureSaveFeedback={captureSaveFeedback} onRequestDelete={canDeleteServer ? () => setConfirmDelete(true) : undefined} /></SettingsShellPanel>
+          <SettingsShellPanel value="overview">
+            <SettingsOverview
+              key={serverId}
+              serverId={serverId}
+              serverName={serverName}
+              serverIcon={serverIcon}
+              serverTheme={serverTheme}
+              savingTheme={savingTheme}
+              onUpdateTheme={onUpdateTheme}
+              onUploadIcon={onUploadIcon}
+              editor={editor}
+              captureSaveFeedback={captureSaveFeedback}
+              onRequestDelete={canDeleteServer ? () => setConfirmDelete(true) : undefined}
+            />
+          </SettingsShellPanel>
         )}
         {isAdmin && visibleSection === "trust" && (
           <SettingsShellPanel value="trust">
@@ -231,6 +251,16 @@ export function ServerSettings({
             <ServerBotPrivacyPanel key={serverId} serverId={serverId} />
           </SettingsShellPanel>
         )}
+        {visibleSection === "appearance" && (
+          <SettingsShellPanel value="appearance">
+            <ServerSettingsPersonalAppearance
+              key={serverId}
+              serverId={serverId}
+              serverName={serverName}
+              serverTheme={serverTheme}
+            />
+          </SettingsShellPanel>
+        )}
       </SettingsShell>
       {guardClose && ((isAdmin && editor.dirty) || standaloneCloseGuard.confirmOpen) ? (
         <UnsavedChangesDialog
@@ -243,7 +273,30 @@ export function ServerSettings({
   )
 }
 
-function SettingsOverview({ serverId, serverIcon, onUploadIcon, editor, captureSaveFeedback, onRequestDelete }: { serverId: string; serverIcon?: string | null; onUploadIcon?: () => void; editor: ServerSettingsEditor; captureSaveFeedback: () => () => void; onRequestDelete?: () => void }) {
+function SettingsOverview({
+  serverId,
+  serverName,
+  serverIcon,
+  serverTheme,
+  savingTheme = false,
+  onUpdateTheme,
+  onUploadIcon,
+  editor,
+  captureSaveFeedback,
+  onRequestDelete,
+}: {
+  serverId: string
+  serverName: string
+  serverIcon?: string | null
+  serverTheme?: string | null
+  savingTheme?: boolean
+  onUpdateTheme?: (theme: string | null) => void
+  onUploadIcon?: () => void
+  editor: ServerSettingsEditor
+  captureSaveFeedback: () => () => void
+  onRequestDelete?: () => void
+}) {
+  const [overviewTab, setOverviewTab] = useAtom(useCreateAtom<"general" | "theme">("general"))
   const { name, desc, setName, setDesc, dirty, cancel } = editor
   const namePreview = previewSlug(name)
   const save = () => {
@@ -255,60 +308,88 @@ function SettingsOverview({ serverId, serverIcon, onUploadIcon, editor, captureS
     }, (error) => toastApiError(error, "Failed to update server", assert))
   }
   return (
-    <div className="w-full space-y-8">
-      <section className="space-y-8">
-        {/* Server icon and the shared change-icon action. */}
-        <div className="flex flex-col items-center gap-2">
-          <span className="block overflow-hidden rounded-2xl ring-1 ring-border/50">
-            <ServerIcon id={serverId} name={name} initial={avatarInitial(name)} icon={serverIcon} size={96} className="rounded-2xl" />
-          </span>
-          <Button variant="ghost" size="sm"
-            type="button"
-            onClick={onUploadIcon}
-            className="flex min-h-8 items-center gap-2 rounded-full border border-border/50 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-          >
-            <Camera className="size-3.5" /> Change icon
-          </Button>
-        </div>
-        {/* Server name — borderless inline title. */}
-        <div>
-          <Input variant="frameless"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Server name"
-            aria-label="Server name"
-            data-testid={tid.serverSettingsName}
-            className="min-h-11 w-full rounded-sm border-0 bg-transparent px-0 py-1 text-xl font-medium leading-[1.2] tracking-tight shadow-none outline-none placeholder:font-normal placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-4 focus-visible:ring-offset-background sm:text-2xl"
-          />
-          <SlugHint {...namePreview} />
-        </div>
-        {/* Description — borderless auto-resizing textarea. */}
-        <div className="space-y-2">
-          <div className="text-xs text-muted-foreground">Description</div>
-          <AutoResizeTextarea
-            value={desc}
-            onChange={(e) => setDesc(e.target.value)}
-            placeholder="What's this server about?"
-            className="min-h-11 w-full rounded-sm border-0 bg-transparent px-0 py-1 text-sm leading-6 text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-4 focus-visible:ring-offset-background"
-          />
-        </div>
-        <div className="flex items-center justify-start gap-2">
-          <Button variant="ghost" onClick={cancel} disabled={!dirty}>Cancel</Button>
-          <Button onClick={save} disabled={!dirty || namePreview.invalid || editor.pending}>Save changes</Button>
-        </div>
-      </section>
+    <div className="w-full space-y-6">
+      <Tabs
+        value={overviewTab}
+        onValueChange={(value) => setOverviewTab(value as "general" | "theme")}
+        className="w-full gap-6"
+      >
+        <TabsList className="grid w-full grid-cols-2 p-1 group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-9">
+          <TabsTrigger value="general" className="min-w-0 gap-1.5 text-xs sm:text-sm">
+            <Settings className="size-3.5 shrink-0" />
+            <span className="truncate">General</span>
+          </TabsTrigger>
+          <TabsTrigger value="theme" className="min-w-0 gap-1.5 text-xs sm:text-sm">
+            <Palette className="size-3.5 shrink-0" />
+            <span className="truncate">Theme</span>
+          </TabsTrigger>
+        </TabsList>
 
-      {onRequestDelete && (
-        <section className="space-y-4">
-          <h2 className="text-base font-medium tracking-tight text-destructive">Danger Zone</h2>
-          {/* Unframed — the red heading + destructive button carry the signal;
-              the extra border/box just added weight. */}
-          <p className="text-sm leading-6 text-muted-foreground">
-            Deleting this server is permanent and cannot be undone. All channels, messages, and members will be permanently removed.
-          </p>
-          <Button variant="destructive" onClick={onRequestDelete}><Trash2 className="size-4" /> Delete Server</Button>
-        </section>
-      )}
+        <TabsContent value="general" className="w-full space-y-8 outline-none">
+          <section className="space-y-8">
+            {/* Server icon and the shared change-icon action. */}
+            <div className="flex flex-col items-center gap-2">
+              <span className="block overflow-hidden rounded-2xl ring-1 ring-border/50">
+                <ServerIcon id={serverId} name={name} initial={avatarInitial(name)} icon={serverIcon} size={96} className="rounded-2xl" />
+              </span>
+              <Button variant="ghost" size="sm"
+                type="button"
+                onClick={onUploadIcon}
+                className="flex min-h-8 items-center gap-2 rounded-full border border-border/50 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <Camera className="size-3.5" /> Change icon
+              </Button>
+            </div>
+            {/* Server name — borderless inline title. */}
+            <div>
+              <Input variant="frameless"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Server name"
+                aria-label="Server name"
+                data-testid={tid.serverSettingsName}
+                className="min-h-11 w-full rounded-sm border-0 bg-transparent px-0 py-1 text-xl font-medium leading-[1.2] tracking-tight shadow-none outline-none placeholder:font-normal placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-4 focus-visible:ring-offset-background sm:text-2xl"
+              />
+              <SlugHint {...namePreview} />
+            </div>
+            {/* Description — borderless auto-resizing textarea. */}
+            <div className="space-y-2">
+              <div className="text-xs text-muted-foreground">Description</div>
+              <AutoResizeTextarea
+                value={desc}
+                onChange={(e) => setDesc(e.target.value)}
+                placeholder="What's this server about?"
+                className="min-h-11 w-full rounded-sm border-0 bg-transparent px-0 py-1 text-sm leading-6 text-foreground shadow-none outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-4 focus-visible:ring-offset-background"
+              />
+            </div>
+            <div className="flex items-center justify-start gap-2">
+              <Button variant="ghost" onClick={cancel} disabled={!dirty}>Cancel</Button>
+              <Button onClick={save} disabled={!dirty || namePreview.invalid || editor.pending}>Save changes</Button>
+            </div>
+          </section>
+
+          {onRequestDelete && (
+            <section className="space-y-4">
+              <h2 className="text-base font-medium tracking-tight text-destructive">Danger Zone</h2>
+              {/* Unframed — the red heading + destructive button carry the signal;
+                  the extra border/box just added weight. */}
+              <p className="text-sm leading-6 text-muted-foreground">
+                Deleting this server is permanent and cannot be undone. All channels, messages, and members will be permanently removed.
+              </p>
+              <Button variant="destructive" onClick={onRequestDelete}><Trash2 className="size-4" /> Delete Server</Button>
+            </section>
+          )}
+        </TabsContent>
+
+        <TabsContent value="theme" className="outline-none">
+          <ServerSettingsAdminTheme
+            serverName={serverName}
+            serverTheme={serverTheme}
+            saving={savingTheme}
+            onUpdateTheme={onUpdateTheme}
+          />
+        </TabsContent>
+      </Tabs>
     </div>
   )
 }

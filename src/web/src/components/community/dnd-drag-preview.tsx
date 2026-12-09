@@ -2,6 +2,7 @@
 
 import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react"
 import { createPortal } from "react-dom"
+import { usePortalContainer } from "@/lib/theme/theme-scope"
 
 export function DndDragPreview({ offset, width, height, returning, onReturnComplete, anchorClassName = "", children, ...props }: {
   offset: { x: number; y: number }
@@ -13,6 +14,7 @@ export function DndDragPreview({ offset, width, height, returning, onReturnCompl
   children: ReactNode
 } & Omit<ComponentProps<"div">, "children" | "className" | "style">) {
   const anchor = useRef<HTMLDivElement>(null)
+  const portalContainer = usePortalContainer()
   const complete = useRef(onReturnComplete)
   useLayoutEffect(() => { complete.current = onReturnComplete }, [onReturnComplete])
   useLayoutEffect(() => {
@@ -43,6 +45,6 @@ export function DndDragPreview({ offset, width, height, returning, onReturnCompl
         style={{ width, height, transform: `translate(${offset.x}px, ${offset.y}px)` }}>
         {children}
       </div>
-    </div>, document.body,
+    </div>, portalContainer ?? document.body,
   )
 }
