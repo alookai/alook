@@ -3,7 +3,9 @@
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
 import type React from "react"
+import { Quote } from "lucide-react"
 import { Link2Off, CircleAlert, LoaderCircle, LockKeyhole, Users } from "@/components/icons/lucide";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import styles from "./inline-marks.module.css"
 import { ChannelIcon } from "../../channels/channel-icon"
 
@@ -152,4 +154,97 @@ export function ServerPill({
     )
   }
   return <span title={title} className={className} data-canonical-text={canonicalAttr}>{content}</span>
+}
+
+export function InlineQuotePill({
+  children,
+  onClick,
+  sourceRef,
+  jumpLabel,
+  canonicalText,
+  disableTooltip = false,
+}: {
+  children?: React.ReactNode
+  onClick?: (e: React.MouseEvent) => void
+  sourceRef?: string
+  jumpLabel?: string
+  canonicalText?: string
+  disableTooltip?: boolean
+}) {
+  const canonicalAttr = canonicalText || undefined
+  const plainText = typeof children === "string" ? children : undefined
+  const ariaLabel = jumpLabel
+    ? plainText ? `${plainText} — ${jumpLabel}` : jumpLabel
+    : undefined
+  const handleClick = onClick
+    ? (event: React.MouseEvent<HTMLButtonElement>) => {
+        const selection = typeof window !== "undefined" ? window.getSelection() : null
+        if (selection && !selection.isCollapsed && selection.toString().trim().length > 0) {
+          return
+        }
+        onClick(event)
+      }
+    : undefined
+  const className = [
+    `${styles.reference} inline-flex max-w-[min(100%,12rem)] sm:max-w-[min(100%,18rem)] min-w-0 items-center gap-1 overflow-hidden rounded-[4px] bg-accent px-1.5 align-bottom font-medium text-foreground`,
+    handleClick ? "group/pill cursor-pointer transition-colors hover:bg-primary/15 hover:text-primary" : "",
+  ].join(" ")
+  const content = (
+    <>
+      <Quote
+        aria-hidden="true"
+        data-slot="inline-quote-pill-icon"
+        className="size-3 shrink-0 text-muted-foreground transition-colors group-hover/pill:text-primary"
+      />
+      <span data-slot="inline-quote-pill-text" className="min-w-0 truncate">
+        {children}
+      </span>
+    </>
+  )
+  const trigger = handleClick ? (
+    <button
+      type="button"
+      onClick={handleClick}
+      aria-label={ariaLabel}
+      className={className}
+      data-slot="inline-quote-pill"
+      data-source-ref={sourceRef || undefined}
+      data-jumpable="true"
+      data-canonical-text={canonicalAttr}
+    >
+      {content}
+    </button>
+  ) : (
+    <span
+      tabIndex={disableTooltip ? undefined : 0}
+      className={className}
+      data-slot="inline-quote-pill"
+      data-source-ref={sourceRef || undefined}
+      data-canonical-text={canonicalAttr}
+    >
+      {content}
+    </span>
+  )
+  if (disableTooltip) {
+    return trigger
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger render={trigger} />
+      <TooltipContent
+        side="top"
+        sideOffset={6}
+        className="max-w-sm flex-col items-start gap-1 text-left whitespace-normal wrap-break-word"
+      >
+        <span data-slot="inline-quote-preview" className="leading-snug">
+          {children}
+        </span>
+        {jumpLabel && (
+          <span className="text-xs opacity-75">
+            {jumpLabel}
+          </span>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  )
 }

@@ -1666,14 +1666,14 @@
   text-decoration-thickness: 1.5px;
 }
 
-/* Inline line-start quote chip in community composer. */
+/* Inline quote chip in community composer (at caret or mid-sentence). */
 .composer-quote-chip {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
   max-width: 144px;
   vertical-align: middle;
-  margin-inline-end: 0.375rem;
+  margin-inline: 0.125rem;
   padding: 0.125rem 0.25rem 0.125rem 0.4375rem;
   border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
   border-radius: var(--radius-md);

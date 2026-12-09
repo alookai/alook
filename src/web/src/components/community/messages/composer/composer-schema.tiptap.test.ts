@@ -314,7 +314,7 @@ describe("composer dual doc predicates", () => {
     }
   })
 
-  it("inserts quoteChips at line-start, allows trailing text, serializes canonical and DM refs, resolves smart replyToId, and omits quotes from mention detection", () => {
+  it("inserts quoteChips inline at caret, serializes single-line text inline with prose and rich/standalone quotes as blockquotes, resolves smart replyToId, and omits quotes from mention detection", () => {
     const editor = createComposerEditor()
     expect(insertQuoteChip(editor, {
       messageId: "m1",
@@ -331,10 +331,10 @@ describe("composer dual doc predicates", () => {
     expect(resolveInferredQuoteReplyToId(editor.state.doc)).toBe("m1")
     expect(serializeComposerTextWithoutQuotes(editor)).toBe("First comment")
     expect(serializeComposerDocument(editor)).toBe(
-      "> /Alook#5620/general#42\n> Quoted @everyone line\n\nFirst comment",
+      '[[> /Alook#5620/general#42 "Quoted @everyone line"]] First comment',
     )
 
-    // Second quote from same message starts a new paragraph and keeps single inferred replyToId
+    // Second quote from same message inserts inline at caret (no forced new paragraph), keeps single inferred replyToId, and serializes rich code block as a Markdown blockquote card
     expect(insertQuoteChip(editor, {
       messageId: "m1",
       sourceRef: "#9581",
@@ -345,24 +345,133 @@ describe("composer dual doc predicates", () => {
       quotedText: "```ts\nconst x = 1\n```",
     })).toBe(true)
     editor.commands.insertContent({ type: "text", text: "Second comment" })
-    expect(editor.state.doc.childCount).toBe(2)
+    expect(editor.state.doc.childCount).toBe(1)
     expect(resolveInferredQuoteReplyToId(editor.state.doc)).toBe("m1")
 
-    // Third quote without sourceRef falls back to plain blockquote and clears inferred replyToId (2+ unique source messages)
+    // Third quote without sourceRef clears inferred replyToId (2+ unique source messages) and serializes rich html block as plain blockquote
     expect(insertQuoteChip(editor, {
       messageId: "m2",
       kind: "html",
       preview: "report.html",
       quotedText: "[HTML preview: report.html]",
     })).toBe(true)
-    expect(editor.state.doc.childCount).toBe(3)
+    expect(editor.state.doc.childCount).toBe(1)
     expect(resolveInferredQuoteReplyToId(editor.state.doc)).toBeUndefined()
     expect(serializeComposerDocument(editor)).toBe([
-      "> /Alook#5620/general#42\n> Quoted @everyone line",
-      "First comment",
+      '[[> /Alook#5620/general#42 "Quoted @everyone line"]] First comment',
       "> #9581\n> ```ts\n> const x = 1\n> ```",
       "Second comment",
       "> [HTML preview: report.html]",
     ].join("\n\n"))
+  })
+
+  it("supports multiple inline quoteChips in one sentence with smart boundary spacing and no character cutoff", () => {
+    const editor = createComposerEditor()
+    editor.commands.insertContent({ type: "text", text: "Compare and ship." })
+    // Place caret right after "Compare" (pos 1 + 7 = 8)
+    editor.commands.setTextSelection(8)
+
+    const longSingleLine = "L".repeat(260)
+    expect(insertQuoteChip(editor, {
+      messageId: "m1",
+      sourceRef: "/Alook#5620/general#10",
+      sourceSeq: 10,
+      sourceChannelId: "ch-1",
+      kind: "text",
+      preview: longSingleLine,
+      quotedText: longSingleLine,
+    })).toBe(true)
+
+    // Move caret right before "." (at end minus 1)
+    const beforePeriod = editor.state.doc.content.size - 2
+    editor.commands.setTextSelection(beforePeriod)
+    expect(insertQuoteChip(editor, {
+      messageId: "m2",
+      sourceRef: "/Alook#5620/fix/#12#3",
+      sourceSeq: 3,
+      sourceChannelId: "ch-2",
+      kind: "text",
+      preview: 'second "quoted" chip',
+      quotedText: 'second "quoted" chip',
+    })).toBe(true)
+
+    expect(editor.state.doc.childCount).toBe(1)
+    expect(serializeComposerDocument(editor)).toBe(
+      `Compare [[> /Alook#5620/general#10 "${longSingleLine}"]] and ship [[> /Alook#5620/fix/#12#3 "second \\"quoted\\" chip"]].`,
+    )
+  })
+
+  it("keeps standalone single-line, Shift+Enter standalone, multiline text, and rich block quoteChips as Markdown blockquote cards", () => {
+    // 1. Standalone single-line text chip (no sibling prose) -> blockquote card
+    const standalone = createComposerEditor()
+    expect(insertQuoteChip(standalone, {
+      messageId: "m1",
+      sourceRef: "/Alook#5620/general#5",
+      sourceSeq: 5,
+      sourceChannelId: "ch-1",
+      kind: "text",
+      preview: "Standalone line",
+      quotedText: "Standalone line",
+    })).toBe(true)
+    expect(serializeComposerDocument(standalone)).toBe(
+      "> /Alook#5620/general#5\n> Standalone line",
+    )
+
+    // 2. Two single-line text chips with no sibling prose -> two blockquote cards
+    expect(insertQuoteChip(standalone, {
+      messageId: "m2",
+      sourceRef: "#99",
+      sourceSeq: 99,
+      sourceChannelId: "dm-1",
+      kind: "text",
+      preview: "Second standalone",
+      quotedText: "Second standalone",
+    })).toBe(true)
+    expect(serializeComposerDocument(standalone)).toBe(
+      "> /Alook#5620/general#5\n> Standalone line\n\n> #99\n> Second standalone",
+    )
+
+    // 3. Standalone line before Shift+Enter hardBreak + comment -> blockquote card + comment
+    const hardBreakDoc = createComposerEditor({
+      type: "doc",
+      content: [{
+        type: "paragraph",
+        content: [
+          {
+            type: "quoteChip",
+            attrs: {
+              messageId: "m1",
+              sourceRef: "/Alook#5620/general#5",
+              sourceSeq: 5,
+              sourceChannelId: "ch-1",
+              kind: "text",
+              preview: "Standalone before hardBreak",
+              quotedText: "Standalone before hardBreak",
+            },
+          },
+          { type: "hardBreak" },
+          { type: "text", text: "Comment on next line" },
+        ],
+      }],
+    })
+    expect(serializeComposerDocument(hardBreakDoc)).toBe(
+      "> /Alook#5620/general#5\n> Standalone before hardBreak\n\nComment on next line",
+    )
+
+    // 4. Multi-line text chip sharing a paragraph with text -> blockquote card
+    const multiline = createComposerEditor()
+    expect(insertQuoteChip(multiline, {
+      messageId: "m1",
+      sourceRef: "/Alook#5620/general#6",
+      sourceSeq: 6,
+      sourceChannelId: "ch-1",
+      kind: "text",
+      preview: "line one line two",
+      quotedText: "line one\nline two",
+    })).toBe(true)
+    multiline.commands.insertContent({ type: "text", text: "Trailing note" })
+    expect(serializeComposerDocument(multiline)).toBe(
+      "> /Alook#5620/general#6\n> line one\n> line two\n\nTrailing note",
+    )
   })
 })

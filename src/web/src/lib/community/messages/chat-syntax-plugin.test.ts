@@ -2,9 +2,9 @@ import { describe, it, expect } from "vitest"
 import { unified } from "unified"
 import remarkParse from "remark-parse"
 import type { Root, PhrasingContent } from "mdast"
-import { chatSyntaxPlugin } from "./chat-syntax-plugin"
+import { chatSyntaxPlugin, chatSyntaxHandlers } from "./chat-syntax-plugin"
 import { buildCliSystemPrompt } from "../../../../../daemon/src/drivers/system-prompt"
-import type { MentionNode, ChannelRefNode, ServerRefNode } from "./chat-syntax-plugin"
+import type { MentionNode, ChannelRefNode, ServerRefNode, InlineQuoteNode } from "./chat-syntax-plugin"
 
 function parse(md: string): Root {
   const processor = unified().use(remarkParse).use(chatSyntaxPlugin)
@@ -558,5 +558,32 @@ describe("chatSyntaxPlugin — mixed", () => {
     const refs = children.filter((c): c is ChannelRefNode => c.type === "channelRef")
     // Two channelRefs: the message ref (with seq) and the plain channel ref.
     expect(refs.map((r) => r.value)).toEqual(["/studio#0042/general#42", "/studio#0042/dev"])
+  })
+
+  it("parses inline quotes alongside mentions and channel refs and emits camelCase hast attributes", () => {
+    const raw = '[[> /studio#0042/general#42 "quoted @everyone snippet"]]'
+    const children = paragraphChildren(parse(`@Alice#0001 check ${raw} in /studio#0042/dev`))
+    const mention = children.find((c): c is MentionNode => c.type === "mention")
+    const quote = children.find((c): c is InlineQuoteNode => c.type === "inlineQuote")
+    const ref = children.find((c): c is ChannelRefNode => c.type === "channelRef")
+    expect(mention).toMatchObject({ value: "@Alice", discriminator: "0001" })
+    expect(quote).toMatchObject({
+      type: "inlineQuote",
+      sourceRef: "/studio#0042/general#42",
+      value: "quoted @everyone snippet",
+      raw,
+    })
+    expect(ref).toMatchObject({ value: "/studio#0042/dev" })
+
+    const hastEl = chatSyntaxHandlers.inlineQuote!({} as never, quote as never, undefined)
+    expect(hastEl).toEqual({
+      type: "element",
+      tagName: "inlinequote",
+      properties: {
+        dataCanonicalText: raw,
+        dataSourceRef: "/studio#0042/general#42",
+      },
+      children: [{ type: "text", value: "quoted @everyone snippet" }],
+    })
   })
 })

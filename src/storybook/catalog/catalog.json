@@ -8,7 +8,7 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 381,
+    "composition": 382,
     "environment": 15,
     "direct": 172,
     "nonvisual": 33
@@ -3785,6 +3785,7 @@
       "application": "Web",
       "candidates": [
         "ChannelPill",
+        "InlineQuotePill",
         "MentionPill",
         "ServerPill",
         "Spoiler",
@@ -3798,6 +3799,22 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/messages/markdown/inline-quote-pill.tsx",
+      "application": "Web",
+      "candidates": [
+        "ChannelRefInlineQuotePill",
+        "InlineQuoteRefPill"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-message-selection-quote--desktop-floating-quote",
+          "region": "Rendered inline quote pills with responsive truncation, hover preview tooltip, and click-to-jump inside the message selection quote workbench"
+        }
+      ],
+      "reason": "The story mounts InlineQuoteRefPill through MessageBody inside the MessageList workbench; hover preview and jump interactions are exercised in DOM and E2E tests."
     },
     {
       "source": "src/web/src/components/community/messages/markdown/message-block-action-bar.tsx",
