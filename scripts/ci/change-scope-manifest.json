@@ -41,6 +41,20 @@
       "app_artifact": true
     },
     {
+      "name": "@alook/benchmark",
+      "root": "src/benchmark",
+      "static": false,
+      "build": false,
+      "knip": false,
+      "unit_root": null,
+      "coverage_roots": [],
+      "windows_suites": [],
+      "integration_suites": [],
+      "linux_suites": [],
+      "ui": false,
+      "app_artifact": false
+    },
+    {
       "name": "@alook/daemon",
       "root": "src/daemon",
       "static": true,

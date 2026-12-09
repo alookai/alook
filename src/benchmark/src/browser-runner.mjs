@@ -30,7 +30,8 @@ async function sourceDigest() {
     }
   }
   await walk(new URL('.', import.meta.url))
-  digest.update(await readFile(new URL('../package-lock.json', import.meta.url)))
+  digest.update(await readFile(new URL('../package.json', import.meta.url)))
+  digest.update(await readFile(new URL('../../../pnpm-lock.yaml', import.meta.url)))
   return digest.digest('hex')
 }
 

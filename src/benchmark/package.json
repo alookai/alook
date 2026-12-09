@@ -6,12 +6,16 @@
     "node": ">=22.15"
   },
   "scripts": {
-    "benchmark": "node src/cli.mjs",
-    "test": "node --test test/*.test.mjs",
-    "check": "node --check src/cli.mjs && node --test test/*.test.mjs"
+    "benchmark": "tsx src/cli.mjs",
+    "test": "tsx --test test/*.test.mjs",
+    "check": "node --check src/cli.mjs && tsx --test test/*.test.mjs"
   },
   "version": "0.1.37",
   "dependencies": {
+    "@alook/shared": "workspace:*",
     "playwright": "1.62.1"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.15"
   }
 }

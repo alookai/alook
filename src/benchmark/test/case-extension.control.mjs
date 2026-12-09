@@ -23,7 +23,7 @@ try {
   for (const name of ['a', 'b']) {
     const path = `${out}/${name}.json`
     await writeFile(path, JSON.stringify({ ...config, outDir: name }))
-    await exec(process.execPath, ['src/cli.mjs', 'run', path])
+    await exec(process.execPath, ['--import', 'tsx', 'src/cli.mjs', 'run', path])
     const summary = await readFile(`${out}/${name}/summary.json`, 'utf8')
     const report = JSON.parse(summary)
     assert.equal(report.participants.length, 1); assert.equal(report.groups[0].failed, 0)
@@ -32,10 +32,10 @@ try {
     assert.equal(report.groups[0].pageTaskCpuMs.length, 1)
     const raw = (await readFile(`${out}/${name}/operations.jsonl`, 'utf8')).trim().split('\n').map(JSON.parse)
     assert.ok(raw.every(sample => sample.result.submit.isTrusted && sample.requestsAtCutoff.some(r => r.direct && r.status === 200)))
-    await exec(process.execPath, ['src/cli.mjs', 'report', `${out}/${name}`])
+    await exec(process.execPath, ['--import', 'tsx', 'src/cli.mjs', 'report', `${out}/${name}`])
     assert.equal(await readFile(`${out}/${name}/summary.json`, 'utf8'), summary)
   }
-  await exec(process.execPath, ['src/cli.mjs', 'compare', `${out}/a`, `${out}/b`])
+  await exec(process.execPath, ['--import', 'tsx', 'src/cli.mjs', 'compare', `${out}/a`, `${out}/b`])
   assert.equal(JSON.parse(await readFile(`${out}/b/comparison.json`, 'utf8')).sameVersionControl, true)
   const path = `${out}/invalid.json`
   await writeFile(path, JSON.stringify({ ...config, samples: 3, outDir: 'invalid' }))

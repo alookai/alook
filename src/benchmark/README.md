@@ -1,17 +1,16 @@
-# Independent browser benchmark
+# Browser and staging load benchmark
 
-A manual tool for measuring real user operations against an already running application. It owns its Node/Playwright dependencies and imports no Alook product code. Copy this directory outside the repository to run it. Neither workspace tests nor CI invoke its scenarios.
+A manual tool in the pnpm workspace (`@alook/benchmark`) for measuring real user operations and staging load against an already running application. It reuses shared protocol constants from `@alook/shared/community-contract` and keeps its scenarios out of product CI jobs.
 
 The first journey uses a 100-member top-level text channel and two real user pages in one Chromium instance. The sender types and presses Enter; both pages must show the same message in the viewport. API-only measurements are available as supporting protocol calibration, not as the user-operation result.
 
 ## Install and run
 
 ```sh
-cd src/benchmark
-npm ci
-npx playwright install chromium
-cp example.config.json run.local.json
-node src/cli.mjs run run.local.json
+pnpm install --frozen-lockfile --filter @alook/benchmark...
+pnpm --filter @alook/benchmark exec playwright install chromium
+cp src/benchmark/example.config.json src/benchmark/run.local.json
+pnpm --filter @alook/benchmark exec tsx src/cli.mjs run run.local.json
 ```
 
 Record the exact product SHA and environment/build description in the config. The browser's WS endpoint comes from the real application's configuration; `wsUrl` is used only by protocol calibration. Disable the product's mock network when building the target. The target requires its ordinary migrations, local bindings and authentication configuration.
@@ -153,18 +152,17 @@ The self-contained load runner targets `https://staging.alook.ai` (or local loop
 No cookies, passwords, session seeds, or auth secrets are ever written to disk.
 
 ```sh
-cd src/benchmark
-npm ci
-npx playwright install chromium
+pnpm install --frozen-lockfile --filter @alook/benchmark...
+pnpm --filter @alook/benchmark exec playwright install chromium
 
 # One-time local seed of staging D1 users/sessions + server/channel/members
 LOADTEST_SESSION_SEED="..." STAGING_BETTER_AUTH_SECRET="..." \
-  node src/cli.mjs seed-loadtest --auth-mode static-session --seed-d1 \
+  pnpm --filter @alook/benchmark exec tsx src/cli.mjs seed-loadtest --auth-mode static-session --seed-d1 \
   --wrangler-config ../web/wrangler.toml --base-url https://staging.alook.ai --users 300
 
 # Run the default 300-user channel broadcast scenario (298 WS subscribers + 2 Playwright probes)
 LOADTEST_SESSION_SEED="..." STAGING_BETTER_AUTH_SECRET="..." \
-  node src/cli.mjs load --auth-mode static-session --scenario channel-broadcast-300 \
+  pnpm --filter @alook/benchmark exec tsx src/cli.mjs load --auth-mode static-session --scenario channel-broadcast-300 \
   --base-url https://staging.alook.ai --users 300 --duration-sec 60 --rate-per-sec 1 --browser-probes 2 \
   --out-dir artifacts/staging-300
 ```

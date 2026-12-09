@@ -2,14 +2,18 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
-import { resolve, dirname } from 'node:path'
+import { BUSINESS_SCHEMA_VERSION } from '@alook/shared/business-schema-version'
+import {
+  COMMUNITY_BROWSER_EVENT_BATCH_TYPE as SHARED_BATCH_TYPE,
+  COMMUNITY_CONTRACT_VERSION as SHARED_CONTRACT_VERSION,
+  communityBrowserEventBatchType as sharedBatchTypeForContract,
+} from '@alook/shared/community-contract'
 import { prepareFixture, messageEvents, connectReceiver } from '../src/client.mjs'
 import {
+  COMMUNITY_BROWSER_EVENT_BATCH_TYPE,
   COMMUNITY_CONTRACT_VERSION,
-  COMMUNITY_WS_EVENT_BATCH_PREFIX,
   COMMUNITY_WS_EVENT_BATCH_TYPE,
+  communityBrowserEventBatchType,
 } from '../src/community-contract.mjs'
 
 function sendWsText(socket, payload) {
@@ -43,21 +47,13 @@ function decodeWsClientText(buffer) {
   return payload.toString('utf8')
 }
 
-test('COMMUNITY_CONTRACT_VERSION and batch prefix stay aligned with shared contract sources', async () => {
-  const sharedDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../shared/src')
-  const versionSource = await readFile(resolve(sharedDir, 'business-schema-version.ts'), 'utf8')
-  const versionMatch = /BUSINESS_SCHEMA_VERSION\s*=\s*(\d+)/.exec(versionSource)
-  assert.ok(versionMatch, 'Expected BUSINESS_SCHEMA_VERSION numeric constant in src/shared/src/business-schema-version.ts')
-  const sharedVersion = Number(versionMatch[1])
-
-  const bundleSource = await readFile(resolve(sharedDir, 'community/ws-bundle.ts'), 'utf8')
-  const prefixMatch = /COMMUNITY_BROWSER_EVENT_BATCH_TYPE\s*=\s*["']([^"']+)["']/.exec(bundleSource)
-  assert.ok(prefixMatch, 'Expected COMMUNITY_BROWSER_EVENT_BATCH_TYPE string constant in src/shared/src/community/ws-bundle.ts')
-  const sharedBatchPrefix = prefixMatch[1]
-
-  assert.equal(COMMUNITY_CONTRACT_VERSION, sharedVersion)
-  assert.equal(COMMUNITY_WS_EVENT_BATCH_PREFIX, sharedBatchPrefix)
-  assert.equal(COMMUNITY_WS_EVENT_BATCH_TYPE, `${sharedBatchPrefix}.v${sharedVersion}`)
+test('benchmark community contract reuses @alook/shared protocol constants directly', () => {
+  assert.equal(COMMUNITY_CONTRACT_VERSION, BUSINESS_SCHEMA_VERSION)
+  assert.equal(COMMUNITY_CONTRACT_VERSION, SHARED_CONTRACT_VERSION)
+  assert.equal(COMMUNITY_BROWSER_EVENT_BATCH_TYPE, SHARED_BATCH_TYPE)
+  assert.equal(communityBrowserEventBatchType, sharedBatchTypeForContract)
+  assert.equal(COMMUNITY_WS_EVENT_BATCH_TYPE, sharedBatchTypeForContract(BUSINESS_SCHEMA_VERSION))
+  assert.equal(COMMUNITY_WS_EVENT_BATCH_TYPE, `${SHARED_BATCH_TYPE}.v${BUSINESS_SCHEMA_VERSION}`)
 })
 
 test('messageEvents parses versioned community:events.batch.vN frames and rejects unversioned/mismatched batch types', () => {
