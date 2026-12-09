@@ -191,6 +191,7 @@ export function useForwardPicker({
 
     for (const dirServer of directory.directory) {
       for (const dirChannel of dirServer.channels) {
+        if (dirChannel.type === "forum") continue
         if (seenChannelIds.has(dirChannel.id)) continue
         seenChannelIds.add(dirChannel.id)
         const server = serversById.get(dirServer.id)

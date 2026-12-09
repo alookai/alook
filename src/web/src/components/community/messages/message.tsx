@@ -553,7 +553,7 @@ function useMessageRowView({
                     }
                   />
                 )}
-                {m.forwarded && <ForwardedMessageCard card={m.forwarded} />}
+                {m.forwarded && <ForwardedMessageCard card={m.forwarded} readOnly={readOnly} />}
               </>
             )}
 

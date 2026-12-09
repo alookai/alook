@@ -163,33 +163,45 @@
 }
 
 /* Category labels: exact mid-century seafoam teal eyebrow ("HEY, SPONSOR.") */
-.theme [data-slot="channel-category-header"] {
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  font-weight: 700;
+.theme [data-slot="channel-category-header"],
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-slot="channel-category-header"] {
+  font-family: var(--font-mono) !important;
+  font-size: 0.6875rem !important;
+  font-weight: 700 !important;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--shipmas-teal);
+  color: var(--shipmas-teal) !important;
+}
+
+.theme [data-slot="channel-category-header"] svg,
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-slot="channel-category-header"] svg {
+  color: var(--shipmas-teal) !important;
 }
 
 /* Channel rows: active channel = iconic "SHIP YOUR APP." Cream Sticker + Vermilion Hard Shadow */
-.theme [data-channel-tree-row] {
-  border-radius: 3px;
+.theme [data-channel-tree-row],
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-channel-tree-row] {
+  border-radius: 3px !important;
   border: 2px solid transparent;
   transition: transform 120ms ease, background-color 120ms ease, box-shadow 120ms ease, color 120ms ease;
 }
 
-.theme [data-channel-tree-row][data-active="true"] {
-  background: var(--shipmas-cream);
-  color: var(--shipmas-ink);
+.theme [data-channel-tree-row][data-active="true"],
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-channel-tree-row][data-active="true"][class~="bg-sidebar-accent"] {
+  background: var(--shipmas-cream) !important;
+  background-color: var(--shipmas-cream) !important;
+  background-image: none !important;
+  color: var(--shipmas-ink) !important;
   border-color: var(--shipmas-ink);
-  box-shadow: 3px 3px 0 var(--shipmas-vermilion);
+  box-shadow: 3px 3px 0 var(--shipmas-vermilion) !important;
   font-weight: 700;
 }
 
 .theme [data-channel-tree-row][data-active="true"] svg,
-.theme [data-channel-tree-row][data-active="true"] span {
-  color: var(--shipmas-ink);
+.theme [data-channel-tree-row][data-active="true"] span,
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-channel-tree-row][data-active="true"][class~="bg-sidebar-accent"] svg,
+.theme[data-server-theme="shipmas"] [data-alook="channel-sidebar"] [data-channel-tree-row][data-active="true"][class~="bg-sidebar-accent"] span {
+  color: var(--shipmas-ink) !important;
   opacity: 1;
 }
 

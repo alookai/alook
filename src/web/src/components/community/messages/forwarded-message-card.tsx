@@ -6,8 +6,16 @@ import { ChevronDown, File, ImageIcon } from "@/components/icons/lucide"
 import type { ForwardedMessageEmbed, ForwardedMessageItem } from "@alook/shared"
 import { Avatar } from "@/components/community/community-avatar"
 import { Card, CardContent, CardFooter } from "@/components/ui/card"
+import { useChannelRefTarget } from "@/hooks/community/use-channel-ref-target"
+import { useOptionalCommunityDbRegistry } from "@/lib/community-db/projections"
+import {
+  navigateToChannelRefTarget,
+  parseChannelRefDestination,
+} from "@/lib/community/messages/channel-ref"
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
+import { useCommunityStore, useUiHandlers } from "@/stores/community"
+import { useMessagePaneNavigation } from "./message-pane-navigation"
 
 const COLLAPSED_ITEM_LIMIT = 2
 
@@ -28,6 +36,43 @@ function sourceContextLabel(card: ForwardedMessageEmbed): string {
   if (card.sourceKind === "group_dm") return "Group Chat"
   if (card.sourceKind === "thread") return "Thread"
   return "Channel"
+}
+
+function ConnectedForwardedSourceLink({
+  sourceRef,
+  label,
+}: {
+  sourceRef: string
+  label: string
+}) {
+  const currentChannelId = useCommunityStore((s) => s.currentChannelId)
+  const ui = useUiHandlers()
+  const paneNav = useMessagePaneNavigation()
+  const resolution = useChannelRefTarget(sourceRef)
+  const { target, state, messageSeq } = resolution
+  const canJump = state === "ready" && target !== null
+
+  if (!canJump) {
+    return <span className="min-w-0 truncate">{label}</span>
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        const current = resolution.currentTarget()
+        if (!current) return
+        if (messageSeq !== undefined && paneNav && paneNav.channelId === current.channel.id) {
+          paneNav.jumpToSeq(messageSeq)
+          return
+        }
+        navigateToChannelRefTarget(current, messageSeq, ui, currentChannelId)
+      }}
+      className="min-w-0 cursor-pointer truncate font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      {label}
+    </button>
+  )
 }
 
 function ForwardedAttachmentChips({ item }: { item: ForwardedMessageItem }) {
@@ -107,14 +152,17 @@ function BundleForwardedItem({ item }: { item: ForwardedMessageItem }) {
 
 export function ForwardedMessageCard({
   card,
+  readOnly = false,
   onOpenSourceRef,
   className,
 }: {
   card: ForwardedMessageEmbed
+  readOnly?: boolean
   onOpenSourceRef?: (ref: string) => void
   className?: string
 }) {
   const [expanded, setExpanded] = useState(false)
+  const hasCommunityDb = useOptionalCommunityDbRegistry() !== null
   const isBundle = card.items.length > 1
   const canCollapse = card.items.length > COLLAPSED_ITEM_LIMIT
   const visibleItems = canCollapse && !expanded
@@ -122,7 +170,14 @@ export function ForwardedMessageCard({
     : card.items
   const hiddenCount = card.items.length - COLLAPSED_ITEM_LIMIT
   const sourceLabel = sourceContextLabel(card)
-  const canOpenSource = Boolean(card.sourceRef && onOpenSourceRef)
+  const canOpenViaCallback = Boolean(!readOnly && card.sourceRef && onOpenSourceRef)
+  const canOpenViaRouter = Boolean(
+    !readOnly
+      && !onOpenSourceRef
+      && hasCommunityDb
+      && card.sourceRef
+      && parseChannelRefDestination(card.sourceRef) !== null,
+  )
 
   return (
     <Card
@@ -172,7 +227,7 @@ export function ForwardedMessageCard({
           {isBundle ? `Forwarded · ${card.items.length} messages` : "Forwarded"}
         </span>
         <span aria-hidden className="shrink-0 opacity-50">·</span>
-        {canOpenSource ? (
+        {canOpenViaCallback ? (
           <button
             type="button"
             onClick={() => onOpenSourceRef?.(card.sourceRef!)}
@@ -180,6 +235,8 @@ export function ForwardedMessageCard({
           >
             {sourceLabel}
           </button>
+        ) : canOpenViaRouter && card.sourceRef ? (
+          <ConnectedForwardedSourceLink sourceRef={card.sourceRef} label={sourceLabel} />
         ) : (
           <span className="min-w-0 truncate">{sourceLabel}</span>
         )}

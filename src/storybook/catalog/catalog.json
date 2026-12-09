@@ -3732,6 +3732,7 @@
       "application": "Web",
       "candidates": [
         "BundleForwardedItem",
+        "ConnectedForwardedSourceLink",
         "ForwardedAttachmentChips",
         "ForwardedMessageCard",
         "Icon",

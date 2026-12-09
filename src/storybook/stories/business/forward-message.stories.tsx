@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import type { Meta, StoryObj } from "@storybook/nextjs-vite"
 import type { ForwardedMessageEmbed } from "@alook/shared"
 import shipmas from "@/components/brand/shipmas.module.css"
-import { DEFAULT_THEME_PACK_BODY_CLASS } from "@/lib/theme/pack-registry-runtime"
 import { Button } from "@/components/ui/button"
 import { DmHeader } from "@/components/community/channels/dm/dm-header"
 import { DmSidebar } from "@/components/community/channels/dm/dm-sidebar"
@@ -404,13 +403,6 @@ function PinnedDmSidebarShowcase() {
 function ShipmasSidebarShowcase() {
   const [activeChannel, setActiveChannel] = useState("ch-general")
   const tree = useChannelTree(SHIPMAS_CATEGORIES)
-  useEffect(() => {
-    const hadDefault = document.body.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)
-    if (hadDefault) document.body.classList.remove(DEFAULT_THEME_PACK_BODY_CLASS)
-    return () => {
-      if (hadDefault) document.body.classList.add(DEFAULT_THEME_PACK_BODY_CLASS)
-    }
-  }, [])
   return (
     <AccountFixtures>
       <div
