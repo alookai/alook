@@ -297,7 +297,12 @@ describe("server permissions system contract matrix (real SQLite)", () => {
           return async (statements: any) => {
             if (!raced) {
               raced = true
-              await queries.communityMember.removeMemberAndOwnerBots(fixture.db, "sm_admin", "s1", "u_admin", [])
+              await new Promise<void>((resolve) => {
+                setTimeout(() => {
+                  fixture.sqlite.exec("DELETE FROM community_server_member WHERE server_id = 's1' AND user_id = 'u_admin'")
+                  resolve()
+                }, 0)
+              })
             }
             return originalBatch(statements)
           }
