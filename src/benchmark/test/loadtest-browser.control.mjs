@@ -6,6 +6,7 @@ import os from 'node:os'
 import { join } from 'node:path'
 import { runLoadtest } from '../src/loadtest/runner.mjs'
 import { buildStaticSessionAccounts } from '../src/loadtest/static-session.mjs'
+import { COMMUNITY_CONTRACT_VERSION, COMMUNITY_WS_EVENT_BATCH_TYPE } from '../src/community-contract.mjs'
 
 function sendWsText(socket, payload) {
   if (socket.destroyed) return
@@ -77,11 +78,11 @@ const server = http.createServer(async (req, res) => {
     (async () => {
       const auth = await (await fetch('/api/ws/token')).json()
       const ws = new WebSocket('ws://' + location.host + '/api/ws/user?userId=' + encodeURIComponent(auth.userId))
-      ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: auth.token })))
+      ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: auth.token, communityContract: ${COMMUNITY_CONTRACT_VERSION} })))
       ws.addEventListener('message', event => {
         if (event.data === 'pong') return
         const frame = JSON.parse(event.data)
-        const events = frame.type === 'community:events.batch' ? frame.events : [frame]
+        const events = frame.type === ${JSON.stringify(COMMUNITY_WS_EVENT_BATCH_TYPE)} ? frame.events : [frame]
         for (const item of events) {
           if (item.type === 'community:message.create' && item.channelId === ${JSON.stringify(channelId)}) {
             const row = document.createElement('div')
@@ -137,7 +138,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && url.pathname === `/api/community/channels/${channelId}/messages`) {
     const body = await readJson(req)
     const message = { id: `m_${nextMsg++}`, clientNonce: body.nonce, content: body.content }
-    const batch = { type: 'community:events.batch', events: [{ type: 'community:message.create', channelId, message }] }
+    const batch = { type: COMMUNITY_WS_EVENT_BATCH_TYPE, events: [{ type: 'community:message.create', channelId, message }] }
     for (const c of activeSockets) if (c.authed) sendWsText(c.socket, batch)
     res.statusCode = 201
     res.end(JSON.stringify({ message }))
@@ -159,9 +160,12 @@ server.on('upgrade', (req, socket) => {
     if (text === 'ping') { sendWsText(socket, 'pong'); return }
     try {
       const frame = JSON.parse(text)
-      if (frame.type === 'auth' && usersByToken.has(frame.token)) {
+      if (frame.type === 'auth' && frame.communityContract === COMMUNITY_CONTRACT_VERSION && usersByToken.has(frame.token)) {
         client.authed = true
-        sendWsText(socket, { type: 'auth.ok' })
+        sendWsText(socket, { type: 'auth.ok', communityContract: COMMUNITY_CONTRACT_VERSION })
+      } else if (frame.type === 'auth') {
+        sendWsText(socket, { type: 'auth.error', error: 'Unsupported community contract', communityContract: COMMUNITY_CONTRACT_VERSION })
+        socket.end()
       }
     } catch {}
   })

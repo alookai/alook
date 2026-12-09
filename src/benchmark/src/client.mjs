@@ -1,4 +1,11 @@
-import { assertCommunityContractVersion, readChannelEnvelope, readAccessMembers, fixtureErrorCode } from "./community-contract.mjs"
+import {
+  COMMUNITY_CONTRACT_VERSION,
+  COMMUNITY_WS_EVENT_BATCH_TYPE,
+  assertCommunityContractVersion,
+  readChannelEnvelope,
+  readAccessMembers,
+  fixtureErrorCode,
+} from "./community-contract.mjs"
 import { setTimeout as sleep } from 'node:timers/promises'
 import { randomUUID } from 'node:crypto'
 
@@ -75,12 +82,14 @@ export async function prepareFixture(config, create = false) {
 }
 
 export function messageEvents(frame) {
-  const events = frame.type === 'community:events.batch' ? frame.events : [frame]
+  const events = frame?.type === COMMUNITY_WS_EVENT_BATCH_TYPE ? frame.events : [frame]
   if (!Array.isArray(events)) return []
   return events.filter(event => event?.type === 'community:message.create' && typeof event.message?.id === 'string')
 }
 
 export async function connectReceiver(config, account, index, onMessage) {
+  const communityContract = config.communityContractVersion ?? COMMUNITY_CONTRACT_VERSION
+  assertCommunityContractVersion(communityContract)
   const auth = await checked(config, account, '/api/ws/token')
   if (auth.userId !== account.userId) throw new Error('WS fixture identity mismatch')
   const url = config.wsUrl ?? `${config.baseUrl.replace(/^http/, 'ws')}/api/ws/user`
@@ -91,21 +100,49 @@ export async function connectReceiver(config, account, index, onMessage) {
   let closed = false
   let protocolErrors = 0
   const handshake = new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => { reject(new Error('WS auth timeout')); socket.close() }, config.timeoutMs)
-    socket.addEventListener('open', () => socket.send(JSON.stringify({ type: 'auth', token: auth.token })))
+    let settled = false
+    const fail = error => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeout)
+      reject(error)
+    }
+    const timeout = setTimeout(() => { fail(new Error('WS auth timeout')); socket.close() }, config.timeoutMs)
+    socket.addEventListener('open', () => socket.send(JSON.stringify({ type: 'auth', token: auth.token, communityContract })))
     socket.addEventListener('message', event => {
       const at = performance.now()
       if (event.data === 'pong') return
       if (typeof event.data !== 'string') { protocolErrors++; return }
       let frame
       try { frame = JSON.parse(event.data) } catch { protocolErrors++; return }
-      if (frame.type === 'auth.ok') { ready = true; clearTimeout(timeout); resolve(); return }
+      if (frame.type === 'auth.ok') {
+        if (!settled) {
+          ready = true
+          settled = true
+          clearTimeout(timeout)
+          resolve()
+        }
+        return
+      }
+      if (frame.type === 'auth.error') {
+        const detail = typeof frame.error === 'string' && frame.error.trim() ? frame.error.trim() : 'authentication rejected'
+        const contractInfo = typeof frame.communityContract === 'number' ? ` (server communityContract=${frame.communityContract})` : ''
+        fail(new Error(`WS auth.error: ${detail}${contractInfo}`))
+        return
+      }
       if (!ready) return
       for (const message of messageEvents(frame)) onMessage({ receiver: index, messageId: message.message.id,
         channelId: message.channelId, clientNonce: message.message.clientNonce, at, frameBytes: Buffer.byteLength(event.data) })
     })
-    socket.addEventListener('error', () => { if (!ready) { clearTimeout(timeout); reject(new Error('WS connection failed')) } })
-    socket.addEventListener('close', () => { closed = true; clearTimeout(timeout); if (!ready) reject(new Error('WS closed before authentication')) })
+    socket.addEventListener('error', () => { if (!ready) fail(new Error('WS connection failed')) })
+    socket.addEventListener('close', event => {
+      closed = true
+      if (!ready) {
+        const code = typeof event?.code === 'number' ? event.code : 'unknown'
+        const reason = typeof event?.reason === 'string' && event.reason.trim() ? `: ${event.reason.trim()}` : ''
+        fail(new Error(`WS closed before authentication (code ${code}${reason})`))
+      }
+    })
   })
   try { await handshake } catch (error) { socket.close(); throw error }
   const heartbeat = setInterval(() => { if (socket.readyState === WebSocket.OPEN) socket.send('ping') }, 20000)

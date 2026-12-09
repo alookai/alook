@@ -6,6 +6,21 @@ import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import { join } from 'node:path'
 import { runBenchmark } from '../src/runner.mjs'
+import { COMMUNITY_CONTRACT_VERSION, COMMUNITY_WS_EVENT_BATCH_TYPE } from '../src/community-contract.mjs'
+
+function decodeWsClientText(buffer) {
+  if (buffer.length < 2) return null
+  const masked = (buffer[1] & 0x80) !== 0
+  let length = buffer[1] & 0x7f
+  let offset = 2
+  if (length === 126) { length = buffer.readUInt16BE(2); offset = 4 }
+  const maskOffset = offset
+  if (masked) offset += 4
+  if (buffer.length < offset + length) return null
+  const payload = Buffer.alloc(length)
+  for (let i = 0; i < length; i++) payload[i] = masked ? buffer[offset + i] ^ buffer[maskOffset + (i % 4)] : buffer[offset + i]
+  return payload.toString('utf8')
+}
 
 function frame(socket, object) {
   const data = Buffer.from(JSON.stringify(object))
@@ -32,7 +47,7 @@ test('real HTTP/WS control keeps pre-ACK delivery, nonce correlation, late dupli
       const sent = JSON.parse(body)
       const message = { id: `m${messages.length}`, clientNonce: sent.nonce, content: sent.content }
       messages.unshift(message)
-      const batch = { type: 'community:events.batch', events: [{ type: 'community:message.create', channelId: 'c', message }] }
+      const batch = { type: COMMUNITY_WS_EVENT_BATCH_TYPE, events: [{ type: 'community:message.create', channelId: 'c', message }] }
       for (const socket of sockets) frame(socket, batch)
       setTimeout(() => { for (const socket of sockets) if (!socket.destroyed) frame(socket, batch) }, 40)
       await new Promise(resolve => setTimeout(resolve, 100))
@@ -44,7 +59,12 @@ test('real HTTP/WS control keeps pre-ACK delivery, nonce correlation, late dupli
     assert.equal(new URL(request.url, 'http://local').searchParams.get('userId'), 'receiver')
     const accept = createHash('sha1').update(request.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
     socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
-    socket.once('data', () => frame(socket, { type: 'auth.ok' }))
+    socket.once('data', chunk => {
+      const authFrame = JSON.parse(decodeWsClientText(chunk))
+      assert.equal(authFrame.type, 'auth')
+      assert.equal(authFrame.communityContract, COMMUNITY_CONTRACT_VERSION)
+      frame(socket, { type: 'auth.ok', communityContract: COMMUNITY_CONTRACT_VERSION })
+    })
     sockets.push(socket)
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))

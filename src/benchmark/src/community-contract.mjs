@@ -1,7 +1,9 @@
 export const COMMUNITY_CONTRACT_VERSION = 11
+export const COMMUNITY_WS_EVENT_BATCH_PREFIX = 'community:events.batch'
+export const COMMUNITY_WS_EVENT_BATCH_TYPE = `${COMMUNITY_WS_EVENT_BATCH_PREFIX}.v${COMMUNITY_CONTRACT_VERSION}`
 
 export function assertCommunityContractVersion(version) {
-  if (version !== COMMUNITY_CONTRACT_VERSION) throw new Error('communityContractVersion must explicitly be 11')
+  if (version !== COMMUNITY_CONTRACT_VERSION) throw new Error(`communityContractVersion must explicitly be ${COMMUNITY_CONTRACT_VERSION}`)
 }
 
 export function readChannelEnvelope(value, channelId, version) {

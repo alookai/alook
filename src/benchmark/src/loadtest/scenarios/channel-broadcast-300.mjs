@@ -166,7 +166,10 @@ export const channelBroadcast300Scenario = {
     const connectedWs = wsConnectResults.filter(item => item.ok)
     const wsConnectFailed = wsConnectResults.length - connectedWs.length
     if (connectedWs.length === 0) {
-      throw new Error(`Zero WS subscribers connected (0/${wsAccounts.length})`)
+      const sampleError = wsConnectResults.find(item => !item.ok && item.error)?.error
+      throw new Error(
+        `Zero WS subscribers connected (0/${wsAccounts.length})${sampleError ? `: ${sampleError}` : ''}`,
+      )
     }
 
     let browserPool = null
