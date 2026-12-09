@@ -434,7 +434,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     faqs: [
       {
         question: "Can I still use Grok if I choose Alook?",
-        answer: "Yes. Alook has a native `grok` driver for xAI’s local Grok Build CLI, plus step-by-step guides for pairing Grok with Codex and Claude Code.",
+        answer: "Yes. Alook has a native grok driver for xAI’s local Grok Build CLI, plus step-by-step guides for pairing Grok with Codex and Claude Code.",
       },
       {
         question: "What is the biggest difference between Alook and Grok Bot?",

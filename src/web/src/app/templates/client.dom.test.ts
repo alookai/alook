@@ -2,6 +2,7 @@ import { createElement, type ReactNode } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { render } from "@/test/react-dom-harness"
 import { TemplatesClient } from "./client"
+import { TEMPLATES, TEMPLATE_CATEGORIES } from "@/lib/templates"
 import { devopsMonitor } from "@/lib/templates/presets/devops-monitor"
 
 vi.mock("@/lib/analytics", () => ({
@@ -48,6 +49,17 @@ describe("TemplatesClient heading outline", () => {
     expect(levels).toEqual([1, 2, 3])
     for (let index = 1; index < levels.length; index++) {
       expect(levels[index]! - levels[index - 1]!).toBeLessThanOrEqual(1)
+    }
+  })
+
+  it("renders concise action-first descriptions without boilerplate prefixes across all templates", () => {
+    render(createElement(TemplatesClient, {
+      templates: TEMPLATES,
+      categories: TEMPLATE_CATEGORIES,
+    }))
+    for (const template of TEMPLATES) {
+      expect(template.description).not.toMatch(/^Use the Alook\b/i)
+      expect(template.description.length).toBeLessThanOrEqual(120)
     }
   })
 })

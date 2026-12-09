@@ -214,8 +214,8 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
                   {page.rows.map((row) => (
                     <tr key={row.factor}>
                       <td className={styles.factorCell}>{row.factor}</td>
-                      <td className={styles.alookCol}>{row.alook}</td>
-                      <td className={styles.competitorCell}>{row.competitor}</td>
+                      <td className={styles.alookCol} data-label="Alook">{row.alook}</td>
+                      <td className={styles.competitorCell} data-label={page.competitorName}>{row.competitor}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -3,7 +3,7 @@ import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
 You cannot let an AI coding agent debug inside a customer's Slack Connect channel without risking leaked logs, yet manually relaying `#vip-acme` questions back to engineering leaves VIP threads stalling for hours. Wire Slack Event Subscriptions to an Alook support bot so customer questions wake your support and coding bots privately inside Alook. They inspect your local repo, verify the exact answer or ship a fix, and post your approved response straight back into the Slack thread with zero internal discussion exposed.
 
-Alook **Triggers** give Slack a verified HTTPS endpoint using Slack's Signing Secret, avoiding public tunnels to your laptop and queueing events for up to 24 hours if your machine is offline. Your support and coding bots run locally with your real repo and Slack Bot token inside a private Alook channel, keeping all code inspection and bot handoffs out of the customer's workspace. External Slack messages arrive marked as untrusted data to block prompt injection, and every outgoing reply waits for your explicit approval before posting back to Slack.
+Alook **Triggers** give Slack a verified HTTPS endpoint using Slack's Signing Secret, avoiding public tunnels to your laptop and queueing events for up to 24 hours if your machine is offline. Your support and coding bots run locally with your real repo while Alook holds the Slack Trigger credentials, keeping all code inspection and bot handoffs out of the customer's workspace. External Slack messages arrive marked as untrusted data to block prompt injection, and every outgoing reply waits for your explicit approval before posting back to Slack.
 
 ## Watch the loop: customer Slack thread to local code check and verified Slack reply
 
@@ -138,7 +138,7 @@ A customer in `#vip-acme` hits signature failures on unicode emoji payloads; **M
 
 ## Set up your Slack-to-Alook support loop in 3 steps
 
-Connect the machine with your repo and Slack Bot token on **Machines**, create **Milo** (support) and **Atlas** (coding) in **My Bots**, and add both to `/vip-support`. Paste Slack's Signing Secret into Alook first so Slack's automatic URL verification passes right away:
+Connect the machine with your repo on **Machines**, create **Milo** (support) and **Atlas** (coding) in **My Bots**, and add both to `/vip-support`. Create a Slack Trigger on **Milo**, save your Slack Signing Secret and Bot User OAuth Token (`xoxb-...`) in the trigger setup, and paste the generated Trigger link into Slack Event Subscriptions so URL verification passes right away:
 
 <TriggerSetupDemo
   provider="slack"
@@ -146,14 +146,15 @@ Connect the machine with your repo and Slack Bot token on **Machines**, create *
   triggerName="vip-slack-threads"
   sampleUrl="https://alook.ai/api/webhooks/bot/trk_9sL4kP2mV8wQ3xN"
   sampleSecret="8f4a2e19c0d7b63a5f1e9c2b4a7d8012"
-  externalMenuPath="Slack App · Basic Information → Signing Secret, then Event Subscriptions"
+  externalMenuPath="Slack App · Basic Information, OAuth & Permissions, then Event Subscriptions"
   externalFields={[
     { label: "Signing Secret", value: "8f4a2e19c0d7b63a5f1e9c2b4a7d8012", mono: true },
+    { label: "Bot User OAuth Token", value: "xoxb-... (from OAuth & Permissions)", mono: true },
     { label: "Request URL", value: "https://alook.ai/api/webhooks/bot/trk_9sL4kP2mV8wQ3xN", mono: true },
   ]}
-  externalEvents={["app_mention", "message.channels", "message.groups"]}
+  externalEvents={["app_mention", "message.im"]}
   externalSubmitLabel="Save Changes"
-  connectedSummary="Slack Signing Secret saved and URL challenge verified. Ready to handle threads privately."
+  connectedSummary="Slack Signing Secret and Bot User OAuth Token saved, and URL challenge verified. Ready to handle threads privately."
 />
 
-Start by subscribing to `app_mention` in one pilot Slack Connect channel while keeping every external reply behind human approval in `/vip-support`. Need email support covered alongside Slack Connect? Pair this with our [Resend inbound support loop](/usecases/resend-inbound-email-support-loop) so both channels share the same local engineering bots.
+Start by subscribing to `app_mention` and `message.im` in one pilot Slack Connect workspace while keeping every external reply behind human approval in `/vip-support`. Need email support covered alongside Slack Connect? Pair this with our [Resend inbound support loop](/usecases/resend-inbound-email-support-loop) so both channels share the same local engineering bots.

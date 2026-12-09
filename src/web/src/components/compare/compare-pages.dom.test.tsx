@@ -42,6 +42,12 @@ describe("Compare marketing pages", () => {
 
     const table = screen.getByRole("table")
     expect(within(table).getAllByRole("row")).toHaveLength(page.rows.length + 1)
+    const bodyRows = within(table).getAllByRole("row").slice(1)
+    for (const row of bodyRows) {
+      const cells = within(row).getAllByRole("cell")
+      expect(cells[1]).toHaveAttribute("data-label", "Alook")
+      expect(cells[2]).toHaveAttribute("data-label", page.competitorName)
+    }
 
     for (const slug of page.featuredAgentSlugs) {
       expect(container.querySelector(`a[href="/agents/${slug}"]`)).not.toBeNull()
@@ -51,5 +57,13 @@ describe("Compare marketing pages", () => {
     expect(schema).toContain('"WebPage"')
     expect(schema).toContain('"FAQPage"')
     expect(schema).toContain('"BreadcrumbList"')
+  })
+
+  it("renders zero raw Markdown backticks across all comparison pages", () => {
+    for (const page of COMPARE_PAGES) {
+      const { container, unmount } = render(<CompareDetailView page={page} />)
+      expect(container.textContent ?? "").not.toContain("`")
+      unmount()
+    }
   })
 })

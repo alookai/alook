@@ -67,3 +67,16 @@ it("closes mobile navigation with Escape and restores its disclosure focus", () 
   expect(menu.open).toBe(false);
   expect(summary).toHaveFocus();
 });
+
+it("renders all five sticky subpage navigation links with compact mobile layout classes", () => {
+  render(<MarketingNav isLoggedIn={false} sticky currentPath="/pricing" ariaLabel="Site navigation" />);
+  const labels = ["Use Cases", "Download", "Pricing", "Blog", "Contact"];
+  const links = labels.map((label) => screen.getByRole("link", { name: label }));
+  const row = links[0]!.parentElement!;
+
+  expect(row).toHaveClass("max-sm:justify-between", "max-sm:gap-0");
+  for (const link of links) {
+    expect(link).toHaveClass("max-sm:px-1.5");
+  }
+  expect(screen.getByRole("link", { name: "Pricing" })).toHaveAttribute("aria-current", "page");
+});
