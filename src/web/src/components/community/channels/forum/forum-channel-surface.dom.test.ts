@@ -296,4 +296,41 @@ describe("ForumChannelSurface ownership", () => {
     }))
     view.unmount()
   })
+
+  it("calls post.onCreated before onOpenPost and skips both when view retires before resolution", async () => {
+    const order: string[] = []
+    const onOpenPost = vi.fn((threadId: string) => { order.push(`onOpenPost:${threadId}`) })
+    const props = surfaceProps({ onOpenPost })
+    act(() => { render(React.createElement(ForumChannelSurface, props)) })
+    const forumProps = mockedForumSurface.mock.calls.at(-1)![0]
+
+    await forumProps.onCreatePost?.({
+      nonce: "nonce_order",
+      name: "Ordered post",
+      content: "Body",
+      onCreated: () => { order.push("onCreated") },
+    })
+    expect(order).toEqual(["onCreated", "onOpenPost:post_new"])
+
+    order.length = 0
+    onOpenPost.mockClear()
+    const controller = new AbortController()
+    let retired = false
+    const assertActive = Object.assign(() => {
+      if (retired) throw new Error("stale view")
+    }, { signal: controller.signal })
+    mocks.createForumThread.mockImplementationOnce(async () => {
+      retired = true
+      return { threadId: "post_stale" }
+    })
+    await expect(forumProps.onCreatePost?.({
+      nonce: "nonce_stale",
+      name: "Stale post",
+      content: "Body",
+      assertActive,
+      onCreated: () => { order.push("onCreated") },
+    })).rejects.toThrow("stale view")
+    expect(order).toEqual([])
+    expect(onOpenPost).not.toHaveBeenCalled()
+  })
 })
