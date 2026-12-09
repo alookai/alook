@@ -7,6 +7,9 @@ import { runBenchmark } from './runner.mjs'
 import { summarize, markdown } from './report.mjs'
 import { compareReports, comparisonMarkdown } from './compare.mjs'
 import { generateAdapter } from './adapter.mjs'
+import { seedLoadtest } from './loadtest/seed.mjs'
+import { runLoadtest } from './loadtest/runner.mjs'
+import { parseLoadtestFlags, SEED_FLAG_SPEC, LOAD_FLAG_SPEC } from './loadtest/cli-args.mjs'
 
 async function main(args) {
   const [command, path, third] = args
@@ -76,8 +79,29 @@ async function main(args) {
     await writeFile(`${path}/summary.json`, JSON.stringify(report, null, 2))
     await writeFile(`${path}/summary.md`, (isBrowser ? browserMarkdown : markdown)(report))
     console.log(JSON.stringify({ db: report.db.status, calls: report.db.executionCalls, completed: report.db.completedRequests, expected: report.db.expectedRequests }))
+  } else if (command === 'seed-loadtest') {
+    const options = parseLoadtestFlags(args.slice(1), SEED_FLAG_SPEC)
+    const summary = await seedLoadtest(options)
+    console.log(JSON.stringify(summary))
+  } else if (command === 'load') {
+    const options = parseLoadtestFlags(args.slice(1), LOAD_FLAG_SPEC)
+    const { report, outDir } = await runLoadtest(options)
+    console.log(JSON.stringify({
+      runId: report.runId,
+      scenario: report.scenario.id,
+      outDir,
+      httpSucceeded: report.http.succeeded,
+      httpFailed: report.http.failed,
+      httpP95Ms: report.http.ackMs.p95,
+      wsConnected: report.ws.connectedSubscribers,
+      wsDeliveryRate: report.ws.deliveryRate,
+      wsP95Ms: report.ws.receiveMs.p95,
+      wsDrops: report.ws.unexpectedDrops,
+      browserConnected: report.browser.connectedProbes,
+      browserVisibleP95Ms: report.browser.visibleMs.p95,
+    }))
   } else {
-    console.log('Usage: node src/cli.mjs run CONFIG | calibrate CONFIG | compare BASE_ARTIFACT_DIR HEAD_ARTIFACT_DIR | setup CONFIG | accounts LOCAL_URL FIXTURE_FILE [COUNT] | adapter TARGET_ENTRY OUTPUT | report ARTIFACT_DIR [WORKER_LOG_JSONL]')
+    console.log('Usage: node src/cli.mjs run CONFIG | calibrate CONFIG | compare BASE_ARTIFACT_DIR HEAD_ARTIFACT_DIR | setup CONFIG | accounts LOCAL_URL FIXTURE_FILE [COUNT] | adapter TARGET_ENTRY OUTPUT | report ARTIFACT_DIR [WORKER_LOG_JSONL] | seed-loadtest [OPTIONS] | load [OPTIONS]')
     if (command && command !== 'help' && command !== '--help') process.exitCode = 1
   }
 }

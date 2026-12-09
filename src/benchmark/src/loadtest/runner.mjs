@@ -1,0 +1,105 @@
+import os from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { writeFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { prepareRunDirectory } from '../run-directory.mjs'
+import {
+  DEFAULT_LOADTEST_BASE_URL,
+  DEFAULT_LOADTEST_CHANNEL_NAME,
+  DEFAULT_LOADTEST_EMAIL_DOMAIN,
+  DEFAULT_LOADTEST_EMAIL_PREFIX,
+  DEFAULT_LOADTEST_SERVER_NAME,
+  assertAllowedLoadtestTarget,
+  assertLoadtestPassword,
+} from './auth.mjs'
+import { resolveLoadScenario } from './scenarios/index.mjs'
+import { summarizeLoadtest, loadtestMarkdown } from './report.mjs'
+
+export async function runLoadtest(rawOptions = {}, suppliedScenario) {
+  const scenario = suppliedScenario ?? resolveLoadScenario(rawOptions.scenario ?? 'channel-broadcast-300')
+  const baseUrlInput = rawOptions.baseUrl ?? process.env.LOADTEST_BASE_URL ?? DEFAULT_LOADTEST_BASE_URL
+  const { baseUrl, wsUrl } = assertAllowedLoadtestTarget(baseUrlInput, rawOptions.wsUrl)
+  const password = assertLoadtestPassword(rawOptions.password ?? process.env.LOADTEST_PASSWORD)
+
+  const config = {
+    ...scenario.defaults,
+    ...Object.fromEntries(Object.entries(rawOptions).filter(([, value]) => value !== undefined)),
+    scenario: scenario.id,
+    baseUrl,
+    wsUrl,
+    serverName: rawOptions.serverName ?? process.env.LOADTEST_SERVER_NAME ?? DEFAULT_LOADTEST_SERVER_NAME,
+    channelName: rawOptions.channelName ?? process.env.LOADTEST_CHANNEL_NAME ?? DEFAULT_LOADTEST_CHANNEL_NAME,
+    emailPrefix: rawOptions.emailPrefix ?? process.env.LOADTEST_EMAIL_PREFIX ?? DEFAULT_LOADTEST_EMAIL_PREFIX,
+    emailDomain: rawOptions.emailDomain ?? process.env.LOADTEST_EMAIL_DOMAIN ?? DEFAULT_LOADTEST_EMAIL_DOMAIN,
+    seedIfMissing: Boolean(rawOptions.seedIfMissing),
+  }
+  delete config.password
+
+  scenario.validate(config)
+
+  const runId = randomUUID()
+  const outDir = resolve(rawOptions.outDir ?? `artifacts/loadtest-${scenario.id}-${runId.slice(0, 8)}`)
+  await prepareRunDirectory(outDir)
+
+  const startedAt = new Date().toISOString()
+  const outcome = await scenario.run({ config, password, runId, outDir })
+  const finishedAt = new Date().toISOString()
+
+  const metadata = {
+    kind: 'staging-loadtest',
+    schemaVersion: 1,
+    runId,
+    startedAt,
+    finishedAt,
+    elapsedMs: outcome.elapsedMs,
+    scenario: {
+      id: scenario.id,
+      version: scenario.version,
+      description: scenario.description,
+    },
+    config: {
+      baseUrl: config.baseUrl,
+      wsUrl: config.wsUrl,
+      serverId: outcome.serverId,
+      serverName: config.serverName,
+      channelId: outcome.channelId,
+      channelName: config.channelName,
+      users: config.users,
+      durationSec: config.durationSec,
+      ratePerSec: config.ratePerSec,
+      browserProbes: config.browserProbes,
+      payloadBytes: config.payloadBytes,
+      drainMs: config.drainMs,
+      timeoutMs: config.timeoutMs,
+      seedIfMissing: config.seedIfMissing,
+    },
+    runner: {
+      node: process.version,
+      platform: process.platform,
+      arch: process.arch,
+      cpus: os.cpus().length,
+      browser: outcome.browserVersion,
+    },
+    setup: outcome.setup,
+  }
+
+  const report = summarizeLoadtest({
+    metadata,
+    messages: outcome.messages,
+    wsSummary: outcome.wsSummary,
+    browserSummary: outcome.browserSummary,
+  })
+
+  const messageLines = outcome.messages.map(({ ws, browser, ...rest }) => JSON.stringify({
+    ...rest,
+    ws: { delivered: ws.delivered, dropped: ws.dropped, duplicates: ws.duplicates, late: ws.late, receiveMs: ws.receiveMs },
+    browser: { delivered: browser.delivered, dropped: browser.dropped, visibleMs: browser.visibleMs, nextFrameMs: browser.nextFrameMs, wsReceiveMs: browser.wsReceiveMs },
+  })).join('\n')
+
+  await writeFile(`${outDir}/metadata.json`, JSON.stringify(metadata, null, 2) + '\n')
+  await writeFile(`${outDir}/messages.jsonl`, messageLines ? `${messageLines}\n` : '')
+  await writeFile(`${outDir}/summary.json`, JSON.stringify(report, null, 2) + '\n')
+  await writeFile(`${outDir}/summary.md`, loadtestMarkdown(report))
+
+  return { report, outDir }
+}

@@ -141,3 +141,32 @@ The probe control verifies trusted input, replacement of an optimistic node befo
 References: [Playwright routing/cache](https://playwright.dev/docs/api/class-browsercontext#browser-context-route), [High Resolution Time](https://www.w3.org/TR/hr-time-3/), [D1 metadata](https://developers.cloudflare.com/d1/worker-api/return-object/).
 
 Message cases must explicitly set `communityContractVersion: 11`; only the current Community protocol is supported. A missing or different version fails before fixture preparation. Configuration and case identity record this value, and results from different protocols must not be merged. Control cases do not require the field. Fixture APIs use the current channel envelope and `relation=access`; real-page sends retain the page's own protocol requests. Historical results are not rewritten.
+
+## Staging load testing
+
+The self-contained load runner targets `https://staging.alook.ai` (or local loopback for control tests) and hard-refuses production `alook.ai`. Every run signs in fresh using `LOADTEST_PASSWORD` from the environment and writes no cookies, passwords, or tokens to disk.
+
+```sh
+cd src/benchmark
+npm ci
+npx playwright install chromium
+
+# Idempotently create/reuse accounts, server, channel, and memberships
+LOADTEST_PASSWORD="..." node src/cli.mjs seed-loadtest \
+  --base-url https://staging.alook.ai \
+  --users 300
+
+# Run the default 300-user channel broadcast scenario (298 WS subscribers + 2 Playwright probes)
+LOADTEST_PASSWORD="..." node src/cli.mjs load \
+  --scenario channel-broadcast-300 \
+  --base-url https://staging.alook.ai \
+  --users 300 \
+  --duration-sec 60 \
+  --rate-per-sec 1 \
+  --browser-probes 2 \
+  --out-dir artifacts/staging-300
+```
+
+Pass `--seed-if-missing` to `load` to run `seed-loadtest` before fresh logins. Scenarios are registered in `src/loadtest/scenarios/index.mjs`; add new load scenarios by registering another module with `{ id, version, description, defaults, validate, run }`.
+
+In GitHub Actions, run `.github/workflows/staging-loadtest.yml` via `workflow_dispatch` (gated by the `staging-loadtest` environment and a global concurrency lock).
