@@ -25,6 +25,11 @@ import { useConversationActivity } from "@/contexts/view-activity"
 import { ConversationSurface } from "./conversation-surface"
 import { useConversationFollowingBots } from "./channel-following-bots"
 import { buildMessageListProps } from "./build-message-list-props"
+import {
+  ChannelReadOnlyBadge,
+  ChannelReadOnlyBanner,
+  PRIVATE_CHANNEL_LEAVE_DESCRIPTION,
+} from "./channel-read-only"
 import type { MessageHeaderTitleState } from "./message-header"
 
 export function TextChannelSurface({
@@ -39,6 +44,8 @@ export function TextChannelSurface({
   anchorSeq = null,
   onNavigateParent,
   isPrivate,
+  isReadOnly = false,
+  canPost = true,
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
@@ -67,6 +74,8 @@ export function TextChannelSurface({
   anchorSeq?: number | null
   onNavigateParent?: () => void
   isPrivate?: boolean
+  isReadOnly?: boolean
+  canPost?: boolean
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
@@ -112,7 +121,8 @@ export function TextChannelSurface({
   const togglePanel = (panel: Exclude<RightPanel, null>) => {
     setRightPanel((current) => current === panel ? null : panel)
   }
-  const inputActive = routeActive && feed.navigationBlocked === false
+  const canWrite = !isReadOnly || canPost
+  const inputActive = routeActive && feed.navigationBlocked === false && canWrite
   const insertQuote = useCallback((quote: ComposerQuoteInput) => {
     mentionInsertion.composerRef.current?.insertQuote(quote)
   }, [mentionInsertion.composerRef])
@@ -158,6 +168,8 @@ export function TextChannelSurface({
               onSetNotifLevel={onSetNotificationLevel}
               mobileBack={onNavigateParent}
               isPrivate={isPrivate}
+              badge={isReadOnly ? <ChannelReadOnlyBadge /> : undefined}
+              leaveDescription={isPrivate ? PRIVATE_CHANNEL_LEAVE_DESCRIPTION : undefined}
               showLeave={canShowLeaveChannel}
               onLeave={onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent?.() } : undefined}
             />
@@ -192,10 +204,10 @@ export function TextChannelSurface({
           footerProps={{
             "data-onboarding-target": "channel-composer",
             "data-testid": tid.channelComposerShell,
-            inert: !inputActive,
+            inert: canWrite ? !inputActive : undefined,
           }}
           inputActive={inputActive}
-          footer={(
+          footer={canWrite ? (
             <Composer
               ref={mentionInsertion.composerRef}
               channel={channelName}
@@ -213,6 +225,8 @@ export function TextChannelSurface({
               deferEditorMount={breakpoint === "mobile" || embedded || secondary}
               draftKey={`${serverId}/${channelId}`}
             />
+          ) : (
+            <ChannelReadOnlyBanner />
           )}
           sidePanel={(
             <CommunityPanel
@@ -249,7 +263,7 @@ export function TextChannelSurface({
                 pinnedIds={controller.pinnedIds}
                 onOpenProfile={onOpenProfile}
                 resolveUserName={resolveUserName}
-                onReply={controller.onSheetReply}
+                onReply={canWrite ? controller.onSheetReply : undefined}
                 canManagePins={canManagePins}
                 onOpenPinned={() => setRightPanel("pinned")}
               />

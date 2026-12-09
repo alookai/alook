@@ -1,4 +1,11 @@
-import type { ChannelType, CommunityRole, ServerRailEntry } from "@alook/shared"
+import type {
+  ChannelPostingPolicy,
+  ChannelType,
+  CommunityRole,
+  ServerDefaultNotificationLevel,
+  ServerPolicyScope,
+  ServerRailEntry,
+} from "@alook/shared"
 
 export type EntityKind = "text" | "forum" | "thread"
 
@@ -22,6 +29,10 @@ export type NavigationServer = {
   role?: CommunityRole
   memberId?: string
   icon?: string | null
+  invitePolicy?: ServerPolicyScope
+  privateChannelCreatePolicy?: ServerPolicyScope
+  defaultNotificationLevel?: ServerDefaultNotificationLevel
+  theme?: string | null
 }
 
 export type FolderServer = {
@@ -48,6 +59,7 @@ export type NavigationChannel = {
   type?: ChannelType
   tags?: string[]
   creatorId?: string | null
+  postingPolicy?: ChannelPostingPolicy
   // Optimistic placeholder row — non-interactive until the create resolves.
   pending?: boolean
 }
@@ -73,6 +85,10 @@ export type ServerDetail = {
   icon: string | null
   official?: boolean
   ownerId: string
+  invitePolicy?: ServerPolicyScope
+  privateChannelCreatePolicy?: ServerPolicyScope
+  defaultNotificationLevel?: ServerDefaultNotificationLevel
+  theme?: string | null
   categories: Category[]
   /** Canonical unread ownership for participating children of forum channels. */
   forumUnreadState?: ForumUnreadState

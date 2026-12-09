@@ -33,6 +33,7 @@ export type AddableCandidate = {
   userId: string
   name: string | null
   avatar: string
+  disabledReason?: string
 }
 
 const ADD_MEMBER_ROW_ESTIMATE = 58
@@ -54,10 +55,14 @@ export const AddMemberRow = memo(function AddMemberRow({
   disabled?: boolean
   onAdd: (userId: string) => void
 }) {
+  const restricted = Boolean(candidate.disabledReason)
   return (
     <div
       data-slot="people-picker-row"
-      className="flex items-center gap-3.5 rounded-xl px-3 py-2.5 transition-colors hover:bg-accent/40"
+      data-disabled={restricted || undefined}
+      className={restricted
+        ? "flex items-center gap-3.5 rounded-xl bg-muted/35 px-3 py-2.5 text-muted-foreground"
+        : "flex items-center gap-3.5 rounded-xl px-3 py-2.5 transition-colors hover:bg-accent/40"}
     >
       <Avatar
         label={candidate.avatar || candidate.name || ""}
@@ -67,8 +72,13 @@ export const AddMemberRow = memo(function AddMemberRow({
       />
       <div className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em]">
         {displayName(candidate)}
+        {candidate.disabledReason && (
+          <span className="block truncate text-xs font-normal tracking-normal text-muted-foreground">
+            {candidate.disabledReason}
+          </span>
+        )}
       </div>
-      <Button size="sm" disabled={adding || disabled} onClick={() => onAdd(candidate.userId)}>
+      <Button size="sm" disabled={adding || disabled || restricted} onClick={() => onAdd(candidate.userId)}>
         {adding ? <Loader2 className="size-4 animate-spin" /> : "Add"}
       </Button>
     </div>
@@ -158,7 +168,7 @@ export function AddMembersDialog({
     const { candidates: currentCandidates, actionable, command: currentCommand, key: currentKey, source: currentSource } = latestRef.current
     if (actionable === false) return
     const candidate = currentCandidates.find((row) => row.userId === userId)
-    if (!candidate) return
+    if (!candidate || candidate.disabledReason) return
     const assert = currentSource.capture()
     const existingAttempts = client.getMutationCache().findAll({ mutationKey: currentKey })
     if (existingAttempts.some((mutation) => { const intent = mutation.state.variables as Intent | undefined; return intent?.userId === userId && intent.assert.signal === assert.signal && (mutation.state.status === "pending" || mutation.state.status === "success") })) return

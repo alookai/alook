@@ -25,6 +25,7 @@ type ForumSurfaceProps = {
   members: Member[]
   mentionCandidates?: ComposerProps["mentionCandidates"]
   onOpenPost: (id: string) => void
+  readOnly?: boolean
   onCreatePost?: (post: NewForumThread) => Promise<void>
   onEditPostTags?: (post: ForumThread, tags: string[]) => Promise<void> | void
   canEditPostTags?: (post: ForumThread) => boolean | undefined

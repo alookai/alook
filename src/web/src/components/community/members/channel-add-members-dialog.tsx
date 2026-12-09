@@ -25,6 +25,7 @@ export function ChannelAddMembersDialog({
     userId: m.userId,
     name: m.name ?? null,
     avatar: m.avatar,
+    disabledReason: m.addRestrictedReason === "owner_not_in_channel" ? "Owner not in channel" : undefined,
   }))
 
   return (

@@ -1530,6 +1530,16 @@
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
   },
+  "src/web/src/components/community/settings/server-settings-trust.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-product-compositions--user-and-server-settings",
+        "region": "ServerSettings Trust tab (Access, Alerts, and Owner segmented switch tabs)."
+      }
+    ],
+    "reason": "The authored story mounts ServerSettings with the Trust tab composition; interactive policy updates and ownership transfer require live runtime evidence."
+  },
   "src/web/src/components/community/settings/server-settings.tsx": {
     "kind": "composition",
     "examples": [
@@ -1809,6 +1819,16 @@
       }
     ],
     "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+  },
+  "src/web/src/components/community/channels/channel-read-only.tsx": {
+    "kind": "composition",
+    "examples": [
+      {
+        "story": "web-business-shell-details--channel-frame",
+        "region": "Read-only channel header badge and composer replacement banner rendered inside text, thread, and forum channel frames."
+      }
+    ],
+    "reason": "Rendered inside real ChannelHeader and ConversationSurface channel frames when a channel postingPolicy is admins_only."
   },
   "src/web/src/components/community/channels/channel-icon.tsx": {
     "kind": "composition",

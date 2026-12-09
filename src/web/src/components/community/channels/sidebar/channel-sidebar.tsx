@@ -8,7 +8,7 @@ import { OfficialServerBadge } from "../../official-server-badge"
 import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { channelHref } from "@/lib/community/navigation/community-route"
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type ComponentProps, type MouseEvent } from "react"
-import { Link2, Settings, Users, Bell, ChevronDown, UserPlus, Plus, LogOut } from "@/components/icons/lucide";
+import { Link2, Settings, Users, Bell, ChevronDown, UserPlus, Plus, LogOut, Shield } from "@/components/icons/lucide";
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
 import { ChannelDndScope, ChannelDropContainer, useChannelDragActive } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from "@/components/ui/context-menu"
@@ -27,7 +27,7 @@ import { InviteDialog } from "../../social/invite-dialog"
 import { ChannelAddMembersDialog } from "../../members/channel-add-members-dialog"
 import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { SettingsSection } from "@/components/community/settings/settings-types"
-import type { ChannelType } from "@alook/shared"
+import type { ChannelPostingPolicy, ChannelType } from "@alook/shared"
 import { tid } from "@/lib/community/testids"
 import type { ForumSidebarThread } from "@/hooks/community/use-forum-sidebar-threads"
 import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
@@ -70,7 +70,7 @@ type SidebarVirtualEntry =
 
 type Dialog =
   | { kind: "create-channel"; categoryId: string }
-  | { kind: "edit-channel"; id: string; categoryId: string; name: string; type: ChannelType }
+  | { kind: "edit-channel"; id: string; categoryId: string; name: string; type: ChannelType; postingPolicy?: ChannelPostingPolicy }
   | { kind: "create-category" }
   | { kind: "category-settings"; categoryId: string }
   | { kind: "manage-members"; channelId: string; channelName: string }
@@ -90,6 +90,8 @@ export type ChannelSidebarProps = {
   onOpenNotifications?: () => void
   onLeaveServer?: () => void
   isAdmin?: boolean
+  canInvite?: boolean
+  canCreatePrivateChannel?: boolean
   reorderPending?: boolean
   currentUserId?: string
   onBlockedCreate?: () => void
@@ -100,7 +102,7 @@ export type ChannelSidebarProps = {
   onDeleteChannel?: (channelId: string) => void
   onDeleteCategory?: (categoryId: string) => void
   onUpdateCategory?: (categoryId: string, opts: { name?: string }) => void
-  onRenameChannel?: (channelId: string, name: string) => void
+  onRenameChannel?: (channelId: string, name: string, opts?: { postingPolicy?: ChannelPostingPolicy }) => void
   onReorderCategories?: (categoryIds: string[]) => void
   onReorderChannels?: (channelIds: string[], move?: ChannelCategoryMove) => void
   serverId?: string
@@ -113,7 +115,7 @@ export type ChannelSidebarProps = {
 
 function ChannelSidebarContent({
   tree, serverName, official, activeChannel, setActiveChannel, noHeader, onOpenSettings, onOpenNotifications, onLeaveServer,
-  isAdmin = true, reorderPending = false, currentUserId, onBlockedCreate, mutedChannels, serverMuted,
+  isAdmin = true, canInvite = true, canCreatePrivateChannel = true, reorderPending = false, currentUserId, onBlockedCreate, mutedChannels, serverMuted,
   onCreateChannel, onCreateCategory, onDeleteChannel, onDeleteCategory,
   onUpdateCategory, onRenameChannel, onReorderCategories, onReorderChannels,
   serverId, invitePopoverOpen, onInvitePopoverOpenChange,
@@ -161,10 +163,10 @@ function ChannelSidebarContent({
 
   // Who may create a channel where:
   //   - uncategorized (empty categoryId) / public category → admins only
-  //   - private category → any member (they own the channel + its roster)
+  //   - private category → governed by server privateChannelCreatePolicy
   const canCreateInCategory = useCallback(
-    (categoryId: string) => Boolean(onCreateChannel) && (catPrivate[categoryId] ? true : isAdmin),
-    [catPrivate, isAdmin, onCreateChannel],
+    (categoryId: string) => Boolean(onCreateChannel) && (catPrivate[categoryId] ? canCreatePrivateChannel : isAdmin),
+    [canCreatePrivateChannel, catPrivate, isAdmin, onCreateChannel],
   )
   const requestCreateChannel = useCallback((categoryId: string) => {
     if (!canCreateInCategory(categoryId)) { onBlockedCreate?.(); return }
@@ -177,7 +179,14 @@ function ChannelSidebarContent({
   }, [onCreateChannel, setActiveChannel])
 
   const handleEditChannel = useCallback((ch: NavigationChannel, categoryId = "") => {
-    setDialog({ kind: "edit-channel", id: ch.id, categoryId, name: ch.name, type: ch.type ?? "text" })
+    setDialog({
+      kind: "edit-channel",
+      id: ch.id,
+      categoryId,
+      name: ch.name,
+      type: ch.type ?? "text",
+      postingPolicy: ch.postingPolicy,
+    })
   }, [setDialog])
   const handleRequestDeleteChannel = useCallback((ch: NavigationChannel) => {
     setDialog({ kind: "delete-channel", channelId: ch.id, channelName: ch.name })
@@ -497,6 +506,9 @@ function ChannelSidebarContent({
                   <>
                     {onOpenNotifications && <DropdownMenuSeparator />}
                     <DropdownMenuItem onClick={() => onOpenSettings("overview")} data-testid={tid.serverSettingsOpen}><Settings className="size-4" /> Overview</DropdownMenuItem>
+                    {isAdmin && (
+                      <DropdownMenuItem onClick={() => onOpenSettings("trust")}><Shield className="size-4" /> Trust</DropdownMenuItem>
+                    )}
                     <DropdownMenuItem onClick={() => onOpenSettings("members")}><Users className="size-4" /> Members</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => onOpenSettings("invites")}><Link2 className="size-4" /> Invites</DropdownMenuItem>
                   </>
@@ -523,7 +535,7 @@ function ChannelSidebarContent({
               </DropdownMenuContent>
             )}
           </DropdownMenu>
-          {serverId && (
+          {serverId && canInvite && (
             <div className="ml-auto shrink-0">
               <IconButton variant="ghost" size="icon"
                 onClick={() => onInvitePopoverOpenChange?.(true)}
@@ -580,9 +592,12 @@ function ChannelSidebarContent({
       {dialog?.kind === "edit-channel" && (
         <CreateChannelDialog
           category={catNames[dialog.categoryId] ?? ""}
-          initial={{ name: dialog.name, type: dialog.type }}
+          initial={{ name: dialog.name, type: dialog.type, postingPolicy: dialog.postingPolicy }}
+          canEditPostingPolicy={isAdmin}
           onClose={() => setDialog(null)}
-          onCreate={({ name }) => { onRenameChannel?.(dialog.id, name) }}
+          onCreate={({ name, postingPolicy }) => {
+            onRenameChannel?.(dialog.id, name, postingPolicy ? { postingPolicy } : undefined)
+          }}
         />
       )}
       {dialog?.kind === "create-category" && (

@@ -255,6 +255,7 @@ vi.mock("@/hooks/community/mutations", async () => {
       },
     }),
     useUpdateServer: mutation,
+    useTransferServerOwnership: mutation,
     useUploadServerIcon: mutation,
     useSetServerNotifLevel: mutation,
     useSetMemberRole: mutation,

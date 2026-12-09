@@ -36,7 +36,11 @@ export type ChannelMember = CommunityUserCore & Pick<CommunityMemberRelation, "u
   addedAt?: string
 }
 
-type AddableMember = Pick<ChannelMember, "userId" | "avatar" | "avatarVersion"> & { [Field in "name" | "discriminator"]: ChannelMember[Field] | null }
+type AddableMember = Pick<ChannelMember, "userId" | "avatar" | "avatarVersion"> & {
+  [Field in "name" | "discriminator"]: ChannelMember[Field] | null
+} & {
+  addRestrictedReason?: "owner_not_in_channel"
+}
 
 function isChannelMembersQuery(query: Query) {
   const key = query.queryKey
@@ -279,7 +283,11 @@ async function fetchAddableMembersPage(
   return {
     serverId,
     relation: "access",
-    members: data.members.map(({ id, userId }) => ({ id, userId })),
+    members: data.members.map(({ id, userId, addRestrictedReason }) => ({
+      id,
+      userId,
+      ...(addRestrictedReason ? { addRestrictedReason } : {}),
+    })),
     ...(hasMore ? { hasMore: true, cursor: data.cursor! } : {}),
     observed: true,
     ...(auxiliaryReadEpoch ? { auxiliaryReadEpoch } : {}),
@@ -626,7 +634,14 @@ export function useAddableMembers(serverId: string | null | undefined, channelId
       const member = membershipByUserId.get(identity.userId)
       if (present.has(identity.userId) || member?.memberId !== identity.id || !profileProjection.resourceProfiles.has(identity.userId)) return []
       const profile = readCommunityProfile(profiles.get(identity.userId), identity.userId)
-      return [{ userId: identity.userId, name: member.nickname ?? profile.name, discriminator: profile.discriminator, avatar: profile.avatar, avatarVersion: profile.avatarVersion }]
+      return [{
+        userId: identity.userId,
+        name: member.nickname ?? profile.name,
+        discriminator: profile.discriminator,
+        avatar: profile.avatar,
+        avatarVersion: profile.avatarVersion,
+        ...(identity.addRestrictedReason ? { addRestrictedReason: identity.addRestrictedReason } : {}),
+      }]
     })
   }, [ids, profiles, profileProjection.resourceProfiles, membershipByUserId, roster])
   const projections = useMemo(

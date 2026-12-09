@@ -14,6 +14,10 @@ import { CommunityPanel } from "@/components/community/shell/community-panel"
 import type { NewForumThread } from "@/components/community/channels/forum/create-forum-thread"
 import type { ComposerProps } from "@/components/community/messages/composer/composer"
 import { ForumSurface } from "@/components/community/channels/forum/forum-surface"
+import {
+  ChannelReadOnlyBadge,
+  PRIVATE_CHANNEL_LEAVE_DESCRIPTION,
+} from "../channel-read-only"
 import type { Member } from "@/lib/community/models/people"
 import type { MessageHeaderTitleState } from "../message-header"
 import {
@@ -31,6 +35,8 @@ export function ForumChannelSurface({
   viewerRole,
   onNavigateParent,
   isPrivate,
+  isReadOnly = false,
+  canPost = true,
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
@@ -54,6 +60,8 @@ export function ForumChannelSurface({
   viewerRole: Role | undefined
   onNavigateParent?: () => void
   isPrivate?: boolean
+  isReadOnly?: boolean
+  canPost?: boolean
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
@@ -126,6 +134,8 @@ export function ForumChannelSurface({
           mobileBack={onNavigateParent}
           tools={{ threads: false, pinned: false }}
           isPrivate={isPrivate}
+          badge={isReadOnly ? <ChannelReadOnlyBadge /> : undefined}
+          leaveDescription={isPrivate ? PRIVATE_CHANNEL_LEAVE_DESCRIPTION : undefined}
           showLeave={canShowLeaveChannel}
           onLeave={onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent?.() } : undefined}
         />
@@ -140,6 +150,7 @@ export function ForumChannelSurface({
             members={composerMembers}
             mentionCandidates={composerMentionCandidates}
             onOpenPost={onOpenPost}
+            readOnly={isReadOnly && !canPost}
             onCreatePost={createForumThread}
             canEditPostTags={(post) => post.authorId === viewer.id ? true : viewerRole === undefined ? undefined : canManage}
             savingTagsFor={updatePostTagsMut.isPending ? updatePostTagsMut.variables?.threadId ?? null : null}

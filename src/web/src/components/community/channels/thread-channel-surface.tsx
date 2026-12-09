@@ -27,6 +27,7 @@ import { ThreadPanelActions } from "@/components/community/channels/thread-panel
 import { ConversationSurface } from "./conversation-surface"
 import { useConversationFollowingBots } from "./channel-following-bots"
 import { buildMessageListProps } from "./build-message-list-props"
+import { ChannelReadOnlyBadge, ChannelReadOnlyBanner } from "./channel-read-only"
 import type { MessageHeaderTitleState } from "./message-header"
 import {
   formatQuoteSourceRef,
@@ -66,6 +67,8 @@ export function ThreadChannelSurface({
   canRenameThread,
   onNavigateParent,
   isPrivate,
+  isReadOnly = false,
+  canPost = true,
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
@@ -102,6 +105,8 @@ export function ThreadChannelSurface({
   canRenameThread: boolean
   onNavigateParent: () => void
   isPrivate?: boolean
+  isReadOnly?: boolean
+  canPost?: boolean
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
@@ -169,7 +174,8 @@ export function ThreadChannelSurface({
   })
   const displayName = channelName
   const routeActive = useConversationActivity()
-  const inputActive = routeActive && feed.navigationBlocked === false
+  const canWrite = !isReadOnly || canPost
+  const inputActive = routeActive && feed.navigationBlocked === false && canWrite
   const compactActions = !!splitActions && !layoutPending
   const followingBots = useConversationFollowingBots(channelId, {
     enabled: feed.navigationBlocked === false,
@@ -298,6 +304,7 @@ export function ThreadChannelSurface({
               tools={{ threads: false, ...(serverId === null ? { pinned: false } : {}) }}
               onRename={parentChannelId && !compactActions ? rename : undefined}
               isPrivate={isPrivate}
+              badge={isReadOnly ? <ChannelReadOnlyBadge /> : undefined}
               showLeave={!compactActions && canShowLeaveChannel}
               onLeave={!compactActions && onLeaveChannel ? async () => { await onLeaveChannel(); onNavigateParent() } : undefined}
               compactActions={compactActions}
@@ -342,10 +349,10 @@ export function ThreadChannelSurface({
           footerProps={{
             "data-onboarding-target": "channel-composer",
             "data-testid": tid.channelComposerShell,
-            inert: !inputActive,
+            inert: canWrite ? !inputActive : undefined,
           }}
           inputActive={inputActive}
-          footer={(
+          footer={canWrite ? (
             <Composer
               ref={mentionInsertion.composerRef}
               channel={displayName}
@@ -363,6 +370,8 @@ export function ThreadChannelSurface({
               deferEditorMount={breakpoint === "mobile"}
               draftKey={`${serverId ?? "dm"}/${channelId}`}
             />
+          ) : (
+            <ChannelReadOnlyBanner />
           )}
           sidePanel={(
             <CommunityPanel
@@ -400,7 +409,7 @@ export function ThreadChannelSurface({
                 pinnedIds={controller.pinnedIds}
                 onOpenProfile={onOpenProfile}
                 resolveUserName={resolveUserName}
-                onReply={controller.onSheetReply}
+                onReply={canWrite ? controller.onSheetReply : undefined}
                 canManagePins={canManagePins}
                 onOpenPinned={openPinned}
               />

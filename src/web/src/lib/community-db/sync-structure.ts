@@ -510,7 +510,18 @@ export function publishCommunityChannelPatch(
 export function publishCommunityServerFields(
   queryClient: QueryClient,
   serverId: string,
-  changes: Partial<Pick<ServerRow, "name" | "description" | "icon">>,
+  changes: Partial<Pick<
+    ServerRow,
+    | "name"
+    | "description"
+    | "icon"
+    | "ownerId"
+    | "isOwner"
+    | "invitePolicy"
+    | "privateChannelCreatePolicy"
+    | "defaultNotificationLevel"
+    | "theme"
+  >>,
   proof: CommunityFreshQueryProof,
 ) {
   return publishConfirmedFields(queryClient, "servers", serverId, changes, proof)
@@ -519,7 +530,7 @@ export function publishCommunityServerFields(
 export function publishCommunityChannelFields(
   queryClient: QueryClient,
   channelId: string,
-  changes: Partial<Pick<ChannelRow, "name" | "categoryId" | "position">>,
+  changes: Partial<Pick<ChannelRow, "name" | "categoryId" | "position" | "postingPolicy">>,
   proof: CommunityFreshQueryProof,
 ) {
   return publishConfirmedFields(queryClient, "channels", channelId, changes, proof)

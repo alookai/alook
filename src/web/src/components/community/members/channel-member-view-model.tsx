@@ -557,6 +557,7 @@ export function useChannelMemberViewModel({
       userId: member.userId,
       name: member.name ?? null,
       avatar: member.avatar,
+      disabledReason: member.addRestrictedReason === "owner_not_in_channel" ? "Owner not in channel" : undefined,
     }))
     return (
       <AddMembersDialog

@@ -6,20 +6,26 @@ import { useCallback, useEffect, useRef } from "react"
 import { toast } from "sonner"
 import type { ServerSettingsEditor } from "./server-settings-editor"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { Link2, Settings, Users, Trash2, X, Shield, Search, Camera, Hash } from "@/components/icons/lucide";
+import { Link2, Settings, Users, Trash2, X, Shield, Search, Camera, Hash, Bell, Bot, Lock } from "@/components/icons/lucide";
 import {
   canManageServerMember,
   NOTIF_LEVELS,
   notifLevelDisplay,
   ROLES,
+  USE_SERVER_DEFAULT,
   type CommunityRole as Role,
+  type ServerDefaultNotificationLevel,
+  type ServerPolicyScope,
 } from "@alook/shared"
 import { ConfirmDialog, UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
 import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
 import { IconButton } from "@/components/ui/icon-button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { FieldLabel } from "@/components/ui/field"
+import { Switch } from "@/components/ui/switch"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { Input } from "@/components/ui/input"
 import { AutoResizeTextarea } from "@/components/ui/auto-resize-textarea"
@@ -50,6 +56,8 @@ import {
 } from "@/hooks/community/use-notification-settings"
 import { toastApiError } from "@/lib/api/client"
 import { ServerSettingsChannels } from "./server-settings-channels"
+import { ServerSettingsTrust } from "./server-settings-trust"
+import { useServerMyPreferences, useUpdateServerMyPreferences } from "@/hooks/community/use-server-preferences"
 import { VirtualRows } from "../messages/list/virtual-cursor-list"
 
 const SETTABLE_ROLES: Role[] = ["admin", "member"]
@@ -61,6 +69,8 @@ function capitalize(s: string): string {
 export function ServerSettings({
   section, setSection, onClose, guardClose = true, serverId, serverName, serverIcon,
   isAdmin = false, isOwner = false, myRole, currentUserId,
+  invitePolicy, privateChannelCreatePolicy, defaultNotificationLevel,
+  savingPolicy = false, transferPending = false, onUpdatePolicies, onTransferOwnership,
   members, membersLoading, membersLoadingMore, membersHasMore, membersTotal, onLoadMoreMembers, onSearchMembers,
   membersKnown = true, membersFailed, membersRefreshing, onRetryMembers,
   onOpenProfile,
@@ -77,6 +87,17 @@ export function ServerSettings({
   isOwner?: boolean
   myRole?: Role
   currentUserId?: string
+  invitePolicy?: ServerPolicyScope
+  privateChannelCreatePolicy?: ServerPolicyScope
+  defaultNotificationLevel?: ServerDefaultNotificationLevel
+  savingPolicy?: boolean
+  transferPending?: boolean
+  onUpdatePolicies?: (patch: {
+    invitePolicy?: ServerPolicyScope
+    privateChannelCreatePolicy?: ServerPolicyScope
+    defaultNotificationLevel?: ServerDefaultNotificationLevel
+  }) => void
+  onTransferOwnership?: (targetUserId: string, targetName: string) => void
   members: Member[]
   membersLoading?: boolean
   membersKnown?: boolean
@@ -104,7 +125,7 @@ export function ServerSettings({
     disabled: !guardClose || editor.pending,
     onClose,
   })
-  const visibleSection = section === "channels" && !isAdmin ? "overview" : section
+  const visibleSection = (section === "channels" || section === "trust") && !isAdmin ? "overview" : section
   const actorRole: Role = myRole ?? (isOwner ? ROLES.OWNER : isAdmin ? ROLES.ADMIN : ROLES.MEMBER)
   const canDeleteServer = isOwner && Boolean(onDeleteServer)
 
@@ -117,6 +138,7 @@ export function ServerSettings({
 
   const nav: SettingsShellTab<SettingsSection>[] = [
     { value: "overview", label: "Overview", icon: Settings },
+    ...(isAdmin ? [{ value: "trust" as const, label: "Trust", icon: Shield }] : []),
     { value: "members", label: "Members", icon: Users },
     ...(isAdmin ? [{ value: "channels" as const, label: "Channels", icon: Hash }] : []),
     { value: "invites", label: "Invites", icon: Link2 },
@@ -143,6 +165,25 @@ export function ServerSettings({
         onClose={guardClose ? () => standaloneCloseGuard.requestClose() : onClose}
       >
         <SettingsShellPanel value="overview"><SettingsOverview key={serverId} serverId={serverId} serverIcon={serverIcon} onUploadIcon={onUploadIcon} editor={editor} captureSaveFeedback={captureSaveFeedback} onRequestDelete={canDeleteServer ? () => setConfirmDelete(true) : undefined} /></SettingsShellPanel>
+        {isAdmin && visibleSection === "trust" && (
+          <SettingsShellPanel value="trust">
+            <ServerSettingsTrust
+              key={serverId}
+              serverName={serverName}
+              isOwner={isOwner}
+              currentUserId={currentUserId}
+              invitePolicy={invitePolicy}
+              privateChannelCreatePolicy={privateChannelCreatePolicy}
+              defaultNotificationLevel={defaultNotificationLevel}
+              members={members}
+              onSearchMembers={onSearchMembers}
+              savingPolicy={savingPolicy}
+              transferPending={transferPending}
+              onUpdatePolicies={onUpdatePolicies}
+              onTransferOwnership={onTransferOwnership}
+            />
+          </SettingsShellPanel>
+        )}
         {isAdmin && section === "channels" && <SettingsShellPanel value="channels" fill><ServerSettingsChannels key={serverId} serverId={serverId} /></SettingsShellPanel>}
         <SettingsShellPanel value="members" className="h-full"><SettingsMembers members={members} myRole={actorRole} currentUserId={currentUserId} loading={membersLoading} known={membersKnown} failed={membersFailed} retrying={membersRefreshing} onRetry={onRetryMembers} loadingMore={membersLoadingMore} hasMore={membersHasMore} total={membersTotal} onLoadMore={onLoadMoreMembers} onSearch={onSearchMembers} onOpenProfile={onOpenProfile} onKickMember={onKickMember} onSetRole={onSetRole} /></SettingsShellPanel>
         <SettingsShellPanel value="invites" fill>{invitesFailed && invites.length === 0 ? <ConversationResolutionErrorFrame as="div" title="Could not load invites." retrying={invitesFetching} onRetry={() => { void retryInvites() }} /> : <>
@@ -431,57 +472,76 @@ function SettingsInvites({ invites, loading, onRevokeInvite, onCopyInvite }: {
 export function SettingsNotifications({
   serverId,
   level,
+  serverDefaultNotificationLevel,
+  hasServerOverride,
+  showBotPrivacy = false,
   onSetLevel,
   showDescription = true,
 }: {
   serverId: string
   level?: string
+  serverDefaultNotificationLevel?: ServerDefaultNotificationLevel
+  hasServerOverride?: boolean
+  showBotPrivacy?: boolean
   onSetLevel?: (l: string) => void
   showDescription?: boolean
 }) {
+  const [activeTab, setActiveTab] = useAtom(useCreateAtom<"notifications" | "bot-privacy">("notifications"))
   const { bots } = useBots()
   const [botId, setBotId] = useAtom(useCreateAtom<string | null>(null))
   const botSetting = useBotNotificationSetting(botId, { kind: "server", id: serverId })
   const setBotSetting = useSetBotNotificationSetting()
   const notificationView = useCommunityViewSource(`bot-server-notifications:${serverId}:${botId}`, Boolean(botId))
+  const showServerDefaultOption = !botId && serverDefaultNotificationLevel !== undefined
   const selectedLevel = botId
     ? botSetting.data === undefined ? "" : notifLevelDisplay((botSetting.data.level ?? "all") as "all" | "mentions" | "nothing")
-    : resolveServerNotificationDisplayLevel(level)
+    : showServerDefaultOption && !hasServerOverride
+      ? USE_SERVER_DEFAULT
+      : resolveServerNotificationDisplayLevel(level)
   const selectedBot = botId ? bots.find((bot) => bot.id === botId) ?? null : null
   const botDisplayName = selectedBot?.name ?? "This bot"
-  // Server-level dropdown = the three shared levels (no "Use Server Default"
-  // sentinel — that's channel-only). When a bot is selected, explain wake-up
-  // behavior in plain terms instead of human badge/alert copy.
-  const levels = NOTIF_LEVELS.map((l) => ({
-    value: l.display,
-    raw: l.value,
-    label: botId
-      ? l.value === "all"
-        ? "Respond to all messages"
-        : l.value === "mentions"
-          ? "Only when @mentioned (Recommended)"
-          : "Off"
-      : l.label,
-    hint: botId
-      ? l.value === "all"
-        ? `${botDisplayName} wakes up for every new message in this server`
-        : l.value === "mentions"
-          ? `${botDisplayName} only wakes up when someone mentions @${botDisplayName}`
-          : `${botDisplayName} won't wake up for messages in this server`
-      : l.value === "all"
-        ? "Alert for every new message on this server"
-        : l.value === "mentions"
-          ? "Only alert when someone mentions @you or replies"
-          : l.hint,
-  }))
-  const update = (display: string, raw: "all" | "mentions" | "nothing") => {
+  const serverDefaultLabel = serverDefaultNotificationLevel === "mentions" ? "Only @mentions" : "All messages"
+  const levels: Array<{ value: string; raw: "all" | "mentions" | "nothing" | null; label: string; hint: string }> = [
+    ...(showServerDefaultOption
+      ? [{
+          value: USE_SERVER_DEFAULT,
+          raw: null,
+          label: `Use server default (${serverDefaultLabel})`,
+          hint: "Follow this server's default notification setting automatically",
+        }]
+      : []),
+    ...NOTIF_LEVELS.map((l) => ({
+      value: l.display,
+      raw: l.value,
+      label: botId
+        ? l.value === "all"
+          ? "Respond to all messages"
+          : l.value === "mentions"
+            ? "Only when @mentioned (Recommended)"
+            : "Off"
+        : l.label,
+      hint: botId
+        ? l.value === "all"
+          ? `${botDisplayName} wakes up for every new message in this server`
+          : l.value === "mentions"
+            ? `${botDisplayName} only wakes up when someone mentions @${botDisplayName}`
+            : `${botDisplayName} won't wake up for messages in this server`
+        : l.value === "all"
+          ? "Alert for every new message on this server"
+          : l.value === "mentions"
+            ? "Only alert when someone mentions @you or replies"
+            : l.hint,
+    })),
+  ]
+  const update = (display: string, raw: "all" | "mentions" | "nothing" | null) => {
     if (!botId) return onSetLevel?.(display)
-    if (!botSetting.confirmed) return
+    if (!botSetting.confirmed || raw === null) return
     setBotSetting.mutate({ botId, scope: { kind: "server", id: serverId }, level: raw, assertActive: notificationView.capture() }, {
       onError: (error) => toastApiError(error, "Failed to update bot notifications"),
     })
   }
-  return (
+
+  const notificationsContent = (
     <div className="w-full space-y-2">
       {(showDescription || botId) && (
         <div className="mb-3 text-sm text-muted-foreground">
@@ -517,6 +577,138 @@ export function SettingsNotifications({
         </FieldLabel>
       ))}
       </RadioGroup>
+    </div>
+  )
+
+  if (!showBotPrivacy) return notificationsContent
+
+  return (
+    <Tabs
+      value={activeTab}
+      onValueChange={(value) => setActiveTab(value as "notifications" | "bot-privacy")}
+      className="w-full gap-4"
+    >
+      <TabsList className="grid w-full grid-cols-2 p-1 group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-9">
+        <TabsTrigger value="notifications" className="min-w-0 gap-1.5 text-xs sm:text-sm">
+          <Bell className="size-3.5 shrink-0" />
+          <span className="truncate">Notifications</span>
+        </TabsTrigger>
+        <TabsTrigger value="bot-privacy" data-testid={tid.serverBotPrivacyTab} className="min-w-0 gap-1.5 text-xs sm:text-sm">
+          <Bot className="size-3.5 shrink-0" />
+          <span className="truncate">Bot privacy</span>
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent value="notifications" className="outline-none">
+        {notificationsContent}
+      </TabsContent>
+      <TabsContent value="bot-privacy" className="outline-none">
+        <ServerBotPrivacyPanel serverId={serverId} />
+      </TabsContent>
+    </Tabs>
+  )
+}
+
+function ServerBotPrivacyPanel({ serverId }: { serverId: string }) {
+  const prefsQuery = useServerMyPreferences(serverId, true)
+  const updatePrefs = useUpdateServerMyPreferences()
+  const [confirmAutoJoinOpen, setConfirmAutoJoinOpen] = useAtom(useCreateAtom(false))
+
+  const allowWithoutOwner = prefsQuery.data?.allowBotInPrivateWithoutOwner ?? false
+  const unattendedChannels = prefsQuery.data?.unattendedPrivateChannels ?? []
+
+  const commitToggle = (nextValue: boolean) => {
+    updatePrefs.mutate(
+      { serverId, allowBotInPrivateWithoutOwner: nextValue },
+      {
+        onSuccess: (res) => {
+          if (!nextValue && res.joinedChannels.length > 0) {
+            toast(`Bot privacy updated — you joined ${res.joinedChannels.length} private ${res.joinedChannels.length === 1 ? "channel" : "channels"}.`)
+          } else {
+            toast("Bot privacy updated")
+          }
+        },
+        onError: (error) => toastApiError(error, "Failed to update bot privacy"),
+      },
+    )
+  }
+
+  const handleToggle = (checked: boolean) => {
+    if (!checked && unattendedChannels.length > 0) {
+      setConfirmAutoJoinOpen(true)
+      return
+    }
+    commitToggle(checked)
+  }
+
+  if (prefsQuery.isLoading && !prefsQuery.data) {
+    return (
+      <div className="space-y-3 py-1">
+        <Skeleton className="h-20 w-full rounded-xl" />
+        <Skeleton className="h-14 w-full rounded-xl" />
+      </div>
+    )
+  }
+
+  if (prefsQuery.isError && !prefsQuery.data) {
+    return (
+      <ConversationResolutionErrorFrame
+        as="div"
+        title="Could not load bot privacy settings."
+        retrying={prefsQuery.isFetching}
+        onRetry={() => { void prefsQuery.refetch() }}
+      />
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      <Card size="sm">
+        <CardContent className="flex items-start justify-between gap-4">
+          <div className="min-w-0 space-y-1">
+            <div className="text-sm font-medium text-foreground">
+              Let others add my bots to private channels I&apos;m not in
+            </div>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Off by default. When off, someone can only invite your bots into a private channel after you are already in it, and leaving removes your bots too.
+            </p>
+          </div>
+          <Switch
+            data-testid={tid.serverBotPrivacySwitch}
+            aria-label="Let others add my bots to private channels I'm not in"
+            checked={allowWithoutOwner}
+            disabled={updatePrefs.isPending}
+            onCheckedChange={handleToggle}
+            className="mt-0.5"
+          />
+        </CardContent>
+      </Card>
+
+      <Card size="sm" className="bg-muted/35">
+        <CardContent className="flex items-start gap-2.5 text-xs leading-relaxed text-muted-foreground">
+          <Lock className="mt-0.5 size-3.5 shrink-0" />
+          <span>
+            {allowWithoutOwner
+              ? unattendedChannels.length > 0
+                ? `Your bots are currently in ${unattendedChannels.length} private ${unattendedChannels.length === 1 ? "channel" : "channels"} without you. Turning this off will add you to those channels.`
+                : "Others in this server can invite your bots into private channels even if you are not a member."
+              : "Your bots only join private channels you belong to in this server."}
+          </span>
+        </CardContent>
+      </Card>
+
+      <ConfirmDialog
+        open={confirmAutoJoinOpen}
+        onOpenChange={setConfirmAutoJoinOpen}
+        title="Join private channels with your bots?"
+        description={
+          `Turning this off will add you to ${unattendedChannels.length} private ${unattendedChannels.length === 1 ? "channel" : "channels"} where your bots are already present: ${unattendedChannels.map((c) => `#${c.channelName} (${c.bots.map((b) => b.name).join(", ")})`).join(", ")}.`
+        }
+        confirmLabel="Turn off & join channels"
+        onConfirm={() => {
+          setConfirmAutoJoinOpen(false)
+          commitToggle(false)
+        }}
+      />
     </div>
   )
 }

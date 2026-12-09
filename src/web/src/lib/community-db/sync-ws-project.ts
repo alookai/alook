@@ -139,16 +139,20 @@ export function projectCommunityWsEventToDb(
         Object.keys(event.changes),
       )
       return
-    case "community:server.update":
+    case "community:server.update": {
+      const serverChanges = event.changes.ownerId !== undefined
+        ? { ...event.changes, isOwner: event.changes.ownerId === registry.accountId }
+        : event.changes
       patchRows(
         registry,
         "servers",
-        (row) => ({ ...row, ...event.changes }),
+        (row) => ({ ...row, ...serverChanges }),
         (row) => row.id === event.serverId,
         [event.serverId],
-        Object.keys(event.changes),
+        Object.keys(serverChanges),
       )
       return
+    }
     case "community:channel.create": {
       const existing = collectionRows(registry, "channels").find((row) => row.id === event.channel.id)
       const full = CommunityChannelResourceSchema.parse(event.channel)

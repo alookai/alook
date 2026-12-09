@@ -20,7 +20,7 @@ import { useChannelMemberViewModel } from "@/components/community/members/channe
 import { ServerMemberProvider } from "@/hooks/community/server-member-context"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { canManageServer, USE_SERVER_DEFAULT, type NotifLevel } from "@alook/shared"
+import { canManageServer, evaluateChannelCapability, USE_SERVER_DEFAULT, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
 import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
 import { resolveChannelDisplayName } from "@/lib/community/channels/channel-display-name"
 import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
@@ -512,6 +512,23 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
     onLeaveChannel,
   } = memberViewModel
 
+  const effectivePostingPolicy: ChannelPostingPolicy = isChildChannel
+    ? (routeModel.parent?.postingPolicy ?? channelInServer?.postingPolicy ?? "everyone")
+    : (channelInServer?.postingPolicy ?? "everyone")
+  const isReadOnlyChannel = effectivePostingPolicy === "admins_only"
+  const canPostInChannel = myRole === undefined
+    ? true
+    : evaluateChannelCapability(
+        { userId: currentUser.id, role: myRole },
+        isChildChannel ? "channel.reply_thread" : "channel.post",
+        {
+          isPrivate,
+          isCreator: false,
+          isChannelMember: true,
+          postingPolicy: effectivePostingPolicy,
+        },
+      )
+
   // `/`-autocomplete candidates for both Composer call sites below — single
   // server, so no directory hook needed here (see `me/[dmId]/page.tsx` for
   // the cross-server DM case).
@@ -685,6 +702,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
               canRenameThread={canManageServer(myRole)}
               onNavigateParent={navigateParent}
               isPrivate={isPrivate}
+              isReadOnly={isReadOnlyChannel}
+              canPost={canPostInChannel}
               canShowLeaveChannel={canShowLeaveChannel}
               onLeaveChannel={onLeaveChannel}
               notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -736,6 +755,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
           viewerRole={myRole}
           onNavigateParent={navigateServerRoot}
           isPrivate={isPrivate}
+          isReadOnly={isReadOnlyChannel}
+          canPost={canPostInChannel}
           canShowLeaveChannel={canShowLeaveChannel}
           onLeaveChannel={onLeaveChannel}
           notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -763,6 +784,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
         anchorSeq={currentAnchorSeq}
         onNavigateParent={navigateServerRoot}
         isPrivate={isPrivate}
+        isReadOnly={isReadOnlyChannel}
+        canPost={canPostInChannel}
         canShowLeaveChannel={canShowLeaveChannel}
         onLeaveChannel={onLeaveChannel}
         notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}

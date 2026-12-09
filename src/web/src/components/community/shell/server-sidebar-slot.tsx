@@ -50,7 +50,16 @@ import {
   type SettingsSection,
 } from "@/components/community/settings/settings-types"
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
-import { canManageServer, isServerOwner, notifLevelDisplay, type ChannelType } from "@alook/shared"
+import {
+  canManageServer,
+  evaluateServerCapability,
+  isServerOwner,
+  notifLevelDisplay,
+  type ChannelPostingPolicy,
+  type ChannelType,
+  type ServerDefaultNotificationLevel,
+  type ServerPolicyScope,
+} from "@alook/shared"
 import { useCurrentUser } from "@/contexts/community/current-user"
 import {
   useServer,
@@ -95,6 +104,7 @@ import {
   useReorderChannels,
   useDeleteServer,
   useUpdateServer,
+  useTransferServerOwnership,
   useUploadServerIcon,
   useSetServerNotifLevel,
   useSetMemberRole,
@@ -150,6 +160,26 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   const role = useViewerServerRole(serverId, currentUser.id)
   const isAdmin = routeCommitted && canManageServer(role)
   const isOwner = routeCommitted && isServerOwner(role)
+  const serverPolicy = useMemo(() => ({
+    invitePolicy: currentServer?.invitePolicy ?? "everyone",
+    privateChannelCreatePolicy: currentServer?.privateChannelCreatePolicy ?? "everyone",
+  }), [currentServer?.invitePolicy, currentServer?.privateChannelCreatePolicy])
+  const canInvite = useMemo(() => {
+    if (role === undefined) return true
+    return evaluateServerCapability(
+      { userId: currentUser.id, role },
+      "server.create_invite",
+      { policy: serverPolicy },
+    )
+  }, [currentUser.id, role, serverPolicy])
+  const canCreatePrivateChannel = useMemo(() => {
+    if (role === undefined) return true
+    return evaluateServerCapability(
+      { userId: currentUser.id, role },
+      "server.create_private_channel",
+      { policy: serverPolicy },
+    )
+  }, [currentUser.id, role, serverPolicy])
   usePresence(routeCommitted && currentServer ? serverId : null)
   const notifs = useNotificationSettings(false)
   const notifLevel = resolveServerNotificationDisplayLevel(notifs.server[serverId])
@@ -236,6 +266,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     onError: (error, { isUiCurrent }) => { if (isUiCurrent?.()) toastApiError(error, "Failed to delete server", () => { if (!isUiCurrent?.()) throw new DOMException("Retired delete navigation", "AbortError") }) },
   })
   const updateServerMut = useUpdateServer()
+  const transferServerOwnershipMut = useTransferServerOwnership()
   const uploadServerIconMut = useUploadServerIcon()
   const setServerNotifMut = useSetServerNotifLevel()
   const setMemberRoleMut = useSetMemberRole()
@@ -430,7 +461,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   })
 
   const onBlockedCreate = useCallback(() => {
-    toast("Only admins can create channels in a public category")
+    toast("Only admins can create channels here")
   }, [])
 
   const serverMuted = notifLevel === notifLevelDisplay("nothing")
@@ -456,10 +487,10 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
       { onError: (e) => toastApiError(e, "Failed to create category") },
     )
   }, [createCategoryMut, serverId])
-  const onRenameChannel = useCallback((channelId: string, name: string) => {
+  const onRenameChannel = useCallback((channelId: string, name: string, opts?: { postingPolicy?: ChannelPostingPolicy }) => {
     renameChannelMut.mutate(
-      { serverId, channelId, name },
-      { onError: (e) => toastApiError(e, "Failed to rename channel") },
+      { serverId, channelId, name, ...(opts?.postingPolicy ? { postingPolicy: opts.postingPolicy } : {}) },
+      { onError: (e) => toastApiError(e, "Failed to update channel") },
     )
   }, [renameChannelMut, serverId])
   const onDeleteChannelInSidebar = useCallback((channelId: string) => {
@@ -483,6 +514,8 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     official: currentServer?.official ?? false,
     activeChannel: currentChannelMeta?.parentChannelId ?? currentChannelId ?? "",
     isAdmin,
+    canInvite,
+    canCreatePrivateChannel,
     reorderPending: reorderCategoriesMut.isPending || reorderChannelsMut.isPending,
     currentUserId: currentUser.id,
     setActiveChannel,
@@ -504,9 +537,9 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     onReorderCategories: sidebarHintOnly ? undefined : onReorderCategoriesInSidebar,
     onReorderChannels: sidebarHintOnly ? undefined : onReorderChannelsInSidebar,
     serverId,
-    invitePopoverOpen,
-    onInvitePopoverOpenChange: sidebarHintOnly ? undefined : setInvitePopoverOpen,
-  }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, isOwner, role, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, sidebarHintOnly, onSidebarOpenSettings, onSidebarOpenNotifications, onSidebarLeaveServer, onBlockedCreate, mutedChannels, serverMuted, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
+    invitePopoverOpen: canInvite && invitePopoverOpen,
+    onInvitePopoverOpenChange: sidebarHintOnly || !canInvite ? undefined : setInvitePopoverOpen,
+  }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, canInvite, canCreatePrivateChannel, isOwner, role, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, sidebarHintOnly, onSidebarOpenSettings, onSidebarOpenNotifications, onSidebarLeaveServer, onBlockedCreate, mutedChannels, serverMuted, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
 
   const openProfile = (name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => {
 
@@ -568,6 +601,29 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
             isOwner={isOwner}
             myRole={role}
             currentUserId={currentUser.id}
+            invitePolicy={currentServer?.invitePolicy ?? "everyone"}
+            privateChannelCreatePolicy={currentServer?.privateChannelCreatePolicy ?? "everyone"}
+            defaultNotificationLevel={currentServer?.defaultNotificationLevel ?? "all"}
+            savingPolicy={updateServerMut.isPending}
+            transferPending={transferServerOwnershipMut.isPending}
+            onUpdatePolicies={(patch: {
+              invitePolicy?: ServerPolicyScope
+              privateChannelCreatePolicy?: ServerPolicyScope
+              defaultNotificationLevel?: ServerDefaultNotificationLevel
+            }) => {
+              const assert = settingsView.capture()
+              updateServerMut.mutate({ serverId, ...patch }, {
+                onSuccess: () => { try { assert(); toast("Trust settings updated") } catch {} },
+                onError: (e) => toastApiError(e, "Failed to update trust settings", assert),
+              })
+            }}
+            onTransferOwnership={(targetUserId, targetName) => {
+              const assert = settingsView.capture()
+              transferServerOwnershipMut.mutate({ serverId, targetUserId }, {
+                onSuccess: () => { try { assert(); toast(`Ownership transferred to ${targetName}`) } catch {} },
+                onError: (e) => toastApiError(e, "Failed to transfer ownership", assert),
+              })
+            }}
             section={settingsSection}
             setSection={setSettingsSection}
             guardClose={false}
@@ -692,6 +748,9 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
           <SettingsNotifications
             serverId={serverId}
             level={notifLevel}
+            serverDefaultNotificationLevel={currentServer?.defaultNotificationLevel ?? "all"}
+            hasServerOverride={Boolean(notifs.server[serverId])}
+            showBotPrivacy
             showDescription={false}
             onSetLevel={(level) => setServerNotifMut.mutate({ serverId, level }, {
               onError: (e) => toastApiError(e, "Failed to update notification level"),
