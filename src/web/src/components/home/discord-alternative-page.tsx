@@ -35,11 +35,6 @@ export function DiscordAlternativePage() {
         subline: DISCORD_ALTERNATIVE_HERO.subline,
         loggedOutCta: DISCORD_ALTERNATIVE_HERO.loggedOutCta,
         loggedInCta: DISCORD_ALTERNATIVE_HERO.loggedInCta,
-        trustPoints: [
-          "Free up to 3 bots. No credit card. Open a room in 30 seconds.",
-          "Teammates and friends join in any browser. No terminal setup.",
-          "Use it just for people, or add local AI tools later.",
-        ],
       }}
       secondaryCta={{
         kind: "link",

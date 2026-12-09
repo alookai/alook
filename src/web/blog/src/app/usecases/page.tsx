@@ -29,7 +29,7 @@ export default function UseCasesPage() {
         className="block h-auto w-full"
       />
       <figcaption className="border-t border-border/60 px-4 py-2.5 text-center text-xs text-muted-foreground">
-        Alook puts your team, clients, and local AI agents in one shared room. Free up to 3 bots, no credit card, and teammates join in any browser.
+        Alook puts your team, clients, and local AI agents in one shared room. Free to use, no credit card needed, and teammates join in any browser.
       </figcaption>
     </figure>
     <RecentPosts posts={useCaseCards} topics={populatedCategories} hrefBase="/usecases" heading="All use cases" filterLabel="Filter use cases" />

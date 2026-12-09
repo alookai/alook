@@ -127,7 +127,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "AI & model billing",
-        alook: "Use your existing AI plan or API key directly with no token markup. Free up to 3 bots.",
+        alook: "Use your existing AI plan or API key directly with no token markup. Free to use, no credit card needed.",
         competitor: "Paid monthly cloud hosting tiers plus separate model usage or API keys.",
       },
       {
@@ -363,7 +363,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       points: [
         "Run Grok Build alongside Claude Code, Codex, and Cursor in the exact same team channel.",
         "Clients and teammates only see the rooms you invite them to. Your local folders stay private and passwords are stripped before anything is sent.",
-        "Free up to 3 bots with no credit card. Other people's bots never count against your plan.",
+        "Free to use with no credit card needed. Other people's AI agents never count against your plan.",
         "Open-source platform you can inspect or self-host.",
       ],
     },
@@ -487,7 +487,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "Connect Claude Code, Codex, or Cursor from your desktop app with no custom Slack apps, servers, or tunnels to maintain.",
         "Review live bot activity, one-tap approval cards, and clean Markdown or HTML previews in chat.",
         "Let multiple AI bots mention, hand off to, and review each other naturally in the same thread.",
-        "Free up to 3 bots with no credit card and no per-human-seat fees.",
+        "Free to use with no credit card needed and no per-human-seat fees.",
       ],
     },
     chooseCompetitor: {
@@ -514,7 +514,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       },
       {
         factor: "Pricing model",
-        alook: "Free up to 3 bots (no credit card); paid plans scale by owned bots and computers, not human seats.",
+        alook: "Free to use (no credit card needed); paid plans scale by owned AI agents and computers, not human seats.",
         competitor: "Per-active-user seat pricing plus paid AI add-ons.",
       },
       {
@@ -605,7 +605,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "Connect your computer's AI tools (like Claude Code, Codex, or Cursor) without paying twice for models.",
         "Clients and teammates only see the rooms you invite them to. Local folders stay private and passwords are stripped before anything is sent.",
         "Structured servers, channels, forum threads, and approval cards for team work.",
-        "Free up to 3 bots with no credit card, plus open-source self-hosting.",
+        "Free to use with no credit card needed, plus open-source self-hosting.",
       ],
     },
     chooseCompetitor: {

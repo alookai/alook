@@ -661,7 +661,8 @@
         "LazySignInProductGallery",
         "ProductGallery",
         "SignInForm",
-        "SignInPageClient"
+        "SignInPageClient",
+        "SignInSteps"
       ],
       "kind": "composition",
       "examples": [

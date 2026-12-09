@@ -2,7 +2,7 @@
 
 import { Button } from "@/components/ui/button"
 import { LandingShellMotion } from "@/components/home/landing-shell-motion"
-import { SCENE_MAX_BEAT, type LandingScene } from "@/components/home/landing-shell-motion-timeline"
+import type { LandingScene } from "@/components/home/landing-shell-motion-timeline"
 import galleryStyles from "@/components/home/landing-shell-motion.module.css"
 import { useSignInGallery } from "@/hooks/use-sign-in-gallery"
 
@@ -43,7 +43,6 @@ export function SignInProductGallery() {
         <LandingShellMotion
           key={activeScene.scene}
           scene={activeScene.scene}
-          initialBeat={activeScene.scene === "server" ? SCENE_MAX_BEAT.server : undefined}
         />
       </div>
       <div className={`${galleryStyles.galleryFooter} mt-4`}>

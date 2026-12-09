@@ -9,7 +9,6 @@ import { LandingReachMotion } from "./landing-reach-motion"
 const LandingShellMotion = lazy(() => import("./landing-shell-motion").then(module => ({ default: module.LandingShellMotion })))
 const ProfileCard = lazy(() => import("./landing-profile-content"))
 import { LANDING_GALLERY, LANDING_MACHINE_INTRO, LANDING_PROVIDERS } from "./landing-content"
-import { SCENE_MAX_BEAT } from "./landing-shell-motion-timeline"
 import styles from "./landing-page.module.css"
 import galleryStyles from "./landing-feature-gallery.module.css"
 
@@ -23,7 +22,6 @@ function ProductScene({ scene }: { scene: (typeof LANDING_GALLERY)[number]["scen
       <div className={styles.galleryFrame} role="img" aria-label={story.label}>
         <LandingShellMotion
           scene={story.scene}
-          initialBeat={story.scene === "server" ? SCENE_MAX_BEAT.server : undefined}
           machineIntroDescription={LANDING_MACHINE_INTRO}
         />
       </div>

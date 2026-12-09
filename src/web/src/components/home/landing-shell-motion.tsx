@@ -649,7 +649,6 @@ export function LandingShellMotion({
   machineIntroDescription,
   overviewDetails = false,
   beat: controlledBeat,
-  initialBeat,
   children,
   dms,
   activeDm,
@@ -661,7 +660,6 @@ export function LandingShellMotion({
   machineIntroDescription?: string
   overviewDetails?: boolean
   beat?: number
-  initialBeat?: number
   children?: ReactNode
   dms?: DM[]
   activeDm?: string
@@ -669,8 +667,7 @@ export function LandingShellMotion({
   previewChannels?: Category[]
   userAvatar?: string
 }) {
-  const startBeat = initialBeat ?? 0
-  const [localBeat, setLocalBeat] = useAtom(useCreateAtom(startBeat))
+  const [localBeat, setLocalBeat] = useAtom(useCreateAtom(0))
   const {
     targetRef: playbackRef,
     isPlaying,
@@ -690,15 +687,15 @@ export function LandingShellMotion({
 
   useEffect(() => {
     if (controlledBeat === undefined) {
-      setLocalBeat(reducedMotion ? maxBeat : startBeat)
+      setLocalBeat(reducedMotion ? maxBeat : 0)
     }
-  }, [controlledBeat, scene, maxBeat, reducedMotion, setLocalBeat, startBeat])
+  }, [controlledBeat, scene, maxBeat, reducedMotion, setLocalBeat])
 
   useEffect(() => {
     if (controlledBeat === undefined && !reducedMotion && shouldReset) {
-      setLocalBeat(startBeat)
+      setLocalBeat(0)
     }
-  }, [controlledBeat, reducedMotion, setLocalBeat, shouldReset, startBeat])
+  }, [controlledBeat, reducedMotion, setLocalBeat, shouldReset])
 
   useEffect(() => {
     if (controlledBeat !== undefined || reducedMotion || !isPlaying) return
@@ -1278,7 +1275,7 @@ function ServerScene({
             <div
               key={message.id}
               data-visible={index < snapshot.visibleMessages}
-              className={styles.messageSlot}
+              className={`${styles.messageSlot} max-w-lg`}
             >
               <div
                 data-motion-target={`message-${message.authorId}`}

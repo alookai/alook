@@ -96,7 +96,7 @@ export function AgentsHubView() {
               Download desktop app
             </Link>
           </div>
-          <p className={styles.heroNote}>Free up to 3 bots. No credit card. Open a room in 30 seconds.</p>
+          <p className={styles.heroNote}>Free to use, no credit card needed.</p>
         </div>
 
         <div className={styles.appPreviewFrame} role="img" aria-label="Alook Machines and My Bots view with connected local agent runtimes">

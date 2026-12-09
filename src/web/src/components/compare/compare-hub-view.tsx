@@ -74,7 +74,7 @@ export function CompareHubView() {
             className={`${styles.roomProofImg} ${styles.roomProofDark}`}
           />
           <figcaption className={styles.roomProofCaption}>
-            One shared room for teammates, external clients, and local AI agents. Free up to 3 bots, no credit card, and no per-seat fees.
+            One shared room for teammates, external clients, and local AI agents. Free to use, no credit card needed, and no per-seat fees.
           </figcaption>
         </figure>
 

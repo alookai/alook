@@ -34,6 +34,13 @@
   50% { transform: translateY(3px); }
 }
 
+@media (max-width: 639px) {
+  .cue {
+    bottom: 6px;
+    height: 32px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cue svg {
     animation: none;

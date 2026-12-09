@@ -4,7 +4,7 @@ import { ZoneLink } from "@/components/layout/public-layout";
 import { stepGuides } from "@/lib/step-guides";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
 
-const description = "Connect the AI tools on your computer into a shared Alook team room. Free up to 3 bots, no credit card, and teammates join in any browser with no terminal setup.";
+const description = "Connect the AI tools on your computer into a shared Alook team room. Free to use, no credit card needed, and teammates join in any browser.";
 export const metadata = buildPublicPageMetadata({ title: "Tutorials — Alook", description, path: "/tutorials" });
 
 export default function TutorialsPage() {

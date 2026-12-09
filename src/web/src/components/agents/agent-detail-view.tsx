@@ -109,7 +109,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
               </Badge>
             ))}
           </div>
-          <p className={styles.heroNote}>Free up to 3 bots. No credit card. Teammates and clients join in any browser.</p>
+          <p className={styles.heroNote}>Free to use, no credit card needed. Teammates join in any browser.</p>
         </div>
 
         <div className={styles.appPreviewFrame} role="img" aria-label={`Alook channel conversation with ${agent.name}`}>

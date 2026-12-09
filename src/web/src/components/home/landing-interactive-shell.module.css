@@ -62,69 +62,8 @@
 :global(html[data-preview-root]) :global(.chat-composer .tiptap li),
 :global(html[data-preview-root]) :global(.chat-placeholder-overlay) { line-height: 1.5rem; }
 
-.demoHeading { scroll-margin-top: 88px; max-width: 1080px; margin: 32px auto 28px; color: var(--landing-text); font-family: var(--font-crt); font-size: clamp(3rem, 4.6vw, 5rem); font-weight: 400; letter-spacing: -0.025em; line-height: 0.98; text-wrap: balance; }
-@media (max-width: 639px) { .demoHeading { margin: 24px 12px 20px; font-size: 2.75rem; } }
-
-.stepsStrip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-  max-width: 1080px;
-  margin: 0 auto 28px;
-  padding: 0;
-  list-style: none;
-}
-
-.stepCard {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--card);
-}
-
-.stepNum {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 26px;
-  height: 26px;
-  border-radius: 999px;
-  background: var(--muted);
-  color: var(--foreground);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.stepCopy {
-  min-width: 0;
-}
-
-.stepTitle {
-  margin: 0 0 4px;
-  color: var(--foreground);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.stepDetail {
-  margin: 0;
-  color: var(--muted-foreground);
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-@media (max-width: 767px) {
-  .stepsStrip {
-    grid-template-columns: 1fr;
-    margin-bottom: 20px;
-  }
-}
+.demoHeading { scroll-margin-top: 88px; max-width: 1080px; margin: 32px auto 48px; color: var(--landing-text); font-family: var(--font-crt); font-size: clamp(3rem, 4.6vw, 5rem); font-weight: 400; letter-spacing: -0.025em; line-height: 0.98; text-wrap: balance; }
+@media (max-width: 639px) { .demoHeading { margin: 24px 12px 32px; font-size: 2.75rem; } }
 
 .botAnnotation {
   --bot-ink: var(--tn-blue, #4f7fc7);

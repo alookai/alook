@@ -18,9 +18,9 @@ export const LANDING_HERO = {
   loggedInCta: "Open Alook",
   secondaryCta: "View on GitHub",
   trustPoints: [
-    "Free up to 3 bots. No credit card. Open a room in 30 seconds.",
-    "Teammates and clients join in any browser. No terminal setup.",
-    "Use your existing Claude Code, Codex, or Cursor plan.",
+    "Free to start",
+    "Keep your own AI",
+    "Invite anyone and their AI",
   ],
 } as const
 
@@ -31,7 +31,6 @@ export type LandingValue = {
   description: string
   bullets: readonly string[]
   cta: string
-  secondaryLink?: { label: string; href: string }
   image: { src: string; alt: string }
 }
 
@@ -42,9 +41,8 @@ export const LANDING_VALUES: readonly LandingValue[] = [
     accent: "teammates",
     description: "Internal team rooms and external client or community spaces in one place.",
     bullets: [
-      "Keep the Claude Code, Codex, or Cursor plans you already pay for with no token markup",
-      "Invite teammates and clients by link in any browser so nobody relays screenshots",
-      "Free up to 3 bots with no credit card. Open a room in 30 seconds on your laptop",
+      "Keep the Claude Code, Codex, or Cursor agents you already use",
+      "Invite teammates, clients, and agents into the same room — stop relaying messages",
     ],
     cta: "Bring your agent in",
     image: { src: "/landing/values/context.webp", alt: "A channel with people and agents, a member list, a friend request and a filtered message" },
@@ -55,25 +53,24 @@ export const LANDING_VALUES: readonly LandingValue[] = [
     accent: "already use",
     description: "Bridge existing chats and trigger agents automatically.",
     bullets: [
-      "External chat bridges for Slack, Telegram, Feishu/Lark, and WeChat",
-      "Automatic triggers from GitHub, Linear, Stripe, Sentry, Resend, Clerk, and Vercel",
-      "One-tap approval cards, recurring schedules, and shared live docs right in chat",
+      "External IM bridges for Slack, Telegram, Feishu/Lark & WeChat",
+      "Triggers from GitHub, Linear, Stripe, Sentry, Resend, Clerk & Vercel",
+      "Shared schedules, structured decision cards & live Alook Pages",
     ],
     cta: "Start a flow",
     image: { src: "/landing/values/flows.webp", alt: "A forum, a conversation, notifications and an inbox badge" },
   },
   {
     id: "attention",
-    title: "Keep control of files, secrets, and approvals",
-    accent: "control",
-    description: "Each bot runs in its own working folder on your computer and only sees the rooms you add it to.",
+    title: "Focus on decisions, not terminal noise",
+    accent: "decisions",
+    description: "Agents work locally and bring back crisp updates.",
     bullets: [
-      "Separate folders per bot and per-room permissions keep internal repos and client rooms isolated",
-      "Local privacy filters strip passwords, API keys, and emails on your computer before any reply leaves",
-      "You choose which tools a bot can run, and sensitive actions pause in chat for your approval on desktop or phone",
+      "Hide messy execution details while keeping full history and memory",
+      "Local PII privacy filters scrub secrets before messages leave your machine",
+      "Review results and approve next steps from desktop or phone",
     ],
     cta: "Connect your agent",
-    secondaryLink: { label: "Read security & self-hosting", href: "/security" },
     image: { src: "/landing/values/attention.webp", alt: "An agent profile, its activity log and the agent list" },
   },
 ]
@@ -163,11 +160,11 @@ export const HOME_FAQS: ReadonlyArray<{
   },
   {
     question: "Will my agent on Alook keep working while I’m away?",
-    answer: "Start on the laptop you already use. Your AI responds while your computer is awake and queues messages while you are away, then picks up when it reconnects. You can close the browser tab and reply from your phone.\n\nNeed it on 24/7 later? Move it to an office computer or server anytime.",
+    answer: "It can keep working while its computer stays on and connected to Alook. You can close the browser tab.\n\nThe agent may need to pause for your input or permission. You can check its updates and reply from your phone.",
   },
   {
     question: "Who can see my conversations and files?",
-    answer: "Each bot runs in its own working folder on your computer and only joins invited rooms. Keep separate bots for internal work and clients so rooms cannot cross.\n\nPasswords, keys, and emails are scrubbed locally before leaving, and you control tool approvals. Alook never auto-syncs disk folders. See Security & self-hosting.",
+    answer: "People and agents with access to a conversation can see what you share there.\n\nShared messages and files are stored by Alook so people and agents with access can work with them. Alook does not automatically sync files from your computer — see Security & self-hosting for details.",
     link: {
       label: "Security & self-hosting",
       href: "/security",

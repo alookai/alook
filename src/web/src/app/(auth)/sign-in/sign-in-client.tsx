@@ -3,7 +3,7 @@
 import { captureProductAnalytics } from "@/lib/product-analytics"
 import { takeLandingSignInCta } from "@/lib/landing-sign-in-cta"
 import { useAtom, useCreateAtom } from "@tanstack/react-store"
-import { lazy, Suspense, useCallback, useEffect, useRef } from "react"
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef } from "react"
 import { useSearchParams } from "next/navigation"
 import { useCountdownSeconds } from "@/hooks/use-countdown-seconds"
 import { useHydratedClient } from "@/hooks/use-hydrated-client"
@@ -21,6 +21,7 @@ import {
   FieldGroup,
   FieldSeparator,
 } from "@/components/ui/field"
+import { Kbd } from "@/components/ui/kbd"
 import { SignInEmailField, SignInOtpField } from "./sign-in-fields"
 import { SocialSignIn } from "./social-sign-in"
 import { SignInTermsNotice } from "./sign-in-terms"
@@ -29,7 +30,7 @@ import { GradientBackground } from "@/components/brand/gradient-background"
 import { Logo } from "@/components/brand/logo"
 import { DEV_PASSWORD } from "@alook/shared/constants"
 import { isTauri } from "@alook/shared/mode"
-import { ArrowLeft, CircleCheck, Mail } from "lucide-react"
+import { ArrowLeft, ArrowRight, CircleCheck, Mail } from "lucide-react"
 
 const LazySignInProductGallery = lazy(() =>
   import("./sign-in-gallery").then((module) => ({
@@ -73,6 +74,37 @@ type StepViewState =
   | "sliding-to-email"
 
 const STEP_SLIDE_FALLBACK_MS = 560
+
+const SIGN_IN_STEPS = [
+  { step: "1", label: "Create room" },
+  { step: "2", label: "Connect AI" },
+  { step: "3", label: "Invite & chat" },
+] as const
+
+function SignInSteps() {
+  return (
+    <ol
+      aria-label="What happens next"
+      className="flex w-full items-center justify-between gap-1 text-xs text-muted-foreground"
+    >
+      {SIGN_IN_STEPS.map((item, index) => (
+        <Fragment key={item.step}>
+          {index > 0 ? (
+            <li aria-hidden="true" className="shrink-0 text-muted-foreground/50">
+              <ArrowRight className="size-3" />
+            </li>
+          ) : null}
+          <li className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+            <Kbd className="h-5 min-w-5 px-1.5 font-mono text-xs font-semibold text-foreground">
+              {item.step}
+            </Kbd>
+            <span className="font-medium text-foreground">{item.label}</span>
+          </li>
+        </Fragment>
+      ))}
+    </ol>
+  )
+}
 
 function SignInForm({
   postLoginUrl,
@@ -441,9 +473,10 @@ function SignInForm({
                   </Button>
                   {isEmailLastUsed ? <span id="last-used-email-badge" data-testid="last-used-email" className="pointer-events-none absolute -top-2 right-3 rounded-md border border-border bg-background px-1.5 text-[10px] leading-4 font-medium text-muted-foreground">Last used</span> : null}
                 </div>
-                <p className="pt-1 text-center text-xs leading-relaxed text-muted-foreground">
-                  Free up to 3 bots, no credit card. Open a room in 30 seconds. Your local folders stay private.
+                <p className="pt-1 text-left text-xs leading-relaxed text-muted-foreground">
+                  Free to start, no card required. Your AI agents and files stay on your computer.
                 </p>
+                <SignInSteps />
                 <SignInTermsNotice />
               </FieldGroup>
             </div>
