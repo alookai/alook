@@ -84,13 +84,14 @@ describe("business document replacement", () => {
   })
 
   it("does not navigate another origin or a public page", async () => {
-    for (const url of ["https://other.test/c/me", "https://alook.test/sign-in"]) {
+    for (const url of ["https://other.test/c/me", "https://alook.test/sign-in", "https://alook.test/c/demo", "https://alook.test/demo"]) {
       const page = client(undefined, url)
       expect(await upgradeBusinessWindow(page, "https://alook.test", true)).toBe(false)
       expect(page.postMessage).not.toHaveBeenCalled()
       expect(page.navigate).not.toHaveBeenCalled()
     }
     expect(businessUpdateUrl("https://alook.test/", BUSINESS_SCHEMA_VERSION)).toBeNull()
+    expect(businessUpdateUrl("https://alook.test/c/demo", BUSINESS_SCHEMA_VERSION)).toBeNull()
   })
 
   it("treats an invalid reply as missing version without accepting a shape", async () => {

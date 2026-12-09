@@ -8,6 +8,7 @@ import {
   packSupportsMode,
   resolveEffectiveMode,
   resolveThemePackId,
+  themePackBootstrapScript,
   type ThemePackDefinition,
 } from "./registry"
 
@@ -26,6 +27,7 @@ describe("theme registry", () => {
   it("scopes app theme packs strictly to /c, /demo, and /brand-visual", () => {
     expect(isAppThemeRoute("/c")).toBe(true)
     expect(isAppThemeRoute("/c/alook/general")).toBe(true)
+    expect(isAppThemeRoute("/c/demo")).toBe(true)
     expect(isAppThemeRoute("/demo")).toBe(true)
     expect(isAppThemeRoute("/brand-visual")).toBe(true)
     expect(isAppThemeRoute("/")).toBe(false)
@@ -34,6 +36,46 @@ describe("theme registry", () => {
     expect(isAppThemeRoute("/pricing")).toBe(false)
     expect(isAppThemeRoute("/download")).toBe(false)
     expect(isAppThemeRoute(null)).toBe(false)
+  })
+
+  it("marks /c/demo and /demo as preview roots rather than community shells in bootstrap", () => {
+    function runBootstrap(pathname: string) {
+      const attrs = new Map<string, string>()
+      const classSet = new Set<string>()
+      const root = {
+        setAttribute: (k: string, v: string) => attrs.set(k, v),
+        classList: {
+          add: (c: string) => classSet.add(c),
+          remove: (c: string) => classSet.delete(c),
+          contains: (c: string) => classSet.has(c),
+        },
+        style: { colorScheme: "", backgroundColor: "", setProperty: () => {} },
+        appendChild: () => {},
+      }
+      const doc = {
+        documentElement: root,
+        head: { appendChild: () => {} },
+        querySelectorAll: () => [],
+        createElement: () => ({ name: "", content: "" }),
+      }
+      const fn = new Function("location", "document", "localStorage", "window", themePackBootstrapScript)
+      fn(
+        { pathname, search: "" },
+        doc,
+        { getItem: () => null },
+        { matchMedia: () => ({ matches: false }) },
+      )
+      return attrs
+    }
+
+    for (const demoPath of ["/demo", "/c/demo", "/c/demo/"]) {
+      const attrs = runBootstrap(demoPath)
+      expect(attrs.get("data-preview-root"), demoPath).toBe("true")
+      expect(attrs.has("data-community-shell-active"), demoPath).toBe(false)
+    }
+    const communityAttrs = runBootstrap("/c/me")
+    expect(communityAttrs.get("data-community-shell-active")).toBe("true")
+    expect(communityAttrs.has("data-preview-root")).toBe(false)
   })
 
   it("resolves effective color mode for multi-mode and single-mode packs", () => {

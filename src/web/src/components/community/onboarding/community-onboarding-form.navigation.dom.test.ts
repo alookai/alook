@@ -346,7 +346,7 @@ describe("CommunityOnboardingForm room navigation", () => {
     expect(owner.runtime.ui.get().onboardingState).toBeNull()
   })
 
-  it("lets Step 1 users explore an inline /demo preview and return to connecting a computer", () => {
+  it("lets Step 1 users explore an inline /c/demo preview and return to connecting a computer", () => {
     mocks.state = { status: "active", stage: "harness" }
     render(createElement(CommunityOnboardingForm))
 
@@ -354,7 +354,7 @@ describe("CommunityOnboardingForm room navigation", () => {
     const preview = screen.getByTestId("onboarding-explore-preview")
     expect(preview).toBeInTheDocument()
     const iframe = preview.querySelector("iframe")
-    expect(iframe).toHaveAttribute("src", "/demo")
+    expect(iframe).toHaveAttribute("src", "/c/demo")
     expect(screen.getByRole("button", { name: "Enter Alook" })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole("button", { name: "Connect my computer" }))

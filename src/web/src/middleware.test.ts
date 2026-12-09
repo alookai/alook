@@ -156,7 +156,7 @@ describe("middleware", () => {
   });
 
   describe("Next route matcher", () => {
-    it.each(["/c/me", "/sign-in", "/w", "/studio/new"])("runs the ordinary middleware matcher for %s", url => {
+    it.each(["/c/me", "/c/demo", "/demo", "/sign-in", "/w", "/studio/new"])("runs the ordinary middleware matcher for %s", url => {
       expect(unstable_doesMiddlewareMatch({ config, nextConfig: {}, url })).toBe(true);
     });
     it.each(["/favicon.ico", "/_next/static/chunk.js", "/images/logo.png", "/about.pdf", "/w/sample.name/home", "/w/sample/agents/a.name/chat/b.json"])("retains the ordinary dotted-path exclusion for %s", url => {
@@ -209,6 +209,44 @@ describe("middleware", () => {
       const res = await middleware(req);
       // No session → NextResponse.next(), no redirect
       expect(res.headers.get("location")).toBeNull();
+    });
+  });
+
+  describe("onboarding demo path rewrite", () => {
+    it.each(["/c/demo", "/c/demo/"])("rewrites %s to /demo while preserving search params and avoiding session lookups", async path => {
+      mockGetSession.mockImplementation(() => { throw new Error("Demo preview must not look up a session") });
+      const res = await middleware(makeReq(`https://alook.ai${path}?tn=dark&theme=technostalgia`, {
+        "x-forwarded-proto": "https",
+        Cookie: "session=fixture",
+        [SIGN_OUT_ENTRY_HEADER]: "1",
+      }));
+      expect(res.headers.get("x-middleware-rewrite")).toBe("https://alook.ai/demo?tn=dark&theme=technostalgia");
+      expect(res.headers.get("location")).toBeNull();
+      expect(res.headers.get("set-cookie")).toBeNull();
+      expect(res.headers.get(`x-middleware-request-${SIGN_OUT_ENTRY_HEADER}`)).toBeNull();
+      expect(mockGetSession).not.toHaveBeenCalled();
+    });
+
+    it("keeps /demo passed through unchanged for external callers", async () => {
+      mockGetSession.mockImplementation(() => { throw new Error("Demo preview must not look up a session") });
+      const res = await middleware(makeReq("https://alook.ai/demo?tn=light", { "x-forwarded-proto": "https" }));
+      expect(res.headers.get("x-middleware-next")).toBe("1");
+      expect(res.headers.get("x-middleware-rewrite")).toBeNull();
+      expect(res.headers.get("location")).toBeNull();
+      expect(mockGetSession).not.toHaveBeenCalled();
+    });
+
+    it("301-upgrades http://alook.ai/c/demo to https before rewriting", async () => {
+      const res = await middleware(makeReq("http://alook.ai/c/demo", { "x-forwarded-proto": "http" }));
+      expect(res.status).toBe(301);
+      expect(res.headers.get("location")).toBe("https://alook.ai/c/demo");
+    });
+
+    it("still 302-redirects /c/demo on alook.page to https://alook.ai/", async () => {
+      const res = await middleware(makeReq("https://alook.page/c/demo", { "x-forwarded-proto": "https" }));
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toBe("https://alook.ai/");
+      expect(mockGetSession).not.toHaveBeenCalled();
     });
   });
 
