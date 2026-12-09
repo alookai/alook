@@ -33,6 +33,10 @@ export default async function UseCasePage({ params }: { params: Promise<{ slug: 
         <Badge variant="secondary" className="h-auto py-1 text-sm" render={<ZoneLink href={`/usecases#${useCase.category}`} zone="blog" />}>{useCase.categoryLabel}</Badge>
       </div>
       <p className="mt-6 text-lg leading-relaxed text-muted-foreground text-pretty">{useCase.description}</p>
+      <div className={`${technostalgia.theme} mt-6 flex flex-wrap items-center gap-4`}>
+        <ZoneLink href="/sign-in" zone="blog" data-variant="default" data-size="default" className={cn(buttonVariants({ size: "default" }), "h-10 gap-2 px-5")}>Start free<ArrowRight size={15} /></ZoneLink>
+        <span className="text-sm text-muted-foreground">Free to use, no credit card needed.</span>
+      </div>
       <span className="tn-blog-usecase-hero relative mt-8 block overflow-hidden">
         <Image src={useCase.image} alt="" fill preload sizes="(max-width: 767px) calc(100vw - 3rem), 43rem" className="object-cover" />
       </span>

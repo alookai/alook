@@ -25,11 +25,11 @@ type GuideDefinition = {
 const definitions: readonly GuideDefinition[] = [
   {
     slug: "codex-and-claude-code", agents: defaultTutorialPair, date: "2026-10-27",
-    description: "Connect your computer to Alook, create Codex and Claude Code bots, invite them to the same server, and give both agents a task in one shared channel.",
-    connectLead: "Connect the computer where Codex and Claude Code are installed.",
+    description: "Connect your computer once, create Codex and Claude Code bots, and invite them into a shared Alook room where teammates and clients can collaborate with both agents in any browser.",
+    connectLead: "Connect the computer where Codex and Claude Code are installed (teammates do not need to run this step).",
     firstBotLead: "Start with Codex. The example names this bot Milo.",
     secondBotLead: "Add Claude Code as your second bot. The example names it Nova.",
-    serverLead: "Give your Codex and Claude Code bots a shared server.",
+    serverLead: "Give your Codex and Claude Code bots a shared team room.",
     messageLead: "In your server’s general channel, @mention both bots and send them a task.",
   },
   {

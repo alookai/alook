@@ -95,7 +95,7 @@ export function AgentsHubPreview() {
                   Machines
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Your computers running the alook daemon.
+                  Your connected computers.
                 </p>
               </div>
             </header>
@@ -144,17 +144,28 @@ export function AgentChannelPreview({ agent }: { agent: AgentRuntimePage }) {
     },
   ]
 
+  const humanAvatars = [
+    LANDING_HUMAN_AVATARS.gus,
+    LANDING_HUMAN_AVATARS.shelly,
+    LANDING_HUMAN_AVATARS.tracy,
+    LANDING_HUMAN_AVATARS.ruth,
+    LANDING_HUMAN_AVATARS.noah,
+  ]
   const roster: CommunityProfile[] = []
   const seen = new Set<string>()
+  let humanCount = 0
   for (const [index, msg] of agent.channelPreview.messages.entries()) {
     const id = `agent-preview-${slugId(msg.author)}`
     if (seen.has(id)) continue
     seen.add(id)
+    const avatar = msg.isHuman
+      ? humanAvatars[humanCount++ % humanAvatars.length]
+      : `avatar:beam:${slugId(msg.seed ?? msg.author)}`
     roster.push({
       id,
       name: msg.author,
       discriminator: `41${String(index + 1).padStart(2, "0")}`,
-      avatar: msg.isHuman ? LANDING_HUMAN_AVATARS.gus : `avatar:beam:${slugId(msg.seed ?? msg.author)}`,
+      avatar,
     })
   }
   const directory = new Map<string, CommunityProfile>(roster.map((profile) => [profile.id, profile]))
@@ -192,15 +203,15 @@ export function AgentChannelPreview({ agent }: { agent: AgentRuntimePage }) {
         <CommunityPreviewProfileOwner profiles={directory}>
           <ChannelHeader channel={channelName} kind="text" rightPanel={null} onToggle={ignore} />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex-1 overflow-hidden px-4 py-3">
+            <div className="flex-1 overflow-hidden px-5 py-3 text-lg [&_p]:text-lg [&_p]:leading-snug">
               {renderedMessages.map((message) => (
-                <div key={message.id} className="py-1.5">
+                <div key={message.id} className="py-1">
                   <Message m={message} onOpenThread={ignore} />
                 </div>
               ))}
             </div>
             <ComposerPreview>
-              <div className="min-h-6 text-base chat-input-line-height">
+              <div className="min-h-6 text-lg chat-input-line-height">
                 <span className="text-muted-foreground">Message /{channelName}</span>
               </div>
             </ComposerPreview>

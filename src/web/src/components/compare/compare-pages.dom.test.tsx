@@ -59,10 +59,19 @@ describe("Compare marketing pages", () => {
     expect(schema).toContain('"BreadcrumbList"')
   })
 
-  it("renders zero raw Markdown backticks across all comparison pages", () => {
+  it("renders zero raw Markdown backticks and keeps plain-English copy on core comparison pages", () => {
+    const plainEnglishSlugs = new Set(["alook-vs-myclaw", "alook-vs-openclaw", "alook-vs-grok-bot", "alook-vs-buzz"])
     for (const page of COMPARE_PAGES) {
       const { container, unmount } = render(<CompareDetailView page={page} />)
-      expect(container.textContent ?? "").not.toContain("`")
+      const text = container.textContent ?? ""
+      expect(text).not.toContain("`")
+      if (plainEnglishSlugs.has(page.slug)) {
+        expect(page.verdictHeading.toLowerCase()).not.toContain("runtime")
+        for (const row of page.rows) {
+          expect(row.factor.toLowerCase()).not.toContain("runtime")
+          expect(row.alook.toLowerCase()).not.toContain("daemon")
+        }
+      }
       unmount()
     }
   })

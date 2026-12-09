@@ -1,5 +1,9 @@
 import { HandAccent } from "@/components/brand/hand-accent";
+import technostalgia from "@/components/brand/technostalgia.module.css";
+import { buttonVariants } from "@/components/ui/button";
+import { ZoneLink } from "@/components/layout/public-layout";
 import { buildPublicPageMetadata } from "@/lib/seo/public-page-metadata";
+import { cn } from "@/lib/utils";
 import Image from "next/image";
 import Link from "next/link";
 import { getAllPosts } from "@blog/lib/blog/posts";
@@ -41,10 +45,44 @@ export default async function BlogPage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionJsonLd) }}
       />
       <div className="mx-auto max-w-270 px-4 pb-24 pt-12 sm:px-6 sm:pt-20">
-        <header>
-          <h1 className="font-sans text-3xl font-semibold leading-none tracking-tight sm:text-[2.5rem] sm:leading-12">
-            <HandAccent>Blog</HandAccent>
-          </h1>
+        <header className="grid gap-8 lg:grid-cols-[1fr_1.15fr] lg:items-center">
+          <div>
+            <h1 className="font-sans text-3xl font-semibold leading-none tracking-tight sm:text-[2.5rem] sm:leading-12">
+              <HandAccent>Blog</HandAccent>
+            </h1>
+            <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-base">
+              Connect your team&apos;s AI once, then invite teammates and clients by link in any browser. Free to use, no credit card needed.
+            </p>
+            <div className={`${technostalgia.theme} mt-5 flex flex-wrap items-center gap-3`}>
+              <ZoneLink
+                href="/sign-in"
+                zone="blog"
+                data-variant="default"
+                className={cn(buttonVariants({ size: "default" }), "h-10 px-5")}
+              >
+                Start free
+              </ZoneLink>
+              <Link
+                href="/usecases"
+                data-variant="secondary"
+                className={cn(buttonVariants({ variant: "secondary", size: "default" }), "h-10 px-4")}
+              >
+                See team use cases
+              </Link>
+            </div>
+          </div>
+          <figure className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+            <Image
+              src="/blog/multiplayer-ai/alook-demo.png"
+              alt="Alook shared team workspace where Shelly and Tracy collaborate with local AI agents Maya and Devin in #research-notes"
+              width={1492}
+              height={738}
+              className="block h-auto w-full"
+            />
+            <figcaption className="border-t border-border/70 px-3.5 py-2 text-xs text-muted-foreground">
+              Inside Alook: teammates and local AI agents working together in one shared room.
+            </figcaption>
+          </figure>
         </header>
 
         {featured ? (

@@ -40,6 +40,18 @@ export function TypewriterWorkspaceArt({ onSettled }: { onSettled?: () => void }
       <g clipPath={`url(#${clipId})`}>
         <image {...frame} href={workspaceImages.light} className="dark:hidden" />
         <image {...frame} href={workspaceImages.dark} className="hidden dark:block" />
+        <g aria-hidden="true" className="dark:hidden">
+          <rect x="188.5" y="46.7" width="18" height="10.5" rx="5.25" fill="#e6efd4" stroke="#b7cc9c" strokeWidth="0.6" />
+          <text x="197.5" y="54.1" textAnchor="middle" fontSize="6.4" fontWeight="600" fontFamily="system-ui, sans-serif" fill="#2e4a2b">AI</text>
+          <rect x="197.5" y="149.2" width="18" height="10.5" rx="5.25" fill="#e6efd4" stroke="#b7cc9c" strokeWidth="0.6" />
+          <text x="206.5" y="156.6" textAnchor="middle" fontSize="6.4" fontWeight="600" fontFamily="system-ui, sans-serif" fill="#2e4a2b">AI</text>
+        </g>
+        <g aria-hidden="true" className="hidden dark:block">
+          <rect x="188.5" y="46.7" width="18" height="10.5" rx="5.25" fill="#25362c" stroke="#3c5646" strokeWidth="0.6" />
+          <text x="197.5" y="54.1" textAnchor="middle" fontSize="6.4" fontWeight="600" fontFamily="system-ui, sans-serif" fill="#c9f06b">AI</text>
+          <rect x="197.5" y="149.2" width="18" height="10.5" rx="5.25" fill="#25362c" stroke="#3c5646" strokeWidth="0.6" />
+          <text x="206.5" y="156.6" textAnchor="middle" fontSize="6.4" fontWeight="600" fontFamily="system-ui, sans-serif" fill="#c9f06b">AI</text>
+        </g>
       </g>
       <rect {...frame} rx="9" fill="none" stroke="var(--tw-body-lo)" strokeWidth="0.7" />
     </svg>

@@ -257,10 +257,16 @@
   line-height: 1.6;
 }
 
-/* 2-column cross-link grid */
+/* 2-column cross-link grid (3-column variant when showing 3 balanced cards) */
 .crossGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.crossGridThree {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -405,7 +411,8 @@
 
   .directoryGrid,
   .numberedGrid,
-  .crossGrid {
+  .crossGrid,
+  .crossGridThree {
     grid-template-columns: 1fr;
   }
 

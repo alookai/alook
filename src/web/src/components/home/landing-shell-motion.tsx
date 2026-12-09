@@ -1275,7 +1275,7 @@ function ServerScene({
             <div
               key={message.id}
               data-visible={index < snapshot.visibleMessages}
-              className={styles.messageSlot}
+              className={`${styles.messageSlot} max-w-lg`}
             >
               <div
                 data-motion-target={`message-${message.authorId}`}

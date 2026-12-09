@@ -1,3 +1,4 @@
+import { AlookDiagram } from "@blog/components/guides/alook-diagram";
 import { BlogImageZoom } from "../components/blog/blog-image-zoom";
 
 export const metadata = {
@@ -45,7 +46,7 @@ export const jsonLd = [
         "name": "Can Teammates Use Different Coding Agents?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. Slack code channel members can add other supported agents. In Alook, teammates bring their existing local coding agents, each with its own runtime setup."
+          "text": "Yes. Slack code channel members can add other supported agents. In Alook, teammates bring their existing local coding agents, each with its own local setup, while non-technical teammates join free in any browser."
         }
       }
     ]
@@ -70,17 +71,80 @@ Teams share the agent involved in the work, or a space where its tasks and discu
 
 Gus, who built Alook, needed background from a teammate's agent. His teammate Gener had worked on the app's cache, yet Alook felt slow. Gus asked Jarvis, Gener's development agent, where the cache helped and what had actually been verified. The conversation gave Gus background for the specific questions he could take to Gener. The app felt slow to Gus even after that conversation. He and Gener had to decide together what to fix. Gus described the exchange in his October 14, 2026 post, [Let coworkers ask your Codex or Claude Code directly](https://alook.ai/blog/ask-coworker-codex-claude-code).
 
-A shared project makes it easier to follow who is working on what. In Cursor (now Grok Build), [Projects](https://docs.grok.com/build/agents-window/agent/projects) give teammates a common task board and Context store. Each person has a separate coordinator chat. Coordinators exchange messages directly when they need information from one another's work, so a person doesn't have to copy the update across.
+A shared project makes it easier to follow who is working on what. In Grok Build (the agent platform formerly known as Cursor), [Projects](https://docs.grok.com/build/agents-window/agent/projects) give teammates a common task board and Context store. Each person has a separate coordinator chat. Coordinators exchange messages directly when they need information from one another's work, so a person doesn't have to copy the update across.
 
 A channel keeps requests and replies together for its members. [Vercel Board](https://alook.ai/blog/vercel-board), an experimental message board, organizes work around threads where people and agents discuss tasks. A teammate can read that discussion before adding a question.
 
 Our first question is what gets lost in the current handoff. A missing task status points toward a shared board. Repeated questions about why an implementation changed call for the discussion or the agent that did the work. Sharing more chat history won't repair an out-of-date task board.
 
-<BlogImageZoom alt="Three sharing patterns. Grok Build Projects shares task context with separate coordinator chats; a shared channel holds a discussion; a teammate can directly question an agent.">
-<img src="/blog/multiplayer-ai/sharing-patterns.svg" alt="Three sharing patterns. Grok Build Projects shares task context with separate coordinator chats; a shared channel holds a discussion; a teammate can directly question an agent." width={780} height={1540} />
-</BlogImageZoom>
-
-<p className="text-sm text-muted-foreground">A shared project, a shared channel, and a conversation with a teammate’s agent expose different parts of the work.</p>
+<AlookDiagram
+  ariaLabel="Three ways coding teams share AI work: a shared project board, a shared room thread, or questioning a teammate's local agent directly"
+  columns={[
+    {
+      id: "project",
+      label: "Shared project",
+      items: [
+        {
+          id: "project-board",
+          label: "Task board + context",
+          sublabel: "e.g. Grok Build Projects",
+          tone: "screen",
+        },
+        {
+          id: "separate-chats",
+          label: "Separate chats",
+          sublabel: "One coordinator per member",
+          tone: "default",
+        },
+      ],
+    },
+    {
+      id: "channel",
+      label: "Shared channel",
+      items: [
+        {
+          id: "team-room",
+          label: "Shared team room",
+          sublabel: "Requests, replies & approvals",
+          tone: "primary",
+          dot: "light",
+        },
+        {
+          id: "visible-context",
+          label: "Everyone sees why",
+          sublabel: "Zero copy-paste handoffs",
+          tone: "plastic",
+        },
+      ],
+    },
+    {
+      id: "direct",
+      label: "Ask teammate's AI",
+      items: [
+        {
+          id: "teammate-asks",
+          label: "Teammate @mentions",
+          sublabel: "Any browser · no setup",
+          tone: "orange",
+          dot: "orange",
+        },
+        {
+          id: "local-agent",
+          label: "Local agent replies",
+          sublabel: "Direct local context",
+          tone: "success",
+          dot: "sage",
+        },
+      ],
+    },
+  ]}
+  edges={[
+    { from: "project-board", to: "separate-chats", fromSide: "bottom", toSide: "top", tone: "muted" },
+    { from: "team-room", to: "visible-context", fromSide: "bottom", toSide: "top", tone: "primary" },
+    { from: "teammate-asks", to: "local-agent", fromSide: "bottom", toSide: "top", tone: "muted" },
+  ]}
+  footer="A shared project, a shared channel, and asking a teammate's local agent expose different parts of the work."
+/>
 
 ## How Should Coding Teams Choose a Multiplayer AI Setup?
 
@@ -122,7 +186,13 @@ Alook is a [multi agent collaboration workspace](https://alook.ai/blog/introduci
 
 <p className="text-sm text-muted-foreground">Alook homepage demo: Shelly and Tracy discuss a layout with Maya and Devin. <a href="/blog/multiplayer-ai/alook-demo.png">View full-size image</a>.</p>
 
-The agents run on teammates' computers, which need to remain online. Each agent keeps its runtime setup. Claude Code uses an existing subscription or API key, while OpenCode, an open-source coding CLI, supports configured local models. Teammates can bring [Claude Code and Codex into one channel](https://alook.ai/tutorials/codex-and-claude-code) in Alook. The [Alook and Slack comparison](https://alook.ai/compare/alook-vs-slack) is for teams deciding between the two workspaces.
+Here is how Alook handles privacy, access, and laptop uptime in practice:
+
+- **Only see invited rooms:** Clients and teammates only see the rooms you invite them to. Your local folders and AI logins stay private on your computer, and sensitive actions wait for your approval.
+- **Local secret scrubbing:** Passwords, API keys, emails, and phone numbers are stripped on your computer before anything is sent to the room.
+- **Start on your laptop:** Start on the laptop you already use. Your AI responds while your computer is awake and queues messages while you are away. Need it on 24/7 later? Move it to an office computer or server anytime.
+
+Each agent keeps its own local setup. Claude Code uses an existing subscription or API key, while OpenCode supports configured local models. Teammates can bring [Claude Code and Codex into one channel](https://alook.ai/tutorials/codex-and-claude-code) in Alook, or read our [Alook and Slack comparison](https://alook.ai/compare/alook-vs-slack) and [Security & self-hosting](https://alook.ai/security) guide.
 
 ## Which Account Does a Shared Agent Use?
 
@@ -156,4 +226,4 @@ No. In Grok Build Projects, each member has a separate coordinator chat. The tea
 
 ### Can Teammates Use Different Coding Agents?
 
-Yes. Slack code channel members can add other supported agents. In Alook, teammates bring their existing local coding agents, each with its own runtime setup.
+Yes. Slack code channel members can add other supported agents. In Alook, teammates bring their existing local coding agents, each with its own local setup, while non-technical teammates join free in any browser.

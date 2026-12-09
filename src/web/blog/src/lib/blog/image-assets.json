@@ -94,7 +94,6 @@
   "/blog/multi-agent-workflow-patterns/hero.webp": {"width":1200,"height":630,"srcSet":"/blog/_generated/6b5db615bc7519ee-480.webp 480w, /blog/_generated/6b5db615bc7519ee-960.webp 960w, /blog/multi-agent-workflow-patterns/hero.webp 1200w"},
   "/blog/multiplayer-ai/alook-demo.png": {"width":1492,"height":738,"srcSet":"/blog/_generated/d9d2da50a0dc9a20-480.webp 480w, /blog/_generated/d9d2da50a0dc9a20-960.webp 960w, /blog/multiplayer-ai/alook-demo.png 1492w"},
   "/blog/multiplayer-ai/hero.png": {"width":1200,"height":630,"srcSet":"/blog/_generated/d342fd92ed9a8c59-480.webp 480w, /blog/_generated/d342fd92ed9a8c59-960.webp 960w, /blog/multiplayer-ai/hero.png 1200w"},
-  "/blog/multiplayer-ai/sharing-patterns.svg": {"width":780,"height":1540},
   "/blog/multiple-ai-agents-edit-same-repository/hero.webp": {"width":1536,"height":1024,"srcSet":"/blog/_generated/a7f3a407c17b234e-480.webp 480w, /blog/_generated/a7f3a407c17b234e-960.webp 960w, /blog/multiple-ai-agents-edit-same-repository/hero.webp 1536w"},
   "/blog/multiple-ai-agents-edit-same-repository/shared-contract-merge.webp": {"width":1024,"height":1536,"srcSet":"/blog/_generated/6d80c62a0bd8cdbd-480.webp 480w, /blog/_generated/6d80c62a0bd8cdbd-960.webp 960w, /blog/multiple-ai-agents-edit-same-repository/shared-contract-merge.webp 1024w"},
   "/blog/opencode-vs-claude-code/claude-mark.svg": {"width":16,"height":16},

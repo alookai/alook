@@ -20,11 +20,11 @@
 .main {
   width: min(100% - 64px, 1280px);
   margin-inline: auto;
-  padding: 64px 0 96px;
+  padding: 20px 0 72px;
 }
 
 .eyebrow {
-  margin: 0 0 16px;
+  margin: 0 0 8px;
   color: var(--muted-foreground);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -37,7 +37,7 @@
   max-width: 760px;
   margin: 0 auto;
   font-family: var(--font-heading);
-  font-size: clamp(44px, 4.5vw, 64px);
+  font-size: clamp(36px, 3.8vw, 52px);
   font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.05;
@@ -47,10 +47,10 @@
 
 .subline {
   max-width: 58ch;
-  margin: 16px auto 0;
+  margin: 10px auto 0;
   color: var(--muted-foreground);
-  font-size: 16px;
-  line-height: 1.55;
+  font-size: 15.5px;
+  line-height: 1.5;
   text-align: center;
   text-wrap: balance;
 }
@@ -61,7 +61,7 @@
   gap: 28px;
   align-items: end;
   max-width: 1260px;
-  margin: 56px auto 0;
+  margin: 16px auto 0;
 }
 
 .plan {
@@ -182,24 +182,6 @@
 .freePlan:focus-within .ghostMark {
   opacity: 0.13;
   transform: rotate(-4deg) translateY(-4px);
-}
-
-.planHighlight {
-  margin: 16px 0 0;
-  color: var(--muted-foreground);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.paperTag .planHighlight {
-  color: var(--tag-muted);
-}
-
-.houseHighlight {
-  margin: 16px 0 0;
-  color: var(--house-muted);
-  font-size: 13px;
-  line-height: 1.5;
 }
 
 /* Plan actions are the shared keycap Button (ui/Button); only placement here. */
@@ -484,13 +466,13 @@
     radial-gradient(circle 10px at 100% 100%, transparent 9.5px, black 10px);
   -webkit-mask-position: top right, bottom right;
   -webkit-mask-repeat: no-repeat;
-  -webkit-mask-size: 100% 50%, 100% 50%;
+  -webkit-mask-size: 100% calc(50% + 1px), 100% calc(50% + 1px);
   mask-image:
     radial-gradient(circle 10px at 100% 0, transparent 9.5px, black 10px),
     radial-gradient(circle 10px at 100% 100%, transparent 9.5px, black 10px);
   mask-position: top right, bottom right;
   mask-repeat: no-repeat;
-  mask-size: 100% 50%, 100% 50%;
+  mask-size: 100% calc(50% + 1px), 100% calc(50% + 1px);
 }
 
 .ticketTopline {
@@ -577,13 +559,13 @@
     radial-gradient(circle 10px at 0 100%, transparent 9.5px, black 10px);
   -webkit-mask-position: top left, bottom left;
   -webkit-mask-repeat: no-repeat;
-  -webkit-mask-size: 100% 50%, 100% 50%;
+  -webkit-mask-size: 100% calc(50% + 1px), 100% calc(50% + 1px);
   mask-image:
     radial-gradient(circle 10px at 0 0, transparent 9.5px, black 10px),
     radial-gradient(circle 10px at 0 100%, transparent 9.5px, black 10px);
   mask-position: top left, bottom left;
   mask-repeat: no-repeat;
-  mask-size: 100% 50%, 100% 50%;
+  mask-size: 100% calc(50% + 1px), 100% calc(50% + 1px);
 }
 
 .perforation {
@@ -789,12 +771,23 @@
   border-bottom: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
 }
 
-.page .includedEyebrow {
-  margin: 0 0 20px;
+.page .includedHeading {
+  margin: 0;
+  color: var(--foreground);
+  font-family: var(--font-heading);
+  font-size: clamp(24px, 2.4vw, 32px);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  text-align: center;
+}
+
+.page .includedSubline {
+  margin: 8px auto 28px;
+  max-width: 52ch;
   color: var(--muted-foreground);
-  font-family: var(--font-dm-mono), var(--font-mono), monospace;
-  font-size: 12px;
-  letter-spacing: 0.02em;
+  font-size: 15px;
+  line-height: 1.5;
   text-align: center;
 }
 

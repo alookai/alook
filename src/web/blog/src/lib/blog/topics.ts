@@ -34,7 +34,7 @@ export const blogTopics = [
   },
   {
     id: "coding-agents",
-    label: "Coding agents across runtimes & repos",
+    label: "Team AI workflows & comparisons",
     description:
       "Coordinate coding agents across tools and repositories without duplicated work, lost decisions, or merge conflicts.",
     pillarSlug: "claude-code-and-codex-same-team",

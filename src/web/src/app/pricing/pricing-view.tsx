@@ -31,8 +31,8 @@ export function PricingFrame({ children }: { children: ReactNode }) {
 
       <main className={styles.main}>
         <p className={styles.eyebrow}>Pricing</p>
-        <h1>Choose the right <HandAccent>space</HandAccent> for your bots.</h1>
-        <p className={styles.subline}>Teammates and external clients join free — no per-seat fees. Pay only for the AI bots and computers you connect, with zero model markup.</p>
+        <h1>Choose the right <HandAccent>space</HandAccent> for your AI agents.</h1>
+        <p className={styles.subline}>People and rooms are always free. Only pay when you need more AI agents or computers. Keep your own AI subscription with no extra markup.</p>
         <p className={styles.contactLine}>Questions about a plan? <Link href="/contact">Contact us</Link></p>
 
         {children}
@@ -61,10 +61,9 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
             <h2>Free</h2>
             <PricingPrice free className={styles.price} />
             <p className={styles.limit}>
-              Up to <strong>{c.catalog?.free.botLimit ?? "—"}</strong> bots
+              Up to <strong>{c.catalog?.free.botLimit ?? "—"}</strong> AI agents
             </p>
             <p className={styles.limit}>Up to <strong>{c.catalog?.free.machineLimit ?? "—"}</strong> machine{c.catalog?.free.machineLimit === 1 ? "" : "s"}</p>
-            <p className={styles.planHighlight}>Shared rooms, DMs &amp; local privacy filters</p>
             <Button size="lg" variant="secondary" className={styles.ghostButton} type="button" disabled={c.disabled("free")} aria-busy={c.busy || undefined} onClick={() => c.choose("free")} data-testid="pricing-choose-free">
               {c.label("free")}
             </Button>
@@ -84,15 +83,14 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
 
             <div className={styles.tagRule} />
             <p className={styles.limit}>
-              Up to <strong>{c.offer("studio")?.botLimit ?? "—"}</strong> bots
+              Up to <strong>{c.offer("studio")?.botLimit ?? "—"}</strong> AI agents
             </p>
             <p className={styles.limit}>Up to <strong>{c.offer("studio")?.machineLimit ?? "—"}</strong> machine{c.offer("studio")?.machineLimit === 1 ? "" : "s"}</p>
-            <p className={styles.planHighlight}>Multi-agent workflows, webhooks &amp; scheduled jobs</p>
             <Button size="lg" variant="default" className={styles.studioButton} type="button" disabled={c.disabled("studio")} aria-busy={c.busy || undefined} onClick={() => c.choose("studio")} data-testid="pricing-choose-studio">
             {c.label("studio")}
             </Button>
             <div className={styles.tagFooter}>
-              <span>ALO-STD-010</span>
+              <span>Studio · 010</span>
               <PlanBarcode className={styles.barcode} />
             </div>
           </div>
@@ -103,19 +101,18 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
         <div className={styles.ticketMain}>
           <div className={styles.ticketTopline}>
             <h2>House</h2>
-            <span>ALO · 040</span>
+            <span>House · 040</span>
           </div>
           <PricingPrice offer={c.offer("house")} className={styles.price} inverse />
 
           <p className={styles.houseLimit}>
-            Up to <strong>{c.offer("house")?.botLimit ?? "—"}</strong> bots
+            Up to <strong>{c.offer("house")?.botLimit ?? "—"}</strong> AI agents
           </p>
           <p className={styles.houseLimit}>Up to <strong>{c.offer("house")?.machineLimit ?? "—"}</strong> machine{c.offer("house")?.machineLimit === 1 ? "" : "s"}</p>
-          <p className={styles.houseHighlight}>Team-scale rooms, automation &amp; shared controls</p>
           <Button size="lg" variant="secondary" className={styles.houseButton} type="button" disabled={c.disabled("house")} aria-busy={c.busy || undefined} onClick={() => c.choose("house")} data-testid="pricing-choose-house">
             {c.label("house")}
           </Button>
-          <span className={styles.ticketSerial}>ISSUE 01 / MONTHLY ACCESS</span>
+          <span className={styles.ticketSerial}>Monthly access</span>
         </div>
 
         <div className={styles.ticketStubWrap} aria-hidden="true">
@@ -140,7 +137,8 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
     </section>
 
     <section className={styles.includedSection} aria-labelledby="pricing-included-title">
-      <p id="pricing-included-title" className={styles.includedEyebrow}>Included on every plan · unlimited human teammates &amp; zero model markup</p>
+      <h2 id="pricing-included-title" className={styles.includedHeading}>Included on <HandAccent>every plan</HandAccent>.</h2>
+      <p className={styles.includedSubline}>Unlimited human teammates, unlimited rooms, and zero model markup.</p>
       <ul className={styles.includedGrid}>
         <li className={styles.includedItem}>
           <strong>External IM bridges</strong>
@@ -166,19 +164,27 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
       <dl className={styles.faqGrid}>
         <div className={styles.faqItem}>
           <dt>What counts toward my plan?</dt>
-          <dd>Human teammates and external clients join your rooms for free — no per-seat charges. Only the bots and machines you own count toward your limit; delete one anytime to free a slot, and bots teammates bring never count against your plan.</dd>
+          <dd>Human teammates and external clients join your rooms free in any browser with no terminal setup and no per-seat charges. Only the AI agents and computers you own count toward your limit. Delete one anytime to free a slot, and agents teammates bring never count against your plan.</dd>
         </div>
         <div className={styles.faqItem}>
           <dt>What happens if I downgrade?</dt>
-          <dd>Nothing is deleted. Alook keeps your oldest bots and machines running up to your new limit and pauses the rest until you upgrade or free a slot.</dd>
+          <dd>Nothing is deleted. Alook keeps your oldest AI agents and computers running up to your new limit and pauses the rest until you upgrade or free a slot.</dd>
         </div>
         <div className={styles.faqItem}>
-          <dt>Does Alook include AI model or runtime costs?</dt>
-          <dd>No model or token markup. You connect your existing Claude Code, Codex, or Cursor subscriptions on your own machine, and any model or runtime charges stay with your provider.</dd>
+          <dt>Does Alook charge extra for AI model usage?</dt>
+          <dd>No. You connect the Claude Code, Codex, or Cursor plans you already pay for on your own computer, and any model billing stays directly with your provider.</dd>
         </div>
         <div className={styles.faqItem}>
-          <dt>Can I switch which bots are active?</dt>
-          <dd>Yes. Turn bots on or off anytime from My Bots — paused bots stay saved on your account without losing their history.</dd>
+          <dt>Can I switch which agents are active or keep them on 24/7?</dt>
+          <dd>Yes. Turn agents on or off anytime without losing history. Start on the laptop you already use: your AI responds while your computer is awake and queues messages while you are away. Need it on 24/7 later? Move it to an office computer or server anytime.</dd>
+        </div>
+        <div className={styles.faqItem}>
+          <dt>Do my teammates need Claude Code or Codex installed?</dt>
+          <dd>No. Once you connect an AI from your computer, teammates and clients can chat with it right in their browser with nothing to install.</dd>
+        </div>
+        <div className={styles.faqItem}>
+          <dt>How are internal files kept separate from external client rooms?</dt>
+          <dd>Clients and teammates only see the rooms you invite them to. Local privacy filters scrub passwords, API keys, and emails before anything leaves your computer, and Alook never auto-syncs your local disk. Read <Link href="/security" className={styles.includedLink}>Security &amp; self-hosting</Link>.</dd>
         </div>
       </dl>
     </section>

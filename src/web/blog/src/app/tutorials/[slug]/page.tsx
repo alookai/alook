@@ -67,8 +67,9 @@ export default async function StepGuidePage({ params }: { params: Promise<{ slug
           <h1>Use <span className={styles.titleProduct}><span aria-hidden="true"><ProviderLogo provider={first} className={styles.titleIcon} /></span>{firstAgent.name}</span> and <span className={styles.titleProduct}><span aria-hidden="true"><ProviderLogo provider={second} className={styles.titleIcon} /></span>{secondAgent.name}</span> together in <span className={styles.titleProduct}><Image src="/alook.svg" alt="" width={36} height={36} className={styles.titleIcon} /><span className={styles.titleBrand}>Alook</span></span></h1>
           <p className={styles.intro}>{guide.description}</p>
           <Prerequisites>
-            {firstAgent.preparation} {secondAgent.preparation} Have Node.js and npm installed too.
-            Keep that computer online while your bots work.{" "}
+            <strong>Only one person needs to connect a computer.</strong> Teammates and external clients join your shared Alook room free in any browser with zero terminal setup.{" "}
+            {firstAgent.preparation} {secondAgent.preparation} Have Node.js and npm installed on that machine too.
+            Keep it online while your bots work (or pair a dedicated office Mac mini / server for 24/7 uptime).{" "}
             Setup: <a href={firstAgent.setupUrl}>{firstAgent.setupName}</a> and <a href={secondAgent.setupUrl}>{secondAgent.setupName}</a>.
           </Prerequisites>
         </header>
@@ -108,7 +109,7 @@ export default async function StepGuidePage({ params }: { params: Promise<{ slug
         </section>
         <section id="send-message" className={styles.step}>
           <Heading index={5} steps={steps} />
-          <p>{guide.messageLead}</p>
+          <p>{guide.messageLead} Invite non-technical teammates or external clients into the same channel so everyone sees answers, asks follow-ups, and approves decisions in one place.</p>
           <p>For example: “{tutorialTask}”</p>
           <MessageDemo />
         </section>

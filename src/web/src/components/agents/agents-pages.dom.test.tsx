@@ -44,7 +44,8 @@ describe("Agents marketing pages", () => {
     const { container } = render(<AgentDetailView agent={agent} />)
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/Your Claude Code, always in the room/i)
-    expect(screen.getByText("Verified runtime capabilities")).toBeVisible()
+    expect(screen.getByRole("heading", { level: 2, name: /How Claude Code works in Alook/i })).toBeVisible()
+    expect(screen.getByText("What Claude Code can do in Alook")).toBeVisible()
     expect(container.querySelector('a[href="/tutorials/codex-and-claude-code"]')).not.toBeNull()
     expect(container.querySelector('a[href="/compare/alook-vs-myclaw"]')).not.toBeNull()
 
@@ -54,11 +55,17 @@ describe("Agents marketing pages", () => {
     expect(schema).toContain('"BreadcrumbList"')
   })
 
-  it("renders zero raw Markdown backticks across all agent runtime pages and avoids internal meta-jargon", () => {
+  it("renders zero raw Markdown backticks, balanced Pair & compare grids, and plain-English first capability rows across all agent pages", () => {
     for (const agent of AGENT_RUNTIME_PAGES) {
       const { container, unmount } = render(<AgentDetailView agent={agent} />)
       const text = container.textContent ?? ""
       expect(text).not.toContain("`")
+      expect(agent.capabilities[0]?.value.toLowerCase()).not.toContain("daemon")
+      const relatedSection = container.querySelector('section[aria-labelledby="agent-related-heading"]')
+      if (relatedSection) {
+        const cardCount = relatedSection.querySelectorAll("a").length
+        expect(cardCount === 3 || cardCount % 2 === 0).toBe(true)
+      }
       if (agent.slug === "antigravity") {
         expect(text).not.toContain("DESIGN.md")
         expect(text).not.toContain("Ego Lite")

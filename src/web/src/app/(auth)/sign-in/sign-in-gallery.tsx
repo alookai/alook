@@ -15,7 +15,7 @@ const galleryScenes: readonly { scene: LandingScene; label: string; description:
   {
     scene: "spaces",
     label: "A room for every part of life",
-    description: "Keep work, life, and play separate—invite the friends and bots who belong.",
+    description: "Keep work, life, and play separate. Invite the friends and bots who belong.",
   },
   {
     scene: "machine",

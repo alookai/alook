@@ -495,7 +495,7 @@ for (const width of [1440, 390]) {
     if (width < 1024) await siteNav.locator("summary").click()
     await siteNav.getByRole("link", { name: "Download", exact: true }).filter({ visible: true }).click()
     await expect(page).toHaveURL(/\/download$/)
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("Good company.")
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Download Alook")
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", "https://alook.ai/download")
     const destinations = [
       { name: "App Store", url: "https://apps.apple.com/app/alook-ai/id6808140039" },
@@ -532,7 +532,7 @@ for (const width of [1440, 390]) {
         await expect(page).toHaveTitle("Store navigation target")
         await page.goBack()
         await expect(page).toHaveURL(/\/download$/)
-        await expect(page.getByRole("heading", { level: 1 })).toContainText("Good company.")
+        await expect(page.getByRole("heading", { level: 1 })).toContainText("Download Alook")
       } finally {
         await page.unroute(destination.url)
       }
