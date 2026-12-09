@@ -175,7 +175,7 @@ test.describe("channel & member admin", () => {
     await expect(page.getByTestId(tid.channelRow(privateId))).toHaveCount(0)
   })
 
-  test("ordinary members can adjust personal notifications but cannot open admin settings or access the admin list", async ({ caseActors }) => {
+  test("ordinary members open personal Server Settings tabs but cannot see admin tabs or access the admin list", async ({ caseActors }) => {
     const actors = await caseActors(["alice", "bob"])
     const { asUser } = actors
     const { serverId, channelId } = await prepareCase1(actors)
@@ -184,20 +184,29 @@ test.describe("channel & member admin", () => {
     await page.goto(`/c/channels/${serverId}/${channelId}`)
     await expect(page.getByTestId(tid.composerInput)).toBeVisible()
 
-    // Rail context menu hides admin Server settings and exposes personal Notification Settings.
+    // Rail context menu opens Server Settings directly on personal tabs for ordinary members.
     await page.getByTestId(tid.serverIcon(serverId)).click({ button: "right" })
-    await expect(page.getByTestId(tid.serverSettingsOpen)).toHaveCount(0)
+    await expect(page.getByTestId(tid.serverSettingsOpen)).toBeVisible()
     await expect(page.getByTestId(tid.serverNotificationsOpen)).toBeVisible()
     await page.getByTestId(tid.serverNotificationsOpen).click()
-    await expect(page.getByTestId(tid.serverNotificationsDialog)).toBeVisible()
-    await page.keyboard.press("Escape")
-    await expect(page.getByTestId(tid.serverNotificationsDialog)).toHaveCount(0)
-
-    // Direct ?settings=1 navigation still cannot open Server Settings for a non-admin.
-    await page.goto(`/c/channels/${serverId}/${channelId}?settings=1`)
-    await expect(page.getByTestId(tid.composerInput)).toBeVisible()
-    await expect(page.getByTestId(tid.settingsShell)).toHaveCount(0)
+    await expect(page.getByTestId(tid.settingsShell)).toBeVisible()
+    await expect(page.getByTestId(tid.settingsTab("notifications"))).toBeVisible()
+    await expect(page.getByTestId(tid.settingsTab("bot-privacy"))).toBeVisible()
+    await expect(page.getByTestId(tid.settingsTab("overview"))).toHaveCount(0)
+    await expect(page.getByTestId(tid.settingsTab("trust"))).toHaveCount(0)
     await expect(page.getByTestId(tid.settingsTab("channels"))).toHaveCount(0)
+    await expect(page.getByTestId(tid.settingsTab("members"))).toHaveCount(0)
+    await expect(page.getByTestId(tid.settingsTab("invites"))).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(page.getByTestId(tid.settingsShell)).toHaveCount(0)
+
+    // Direct ?settings=1 navigation opens only personal tabs for a non-admin and never exposes admin routes.
+    await page.goto(`/c/channels/${serverId}/${channelId}?settings=1`)
+    await expect(page.getByTestId(tid.settingsShell)).toBeVisible()
+    await expect(page.getByTestId(tid.settingsTab("notifications"))).toBeVisible()
+    await expect(page.getByTestId(tid.settingsTab("channels"))).toHaveCount(0)
+    await expect(page.getByTestId(tid.settingsTab("trust"))).toHaveCount(0)
+    await page.keyboard.press("Escape")
     const result = await confirmCommunityFixtureApiResponse(page.request.get(`/api/community/servers/${serverId}/channels/admin`, { headers: CURRENT_COMMUNITY_FIXTURE_HEADERS }))
     expect(result.status()).toBe(403)
   })
@@ -251,12 +260,13 @@ test.describe("channel & member admin", () => {
     await expect(bobPage.getByTestId(tid.channelReadOnlyBanner)).toBeVisible()
     await expect(bobPage.getByTestId(tid.composerInput)).toHaveCount(0)
 
-    // Bob's personal Notification Settings reflects server default + exposes Bot privacy tab.
+    // Bob's Server Settings reflects server default + exposes Bot privacy tab inside Server Settings.
     await bobPage.getByTestId(tid.serverIcon(serverId)).click({ button: "right" })
-    await bobPage.getByTestId(tid.serverNotificationsOpen).click()
-    await expect(bobPage.getByTestId(tid.serverNotificationsDialog)).toBeVisible()
+    await bobPage.getByTestId(tid.serverSettingsOpen).click()
+    await expect(bobPage.getByTestId(tid.settingsShell)).toBeVisible()
     await expect(bobPage.getByRole("radio", { name: /Use server default \(Only @mentions\)/i })).toBeVisible()
-    await bobPage.getByTestId(tid.serverBotPrivacyTab).click()
+    await expect(bobPage.getByText(/Does not change your bots or other members/i)).toBeVisible()
+    await bobPage.getByTestId(tid.settingsTab("bot-privacy")).click()
     await expect(bobPage.getByTestId(tid.serverBotPrivacySwitch)).toBeVisible()
     await bobPage.keyboard.press("Escape")
 

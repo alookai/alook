@@ -155,11 +155,8 @@ it.each([
   }
   view.rerender(node())
   if (role === "member") {
-    expect(view.queryByText("Server settings")).toBeNull()
-    mocks.load.mockResolvedValueOnce(serverRailResponseFixture({ servers: [{ ...server, role: "owner", isOwner: true, memberId: "membership" }] }, "viewer"))
-    await act(async () => { await client.query({ queryKey: communityKeys.servers(), queryFn: serversProjectedQueryFn(client), staleTime: 0 }) })
-    await waitFor(() => expect(mocks.props).toHaveBeenLastCalledWith(expect.objectContaining({ onOpenSettings: expect.any(Function) })))
-    expect(view.queryByText("Server settings")).toBeNull()
+    expect(await view.findByText("Server settings")).toBeVisible()
+    expect(mocks.members).toHaveBeenLastCalledWith(null)
     return
   }
   if (marker === "settings") expect(await view.findByText("Server settings")).toBeVisible()

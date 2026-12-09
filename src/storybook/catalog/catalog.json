@@ -5956,8 +5956,7 @@
         "ImageCropDialog",
         "ServerSettings",
         "ServerSidebar",
-        "ServerSidebarSlot",
-        "SettingsNotifications"
+        "ServerSidebarSlot"
       ],
       "kind": "composition",
       "examples": [

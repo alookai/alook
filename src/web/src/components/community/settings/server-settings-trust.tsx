@@ -270,7 +270,7 @@ export function ServerSettingsTrust({
 
           <Card size="sm" className="bg-muted/35">
             <CardContent className="text-xs leading-relaxed text-muted-foreground">
-              Members can override this anytime in their own Notification Settings. Bots keep their own wake rules and are not changed by this default.
+              Members can override this anytime under Server Settings → Notifications. Bots keep their own wake rules and are not changed by this default.
             </CardContent>
           </Card>
         </TabsContent>

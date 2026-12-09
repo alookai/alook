@@ -25,7 +25,7 @@ import {
   SettingsMembers,
   SettingsNotifications,
 } from "./server-settings"
-import { serverNotificationSettingsDescription } from "./settings-types"
+import { serverNotificationActorDescription } from "./settings-types"
 
 function makeWrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -82,7 +82,7 @@ function withVirtualizerHeight<T>(fn: () => T): T {
 describe("ServerSettings permissions & notifications split", () => {
   beforeEach(() => { vi.clearAllMocks() })
 
-  it("omits personal Notifications from ServerSettings tabs and gates Danger Zone to Owner only", () => {
+  it("includes personal Notifications and Bot privacy tabs in ServerSettings and gates Danger Zone to Owner only", () => {
     const wrapper = makeWrapper()
     const adminView = render(
       <ServerSettings
@@ -102,7 +102,8 @@ describe("ServerSettings permissions & notifications split", () => {
       />,
       { wrapper },
     )
-    expect(adminView.queryByTestId(tid.settingsTab("notifications"))).toBeNull()
+    expect(adminView.getByTestId(tid.settingsTab("notifications"))).toBeInTheDocument()
+    expect(adminView.getByTestId(tid.settingsTab("bot-privacy"))).toBeInTheDocument()
     expect(adminView.queryByRole("button", { name: /Delete Server/i })).toBeNull()
     expect(adminView.queryByText("Danger Zone")).toBeNull()
     adminView.unmount()
@@ -125,7 +126,8 @@ describe("ServerSettings permissions & notifications split", () => {
       />,
       { wrapper },
     )
-    expect(ownerView.queryByTestId(tid.settingsTab("notifications"))).toBeNull()
+    expect(ownerView.getByTestId(tid.settingsTab("notifications"))).toBeInTheDocument()
+    expect(ownerView.getByTestId(tid.settingsTab("bot-privacy"))).toBeInTheDocument()
     expect(ownerView.getByText("Danger Zone")).toBeInTheDocument()
     expect(ownerView.getByRole("button", { name: /Delete Server/i })).toBeInTheDocument()
   })
@@ -169,21 +171,25 @@ describe("ServerSettings permissions & notifications split", () => {
     })
   })
 
-  it("renders personal SettingsNotifications copy and updates personal notification level", async () => {
+  it("renders actor-scoped SettingsNotifications copy and updates personal notification level", async () => {
     const user = setupUser()
     const onSetLevel = vi.fn()
-    expect(serverNotificationSettingsDescription("Acme")).toBe(
-      "Only affects you and your bots in Acme. Other members manage their own notifications.",
+    expect(serverNotificationActorDescription({ serverName: "Acme", botName: null })).toBe(
+      "Only affects your personal alerts in Acme. Does not change your bots or other members.",
+    )
+    expect(serverNotificationActorDescription({ serverName: "Acme", botName: "Alli" })).toBe(
+      "Only affects when Alli wakes up in Acme. Does not change your personal alerts.",
     )
     const view = render(
       <SettingsNotifications
         serverId="srv_1"
+        serverName="Acme"
         level="All Messages"
         onSetLevel={onSetLevel}
       />,
       { wrapper: makeWrapper() },
     )
-    expect(view.getByText("Your personal alerts for this server. Other members manage their own notifications.")).toBeInTheDocument()
+    expect(view.getByText("Only affects your personal alerts in Acme. Does not change your bots or other members.")).toBeInTheDocument()
     await user.click(view.getByRole("radio", { name: /Mentions only/ }))
     expect(onSetLevel).toHaveBeenCalledExactlyOnceWith("Only @mentions")
   })

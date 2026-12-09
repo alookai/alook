@@ -309,9 +309,9 @@ describe("ServerRail one-in-flight structural guard", () => {
       const settings = latestSortableProps("a").onOpenSettings as () => void
       const invite = latestSortableProps("a").onOpenInvitePopover as () => void
       const notifications = latestSortableProps("a").onOpenNotifications as () => void
-      // Ordinary member "b" must NOT get Server settings, MUST get Notification Settings,
-      // and MUST retain Leave server even inside a folder.
-      expect(latestSortableProps("b").onOpenSettings).toBeUndefined()
+      // Ordinary member "b" gets Server settings (personal tabs only), Notification Settings,
+      // and Leave server even inside a folder.
+      expect(typeof latestSortableProps("b").onOpenSettings).toBe("function")
       expect(typeof latestSortableProps("b").onOpenNotifications).toBe("function")
       expect(typeof latestSortableProps("b").onLeave).toBe("function")
       expect(typeof latestSortableProps("a").onLeave).toBe("function")

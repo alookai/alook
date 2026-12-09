@@ -22,6 +22,7 @@ export type SettingsShellTab<Value extends string> = {
   value: Value
   label: string
   icon: LucideIcon
+  dividerBefore?: boolean
 }
 
 export function SettingsShellPanel(
@@ -98,12 +99,15 @@ export function SettingsShell<Value extends string>({
           <ScrollAreaContent className={SETTINGS_NAV_CLASS}>
             <div className={SETTINGS_NAV_LABEL_CLASS} data-testid={tid.settingsLabel}>{label}</div>
             <TabsList variant="line" className={SETTINGS_TABS_LIST_CLASS}>
-              {tabs.map(({ value: tabValue, label: tabLabel, icon: Icon }) => (
+              {tabs.map(({ value: tabValue, label: tabLabel, icon: Icon, dividerBefore }) => (
                 <TabsTrigger
                   key={tabValue}
                   value={tabValue}
                   disabled={disabled}
-                  className={SETTINGS_TAB_CLASS}
+                  className={cn(
+                    SETTINGS_TAB_CLASS,
+                    dividerBefore && "sm:mt-3 sm:before:pointer-events-none sm:before:absolute sm:before:-top-2 sm:before:inset-x-1 sm:before:h-px sm:before:bg-border/60",
+                  )}
                   data-testid={tid.settingsTab(tabValue)}
                 >
                   <Icon className="size-4" />

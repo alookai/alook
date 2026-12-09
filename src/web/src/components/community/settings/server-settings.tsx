@@ -25,7 +25,6 @@ import { IconButton } from "@/components/ui/icon-button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { FieldLabel } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { formatRelativeTime } from "@/lib/community/format-time"
 import { Input } from "@/components/ui/input"
 import { AutoResizeTextarea } from "@/components/ui/auto-resize-textarea"
@@ -43,7 +42,10 @@ import { previewSlug } from "@/lib/community/channels/slug-preview"
 import { tid } from "@/lib/community/testids"
 import { useInvites } from "@/hooks/community/use-server-panels"
 import { COMMUNITY_VIRTUALIZER_REACT_OPTIONS } from "@/hooks/community/virtualizer-react-options"
-import type { SettingsSection } from "@/components/community/settings/settings-types"
+import {
+  serverNotificationActorDescription,
+  type SettingsSection,
+} from "@/components/community/settings/settings-types"
 import type { Member, InviteRow } from "@/lib/community/models/people"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { SettingsShell, SettingsShellPanel, type SettingsShellTab } from "./settings-shell"
@@ -70,6 +72,7 @@ export function ServerSettings({
   section, setSection, onClose, guardClose = true, serverId, serverName, serverIcon,
   isAdmin = false, isOwner = false, myRole, currentUserId,
   invitePolicy, privateChannelCreatePolicy, defaultNotificationLevel,
+  notificationLevel, hasServerNotificationOverride, onSetNotificationLevel,
   savingPolicy = false, transferPending = false, onUpdatePolicies, onTransferOwnership,
   members, membersLoading, membersLoadingMore, membersHasMore, membersTotal, onLoadMoreMembers, onSearchMembers,
   membersKnown = true, membersFailed, membersRefreshing, onRetryMembers,
@@ -90,6 +93,9 @@ export function ServerSettings({
   invitePolicy?: ServerPolicyScope
   privateChannelCreatePolicy?: ServerPolicyScope
   defaultNotificationLevel?: ServerDefaultNotificationLevel
+  notificationLevel?: string
+  hasServerNotificationOverride?: boolean
+  onSetNotificationLevel?: (level: string) => void
   savingPolicy?: boolean
   transferPending?: boolean
   onUpdatePolicies?: (patch: {
@@ -121,28 +127,41 @@ export function ServerSettings({
 }) {
   const [confirmDelete, setConfirmDelete] = useAtom(useCreateAtom(false))
   const standaloneCloseGuard = useUnsavedCloseGuard({
-    dirty: editor.dirty,
+    dirty: isAdmin && editor.dirty,
     disabled: !guardClose || editor.pending,
     onClose,
   })
-  const visibleSection = (section === "channels" || section === "trust") && !isAdmin ? "overview" : section
+  const isAdminSection =
+    section === "overview"
+    || section === "trust"
+    || section === "channels"
+    || section === "members"
+    || section === "invites"
+  const visibleSection: SettingsSection = !isAdmin && isAdminSection ? "notifications" : section
   const actorRole: Role = myRole ?? (isOwner ? ROLES.OWNER : isAdmin ? ROLES.ADMIN : ROLES.MEMBER)
   const canDeleteServer = isOwner && Boolean(onDeleteServer)
 
   // Invites are low-frequency, admin-only panel data. Fetch them only when
   // their tab is open, never on settings mount or via WS.
-  const invitesQuery = useInvites(serverId, section === "invites")
+  const invitesQuery = useInvites(serverId, isAdmin && visibleSection === "invites")
   const { invites, loading: invitesLoading, isFetching: invitesFetching, refetch: retryInvites } = invitesQuery
   const invitesKnown = invitesQuery.data !== undefined
   const invitesFailed = invitesQuery.failed
 
   const nav: SettingsShellTab<SettingsSection>[] = [
-    { value: "overview", label: "Overview", icon: Settings },
-    ...(isAdmin ? [{ value: "trust" as const, label: "Trust", icon: Shield }] : []),
-    { value: "members", label: "Members", icon: Users },
-    ...(isAdmin ? [{ value: "channels" as const, label: "Channels", icon: Hash }] : []),
-    { value: "invites", label: "Invites", icon: Link2 },
+    ...(isAdmin
+      ? [
+          { value: "overview" as const, label: "Overview", icon: Settings },
+          { value: "trust" as const, label: "Trust", icon: Shield },
+          { value: "members" as const, label: "Members", icon: Users },
+          { value: "channels" as const, label: "Channels", icon: Hash },
+          { value: "invites" as const, label: "Invites", icon: Link2 },
+        ]
+      : []),
+    { value: "notifications", label: "Notifications", icon: Bell, dividerBefore: isAdmin },
+    { value: "bot-privacy", label: "Bot privacy", icon: Bot },
   ]
+  const visibleTitle = nav.find((tab) => tab.value === visibleSection)?.label ?? visibleSection
   return (
     <>
       {canDeleteServer && (
@@ -160,11 +179,13 @@ export function ServerSettings({
         value={visibleSection}
         onValueChange={setSection}
         label={serverName}
-        title={<span className="capitalize">{visibleSection}</span>}
+        title={visibleTitle}
         tabs={nav}
         onClose={guardClose ? () => standaloneCloseGuard.requestClose() : onClose}
       >
-        <SettingsShellPanel value="overview"><SettingsOverview key={serverId} serverId={serverId} serverIcon={serverIcon} onUploadIcon={onUploadIcon} editor={editor} captureSaveFeedback={captureSaveFeedback} onRequestDelete={canDeleteServer ? () => setConfirmDelete(true) : undefined} /></SettingsShellPanel>
+        {isAdmin && (
+          <SettingsShellPanel value="overview"><SettingsOverview key={serverId} serverId={serverId} serverIcon={serverIcon} onUploadIcon={onUploadIcon} editor={editor} captureSaveFeedback={captureSaveFeedback} onRequestDelete={canDeleteServer ? () => setConfirmDelete(true) : undefined} /></SettingsShellPanel>
+        )}
         {isAdmin && visibleSection === "trust" && (
           <SettingsShellPanel value="trust">
             <ServerSettingsTrust
@@ -184,14 +205,34 @@ export function ServerSettings({
             />
           </SettingsShellPanel>
         )}
-        {isAdmin && section === "channels" && <SettingsShellPanel value="channels" fill><ServerSettingsChannels key={serverId} serverId={serverId} /></SettingsShellPanel>}
-        <SettingsShellPanel value="members" className="h-full"><SettingsMembers members={members} myRole={actorRole} currentUserId={currentUserId} loading={membersLoading} known={membersKnown} failed={membersFailed} retrying={membersRefreshing} onRetry={onRetryMembers} loadingMore={membersLoadingMore} hasMore={membersHasMore} total={membersTotal} onLoadMore={onLoadMoreMembers} onSearch={onSearchMembers} onOpenProfile={onOpenProfile} onKickMember={onKickMember} onSetRole={onSetRole} /></SettingsShellPanel>
-        <SettingsShellPanel value="invites" fill>{invitesFailed && invites.length === 0 ? <ConversationResolutionErrorFrame as="div" title="Could not load invites." retrying={invitesFetching} onRetry={() => { void retryInvites() }} /> : <>
-          {(invitesQuery.refreshFailed || invitesFailed) && <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground"><span>Could not {invitesKnown ? "refresh" : "load"} invites.</span><Button variant="ghost" size="sm" disabled={invitesFetching} onClick={() => { void retryInvites() }}>Retry</Button></div>}
-          <SettingsInvites invites={invites} loading={invitesLoading} onRevokeInvite={invitesQuery.observed && onRevokeInvite ? code => { if (invitesQuery.isCurrentRead()) onRevokeInvite(code) } : undefined} onCopyInvite={invitesQuery.observed && onCopyInvite ? code => { if (invitesQuery.isCurrentRead()) onCopyInvite(code) } : undefined} />
-        </>}</SettingsShellPanel>
+        {isAdmin && visibleSection === "channels" && <SettingsShellPanel value="channels" fill><ServerSettingsChannels key={serverId} serverId={serverId} /></SettingsShellPanel>}
+        {isAdmin && (
+          <SettingsShellPanel value="members" className="h-full"><SettingsMembers members={members} myRole={actorRole} currentUserId={currentUserId} loading={membersLoading} known={membersKnown} failed={membersFailed} retrying={membersRefreshing} onRetry={onRetryMembers} loadingMore={membersLoadingMore} hasMore={membersHasMore} total={membersTotal} onLoadMore={onLoadMoreMembers} onSearch={onSearchMembers} onOpenProfile={onOpenProfile} onKickMember={onKickMember} onSetRole={onSetRole} /></SettingsShellPanel>
+        )}
+        {isAdmin && (
+          <SettingsShellPanel value="invites" fill>{invitesFailed && invites.length === 0 ? <ConversationResolutionErrorFrame as="div" title="Could not load invites." retrying={invitesFetching} onRetry={() => { void retryInvites() }} /> : <>
+            {(invitesQuery.refreshFailed || invitesFailed) && <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground"><span>Could not {invitesKnown ? "refresh" : "load"} invites.</span><Button variant="ghost" size="sm" disabled={invitesFetching} onClick={() => { void retryInvites() }}>Retry</Button></div>}
+            <SettingsInvites invites={invites} loading={invitesLoading} onRevokeInvite={invitesQuery.observed && onRevokeInvite ? code => { if (invitesQuery.isCurrentRead()) onRevokeInvite(code) } : undefined} onCopyInvite={invitesQuery.observed && onCopyInvite ? code => { if (invitesQuery.isCurrentRead()) onCopyInvite(code) } : undefined} />
+          </>}</SettingsShellPanel>
+        )}
+        <SettingsShellPanel value="notifications">
+          <SettingsNotifications
+            key={serverId}
+            serverId={serverId}
+            serverName={serverName}
+            level={notificationLevel}
+            serverDefaultNotificationLevel={defaultNotificationLevel}
+            hasServerOverride={hasServerNotificationOverride}
+            onSetLevel={onSetNotificationLevel}
+          />
+        </SettingsShellPanel>
+        {visibleSection === "bot-privacy" && (
+          <SettingsShellPanel value="bot-privacy">
+            <ServerBotPrivacyPanel key={serverId} serverId={serverId} />
+          </SettingsShellPanel>
+        )}
       </SettingsShell>
-      {guardClose && (editor.dirty || standaloneCloseGuard.confirmOpen) ? (
+      {guardClose && ((isAdmin && editor.dirty) || standaloneCloseGuard.confirmOpen) ? (
         <UnsavedChangesDialog
           open={standaloneCloseGuard.confirmOpen}
           onKeepEditing={standaloneCloseGuard.cancelDiscard}
@@ -471,22 +512,21 @@ function SettingsInvites({ invites, loading, onRevokeInvite, onCopyInvite }: {
 
 export function SettingsNotifications({
   serverId,
+  serverName,
   level,
   serverDefaultNotificationLevel,
   hasServerOverride,
-  showBotPrivacy = false,
   onSetLevel,
   showDescription = true,
 }: {
   serverId: string
+  serverName?: string
   level?: string
   serverDefaultNotificationLevel?: ServerDefaultNotificationLevel
   hasServerOverride?: boolean
-  showBotPrivacy?: boolean
   onSetLevel?: (l: string) => void
   showDescription?: boolean
 }) {
-  const [activeTab, setActiveTab] = useAtom(useCreateAtom<"notifications" | "bot-privacy">("notifications"))
   const { bots } = useBots()
   const [botId, setBotId] = useAtom(useCreateAtom<string | null>(null))
   const botSetting = useBotNotificationSetting(botId, { kind: "server", id: serverId })
@@ -541,11 +581,14 @@ export function SettingsNotifications({
     })
   }
 
-  const notificationsContent = (
+  return (
     <div className="w-full space-y-2">
       {(showDescription || botId) && (
         <div className="mb-3 text-sm text-muted-foreground">
-          {botId ? `When ${botDisplayName} wakes up in this server` : "Your personal alerts for this server. Other members manage their own notifications."}
+          {serverNotificationActorDescription({
+            serverName,
+            botName: botId ? botDisplayName : null,
+          })}
         </div>
       )}
       {bots.length > 0 && (
@@ -578,33 +621,6 @@ export function SettingsNotifications({
       ))}
       </RadioGroup>
     </div>
-  )
-
-  if (!showBotPrivacy) return notificationsContent
-
-  return (
-    <Tabs
-      value={activeTab}
-      onValueChange={(value) => setActiveTab(value as "notifications" | "bot-privacy")}
-      className="w-full gap-4"
-    >
-      <TabsList className="grid w-full grid-cols-2 p-1 group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-9">
-        <TabsTrigger value="notifications" className="min-w-0 gap-1.5 text-xs sm:text-sm">
-          <Bell className="size-3.5 shrink-0" />
-          <span className="truncate">Notifications</span>
-        </TabsTrigger>
-        <TabsTrigger value="bot-privacy" data-testid={tid.serverBotPrivacyTab} className="min-w-0 gap-1.5 text-xs sm:text-sm">
-          <Bot className="size-3.5 shrink-0" />
-          <span className="truncate">Bot privacy</span>
-        </TabsTrigger>
-      </TabsList>
-      <TabsContent value="notifications" className="outline-none">
-        {notificationsContent}
-      </TabsContent>
-      <TabsContent value="bot-privacy" className="outline-none">
-        <ServerBotPrivacyPanel serverId={serverId} />
-      </TabsContent>
-    </Tabs>
   )
 }
 

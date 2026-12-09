@@ -15,8 +15,7 @@ import { toast } from "sonner"
 import { toastApiError } from "@/lib/api/client"
 import { markSwitch } from "@/lib/perf/switch-mark"
 import { UnsavedChangesDialog } from "@/components/ui/confirm-dialog"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { tid } from "@/lib/community/testids"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { useUnsavedCloseGuard } from "@/hooks/use-unsaved-close-guard"
 import { useCommunityRouteFrame } from "./community-route-context"
 import {
@@ -37,18 +36,11 @@ const ServerSettings = dynamic(
   () => import("@/components/community/settings/server-settings").then((m) => m.ServerSettings),
   { loading: () => null },
 )
-const SettingsNotifications = dynamic(
-  () => import("@/components/community/settings/server-settings").then((m) => m.SettingsNotifications),
-  { loading: () => null },
-)
 const ImageCropDialog = dynamic(
   () => import("@/components/community/image-crop-dialog").then((m) => m.ImageCropDialog),
   { loading: () => null },
 )
-import {
-  serverNotificationSettingsDescription,
-  type SettingsSection,
-} from "@/components/community/settings/settings-types"
+import type { SettingsSection } from "@/components/community/settings/settings-types"
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
 import {
   canManageServer,
@@ -324,13 +316,12 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     ejectedRef.current = false
   }, [serverId])
 
+  const hasServerRole = routeCommitted && (role !== undefined || isAdmin)
   const [serverSettingsOpen, setServerSettingsOpen] = useAtom(useCreateAtom(false))
-  const settingsAdmitted = !!currentServer && !sidebarHintOnly && isAdmin && serverSettingsOpen
+  const settingsAdmitted = !!currentServer && !sidebarHintOnly && hasServerRole && serverSettingsOpen
   const settingsView = useCommunityViewSource("server-settings:" + serverId, settingsAdmitted)
   const [settingsSection, setSettingsSection] = useAtom(useCreateAtom<SettingsSection>("overview"))
   const [invitePopoverOpen, setInvitePopoverOpen] = useAtom(useCreateAtom(false))
-  const [notificationsOpen, setNotificationsOpen] = useAtom(useCreateAtom(false))
-  const notificationsAdmitted = !!currentServer && !sidebarHintOnly && notificationsOpen
   const iconCropTask = useCreateAtom<(IconCropSource & { assertActive: ReturnType<typeof settingsView.capture> }) | null>(null)
   const [pendingIconCrop, setPendingIconCrop] = useAtom(iconCropTask)
   useEffect(() => {
@@ -342,16 +333,14 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     return () => { task.assertActive.signal.removeEventListener("abort", retire); task.release() }
   }, [pendingIconCrop, setPendingIconCrop])
 
-  const admittedDialogs = useRef({ settings: false, invite: false, notifications: false })
+  const admittedDialogs = useRef({ settings: false, invite: false })
   useEffect(() => {
     const settings = settingsAdmitted
     const invite = !sidebarHintOnly && !!currentServer && invitePopoverOpen
-    const notifications = notificationsAdmitted
-    if (admittedDialogs.current.settings && !settings || !sidebarHintOnly && role !== undefined && !isAdmin) setServerSettingsOpen(false)
+    if (admittedDialogs.current.settings && !settings) setServerSettingsOpen(false)
     if (admittedDialogs.current.invite && !invite) setInvitePopoverOpen(false)
-    if (admittedDialogs.current.notifications && !notifications) setNotificationsOpen(false)
-    admittedDialogs.current = { settings, invite, notifications }
-  }, [sidebarHintOnly, isAdmin, role, currentServer, settingsAdmitted, invitePopoverOpen, notificationsAdmitted, setServerSettingsOpen, setInvitePopoverOpen, setNotificationsOpen])
+    admittedDialogs.current = { settings, invite }
+  }, [sidebarHintOnly, currentServer, settingsAdmitted, invitePopoverOpen, setServerSettingsOpen, setInvitePopoverOpen])
 
   // Close server-scoped dialogs when the user navigates to another server —
   // without this, settings for server A would remain open after switching
@@ -360,8 +349,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     setServerSettingsOpen(false)
     setSettingsSection("overview")
     setInvitePopoverOpen(false)
-    setNotificationsOpen(false)
-  }, [serverId, setInvitePopoverOpen, setNotificationsOpen, setServerSettingsOpen, setSettingsSection])
+  }, [serverId, setInvitePopoverOpen, setServerSettingsOpen, setSettingsSection])
 
   // Open the dialog the instant we see the flag — this only touches local
   // state, so it can't race with the sibling default-channel page's own
@@ -371,10 +359,15 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   // dialog silently never opened.)
   useEffect(() => {
     if (!routeCommitted || communityServerId(pathname) !== serverId) return
-    if (searchParams.get("settings") === "1") setServerSettingsOpen(true)
+    if (searchParams.get("notifications") === "1") {
+      setSettingsSection("notifications")
+      setServerSettingsOpen(true)
+    } else if (searchParams.get("settings") === "1") {
+      setSettingsSection("overview")
+      setServerSettingsOpen(true)
+    }
     if (searchParams.get("invite") === "1") setInvitePopoverOpen(true)
-    if (searchParams.get("notifications") === "1") setNotificationsOpen(true)
-  }, [routeCommitted, pathname, serverId, searchParams, setInvitePopoverOpen, setNotificationsOpen, setServerSettingsOpen])
+  }, [routeCommitted, pathname, serverId, searchParams, setInvitePopoverOpen, setServerSettingsOpen, setSettingsSection])
 
   useEffect(() => {
     // These flags land on the bare `/c/channels/:serverId` URL
@@ -442,13 +435,14 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   }, [cancelPendingNavigation, queryClient, serverId])
 
   const onSidebarOpenSettings = useCallback((section?: SettingsSection) => {
-    if (section) setSettingsSection(section)
+    setSettingsSection(section ?? (isAdmin ? "overview" : "notifications"))
     setServerSettingsOpen(true)
-  }, [setServerSettingsOpen, setSettingsSection])
+  }, [isAdmin, setServerSettingsOpen, setSettingsSection])
 
   const onSidebarOpenNotifications = useCallback(() => {
-    setNotificationsOpen(true)
-  }, [setNotificationsOpen])
+    setSettingsSection("notifications")
+    setServerSettingsOpen(true)
+  }, [setServerSettingsOpen, setSettingsSection])
 
   const onSidebarLeaveServer = useServerLeaveAction({
     serverId,
@@ -522,7 +516,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     forumThreadsByParent,
     activeThreadId: activeForumThreadId,
     onSelectForumThread: setActiveForumThread,
-    onOpenSettings: !sidebarHintOnly && isAdmin ? onSidebarOpenSettings : undefined,
+    onOpenSettings: !sidebarHintOnly && hasServerRole ? onSidebarOpenSettings : undefined,
     onOpenNotifications: !sidebarHintOnly && currentServer ? onSidebarOpenNotifications : undefined,
     onLeaveServer: !sidebarHintOnly && currentServer && role !== undefined && !isOwner ? onSidebarLeaveServer : undefined,
     onBlockedCreate,
@@ -539,7 +533,7 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     serverId,
     invitePopoverOpen: canInvite && invitePopoverOpen,
     onInvitePopoverOpenChange: sidebarHintOnly || !canInvite ? undefined : setInvitePopoverOpen,
-  }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, canInvite, canCreatePrivateChannel, isOwner, role, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, sidebarHintOnly, onSidebarOpenSettings, onSidebarOpenNotifications, onSidebarLeaveServer, onBlockedCreate, mutedChannels, serverMuted, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
+  }), [reorderCategoriesMut.isPending, reorderChannelsMut.isPending, currentServer, currentChannelMeta?.parentChannelId, currentChannelId, isAdmin, hasServerRole, canInvite, canCreatePrivateChannel, isOwner, role, currentUser.id, setActiveChannel, forumThreadsByParent, activeForumThreadId, setActiveForumThread, sidebarHintOnly, onSidebarOpenSettings, onSidebarOpenNotifications, onSidebarLeaveServer, onBlockedCreate, mutedChannels, serverMuted, onCreateChannelInSidebar, onCreateCategoryInSidebar, onRenameChannel, onDeleteChannelInSidebar, onDeleteCategoryInSidebar, onUpdateCategoryInSidebar, onReorderCategoriesInSidebar, onReorderChannelsInSidebar, serverId, invitePopoverOpen, setInvitePopoverOpen])
 
   const openProfile = (name: string, e: React.MouseEvent, discriminator?: string, userId?: string) => {
 
@@ -573,18 +567,18 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   ])
 
   const settingsEditor = useServerSettingsEditor({
-    serverId, open: settingsAdmitted,
+    serverId, open: settingsAdmitted && isAdmin,
     name: currentServer?.name ?? "", desc: currentServer?.description ?? "",
     onSave: async (name, desc) => { await updateServerMut.mutateAsync({ serverId, name, description: desc }) },
   })
   const settingsCloseGuard = useUnsavedCloseGuard({
     open: settingsAdmitted,
-    dirty: settingsEditor.dirty,
+    dirty: isAdmin && settingsEditor.dirty,
     disabled: settingsEditor.pending,
     onClose: closeSettings,
   })
 
-  const membersHook = useServerMembers(settingsAdmitted ? serverId : null)
+  const membersHook = useServerMembers(settingsAdmitted && isAdmin ? serverId : null)
   const [settingsEverOpened, setSettingsEverOpened] = useState(false)
   const renderServerSettings = settingsEverOpened || settingsAdmitted
   if (settingsAdmitted && !settingsEverOpened) {
@@ -604,6 +598,11 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
             invitePolicy={currentServer?.invitePolicy ?? "everyone"}
             privateChannelCreatePolicy={currentServer?.privateChannelCreatePolicy ?? "everyone"}
             defaultNotificationLevel={currentServer?.defaultNotificationLevel ?? "all"}
+            notificationLevel={notifLevel}
+            hasServerNotificationOverride={Boolean(notifs.server[serverId])}
+            onSetNotificationLevel={(level) => setServerNotifMut.mutate({ serverId, level }, {
+              onError: (e) => toastApiError(e, "Failed to update notification level"),
+            })}
             savingPolicy={updateServerMut.isPending}
             transferPending={transferServerOwnershipMut.isPending}
             onUpdatePolicies={(patch: {
@@ -732,35 +731,6 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     />
   )
 
-  const notificationsDialog = (
-    <Dialog open={notificationsAdmitted} onOpenChange={setNotificationsOpen}>
-      <DialogContent
-        data-testid={tid.serverNotificationsDialog}
-        className="sm:max-w-md"
-      >
-        <DialogHeader>
-          <DialogTitle>Notification Settings</DialogTitle>
-          <DialogDescription>
-            {serverNotificationSettingsDescription(currentServer?.name)}
-          </DialogDescription>
-        </DialogHeader>
-        {notificationsAdmitted && (
-          <SettingsNotifications
-            serverId={serverId}
-            level={notifLevel}
-            serverDefaultNotificationLevel={currentServer?.defaultNotificationLevel ?? "all"}
-            hasServerOverride={Boolean(notifs.server[serverId])}
-            showBotPrivacy
-            showDescription={false}
-            onSetLevel={(level) => setServerNotifMut.mutate({ serverId, level }, {
-              onError: (e) => toastApiError(e, "Failed to update notification level"),
-            })}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
-  )
-
   return <>{serverReadFailed && !currentServer || forumSidebar.sidebar.status === "error" ? (
     <aside className="flex min-h-0 min-w-0 flex-1 flex-col">
       <ConversationResolutionErrorFrame
@@ -770,5 +740,5 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
         onRetry={() => { if (!currentServer) void retryServerRead(); else void forumSidebar.refetch() }}
       />
     </aside>
-  ) : sidebar()}{serverSettingsDialog}{notificationsDialog}{iconCropDialog}</>
+  ) : sidebar()}{serverSettingsDialog}{iconCropDialog}</>
 }

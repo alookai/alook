@@ -1,4 +1,4 @@
-import { createElement, type PropsWithChildren } from "react"
+import { createElement, useState, type PropsWithChildren } from "react"
 import { QueryClient } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { USE_SERVER_DEFAULT } from "@alook/shared"
@@ -44,7 +44,8 @@ vi.mock("@/hooks/community/use-server-preferences", () => ({
   }),
 }))
 
-import { ServerSettings, SettingsNotifications } from "./server-settings"
+import { ServerSettings } from "./server-settings"
+import type { SettingsSection } from "./settings-types"
 import { CreateChannelDialog } from "./create-channel-dialog"
 import { ChannelReadOnlyBadge, ChannelReadOnlyBanner } from "../channels/channel-read-only"
 
@@ -188,32 +189,52 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
       />,
       { wrapper },
     )
+    expect(memberView.queryByTestId(tid.settingsTab("overview"))).toBeNull()
     expect(memberView.queryByTestId(tid.settingsTab("trust"))).toBeNull()
+    expect(memberView.queryByTestId(tid.settingsTab("members"))).toBeNull()
+    expect(memberView.queryByTestId(tid.settingsTab("channels"))).toBeNull()
+    expect(memberView.queryByTestId(tid.settingsTab("invites"))).toBeNull()
     expect(memberView.queryByTestId(tid.serverTrustPanel)).toBeNull()
+    expect(memberView.getByTestId(tid.settingsTab("notifications"))).toBeInTheDocument()
+    expect(memberView.getByTestId(tid.settingsTab("bot-privacy"))).toBeInTheDocument()
   })
 
-  it("offers Use server default in personal notifications and confirms Bot privacy auto-join when unattended channels exist", async () => {
+  it("offers Use server default in Server Settings Notifications and confirms Bot privacy auto-join when unattended channels exist", async () => {
     const user = setupUser()
     const onSetLevel = vi.fn()
     const wrapper = makeWrapper()
 
-    const view = render(
-      <SettingsNotifications
-        serverId="srv_1"
-        level="All Messages"
-        serverDefaultNotificationLevel="mentions"
-        hasServerOverride
-        showBotPrivacy
-        onSetLevel={onSetLevel}
-      />,
-      { wrapper },
-    )
+    function MemberServerSettingsHarness() {
+      const [section, setSection] = useState<SettingsSection>("notifications")
+      return (
+        <ServerSettings
+          isAdmin={false}
+          isOwner={false}
+          myRole="member"
+          currentUserId="u_member"
+          section={section}
+          setSection={setSection}
+          onClose={vi.fn()}
+          serverId="srv_1"
+          serverName="Acme"
+          defaultNotificationLevel="mentions"
+          notificationLevel="All Messages"
+          hasServerNotificationOverride
+          onSetNotificationLevel={onSetLevel}
+          members={MEMBERS}
+          editor={makeEditor()}
+          captureSaveFeedback={() => () => {}}
+        />
+      )
+    }
+
+    const view = render(<MemberServerSettingsHarness />, { wrapper })
 
     const defaultRadio = view.getByRole("radio", { name: /Use server default \(Only @mentions\)/i })
     await user.click(defaultRadio)
     expect(onSetLevel).toHaveBeenCalledWith(USE_SERVER_DEFAULT)
 
-    await user.click(view.getByTestId(tid.serverBotPrivacyTab))
+    await user.click(view.getByTestId(tid.settingsTab("bot-privacy")))
     const privacySwitch = view.getByTestId(tid.serverBotPrivacySwitch)
     await user.click(privacySwitch)
 

@@ -66,8 +66,9 @@ it("preserves disabled header nodes, retires an open menu and restores only qual
   expect(view.queryByRole("menu")).toBeNull()
 })
 
-it("lets ordinary members open Notification Settings and Leave server from the server header menu", async () => {
+it("lets ordinary members open Notification Settings, Bot privacy, and Leave server from the server header menu", async () => {
   const { client, registry } = await createCommunityQueryOwner()
+  const openSettings = vi.fn()
   const openNotifications = vi.fn()
   const leaveServer = vi.fn()
   function MemberSidebar() {
@@ -80,6 +81,7 @@ it("lets ordinary members open Notification Settings and Leave server from the s
         activeChannel=""
         setActiveChannel={vi.fn()}
         isAdmin={false}
+        onOpenSettings={openSettings}
         onOpenNotifications={openNotifications}
         onLeaveServer={leaveServer}
       />
@@ -97,12 +99,18 @@ it("lets ordinary members open Notification Settings and Leave server from the s
   expect(title).toBeEnabled()
   await user.click(title)
   expect(await view.findByRole("menuitem", { name: "Notification Settings" })).toBeVisible()
+  expect(await view.findByRole("menuitem", { name: "Bot privacy" })).toBeVisible()
   expect(await view.findByRole("menuitem", { name: "Leave server" })).toBeVisible()
   expect(view.queryByRole("menuitem", { name: "Overview" })).toBeNull()
+  expect(view.queryByRole("menuitem", { name: "Trust" })).toBeNull()
   expect(view.queryByRole("menuitem", { name: "Create channel" })).toBeNull()
 
   await user.click(view.getByRole("menuitem", { name: "Notification Settings" }))
   expect(openNotifications).toHaveBeenCalledTimes(1)
+
+  await user.click(title)
+  await user.click(await view.findByRole("menuitem", { name: "Bot privacy" }))
+  expect(openSettings).toHaveBeenCalledExactlyOnceWith("bot-privacy")
 
   await user.click(title)
   await user.click(await view.findByRole("menuitem", { name: "Leave server" }))

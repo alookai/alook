@@ -8,7 +8,7 @@ import { OfficialServerBadge } from "../../official-server-badge"
 import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { channelHref } from "@/lib/community/navigation/community-route"
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, type ComponentProps, type MouseEvent } from "react"
-import { Link2, Settings, Users, Bell, ChevronDown, UserPlus, Plus, LogOut, Shield } from "@/components/icons/lucide";
+import { Link2, Settings, Users, Bell, Bot, ChevronDown, UserPlus, Plus, LogOut, Shield } from "@/components/icons/lucide";
 import { CommunityDndProvider, useCommunityDndScrolling } from "../../community-dnd"
 import { ChannelDndScope, ChannelDropContainer, useChannelDragActive } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from "@/components/ui/context-menu"
@@ -497,20 +497,31 @@ function ChannelSidebarContent({
             </DropdownMenuTrigger>
             {hasHeaderMenu && (
               <DropdownMenuContent align="start" className="w-52">
-                {onOpenNotifications && (
-                  <DropdownMenuItem onClick={onOpenNotifications} data-testid={tid.serverNotificationsOpen}>
-                    <Bell className="size-4" /> Notification Settings
-                  </DropdownMenuItem>
-                )}
-                {onOpenSettings && (
+                {onOpenSettings && isAdmin && (
                   <>
-                    {onOpenNotifications && <DropdownMenuSeparator />}
                     <DropdownMenuItem onClick={() => onOpenSettings("overview")} data-testid={tid.serverSettingsOpen}><Settings className="size-4" /> Overview</DropdownMenuItem>
-                    {isAdmin && (
-                      <DropdownMenuItem onClick={() => onOpenSettings("trust")}><Shield className="size-4" /> Trust</DropdownMenuItem>
-                    )}
+                    <DropdownMenuItem onClick={() => onOpenSettings("trust")}><Shield className="size-4" /> Trust</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => onOpenSettings("members")}><Users className="size-4" /> Members</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => onOpenSettings("invites")}><Link2 className="size-4" /> Invites</DropdownMenuItem>
+                  </>
+                )}
+                {(onOpenNotifications || onOpenSettings) && (
+                  <>
+                    {onOpenSettings && isAdmin && <DropdownMenuSeparator />}
+                    {onOpenNotifications ? (
+                      <DropdownMenuItem onClick={onOpenNotifications} data-testid={tid.serverNotificationsOpen}>
+                        <Bell className="size-4" /> Notification Settings
+                      </DropdownMenuItem>
+                    ) : onOpenSettings && !isAdmin ? (
+                      <DropdownMenuItem onClick={() => onOpenSettings("notifications")} data-testid={tid.serverSettingsOpen}>
+                        <Settings className="size-4" /> Server Settings
+                      </DropdownMenuItem>
+                    ) : null}
+                    {onOpenSettings && (
+                      <DropdownMenuItem onClick={() => onOpenSettings("bot-privacy")}>
+                        <Bot className="size-4" /> Bot privacy
+                      </DropdownMenuItem>
+                    )}
                   </>
                 )}
                 {isAdmin && (
