@@ -72,6 +72,14 @@
   padding: 2px 12px 6px;
 }
 
+.loadingList {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  padding: 12px;
+}
+
 .entry {
   min-width: 0;
   padding: 10px 0;

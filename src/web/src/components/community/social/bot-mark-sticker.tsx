@@ -275,10 +275,10 @@ export function BotMarkStickerView({
 
 function MarksLoading() {
   return (
-    <div role="status" aria-label="Loading marked messages" className={styles.list}>
+    <div role="status" aria-label="Loading marked messages" className={styles.loadingList}>
       <span className="sr-only">Loading marked messages</span>
       {[0, 1].map((index) => (
-        <div key={index} aria-hidden="true" className="space-y-2">
+        <div key={index} aria-hidden="true" className={`${styles.entry} space-y-2`}>
           <Skeleton className="h-2.5 w-12 rounded" />
           <Skeleton className="h-3.5 w-11/12 rounded" />
           <Skeleton className="h-3.5 w-3/4 rounded" />

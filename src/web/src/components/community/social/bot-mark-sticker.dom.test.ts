@@ -200,7 +200,14 @@ describe("BotMarkSticker", () => {
     mocks.result.isLoading = true
     mocks.result.hasData = false
     const { renderer } = render({ showStop: true, stopPending: true })
-    expect(renderer.container.querySelector('[role="status"][aria-label="Loading marked messages"]')).not.toBeNull()
+    const status = renderer.container.querySelector('[role="status"][aria-label="Loading marked messages"]')!
+    expect(status).not.toBeNull()
+    expect(status.className).toMatch(/loadingList/)
+    const items = status.querySelectorAll('[aria-hidden="true"]')
+    expect(items).toHaveLength(2)
+    for (const item of items) {
+      expect(item.className).toMatch(/entry/)
+    }
     const stop = renderer.container.querySelector<HTMLButtonElement>(
       '[data-testid="community-bot-mark-sticker-stop"]',
     )!
