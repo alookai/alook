@@ -27,7 +27,7 @@ export function resolveInviteCardPresentation(
   if (perspective === "sender") return { eyebrow: "Invite sent", action: null }
   if (perspective === "neutral") return { eyebrow: "Server invite", action: null }
   return {
-    eyebrow: "You've been invited to join",
+    eyebrow: alreadyMember ? "Server invite" : "Invited to join",
     action: alreadyMember ? "open" : "join",
   }
 }
@@ -159,11 +159,11 @@ export function CommunityInviteCard({
         className="shrink-0 rounded-lg"
       />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <div className="text-xs font-medium text-muted-foreground">
+        <div className="truncate text-xs font-medium text-muted-foreground">
           {presentation.eyebrow}
         </div>
         <div className="truncate font-medium">{data.serverName}</div>
-        <div className="text-xs text-muted-foreground">
+        <div className="truncate text-xs text-muted-foreground">
           {data.memberCount} {data.memberCount === 1 ? "member" : "members"}
         </div>
         {isError && <div className="text-xs text-muted-foreground">{rejected ? "This invite has expired or is no longer valid." : "Couldn't refresh invite."}</div>}

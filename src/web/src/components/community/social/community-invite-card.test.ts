@@ -13,13 +13,13 @@ describe("resolveInviteCardPresentation", () => {
     })
   })
 
-  it("keeps the existing recipient actions", () => {
+  it("keeps the existing recipient actions and concise eyebrow copy", () => {
     expect(resolveInviteCardPresentation("recipient", false)).toEqual({
-      eyebrow: "You've been invited to join",
+      eyebrow: "Invited to join",
       action: "join",
     })
     expect(resolveInviteCardPresentation("recipient", true)).toEqual({
-      eyebrow: "You've been invited to join",
+      eyebrow: "Server invite",
       action: "open",
     })
   })
