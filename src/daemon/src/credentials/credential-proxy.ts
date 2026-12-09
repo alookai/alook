@@ -15,8 +15,6 @@ import {
 } from "./json-response-pipeline.js";
 import {
   PullSendAlignmentGuard,
-  SHELL_PPID_HEADER,
-  parseShellPpidHeader,
   type PullSendAlignmentGuardOptions,
 } from "./pull-send-alignment-guard.js";
 import { LOCAL_MACHINE_ID_HEADER } from "@alook/shared";
@@ -884,7 +882,6 @@ export async function startCredentialProxy(
       const observer = matched?.spec.responseObserver;
       const isInboxPull = observer === "inboxPull";
       const isInboxAck = observer === "inboxAck";
-      const requestShellPpid = parseShellPpidHeader(req.headers[SHELL_PPID_HEADER]);
       const shouldObserveInboxPull = Boolean(isInboxPull && onPull);
       const shouldObserveInboxAck = Boolean(isInboxAck && onAck);
       let inboxPullObservationToken: unknown;
@@ -920,7 +917,6 @@ export async function startCredentialProxy(
         const alignment = pullSendAlignmentGuard.checkSend(reg.agentId, {
           channel: sendTarget?.channel,
           channelId: sendTarget?.channelId,
-          ppid: requestShellPpid,
         });
         if (alignment.blocked) {
           writeJson(res, 409, {
@@ -997,7 +993,7 @@ export async function startCredentialProxy(
       delete outHeaders["connection"];
       delete outHeaders["keep-alive"];
       delete outHeaders[LOCAL_MACHINE_ID_HEADER.toLowerCase()];
-      delete outHeaders[SHELL_PPID_HEADER];
+      delete outHeaders["x-alook-shell-ppid"];
       outHeaders["authorization"] = `Bearer ${reg.runnerKey}`;
       outHeaders[broker.headerNames.agentId.toLowerCase()] = reg.agentId;
       outHeaders[broker.headerNames.client.toLowerCase()] = broker.clientLabel;
@@ -1082,7 +1078,6 @@ export async function startCredentialProxy(
                       ))
                     : undefined;
                   pullSendAlignmentGuard.recordInboxPull(reg.agentId, {
-                    ppid: requestShellPpid,
                     messages,
                     ackCursors,
                   });
@@ -1098,7 +1093,6 @@ export async function startCredentialProxy(
                     && (cursor as { seq: number }).seq > 0
                   ));
                   pullSendAlignmentGuard.recordInboxAck(reg.agentId, {
-                    ppid: requestShellPpid,
                     applied,
                   });
                 }

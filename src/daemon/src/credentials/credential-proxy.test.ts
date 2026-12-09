@@ -1964,7 +1964,7 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
 
     const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
     proxy = await startCredentialProxy(broker, {
-      pullSendAlignment: { parallelWindowMs: 1_500, samePpidTtlMs: 60_000, now: () => now },
+      pullSendAlignment: { parallelWindowMs: 1_500, now: () => now },
     });
 
     const botA = broker.mint("bot-a", "la", ["read", "send"], REAL_KEY);
@@ -2001,7 +2001,6 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       headers: {
         Authorization: `Bearer ${botA.voucher}`,
         "content-type": "application/json",
-        "x-alook-shell-ppid": "42002",
       },
       body: JSON.stringify({ channel: "/Alook#5620/general", content: { text: "parallel from bot A" } }),
     });
@@ -2016,18 +2015,17 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     expect(concurrentBody.error).toContain("/Alook#5620/general");
     expect(concurrentBody.hint).toContain("inbox pull");
 
-    // 2. Same-shell `pull && send` (same ppid 42001), even 5 seconds later, is blocked.
-    now += 5_000;
-    const sameShellSend = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
+    // 2. Immediate chained `pull && send` (< 1.5s) is blocked.
+    now += 300;
+    const immediateChainedSend = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${botA.voucher}`,
         "content-type": "application/json",
-        "x-alook-shell-ppid": "42001",
       },
       body: JSON.stringify({ channel: "/Alook#5620/general", content: { text: "chained send" } }),
     });
-    expect(sameShellSend.status).toBe(409);
+    expect(immediateChainedSend.status).toBe(409);
 
     // 3. Same bot sending to a DIFFERENT channel succeeds immediately (zero false positives).
     const otherChannelSend = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
@@ -2035,25 +2033,26 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
       headers: {
         Authorization: `Bearer ${botA.voucher}`,
         "content-type": "application/json",
-        "x-alook-shell-ppid": "42001",
       },
       body: JSON.stringify({ channel: "/.dm/gus#1813", content: { text: "other channel" } }),
     });
     expect(otherChannelSend.status).toBe(200);
 
-    // 4. Legitimate next LLM turn (different ppid 42099, >=1.5s elapsed) succeeds.
+    // 4. Legitimate next turn (>= 1.5s elapsed) succeeds even when an older CLI sends the
+    //    same x-alook-shell-ppid header (regression test for exec-optimized zsh/agy 60s lockout).
+    now += 1_200; // 1,500ms total after pull
     const nextTurnSend = await fetch(`${proxy.url}/api/community/channels/resolve/messages`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${botA.voucher}`,
         "content-type": "application/json",
-        "x-alook-shell-ppid": "42099",
+        "x-alook-shell-ppid": "42001",
       },
       body: JSON.stringify({ channel: "/Alook#5620/general", content: { text: "next turn" } }),
     });
     expect(nextTurnSend.status).toBe(200);
 
-    // 5. Verify local shell PPID header was NEVER leaked upstream.
+    // 5. Verify any legacy x-alook-shell-ppid header is still stripped before forwarding upstream.
     expect(upstreamSeen.every((entry) => entry.shellPpid === undefined)).toBe(true);
     // Blocked sends from Bot A never reached upstream.
     const botAUpstreamSends = upstreamSeen.filter(
