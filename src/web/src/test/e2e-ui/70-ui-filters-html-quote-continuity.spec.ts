@@ -338,6 +338,116 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await expect(page.getByTestId(tid.messageScroller)).toContainText("follow-up on partial iframe quote", { timeout: 15_000 })
   })
 
+  test("inline HTML wide unwrapped table stays contained and scrollable inside dark-mode mobile inline and fullscreen frames", async ({ caseActors }) => {
+    test.setTimeout(120_000)
+    const actors = await caseActors(["alice"])
+    const { seedServer, seedChannel } = actors.seed
+
+    const serverId = await seedServer("alice", `HtmlOverflow ${Date.now().toString(36)}`)
+    const channelId = await seedChannel("alice", serverId, "html-overflow-lab")
+
+    const { page } = await actors.asUser("alice")
+    await page.addInitScript(() => {
+      window.localStorage.setItem("theme", "dark")
+    })
+    await page.setViewportSize(MOBILE_VIEWPORT)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const wideTableHtml = [
+      "<!doctype html><html><head><style>",
+      "body{background:#f1f5f9;color:#0f172a;font-family:sans-serif;margin:0;padding:8px}",
+      ".card{background:#ffffff;color:#1e293b;border-radius:16px;padding:16px}",
+      "table{border-collapse:collapse;width:100%;font-size:13px}",
+      "th{background:#f8fafc;white-space:nowrap;padding:8px 14px;text-align:left}",
+      "td{white-space:nowrap;padding:8px 14px;color:#1e293b;border-bottom:1px solid #e2e8f0}",
+      "</style></head><body>",
+      "<div class='card' id='report-card'>",
+      "<h2 id='report-title' style='margin:0 0 12px'>Benchmark Summary</h2>",
+      "<table id='wide-table'><thead><tr>",
+      "<th>Codex Overall Score</th><th>Codex Segment A/B</th><th>Codex Gold Cohort</th><th>Gemini Overall Score</th><th>Gemini Tail Cohort</th>",
+      "</tr></thead><tbody><tr>",
+      "<td>37.5% / 3.170</td><td>38.0% / 37.1%</td><td>43.2%</td><td>29.2% / 2.801 (-2.4)</td><td id='rightmost-cell'>31.4% / 27.1%</td>",
+      "</tr></tbody></table>",
+      "</div></body></html>",
+    ].join("")
+
+    const uploadRes = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/attachments`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      multipart: {
+        file: {
+          name: "wide-report.html",
+          mimeType: "text/html",
+          buffer: Buffer.from(wideTableHtml),
+        },
+      },
+    }))
+    expect(uploadRes.status()).toBe(200)
+    const { id: attachmentId } = (await uploadRes.json()) as { id: string }
+
+    const postRes = await confirmCommunityFixtureApiResponse(page.request.post(`/api/community/channels/${channelId}/messages`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      data: {
+        content: `[alook-html-preview](${attachmentId})`,
+        attachments: [attachmentId],
+      },
+    }))
+    expect(postRes.status()).toBe(201)
+
+    const previewRoot = page.getByTestId(tid.htmlPreview(attachmentId))
+    await expect(previewRoot).toBeVisible({ timeout: 20_000 })
+    await expect(previewRoot).toHaveAttribute("data-html-preview-status", "ready", { timeout: 20_000 })
+
+    const assertContainedWideTable = async (frameLocator: ReturnType<typeof page.frameLocator>) => {
+      const table = frameLocator.locator("#wide-table")
+      await expect(table).toBeVisible({ timeout: 15_000 })
+      await expect(table).toHaveAttribute("data-alook-overflow-x", "table", { timeout: 10_000 })
+      const metrics = await table.evaluate((tableEl) => {
+        const root = document.documentElement
+        const card = document.getElementById("report-card")!
+        const title = document.getElementById("report-title")!
+        const cell = document.getElementById("rightmost-cell")!
+        const titleLeftBefore = title.getBoundingClientRect().left
+        tableEl.scrollLeft = tableEl.scrollWidth
+        const cardRect = card.getBoundingClientRect()
+        const titleLeftAfter = title.getBoundingClientRect().left
+        const cellRect = cell.getBoundingClientRect()
+        return {
+          rootScrollW: root.scrollWidth,
+          rootClientW: root.clientWidth,
+          tableScrollW: tableEl.scrollWidth,
+          tableClientW: tableEl.clientWidth,
+          scrollLeft: tableEl.scrollLeft,
+          titleDelta: Math.abs(titleLeftAfter - titleLeftBefore),
+          cellInsideCard: cellRect.left >= cardRect.left - 1 && cellRect.right <= cardRect.right + 1,
+          cardBg: getComputedStyle(card).backgroundColor,
+        }
+      })
+      expect(metrics.rootScrollW).toBeLessThanOrEqual(metrics.rootClientW + 2)
+      expect(metrics.tableScrollW).toBeGreaterThan(metrics.tableClientW + 20)
+      expect(metrics.scrollLeft).toBeGreaterThan(0)
+      expect(metrics.titleDelta).toBeLessThanOrEqual(1)
+      expect(metrics.cellInsideCard).toBe(true)
+      expect(metrics.cardBg).toBe("rgb(255, 255, 255)")
+    }
+
+    // 1. Mobile dark-mode inline preview keeps wide table contained inside white card
+    const inlineFrame = page.getByTestId(tid.htmlPreviewFrame(attachmentId)).contentFrame()
+    await assertContainedWideTable(inlineFrame)
+
+    // 2. Mobile dark-mode fullscreen modal keeps wide table contained inside white card
+    await previewRoot.getByRole("button", { name: "View fullscreen" }).click({ force: true })
+    const fullscreenModal = page.locator('[data-message-block-fullscreen="html"]')
+    await expect(fullscreenModal).toBeVisible({ timeout: 10_000 })
+    const fullscreenFrame = fullscreenModal.locator("iframe").contentFrame()
+    await assertContainedWideTable(fullscreenFrame)
+
+    // 3. Widening to desktop restores native display: table without horizontal overflow clamp
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    await expect(fullscreenFrame.locator("#wide-table")).not.toHaveAttribute("data-alook-overflow-x", "table", { timeout: 10_000 })
+    await expect.poll(async () => fullscreenFrame.locator("#wide-table").evaluate((el) => getComputedStyle(el).display)).toBe("table")
+  })
+
   test("desktop secondary Home routes lazy-load cleanly and directional channel switches settle without stuck motion (#1794)", async ({ caseActors }) => {
     test.setTimeout(90_000)
     const actors = await caseActors(["alice"])
