@@ -60,3 +60,35 @@ max_retries = 1
 [[queues.producers]]
 binding = "TASK_QUEUE"
 queue = "alook-queue"
+
+[env.staging]
+name = "alook-queue-worker-staging"
+workers_dev = false
+preview_urls = false
+
+[[env.staging.services]]
+binding = "WS_DO_WORKER"
+service = "alook-ws-do-staging"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_id = "e0740361-1859-494d-8b21-9e0279e549c2"
+database_name = "alook-app-staging"
+
+[[env.staging.queues.consumers]]
+queue = "alook-queue-staging"
+max_batch_size = 25
+max_batch_timeout = 0
+max_concurrency = 10
+max_retries = 3
+dead_letter_queue = "alook-queue-staging-dlq"
+
+[[env.staging.queues.consumers]]
+queue = "alook-queue-staging-dlq"
+max_batch_size = 10
+max_concurrency = 1
+max_retries = 1
+
+[[env.staging.queues.producers]]
+binding = "TASK_QUEUE"
+queue = "alook-queue-staging"

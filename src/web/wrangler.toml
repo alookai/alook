@@ -121,3 +121,76 @@ ALOOK_PUBLIC_SHARE_ORIGIN = "https://alook.page"
 
 [triggers]
 crons = ["17 * * * *"]
+
+[env.staging]
+name = "alook-web-staging"
+workers_dev = false
+preview_urls = false
+
+[[env.staging.routes]]
+pattern = "staging.alook.ai"
+custom_domain = true
+
+[env.staging.placement]
+region = "aws:us-west-1"
+
+[env.staging.version_metadata]
+binding = "CF_VERSION_METADATA"
+
+[env.staging.assets]
+directory = ".open-next/assets"
+binding = "ASSETS"
+
+[[env.staging.services]]
+binding = "WORKER_SELF_REFERENCE"
+service = "alook-web-staging"
+
+[[env.staging.services]]
+binding = "WS_DO_WORKER"
+service = "alook-ws-do-staging"
+
+[[env.staging.services]]
+binding = "QUEUE_WORKER"
+service = "alook-queue-worker-staging"
+
+[[env.staging.r2_buckets]]
+binding = "NEXT_INC_CACHE_R2_BUCKET"
+bucket_name = "alook-next-cache-staging"
+
+[[env.staging.r2_buckets]]
+binding = "EMAIL_BUCKET"
+bucket_name = "alook-emails-staging"
+
+[[env.staging.r2_buckets]]
+binding = "COMMUNITY_MEDIA"
+bucket_name = "alook-community-media-staging"
+
+[[env.staging.r2_buckets]]
+binding = "BUG_REPORTS"
+bucket_name = "alook-bug-reports-staging"
+
+[[env.staging.durable_objects.bindings]]
+name = "NEXT_CACHE_DO_QUEUE"
+class_name = "DOQueueHandler"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_id = "e0740361-1859-494d-8b21-9e0279e549c2"
+database_name = "alook-app-staging"
+
+[[env.staging.queues.producers]]
+binding = "TASK_QUEUE"
+queue = "alook-queue-staging"
+
+[[env.staging.kv_namespaces]]
+binding = "CACHE_KV"
+id = "7d61a5184cc64cb4b43f7f9770470f19"
+
+[env.staging.vars]
+RUNTIME_MODEL_OPTIONS = '{"claude":["claude-opus-4-6","claude-sonnet-4-6","claude-haiku-4-5"],"codex":["gpt-5.4","gpt-5.3-codex"]}'
+MIN_CLI_VERSION = "0.1.47"
+BLOG_DISCOVERY_REQUIRED = "false"
+RATE_LIMIT_MAX_MULTIPLIER = "100"
+
+[env.staging.triggers]
+crons = []

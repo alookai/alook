@@ -14,6 +14,7 @@ interface RuntimeEnv {
   APP_REVIEW_OTP?: string
   AUTH_OTP_RATE_LIMIT_MAX?: string
   AUTH_OTP_RATE_LIMIT_WINDOW_SEC?: string
+  RATE_LIMIT_MAX_MULTIPLIER?: string
   DEV_AUTH_OTP?: string
   NODE_ENV?: string
   DEV_WS_DO_URL?: string

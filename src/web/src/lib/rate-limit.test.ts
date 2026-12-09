@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest"
-import { checkRateLimit } from "./rate-limit"
+import { checkRateLimit, resolveRateLimitMaxMultiplier } from "./rate-limit"
 
 const mockWsDoFetch = vi.fn()
 vi.mock("@/lib/broadcast", () => ({
@@ -87,3 +87,76 @@ it("uses the feedback owner policy and fails closed when quota cannot be checked
   mockWsDoFetch.mockResolvedValueOnce(new Response("unavailable", { status: 503 }));
   expect(await checkRateLimit({} as Env, "community:feedback", "owner")).toEqual({ allowed: false, retryAfterSec: 60 });
 });
+
+describe("RATE_LIMIT_MAX_MULTIPLIER", () => {
+  beforeEach(() => {
+    mockWsDoFetch.mockReset()
+  })
+
+  it.each([
+    [undefined, 1],
+    ["", 1],
+    ["   ", 1],
+    ["1", 1],
+    ["25", 25],
+    [" 100 ", 100],
+    ["1000", 1000],
+    ["0", 1],
+    ["-1", 1],
+    ["-100", 1],
+    ["1001", 1],
+    ["999999", 1],
+    ["1.5", 1],
+    ["1e2", 1],
+    ["10x", 1],
+    ["abc", 1],
+    ["Infinity", 1],
+    ["NaN", 1],
+  ])("parses %j as %d", (raw, expected) => {
+    expect(resolveRateLimitMaxMultiplier(raw)).toBe(expected)
+  })
+
+  it("scales policy and override ceilings without changing windowMs or failClosed", async () => {
+    mockWsDoFetch.mockResolvedValueOnce(Response.json({ allowed: true }))
+    await checkRateLimit({ RATE_LIMIT_MAX_MULTIPLIER: "100" } as Env, "community:msgSend", "u_1")
+    expect(JSON.parse((mockWsDoFetch.mock.calls[0]![2] as RequestInit).body as string)).toEqual({
+      name: "community:msgSend",
+      key: "u_1",
+      windowMs: 10_000,
+      max: 3000,
+    })
+
+    mockWsDoFetch.mockResolvedValueOnce(Response.json({ allowed: true }))
+    await checkRateLimit(
+      { RATE_LIMIT_MAX_MULTIPLIER: "100" } as Env,
+      "auth:otpSend",
+      "a@b.com",
+      { windowMs: 120_000, max: 3 },
+    )
+    expect(JSON.parse((mockWsDoFetch.mock.calls[1]![2] as RequestInit).body as string)).toEqual({
+      name: "auth:otpSend",
+      key: "a@b.com",
+      windowMs: 120_000,
+      max: 300,
+    })
+
+    mockWsDoFetch.mockRejectedValueOnce(new Error("DO unavailable"))
+    expect(
+      await checkRateLimit({ RATE_LIMIT_MAX_MULTIPLIER: "100" } as Env, "community:upload", "u_1"),
+    ).toEqual({ allowed: false, retryAfterSec: 60 })
+  })
+
+  it.each(["0", "1001", "1.5", "abc"])(
+    "falls back to multiplier 1 for invalid RATE_LIMIT_MAX_MULTIPLIER=%j",
+    async (invalid) => {
+      mockWsDoFetch.mockResolvedValueOnce(Response.json({ allowed: true }))
+      await checkRateLimit({ RATE_LIMIT_MAX_MULTIPLIER: invalid } as Env, "community:msgSend", "u_1")
+      expect(JSON.parse((mockWsDoFetch.mock.calls[0]![2] as RequestInit).body as string)).toEqual({
+        name: "community:msgSend",
+        key: "u_1",
+        windowMs: 10_000,
+        max: 30,
+      })
+    },
+  )
+})

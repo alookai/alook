@@ -635,6 +635,38 @@ describe("sendOtpEmail", () => {
       type: "account-deletion",
     })).rejects.toThrow("EMAIL_WORKER /send/otp failed: 503 worker down")
   })
+
+  it("rejects explicitly without calling the dev fallback when EMAIL_WORKER is omitted in production", async () => {
+    const fallbackFetch = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }))
+    vi.stubGlobal("fetch", fallbackFetch)
+    const { sendOtpEmail } = await import("./auth")
+    const env = makeEnv({ NODE_ENV: "production", EMAIL_WORKER: undefined })
+
+    await expect(sendOtpEmail(env as never, {
+      email: "owner@example.com",
+      otp: "123456",
+      type: "sign-in",
+    })).rejects.toThrow("EMAIL_WORKER binding is unavailable")
+    expect(fallbackFetch).not.toHaveBeenCalled()
+  })
+
+  it("falls back to the development email endpoint when EMAIL_WORKER is omitted outside production", async () => {
+    const fallbackFetch = vi.fn().mockResolvedValue(new Response("ok", { status: 200 }))
+    vi.stubGlobal("fetch", fallbackFetch)
+    const { sendOtpEmail } = await import("./auth")
+    const env = makeEnv({ NODE_ENV: "development", EMAIL_WORKER: undefined })
+
+    await sendOtpEmail(env as never, {
+      email: "owner@example.com",
+      otp: "123456",
+      type: "sign-in",
+    })
+
+    expect(fallbackFetch).toHaveBeenCalledWith(
+      "http://localhost:0/send/otp",
+      expect.objectContaining({ method: "POST" }),
+    )
+  })
 })
 
 describe("createAuth native OAuth handoff", () => {
