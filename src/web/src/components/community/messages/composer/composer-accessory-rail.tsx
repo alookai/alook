@@ -181,9 +181,9 @@ function SelectionToolbar({
   return (
     <div
       data-testid={tid.messageSelectionToolbar}
-      className="alook-float-up-enter pointer-events-auto flex h-10 w-fit min-w-0 max-w-full items-center gap-1 rounded-full border border-border/60 bg-card p-1 shadow-(--e2) dark:border-white/15 dark:bg-popover sm:h-auto"
+      className="alook-float-up-enter pointer-events-auto flex min-h-11 w-fit min-w-0 max-w-full items-center gap-1.5 rounded-full border border-border/60 bg-card py-1.5 pl-3 pr-1.5 shadow-(--e2) dark:border-white/15 dark:bg-popover"
     >
-      <span className="min-w-0 flex-1 truncate px-1.5 text-xs text-muted-foreground sm:px-2 sm:text-sm">
+      <span className="min-w-0 flex-1 truncate pr-1 text-xs text-muted-foreground sm:text-sm">
         {selectedCount} selected
       </span>
       <Tooltip>
@@ -194,7 +194,7 @@ function SelectionToolbar({
               variant="ghost"
               onClick={onCancel}
               aria-label="Cancel message selection"
-              className="relative h-8 w-11 shrink-0 rounded-lg px-0 text-foreground after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:h-7 sm:w-auto sm:px-2 sm:after:hidden"
+              className="relative h-8 w-11 shrink-0 rounded-full px-0 text-foreground after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:w-auto sm:px-2.5 sm:after:hidden"
             />
           }
         >
@@ -209,7 +209,7 @@ function SelectionToolbar({
           disabled={selectedCount === 0}
           onClick={onCopy}
           aria-label={`Copy ${selectedCount} selected messages`}
-          className="relative h-8 shrink-0 rounded-lg px-2.5 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:h-7 sm:after:hidden"
+          className="relative h-8 shrink-0 rounded-full px-3 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:after:hidden"
         >
           <Copy />
           <span>Copy</span>
@@ -220,7 +220,7 @@ function SelectionToolbar({
         disabled={selectedCount === 0}
         onClick={onShare}
         aria-label={`Share ${selectedCount} selected messages as image`}
-        className="relative h-8 shrink-0 rounded-lg px-2.5 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:h-7 sm:after:hidden"
+        className="relative h-8 shrink-0 rounded-full px-3 after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] sm:after:hidden"
       >
         <ImageIcon />
         <span className="sm:hidden">Image</span>

@@ -134,7 +134,7 @@ describe("MessageSelectionFooter", () => {
     const footer = renderer.container.querySelector('[data-selection="active"]')
     expect(footer).toHaveClass("absolute", "inset-0", "bg-(--app-bg)")
     const toolbar = renderer.getByTestId(tid.messageSelectionToolbar)
-    expect(toolbar).toHaveClass("h-10", "max-w-full", "dark:border-white/15", "dark:bg-popover")
+    expect(toolbar).toHaveClass("min-h-11", "py-1.5", "max-w-full", "dark:border-white/15", "dark:bg-popover")
     const cancel = renderer.getByRole("button", { name: "Cancel message selection" })
     const copy = renderer.getByRole("button", { name: "Copy 12 selected messages" })
     const share = renderer.getByRole("button", {
