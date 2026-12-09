@@ -27,7 +27,7 @@ import { runCommunityWsProjectionTransaction } from "./projection-transaction"
 import type { MembershipEventContext } from "@/lib/community/ws/handler-context"
 import { evictServerChannelScopes } from "./scope-eviction"
 
-import { invalidateChannelRefDirectory, invalidateForumSidebar, invalidateInbox, invalidateInvitableFriends, invalidateServerDetail, invalidateServersList } from "./invalidation-projections"
+import { invalidateChannelRefDirectory, invalidateForumSidebar, invalidateInbox, invalidateInvitableFriends, invalidateServerDetail, invalidateServerMyPreferences, invalidateServersList } from "./invalidation-projections"
 import {
   refreshServerReactionDetails,
   removeServerReactionDetails,
@@ -118,6 +118,7 @@ function finishMemberEvent(
 
   if (event.type !== "community:member.update") {
     invalidateInvitableFriends(projection, event.serverId)
+    invalidateServerMyPreferences(projection, event.serverId)
   }
 }
 

@@ -23,16 +23,24 @@ export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
   if (!auth.ok) return writeError(auth.error, auth.status)
   const member = auth.value!
 
-  const unattendedPrivateChannels = await queries.communityMember.listUnattendedPrivateChannelsForOwnerBots(
-    db,
-    serverId,
-    ctx.userId,
-  )
+  const [unattendedPrivateChannels, memberOwnedBotIds] = await Promise.all([
+    queries.communityMember.listUnattendedPrivateChannelsForOwnerBots(
+      db,
+      serverId,
+      ctx.userId,
+    ),
+    queries.communityMember.listOwnedBotIdsInServer(
+      db,
+      serverId,
+      ctx.userId,
+    ),
+  ])
 
   return writeJSON({
     serverId,
     allowBotInPrivateWithoutOwner: Boolean(member.allowBotInPrivateWithoutOwner),
     unattendedPrivateChannels,
+    memberOwnedBotIds,
   })
 })
 

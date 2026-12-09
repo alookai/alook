@@ -2,7 +2,7 @@
 import { observeVisibilitySentinel } from "@/lib/observe-visibility-sentinel"
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
-import { useCallback, useEffect, useRef } from "react"
+import { useCallback, useEffect, useMemo, useRef } from "react"
 import { toast } from "sonner"
 import type { ServerSettingsEditor } from "./server-settings-editor"
 import { useVirtualizer } from "@tanstack/react-virtual"
@@ -235,17 +235,19 @@ export function ServerSettings({
             <SettingsInvites invites={invites} loading={invitesLoading} onRevokeInvite={invitesQuery.observed && onRevokeInvite ? code => { if (invitesQuery.isCurrentRead()) onRevokeInvite(code) } : undefined} onCopyInvite={invitesQuery.observed && onCopyInvite ? code => { if (invitesQuery.isCurrentRead()) onCopyInvite(code) } : undefined} />
           </>}</SettingsShellPanel>
         )}
-        <SettingsShellPanel value="notifications">
-          <SettingsNotifications
-            key={serverId}
-            serverId={serverId}
-            serverName={serverName}
-            level={notificationLevel}
-            serverDefaultNotificationLevel={defaultNotificationLevel}
-            hasServerOverride={hasServerNotificationOverride}
-            onSetLevel={onSetNotificationLevel}
-          />
-        </SettingsShellPanel>
+        {visibleSection === "notifications" && (
+          <SettingsShellPanel value="notifications">
+            <SettingsNotifications
+              key={serverId}
+              serverId={serverId}
+              serverName={serverName}
+              level={notificationLevel}
+              serverDefaultNotificationLevel={defaultNotificationLevel}
+              hasServerOverride={hasServerNotificationOverride}
+              onSetLevel={onSetNotificationLevel}
+            />
+          </SettingsShellPanel>
+        )}
         {visibleSection === "bot-privacy" && (
           <SettingsShellPanel value="bot-privacy">
             <ServerBotPrivacyPanel key={serverId} serverId={serverId} />
@@ -609,7 +611,16 @@ export function SettingsNotifications({
   showDescription?: boolean
 }) {
   const { bots } = useBots()
-  const [botId, setBotId] = useAtom(useCreateAtom<string | null>(null))
+  const prefsQuery = useServerMyPreferences(serverId, bots.length > 0)
+  const memberOwnedBotIds = prefsQuery.data?.memberOwnedBotIds
+  const serverBots = useMemo(() => {
+    if (!memberOwnedBotIds || memberOwnedBotIds.length === 0) return []
+    const memberSet = new Set(memberOwnedBotIds)
+    return bots.filter((bot) => memberSet.has(bot.id))
+  }, [bots, memberOwnedBotIds])
+  const [selectedBotId, setSelectedBotId] = useAtom(useCreateAtom<string | null>(null))
+  const selectedBot = selectedBotId ? serverBots.find((bot) => bot.id === selectedBotId) ?? null : null
+  const botId = selectedBot?.id ?? null
   const botSetting = useBotNotificationSetting(botId, { kind: "server", id: serverId })
   const setBotSetting = useSetBotNotificationSetting()
   const notificationView = useCommunityViewSource(`bot-server-notifications:${serverId}:${botId}`, Boolean(botId))
@@ -619,7 +630,6 @@ export function SettingsNotifications({
     : showServerDefaultOption && !hasServerOverride
       ? USE_SERVER_DEFAULT
       : resolveServerNotificationDisplayLevel(level)
-  const selectedBot = botId ? bots.find((bot) => bot.id === botId) ?? null : null
   const botDisplayName = selectedBot?.name ?? "This bot"
   const serverDefaultLabel = serverDefaultNotificationLevel === "mentions" ? "Only @mentions" : "All messages"
   const levels: Array<{ value: string; raw: "all" | "mentions" | "nothing" | null; label: string; hint: string }> = [
@@ -672,11 +682,19 @@ export function SettingsNotifications({
           })}
         </div>
       )}
-      {bots.length > 0 && (
+      {bots.length > 0 && prefsQuery.isError && !prefsQuery.data && (
+        <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+          <span>Could not load your bots for this server.</span>
+          <Button variant="ghost" size="sm" disabled={prefsQuery.isFetching} onClick={() => { void prefsQuery.refetch() }}>
+            {prefsQuery.isFetching ? "Retrying…" : "Retry"}
+          </Button>
+        </div>
+      )}
+      {serverBots.length > 0 && (
         <div className="mb-4 flex flex-wrap gap-1" aria-label="Notification actor">
-          <Button size="sm" variant={botId === null ? "secondary" : "ghost"} onClick={() => setBotId(null)}>You</Button>
-          {bots.map((bot) => (
-            <Button key={bot.id} size="sm" variant={botId === bot.id ? "secondary" : "ghost"} onClick={() => setBotId(bot.id)}>{bot.name}</Button>
+          <Button size="sm" variant={botId === null ? "secondary" : "ghost"} onClick={() => setSelectedBotId(null)}>You</Button>
+          {serverBots.map((bot) => (
+            <Button key={bot.id} size="sm" variant={botId === bot.id ? "secondary" : "ghost"} onClick={() => setSelectedBotId(bot.id)}>{bot.name}</Button>
           ))}
         </div>
       )}

@@ -112,6 +112,16 @@ export function invalidateInvitableFriends(
   })
 }
 
+export function invalidateServerMyPreferences(
+  projection: CommunityWsProjectionTransaction,
+  serverId: string,
+) {
+  projection.invalidate("server-my-preferences", {
+    queryKey: communityKeys.serverMyPreferences(serverId),
+    exact: true,
+  })
+}
+
 export function invalidateInvites(
   projection: CommunityWsProjectionTransaction,
   serverId: string,
