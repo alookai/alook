@@ -244,6 +244,43 @@
 }
 
 /* Side-by-side table */
+.roomProof {
+  margin: 0 0 28px;
+  overflow: hidden;
+  border: 1px solid var(--tn-line, var(--landing-border));
+  border-radius: 18px;
+  background: var(--tn-paper-raised, var(--landing-bg));
+}
+
+.roomProofLight,
+.roomProofDark {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.roomProofDark {
+  display: none;
+}
+
+:global(.dark) .roomProofLight,
+[data-tn-mode="dark"] .roomProofLight {
+  display: none;
+}
+
+:global(.dark) .roomProofDark,
+[data-tn-mode="dark"] .roomProofDark {
+  display: block;
+}
+
+.roomProofCaption {
+  padding: 12px 18px;
+  border-top: 1px solid var(--tn-line, var(--landing-border));
+  color: var(--landing-text-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
 .tableCard {
   padding: 0;
   border-radius: 18px;
@@ -280,8 +317,7 @@
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
   color: var(--landing-text-muted);
   background: color-mix(in oklab, var(--tn-paper, #faf6ee) 85%, transparent);
 }
@@ -485,10 +521,9 @@ a:hover .runtimeLinkCard {
   .compareTable td.competitorCell::before {
     content: attr(data-label);
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    letter-spacing: 0.02em;
   }
 
   .compareTable td.alookCol::before {

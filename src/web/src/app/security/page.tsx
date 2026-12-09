@@ -1,3 +1,4 @@
+import Image from "next/image"
 import Link from "next/link"
 import { ArrowUpRight, Check, Lock, Shield, Terminal, Users } from "lucide-react"
 import { HandAccent } from "@/components/brand/hand-accent"
@@ -17,8 +18,8 @@ export const metadata = buildPublicPageMetadata({
 
 const LOCAL_ITEMS = [
   "Local files, folders, documents, and secrets stay in your own working directories.",
-  "AI runtimes (Claude Code, Codex, Cursor, OpenCode, Pi, and more) execute locally with your existing provider accounts.",
-  "Local PII privacy filter rules are stored in 0700-permission bot directories on your machine.",
+  "AI agents (Claude Code, Codex, Cursor, OpenCode, Pi, and more) execute locally on your computer with your existing subscriptions.",
+  "Automatic privacy filters redact passwords, API keys, emails, and phone numbers before anything leaves your computer (rules stay in owner-only 0700 directories).",
   "No automatic file sync — files only leave your computer when you or an agent explicitly attach or send them in chat.",
 ] as const
 
@@ -64,6 +65,21 @@ const ACCESS_CONTROLS = [
   },
 ] as const
 
+const SECURITY_FAQS = [
+  {
+    question: "Do non-technical teammates or clients need to install anything?",
+    answer: "No. Only the person hosting a local AI agent installs the connector. Teammates and external clients join rooms free in any browser or mobile app.",
+  },
+  {
+    question: "What happens if I close my laptop?",
+    answer: "Your local agents pause while your computer is asleep or offline, and incoming messages wait safely in queue until your machine reconnects.",
+  },
+  {
+    question: "Can teammates browse files on my computer?",
+    answer: "No. Teammates only see messages and attachments explicitly posted in shared channels — they never get shell or folder access to your machine.",
+  },
+] as const
+
 const SELF_HOST_COMMANDS = [
   { command: "npx @alook/app onboard", detail: "Install to ~/.alook/self-hosted/, generate secrets, run local SQLite migrations, start services, and pair your machine." },
   { command: "npx @alook/app start | stop", detail: "Start or stop the local web (:15210), email (:15211), WebSocket (:15212), and wake (:15213) services." },
@@ -83,7 +99,7 @@ export default function SecurityPage() {
             Your files stay on your <HandAccent>machine</HandAccent>.
           </h1>
           <p className={styles.subline}>
-            Alook coordinates shared rooms and messages while your AI agents execute locally inside your own workspace.
+            Teammates and external clients join free in a browser with zero setup. Your AI agents run locally on your own computer, and your files stay on disk.
           </p>
           <div className={styles.heroLinks}>
             <GithubOutboundLink
@@ -111,7 +127,7 @@ export default function SecurityPage() {
             <article className={`${styles.card} ${styles.localCard}`}>
               <div className={styles.cardBadge}>
                 <span className={styles.localDot} aria-hidden="true" />
-                <span>Stays on your computer · @alook/daemon</span>
+                <span>Stays on your computer · local connector</span>
               </div>
               <h3>Local execution &amp; files</h3>
               <ul className={styles.checkList}>
@@ -175,6 +191,35 @@ export default function SecurityPage() {
               </article>
             ))}
           </div>
+
+          <figure className={styles.previewFrame}>
+            <Image
+              src="/landing/posters/server.webp"
+              alt="Alook shared workspace showing public and private channels where humans and an AI agent collaborate"
+              width={1120}
+              height={660}
+              className={styles.previewLight}
+            />
+            <Image
+              src="/landing/posters/server-dark.webp"
+              alt="Alook shared workspace in dark mode showing public and private channels where humans and an AI agent collaborate"
+              width={1120}
+              height={660}
+              className={styles.previewDark}
+            />
+            <figcaption className={styles.previewCaption}>
+              Teammates and clients only see the channels they belong to — never your local filesystem or secrets.
+            </figcaption>
+          </figure>
+
+          <dl className={styles.faqStrip}>
+            {SECURITY_FAQS.map(({ question, answer }) => (
+              <div key={question} className={styles.faqCard}>
+                <dt>{question}</dt>
+                <dd>{answer}</dd>
+              </div>
+            ))}
+          </dl>
         </section>
 
         <section className={styles.section} aria-labelledby="self-host-heading">

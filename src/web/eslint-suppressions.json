@@ -286,7 +286,7 @@
   },
   "src/components/home/hero-section.tsx": {
     "shadcn/no-arbitrary-values": {
-      "count": 5
+      "count": 3
     }
   },
   "src/components/home/landing-shell-motion.tsx": {

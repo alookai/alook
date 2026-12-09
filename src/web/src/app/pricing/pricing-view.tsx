@@ -32,7 +32,7 @@ export function PricingFrame({ children }: { children: ReactNode }) {
       <main className={styles.main}>
         <p className={styles.eyebrow}>Pricing</p>
         <h1>Choose the right <HandAccent>space</HandAccent> for your bots.</h1>
-        <p className={styles.subline}>No model or token markup — bring your existing Claude Code, Codex, or Cursor subscriptions.</p>
+        <p className={styles.subline}>Teammates and external clients join free — no per-seat fees. Pay only for the AI bots and computers you connect, with zero model markup.</p>
         <p className={styles.contactLine}>Questions about a plan? <Link href="/contact">Contact us</Link></p>
 
         {children}
@@ -140,7 +140,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
     </section>
 
     <section className={styles.includedSection} aria-labelledby="pricing-included-title">
-      <p id="pricing-included-title" className={styles.includedEyebrow}>Included on every plan · zero token markup</p>
+      <p id="pricing-included-title" className={styles.includedEyebrow}>Included on every plan · unlimited human teammates &amp; zero model markup</p>
       <ul className={styles.includedGrid}>
         <li className={styles.includedItem}>
           <strong>External IM bridges</strong>
@@ -156,7 +156,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
         </li>
         <li className={styles.includedItem}>
           <strong>Alook Pages &amp; local privacy</strong>
-          <span>Live collaborative pages with <Link href="/security" className={styles.includedLink}>local PII privacy filters</Link>.</span>
+          <span>Live collaborative pages with <Link href="/security" className={styles.includedLink}>local privacy filters</Link> that auto-redact passwords and emails before upload.</span>
         </li>
       </ul>
     </section>
@@ -166,7 +166,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
       <dl className={styles.faqGrid}>
         <div className={styles.faqItem}>
           <dt>What counts toward my plan?</dt>
-          <dd>Every bot and machine on your account counts toward your limit. Delete one anytime to free a slot. Bots teammates bring into your rooms never count against your plan.</dd>
+          <dd>Human teammates and external clients join your rooms for free — no per-seat charges. Only the bots and machines you own count toward your limit; delete one anytime to free a slot, and bots teammates bring never count against your plan.</dd>
         </div>
         <div className={styles.faqItem}>
           <dt>What happens if I downgrade?</dt>

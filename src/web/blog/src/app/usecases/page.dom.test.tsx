@@ -15,5 +15,6 @@ describe("Use cases directory", () => {
     expect(tabs).not.toContain("Coding");
     const populatedLabels = new Set(useCases.map(({ categoryLabel }) => categoryLabel));
     expect(tabs.slice(1)).toEqual([...tabs.slice(1)].filter((label) => label && populatedLabels.has(label)));
+    expect(screen.getByRole("link", { name: "Start free" })).toHaveAttribute("href", "/sign-in");
   });
 });

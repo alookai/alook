@@ -52,7 +52,7 @@ export function CompareHubView() {
           Alook vs. other <HandAccent>AI agents</HandAccent>
         </h1>
         <p>
-          See how local agents in shared rooms compare with cloud-hosted VMs, single-owner assistants, and chat-app plugins — including when the other tool fits you better.
+          See how local AI agents in shared rooms compare with cloud-hosted assistants and chat-app plugins — including when the other tool fits you better. Teammates and clients always join free in any browser.
         </p>
       </section>
 
@@ -85,7 +85,7 @@ export function CompareHubView() {
         ariaLabel="Get started with Alook"
         badge="Local-first · Open source"
         heading={<>Bring the agents you already run into one <HandAccent>room</HandAccent></>}
-        description="Pair your computer with Claude Code, Codex, Cursor, Antigravity, or OpenCode — and invite teammates in minutes."
+        description="Only the person connecting an AI installs the local connector — invite teammates and external clients free in any browser."
         actions={(
           <>
             <DocumentNavigationLink

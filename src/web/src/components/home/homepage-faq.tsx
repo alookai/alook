@@ -86,11 +86,13 @@ export function HomepageFaq() {
   )
 }
 
+const OPEN_HOME_FAQ_INDICES = new Set([0, 6, 7])
+
 export function HomepageFaqList() {
   return (
         <Card className={styles.faqList}>
-          {HOME_FAQS.map(({ question, answer, link }) => (
-            <details key={question} className={styles.faqItem}>
+          {HOME_FAQS.map(({ question, answer, link }, index) => (
+            <details key={question} className={styles.faqItem} open={OPEN_HOME_FAQ_INDICES.has(index)}>
               <summary>
                 <span>{question}</span>
                 <span className={styles.faqMarker} aria-hidden="true" />
@@ -134,8 +136,8 @@ export function LandingFaqSection({
       description={description}
     >
       <Card className={styles.faqList}>
-        {faqs.map(({ question, answer, link }) => (
-          <details key={question} className={styles.faqItem}>
+        {faqs.map(({ question, answer, link }, index) => (
+          <details key={question} className={styles.faqItem} open={index < 2}>
             <summary>
               <span>{question}</span>
               <span className={styles.faqMarker} aria-hidden="true" />

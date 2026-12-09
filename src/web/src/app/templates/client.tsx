@@ -7,6 +7,7 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { PublicLayout } from "@/components/layout/public-layout";
+import { LandingFooter } from "@/components/home/landing-footer";
 import { TemplateCard } from "./_components/template-card";
 import type { TemplatePreset, TemplateCategory } from "@/lib/templates";
 import { trackTemplatesBrowsed } from "@/lib/analytics";
@@ -45,13 +46,13 @@ export function TemplatesClient({
         <>
           <Link
             href="/templates"
-            className="hidden sm:block px-3 py-2 text-xs uppercase tracking-widest font-mono transition-opacity hover:opacity-70"
+            className="hidden sm:block px-3 py-2 text-xs font-mono transition-opacity hover:opacity-70"
           >
             Templates
           </Link>
           <a
             href="/blog"
-            className="hidden sm:block px-3 py-2 text-xs uppercase tracking-widest font-mono transition-opacity hover:opacity-70"
+            className="hidden sm:block px-3 py-2 text-xs font-mono transition-opacity hover:opacity-70"
           >
             Blog
           </a>
@@ -68,7 +69,7 @@ export function TemplatesClient({
           Start your company
         </h1>
         <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted-foreground">
-          Pre-configured AI companies, ready to work. Choose a template, make it yours, and deploy in minutes.
+          Pre-built Alook servers with ready-to-work AI agents. Run solo or invite teammates and external clients into the same room — teammates join free in any browser.
         </p>
         <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted-foreground">
           Explore how to <a href="/blog/personal-ai-company" className="underline underline-offset-4">run a one-person company with an AI agent team</a>.
@@ -95,7 +96,7 @@ export function TemplatesClient({
 
       {/* Grid */}
       <div className="mx-auto max-w-4xl px-6 pb-20">
-        <h2 className="mb-3 text-xs uppercase tracking-widest font-mono text-muted-foreground">
+        <h2 className="mb-3 text-xs font-medium font-mono text-muted-foreground">
           {activeCategory === "All" ? "All templates" : activeCategory}
         </h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -114,6 +115,7 @@ export function TemplatesClient({
           </div>
         )}
       </div>
+      <LandingFooter />
     </PublicLayout>
   );
 }

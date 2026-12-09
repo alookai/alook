@@ -20,6 +20,28 @@ type UseCaseDefinition = {
 
 const definitions: readonly UseCaseDefinition[] = [
   {
+    slug: "slack-webhook-local-ai-agent",
+    title: "Solve customer Slack threads with your local AI agents",
+    description: "Connect Slack Event Subscriptions to Alook so customer questions trigger private local repo checks and multi-bot triage, then post approved answers straight back to Slack.",
+    date: "2026-11-28",
+    category: "triggers",
+    image: "/usecases/slack-webhook-local-ai-agent/hero-20261128-comic.webp",
+  },
+  {
+    slug: "ask-teammates-seo-bot",
+    title: "Ask a teammate’s agent for data without waiting on them",
+    description: "One teammate has Ahrefs and a local agent set up on their computer. Put that agent in a shared channel so anyone on the team can pull search numbers and ask follow-up questions directly.",
+    date: "2026-11-16",
+    category: "team",
+  },
+  {
+    slug: "team-bots-daily-updates",
+    title: "Have everyone’s agents post daily updates in one channel",
+    description: "Skip retyping what your agent finished yesterday. Have each teammate’s agent post Done, Next, and Blocked in one room so you can spot dependencies and clear blockers together.",
+    date: "2026-11-16",
+    category: "automation",
+  },
+  {
     slug: "vibe-coding-auto-code-review-simplification",
     title: "Auto-review and simplify vibe-coded PRs with a cross-channel Architect agent",
     description: "Wire GitHub PR webhooks to a dedicated Architect bot in Alook that reviews diffs across channels, cuts duplicate vibe-coded bloat against AGENTS.md, and evolves long-term team memory.",
@@ -132,14 +154,6 @@ const definitions: readonly UseCaseDefinition[] = [
     image: "/usecases/openai-batch-webhook-eval-loop/hero-20261128-comic.webp",
   },
   {
-    slug: "slack-webhook-local-ai-agent",
-    title: "Solve customer Slack threads with your local AI agents",
-    description: "Connect Slack Event Subscriptions to Alook so customer questions trigger private local repo checks and multi-bot triage, then post approved answers straight back to Slack.",
-    date: "2026-11-28",
-    category: "triggers",
-    image: "/usecases/slack-webhook-local-ai-agent/hero-20261128-comic.webp",
-  },
-  {
     slug: "n8n-webhook-local-ai-agent",
     title: "Extend n8n workflows with local AI agents that ship code",
     description: "POST from any n8n workflow to an Alook Trigger so your local agents verify changes in a real browser, open tested website or docs PRs, and call n8n back to close your board.",
@@ -156,25 +170,11 @@ const definitions: readonly UseCaseDefinition[] = [
     image: "/usecases/trigger-local-ai-agent-webhook/hero-20261128-comic.webp",
   },
   {
-    slug: "ask-teammates-seo-bot",
-    title: "Ask a teammate’s agent for data without waiting on them",
-    description: "One teammate has Ahrefs and a local agent set up on their computer. Put that agent in a shared channel so anyone on the team can pull search numbers and ask follow-up questions directly.",
-    date: "2026-11-16",
-    category: "team",
-  },
-  {
     slug: "agents-across-two-computers",
     title: "Run a fix on your Mac and test it on Windows from your phone",
     description: "Connect agents on two computers to the same channel so one pushes a commit and the other runs platform tests on its own machine while you check in from your phone.",
     date: "2026-11-16",
     category: "remote-control",
-  },
-  {
-    slug: "team-bots-daily-updates",
-    title: "Have everyone’s agents post daily updates in one channel",
-    description: "Skip retyping what your agent finished yesterday. Have each teammate’s agent post Done, Next, and Blocked in one room so you can spot dependencies and clear blockers together.",
-    date: "2026-11-16",
-    category: "automation",
   },
   {
     slug: "hackathon-people-and-bots",

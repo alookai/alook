@@ -39,7 +39,7 @@ export function MemberCard({
 
   return (
     <div className={`rounded-lg p-4 ${style.bg}`}>
-      <span className={`text-xs font-semibold uppercase tracking-wider ${style.text}`}>
+      <span className={`text-xs font-semibold ${style.text}`}>
         {style.label}
       </span>
       <p className="mt-2 text-sm leading-relaxed text-foreground/80">

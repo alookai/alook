@@ -18,9 +18,9 @@ export const LANDING_HERO = {
   loggedInCta: "Open Alook",
   secondaryCta: "View on GitHub",
   trustPoints: [
-    "Keep your Claude Code, Codex & Cursor",
-    "Runs locally on your machine",
-    "Free to start",
+    "Teammates & clients join free in any browser — no CLI needed",
+    "Keep your Claude Code, Codex & Cursor (zero model markup)",
+    "Your files stay on your machine · Free to start",
   ],
 } as const
 

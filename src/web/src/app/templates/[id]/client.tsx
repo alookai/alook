@@ -23,13 +23,13 @@ export function TemplateDetailClient({
         <>
           <Link
             href="/templates"
-            className="hidden sm:block px-3 py-2 text-xs uppercase tracking-widest font-mono transition-opacity hover:opacity-70"
+            className="hidden sm:block px-3 py-2 text-xs font-mono transition-opacity hover:opacity-70"
           >
             Templates
           </Link>
           <a
             href="/blog"
-            className="hidden sm:block px-3 py-2 text-xs uppercase tracking-widest font-mono transition-opacity hover:opacity-70"
+            className="hidden sm:block px-3 py-2 text-xs font-mono transition-opacity hover:opacity-70"
           >
             Blog
           </a>
@@ -55,7 +55,7 @@ export function TemplateDetailClient({
                 {template.icon}
               </span>
               <div>
-                <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                <p className="text-xs font-medium text-muted-foreground">
                   {template.category}
                 </p>
                 <h1

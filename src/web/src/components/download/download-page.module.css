@@ -2,7 +2,7 @@
 .page a:focus-visible, .page summary:focus-visible { outline: 2px solid var(--landing-text); outline-offset: 5px; }
 .hero { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); align-items: center; gap: 32px; padding-block: 64px 80px; }
 .heroCopy { min-width: 0; }
-.eyebrow { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--landing-text-muted); font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; }
+.eyebrow { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--landing-text-muted); font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.02em; }
 .hero h1 { font-family: var(--font-crt); font-size: clamp(56px, 6.6vw, 96px); font-weight: 400; line-height: 0.98; letter-spacing: -0.025em; }
 .intro { max-width: 38ch; margin-top: 24px; font-size: 19px; line-height: 1.6; color: var(--landing-text-muted); }
 .heroActions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-block: 32px 24px; }
@@ -79,7 +79,7 @@
 /* ═════ Technostalgia (Gus #2395): the subpage speaks the landing's language ═════ */
 
 /* Kickers read as printed machine labels. */
-.eyebrow { font-family: var(--font-dm-mono), var(--font-mono), monospace; font-size: 11px; letter-spacing: 0.16em; }
+.eyebrow { font-family: var(--font-dm-mono), var(--font-mono), monospace; font-size: 12px; letter-spacing: 0.02em; }
 
 /* Platform rows: hairline-divided like the brand FAQ, with a keycap +/− */
 .platform summary::after {

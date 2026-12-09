@@ -142,7 +142,7 @@ export function HeroSection({
           <div className="hero-intro absolute top-0 left-0 right-0 z-10 flex flex-col items-center pt-2">
             {kicker && (
               <p
-                className="mb-2 text-center text-[10px] uppercase tracking-[0.16em] sm:text-xs"
+                className="mb-2 text-center text-xs tracking-normal"
                 style={{ fontFamily: "var(--font-mono)", color: "var(--landing-text-muted)" }}
               >
                 {kicker}

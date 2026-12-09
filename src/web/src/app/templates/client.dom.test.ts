@@ -12,6 +12,8 @@ vi.mock("@/lib/analytics", () => ({
 vi.mock("@/components/layout/public-layout", () => ({
   PublicLayout: ({ children }: { children?: ReactNode }) =>
     createElement("div", { "data-mock": "layout" }, children),
+  ZoneLink: ({ children, href }: { children?: ReactNode; href: string }) =>
+    createElement("a", { href }, children),
 }))
 
 vi.mock("next/navigation", () => ({
@@ -52,14 +54,16 @@ describe("TemplatesClient heading outline", () => {
     }
   })
 
-  it("renders concise action-first descriptions without boilerplate prefixes across all templates", () => {
-    render(createElement(TemplatesClient, {
+  it("renders concise action-first descriptions within SEO and card bounds without boilerplate prefixes", () => {
+    const rendered = render(createElement(TemplatesClient, {
       templates: TEMPLATES,
       categories: TEMPLATE_CATEGORIES,
     }))
     for (const template of TEMPLATES) {
       expect(template.description).not.toMatch(/^Use the Alook\b/i)
+      expect(template.description.length).toBeGreaterThanOrEqual(100)
       expect(template.description.length).toBeLessThanOrEqual(120)
     }
+    expect(rendered.container.querySelector("footer")).not.toBeNull()
   })
 })

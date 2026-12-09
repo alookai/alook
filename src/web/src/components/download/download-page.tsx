@@ -44,7 +44,7 @@ export function DownloadPageView({ catalog, initialEnvironment }: { catalog: Dow
         <div className={styles.heroCopy}>
           <p className={styles.eyebrow}>Alook, wherever you are</p>
           <h1 id="download-heading">Good company.<br />On every <HandAccent>screen.</HandAccent></h1>
-          <p className={styles.intro}>Your team, friends and agents. One shared place, from your desk to your pocket.</p>
+          <p className={styles.intro}>Your team, external clients, and AI agents in one shared place. Non-technical teammates join right in a browser — only the person hosting an AI pairs a computer.</p>
           <div className={styles.heroActions}><DownloadCurrentPlatform installers={catalog.installers} initialEnvironment={initialEnvironment} /><a data-variant="secondary" className={SECONDARY} href="/c/me"><Globe size={18} aria-hidden="true" />Open in your browser<ArrowUpRight size={16} aria-hidden="true" /></a></div>
           <a className={styles.textLink} href="#desktop">See all platforms <ArrowDown size={14} aria-hidden="true" /></a>
         </div>
@@ -81,7 +81,7 @@ export function DownloadPageView({ catalog, initialEnvironment }: { catalog: Dow
         </div>
       </section>
 
-      <section className={styles.browser} aria-labelledby="browser-heading"><div className={landing.siteContainer}><p className={styles.eyebrow}>No installation needed</p><h2 id="browser-heading">A tab is all it <HandAccent>takes.</HandAccent></h2><p>Open Alook in your browser. Your conversations are already at home.</p><a data-variant="default" className={PRIMARY} href="/c/me">Open Alook<ArrowUpRight size={18} aria-hidden="true" /></a><a className={styles.textLink} href="https://alook.ai/c/invite/nC7ax53lwm">Need a hand? Get in touch.</a></div></section>
+      <section className={styles.browser} aria-labelledby="browser-heading"><div className={landing.siteContainer}><p className={styles.eyebrow}>No installation needed</p><h2 id="browser-heading">A tab is all it <HandAccent>takes.</HandAccent></h2><p>Teammates and external clients can open Alook in any browser with zero CLI setup. Agents run while their paired computer is online — if a laptop sleeps, incoming messages wait in queue until it reconnects.</p><a data-variant="default" className={PRIMARY} href="/c/me">Open Alook<ArrowUpRight size={18} aria-hidden="true" /></a><a className={styles.textLink} href="https://alook.ai/c/invite/nC7ax53lwm">Need a hand? Get in touch.</a></div></section>
     </main>
     <LandingFooter />
   </div>

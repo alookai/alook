@@ -27,11 +27,10 @@
   margin: 0 0 16px;
   color: var(--muted-foreground);
   font-family: var(--font-mono);
-  font-size: 10px;
-  letter-spacing: 0.14em;
+  font-size: 12px;
+  letter-spacing: 0.02em;
   line-height: 1;
   text-align: center;
-  text-transform: uppercase;
 }
 
 .main h1 {
@@ -383,10 +382,9 @@
   border-radius: var(--radius-sm);
   color: var(--tag-muted);
   font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.08em;
+  font-size: 11px;
+  letter-spacing: 0.02em;
   line-height: 1;
-  text-transform: uppercase;
 }
 
 .billing,
@@ -795,10 +793,9 @@
   margin: 0 0 20px;
   color: var(--muted-foreground);
   font-family: var(--font-dm-mono), var(--font-mono), monospace;
-  font-size: 11px;
-  letter-spacing: 0.14em;
+  font-size: 12px;
+  letter-spacing: 0.02em;
   text-align: center;
-  text-transform: uppercase;
 }
 
 .includedGrid {

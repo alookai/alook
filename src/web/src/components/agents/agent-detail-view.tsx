@@ -101,6 +101,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
               </Badge>
             ))}
           </div>
+          <p className={styles.heroNote}>Only the person hosting {agent.name} pairs a computer — teammates and external clients join free in any browser.</p>
         </div>
 
         <div className={styles.appPreviewFrame} role="img" aria-label={`Alook channel conversation with ${agent.name}`}>
@@ -131,7 +132,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
       <section className={shared.band} aria-labelledby="agent-spec-heading">
         <div className={shared.container}>
           <div className={shared.sectionIntro}>
-            <p className={shared.eyebrow}>Daemon capabilities &amp; setup</p>
+            <p className={shared.eyebrow}>Local connector &amp; setup</p>
             <h2 id="agent-spec-heading">
               How {agent.name} runs on your <HandAccent>machine</HandAccent>
             </h2>

@@ -18,5 +18,7 @@ describe("SecurityPage", () => {
       "href",
       "https://github.com/alookai/alook",
     )
+    expect(screen.getByText(/Do non-technical teammates or clients need to install anything/i)).toBeInTheDocument()
+    expect(screen.getByText(/What happens if I close my laptop/i)).toBeInTheDocument()
   })
 })

@@ -195,6 +195,26 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
             <p>{page.tableSubtitle}</p>
           </div>
 
+          <figure className={styles.roomProof}>
+            <Image
+              src="/landing/posters/server.webp"
+              alt="Alook shared room showing teammates and an AI agent collaborating in one channel"
+              width={1120}
+              height={660}
+              className={styles.roomProofLight}
+            />
+            <Image
+              src="/landing/posters/server-dark.webp"
+              alt="Alook shared room in dark mode showing teammates and an AI agent collaborating in one channel"
+              width={1120}
+              height={660}
+              className={styles.roomProofDark}
+            />
+            <figcaption className={styles.roomProofCaption}>
+              Only the person connecting an AI runs the local connector — teammates and external clients join free in any browser, with zero per-seat fees.
+            </figcaption>
+          </figure>
+
           <Card className={styles.tableCard}>
             <div className={`${styles.tableScroll} scrollbar-none`}>
               <table className={styles.compareTable}>
@@ -263,11 +283,11 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
       <section className={shared.band} aria-labelledby="compare-agents-heading">
         <div className={shared.container}>
           <div className={shared.sectionIntro}>
-            <p className={shared.eyebrow}>Supported local runtimes</p>
+            <p className={shared.eyebrow}>Supported AI agents</p>
             <h2 id="compare-agents-heading">
               Bring the agents you already <HandAccent>run</HandAccent>
             </h2>
-            <p>Alook connects local CLI agents directly on your machine — mix and swap runtimes without rebuilding your rooms.</p>
+            <p>Connect local AI agents from your computer — mix and swap models without rebuilding your rooms, while teammates join in a browser.</p>
           </div>
 
           <div className={shared.crossGrid}>
@@ -317,7 +337,7 @@ export function CompareDetailView({ page }: { page: ComparisonPage }) {
         ariaLabel="Start with Alook"
         badge="Free to start · Local & open source"
         heading={<>Keep your machines, share your <HandAccent>agents</HandAccent></>}
-        description="Connect your first local runtime in minutes and invite a teammate into the same room."
+        description="Only the person hosting an AI pairs a computer — invite teammates and external clients free in any browser."
         actions={(
           <>
             <DocumentNavigationLink
