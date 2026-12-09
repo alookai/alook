@@ -56,7 +56,7 @@ describe("ServerRail Download entry", () => {
     vi.unstubAllGlobals()
   })
 
-  it("renders dashed-circle Download App button directly below Add a Server without a divider on hydrated non-Tauri web browsers", () => {
+  it("renders dashed-circle Download App button last (after Add a Server and Quick Switcher) without a divider on hydrated non-Tauri web browsers", () => {
     const { container, getByTestId } = render(
       <ServerRail servers={servers} folders={[]} view="server" onHome={vi.fn()} />,
     )
@@ -67,6 +67,7 @@ describe("ServerRail Download entry", () => {
     expect(addSlot?.className).toContain("gap-2")
 
     const addButton = getByTestId(tid.serverAdd)
+    const quickSwitcherButton = getByTestId(tid.serverRailQuickSwitcher)
     const downloadLink = getByTestId(tid.serverRailDownload)
     expect(container.querySelector('[data-slot="community-server-rail-download-divider"]')).toBeNull()
 
@@ -87,7 +88,10 @@ describe("ServerRail Download entry", () => {
     expect(downloadLink.previousElementSibling).toHaveAttribute("data-slot", "community-server-rail-indicator")
 
     expect(
-      addButton.compareDocumentPosition(downloadLink) & Node.DOCUMENT_POSITION_FOLLOWING,
+      addButton.compareDocumentPosition(quickSwitcherButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      quickSwitcherButton.compareDocumentPosition(downloadLink) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
   })
 
@@ -132,14 +136,18 @@ describe("ServerRail Download entry", () => {
     expect(queryByTestId(tid.serverRailQuickSwitcher)).toBeNull()
   })
 
-  it("renders Quick Switcher trigger at the bottom of ServerRail outside preview mode", () => {
+  it("renders Quick Switcher between Add a Server and Download App outside preview mode", () => {
     const { getByTestId, queryByTestId, rerender } = render(
       <ServerRail servers={servers} folders={[]} view="server" onHome={vi.fn()} />,
     )
-    const downloadLink = getByTestId(tid.serverRailDownload)
+    const addButton = getByTestId(tid.serverAdd)
     const quickSwitcherButton = getByTestId(tid.serverRailQuickSwitcher)
+    const downloadLink = getByTestId(tid.serverRailDownload)
     expect(
-      downloadLink.compareDocumentPosition(quickSwitcherButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+      addButton.compareDocumentPosition(quickSwitcherButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(
+      quickSwitcherButton.compareDocumentPosition(downloadLink) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
 
     rerender(
