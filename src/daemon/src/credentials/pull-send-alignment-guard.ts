@@ -1,12 +1,8 @@
-export const SHELL_PPID_HEADER = "x-alook-shell-ppid";
 export const DEFAULT_PULL_SEND_PARALLEL_WINDOW_MS = 1_500;
-export const DEFAULT_PULL_SEND_SAME_PPID_TTL_MS = 60_000;
 
 export interface PullSendAlignmentGuardOptions {
-  /** Block same-channel sends from a different shell within this window after pull+ack. */
+  /** Block same-channel sends within this window after `inbox pull` returns unread messages. */
   parallelWindowMs?: number;
-  /** Cap same-PPID blocking so OS PID reuse far later cannot collide. */
-  samePpidTtlMs?: number;
   /** Clock override for deterministic tests. */
   now?: () => number;
 }
@@ -14,7 +10,6 @@ export interface PullSendAlignmentGuardOptions {
 export interface PullSendCheckInput {
   channel?: string;
   channelId?: string;
-  ppid: number | null;
 }
 
 export type PullSendCheckResult =
@@ -22,28 +17,18 @@ export type PullSendCheckResult =
   | {
       blocked: true;
       channel: string;
-      reason: "same_shell" | "parallel_turn";
+      reason: "parallel_turn";
       error: string;
       hint: string;
     };
 
 interface PulledChannelRecord {
   channel: string;
-  ppid: number | null;
   completedAtMs: number;
 }
 
 function normalizeChannelRef(ref: string): string {
   return ref.trim().toLowerCase();
-}
-
-export function parseShellPpidHeader(raw: string | string[] | undefined): number | null {
-  const value = Array.isArray(raw) ? raw[0] : raw;
-  if (!value) return null;
-  const trimmed = value.trim();
-  if (!/^\d+$/.test(trimmed)) return null;
-  const parsed = Number(trimmed);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 /**
@@ -52,19 +37,21 @@ export function parseShellPpidHeader(raw: string | string[] | undefined): number
  * or dispatched as parallel tool calls in the same LLM turn before the model can read
  * `inbox pull`'s stdout.
  *
+ * Uses only in-flight pull serialization plus a short time window (`1.5s`), with no
+ * OS/PPID heuristics, so exec-optimized shells (e.g. `zsh -c`) and persistent PTY
+ * shells never suffer multi-second cross-turn lockouts.
+ *
  * All state is strictly partitioned by `agentId`, so multiple bots running on the
  * same machine never block or affect one another.
  */
 export class PullSendAlignmentGuard {
   private readonly parallelWindowMs: number;
-  private readonly samePpidTtlMs: number;
   private readonly now: () => number;
   private readonly inFlightPullsByAgent = new Map<string, Set<Promise<void>>>();
   private readonly pulledByAgent = new Map<string, Map<string, PulledChannelRecord>>();
 
   constructor(options: PullSendAlignmentGuardOptions = {}) {
     this.parallelWindowMs = Math.max(0, options.parallelWindowMs ?? DEFAULT_PULL_SEND_PARALLEL_WINDOW_MS);
-    this.samePpidTtlMs = Math.max(this.parallelWindowMs, options.samePpidTtlMs ?? DEFAULT_PULL_SEND_SAME_PPID_TTL_MS);
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -123,7 +110,6 @@ export class PullSendAlignmentGuard {
   recordInboxPull(
     agentId: string,
     input: {
-      ppid: number | null;
       messages: ReadonlyArray<{ channel?: unknown }>;
       ackCursors?: ReadonlyArray<{ channel: string; channelId: string; seq: number }>;
     },
@@ -141,7 +127,6 @@ export class PullSendAlignmentGuard {
       for (const cursor of input.ackCursors) {
         const record: PulledChannelRecord = {
           channel: cursor.channel,
-          ppid: input.ppid,
           completedAtMs: nowMs,
         };
         if (cursor.channel.trim()) {
@@ -159,7 +144,6 @@ export class PullSendAlignmentGuard {
       if (!map.has(key)) {
         map.set(key, {
           channel: msg.channel,
-          ppid: input.ppid,
           completedAtMs: nowMs,
         });
       }
@@ -173,7 +157,6 @@ export class PullSendAlignmentGuard {
   recordInboxAck(
     agentId: string,
     input: {
-      ppid: number | null;
       applied: ReadonlyArray<{ channel: string; seq: number }>;
     },
   ): void {
@@ -190,11 +173,7 @@ export class PullSendAlignmentGuard {
       const key = `ref:${normalizeChannelRef(cursor.channel)}`;
       const existing = live.get(key);
       if (!existing) continue;
-      if (existing.ppid !== null && input.ppid !== null && existing.ppid !== input.ppid) continue;
       existing.completedAtMs = nowMs;
-      if (existing.ppid === null && input.ppid !== null) {
-        existing.ppid = input.ppid;
-      }
     }
   }
 
@@ -216,33 +195,16 @@ export class PullSendAlignmentGuard {
     if (!record) return { blocked: false };
 
     const elapsedMs = Math.max(0, nowMs - record.completedAtMs);
-    const sameShell =
-      input.ppid !== null
-      && record.ppid !== null
-      && input.ppid === record.ppid
-      && elapsedMs <= this.samePpidTtlMs;
-
-    if (sameShell) {
-      return {
-        blocked: true,
-        channel: record.channel,
-        reason: "same_shell",
-        error: `channel not aligned: new messages in ${record.channel} were just pulled in the same shell command`,
-        hint: "Read the messages already returned by inbox pull first, then decide whether to send, adjust, or skip in the next turn. Never chain inbox pull and message send in one command.",
-      };
-    }
-
     if (elapsedMs < this.parallelWindowMs) {
       return {
         blocked: true,
         channel: record.channel,
         reason: "parallel_turn",
         error: `channel not aligned: new messages in ${record.channel} were just pulled in the same turn`,
-        hint: "Read the messages already returned by inbox pull first, then decide whether to send, adjust, or skip in the next turn. Never run inbox pull and message send in parallel.",
+        hint: "Read the messages already returned by inbox pull first, then decide whether to send, adjust, or skip in the next turn. Never chain inbox pull and message send in one command or run them in parallel.",
       };
     }
 
-    // Legitimate subsequent turn — clear this channel's guard entries.
     if (refKey) live.delete(refKey);
     if (idKey) live.delete(idKey);
     if (live.size === 0) this.pulledByAgent.delete(agentId);
@@ -253,8 +215,7 @@ export class PullSendAlignmentGuard {
     const map = this.pulledByAgent.get(agentId);
     if (!map) return;
     for (const [key, record] of map) {
-      const ttl = record.ppid !== null ? this.samePpidTtlMs : this.parallelWindowMs;
-      if (nowMs - record.completedAtMs > ttl) {
+      if (nowMs - record.completedAtMs >= this.parallelWindowMs) {
         map.delete(key);
       }
     }
