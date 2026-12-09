@@ -761,37 +761,14 @@ export function useMessageListVirtualizer({
 
       // Pure read phase before virtualizer.measure() / measureElement() writes
       // eliminates interleaved Read-Write forced synchronous layouts on width resize.
-      // When switching back to an already-measured width bucket (e.g. toggling
-      // desktop split view), reuse cached heights and let ResizeObserver verify
-      // live borderBoxSize asynchronously before paint.
-      const canReuseCachedResizeRead = widthBucketChanged
-        && !restoredFromHidden
-        && liveWidthBucket !== undefined
-        && typeof ResizeObserver !== "undefined"
-      const getCached = canReuseCachedResizeRead ? heightCacheRef.current.getCachedItemSize : undefined
       const premeasuredSizes = new Map<HTMLElement, number>()
       const nodesToMeasure: HTMLElement[] = []
       for (let i = 0; i < connectedNodes.length; i += 1) {
         const node = connectedNodes[i]!
         if (!node.isConnected) continue
-        let liveSize: number | undefined
-        if (getCached) {
-          const idx = Number(node.getAttribute(virtualizer.options.indexAttribute))
-          const item = Number.isInteger(idx) ? itemsRef.current[idx] : undefined
-          if (item) {
-            if (item.kind === "leading" && item.hidden) {
-              liveSize = 0
-            } else {
-              const cached = getCached(scopeKeyRef.current, item.key, liveWidthBucket)
-              if (cached !== undefined && cached > 0) {
-                liveSize = cached
-              }
-            }
-          }
-        }
-        const resolvedSize = liveSize ?? readCommunityVirtualizerElementSize(node, undefined, virtualizer)
-        if (resolvedSize > 0) {
-          premeasuredSizes.set(node, resolvedSize)
+        const liveSize = readCommunityVirtualizerElementSize(node, undefined, virtualizer)
+        if (liveSize > 0) {
+          premeasuredSizes.set(node, liveSize)
           nodesToMeasure.push(node)
         }
       }

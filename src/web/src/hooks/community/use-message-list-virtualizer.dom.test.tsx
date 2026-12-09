@@ -1164,24 +1164,26 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     }
   })
 
-  it("reuses cached heights on warm width-bucket toggles without synchronous offsetHeight or clientWidth reads", () => {
-    const scopeKey = "test:warm-width-toggle-cache-reuse"
+  it("skips redundant scroller clientWidth reads on width toggles, uses live row heights on resize, and records matching ResizeObserver sizes", () => {
+    const scopeKey = "test:warm-width-toggle-live-resize"
     const items = makeInitialItems(false)
     for (const item of items) {
       recordMeasuredItemSize(scopeKey, item.key, 96, 446)
-      recordMeasuredItemSize(scopeKey, item.key, 64, 920)
+      // Seed a stale/smaller cached size at 920px to prove widthBucketChanged
+      // reads live row heights instead of overwriting with stale cached heights.
+      recordMeasuredItemSize(scopeKey, item.key, 48, 920)
     }
     recordObservedScrollRect(scopeKey, 446, 700)
     scrollerSize = { width: 446, height: 700 }
     const control = createMockScrollBridgeControl()
 
     let scrollerClientWidthReads = 0
-    let rowOffsetHeightReads = 0
     const prevOffsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
     Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
       configurable: true,
       get(this: HTMLElement) {
-        if (this.getAttribute("data-row-key")) rowOffsetHeightReads += 1
+        const key = this.getAttribute("data-row-key")
+        if (key) return scrollerSize.width === 920 ? 120 : 96
         return prevOffsetDesc?.get ? Number(prevOffsetDesc.get.call(this)) : 0
       },
     })
@@ -1244,9 +1246,8 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       const scrollerRo = roInstances.find((inst) => inst.targets.has(scroller))
       expect(scrollerRo).toBeDefined()
 
-      // Toggle width 446 -> 920 -> 446 using cached buckets: zero synchronous offsetHeight or clientWidth reads.
+      // Toggle width 446 -> 920: skips redundant scroller clientWidth read and uses live 120px height (not stale 48px cache).
       scrollerClientWidthReads = 0
-      rowOffsetHeightReads = 0
       scrollerSize = { width: 920, height: 700 }
       act(() => {
         scrollerRo!.callback(
@@ -1254,6 +1255,12 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
           {} as ResizeObserver,
         )
       })
+      expect(scrollerClientWidthReads).toBe(0)
+      const firstRow = view.container.querySelector<HTMLElement>("[data-row-key]")!
+      const secondRow = view.container.querySelectorAll<HTMLElement>("[data-row-key]")[1]!
+      expect(getCachedItemSize(scopeKey, firstRow.getAttribute("data-row-key")!, 920)).toBe(120)
+      expect(Number.parseFloat(secondRow.style.top)).toBeGreaterThanOrEqual(120)
+
       scrollerSize = { width: 446, height: 700 }
       act(() => {
         scrollerRo!.callback(
@@ -1262,7 +1269,6 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
         )
       })
       expect(scrollerClientWidthReads).toBe(0)
-      expect(rowOffsetHeightReads).toBe(0)
 
       // ResizeObserver row measurements matching the existing size still populate
       // the height cache immediately even when TanStack Virtual skips onChange.

@@ -2220,4 +2220,49 @@ describe("ChannelRoute message surface ownership", () => {
     expect(renderer.container.querySelector('[data-draft-key="server_1/parent_1"]')).toBeNull()
     renderer.unmount()
   })
+
+  it("preserves the primary ChannelTargetPane and composer DOM across mobile <-> desktop breakpoint transitions", () => {
+    mockBreakpoint.value = "mobile"
+    mockedUseChannelMessageFeed.mockReturnValue(feed())
+    Object.assign(mockRouteModel, {
+      server: {
+        id: "server_1",
+        name: "Server",
+        categories: [{ id: "cat_1", name: "Text", channels: [{ id: "parent_1", name: "general", type: "text" }] }],
+      },
+      channel: { id: "parent_1", name: "general", type: "text" },
+      parent: null,
+      isChild: false,
+      isForum: false,
+      routeLifecycle: "ready",
+      routeHydrated: true,
+      skeletonSubtype: "text",
+      layoutHint: { parentChannelId: null, kind: "text" },
+    })
+    const renderer = render(
+      React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "parent_1" }),
+    )
+    const composer = renderer.container.querySelector<HTMLTextAreaElement>('[data-draft-key="server_1/parent_1"]')!
+    expect(composer).not.toBeNull()
+    fireEvent.change(composer, { target: { value: "Survive 640px resize" } })
+
+    mockBreakpoint.value = "desktop"
+    act(() => {
+      renderer.rerender(
+        React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "parent_1" }),
+      )
+    })
+    expect(renderer.container.querySelector('[data-draft-key="server_1/parent_1"]')).toBe(composer)
+    expect(composer).toHaveValue("Survive 640px resize")
+
+    mockBreakpoint.value = "mobile"
+    act(() => {
+      renderer.rerender(
+        React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "parent_1" }),
+      )
+    })
+    expect(renderer.container.querySelector('[data-draft-key="server_1/parent_1"]')).toBe(composer)
+    expect(composer).toHaveValue("Survive 640px resize")
+    renderer.unmount()
+  })
 })

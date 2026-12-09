@@ -179,10 +179,10 @@ function ChannelRouteFrame(target: RouteTarget) {
       || routeModel.skeletonSubtype === "text"
       || routeModel.skeletonSubtype === "forum"
     )
-  const desktopPrimaryInParent = presented && breakpoint === "desktop" && isTopLevelReadyOrHinted
+  const primaryInParent = isTopLevelReadyOrHinted
   const { modeMarkerRef, mode } = useThreadSplitMode({
     breakpoint,
-    enabled: isThread || desktopPrimaryInParent,
+    enabled: isThread || (presented && primaryInParent),
     forceFullscreen: searchParams.get(THREAD_VIEW_PARAM) === "full",
   })
   const uiHandlers = useUiHandlers()
@@ -227,7 +227,7 @@ function ChannelRouteFrame(target: RouteTarget) {
     && retainedDesktopParent.serverId === serverId
     && retainedDesktopParent.channelId === parent.id,
   )
-  if (desktopPrimaryInParent) {
+  if (primaryInParent && presented && breakpoint === "desktop") {
     const nextChannelName = routeModel.channel?.name ?? ""
     const nextIsForum = routeModel.channel ? routeModel.isForum : routeModel.skeletonSubtype === "forum"
     if (
@@ -281,7 +281,7 @@ function ChannelRouteFrame(target: RouteTarget) {
       channelRefCandidates={channelRefCandidates} uiHandlers={uiHandlers}
       onOpenChild={enterThread} onOpenProfile={openProfile} onIdentity={onParentIdentity} />
   ), [channelRefCandidates, currentUser, enterThread, navigateServerRoot, onParentIdentity, openProfile, server, serverId, serverParam, uiHandlers])
-  const parentSlot = desktopPrimaryInParent ? (
+  const parentSlot = primaryInParent ? (
     <ChannelTargetPane
       key={JSON.stringify([currentUser.id, serverId, channelId])}
       {...target}
@@ -309,7 +309,7 @@ function ChannelRouteFrame(target: RouteTarget) {
   ) : splitParentChannel ? (
     <DeferredSplitParentMount parent={splitParentChannel} renderParent={renderSplitParent} />
   ) : null
-  const threadSlot = desktopPrimaryInParent ? null : (
+  const threadSlot = primaryInParent ? null : (
     <ChannelTargetPane
       key={JSON.stringify([currentUser.id, serverId, channelId])}
       {...target}
