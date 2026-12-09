@@ -35,6 +35,11 @@ export function DiscordAlternativePage() {
         subline: DISCORD_ALTERNATIVE_HERO.subline,
         loggedOutCta: DISCORD_ALTERNATIVE_HERO.loggedOutCta,
         loggedInCta: DISCORD_ALTERNATIVE_HERO.loggedInCta,
+        trustPoints: [
+          "Teammates & friends join free in any browser",
+          "Optional local AI agents (Claude Code, Codex & Cursor)",
+          "Open source · Zero gaming bloat",
+        ],
       }}
       secondaryCta={{
         kind: "link",

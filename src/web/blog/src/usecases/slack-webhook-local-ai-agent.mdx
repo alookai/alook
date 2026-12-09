@@ -1,7 +1,7 @@
 import { TriggerFlowDemo } from "@blog/components/guides/trigger-flow-demo";
 import { TriggerSetupDemo } from "@blog/components/guides/trigger-setup-demo";
 
-You cannot let an AI coding agent debug inside a customer's Slack Connect channel without risking leaked logs, yet manually relaying `#vip-acme` questions back to engineering leaves VIP threads stalling for hours. Wire Slack Event Subscriptions to an Alook support bot so customer questions wake your support and coding bots privately inside Alook. They inspect your local repo, verify the exact answer or ship a fix, and post your approved response straight back into the Slack thread with zero internal discussion exposed.
+You cannot let an AI agent debug inside a customer's Slack Connect channel without risking leaked logs, yet manually relaying `#vip-acme` questions back to engineering leaves VIP threads stalling for hours. With Alook's shared team workspace, a customer question in Slack wakes your team and local AI agents privately inside an Alook room — they check your local files, draft a verified answer, and **nothing posts back to Slack until a human teammate clicks Approve**.
 
 Alook **Triggers** give Slack a verified HTTPS endpoint using Slack's Signing Secret, avoiding public tunnels to your laptop and queueing events for up to 24 hours if your machine is offline. Your support and coding bots run locally with your real repo while Alook holds the Slack Trigger credentials, keeping all code inspection and bot handoffs out of the customer's workspace. External Slack messages arrive marked as untrusted data to block prompt injection, and every outgoing reply waits for your explicit approval before posting back to Slack.
 

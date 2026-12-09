@@ -92,7 +92,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
             {c.label("studio")}
             </Button>
             <div className={styles.tagFooter}>
-              <span>ALO-STD-010</span>
+              <span>Studio · 010</span>
               <PlanBarcode className={styles.barcode} />
             </div>
           </div>
@@ -103,7 +103,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
         <div className={styles.ticketMain}>
           <div className={styles.ticketTopline}>
             <h2>House</h2>
-            <span>ALO · 040</span>
+            <span>House · 040</span>
           </div>
           <PricingPrice offer={c.offer("house")} className={styles.price} inverse />
 
@@ -115,7 +115,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
           <Button size="lg" variant="secondary" className={styles.houseButton} type="button" disabled={c.disabled("house")} aria-busy={c.busy || undefined} onClick={() => c.choose("house")} data-testid="pricing-choose-house">
             {c.label("house")}
           </Button>
-          <span className={styles.ticketSerial}>ISSUE 01 / MONTHLY ACCESS</span>
+          <span className={styles.ticketSerial}>Monthly access</span>
         </div>
 
         <div className={styles.ticketStubWrap} aria-hidden="true">
@@ -166,7 +166,7 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
       <dl className={styles.faqGrid}>
         <div className={styles.faqItem}>
           <dt>What counts toward my plan?</dt>
-          <dd>Human teammates and external clients join your rooms for free — no per-seat charges. Only the bots and machines you own count toward your limit; delete one anytime to free a slot, and bots teammates bring never count against your plan.</dd>
+          <dd>Human teammates and external clients join your rooms free in any browser with zero CLI setup — no per-seat charges. Only the bots and machines you own count toward your limit; delete one anytime to free a slot, and bots teammates bring never count against your plan.</dd>
         </div>
         <div className={styles.faqItem}>
           <dt>What happens if I downgrade?</dt>
@@ -177,8 +177,8 @@ export function PricingDetails({ controller: c }: { controller: PricingControlle
           <dd>No model or token markup. You connect your existing Claude Code, Codex, or Cursor subscriptions on your own machine, and any model or runtime charges stay with your provider.</dd>
         </div>
         <div className={styles.faqItem}>
-          <dt>Can I switch which bots are active?</dt>
-          <dd>Yes. Turn bots on or off anytime from My Bots — paused bots stay saved on your account without losing their history.</dd>
+          <dt>Can I switch which bots are active or keep them on 24/7?</dt>
+          <dd>Yes. Turn bots on or off anytime from My Bots without losing history. Agents pause if a laptop sleeps; for 24/7 team availability, pair a dedicated office computer, Mac mini, or private server.</dd>
         </div>
       </dl>
     </section>

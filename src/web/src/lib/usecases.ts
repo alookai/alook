@@ -44,7 +44,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "vibe-coding-auto-code-review-simplification",
     title: "Auto-review and simplify vibe-coded PRs with a cross-channel Architect agent",
-    description: "Wire GitHub PR webhooks to a dedicated Architect bot in Alook that reviews diffs across channels, cuts duplicate vibe-coded bloat against AGENTS.md, and evolves long-term team memory.",
+    description: "Keep fast AI-built code clean automatically: a dedicated reviewer bot spots duplicate logic across channels, simplifies diffs before merge, and shares clear summaries with your team.",
     date: "2026-12-01",
     category: "triggers",
     image: "/usecases/vibe-coding-auto-code-review-simplification/hero-vibe-coding-architect-review.webp",
@@ -52,7 +52,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "github-issue-to-reviewed-pr",
     title: "Turn GitHub issues into merged PRs with webhooks and AI agents",
-    description: "Connect GitHub webhooks to your local AI coding agents in Alook. One trigger wakes them to open a PR, fix failed CI, review the diff, merge, and reply.",
+    description: "Turn incoming bug reports and feature requests into reviewed fixes automatically — local AI agents draft the fix, check tests, and wait for human approval before merging.",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/github-issue-to-reviewed-pr/hero-20261117-comic.webp",
@@ -60,7 +60,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "linear-webhook-ai-coding-agent",
     title: "Ship Linear Ready tickets to merged PRs with AI agents",
-    description: "Connect Linear webhooks to local AI agents in Alook so Ready tickets align specs with your PM, open reviewed PRs, merge on approval, and mark Linear Done.",
+    description: "Move ready product tickets from spec to tested fix without manual handoffs: AI agents align details with your PM in chat, prepare the update, and close Linear once you approve.",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/linear-webhook-ai-coding-agent/hero-20261128-comic.webp",
@@ -68,7 +68,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "vercel-webhook-fix-failed-builds",
     title: "Auto-fix failed Vercel builds and deliver verified previews",
-    description: "Wire Vercel deployment webhooks to your local frontend agent in Alook. Broken builds fix themselves and ready previews get browser-checked screenshots before design review.",
+    description: "Catch broken site updates before teammates notice — your local AI agent repairs failed builds automatically and posts real browser screenshots in chat for design review.",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/vercel-webhook-fix-failed-builds/hero-20261128-comic.webp",
@@ -76,7 +76,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "gitlab-webhook-ai-pipeline-fix",
     title: "Auto-fix failed GitLab pipelines and close MRs with AI",
-    description: "Connect GitLab merge request and pipeline webhooks to your local agents in Alook so failed CI jobs pull logs, repair the branch, get reviewed, and merge cleanly.",
+    description: "Recover failing test runs without manual babysitting: local AI agents inspect logs, fix the branch, get a second review, and wait for team approval before merging.",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/gitlab-webhook-ai-pipeline-fix/hero-20261128-comic.webp",
@@ -84,7 +84,7 @@ const definitions: readonly UseCaseDefinition[] = [
   {
     slug: "cloudflare-alert-webhook-ai-agent",
     title: "Triage and roll back Cloudflare Workers alerts with AI",
-    description: "Send Cloudflare Notifications webhooks to your ops agent in Alook to isolate breaking commits, run a one-tap wrangler rollback from your phone, and verify 200 OK.",
+    description: "Spot live outage alerts faster and roll back safely from your phone — your ops agent isolates the breaking change, waits for a one-tap approval card, and confirms recovery.",
     date: "2026-11-28",
     category: "triggers",
     image: "/usecases/cloudflare-alert-webhook-ai-agent/hero-20261128-comic.webp",

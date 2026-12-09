@@ -285,13 +285,13 @@ export function HeroSection({
                 {secondaryCta.label}
               </GithubOutboundLink>
             ) : (
-              <Link
+              <DocumentNavigationLink
                 href={secondaryCta?.href ?? "/usecases"}
                 data-variant="outline"
                 className={cn(buttonVariants({ variant: "outline", size: "lg" }), ctaSizingClassName)}
               >
                 {secondaryCta?.label ?? "Use Cases"}
-              </Link>
+              </DocumentNavigationLink>
             )
           )}
           {ctaFootnote && (

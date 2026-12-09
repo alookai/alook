@@ -11,7 +11,8 @@ describe("SecurityPage", () => {
     render(<SecurityPage />)
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Your files stay on your machine.")
     expect(screen.getByText(/No automatic file sync/)).toBeInTheDocument()
-    expect(screen.getByText(/Local daemon filters PII/)).toBeInTheDocument()
+    expect(screen.getByText(/Local connector scrubs secrets/)).toBeInTheDocument()
+    expect(screen.getByText(/24\/7 availability/i)).toBeInTheDocument()
     expect(screen.getByText(/Raw matched secrets are never uploaded/)).toBeInTheDocument()
     expect(screen.getAllByText("npx @alook/app onboard").length).toBeGreaterThanOrEqual(1)
     expect(screen.getByRole("link", { name: /Inspect source on GitHub/ })).toHaveAttribute(

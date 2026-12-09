@@ -144,17 +144,28 @@ export function AgentChannelPreview({ agent }: { agent: AgentRuntimePage }) {
     },
   ]
 
+  const humanAvatars = [
+    LANDING_HUMAN_AVATARS.gus,
+    LANDING_HUMAN_AVATARS.shelly,
+    LANDING_HUMAN_AVATARS.tracy,
+    LANDING_HUMAN_AVATARS.ruth,
+    LANDING_HUMAN_AVATARS.noah,
+  ]
   const roster: CommunityProfile[] = []
   const seen = new Set<string>()
+  let humanCount = 0
   for (const [index, msg] of agent.channelPreview.messages.entries()) {
     const id = `agent-preview-${slugId(msg.author)}`
     if (seen.has(id)) continue
     seen.add(id)
+    const avatar = msg.isHuman
+      ? humanAvatars[humanCount++ % humanAvatars.length]
+      : `avatar:beam:${slugId(msg.seed ?? msg.author)}`
     roster.push({
       id,
       name: msg.author,
       discriminator: `41${String(index + 1).padStart(2, "0")}`,
-      avatar: msg.isHuman ? LANDING_HUMAN_AVATARS.gus : `avatar:beam:${slugId(msg.seed ?? msg.author)}`,
+      avatar,
     })
   }
   const directory = new Map<string, CommunityProfile>(roster.map((profile) => [profile.id, profile]))

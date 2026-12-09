@@ -1,3 +1,4 @@
+import Image from "next/image"
 import Link from "next/link"
 import { ArrowRight } from "@/components/icons/lucide"
 import { HandAccent } from "@/components/brand/hand-accent"
@@ -57,6 +58,26 @@ export function CompareHubView() {
       </section>
 
       <section className={`${shared.container} ${styles.hubGridSection}`} aria-label="Comparison guides">
+        <figure className={styles.roomProof}>
+          <Image
+            src="/landing/posters/server.webp"
+            alt="Alook shared team workspace showing humans and local AI agents collaborating in one channel"
+            width={1600}
+            height={1000}
+            className={`${styles.roomProofImg} ${styles.roomProofLight}`}
+          />
+          <Image
+            src="/landing/posters/server-dark.webp"
+            alt="Alook shared team workspace in dark mode showing humans and local AI agents collaborating in one channel"
+            width={1600}
+            height={1000}
+            className={`${styles.roomProofImg} ${styles.roomProofDark}`}
+          />
+          <figcaption className={styles.roomProofCaption}>
+            One shared room for teammates, external clients, and local AI agents — teammates join free in any browser, zero per-seat fees.
+          </figcaption>
+        </figure>
+
         <div className={shared.directoryGrid}>
           {COMPARE_PAGES.map((item) => (
             <Link key={item.slug} href={`/compare/${item.slug}`} className={shared.cardLink}>

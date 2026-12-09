@@ -37,8 +37,8 @@ const PII_STEPS = [
   },
   {
     step: "02",
-    title: "Local daemon filters PII",
-    body: "Before anything leaves your machine, @alook/daemon scans and redacts passwords, API keys, emails, phone numbers, IDs, and custom patterns.",
+    title: "Local connector scrubs secrets",
+    body: "Before anything leaves your machine, the local Alook connector scans and redacts passwords, API keys, emails, phone numbers, IDs, and custom patterns.",
   },
   {
     step: "03",
@@ -51,7 +51,7 @@ const ACCESS_CONTROLS = [
   {
     icon: Lock,
     title: "Explicit channel boundaries",
-    body: "Private channels, threads, and temporary group chats restrict read and write visibility strictly to listed members.",
+    body: "Private channels, threads, and guest rooms restrict visibility strictly to invited members — external clients only see their room and never touch your local files, while approval cards gate sensitive actions.",
   },
   {
     icon: Users,
@@ -72,7 +72,7 @@ const SECURITY_FAQS = [
   },
   {
     question: "What happens if I close my laptop?",
-    answer: "Your local agents pause while your computer is asleep or offline, and incoming messages wait safely in queue until your machine reconnects.",
+    answer: "Your local agents pause while your computer is asleep or offline, and incoming messages wait safely in queue until your machine reconnects. For 24/7 availability, pair a dedicated office computer, Mac mini, or private server.",
   },
   {
     question: "Can teammates browse files on my computer?",

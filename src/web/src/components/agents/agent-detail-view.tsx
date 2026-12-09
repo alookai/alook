@@ -132,16 +132,16 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
       <section className={shared.band} aria-labelledby="agent-spec-heading">
         <div className={shared.container}>
           <div className={shared.sectionIntro}>
-            <p className={shared.eyebrow}>Local connector &amp; setup</p>
+            <p className={shared.eyebrow}>Setup &amp; capabilities</p>
             <h2 id="agent-spec-heading">
-              How {agent.name} runs on your <HandAccent>machine</HandAccent>
+              How {agent.name} works in <HandAccent>Alook</HandAccent>
             </h2>
             <p>{agent.prerequisite}</p>
           </div>
 
           <div className={styles.specSplit}>
             <Card className={styles.specCard}>
-              <h3>Verified runtime capabilities</h3>
+              <h3>What {agent.name} can do in Alook</h3>
               <dl className={styles.specList}>
                 {agent.capabilities.map((cap) => (
                   <div key={cap.label} className={styles.specRow}>
@@ -189,7 +189,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
               <h2 id="agent-related-heading">
                 Go further with <HandAccent>{agent.name}</HandAccent>
               </h2>
-              <p>Pair {agent.name} with sibling runtimes in step-by-step tutorials, or compare Alook against cloud-hosted alternatives.</p>
+              <p>Pair {agent.name} with other AI tools in step-by-step tutorials, or compare Alook against cloud-hosted alternatives.</p>
             </div>
 
             <div className={shared.crossGrid}>
@@ -247,7 +247,7 @@ export function AgentDetailView({ agent }: { agent: AgentRuntimePage }) {
         ariaLabel={`Start with ${agent.name}`}
         badge="Local machine · Shared rooms"
         heading={<>Put {agent.name} in the room with your <HandAccent>team</HandAccent></>}
-        description="Pair your computer in under a minute, keep your local files private, and invite teammates or a second runtime into the same thread."
+        description="Pair your computer in under a minute, keep your local files private, and invite teammates, clients, or another AI tool into the same room."
         actions={(
           <>
             <DocumentNavigationLink

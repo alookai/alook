@@ -41,6 +41,7 @@ type LandingPageShellProps = {
     subline: ReactNode
     loggedOutCta: string
     loggedInCta: string
+    trustPoints?: readonly string[]
   }
   secondaryCta: HeroSecondaryCta | null
   demoHeading?: ReactNode
@@ -135,32 +136,36 @@ export function LandingPageShell({
         showMobileDesktopHint={false}
         primaryCtaLabel={ctaLabel}
         secondaryCta={secondaryCta}
-        ctaFootnote={hero ? undefined : (
-          <ul
-            aria-label="Key highlights"
-            className="mt-1 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 lg:justify-start"
-          >
-            {LANDING_HERO.trustPoints.map((point) => (
-              <li key={point} className="inline-flex items-center gap-1.5">
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="shrink-0 opacity-75"
-                  aria-hidden="true"
-                >
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-                <span>{point}</span>
-              </li>
-            ))}
-          </ul>
-        )}
+        ctaFootnote={(() => {
+          const points = hero ? hero.trustPoints : LANDING_HERO.trustPoints
+          if (!points?.length) return undefined
+          return (
+            <ul
+              aria-label="Key highlights"
+              className="mt-1 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 lg:justify-start"
+            >
+              {points.map((point) => (
+                <li key={point} className="inline-flex items-center gap-1.5">
+                  <svg
+                    width="13"
+                    height="13"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="shrink-0 opacity-75"
+                    aria-hidden="true"
+                  >
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                  <span>{point}</span>
+                </li>
+              ))}
+            </ul>
+          )
+        })()}
         testId="landing-hero"
         highlightPrimaryCta
         artworkDecoration={<PaperFlurry />}

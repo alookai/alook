@@ -484,13 +484,13 @@
     radial-gradient(circle 10px at 100% 100%, transparent 9.5px, black 10px);
   -webkit-mask-position: top right, bottom right;
   -webkit-mask-repeat: no-repeat;
-  -webkit-mask-size: 100% 50%, 100% 50%;
+  -webkit-mask-size: 100% calc(50% + 1px), 100% calc(50% + 1px);
   mask-image:
     radial-gradient(circle 10px at 100% 0, transparent 9.5px, black 10px),
     radial-gradient(circle 10px at 100% 100%, transparent 9.5px, black 10px);
   mask-position: top right, bottom right;
   mask-repeat: no-repeat;
-  mask-size: 100% 50%, 100% 50%;
+  mask-size: 100% calc(50% + 1px), 100% calc(50% + 1px);
 }
 
 .ticketTopline {
@@ -577,13 +577,13 @@
     radial-gradient(circle 10px at 0 100%, transparent 9.5px, black 10px);
   -webkit-mask-position: top left, bottom left;
   -webkit-mask-repeat: no-repeat;
-  -webkit-mask-size: 100% 50%, 100% 50%;
+  -webkit-mask-size: 100% calc(50% + 1px), 100% calc(50% + 1px);
   mask-image:
     radial-gradient(circle 10px at 0 0, transparent 9.5px, black 10px),
     radial-gradient(circle 10px at 0 100%, transparent 9.5px, black 10px);
   mask-position: top left, bottom left;
   mask-repeat: no-repeat;
-  mask-size: 100% 50%, 100% 50%;
+  mask-size: 100% calc(50% + 1px), 100% calc(50% + 1px);
 }
 
 .perforation {

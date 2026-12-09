@@ -25,18 +25,18 @@ import styles from "./agents-pages.module.css"
 const HOW_IT_WORKS = [
   {
     step: "01",
-    title: "Pair your computer once",
-    description: "Run the Alook desktop app or daemon on macOS, Windows, or Linux. Your codebases, SSH keys, and CLI logins stay local.",
+    title: "One person pairs a computer",
+    description: "Run the Alook desktop app or connector on macOS, Windows, or Linux. Your files, credentials, and AI subscriptions stay local — teammates never need to install it.",
   },
   {
     step: "02",
-    title: "Assign any installed runtime",
-    description: "Create bots backed by Claude Code, Codex, Cursor, Antigravity, Grok Build, OpenCode, Pi, Copilot, or Qoder — and swap runtimes anytime.",
+    title: "Connect any AI tool you already use",
+    description: "Turn Claude Code, Codex, Cursor, Antigravity, Grok Build, OpenCode, Pi, Copilot, or Qoder into named teammates — and switch tools anytime without losing room history.",
   },
   {
     step: "03",
-    title: "Collaborate in shared rooms",
-    description: "Invite teammates and multiple bots into the same channels or forum threads. Steer work live from desktop or mobile.",
+    title: "Collaborate with teammates & clients in browser",
+    description: "Invite product, ops, designers, and external clients free in any browser. Everyone can @mention the AI, track progress, and approve work in one room.",
   },
 ] as const
 
@@ -109,10 +109,10 @@ export function AgentsHubView() {
           <div className={shared.sectionIntro}>
             <p className={shared.eyebrow}>Supported agent directory</p>
             <h2 id="agents-directory-heading">
-              One workspace, every local <HandAccent>runtime</HandAccent>
+              One workspace, every local <HandAccent>AI agent</HandAccent>
             </h2>
             <p>
-              Pick the CLI or SDK already running on your computer. Every runtime below is backed by a verified Alook daemon driver.
+              Pick the AI tool already running on your computer. Only the person hosting an AI pairs a machine — non-technical teammates and clients join free in any browser.
             </p>
           </div>
 
@@ -151,9 +151,9 @@ export function AgentsHubView() {
           <div className={shared.sectionIntro}>
             <p className={shared.eyebrow}>How it works</p>
             <h2 id="agents-steps-heading">
-              From local terminal to team room in <HandAccent>three steps</HandAccent>
+              From local AI tool to team room in <HandAccent>three steps</HandAccent>
             </h2>
-            <p>Keep execution on your machine while Alook handles presence, threads, attachments, and mobile access.</p>
+            <p>Keep your files and logins on your computer while Alook gives your team shared rooms, threads, and mobile access.</p>
           </div>
 
           <div className={shared.numberedGrid}>
@@ -171,11 +171,11 @@ export function AgentsHubView() {
       <section className={`${shared.band} ${shared.bandMuted}`} aria-labelledby="agents-pairings-heading">
         <div className={shared.container}>
           <div className={shared.sectionIntro}>
-            <p className={shared.eyebrow}>Mix runtimes together</p>
+            <p className={shared.eyebrow}>Use multiple AI tools together</p>
             <h2 id="agents-pairings-heading">
-              Step-by-step multi-agent <HandAccent>pairings</HandAccent>
+              Step-by-step team agent <HandAccent>pairings</HandAccent>
             </h2>
-            <p>Put two different runtimes in one server so one writes while the other reviews.</p>
+            <p>Put two different AI tools in one team room so one drafts while the other reviews — and teammates steer in plain English.</p>
           </div>
 
           <div className={shared.crossGrid}>
@@ -204,7 +204,7 @@ export function AgentsHubView() {
         ariaLabel="Connect your agent"
         badge="No vendor lock-in · Swap anytime"
         heading={<>Pair your computer and invite your <HandAccent>team</HandAccent></>}
-        description="Start free with the runtimes already installed on your machine, or compare how Alook stacks up against cloud-hosted alternatives."
+        description="Start free with the AI tools already installed on your computer, or compare how Alook stacks up against cloud-hosted alternatives."
         actions={(
           <>
             <DocumentNavigationLink
