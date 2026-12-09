@@ -9,7 +9,7 @@ import {
 } from "@/lib/community/media/open-artifact-policy"
 import { readComputedEmbedTheme } from "@/lib/theme/embed-theme"
 import { THEME_PACK_CHANGE_EVENT } from "@/lib/theme/registry"
-import { openMessageExternalLink } from "@/components/community/messages/markdown/message-external-link"
+import { openExternalLink } from "@/lib/external-link"
 
 const DEFAULT_SHELL_READY_FALLBACK_MS = 12_000
 
@@ -135,7 +135,7 @@ export function useOpenArtifactShellBridge({
           onConfirmClose()
           break
         case "open_external":
-          void openMessageExternalLink({ href: parsed.url })
+          void openExternalLink(parsed.url)
           break
       }
     }
