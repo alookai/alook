@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
-import { filterPlanGroupTasks } from "../runners/run-turbo.mjs"
+import { filterPlanGroupTasks, stripPlanGroupArgs } from "../runners/run-turbo.mjs"
 
 const workflowRoot = resolve(import.meta.dirname, "../../../.github/workflows")
 const repositoryRoot = resolve(import.meta.dirname, "../../..")
@@ -611,7 +611,7 @@ describe("CI workflow graph", () => {
     expect(scope).toContain("--plan-file .ci/execution-plan.json")
     expect(scope).toContain("name: execution-plan-${{ github.run_id }}-${{ github.run_attempt }}")
     for (const job of [
-      "auth-build", "blog-build", "static-checks", "storybook-audit", "test-linux-unit", "test-linux-native", "test-linux", ...windowsTestJobs,
+      "auth-build", "blog-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-native", "test-linux", ...windowsTestJobs,
       "app-packed-artifact",
       "e2e", "desktop-rust", "desktop-apple", "desktop-android", "ui-e2e-build", "e2e-ui", "resizable-panels-compat", "ui-perf-budget", "merge-reports",
       "ci-gate", "ui-e2e-gate",
@@ -670,22 +670,24 @@ describe("CI workflow graph", () => {
     expect(e2e).toContain(`${daemonCondition}\n        run: pnpm --filter @alook/daemon run test:integration`)
   })
 
-  it("consolidates static work and preserves non-blocking Knip steps", () => {
+  it("consolidates static work, shards @alook/web lint, and preserves non-blocking Knip steps", () => {
     const staticChecks = ciJob("static-checks")
+    const webLint = ciJob("static-checks-web-lint")
     expect(ciWorkflow).not.toMatch(/^  quality:/m)
     expect(ciWorkflow).not.toMatch(/^  knip:/m)
     expect(ciWorkflow).not.toMatch(/^  build:/m)
     expect(staticChecks.match(/pnpm install --frozen-lockfile/g)).toHaveLength(1)
     expect(staticChecks.match(/continue-on-error: true/g)).toHaveLength(1)
-    expect(staticChecks).toContain("--plan-group static_tasks")
-    expect(staticChecks).toContain("--plan-group static_tasks")
+    expect(staticChecks).toContain("--plan-group static_tasks --exclude-task=@alook/web#lint")
     expect(staticChecks).toContain("--plan-group build_tasks")
     expect(staticChecks).toContain("--plan-group knip_tasks")
+    expect(webLint).toContain("shard: [1, 2, 3, 4]")
+    expect(webLint).toContain("node scripts/ci/runners/run-web-lint.mjs --shard \"${{ matrix.shard }}/${{ matrix.total }}\"")
   })
 
   it("gates the consolidated jobs under the stable CI Gate", () => {
     const gate = ciJob("ci-gate")
-    for (const job of ["auth-build", "static-checks", "storybook-audit", "test-linux-unit", "test-linux-native", "test-linux", "app-packed-artifact"]) {
+    for (const job of ["auth-build", "static-checks", "static-checks-web-lint", "storybook-audit", "test-linux-unit", "test-linux-native", "test-linux", "app-packed-artifact"]) {
       expect(gate).toContain(`- ${job}\n`)
       expect(gate).toContain(`"name":"${job}"`)
     }
@@ -1176,6 +1178,21 @@ describe("Turbo CI execution", () => {
         ["--concurrency=2"],
       ),
     ).toEqual(["@alook/app#build", "@alook/web#build"])
+    expect(
+      filterPlanGroupTasks(
+        ["@alook/web#lint", "@alook/web#typecheck", "@alook/shared#lint"],
+        ["--exclude-task=@alook/web#lint"],
+      ),
+    ).toEqual(["@alook/web#typecheck", "@alook/shared#lint"])
+    expect(
+      filterPlanGroupTasks(
+        ["@alook/web#lint", "@alook/web#typecheck"],
+        ["--exclude-task", "@alook/web#lint"],
+      ),
+    ).toEqual(["@alook/web#typecheck"])
+    expect(
+      stripPlanGroupArgs(["--exclude-task=@alook/web#lint", "--concurrency=2", "--exclude-task", "@alook/app#lint"]),
+    ).toEqual(["--concurrency=2"])
   })
 
   it("isolates daemon process-authority tests in root workspace runs", () => {
