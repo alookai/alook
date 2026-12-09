@@ -8,10 +8,13 @@ import { getCommunityDbRegistry, type CommunityDbRegistry } from "@/lib/communit
 import { captureCommunityLiveSnapshotToken, assertCommunityLiveSnapshotTokenCurrent, assertCommunityLiveSnapshotOwnerCurrent, type CommunityLiveSnapshotToken } from "@/lib/community-db/sync"
 import type { QueryClient } from "@tanstack/react-query"
 
-export function retireCommunityAccount(registry: CommunityDbRegistry) {
+export function retireCommunityAccount(
+  registry: CommunityDbRegistry,
+  options?: { clearLocalStorage?: boolean },
+) {
   registry.runtime.lifecycle.setState((state) => state.active ? { active: false, generation: state.generation + 1 } : state)
   if (registry.accountId) clearComposerAttachmentSessionsForAccount(registry.accountId)
-  clearAccountLocalStorage(registry.accountId)
+  if (options?.clearLocalStorage ?? true) clearAccountLocalStorage(registry.accountId)
   registry.runtime.transport.send = null
   void registry.queryClient.cancelQueries()
   registry.queryClient.clear()

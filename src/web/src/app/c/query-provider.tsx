@@ -143,7 +143,7 @@ function ScopedQueryProvider({
   useLayoutEffect(() => registerBusinessSchemaOwner(async invalidatePersisted => {
     if (!invalidatePersisted) persister.stopPersisting()
     restoreGate.release()
-    retireCommunityAccount(communityDb)
+    retireCommunityAccount(communityDb, { clearLocalStorage: false })
     if (invalidatePersisted) await communityDb.retireDisk()
   }), [communityDb, persister, restoreGate])
   const identityRetired = useRef(false)
