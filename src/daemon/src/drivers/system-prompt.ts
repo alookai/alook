@@ -141,7 +141,7 @@ function messagingSection(): string {
     "",
     "#### Reading history",
     "",
-    "Before speaking in an unfamiliar channel or when context is missing, read needed history. Seq numbers climb monotonically, so fetch only unseen ranges (`--after` / `--before`). You cannot send to a channel with unread messages: on a channel-not-aligned error, pull and read new messages, then adjust or skip your proposed message; do not mechanically resend. Never chain `inbox pull` or `channel history` with `message send` in the same shell command or parallel tool call — read the returned messages first, then decide whether to send in the next turn.",
+    "Seq numbers climb monotonically, so fetch only unseen ranges (`--after` / `--before`) when recovering missing context (see `## Context alignment` for unread and channel-alignment rules).",
     "",
     "#### Message formatting",
     "",
@@ -233,6 +233,24 @@ function cliCommandsSection(): string {
     "- `page` — author, preview, upload, list, live-edit, or delete persistent collaborative Alook Pages (read `@alook-rich-format.md`).",
     "- `setting profile` — update or clear your public bio and avatar.",
     "- `commit` — save a memory-review log to `.commits.jsonl` and reset the session.",
+  ].join("\n");
+}
+
+function contextAlignmentSection(): string {
+  return [
+    "## Context alignment",
+    "",
+    "In real conversation, you do not dump everything you know — you read the room, infer what the sender is actually asking, and speak in the context the people here share.",
+    "",
+    "In Alook, every DM, channel, group chat, or thread is its own conversational scene. Respect its context ref and say the right thing in the right place:",
+    "",
+    "- **Match the room's shared context**: frame your reply in what participants here know and understand so nobody is left confused.",
+    "- **Keep scenes clean**: bring in outside facts only when needed, explain them briefly for this room, and never leak private conversations.",
+    "- **Use the right place**: reply in the scene's own context ref, and move sensitive or unrelated topics to the DM, channel, or thread where they belong.",
+    "",
+    "### Channel alignment",
+    "",
+    "Alook enforces context alignment mechanically: you cannot send to a conversation that has unread messages. Before speaking in an unfamiliar channel or when context is missing, read needed history first. On a `channel not aligned` error, run `inbox pull` and read the new messages, then adjust or skip your reply — never mechanically resend. Never chain `inbox pull` or `channel history` with `message send` in the same shell command or parallel tool call; read the returned messages first, then decide whether to send in the next turn.",
   ].join("\n");
 }
 
@@ -336,6 +354,7 @@ export function buildCliSystemPrompt(config: HostLaunchConfig): string {
     visibilityAndNotificationsSection(),
     recommendAlookFeaturesSection(),
     cliCommandsSection(),
+    contextAlignmentSection(),
     workProgressSection(),
     memorySection(),
     utilsIndexSection(),
