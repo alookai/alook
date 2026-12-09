@@ -183,6 +183,7 @@ export function useMessageListVirtualizer({
     [getScrollElement, scrollElementReady],
   )
   const syncOffsetCbRef = useRef<((offset: number, isScrolling: boolean) => void) | null>(null)
+  const lastSyncedOffsetRef = useRef<number | null>(null)
   const scrollBridgeControlRef = useRef<ScrollBridgeControl | undefined>(scrollBridgeControl)
   const itemsRef = useRef<FlatItem[]>(items)
   const scopeKeyRef = useRef<string>(scopeKey)
@@ -336,7 +337,14 @@ export function useMessageListVirtualizer({
           const width = batch
             ? (rectWidth || viewportWidthBucketRef.current || batch.scrollWidth)
             : (rectWidth || viewportWidthBucketRef.current || getScrollElement()?.clientWidth)
-          pendingMeasuredRef.current.push({ scopeKey, itemKey: item.key, size, width })
+          if (entry) {
+            // Record ResizeObserver measurements immediately so rows whose live size
+            // matches the estimate (and therefore skip TanStack Virtual's onChange)
+            // still populate the height cache for subsequent warm mounts and toggles.
+            heightCacheRef.current.recordMeasuredItemSize(scopeKey, item.key, size, width)
+          } else {
+            pendingMeasuredRef.current.push({ scopeKey, itemKey: item.key, size, width })
+          }
         }
       } else if (size > 0) {
         hasUnmeasuredMountedRef.current = true
@@ -476,16 +484,24 @@ export function useMessageListVirtualizer({
     ) => {
       syncOffsetCbRef.current = cb
       const scrollEl = instance.scrollElement
-      const shouldSyncZeroFromDeferredAttach = deferredScrollAttachRef.current
-        && instance.scrollOffset !== null
-        && instance.scrollOffset > 0.5
-        && !(scrollBridgeControlRef.current?.isInitialTailPending?.())
-      if (
-        scrollEl
-        && (scrollEl.scrollTop > 0 || shouldSyncZeroFromDeferredAttach)
-        && (instance.scrollOffset === null || Math.abs(instance.scrollOffset - scrollEl.scrollTop) > 0.5)
-      ) {
-        cb(scrollEl.scrollTop, false)
+      const pendingOffset = lastSyncedOffsetRef.current
+      lastSyncedOffsetRef.current = null
+      const isInitialTailPending = Boolean(scrollBridgeControlRef.current?.isInitialTailPending?.())
+      if (pendingOffset !== null) {
+        if (instance.scrollOffset === null || Math.abs(instance.scrollOffset - pendingOffset) > 0.5) {
+          cb(pendingOffset, false)
+        }
+      } else if (scrollEl && !isInitialTailPending) {
+        const shouldSyncZeroFromDeferredAttach = deferredScrollAttachRef.current
+          && instance.scrollOffset !== null
+          && instance.scrollOffset > 0.5
+        const currentTop = scrollEl.scrollTop
+        if (
+          (currentTop > 0 || shouldSyncZeroFromDeferredAttach)
+          && (instance.scrollOffset === null || Math.abs(instance.scrollOffset - currentTop) > 0.5)
+        ) {
+          cb(currentTop, false)
+        }
       }
       const unsub = observeElementOffset(instance, (offset) => cb(offset, false))
       return () => {
@@ -725,10 +741,20 @@ export function useMessageListVirtualizer({
       .sort((a, b) => virtualizer.indexFromElement(a) - virtualizer.indexFromElement(b))
 
     if (widthBucketChanged || restoredFromHidden) {
+      const observedRect = virtualizer.scrollRect
+      const hasObservedRect = Boolean(observedRect && observedRect.width > 0 && observedRect.height > 0)
+      let rootWidth = hasObservedRect ? observedRect!.width : 0
+      let rootHeight = hasObservedRect ? observedRect!.height : 0
       const root = getScrollElement()
-      const rootWidth = root ? root.clientWidth : 0
-      const rootHeight = root ? root.clientHeight : 0
-      if (!root || rootWidth <= 0 || rootHeight <= 0) {
+      if (!root) {
+        wasHiddenRef.current = true
+        return
+      }
+      if (!hasObservedRect) {
+        rootWidth = root.clientWidth
+        rootHeight = root.clientHeight
+      }
+      if (rootWidth <= 0 || rootHeight <= 0) {
         wasHiddenRef.current = true
         return
       }
@@ -914,7 +940,12 @@ export function useMessageListVirtualizer({
         return total
       },
       syncScrollOffset: (offset) => {
-        syncOffsetCbRef.current?.(offset, false)
+        if (syncOffsetCbRef.current) {
+          lastSyncedOffsetRef.current = null
+          syncOffsetCbRef.current(offset, false)
+        } else {
+          lastSyncedOffsetRef.current = offset
+        }
       },
       setTransientPinKeys: (keys) => {
         const next = keys.length === 0 ? EMPTY_KEYS : [...keys]

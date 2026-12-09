@@ -2513,7 +2513,8 @@
         "ChannelRouteLayer",
         "ChannelTargetPane",
         "DeferredSplitParentMount",
-        "QualifiedThreadSurface"
+        "QualifiedThreadSurface",
+        "SplitParentChannelGuard"
       ],
       "kind": "composition",
       "examples": [

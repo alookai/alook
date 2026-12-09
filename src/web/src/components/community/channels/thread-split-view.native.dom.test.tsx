@@ -407,4 +407,92 @@ describe("ThreadSplitView actual native persistence", () => {
       vi.restoreAllMocks()
     }
   })
+
+  it("preserves primary parent DOM, scrollTop, and user-resized split layout across desktop open/close", async () => {
+    nativeGeometry(1225)
+    localStorage.removeItem(storageKey)
+    const parent = createElement(
+      "div",
+      { "data-testid": "retained-parent-scroll" },
+      createElement("input", { "data-testid": "retained-parent-draft", defaultValue: "" }),
+    )
+    const view = render(createElement(ThreadSplitView, {
+      split: false,
+      conversationSubtype: "text",
+      parent,
+      thread: null,
+    }))
+    try {
+      const group = view.container.querySelector("[data-group]") as HTMLElement
+      const scroll = view.getByTestId("retained-parent-scroll") as HTMLElement
+      const draft = view.getByTestId("retained-parent-draft") as HTMLInputElement
+      const hiddenSeparator = view.container.querySelector("[data-separator]") as HTMLElement
+      expect(hiddenSeparator).toHaveAttribute("hidden")
+      expect(hiddenSeparator).toHaveAttribute("aria-hidden", "true")
+      expect(view.queryByTestId("community-thread-split-parent")).toBeNull()
+
+      scroll.scrollTop = 96
+      draft.value = "Keep draft across toggle"
+
+      view.rerender(createElement(ThreadSplitView, {
+        split: true,
+        conversationSubtype: "thread",
+        parent,
+        thread: createElement("span", null, "Thread A"),
+      }))
+      expect(view.container.querySelector("[data-group]")).toBe(group)
+      expect(view.getByTestId("retained-parent-scroll")).toBe(scroll)
+      expect(view.getByTestId("retained-parent-draft")).toBe(draft)
+      expect(scroll.scrollTop).toBe(96)
+      expect(draft.value).toBe("Keep draft across toggle")
+      expect(view.getByTestId("community-thread-split-parent")).toBeInTheDocument()
+
+      const separator = view.container.querySelector("[data-separator]") as HTMLElement
+      expect(separator).toBe(hiddenSeparator)
+      expect(separator).not.toHaveAttribute("hidden")
+
+      // Perform two consecutive resizes to prove the second drag is never clobbered by the first.
+      act(() => { separator.focus() })
+      fireEvent.keyDown(separator, { key: "ArrowLeft" })
+      await waitFor(() => expect(localStorage.getItem(storageKey)).not.toBeNull())
+      const afterFirstResize = panelFlexShare(view.container, "thread")
+      fireEvent.keyDown(separator, { key: "ArrowLeft" })
+      await waitFor(() => expect(panelFlexShare(view.container, "thread")).toBeGreaterThan(afterFirstResize))
+      const afterSecondResize = panelFlexShare(view.container, "thread")
+
+      // Close back to primary desktop channel: parent stays mounted without losing DOM or draft.
+      view.rerender(createElement(ThreadSplitView, {
+        split: false,
+        conversationSubtype: "text",
+        parent,
+        thread: null,
+      }))
+      expect(view.container.querySelector("[data-group]")).toBe(group)
+      expect(view.getByTestId("retained-parent-scroll")).toBe(scroll)
+      expect(view.getByTestId("retained-parent-draft")).toBe(draft)
+      expect(scroll.scrollTop).toBe(96)
+      expect(draft.value).toBe("Keep draft across toggle")
+      expect(view.queryByTestId("community-thread-split-parent")).toBeNull()
+      expect(separator).toHaveAttribute("hidden")
+
+      // Reopen split: parent stays mounted and user-resized thread share is preserved.
+      view.rerender(createElement(ThreadSplitView, {
+        split: true,
+        conversationSubtype: "thread",
+        parent,
+        thread: createElement("span", null, "Thread B"),
+      }))
+      expect(view.container.querySelector("[data-group]")).toBe(group)
+      expect(view.getByTestId("retained-parent-scroll")).toBe(scroll)
+      expect(view.getByTestId("retained-parent-draft")).toBe(draft)
+      expect(scroll.scrollTop).toBe(96)
+      expect(draft.value).toBe("Keep draft across toggle")
+      expect(panelFlexShare(view.container, "thread")).toBeCloseTo(afterSecondResize, 2)
+    } finally {
+      view.unmount()
+      localStorage.removeItem(storageKey)
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    }
+  })
 })

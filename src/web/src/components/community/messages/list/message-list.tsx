@@ -133,7 +133,7 @@ function VirtualizedMessageRows({
   const heightCacheScopeKey = resolvedProps.embedded
     ? `${controller.scopeKey}:embedded`
     : controller.scopeKey
-  const heightCache = resolvedProps.embedded || resolvedProps.kind === "thread"
+  const heightCache = resolvedProps.embedded || resolvedProps.secondary || resolvedProps.kind === "thread"
     ? MESSAGE_LIST_HEIGHT_CACHE_SCOPED_ONLY
     : MESSAGE_LIST_HEIGHT_CACHE_FALLBACK_ELIGIBLE
   const { virtualizer, measureRowElement: measureVirtualizerRowElement } = useMessageListVirtualizer({

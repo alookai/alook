@@ -1163,4 +1163,133 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       cancelRafSpy.mockRestore()
     }
   })
+
+  it("skips redundant scroller clientWidth reads on width toggles, uses live row heights on resize, and records matching ResizeObserver sizes", () => {
+    const scopeKey = "test:warm-width-toggle-live-resize"
+    const items = makeInitialItems(false)
+    for (const item of items) {
+      recordMeasuredItemSize(scopeKey, item.key, 96, 446)
+      // Seed a stale/smaller cached size at 920px to prove widthBucketChanged
+      // reads live row heights instead of overwriting with stale cached heights.
+      recordMeasuredItemSize(scopeKey, item.key, 48, 920)
+    }
+    recordObservedScrollRect(scopeKey, 446, 700)
+    scrollerSize = { width: 446, height: 700 }
+    const control = createMockScrollBridgeControl()
+
+    let scrollerClientWidthReads = 0
+    const prevOffsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        const key = this.getAttribute("data-row-key")
+        if (key) return scrollerSize.width === 920 ? 120 : 96
+        return prevOffsetDesc?.get ? Number(prevOffsetDesc.get.call(this)) : 0
+      },
+    })
+
+    function Harness() {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) {
+          installScrollerMetrics(node)
+          Object.defineProperty(node, "clientWidth", {
+            configurable: true,
+            get: () => {
+              scrollerClientWidthReads += 1
+              return scrollerSize.width
+            },
+          })
+        }
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
+        getScrollElement,
+        items,
+        scopeKey,
+        tailPaddingEnd: 0,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+        deferWarmScrollAttach: false,
+      })
+      const bindContainer = useCallback((node: HTMLDivElement | null) => {
+        virtualizer.containerRef(node)
+      }, [virtualizer])
+      const rows = virtualizer.getVirtualItems()
+      return (
+        <div ref={bindScroller} data-testid="scroller">
+          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+            {rows.map((virtualRow) => {
+              const item = items[virtualRow.index]
+              if (!item) return null
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  data-row-key={item.key}
+                  ref={measureRowElement}
+                  className="absolute left-0 w-full"
+                >
+                  {item.key}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )
+    }
+
+    const view = render(<Harness />)
+    try {
+      const scroller = view.getByTestId("scroller")
+      const scrollerRo = roInstances.find((inst) => inst.targets.has(scroller))
+      expect(scrollerRo).toBeDefined()
+
+      // Toggle width 446 -> 920: skips redundant scroller clientWidth read and uses live 120px height (not stale 48px cache).
+      scrollerClientWidthReads = 0
+      scrollerSize = { width: 920, height: 700 }
+      act(() => {
+        scrollerRo!.callback(
+          [{ target: scroller, contentRect: { width: 920, height: 700 } } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+      })
+      expect(scrollerClientWidthReads).toBe(0)
+      const firstRow = view.container.querySelector<HTMLElement>("[data-row-key]")!
+      const secondRow = view.container.querySelectorAll<HTMLElement>("[data-row-key]")[1]!
+      expect(getCachedItemSize(scopeKey, firstRow.getAttribute("data-row-key")!, 920)).toBe(120)
+      expect(Number.parseFloat(secondRow.style.top)).toBeGreaterThanOrEqual(120)
+
+      scrollerSize = { width: 446, height: 700 }
+      act(() => {
+        scrollerRo!.callback(
+          [{ target: scroller, contentRect: { width: 446, height: 700 } } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+      })
+      expect(scrollerClientWidthReads).toBe(0)
+
+      // ResizeObserver row measurements matching the existing size still populate
+      // the height cache immediately even when TanStack Virtual skips onChange.
+      const rowNode = view.container.querySelector<HTMLElement>("[data-row-key]")!
+      const rowKey = rowNode.getAttribute("data-row-key")!
+      const rowRo = roInstances.find((inst) => inst.targets.has(rowNode))
+      expect(rowRo).toBeDefined()
+      clearMessageListHeightCache()
+      expect(getCachedItemSize(scopeKey, rowKey, 446)).toBeUndefined()
+      act(() => {
+        rowRo!.callback(
+          [{ target: rowNode, borderBoxSize: [{ blockSize: 96, inlineSize: 446 }] } as unknown as ResizeObserverEntry],
+          {} as ResizeObserver,
+        )
+      })
+      expect(getCachedItemSize(scopeKey, rowKey, 446)).toBe(96)
+    } finally {
+      view.unmount()
+      if (prevOffsetDesc) {
+        Object.defineProperty(HTMLElement.prototype, "offsetHeight", prevOffsetDesc)
+      }
+    }
+  })
 })

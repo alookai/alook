@@ -2116,4 +2116,28 @@ describe("useConversationScroll", () => {
       h.view.unmount()
     }
   })
+
+  it("coalesces geometry reads inside onScroll to a single readGeometry pass", () => {
+    const h = mount()
+    try {
+      h.move(200)
+      let scrollHeightReads = 0
+      const desc = Object.getOwnPropertyDescriptor(h.root, "scrollHeight")
+      Object.defineProperty(h.root, "scrollHeight", {
+        configurable: true,
+        get() {
+          scrollHeightReads += 1
+          return desc?.get ? desc.get.call(h.root) : 0
+        },
+      })
+      act(() => {
+        h.root.scrollTop = 160
+        h.root.dispatchEvent(new Event("scroll"))
+      })
+      // Previously onScroll + snapshotGeometry + reconcileScroll read scrollHeight multiple times.
+      expect(scrollHeightReads).toBe(1)
+    } finally {
+      h.view.unmount()
+    }
+  })
 })

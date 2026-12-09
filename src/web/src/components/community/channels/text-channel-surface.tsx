@@ -54,6 +54,7 @@ export function TextChannelSurface({
   onOpenProfile,
   resolveUserName,
   embedded = false,
+  secondary = false,
 }: {
   channelId: string
   serverId: string
@@ -85,6 +86,7 @@ export function TextChannelSurface({
   onOpenProfile: OpenProfile
   resolveUserName: (userId: string) => string
   embedded?: boolean
+  secondary?: boolean
 }) {
   const routeFrame = useContext(CommunityRouteContext)
   const detectedBreakpoint = useBreakpoint()
@@ -140,6 +142,7 @@ export function TextChannelSurface({
           channelId={channelId}
           subtype="text"
           embedded={embedded}
+          secondary={secondary}
           loadingPending={feed.isLoading}
           loadingPendingLabel="Loading conversation"
           header={(
@@ -184,6 +187,7 @@ export function TextChannelSurface({
             typingScope: controller.typingScope,
             typingUsers: controller.typingUsers,
             embedded,
+            secondary,
           }}
           footerProps={{
             "data-onboarding-target": "channel-composer",
@@ -205,8 +209,8 @@ export function TextChannelSurface({
               onTyping={controller.handleTyping}
               replyingTo={controller.replyTo ?? undefined}
               onCancelReply={() => controller.setReplyTo(null)}
-              autoFocus={breakpoint === "desktop" && !embedded}
-              deferEditorMount={breakpoint === "mobile" || embedded}
+              autoFocus={breakpoint === "desktop" && !embedded && !secondary}
+              deferEditorMount={breakpoint === "mobile" || embedded || secondary}
               draftKey={`${serverId}/${channelId}`}
             />
           )}

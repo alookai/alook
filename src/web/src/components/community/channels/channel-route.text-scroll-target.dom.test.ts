@@ -260,6 +260,8 @@ vi.mock("@/components/community/channels/thread-split-view", () => ({
     conversationSubtype,
     resolvingParent,
     modeMarkerRef,
+    parentReadPaused = false,
+    onResumeParentRead,
   }: {
     split: boolean
     layoutPending?: boolean
@@ -268,27 +270,41 @@ vi.mock("@/components/community/channels/thread-split-view", () => ({
     conversationSubtype?: string
     resolvingParent?: boolean
     modeMarkerRef?: React.RefCallback<HTMLElement>
-  }) => React.createElement(
-    "main",
-    {
-      "data-testid": conversationSubtype === "thread" ? "community-thread-split" : undefined,
-      "data-layout": layoutPending || resolvingParent ? "pending" : split ? "split" : "full",
-      "data-layout-pending": layoutPending || undefined,
-      "data-community-conversation-subtype": conversationSubtype === "unknown" ? undefined : conversationSubtype,
-    },
-    React.createElement("span", { ref: modeMarkerRef, "data-testid": "split-mode-marker" }),
-    resolvingParent && React.createElement("main", { "aria-label": "Resolving conversation", "data-community-conversation-subtype": "unknown" }),
-    (split || layoutPending) && React.createElement(
-      "section",
-      { "data-testid": "community-thread-split-parent", "data-thread-parent": "", inert: !split },
-      parent,
-    ),
-    React.createElement(
-      "section",
-      { "data-testid": conversationSubtype === "thread" ? "community-thread-split-panel" : undefined },
-      thread,
-    ),
-  )),
+    parentReadPaused?: boolean
+    onResumeParentRead?: () => void
+  }) => {
+    const hasPrimaryParent = conversationSubtype !== "thread" && !split && !layoutPending && parent != null && thread == null
+    const resumeParentRead = split && parentReadPaused ? onResumeParentRead : undefined
+    return React.createElement(
+      "main",
+      {
+        "data-testid": conversationSubtype === "thread" ? "community-thread-split" : undefined,
+        "data-layout": layoutPending || resolvingParent ? "pending" : split ? "split" : "full",
+        "data-layout-pending": layoutPending || undefined,
+        "data-community-conversation-subtype": conversationSubtype === "unknown" ? undefined : conversationSubtype,
+      },
+      React.createElement("span", { ref: modeMarkerRef, "data-testid": "split-mode-marker" }),
+      resolvingParent && React.createElement("main", { "aria-label": "Resolving conversation", "data-community-conversation-subtype": "unknown" }),
+      (split || layoutPending || hasPrimaryParent) && React.createElement(
+        "section",
+        {
+          "data-testid": split || layoutPending ? "community-thread-split-parent" : undefined,
+          "data-thread-parent": split || layoutPending ? "" : undefined,
+          "data-read-observation-paused": split && parentReadPaused ? true : undefined,
+          onPointerDownCapture: resumeParentRead,
+          onWheelCapture: resumeParentRead,
+          onKeyDownCapture: resumeParentRead,
+          inert: !split && !hasPrimaryParent,
+        },
+        parent,
+      ),
+      !hasPrimaryParent && React.createElement(
+        "section",
+        { "data-testid": conversationSubtype === "thread" ? "community-thread-split-panel" : undefined },
+        thread,
+      ),
+    )
+  }),
 }))
 vi.mock("@/hooks/community/use-forum-opener-hint", () => ({
   useForumOpenerHint: () => mockForumOpener,
@@ -2117,6 +2133,136 @@ describe("ChannelRoute message surface ownership", () => {
     })
 
     expect(renderer.container.querySelector("main")).toBe(mainBefore)
+    renderer.unmount()
+  })
+
+  it("preserves desktop text parent DOM, draft, and secondary WS claim lifecycle across split open, close, and reopen", async () => {
+    await observeSecondary()
+    mockBreakpoint.value = "desktop"
+    mockSplitMode.value = "split"
+    mockedUseChannelMessageFeed.mockImplementation(({ channelId }) =>
+      channelId === "parent_1"
+        ? feed({ messages: [{ id: "p_msg_1", content: "parent msg" }] })
+        : feed({ messages: [{ id: "t_msg_1", content: "thread msg" }] }),
+    )
+    Object.assign(mockRouteModel, {
+      server: {
+        id: "server_1",
+        name: "Server",
+        categories: [{ id: "cat_1", name: "Text", channels: [{ id: "parent_1", name: "general", type: "text" }] }],
+      },
+      channel: { id: "parent_1", name: "general", type: "text" },
+      parent: null,
+      isChild: false,
+      isForum: false,
+      routeLifecycle: "ready",
+      routeHydrated: true,
+      skeletonSubtype: "text",
+      layoutHint: { parentChannelId: null, kind: "text" },
+    })
+
+    const renderer = render(
+      React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "parent_1" }),
+    )
+    const parentComposer = renderer.container.querySelector<HTMLTextAreaElement>('[data-draft-key="server_1/parent_1"]')!
+    expect(parentComposer).not.toBeNull()
+    fireEvent.change(parentComposer, { target: { value: "Parent draft kept" } })
+    expect(mockClaimSecondary).not.toHaveBeenCalled()
+
+    // Open split thread from desktop parent: parent stays mounted without ThreadSplitParentSurface.
+    configureThreadRoute()
+    act(() => {
+      renderer.rerender(
+        React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }),
+      )
+    })
+    expect(mockSplitParentSurface).not.toHaveBeenCalled()
+    expect(screen.getByTestId("community-thread-split-parent")).toContainElement(parentComposer)
+    expect(parentComposer).toHaveValue("Parent draft kept")
+    expect(mockClaimSecondary).toHaveBeenCalledWith(expect.anything(), expect.any(Symbol), "parent_1")
+    const [claimedRuntime, claimedOwner] = mockClaimSecondary.mock.calls.at(-1)!
+
+    // Close thread back to desktop parent: exact same composer node & draft survive, secondary WS released.
+    Object.assign(mockRouteModel, {
+      server: {
+        id: "server_1",
+        name: "Server",
+        categories: [{ id: "cat_1", name: "Text", channels: [{ id: "parent_1", name: "general", type: "text" }] }],
+      },
+      channel: { id: "parent_1", name: "general", type: "text" },
+      parent: null,
+      isChild: false,
+      isForum: false,
+      routeLifecycle: "ready",
+      routeHydrated: true,
+      skeletonSubtype: "text",
+      layoutHint: { parentChannelId: null, kind: "text" },
+    })
+    act(() => {
+      renderer.rerender(
+        React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "parent_1" }),
+      )
+    })
+    expect(screen.queryByTestId("community-thread-split-parent")).not.toBeInTheDocument()
+    expect(renderer.container.querySelector('[data-draft-key="server_1/parent_1"]')).toBe(parentComposer)
+    expect(parentComposer).toHaveValue("Parent draft kept")
+    expect(mockReleaseSecondary).toHaveBeenCalledWith(claimedRuntime, claimedOwner)
+
+    // Fullscreen thread unmounts retained parent cleanly.
+    mockSplitMode.value = "full"
+    configureThreadRoute()
+    act(() => {
+      renderer.rerender(
+        React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "channel_1" }),
+      )
+    })
+    expect(screen.queryByTestId("community-thread-split-parent")).not.toBeInTheDocument()
+    expect(renderer.container.querySelector('[data-draft-key="server_1/parent_1"]')).toBeNull()
+    renderer.unmount()
+  })
+
+  it("preserves the primary ChannelTargetPane and composer DOM across mobile <-> desktop breakpoint transitions", () => {
+    mockBreakpoint.value = "mobile"
+    mockedUseChannelMessageFeed.mockReturnValue(feed())
+    Object.assign(mockRouteModel, {
+      server: {
+        id: "server_1",
+        name: "Server",
+        categories: [{ id: "cat_1", name: "Text", channels: [{ id: "parent_1", name: "general", type: "text" }] }],
+      },
+      channel: { id: "parent_1", name: "general", type: "text" },
+      parent: null,
+      isChild: false,
+      isForum: false,
+      routeLifecycle: "ready",
+      routeHydrated: true,
+      skeletonSubtype: "text",
+      layoutHint: { parentChannelId: null, kind: "text" },
+    })
+    const renderer = render(
+      React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "parent_1" }),
+    )
+    const composer = renderer.container.querySelector<HTMLTextAreaElement>('[data-draft-key="server_1/parent_1"]')!
+    expect(composer).not.toBeNull()
+    fireEvent.change(composer, { target: { value: "Survive 640px resize" } })
+
+    mockBreakpoint.value = "desktop"
+    act(() => {
+      renderer.rerender(
+        React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "parent_1" }),
+      )
+    })
+    expect(renderer.container.querySelector('[data-draft-key="server_1/parent_1"]')).toBe(composer)
+    expect(composer).toHaveValue("Survive 640px resize")
+
+    mockBreakpoint.value = "mobile"
+    act(() => {
+      renderer.rerender(
+        React.createElement(ChannelRoute, { serverParam: "server_1", channelId: "parent_1" }),
+      )
+    })
+    expect(renderer.container.querySelector('[data-draft-key="server_1/parent_1"]')).toBe(composer)
+    expect(composer).toHaveValue("Survive 640px resize")
     renderer.unmount()
   })
 })

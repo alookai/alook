@@ -14,7 +14,7 @@ import { messageScrollBehavior } from "@/lib/community/messages/message-scroll-b
 import { useNativeKeyboardSettle } from "@/hooks/use-native-keyboard"
 import {
   PHYSICAL_BOTTOM_TOLERANCE_PX, TOUCH_DRAG_THRESHOLD_PX, WHEEL_UPWARD_THRESHOLD_PX,
-  canScrollableDescendantScrollUp, captureBridgeAnchor, captureVisibleAnchor, clampScrollTop, computeLoadedBelowCount,
+  canScrollableDescendantScrollUp, captureBridgeAnchor, captureVisibleAnchor, computeLoadedBelowCount,
   computeNewDividerVisibility, computeTargetScrollTop, distanceFromEnd, findMessageIndex, findMountScrollTargetIndex,
   firstMessageKeyOf, getDocumentVisible, getServerDocumentVisible, isInteractiveKeyboardTarget,
   isInteractiveScrollTarget, measureMessageRow, messageContentBounds, subscribeDocumentVisibility,
@@ -412,58 +412,79 @@ function createScrollEngine(
     })
   }
 
-  const snapshotGeometry = (root: HTMLDivElement) => {
-    lastGeometry = { clientHeight: root.clientHeight, clientWidth: root.clientWidth, scrollHeight: root.scrollHeight, scrollTop: root.scrollTop, tailPaddingEnd: props.tailPaddingEnd }
+  const readGeometry = (root: HTMLDivElement): GeometrySnapshot => ({
+    clientHeight: root.clientHeight,
+    clientWidth: root.clientWidth,
+    scrollHeight: root.scrollHeight,
+    scrollTop: root.scrollTop,
+    tailPaddingEnd: props.tailPaddingEnd,
+  })
+
+  const snapshotGeometry = (root: HTMLDivElement, knownGeo?: GeometrySnapshot) => {
+    lastGeometry = knownGeo ?? readGeometry(root)
   }
 
-  const isUpwardScrollAwayFromTail = (root: HTMLDivElement, prevGeo: GeometrySnapshot | null): boolean => {
+  const isUpwardScrollAwayFromTail = (root: HTMLDivElement, prevGeo: GeometrySnapshot | null, knownGeo?: GeometrySnapshot): boolean => {
     if (!initialSettled || hiddenResumeFollowing !== null || !prevGeo) return false
-    if (writeFence && (writeFence.smooth || Math.abs(root.scrollTop - writeFence.top) <= PROGRAMMATIC_FENCE_TOLERANCE_PX)) return false
+    const geo = knownGeo ?? readGeometry(root)
+    if (writeFence && (writeFence.smooth || Math.abs(geo.scrollTop - writeFence.top) <= PROGRAMMATIC_FENCE_TOLERANCE_PX)) return false
+    const dist = Math.max(0, geo.scrollHeight - geo.clientHeight - geo.scrollTop)
     return (
-      prevGeo.clientHeight === root.clientHeight
-      && prevGeo.clientWidth === root.clientWidth
+      prevGeo.clientHeight === geo.clientHeight
+      && prevGeo.clientWidth === geo.clientWidth
       && prevGeo.tailPaddingEnd === props.tailPaddingEnd
-      && root.scrollHeight > root.clientHeight + 1
-      && root.scrollTop < prevGeo.scrollTop - 0.5
-      && distanceFromEnd(root) > CONVERSATION_TAIL_SPACE_PX
+      && geo.scrollHeight > geo.clientHeight + 1
+      && geo.scrollTop < prevGeo.scrollTop - 0.5
+      && dist > CONVERSATION_TAIL_SPACE_PX
     )
   }
 
-  const writeScrollTopToRoot = (root: HTMLDivElement, top: number, smooth: boolean, syncVirtualizer: boolean) => {
-    const clamped = clampScrollTop(root, top)
+  const writeScrollTopToRoot = (root: HTMLDivElement, top: number, smooth: boolean, syncVirtualizer: boolean, knownGeo?: GeometrySnapshot) => {
+    const geo = knownGeo ?? readGeometry(root)
+    const clamped = Math.max(0, Math.min(top, Math.max(0, geo.scrollHeight - geo.clientHeight)))
     if (smooth) {
       const effective = messageScrollBehavior("smooth")
       fenceGeneration += 1
       writeFence = { top: clamped, generation: fenceGeneration, at: performance.now(), smooth: effective === "smooth" }
       if (typeof root.scrollTo === "function") root.scrollTo({ top: clamped, behavior: effective })
       else root.scrollTop = clamped
-      if (syncVirtualizer && (effective !== "smooth" || Math.abs(root.scrollTop - clamped) <= 1)) {
-        props.virtualizerBridge?.syncScrollOffset(root.scrollTop)
+      const writtenTop = root.scrollTop
+      if (syncVirtualizer && (effective !== "smooth" || Math.abs(writtenTop - clamped) <= 1)) {
+        props.virtualizerBridge?.syncScrollOffset(writtenTop)
       }
-    } else if (Math.abs(root.scrollTop - clamped) > 0.5) {
+      lastGeometry = { ...geo, scrollTop: writtenTop }
+      return
+    }
+    if (Math.abs(geo.scrollTop - clamped) > 0.5) {
       root.scrollTop = clamped
+      const writtenTop = root.scrollTop
       fenceGeneration += 1
       const gen = fenceGeneration
-      writeFence = { top: root.scrollTop, generation: gen, at: performance.now(), smooth: false }
+      writeFence = { top: writtenTop, generation: gen, at: performance.now(), smooth: false }
       if (fenceClearRaf !== null) window.cancelAnimationFrame(fenceClearRaf)
       fenceClearRaf = window.requestAnimationFrame(() => {
         fenceClearRaf = null
         if (writeFence?.generation === gen && !writeFence.smooth) writeFence = null
       })
-      if (syncVirtualizer) props.virtualizerBridge?.syncScrollOffset(root.scrollTop)
-    } else if (writeFence?.smooth) {
+      if (syncVirtualizer) props.virtualizerBridge?.syncScrollOffset(writtenTop)
+      lastGeometry = { ...geo, scrollTop: writtenTop }
+      return
+    }
+    if (writeFence?.smooth) {
       writeFence = null
     }
-    snapshotGeometry(root)
+    lastGeometry = geo
   }
 
-  const reconcileScroll = (trigger: ReconcileTrigger, opts?: { allowNotify?: boolean; forceSnap?: boolean; deltaInsetPx?: number; prefixShifted?: boolean }): boolean => {
+  const reconcileScroll = (trigger: ReconcileTrigger, opts?: { allowNotify?: boolean; forceSnap?: boolean; deltaInsetPx?: number; prefixShifted?: boolean; knownGeo?: GeometrySnapshot }): boolean => {
     const root = getRoot()
-    if (!root || !props.visible || root.clientHeight <= 0 || root.clientWidth <= 0) return false
+    if (!root || !props.visible) return false
+    const geo = opts?.knownGeo ?? readGeometry(root)
+    if (geo.clientHeight <= 0 || geo.clientWidth <= 0) return false
 
-    const writeScrollTop = (top: number, smooth: boolean) => writeScrollTopToRoot(root, top, smooth, true)
+    const writeScrollTop = (top: number, smooth: boolean) => writeScrollTopToRoot(root, top, smooth, true, geo)
 
-    const maxScroll = Math.max(0, root.scrollHeight - root.clientHeight)
+    const maxScroll = Math.max(0, geo.scrollHeight - geo.clientHeight)
     const prevGeo = lastGeometry
 
     if (state.mode === "jumping") {
@@ -545,14 +566,14 @@ function createScrollEngine(
     }
 
     if (state.mode === "following") {
-      if (props.hasMoreNewer && props.dataState === "ready" && initialSettled) { snapshotGeometry(root); syncIndicators(false); return true }
-      if ((trigger === "content-resize" || trigger === "layout-append") && isUpwardScrollAwayFromTail(root, prevGeo)) {
+      if (props.hasMoreNewer && props.dataState === "ready" && initialSettled) { snapshotGeometry(root, geo); syncIndicators(false); return true }
+      if ((trigger === "content-resize" || trigger === "layout-append") && isUpwardScrollAwayFromTail(root, prevGeo, geo)) {
         detach(true, "user")
-        snapshotGeometry(root)
+        snapshotGeometry(root, geo)
         return true
       }
       if (trigger === "footer-resize" || trigger === "viewport-resize" || trigger === "keyboard-settle" || trigger === "content-resize") {
-        writeScrollTop(clampScrollTop(root, maxScroll - state.tailOffsetPx), false)
+        writeScrollTop(Math.max(0, Math.min(maxScroll - state.tailOffsetPx, maxScroll)), false)
       } else {
         state.tailOffsetPx = 0
         writeScrollTop(maxScroll, false)
@@ -727,18 +748,20 @@ function createScrollEngine(
       if (!entryResolved || !props.visible || state.mode !== "following") return
       if (props.hasMoreNewer && props.dataState === "ready" && initialSettled) return
       const root = getRoot()
-      if (!root || root.clientHeight <= 0 || root.clientWidth <= 0) return
-      if (isUpwardScrollAwayFromTail(root, lastGeometry)) {
+      if (!root) return
+      const geo = readGeometry(root)
+      if (geo.clientHeight <= 0 || geo.clientWidth <= 0) return
+      if (isUpwardScrollAwayFromTail(root, lastGeometry, geo)) {
         detach(true, "user")
-        snapshotGeometry(root)
+        snapshotGeometry(root, geo)
         return
       }
-      const maxScroll = Math.max(0, root.scrollHeight - root.clientHeight)
+      const maxScroll = Math.max(0, geo.scrollHeight - geo.clientHeight)
       const target = Math.max(0, maxScroll - state.tailOffsetPx)
-      if (Math.abs(root.scrollTop - target) > 0.5) {
-        writeScrollTopToRoot(root, target, false, true)
+      if (Math.abs(geo.scrollTop - target) > 0.5) {
+        writeScrollTopToRoot(root, target, false, true, geo)
       } else {
-        snapshotGeometry(root)
+        snapshotGeometry(root, geo)
       }
       recordSyncedLayout(root, prevFirstKey, prevTailKey)
     },
@@ -1079,36 +1102,38 @@ function createScrollEngine(
       }
       const onScroll = () => {
         readingAnchorRetryCount = 0
-        if (!props.visible || root.clientHeight <= 0) return
+        if (!props.visible) return
+        const geo = readGeometry(root)
+        if (geo.clientHeight <= 0) return
         const prevGeo = lastGeometry
-        if (prevGeo && (prevGeo.clientHeight !== root.clientHeight || prevGeo.clientWidth !== root.clientWidth || prevGeo.tailPaddingEnd !== props.tailPaddingEnd)) {
-          if (state.mode !== "jumping" || !presentOp) { reconcileScroll("viewport-resize"); updateNewDividerVisibility(true); return }
+        if (prevGeo && (prevGeo.clientHeight !== geo.clientHeight || prevGeo.clientWidth !== geo.clientWidth || prevGeo.tailPaddingEnd !== props.tailPaddingEnd)) {
+          if (state.mode !== "jumping" || !presentOp) { reconcileScroll("viewport-resize", { knownGeo: geo }); updateNewDividerVisibility(true); return }
         }
-        const prevTop = prevGeo?.scrollTop ?? root.scrollTop
-        const delta = root.scrollTop - prevTop
-        const dist = distanceFromEnd(root)
+        const prevTop = prevGeo?.scrollTop ?? geo.scrollTop
+        const delta = geo.scrollTop - prevTop
+        const dist = Math.max(0, geo.scrollHeight - geo.clientHeight - geo.scrollTop)
         const fence = writeFence
         let isOwn = false
         if (fence) {
           if (!fence.smooth) {
-            isOwn = Math.abs(root.scrollTop - fence.top) <= PROGRAMMATIC_FENCE_TOLERANCE_PX
+            isOwn = Math.abs(geo.scrollTop - fence.top) <= PROGRAMMATIC_FENCE_TOLERANCE_PX
             if (!isOwn) writeFence = null
           } else {
-            const landed = Math.abs(root.scrollTop - fence.top) <= 1
-            const inFlight = !landed && ((fence.top >= prevTop && delta >= -0.5 && root.scrollTop <= fence.top + 1) || (fence.top <= prevTop && delta <= 0.5 && root.scrollTop >= fence.top - 1))
-            if (landed) { isOwn = true; writeFence = null; if (state.mode === "jumping") reconcileScroll("jump", { allowNotify: true }) }
+            const landed = Math.abs(geo.scrollTop - fence.top) <= 1
+            const inFlight = !landed && ((fence.top >= prevTop && delta >= -0.5 && geo.scrollTop <= fence.top + 1) || (fence.top <= prevTop && delta <= 0.5 && geo.scrollTop >= fence.top - 1))
+            if (landed) { isOwn = true; writeFence = null; if (state.mode === "jumping") reconcileScroll("jump", { allowNotify: true, knownGeo: geo }) }
             else if (inFlight) { isOwn = true; if (state.mode === "jumping" && state.deadlineAt) armSmoothSnap(epoch, state.deadlineAt) }
             else { writeFence = null; clearSmoothSnapTimer() }
           }
         }
-        if (isOwn) { snapshotGeometry(root); scheduleScrollBookkeeping(false, false); return }
+        if (isOwn) { snapshotGeometry(root, geo); scheduleScrollBookkeeping(false, false); return }
         if (state.mode === "following" && hiddenResumeFollowing !== null) {
-          if (props.initialScrollReady && props.items.some((item) => item.kind === "message") && !props.hasMoreNewer && !props.presentPending) reconcileScroll("resume")
+          if (props.initialScrollReady && props.items.some((item) => item.kind === "message") && !props.hasMoreNewer && !props.presentPending) reconcileScroll("resume", { knownGeo: geo })
           scheduleScrollBookkeeping(false, false); return
         }
-        const shChanged = !!prevGeo && prevGeo.scrollHeight !== root.scrollHeight
-        if (shChanged && state.mode === "following" && !isUpwardScrollAwayFromTail(root, prevGeo) && !(props.hasMoreNewer && props.dataState === "ready" && initialSettled)) {
-          reconcileScroll("content-resize"); scheduleScrollBookkeeping(false, false); return
+        const shChanged = !!prevGeo && prevGeo.scrollHeight !== geo.scrollHeight
+        if (shChanged && state.mode === "following" && !isUpwardScrollAwayFromTail(root, prevGeo, geo) && !(props.hasMoreNewer && props.dataState === "ready" && initialSettled)) {
+          reconcileScroll("content-resize", { knownGeo: geo }); scheduleScrollBookkeeping(false, false); return
         }
         if (Math.abs(delta) > 0.5) {
           const upwardAwayFromBottom = delta < 0 && dist > PHYSICAL_BOTTOM_TOLERANCE_PX
@@ -1125,7 +1150,7 @@ function createScrollEngine(
         const userDetached = state.mode === "detached" && manualOriginEpoch === epoch
         let needsAnchor = false
         if (state.mode === "following") {
-          if (root.scrollHeight > root.clientHeight + 1 && dist > CONVERSATION_TAIL_SPACE_PX && root.scrollTop < prevTop) detach(true, "user")
+          if (geo.scrollHeight > geo.clientHeight + 1 && dist > CONVERSATION_TAIL_SPACE_PX && geo.scrollTop < prevTop) detach(true, "user")
           else if (dist <= CONVERSATION_TAIL_SPACE_PX) state.tailOffsetPx = Math.max(0, Math.min(dist, CONVERSATION_TAIL_SPACE_PX))
         } else if (state.mode === "detached") {
           if (delta > 0) tryReattach(true, false)
@@ -1147,9 +1172,9 @@ function createScrollEngine(
           if (delta > 0) tryReattach(true, false)
           if (getState().mode === "detached") needsAnchor = true
         } else {
-          reconcileScroll("jump", { allowNotify: true })
+          reconcileScroll("jump", { allowNotify: true, knownGeo: geo })
         }
-        snapshotGeometry(root); scheduleScrollBookkeeping(needsAnchor, moved || userDetached)
+        snapshotGeometry(root, geo); scheduleScrollBookkeeping(needsAnchor, moved || userDetached)
       }
 
       const onScrollEnd = () => {
@@ -1219,10 +1244,12 @@ function createScrollEngine(
       let alive = true
       const observedFooter = new WeakSet<Element>()
       const syncFooter = () => {
-        if (!alive || !root.isConnected || !props.visible || root.clientHeight <= 0) return
-        if (!lastGeometry || lastGeometry.clientHeight !== root.clientHeight || lastGeometry.clientWidth !== root.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd) {
-          reconcileScroll("footer-resize"); updateNewDividerVisibility(false)
-          if (!entryResolved || state.mode === "jumping") syncIndicators(true)
+        if (!alive || !entryResolved || !root.isConnected || !props.visible) return
+        const geo = readGeometry(root)
+        if (geo.clientHeight <= 0) return
+        if (!lastGeometry || lastGeometry.clientHeight !== geo.clientHeight || lastGeometry.clientWidth !== geo.clientWidth || lastGeometry.tailPaddingEnd !== props.tailPaddingEnd) {
+          reconcileScroll("footer-resize", { knownGeo: geo }); updateNewDividerVisibility(false)
+          if (state.mode === "jumping") syncIndicators(true)
           else syncIndicators(false)
         }
       }

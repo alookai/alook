@@ -88,6 +88,7 @@ export type MessageListProps = {
   unreadCount?: number
   hoverCapable?: boolean
   embedded?: boolean
+  secondary?: boolean
 }
 
 export type ResolvedMessageListProps = MessageListProps & {
