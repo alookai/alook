@@ -24,7 +24,6 @@ import {
 
 export function MarketingNav({
   isLoggedIn,
-  showTemplates = true,
   ctaLabel,
   homeHref = "/",
   revealAfterHero = false,
@@ -37,7 +36,6 @@ export function MarketingNav({
   currentPath,
 }: {
   isLoggedIn: boolean;
-  showTemplates?: boolean;
   ctaLabel?: string;
   homeHref?: string;
   revealAfterHero?: boolean;
@@ -137,16 +135,6 @@ export function MarketingNav({
             );
           })}
           </div>
-          {showTemplates && (
-            <Link
-              prefetch={prefetch}
-              href="/templates"
-              className="hidden sm:block px-3 py-2 text-sm transition-opacity duration-150 hover:opacity-70"
-              style={MARKETING_SITE_LINK_STYLE}
-            >
-              Templates
-            </Link>
-          )}
           <GithubOutboundLink
             surface="public_nav"
             target="_blank"
@@ -206,7 +194,6 @@ export function MarketingNav({
                 ) : (
                   <Link prefetch={prefetch} key={link.href} href={link.href} className={`marketing-mobile-site-link block ${MARKETING_SITE_LINK_CLASS_NAME}`} style={MARKETING_SITE_LINK_STYLE}>{link.label}</Link>
                 ))}
-                {showTemplates && <Link prefetch={prefetch} href="/templates" className="block rounded-lg px-3 py-2 text-sm transition-colors hover:bg-accent active:translate-y-px">Templates</Link>}
                 <GithubOutboundLink surface="public_nav" target="_blank" rel="noopener noreferrer" className="block rounded-lg px-3 py-2 text-sm transition-colors hover:bg-accent active:translate-y-px">GitHub</GithubOutboundLink>
                 <a href={DISCORD_INVITE_URL} target="_blank" rel="noopener noreferrer" className="block rounded-lg px-3 py-2 text-sm transition-colors hover:bg-accent active:translate-y-px">Discord</a>
                 <a href="https://x.com/alook_ai" target="_blank" rel="noopener noreferrer" className="block rounded-lg px-3 py-2 text-sm transition-colors hover:bg-accent active:translate-y-px">X</a>

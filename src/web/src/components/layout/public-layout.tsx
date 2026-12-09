@@ -5,7 +5,7 @@ import { BRAND_SLOGAN } from "@/lib/brand-copy";
 import { GithubOutboundLink } from "@/components/layout/github-outbound-link";
 
 const footerLinks = [
-  { href: "/templates", label: "Templates" },
+  { href: "/usecases", label: "Use Cases" },
   { href: "/blog", label: "Blog" },
   { href: "/llms.txt", label: "llms.txt" },
   { href: "https://github.com/alookai/alook", label: "GitHub", external: true },

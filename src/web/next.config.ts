@@ -14,6 +14,12 @@ const nextConfig: NextConfig = {
   },
   experimental: { turbopackFileSystemCacheForDev: false },
   ...(process.env.ALOOK_CI_SKIP_NEXT_TYPECHECK === "1" ? { typescript: { ignoreBuildErrors: true } } : {}),
+  async redirects() {
+    return [
+      { source: "/templates", destination: "/usecases", statusCode: 301 },
+      { source: "/templates/:path*", destination: "/usecases", statusCode: 301 },
+    ];
+  },
   async headers() {
     return [
       { source: "/community-shell/:hash", headers: [

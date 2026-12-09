@@ -1,9 +1,9 @@
 import { finalizeCommunityDocumentResponse, finalizePublicWorkerResponse } from "./public-worker-response"
 
-const PUBLIC_DOCUMENTS = new Set(["/", "/pricing", "/privacy", "/templates"])
+const PUBLIC_DOCUMENTS = new Set(["/", "/pricing", "/privacy"])
 
 function isPublicRoute(pathname: string): boolean {
-  return PUBLIC_DOCUMENTS.has(pathname) || /^\/templates\/[^/]+\/?$/.test(pathname)
+  return PUBLIC_DOCUMENTS.has(pathname)
 }
 
 function isUpstreamDisconnectError(err: unknown): boolean {

@@ -8,7 +8,6 @@ export function PublicSiteHeader({ currentPath }: { currentPath: string }) {
   return (
     <MarketingNav
       isLoggedIn={false}
-      showTemplates={false}
       sticky
       highlightActions
       ariaLabel="Site navigation"

@@ -106,7 +106,6 @@ export function LandingPageShell({
     <main ref={page} className={`landing ${styles.page}`}>
       <MarketingNav
         isLoggedIn={isLoggedIn}
-        showTemplates={false}
         ctaLabel={ctaLabel}
         homeHref="/"
         revealAfterHero

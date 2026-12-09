@@ -286,20 +286,11 @@ export function HeroSection({
               </GithubOutboundLink>
             ) : (
               <Link
-                href={secondaryCta?.href ?? "/templates"}
-                onClick={secondaryCta === undefined ? () => trackLandingCtaClicked({ cta_name: "templates" }) : undefined}
+                href={secondaryCta?.href ?? "/usecases"}
                 data-variant="outline"
                 className={cn(buttonVariants({ variant: "outline", size: "lg" }), ctaSizingClassName)}
               >
-                {secondaryCta === undefined && (
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3" y="3" width="7" height="7" />
-                    <rect x="14" y="3" width="7" height="7" />
-                    <rect x="3" y="14" width="7" height="7" />
-                    <rect x="14" y="14" width="7" height="7" />
-                  </svg>
-                )}
-                {secondaryCta?.label ?? "Templates"}
+                {secondaryCta?.label ?? "Use Cases"}
               </Link>
             )
           )}

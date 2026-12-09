@@ -31,7 +31,7 @@ describe("PublicLayout zone navigation", () => {
     expect(isCrossZoneNavigation("/guides-other", "main")).toBe(true)
     expect(isCrossZoneNavigation("/blog", "main")).toBe(true)
     expect(isCrossZoneNavigation("/blogger", "main")).toBe(true)
-    expect(isCrossZoneNavigation("/templates", "main")).toBe(false)
+    expect(isCrossZoneNavigation("/pricing", "main")).toBe(false)
     expect(isCrossZoneNavigation("/", "blog")).toBe(true)
     expect(isCrossZoneNavigation("/llms.txt", "blog")).toBe(true)
     expect(isCrossZoneNavigation("/blog/topic/agents", "blog")).toBe(false)
@@ -47,7 +47,7 @@ describe("PublicLayout zone navigation", () => {
 
     expect(container.innerHTML).toContain('<a href="/" class="flex items-center gap-1">')
     expect(container.innerHTML).toContain('data-next-link="true" href="/blog"')
-    expect(container.innerHTML).toContain('<a href="/templates"')
+    expect(container.innerHTML).toContain('data-next-link="true" href="/usecases"')
     expect(container.innerHTML).toContain('<a href="/llms.txt"')
   })
 
@@ -58,6 +58,7 @@ describe("PublicLayout zone navigation", () => {
 
     expect(container.innerHTML).toContain('data-next-link="true" href="/"')
     expect(container.innerHTML).toContain('<a href="/blog"')
-    expect(container.innerHTML).toContain('data-next-link="true" href="/templates"')
+    expect(container.innerHTML).toContain('<a href="/usecases"')
+    expect(container.innerHTML).toContain('data-next-link="true" href="/privacy"')
   })
 })
