@@ -173,7 +173,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     prerequisite: "Install Codex CLI or Codex App locally and sign in with your OpenAI account.",
     capabilityBadges: ["Persistent session", "Mid-turn steer", "Reasoning effort", "Fast mode"],
     capabilities: [
-      { label: "Execution location", value: "Local machine via Alook daemon (codex, codex-cli, and codex-app drivers)" },
+      { label: "Execution location", value: "Local machine via Alook daemon (codex-cli and codex-app drivers)" },
       { label: "Session model", value: "Persistent session with resume by ID across turns" },
       { label: "Mid-turn control", value: "Supports live steering and interrupt without restarting the run" },
       { label: "Model & effort controls", value: "Launchable model picker, reasoning effort levels, and fast mode" },
@@ -212,7 +212,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
       {
         step: "03",
         title: "Spin up your Codex bot",
-        description: "Create a bot with the codex runtime, choose model and reasoning effort, and invite it into your project channels.",
+        description: "Create a bot with the codex-cli or codex-app runtime, choose model and reasoning effort, and invite it into your project channels.",
       },
     ],
     channelPreview: {
@@ -236,7 +236,7 @@ export const AGENT_RUNTIME_PAGES: readonly AgentRuntimePage[] = [
     faqs: [
       {
         question: "Does Alook support both Codex CLI and Codex App?",
-        answer: "Yes. Alook includes dedicated local drivers for codex, codex-cli, and codex-app with persistent sessions, reasoning effort, and mid-turn steering.",
+        answer: "Yes. Alook includes dedicated local drivers for codex-cli and codex-app with persistent sessions, reasoning effort, and mid-turn steering.",
       },
       {
         question: "Can I run Claude Code and Codex in the same Alook room?",

@@ -11,7 +11,13 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "codex app discovery "));
   roots.push(root);
-  const deps = { homeDir: join(root, "user"), applicationsDirectory: join(root, "Applications"), which: vi.fn((): string | null => null) };
+  const deps = {
+    homeDir: join(root, "user"),
+    applicationsDirectory: join(root, "Applications"),
+    linuxApplicationDirectories: [join(root, "usr", "lib"), join(root, "opt"), join(root, "usr", "share")],
+    snapDirectory: join(root, "snap"),
+    which: vi.fn((): string | null => null),
+  };
   const install = (app: string, user = false, executable = true, nested = false) => {
     const binary = join(user ? join(deps.homeDir, "Applications") : deps.applicationsDirectory, `${app}.app`, "Contents", "Resources", ...(nested ? ["codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex"] : ["codex"]));
     mkdirSync(dirname(binary), { recursive: true });
@@ -19,54 +25,54 @@ function fixture() {
     chmodSync(binary, executable ? 0o755 : 0o644);
     return binary;
   };
-  return { deps, install };
+  const installLinux = (relativeSegments: string[], executable = true) => {
+    const binary = join(root, ...relativeSegments);
+    mkdirSync(dirname(binary), { recursive: true });
+    writeFileSync(binary, "#!/bin/sh\nexit 0\n");
+    chmodSync(binary, executable ? 0o755 : 0o644);
+    return binary;
+  };
+  return { deps, install, installLinux };
 }
 
 describe("Codex App command discovery", () => {
   it("honors an explicit command without probing other installations", () => {
     const f = fixture();
     f.install("Codex");
-    expect(resolveCodexCommand(" /custom codex/bin ", f.deps, "darwin")).toBe("/custom codex/bin");
+    expect(resolveCodexCommand(" /custom codex/bin ", f.deps, "darwin", "codex-app")).toBe("/custom codex/bin");
     expect(f.deps.which).not.toHaveBeenCalled();
-  });
-
-  it("keeps PATH ahead of App bundles", () => {
-    const f = fixture();
-    f.install("Codex");
-    f.deps.which.mockReturnValue("/path/codex");
-    expect(resolveCodexCommand(undefined, f.deps, "darwin")).toBe("/path/codex");
   });
 
   it.each(["Codex", "ChatGPT"])("finds the %s App in system and user Applications", (app) => {
     const f = fixture();
     const user = f.install(app, true);
-    expect(resolveCodexCommand(undefined, f.deps, "darwin")).toBe(user);
+    expect(resolveCodexCommand(undefined, f.deps, "darwin", "codex-app")).toBe(user);
     const system = f.install(app);
-    expect(resolveCodexCommand(undefined, f.deps, "darwin")).toBe(system);
+    expect(resolveCodexCommand(undefined, f.deps, "darwin", "codex-app")).toBe(system);
   });
 
   it.skipIf(process.platform === "win32")("skips a non-executable bundle and uses the next runnable candidate", () => {
     const f = fixture();
     f.install("Codex", false, false);
     const usable = f.install("ChatGPT", true);
-    expect(resolveCodexCommand(undefined, f.deps, "darwin")).toBe(usable);
+    expect(resolveCodexCommand(undefined, f.deps, "darwin", "codex-app")).toBe(usable);
   });
 
   it("prefers Codex over the legacy ChatGPT bundle", () => {
     const f = fixture();
     f.install("ChatGPT");
     const current = f.install("Codex", true);
-    expect(resolveCodexCommand(undefined, f.deps, "darwin")).toBe(current);
+    expect(resolveCodexCommand(undefined, f.deps, "darwin", "codex-app")).toBe(current);
   });
 
   it.each(["linux", "win32"] as const)("does not search macOS bundles on %s", (platform) => {
     const f = fixture();
     f.install("Codex");
-    expect(resolveCodexCommand(undefined, f.deps, platform)).toBeUndefined();
+    expect(resolveCodexCommand(undefined, f.deps, platform, "codex-app")).toBeUndefined();
   });
 
   it("returns unavailable when no runnable candidate exists", () => {
-    expect(resolveCodexCommand(undefined, fixture().deps, "darwin")).toBeUndefined();
+    expect(resolveCodexCommand(undefined, fixture().deps, "darwin", "codex-app")).toBeUndefined();
   });
 });
 
@@ -133,7 +139,7 @@ describe("nested CodexCLI.app layout", () => {
     expect(resolveCodexCommand(undefined, f.deps, "darwin", "codex-cli")).toBe("/standalone/codex");
     f.deps.which.mockReturnValue(null);
     expect(resolveCodexCommand(undefined, f.deps, "darwin", "codex-cli")).toBeUndefined();
-    expect(resolveCodexCommand(undefined, f.deps, "darwin")).toBe(system);
+    expect(resolveCodexCommand(undefined, f.deps, "darwin", "codex-app")).toBe(system);
   });
 
   it.skipIf(process.platform === "win32")("uses the compatible flat layout when the nested binary cannot execute", () => {
@@ -141,5 +147,46 @@ describe("nested CodexCLI.app layout", () => {
     f.install("Codex", false, false, true);
     const flat = f.install("Codex");
     expect(resolveCodexCommand(undefined, f.deps, "darwin", "codex-app")).toBe(flat);
+  });
+});
+
+describe("Linux Codex App and CLI discovery", () => {
+  it.skipIf(process.platform === "win32")("finds Linux ChatGPT/Codex desktop app binaries across system, user, and snap roots without using PATH", () => {
+    const f = fixture();
+    f.deps.which.mockReturnValue("/usr/local/bin/codex");
+    const snap = f.installLinux(["snap", "chatgpt", "current", "resources", "codex"]);
+    expect(resolveCodexCommand(undefined, f.deps, "linux", "codex-app")).toBe(snap);
+
+    const userLocal = f.installLinux(["user", ".local", "share", "chatgpt", "resources", "codex"]);
+    expect(resolveCodexCommand(undefined, f.deps, "linux", "codex-app")).toBe(userLocal);
+
+    const chatgptSystem = f.installLinux(["usr", "lib", "chatgpt", "resources", "codex"]);
+    expect(resolveCodexCommand(undefined, f.deps, "linux", "codex-app")).toBe(chatgptSystem);
+
+    const codexOpt = f.installLinux(["opt", "codex", "resources", "bin", "codex"]);
+    expect(resolveCodexCommand(undefined, f.deps, "linux", "codex-app")).toBe(codexOpt);
+    expect(f.deps.which).not.toHaveBeenCalled();
+  });
+
+  it.skipIf(process.platform === "win32")("skips non-executable Linux desktop binaries and falls back to the next runnable candidate", () => {
+    const f = fixture();
+    f.installLinux(["usr", "lib", "codex", "resources", "codex"], false);
+    const usable = f.installLinux(["usr", "lib", "chatgpt", "resources", "codex"], true);
+    expect(resolveCodexCommand(undefined, f.deps, "linux", "codex-app")).toBe(usable);
+  });
+
+  it.skipIf(process.platform === "win32")("keeps codex-cli isolated from Linux desktop apps while supporting ~/.local/bin/codex fallback", () => {
+    const f = fixture();
+    f.installLinux(["usr", "lib", "chatgpt", "resources", "codex"]);
+    expect(resolveCodexCommand(undefined, f.deps, "linux", "codex-cli")).toBeUndefined();
+
+    const userCli = f.installLinux(["user", ".local", "bin", "codex"]);
+    expect(resolveCodexCommand(undefined, f.deps, "linux", "codex-cli")).toBe(userCli);
+    expect(resolveCodexCommand(undefined, f.deps, "linux", "codex-app")).toBe(
+      join(f.deps.linuxApplicationDirectories[0]!, "chatgpt", "resources", "codex"),
+    );
+
+    f.deps.which.mockReturnValue("/usr/local/bin/codex");
+    expect(resolveCodexCommand(undefined, f.deps, "linux", "codex-cli")).toBe("/usr/local/bin/codex");
   });
 });

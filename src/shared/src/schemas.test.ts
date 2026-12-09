@@ -342,7 +342,7 @@ describe("BotAuditEventSchema — error", () => {
 })
 
 it("accepts supported provider quotas in a ready snapshot and bounds extra entries", () => {
-  const providerQuotas = ["claude", "codex", "grok", "cursor"].map((agentBackendId) => ({ agentBackendId, observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: false } }))
+  const providerQuotas = ["claude", "codex-app", "codex-cli", "grok", "cursor"].map((agentBackendId) => ({ agentBackendId, observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: false } }))
   expect(HostReadyMessageSchema.safeParse({ type: "ready", runtimeReport: [], providerQuotas }).success).toBe(true)
   expect(HostReadyMessageSchema.safeParse({ type: "ready", runtimeReport: [], providerQuotas: [...providerQuotas, providerQuotas[0]] }).success).toBe(false)
 })

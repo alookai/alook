@@ -156,7 +156,7 @@ function fireManagedError(
     activeSpawnState: Map<string, { superseded: boolean }>;
     onAgentEvent(
       agentId: string,
-      event: AgentEvent<BuiltinBackendSpecs, "codex">,
+      event: AgentEvent<BuiltinBackendSpecs, "codex-cli">,
       runtimeId: "codex",
       owner: { superseded: boolean },
     ): void;
@@ -181,7 +181,7 @@ function fireManagedTurnFailure(
     activeSpawnState: Map<string, { superseded: boolean }>;
     onAgentEvent(
       agentId: string,
-      event: AgentEvent<BuiltinBackendSpecs, "codex">,
+      event: AgentEvent<BuiltinBackendSpecs, "codex-cli">,
       runtimeId: "codex",
       owner: { superseded: boolean },
     ): void;
@@ -2152,7 +2152,7 @@ describe("AgentProcessManager — session race conditions", () => {
     await Promise.resolve();
     const internal = mgr as unknown as {
       activeSpawnState: Map<string, object>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex">, runtimeId: "codex", owner: object): void;
+      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
     };
     const owner = internal.activeSpawnState.get("a1")!;
 
@@ -3022,7 +3022,7 @@ describe("AgentProcessManager — error audit emission", () => {
     const { mgr } = makeManager({ onBotAuditEvent });
     const internal = mgr as unknown as {
       activeSpawnState: Map<string, { superseded: boolean }>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex">, runtimeId: "codex", owner: { superseded: boolean }): void;
+      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: { superseded: boolean }): void;
     };
     mgr.deliver("a1", { seq: 1, text: "hello" });
     const owner = internal.activeSpawnState.get("a1")!;
@@ -5558,7 +5558,7 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     await Promise.resolve();
     const internal = mgr as unknown as {
       activeSpawnState: Map<string, object>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex">, runtimeId: "codex", owner: object): void;
+      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
     };
     const owner = internal.activeSpawnState.get("a1")!;
     const baselineSignals = rows.filter((row) => row.event === "runtime_signal").length;
@@ -5606,7 +5606,7 @@ describe("B1 red gate — exact-once terminal matrix", () => {
     await Promise.resolve();
     const internal = mgr as unknown as {
       activeSpawnState: Map<string, object>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex">, runtimeId: "codex", owner: object): void;
+      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
     };
     const owner = internal.activeSpawnState.get("a1")!;
     let sequence = 200;
@@ -5648,7 +5648,7 @@ describe("B1 red gate — exact-once terminal matrix", () => {
 
     const internal = mgr as unknown as {
       activeSpawnState: Map<string, object>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex">, runtimeId: "codex", owner: object): void;
+      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
     };
     const owner = internal.activeSpawnState.get("a1")!;
     const failed = {
@@ -6226,7 +6226,7 @@ describe("Codex root event ownership — subagent completion isolation", () => {
     try {
       let now = 0;
       const session = fakeSession();
-      const adapter = createBuiltinAgentDriverRegistry().get("codex").createAdapter();
+      const adapter = createBuiltinAgentDriverRegistry().get("codex-cli").createAdapter();
       const mgr = createTestManager({
         sessionFactory: sessionFactoryFor(session),
         now: () => now,
@@ -6658,7 +6658,7 @@ describe("JIT pre-delivery unread preparation", () => {
         pendingTypingChannels: Map<string, unknown>;
         acceptedCallbacks: Map<string, unknown>;
       }>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex">, runtimeId: "codex", owner: object): void;
+      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
     };
     const owner = internal.activeSpawnState.get("a1")!;
     internal.onAgentEvent("a1", {
@@ -6761,7 +6761,7 @@ describe("JIT pre-delivery unread preparation", () => {
 
     const internal = mgr as unknown as {
       activeSpawnState: Map<string, object>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex">, runtimeId: "codex", owner: object): void;
+      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
     };
     const owner = internal.activeSpawnState.get("a1")!;
     internal.onAgentEvent("a1", {
@@ -6817,7 +6817,7 @@ describe("JIT pre-delivery unread preparation", () => {
 
     const internal = mgr as unknown as {
       activeSpawnState: Map<string, object>;
-      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex">, runtimeId: "codex", owner: object): void;
+      onAgentEvent(agentId: string, event: AgentEvent<BuiltinBackendSpecs, "codex-cli">, runtimeId: "codex", owner: object): void;
     };
     const owner = internal.activeSpawnState.get("a1")!;
     internal.onAgentEvent("a1", {

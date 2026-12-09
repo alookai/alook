@@ -42,8 +42,8 @@ function isCodexMissingRolloutError(message: string): boolean {
   );
 }
 
-export class CodexDriver<Id extends CodexBackendId = "codex"> implements BackendAdapter {
-  constructor(readonly id: Id = "codex" as Id) {}
+export class CodexDriver<Id extends CodexBackendId = "codex-cli"> implements BackendAdapter {
+  constructor(readonly id: Id = "codex-cli" as Id) {}
   readonly modelCatalogOrigin = "native_report" as const;
   readonly instructionDelivery = { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] } as const;
   readonly execution = {
@@ -118,7 +118,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex"> implements Backend
     // though resolveCommandOnPath returned a JS wrapper; probing the resolved
     // command keeps runtime health tied to what can actually execute.
     const selected = resolveCodexCommand(command, {}, process.platform, this.id);
-    if (!selected && this.id !== "codex") return { status: "unhealthy" as const, lastError: "not_installed" };
+    if (!selected) return { status: "unhealthy" as const, lastError: "not_installed" };
     const result = await probeCliRuntime("codex", {}, selected);
     if (result.status !== "healthy") return result;
     if (!includeModels) return result;
@@ -244,7 +244,7 @@ export class CodexDriver<Id extends CodexBackendId = "codex"> implements Backend
 
   async spawn(ctx: AdapterLaunchContext): Promise<SpawnedProcess> {
     const override = resolveCodexCommand(resolveLaunchFieldsOrDefault(ctx.config.runtimeConfig).command, {}, process.platform, this.id);
-    if (!override && this.id !== "codex") throw Object.assign(new Error(`${this.id} is not installed`), { code: "not_installed" });
+    if (!override) throw Object.assign(new Error(`${this.id} is not installed`), { code: "not_installed" });
     const { spawnEnv } = await prepareCliTransport(ctx);
 
     this.codexHomeRoot = resolveCodexHomeRootFromEnv(spawnEnv, { cwd: ctx.workingDirectory });

@@ -23,16 +23,19 @@ function quotaLimit() {
 }
 
 describe("provider telemetry schemas", () => {
-  it.each(["claude", "codex", "codex-app", "codex-cli", "grok", "cursor", "cursor-sdk", "copilot", "qoder", "agy"])("accepts %s quota identity", (agentBackendId) => {
+  it.each(["claude", "codex-app", "codex-cli", "grok", "cursor", "cursor-sdk", "copilot", "qoder", "agy"])("accepts %s quota identity", (agentBackendId) => {
     expect(ProviderQuotaSnapshotSchema.safeParse({ agentBackendId, observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unauthorized", retryable: false } }).success).toBe(true)
   })
 
-  it("supports agy quota and token usage while keeping legacy antigravity unsupported", () => {
+  it("supports agy quota and token usage while keeping legacy antigravity and codex unsupported", () => {
     expect(providerQuotaCapability("agy")).toBe("supported")
     expect(providerQuotaCapability("antigravity")).toBe("unsupported")
+    expect(providerQuotaCapability("codex")).toBe("unsupported")
     expect(tokenUsageCapability("agy")).toBe("supported")
+    expect(tokenUsageCapability("codex")).toBe("unknown")
     expect(ProviderQuotaSnapshotSchema.safeParse({ agentBackendId: "agy", observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: false } }).success).toBe(true)
     expect(ProviderQuotaSnapshotSchema.safeParse({ agentBackendId: "antigravity", observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: false } }).success).toBe(false)
+    expect(ProviderQuotaSnapshotSchema.safeParse({ agentBackendId: "codex", observation: { status: "error", sourceEpoch: "A".repeat(22), code: "unavailable", retryable: false } }).success).toBe(false)
   })
 
   it("accepts exact zero and unavailable usage without conflating them", () => {

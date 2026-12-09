@@ -16,7 +16,6 @@ describe("builtin adapter protocol conformance", () => {
       "cursor-sdk": ["session", "stdio_rpc", "cursor-sdk.sdk-worker.v1", "steer", "prompt_invocation"],
       "pi-durable": ["session", "stdio_rpc", "pi-durable.sdk-worker.v1", "steer", "prompt_invocation"],
       claude: ["session", "stdio_stream", "claude.stream-json.v1", "steer", "vendor_message"],
-      codex: ["session", "stdio_rpc", "codex.app-server.v1", "steer", "transport_request"],
       "codex-app": ["session", "stdio_rpc", "codex.app-server.v1", "steer", "transport_request"],
       "codex-cli": ["session", "stdio_rpc", "codex.app-server.v1", "steer", "transport_request"],
       cursor: ["session", "stdio_rpc", "cursor.acp.v1", "steer", "transport_request"],
@@ -46,7 +45,6 @@ describe("builtin adapter protocol conformance", () => {
       "cursor-sdk": { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
       "pi-durable": { kind: "native" },
       claude: { kind: "workspace_file", canonical: "AGENTS.md", aliases: ["CLAUDE.md"] },
-      codex: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
       "codex-app": { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
       "codex-cli": { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
       cursor: { kind: "workspace_file", canonical: "AGENTS.md", aliases: [] },
@@ -94,7 +92,7 @@ describe("builtin adapter protocol conformance", () => {
     expect(events.at(-1)).toMatchObject({ kind: "turn_end", sessionId: "claude-root", turnOwner: expect.stringMatching(/^claude:/) });
   });
 
-  it.each(["codex", "codex-app", "codex-cli"] as const)("runs the real %s adapter and keeps off-root completion/output outside root authority", (backend) => {
+  it.each(["codex-app", "codex-cli"] as const)("runs the real %s adapter and keeps off-root completion/output outside root authority", (backend) => {
     const events = runAgentBackendAdapterConformance(registry.get(backend), {
       exercise(adapter) {
         const rootThread = "codex-root";

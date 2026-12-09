@@ -65,7 +65,7 @@ const openAgy = () => sdk.open({
 });
 void { persistent, steered, openAgy };
 const opened = await sdk.open({
-  backend: "codex",
+  backend: "codex-cli",
   launch: {
     workingDirectory: ".",
     instructions: { format: "markdown", content: "Be concise." },

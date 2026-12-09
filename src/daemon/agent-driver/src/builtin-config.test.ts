@@ -32,7 +32,7 @@ describe("builtin config boundary", () => {
     });
   });
 
-  it.each(["codex", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy"])("maps %s without daemon-side switches", (runtime) => {
+  it.each(["codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy"])("maps %s without daemon-side switches", (runtime) => {
     expect(toBuiltinBackendSelection(config(runtime))).toMatchObject({ backend: runtime });
   });
 
@@ -54,6 +54,7 @@ describe("builtin config boundary", () => {
   it("rejects unknown and retired runtime ids", () => {
     expect(() => toBuiltinBackendSelection(config("unknown"))).toThrow("Unknown runtime: unknown");
     expect(() => toBuiltinBackendSelection(config("antigravity"))).toThrow("Unknown runtime: antigravity");
+    expect(() => toBuiltinBackendSelection(config("codex"))).toThrow("Unknown runtime: codex");
   });
 
   it.each([{ kind: "default" } as const, { kind: "named", name: "gemini-3.8-flash-high" } as const])(

@@ -186,7 +186,7 @@ const fakeDriver: Driver = {
   status: vi.fn(),
 } as unknown as Driver;
 
-type DaemonTestSession = AgentSession<BuiltinBackendSpecs, "codex">;
+type DaemonTestSession = AgentSession<BuiltinBackendSpecs, "codex-cli">;
 
 interface DaemonFakeSession extends DaemonTestSession {
   fire(event: string, ...args: unknown[]): Promise<void>;
@@ -200,7 +200,7 @@ function daemonFakeSession(options: {
   emitTurnStarted?: boolean;
   enforceCommandIdempotency?: boolean;
 } = {}): DaemonFakeSession {
-  type Event = AgentEvent<BuiltinBackendSpecs, "codex">;
+  type Event = AgentEvent<BuiltinBackendSpecs, "codex-cli">;
   let sequence = 0;
   const queued: Event[] = [];
   const waiters: Array<(value: IteratorResult<Event>) => void> = [];
@@ -216,7 +216,7 @@ function daemonFakeSession(options: {
     else queued.push(event);
   };
   const session: DaemonFakeSession = {
-    backend: "codex",
+    backend: "codex-cli",
     capabilities: {} as DaemonTestSession["capabilities"],
     sessionInstanceId: "daemon-test",
     events: {
@@ -766,6 +766,8 @@ describe("createDaemon", () => {
     const daemon = await makeTestDaemon(sockets, {
       machineKey: "cmk_onboarding_context",
       serverUrl: "http://server.invalid",
+      runtimeReport: [{ id: "codex-cli" }],
+      driverFor: () => fullFakeDriver("codex-cli"),
       sessionFactory: daemonSessionFactory({ onStart: (input) => starts.push(input) }),
       workingDirectoryBase,
     });
@@ -775,7 +777,7 @@ describe("createDaemon", () => {
       sockets[0]!.emit("message", JSON.stringify({
         type: "agent:event",
         agentId: "bot_lead",
-        config: { version: 1, runtime: "codex", model: { kind: "default" }, mode: { kind: "default" } },
+        config: { version: 1, runtime: "codex-cli", model: { kind: "default" }, mode: { kind: "default" } },
         launchId: "onboard-lead",
         prompt: "Lead briefing",
         includeRecentContext: true,
@@ -783,7 +785,7 @@ describe("createDaemon", () => {
 
       await vi.waitFor(() => expect(starts).toHaveLength(1));
       expect(discover).toHaveBeenCalledWith({
-        backend: "codex",
+        backend: "codex-cli",
         recentSessionFilesTopK: 20,
         recentProjectsTopK: 5,
       });
@@ -870,7 +872,7 @@ describe("createDaemon", () => {
     }
   });
 
-  it.each(["codex", "codex-app", "codex-cli", "grok", "agy"] as const)("re-emits enriched idle when terminal %s telemetry arrives after turn completion", async (backendId) => {
+  it.each(["codex-app", "codex-cli", "grok", "agy"] as const)("re-emits enriched idle when terminal %s telemetry arrives after turn completion", async (backendId) => {
     const sockets: FakeSocket[] = [];
     const sessions: DaemonFakeSession[] = [];
     const workingDirectoryBase = mkdtempSync(join(tmpdir(), "daemon-provider-telemetry-"));
@@ -1146,12 +1148,12 @@ describe("createDaemon", () => {
       };
       const runtimeConfig = {
         version: 1 as const,
-        runtime: "codex" as const,
+        runtime: "codex-cli" as const,
         model: { kind: "default" as const },
         mode: { kind: "default" as const },
       };
       const session = await createBuiltinDaemonSessionFactory(vi.fn())({ agentId: "a1", ctx, runtimeConfig });
-      expect(session.backend).toBe("codex");
+      expect(session.backend).toBe("codex-cli");
       await session.stop({ reason: "shutdown", forceAfterMs: 10 });
       await expect(createBuiltinDaemonSessionFactory()({
         agentId: "a1",
@@ -1209,7 +1211,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     };
     const runtimeConfig = {
       version: 1 as const,
-      runtime: "codex" as const,
+      runtime: "codex-cli" as const,
       model: { kind: "default" as const },
       mode: { kind: "default" as const },
       command: fakeRuntime,
@@ -1220,7 +1222,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       ctx,
       runtimeConfig,
     });
-    const events: AgentEvent<BuiltinBackendSpecs, "codex">[] = [];
+    const events: AgentEvent<BuiltinBackendSpecs, "codex-cli">[] = [];
     const collectEvents = (async () => {
       for await (const event of session.events) events.push(event);
     })();

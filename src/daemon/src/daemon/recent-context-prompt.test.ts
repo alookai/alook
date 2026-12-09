@@ -73,14 +73,14 @@ describe("appendRecentContextToPrompt", () => {
 
     await append("Brief", {
       version: 1,
-      runtime: "codex",
+      runtime: "codex-cli",
       model: { kind: "default" },
       mode: { kind: "default" },
       command: "/opt/codex",
     });
 
     expect(discover).toHaveBeenCalledWith({
-      backend: "codex",
+      backend: "codex-cli",
       command: "/opt/codex",
       recentSessionFilesTopK: 10,
       recentProjectsTopK: 5,
@@ -97,13 +97,13 @@ describe("appendRecentContextToPrompt", () => {
 
     await append("Brief", {
       version: 1,
-      runtime: "codex",
+      runtime: "codex-cli",
       model: { kind: "default" },
       mode: { kind: "default" },
     });
 
     expect(discover).toHaveBeenCalledWith({
-      backend: "codex",
+      backend: "codex-cli",
       recentSessionFilesTopK: 20,
       recentProjectsTopK: 5,
     });
@@ -116,7 +116,7 @@ describe("appendRecentContextToPrompt", () => {
 
     const prompt = await append("Brief", {
       version: 1,
-      runtime: "codex",
+      runtime: "codex-cli",
       model: { kind: "default" },
       mode: { kind: "default" },
     });

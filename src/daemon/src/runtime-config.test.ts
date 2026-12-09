@@ -3,7 +3,7 @@ import { runtimeModelName, toAgentBackendSelection } from "./runtime-config";
 import { makeRuntimeConfig } from "./runtime-config";
 
 describe("runtimeModelName", () => {
-  for (const runtime of ["claude", "codex", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy"]) {
+  for (const runtime of ["claude", "codex-app", "codex-cli", "cursor", "grok", "opencode", "pi", "agy"]) {
     it(`${runtime}: projects a named model without interpreting the backend`, () => {
       expect(runtimeModelName(makeRuntimeConfig({ runtime, model: { kind: "named", name: "opus" } })))
         .toBe("opus");
@@ -23,7 +23,8 @@ describe("runtimeModelName", () => {
 
 describe("toAgentBackendSelection", () => {
   it("maps every runtime into the agent-driver contract", () => {
-    expect(toAgentBackendSelection(makeRuntimeConfig({ runtime: "codex" }))).toMatchObject({ backend: "codex" });
+    expect(toAgentBackendSelection(makeRuntimeConfig({ runtime: "codex-cli" }))).toMatchObject({ backend: "codex-cli" });
+    expect(toAgentBackendSelection(makeRuntimeConfig({ runtime: "codex-app" }))).toMatchObject({ backend: "codex-app" });
     expect(toAgentBackendSelection(makeRuntimeConfig({ runtime: "cursor" }))).toMatchObject({ backend: "cursor" });
     expect(toAgentBackendSelection(makeRuntimeConfig({ runtime: "grok", reasoningEffort: "high" }))).toMatchObject({
       backend: "grok",
@@ -60,5 +61,9 @@ describe("toAgentBackendSelection", () => {
       ...makeRuntimeConfig({ runtime: "claude" }),
       runtime: "unknown",
     } as never)).toThrow("Unknown runtime: unknown");
+    expect(() => toAgentBackendSelection({
+      ...makeRuntimeConfig({ runtime: "claude" }),
+      runtime: "codex",
+    } as never)).toThrow("Unknown runtime: codex");
   });
 });
