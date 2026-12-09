@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import { join } from 'node:path'
 import { runLoadtest } from '../src/loadtest/runner.mjs'
+import { buildStaticSessionAccounts } from '../src/loadtest/static-session.mjs'
 
 function sendWsText(socket, payload) {
   if (socket.destroyed) return
@@ -29,20 +30,39 @@ function decodeWsClientText(buffer) {
   return payload.toString('utf8')
 }
 
-const usersByEmail = new Map()
-const usersByCookie = new Map()
+const sessionSeed = 'chromium-control-session-seed'
+const betterAuthSecret = 'chromium-control-better-auth-secret'
+const usersById = new Map()
+const sessionsByToken = new Map()
 const usersByToken = new Map()
 const members = new Set()
 const activeSockets = new Set()
 const serverId = 'srv_ctrl'
 const channelId = 'ch_ctrl'
-let nextUser = 1
 let nextMsg = 1
 
 async function readJson(req) {
   let body = ''
   for await (const chunk of req) body += chunk
   return body ? JSON.parse(body) : {}
+}
+
+function resolveActor(req) {
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const idx = part.indexOf('=')
+    if (idx < 1) continue
+    const name = part.slice(0, idx).trim()
+    if (name !== 'better-auth.session_token' && name !== '__Secure-better-auth.session_token') continue
+    const decoded = decodeURIComponent(part.slice(idx + 1).trim())
+    const dot = decoded.lastIndexOf('.')
+    if (dot < 1) continue
+    const token = decoded.slice(0, dot)
+    const sig = decoded.slice(dot + 1)
+    if (sig !== createHmac('sha256', betterAuthSecret).update(token).digest('base64')) continue
+    const session = sessionsByToken.get(token)
+    if (session) return usersById.get(session.userId) ?? null
+  }
+  return null
 }
 
 const server = http.createServer(async (req, res) => {
@@ -81,28 +101,11 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Content-Type', 'application/json')
   if (url.pathname.startsWith('/api/community/')) res.setHeader('X-Alook-Community-Contract', '11')
 
-  if (req.method === 'POST' && url.pathname === '/api/auth/sign-up/email') {
-    const body = await readJson(req)
-    const user = { id: `u_${nextUser++}`, email: body.email, password: body.password }
-    const cookiePair = `session=ctrl-${user.id}`
-    usersByEmail.set(body.email, user)
-    usersByCookie.set(cookiePair, user)
-    members.add(user.id)
-    res.setHeader('Set-Cookie', `${cookiePair}; Path=/; HttpOnly`)
-    res.end(JSON.stringify({ user: { id: user.id } }))
+  const actor = resolveActor(req)
+  if (req.method === 'GET' && url.pathname === '/api/auth/get-session') {
+    res.end(JSON.stringify(actor ? { user: { id: actor.id, email: actor.email }, session: { userId: actor.id } } : null))
     return
   }
-  if (req.method === 'POST' && url.pathname === '/api/auth/sign-in/email') {
-    const body = await readJson(req)
-    const user = usersByEmail.get(body.email)
-    if (!user || user.password !== body.password) { res.statusCode = 401; res.end(JSON.stringify({ code: 'INVALID' })); return }
-    const cookiePair = `session=ctrl-${user.id}`
-    usersByCookie.set(cookiePair, user)
-    res.setHeader('Set-Cookie', `${cookiePair}; Path=/; HttpOnly`)
-    res.end(JSON.stringify({ user: { id: user.id } }))
-    return
-  }
-  const actor = (req.headers.cookie ?? '').split(';').map(s => s.trim()).map(p => usersByCookie.get(p)).find(Boolean)
   if (!actor) { res.statusCode = 401; res.end(JSON.stringify({ error: 'unauthorized' })); return }
 
   if (url.pathname === '/api/ws/token') {
@@ -166,22 +169,29 @@ server.on('upgrade', (req, socket) => {
 
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 const baseUrl = `http://127.0.0.1:${server.address().port}`
-const outDir = await mkdtemp(join(os.tmpdir(), 'loadtest-chromium-control-'))
+for (const account of buildStaticSessionAccounts({ baseUrl, users: 5, sessionSeed, betterAuthSecret })) {
+  usersById.set(account.userId, { id: account.userId, email: account.email })
+  sessionsByToken.set(account.token, { id: account.sessionId, userId: account.userId, token: account.token })
+  members.add(account.userId)
+}
+const outDir = await mkdtemp(join(os.tmpdir(), 'loadtest-chromium-static-control-'))
 
 try {
   const { report } = await runLoadtest({
     scenario: 'channel-broadcast-300',
+    authMode: 'static-session',
     baseUrl,
-    password: 'chromium-control-password',
+    sessionSeed,
+    stagingBetterAuthSecret: betterAuthSecret,
     users: 5,
     durationSec: 1,
     ratePerSec: 3,
     browserProbes: 2,
     drainMs: 3000,
-    seedIfMissing: true,
     outDir,
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
   })
+  assert.equal(report.config.authMode, 'static-session')
   assert.equal(report.http.succeeded, 3)
   assert.equal(report.ws.connectedSubscribers, 3)
   assert.equal(report.ws.delivered, 9)
@@ -191,9 +201,11 @@ try {
   assert.ok(Number.isFinite(report.browser.nextFrameMs.p95))
   assert.ok(Number.isFinite(report.browser.wsReceiveMs.p95))
   const md = await readFile(`${outDir}/summary.md`, 'utf8')
+  assert.ok(md.includes('auth `static-session`'))
   assert.ok(md.includes('Browser DOM Visible (2 probes)'))
   console.log(JSON.stringify({
     pass: true,
+    authMode: report.config.authMode,
     httpP95Ms: report.http.ackMs.p95,
     wsP95Ms: report.ws.receiveMs.p95,
     browserVisibleP95Ms: report.browser.visibleMs.p95,

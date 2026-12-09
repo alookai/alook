@@ -59,17 +59,20 @@ jobs:
       - name: Seed staging load-test fixture
         if: ${{ inputs.seed_if_missing }}
         env:
-          LOADTEST_PASSWORD: ${{ secrets.LOADTEST_PASSWORD }}
+          LOADTEST_SESSION_SEED: ${{ secrets.LOADTEST_SESSION_SEED }}
+          STAGING_BETTER_AUTH_SECRET: ${{ secrets.STAGING_BETTER_AUTH_SECRET }}
           LOADTEST_BASE_URL: ${{ vars.LOADTEST_BASE_URL || 'https://staging.alook.ai' }}
           USERS: ${{ inputs.users }}
         run: |
           node src/benchmark/src/cli.mjs seed-loadtest \
+            --auth-mode static-session \
             --base-url "$LOADTEST_BASE_URL" \
             --users "$USERS"
 
       - name: Run staging load test
         env:
-          LOADTEST_PASSWORD: ${{ secrets.LOADTEST_PASSWORD }}
+          LOADTEST_SESSION_SEED: ${{ secrets.LOADTEST_SESSION_SEED }}
+          STAGING_BETTER_AUTH_SECRET: ${{ secrets.STAGING_BETTER_AUTH_SECRET }}
           LOADTEST_BASE_URL: ${{ vars.LOADTEST_BASE_URL || 'https://staging.alook.ai' }}
           SCENARIO: ${{ inputs.scenario }}
           USERS: ${{ inputs.users }}
@@ -78,6 +81,7 @@ jobs:
           OUT_DIR: src/benchmark/artifacts/run-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           node src/benchmark/src/cli.mjs load \
+            --auth-mode static-session \
             --scenario "$SCENARIO" \
             --base-url "$LOADTEST_BASE_URL" \
             --users "$USERS" \

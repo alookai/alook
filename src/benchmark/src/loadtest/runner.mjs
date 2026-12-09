@@ -12,6 +12,7 @@ import {
   assertAllowedLoadtestTarget,
   assertLoadtestPassword,
 } from './auth.mjs'
+import { resolveAuthMode, resolveStaticSessionConfig } from './static-session.mjs'
 import { resolveLoadScenario } from './scenarios/index.mjs'
 import { summarizeLoadtest, loadtestMarkdown } from './report.mjs'
 
@@ -19,12 +20,17 @@ export async function runLoadtest(rawOptions = {}, suppliedScenario) {
   const scenario = suppliedScenario ?? resolveLoadScenario(rawOptions.scenario ?? 'channel-broadcast-300')
   const baseUrlInput = rawOptions.baseUrl ?? process.env.LOADTEST_BASE_URL ?? DEFAULT_LOADTEST_BASE_URL
   const { baseUrl, wsUrl } = assertAllowedLoadtestTarget(baseUrlInput, rawOptions.wsUrl)
-  const password = assertLoadtestPassword(rawOptions.password ?? process.env.LOADTEST_PASSWORD)
+  const authMode = resolveAuthMode(rawOptions)
+  const password = authMode === 'email-password'
+    ? assertLoadtestPassword(rawOptions.password ?? process.env.LOADTEST_PASSWORD)
+    : undefined
+  const staticConfig = authMode === 'static-session' ? resolveStaticSessionConfig(rawOptions) : undefined
 
   const config = {
     ...scenario.defaults,
     ...Object.fromEntries(Object.entries(rawOptions).filter(([, value]) => value !== undefined)),
     scenario: scenario.id,
+    authMode,
     baseUrl,
     wsUrl,
     serverName: rawOptions.serverName ?? process.env.LOADTEST_SERVER_NAME ?? DEFAULT_LOADTEST_SERVER_NAME,
@@ -34,6 +40,8 @@ export async function runLoadtest(rawOptions = {}, suppliedScenario) {
     seedIfMissing: Boolean(rawOptions.seedIfMissing),
   }
   delete config.password
+  delete config.sessionSeed
+  delete config.stagingBetterAuthSecret
 
   scenario.validate(config)
 
@@ -42,7 +50,7 @@ export async function runLoadtest(rawOptions = {}, suppliedScenario) {
   await prepareRunDirectory(outDir)
 
   const startedAt = new Date().toISOString()
-  const outcome = await scenario.run({ config, password, runId, outDir })
+  const outcome = await scenario.run({ config, password, staticConfig, runId, outDir })
   const finishedAt = new Date().toISOString()
 
   const metadata = {
@@ -58,6 +66,7 @@ export async function runLoadtest(rawOptions = {}, suppliedScenario) {
       description: scenario.description,
     },
     config: {
+      authMode: config.authMode,
       baseUrl: config.baseUrl,
       wsUrl: config.wsUrl,
       serverId: outcome.serverId,

@@ -11,6 +11,13 @@ import {
   ensureLoadtestAccount,
   mapWithConcurrency,
 } from './auth.mjs'
+import {
+  buildStaticSessionAccounts,
+  resolveAuthMode,
+  resolveStaticSessionConfig,
+  seedStaticD1ViaWrangler,
+  verifyStaticSession,
+} from './static-session.mjs'
 
 async function checkedApi(baseUrl, account, path, options = {}) {
   const result = await api(baseUrl, account, path, {
@@ -108,7 +115,7 @@ async function resolveReusableInviteToken(baseUrl, owner, serverId, neededUses, 
 export async function seedLoadtest(rawOptions = {}) {
   const baseUrlInput = rawOptions.baseUrl ?? process.env.LOADTEST_BASE_URL ?? DEFAULT_LOADTEST_BASE_URL
   const { baseUrl } = assertAllowedLoadtestTarget(baseUrlInput)
-  const password = assertLoadtestPassword(rawOptions.password ?? process.env.LOADTEST_PASSWORD)
+  const authMode = resolveAuthMode(rawOptions)
   const users = rawOptions.users ?? 300
   const concurrency = rawOptions.concurrency ?? 10
   const timeoutMs = rawOptions.timeoutMs ?? 15000
@@ -127,12 +134,44 @@ export async function seedLoadtest(rawOptions = {}) {
     throw new Error('timeoutMs must be an integer between 1000 and 120000')
   }
 
-  const indices = Array.from({ length: users }, (_, idx) => idx)
-  const accounts = await mapWithConcurrency(indices, concurrency, idx =>
-    ensureLoadtestAccount(baseUrl, idx, password, { emailPrefix, emailDomain, timeoutMs }),
-  )
-  const createdAccounts = accounts.filter(account => account.created).length
-  const reusedAccounts = accounts.length - createdAccounts
+  let accounts
+  let createdAccounts = 0
+  let reusedAccounts = 0
+  let seededD1 = false
+  if (rawOptions.seedD1 && authMode !== 'static-session') {
+    throw new Error('--seed-d1 requires static-session mode (set LOADTEST_SESSION_SEED and STAGING_BETTER_AUTH_SECRET)')
+  }
+  if (authMode === 'static-session') {
+    const staticCfg = resolveStaticSessionConfig(rawOptions)
+    accounts = buildStaticSessionAccounts({
+      baseUrl,
+      users,
+      sessionSeed: staticCfg.sessionSeed,
+      betterAuthSecret: staticCfg.betterAuthSecret,
+      emailPrefix,
+      emailDomain,
+    })
+    if (rawOptions.seedD1) {
+      await seedStaticD1ViaWrangler({
+        accounts,
+        d1DatabaseName: rawOptions.d1DatabaseName,
+        wranglerConfig: rawOptions.wranglerConfig,
+        wranglerEnv: rawOptions.wranglerEnv,
+        executeWrangler: rawOptions.executeWrangler,
+      })
+      seededD1 = true
+    }
+    await verifyStaticSession(baseUrl, accounts[0], timeoutMs)
+    reusedAccounts = accounts.length
+  } else {
+    const password = assertLoadtestPassword(rawOptions.password ?? process.env.LOADTEST_PASSWORD)
+    const indices = Array.from({ length: users }, (_, idx) => idx)
+    accounts = await mapWithConcurrency(indices, concurrency, idx =>
+      ensureLoadtestAccount(baseUrl, idx, password, { emailPrefix, emailDomain, timeoutMs }),
+    )
+    createdAccounts = accounts.filter(account => account.created).length
+    reusedAccounts = accounts.length - createdAccounts
+  }
 
   const owner = accounts[0]
   let { serverId, channelId } = await findSeededTarget(baseUrl, owner, { serverName, channelName, timeoutMs })
@@ -198,6 +237,8 @@ export async function seedLoadtest(rawOptions = {}) {
 
   return {
     baseUrl,
+    authMode,
+    seededD1,
     serverId,
     serverName,
     channelId,

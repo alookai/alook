@@ -4,7 +4,7 @@ export const DEFAULT_LOADTEST_BASE_URL = 'https://staging.alook.ai'
 export const DEFAULT_LOADTEST_SERVER_NAME = 'staging-loadtest'
 export const DEFAULT_LOADTEST_CHANNEL_NAME = 'loadtest-broadcast'
 export const DEFAULT_LOADTEST_EMAIL_PREFIX = 'loadtest'
-export const DEFAULT_LOADTEST_EMAIL_DOMAIN = 'alook.test'
+export const DEFAULT_LOADTEST_EMAIL_DOMAIN = 'staging.alook.invalid'
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
 const STAGING_HOST = 'staging.alook.ai'
