@@ -105,8 +105,8 @@ export function DirectoryFaqSection({
         </div>
 
         <Card className={styles.faqCard}>
-          {faqs.map((item) => (
-            <details key={item.question} className={styles.faqItem}>
+          {faqs.map((item, index) => (
+            <details key={item.question} className={styles.faqItem} open={index < 2}>
               <summary>
                 <span>{item.question}</span>
                 <span className={styles.faqMarker} aria-hidden="true" />

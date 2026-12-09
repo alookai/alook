@@ -7,8 +7,8 @@
     "src/web/blog/src/app"
   ],
   "summary": {
-    "server-output": 11,
-    "composition": 388,
+    "server-output": 7,
+    "composition": 381,
     "environment": 15,
     "direct": 172,
     "nonvisual": 33
@@ -1495,147 +1495,6 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/app/templates/[id]/_components/member-card.tsx",
-      "application": "Web",
-      "candidates": [
-        "MemberCard"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-templates--detail",
-          "region": "Role cards in the actual template detail"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/app/templates/[id]/client.tsx",
-      "application": "Web",
-      "candidates": [
-        "TemplateDetailClient"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-templates--detail",
-          "region": "Actual template detail composition"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/app/templates/[id]/opengraph-image.tsx",
-      "application": "Web",
-      "candidates": [
-        "OpenGraphImage"
-      ],
-      "kind": "server-output",
-      "examples": [],
-      "reason": "Next ImageResponse/metadata renderer produces an HTTP image response, not a React DOM component. Its server/SEO response contract is outside this local component renderer; this exclusion is distinct from a rendered UI or a pure provider."
-    },
-    {
-      "source": "src/web/src/app/templates/[id]/page.tsx",
-      "application": "Web",
-      "candidates": [
-        "TemplateDetailPage"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-templates--detail",
-          "region": "Server data/metadata wrapper for the actual detail client"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/app/templates/[id]/twitter-image.tsx",
-      "application": "Web",
-      "candidates": [],
-      "kind": "server-output",
-      "examples": [],
-      "reason": "Next ImageResponse/metadata renderer produces an HTTP image response, not a React DOM component. Its server/SEO response contract is outside this local component renderer; this exclusion is distinct from a rendered UI or a pure provider."
-    },
-    {
-      "source": "src/web/src/app/templates/_components/template-account-link.tsx",
-      "application": "Web",
-      "candidates": [
-        "TemplateAccountLink"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-templates--directory",
-          "region": "Actual anonymous Get Started link; no real session is created"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/app/templates/_components/template-card.tsx",
-      "application": "Web",
-      "candidates": [
-        "TemplateCard"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-templates--card",
-          "region": "Actual template card using original preset data"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/app/templates/client.tsx",
-      "application": "Web",
-      "candidates": [
-        "TemplatesClient"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-templates--directory",
-          "region": "Actual template filter/directory and empty variant"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/app/templates/opengraph-image.tsx",
-      "application": "Web",
-      "candidates": [
-        "OpenGraphImage"
-      ],
-      "kind": "server-output",
-      "examples": [],
-      "reason": "Next ImageResponse/metadata renderer produces an HTTP image response, not a React DOM component. Its server/SEO response contract is outside this local component renderer; this exclusion is distinct from a rendered UI or a pure provider."
-    },
-    {
-      "source": "src/web/src/app/templates/page.tsx",
-      "application": "Web",
-      "candidates": [
-        "TemplatesPage"
-      ],
-      "kind": "composition",
-      "examples": [
-        {
-          "story": "web-pages-templates--directory",
-          "region": "Server data wrapper for the same actual TemplatesClient"
-        }
-      ],
-      "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
-    },
-    {
-      "source": "src/web/src/app/templates/twitter-image.tsx",
-      "application": "Web",
-      "candidates": [],
-      "kind": "server-output",
-      "examples": [],
-      "reason": "Next ImageResponse/metadata renderer produces an HTTP image response, not a React DOM component. Its server/SEO response contract is outside this local component renderer; this exclusion is distinct from a rendered UI or a pure provider."
     },
     {
       "source": "src/web/src/app/terms/layout.tsx",
@@ -8857,8 +8716,8 @@
       "kind": "composition",
       "examples": [
         {
-          "story": "web-pages-templates--directory",
-          "region": "Header/footer/navigation frame of actual Templates page"
+          "story": "web-pages-public-pages--privacy",
+          "region": "Header/footer/navigation frame of actual Privacy page"
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
@@ -11565,30 +11424,6 @@
       "title": "Web/Pages/Sign in",
       "name": "Loading",
       "source": "src/storybook/stories/pages/sign-in.stories.tsx"
-    },
-    {
-      "id": "web-pages-templates--directory",
-      "title": "Web/Pages/Templates",
-      "name": "Directory",
-      "source": "src/storybook/stories/pages/templates.stories.tsx"
-    },
-    {
-      "id": "web-pages-templates--detail",
-      "title": "Web/Pages/Templates",
-      "name": "Detail",
-      "source": "src/storybook/stories/pages/templates.stories.tsx"
-    },
-    {
-      "id": "web-pages-templates--card",
-      "title": "Web/Pages/Templates",
-      "name": "Card",
-      "source": "src/storybook/stories/pages/templates.stories.tsx"
-    },
-    {
-      "id": "web-pages-templates--empty-directory",
-      "title": "Web/Pages/Templates",
-      "name": "Empty Directory",
-      "source": "src/storybook/stories/pages/templates.stories.tsx"
     }
   ]
 }

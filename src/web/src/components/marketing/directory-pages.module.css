@@ -52,10 +52,9 @@
   background: var(--tn-paper-raised, var(--landing-bg));
   color: var(--landing-text-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.12em;
+  font-size: 12px;
+  letter-spacing: 0.02em;
   line-height: 1.2;
-  text-transform: uppercase;
 }
 
 :global(.dark) .eyebrow,

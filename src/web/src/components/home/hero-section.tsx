@@ -142,7 +142,7 @@ export function HeroSection({
           <div className="hero-intro absolute top-0 left-0 right-0 z-10 flex flex-col items-center pt-2">
             {kicker && (
               <p
-                className="mb-2 text-center text-[10px] uppercase tracking-[0.16em] sm:text-xs"
+                className="mb-2 text-center text-xs tracking-normal"
                 style={{ fontFamily: "var(--font-mono)", color: "var(--landing-text-muted)" }}
               >
                 {kicker}
@@ -286,20 +286,11 @@ export function HeroSection({
               </GithubOutboundLink>
             ) : (
               <Link
-                href={secondaryCta?.href ?? "/templates"}
-                onClick={secondaryCta === undefined ? () => trackLandingCtaClicked({ cta_name: "templates" }) : undefined}
+                href={secondaryCta?.href ?? "/usecases"}
                 data-variant="outline"
                 className={cn(buttonVariants({ variant: "outline", size: "lg" }), ctaSizingClassName)}
               >
-                {secondaryCta === undefined && (
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="3" y="3" width="7" height="7" />
-                    <rect x="14" y="3" width="7" height="7" />
-                    <rect x="3" y="14" width="7" height="7" />
-                    <rect x="14" y="14" width="7" height="7" />
-                  </svg>
-                )}
-                {secondaryCta?.label ?? "Templates"}
+                {secondaryCta?.label ?? "Use Cases"}
               </Link>
             )
           )}

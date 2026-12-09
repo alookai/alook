@@ -24,10 +24,9 @@
   margin: 0;
   color: var(--muted-foreground);
   font-family: var(--font-dm-mono), var(--font-mono), monospace;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
 }
 
 .hero h1 {
@@ -135,9 +134,8 @@
   gap: 8px;
   color: var(--muted-foreground);
   font-family: var(--font-dm-mono), var(--font-mono), monospace;
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 12px;
+  letter-spacing: 0.01em;
 }
 
 .localDot,
@@ -350,11 +348,77 @@
   border-radius: 2px;
 }
 
+.previewFrame {
+  margin: 28px 0 0;
+  overflow: hidden;
+  border: 1px solid var(--tn-line, var(--border));
+  border-radius: 18px;
+  background: var(--tn-paper-raised, var(--card));
+}
+
+.previewLight,
+.previewDark {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.previewDark {
+  display: none;
+}
+
+:global(.dark) .previewLight,
+[data-tn-mode="dark"] .previewLight {
+  display: none;
+}
+
+:global(.dark) .previewDark,
+[data-tn-mode="dark"] .previewDark {
+  display: block;
+}
+
+.previewCaption {
+  padding: 12px 18px;
+  border-top: 1px solid var(--tn-line, var(--border));
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.faqStrip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+  margin: 24px 0 0;
+}
+
+.faqCard {
+  padding: 20px;
+  border: 1px solid var(--tn-line, var(--border));
+  border-radius: 16px;
+  background: var(--tn-paper-raised, var(--card));
+}
+
+.faqCard dt {
+  color: var(--foreground);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.faqCard dd {
+  margin: 8px 0 0;
+  color: var(--muted-foreground);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
 @media (max-width: 900px) {
   .boundaryGrid,
   .pipelineGrid,
   .controlsGrid,
-  .commandList {
+  .commandList,
+  .faqStrip {
     grid-template-columns: 1fr;
   }
 }

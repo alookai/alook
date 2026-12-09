@@ -39,7 +39,8 @@ describe("sitemap", () => {
 
     expect(urls).toContain("https://alook.ai");
     expect(urls).toContain("https://alook.ai/discord-alternative");
-    expect(urls).toContain("https://alook.ai/templates");
+    expect(urls).not.toContain("https://alook.ai/templates");
+    expect(urls.some((url) => url.startsWith("https://alook.ai/templates/"))).toBe(false);
     expect(urls).toContain("https://alook.ai/pricing");
     expect(urls).toContain("https://alook.ai/download");
     expect(urls).toContain("https://alook.ai/compare");
@@ -75,7 +76,7 @@ describe("sitemap", () => {
       .toHaveProperty("lastModified", "2026-07-23");
   });
 
-  it("omits unverifiable modification dates from static and template routes", async () => {
+  it("omits unverifiable modification dates from static routes", async () => {
     const entries = buildRootSitemap(manifest);
     const datedUrls = new Set([
       "https://alook.ai/blog",
@@ -95,7 +96,7 @@ describe("sitemap", () => {
     const xml = serializeRootSitemap(buildRootSitemap(manifest));
 
     expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
-    expect(xml.indexOf("https://alook.ai/templates")).toBeLessThan(xml.indexOf("https://alook.ai/blog"));
+    expect(xml.indexOf("https://alook.ai/agents")).toBeLessThan(xml.indexOf("https://alook.ai/blog"));
     expect(xml).toContain("<lastmod>2026-07-23</lastmod>");
   });
 

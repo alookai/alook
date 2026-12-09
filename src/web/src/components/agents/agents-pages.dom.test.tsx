@@ -53,4 +53,18 @@ describe("Agents marketing pages", () => {
     expect(schema).toContain('"FAQPage"')
     expect(schema).toContain('"BreadcrumbList"')
   })
+
+  it("renders zero raw Markdown backticks across all agent runtime pages and avoids internal meta-jargon", () => {
+    for (const agent of AGENT_RUNTIME_PAGES) {
+      const { container, unmount } = render(<AgentDetailView agent={agent} />)
+      const text = container.textContent ?? ""
+      expect(text).not.toContain("`")
+      if (agent.slug === "antigravity") {
+        expect(text).not.toContain("DESIGN.md")
+        expect(text).not.toContain("Ego Lite")
+        expect(text).not.toContain("worktree")
+      }
+      unmount()
+    }
+  })
 })

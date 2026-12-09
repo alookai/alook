@@ -1,15 +1,13 @@
 import { describe, expect, it, vi } from "vitest"
-import { TEMPLATES } from "@/lib/templates"
 
 vi.mock("@/lib/session", () => ({ getSession: () => { throw new Error("Public documents must not wait for an account session") } }))
-vi.mock("@/app/templates/client", () => ({ TemplatesClient: () => null }))
-vi.mock("@/app/templates/[id]/client", () => ({ TemplateDetailClient: () => null }))
 vi.mock("@/components/privacy/privacy-policy-content", () => ({ PRIVACY_POLICY: { title: "Privacy Policy" }, PrivacyPolicyContent: () => null }))
+vi.mock("@serwist/turbopack", () => ({ withSerwist: <T,>(config: T) => config }))
+vi.mock("@opennextjs/cloudflare", () => ({ initOpenNextCloudflareForDev: () => {} }))
 
 import { metadata as contact } from "@/app/contact/page"
 import { metadata as privacy } from "@/app/privacy/page"
-import TemplatesPage, { metadata as templates } from "@/app/templates/page"
-import TemplatePage, { generateMetadata, generateStaticParams } from "@/app/templates/[id]/page"
+import nextConfig from "../../../next.config"
 
 const SITE = "https://alook.ai"
 
@@ -21,29 +19,11 @@ describe("audit warning repairs", () => {
     expect(metadata.description!.length).toBeGreaterThanOrEqual(100)
   })
 
-  it("declares the template directory's OG type", () => {
-    expect(templates.openGraph).toMatchObject({ type: "website", url: SITE + "/templates" })
-  })
-
-  it("renders public templates without reading a server account session", async () => {
-    expect(await TemplatesPage()).toBeTruthy()
-    expect(generateStaticParams()).toEqual(TEMPLATES.map(t => ({ id: t.id })))
-    for (const template of TEMPLATES) {
-      const params = Promise.resolve({ id: template.id })
-      const metadata = await generateMetadata({ params })
-      expect(metadata.openGraph).toMatchObject({ type: "website", url: `${SITE}/templates/${template.id}` })
-      expect(metadata.description!.length).toBeGreaterThanOrEqual(100)
-      const page = await TemplatePage({ params })
-      const json = JSON.parse(page.props.children[0].props.dangerouslySetInnerHTML.__html)
-      expect(json[0]).toMatchObject({ "@type": "CreativeWork", url: `${SITE}/templates/${template.id}`, description: template.longDescription })
-      expect(json[0]).not.toHaveProperty("offers")
-      expect(json[1]["@type"]).toBe("BreadcrumbList")
-    }
-  })
-
-  it("preserves not-found handling for unknown templates", async () => {
-    const params = Promise.resolve({ id: "missing-template" })
-    expect(await generateMetadata({ params })).toEqual({ title: "Not Found" })
-    await expect(TemplatePage({ params })).rejects.toThrow()
+  it("permanently redirects retired /templates routes to /usecases", async () => {
+    const redirects = await nextConfig.redirects?.()
+    expect(redirects).toEqual(expect.arrayContaining([
+      { source: "/templates", destination: "/usecases", statusCode: 301 },
+      { source: "/templates/:path*", destination: "/usecases", statusCode: 301 },
+    ]))
   })
 })

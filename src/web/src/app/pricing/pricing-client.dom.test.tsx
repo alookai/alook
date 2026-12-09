@@ -231,9 +231,9 @@ it("shows machine and bot allowances supplied by the catalog with plain-English 
   expect(await ui.findByText((_text, el) => el?.tagName === "P" && el.textContent === "Up to 7 machines")).toBeInTheDocument()
   expect(ui.getByText((_text, el) => el?.tagName === "P" && el.textContent === "Up to 1 machine")).toBeInTheDocument()
   expect(ui.getByText((_text, el) => el?.tagName === "P" && el.textContent === "Up to 3 bots")).toBeInTheDocument()
-  expect(ui.getByText("No model or token markup — bring your existing Claude Code, Codex, or Cursor subscriptions.")).toBeInTheDocument()
+  expect(ui.getByText("Teammates and external clients join free — no per-seat fees. Pay only for the AI bots and computers you connect, with zero model markup.")).toBeInTheDocument()
   expect(ui.getByText("Slack, Telegram, Feishu/Lark & WeChat.")).toBeInTheDocument()
-  expect(ui.getByText(/Delete one anytime to free a slot/)).toBeInTheDocument()
+  expect(ui.getByText(/delete one anytime to free a slot/i)).toBeInTheDocument()
 })
 
 

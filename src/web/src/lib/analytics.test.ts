@@ -16,7 +16,7 @@ vi.mock("./analytics-consent", async importOriginal => ({
 
 const mockSendGTMEvent = mocks.sendGTMEvent
 
-import { trackCommunityRuntimeConnected, trackCommunityOnboardingSkipped, trackCommunityOnboardingStageCompleted, trackCommunityOnboardingStarted, trackFirstAgentReplyPersisted, trackGithubOutboundClicked, trackLandingCtaClicked, trackTemplatesBrowsed, toAnalyticsCurrentPlan, toAnalyticsPlanId, trackBeginCheckout, trackPricingCtaClick, trackPricingView } from "./analytics"
+import { trackCommunityRuntimeConnected, trackCommunityOnboardingSkipped, trackCommunityOnboardingStageCompleted, trackCommunityOnboardingStarted, trackFirstAgentReplyPersisted, trackGithubOutboundClicked, trackLandingCtaClicked, toAnalyticsCurrentPlan, toAnalyticsPlanId, trackBeginCheckout, trackPricingCtaClick, trackPricingView } from "./analytics"
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -36,21 +36,19 @@ describe("analytics utility", () => {
   })
 
 
-  it.each(["/", "/pricing", "/contact", "/privacy", "/templates/public", "/blog/public"])("sends the original public payloads on %s without a grant", path => {
+  it.each(["/", "/pricing", "/contact", "/privacy", "/usecases/public", "/blog/public"])("sends the original public payloads on %s without a grant", path => {
     mocks.hasAnalyticsConsent.mockReturnValue(false)
     vi.stubGlobal("window", { location: new URL(`https://alook.ai${path}?private=query`) })
     trackPricingView({ auth_state: "guest", current_plan: "none" })
     trackLandingCtaClicked({ cta_name: "get_started" })
-    trackTemplatesBrowsed({ category_filter: "Developer" })
     trackGithubOutboundClicked("blog")
     expect(mockSendGTMEvent.mock.calls).toEqual([
       [{ event: "pricing_view", auth_state: "guest", current_plan: "none" }],
-      [{ event: "templates_browsed", category_filter: "Developer" }],
       [{ event: "github_outbound_clicked", surface: "blog", destination: "alook_repo" }],
     ])
   })
 
-  it.each(["/c/me", "/sign-in", "/templates/public/child"])("does not expand denied private events on %s or replay them later", path => {
+  it.each(["/c/me", "/sign-in", "/usecases/public/child"])("does not expand denied private events on %s or replay them later", path => {
     mocks.hasAnalyticsConsent.mockReturnValue(false)
     const browser = { location: new URL(`https://alook.ai${path}`) }
     vi.stubGlobal("window", browser)
@@ -137,14 +135,6 @@ describe("analytics utility", () => {
       expect(mocks.product).toHaveBeenCalledWith({ event: "landing_cta_clicked", ctaName: "get_started" })
       expect(mockSendGTMEvent).not.toHaveBeenCalled()
     })
-
-    it("trackTemplatesBrowsed sends templates_browsed event", () => {
-      trackTemplatesBrowsed({ category_filter: "Developer" })
-      expect(mockSendGTMEvent).toHaveBeenCalledWith({
-        event: "templates_browsed",
-        category_filter: "Developer",
-      })
-    })
   })
 
   describe("pricing checkout instrumentation", () => {
@@ -215,7 +205,6 @@ it("does not queue public business events after explicit denial", () => {
   vi.stubGlobal("window", { location: new URL("https://alook.ai/pricing") })
   vi.stubGlobal("document", { cookie: "alook_analytics_consent=v1.denied" })
   trackPricingView({ auth_state: "guest", current_plan: "none" })
-  trackTemplatesBrowsed({ category_filter: "Developer" })
   trackGithubOutboundClicked("blog")
   expect(mockSendGTMEvent).not.toHaveBeenCalled()
 })
@@ -225,13 +214,6 @@ it.each(["http://localhost:3000", "https://preview.alook.ai"])("does not queue p
   vi.stubGlobal("window", { location: new URL(origin + "/pricing") })
   trackPricingView({ auth_state: "guest", current_plan: "none" })
   expect(mockSendGTMEvent).not.toHaveBeenCalled()
-})
-
-it("sends only the template category without spreading extra input", () => {
-  vi.clearAllMocks()
-  vi.stubGlobal("window", { location: new URL("https://alook.ai/templates") })
-  trackTemplatesBrowsed({ category_filter: "Developer", email: "private@example.test" } as never)
-  expect(mockSendGTMEvent).toHaveBeenCalledExactlyOnceWith({ event: "templates_browsed", category_filter: "Developer" })
 })
 
 it("keeps checkout behavior fail-open if currency validation throws", () => {

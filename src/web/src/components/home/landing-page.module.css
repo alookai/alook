@@ -259,9 +259,8 @@
 .navCta {
   color: var(--landing-text-muted);
   font-family: var(--font-mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
   transition: color 150ms ease-out;
 }
 
@@ -333,9 +332,8 @@
 .paperMeta,
 .phonePlaceholder {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
 }
 
 .kicker {
@@ -406,9 +404,8 @@
   padding: 0 24px;
   border: 1px solid var(--landing-text);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
   transition:
     background-color 150ms ease-out,
     color 150ms ease-out;
@@ -1288,9 +1285,8 @@
   background: var(--landing-accent);
   color: var(--landing-bg);
   font-family: var(--font-mono);
-  font-size: 0.76rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-size: 0.8rem;
+  letter-spacing: 0.02em;
   transition:
     background-color 150ms ease-out,
     color 150ms ease-out,
@@ -1932,10 +1928,9 @@ main.page > .footer {
   font-size: 0.9375rem;
   font-weight: 400;
   line-height: 1.5;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.02em;
   text-align: center;
   text-decoration: none;
-  text-transform: uppercase;
   transition: opacity 200ms ease;
 }
 
@@ -2106,10 +2101,11 @@ main.page > .footer {
 }
 
 @media (max-width: 639px) {
-  .closingCta { min-height: 520px; }
-  .collageMac { left: -6%; bottom: -6%; width: 120px; }
-  .collageCd { right: -2%; bottom: -8%; width: 100px; }
-  .collageCassette { right: -4%; top: -6%; width: 96px; }
+  .closingCta { min-height: 540px; padding-bottom: 120px; }
+  .closingCompanionLeft { bottom: 32px; left: 8px; }
+  .collageMac { left: -8%; bottom: -10%; width: 92px; }
+  .collageCd { right: -4%; bottom: -10%; width: 88px; }
+  .collageCassette { right: -4%; top: -6%; width: 92px; }
   .collagePhone { left: 2%; top: -8%; width: 40px; }
 }
 

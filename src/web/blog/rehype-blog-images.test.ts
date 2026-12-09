@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import rehypeBlogImages from "./rehype-blog-images.mjs";
+import { createBlogMdxOptions } from "./mdx-options.mts";
 
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
@@ -38,6 +39,13 @@ describe("Blog image transform", () => {
     expect(source.attributes.some(a => a.name === "height" && Number(a.value) > 0)).toBe(true);
     expect(img.attributes).toContainEqual(attr("loading", "eager"));
     expect(img.attributes).toContainEqual(attr("alt", ""));
+  });
+  it("changes the MDX image plugin options when the prepared image manifest hash changes", () => {
+    const first = createBlogMdxOptions("hash-old").rehypePlugins[0];
+    const second = createBlogMdxOptions("hash-new").rehypePlugins[0];
+    expect(first).toEqual([expect.stringMatching(/rehype-blog-images\.mjs$/), { manifestHash: "hash-old" }]);
+    expect(second).toEqual([expect.stringMatching(/rehype-blog-images\.mjs$/), { manifestHash: "hash-new" }]);
+    expect(first).not.toEqual(second);
   });
 
 });

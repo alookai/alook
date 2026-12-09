@@ -29,7 +29,6 @@
     "src/web/src/app/c/community-shell.tsx": 2,
     "src/web/src/app/c/query-provider.tsx": 8,
     "src/web/src/app/pricing/pricing-client.tsx": 1,
-    "src/web/src/app/templates/client.tsx": 1,
     "src/web/src/components/avatar/animated-avatar.tsx": 2,
     "src/web/src/components/avatar/bot-avatar-picker-dialog.tsx": 1,
     "src/web/src/components/avatar/use-avatar-draft-picker.ts": 1,

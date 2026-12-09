@@ -83,11 +83,11 @@ describe("analytics consent browser contract", () => {
     expect(Reflect.get(browser, "ga-disable-G-STBCL8F4ZY")).toBe(true)
   })
 
-  it.each(["/", "/download", "/pricing", "/security", "/contact", "/privacy", "/discord-alternative", "/templates", "/templates/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
+  it.each(["/", "/download", "/pricing", "/security", "/contact", "/privacy", "/discord-alternative", "/usecases", "/usecases/public", "/blog", "/blog/public/child"])("retains public path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(true)
   })
 
-  it.each(["/c", "/c/me", "/sign-in", "/auth/callback", "/templates/public/child", "/pricing/extra", "/security/extra", "/discord-alternative/extra"])("retains private path %s", path => {
+  it.each(["/c", "/c/me", "/sign-in", "/auth/callback", "/templates", "/templates/public", "/usecases/public/child", "/pricing/extra", "/security/extra", "/discord-alternative/extra"])("retains private path %s", path => {
     expect(isPublicAnalyticsPath(path)).toBe(false)
   })
 
@@ -95,9 +95,9 @@ describe("analytics consent browser contract", () => {
     const browser = { location: new URL("https://alook.ai/"), dataLayer: [] as unknown[] }
     vi.stubGlobal("window", browser)
     vi.stubGlobal("document", { referrer, cookie: "" })
-    updateGooglePageFields("/templates/public?secret=query#fragment")
+    updateGooglePageFields("/usecases/public?secret=query#fragment")
     expect(Array.from(browser.dataLayer[0] as IArguments)).toEqual(["set", {
-      page_location: "https://alook.ai/templates/public",
+      page_location: "https://alook.ai/usecases/public",
       page_referrer: referrer === "not a URL" ? "" : referrer.split("?")[0],
     }])
     const count = browser.dataLayer.length

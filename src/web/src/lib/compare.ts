@@ -89,7 +89,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "Connects via Web, Telegram, WhatsApp, or Slack",
       ],
     },
-    verdictEyebrow: "THE REAL TRADEOFF",
+    verdictEyebrow: "The real tradeoff",
     verdictHeading: "Pick the runtime model that matches how you work",
     verdictSubtitle: "If your code, tools, and subscriptions already live on your computers, Alook avoids a second cloud box. If you want zero local hardware to keep online, MyClaw’s managed cloud fits better.",
     chooseAlook: {
@@ -161,7 +161,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
       { label: "MyClaw website", href: "https://myclaw.ai" },
     ],
-    pillarsEyebrow: "WHY ALOOK",
+    pillarsEyebrow: "Why Alook",
     pillarsHeading: "Shared rooms, without surrendering your machine",
     pillarsSubtitle: "Alook handles messaging, presence, threads, and handoffs while your hardware keeps full custody of your code and subscriptions.",
     pillars: [
@@ -231,7 +231,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "Connects out to messaging channels like Telegram or WhatsApp",
       ],
     },
-    verdictEyebrow: "DIFFERENT JOBS",
+    verdictEyebrow: "Different jobs",
     verdictHeading: "Personal assistant runtime vs. multiplayer agent workspace",
     verdictSubtitle: "OpenClaw shines as a solo personal assistant you control end to end. Alook shines the moment two people — or two different coding agents — need to share context in one room.",
     chooseAlook: {
@@ -292,7 +292,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
       { label: "Alook Use Cases", href: "/usecases" },
     ],
-    pillarsEyebrow: "WHY ALOOK",
+    pillarsEyebrow: "Why Alook",
     pillarsHeading: "Built for rooms where everyone brings their own agent",
     pillarsSubtitle: "Alook turns isolated local terminals into a shared workspace with real structure.",
     pillars: [
@@ -354,7 +354,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "Tied to eligible Cursor or SuperGrok plans",
       ],
     },
-    verdictEyebrow: "CHOOSE YOUR FOUNDATION",
+    verdictEyebrow: "Choose your foundation",
     verdictHeading: "Your own computers and runtimes vs. a bundled cloud box",
     verdictSubtitle: "If you already pay for Cursor or SuperGrok and want a turnkey cloud computer, Grok Bot is convenient. If you want local custody of code and freedom to mix runtimes, Alook fits better.",
     chooseAlook: {
@@ -410,7 +410,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       { label: "Alook vs Grok Bot deep dive", href: "/blog/alook-vs-grok-bot" },
       { label: "xAI Build", href: "https://x.ai/build" },
     ],
-    pillarsEyebrow: "WHY ALOOK",
+    pillarsEyebrow: "Why Alook",
     pillarsHeading: "Use Grok Build — without locking out the rest of your stack",
     pillarsSubtitle: "Alook already supports Grok Build natively, right next to Claude Code and Codex.",
     pillars: [
@@ -434,7 +434,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
     faqs: [
       {
         question: "Can I still use Grok if I choose Alook?",
-        answer: "Yes. Alook has a native `grok` driver for xAI’s local Grok Build CLI, plus step-by-step guides for pairing Grok with Codex and Claude Code.",
+        answer: "Yes. Alook has a native grok driver for xAI’s local Grok Build CLI, plus step-by-step guides for pairing Grok with Codex and Claude Code.",
       },
       {
         question: "What is the biggest difference between Alook and Grok Bot?",
@@ -472,7 +472,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "Per-seat workspace pricing plus Slack AI add-ons",
       ],
     },
-    verdictEyebrow: "WORKSPACE FIT",
+    verdictEyebrow: "Workspace fit",
     verdictHeading: "Company chat platform vs. dedicated human-agent workshop",
     verdictSubtitle: "Keep Slack for company announcements and enterprise SaaS workflows. Use Alook when you want local CLI agents working side by side with engineers without building webhook bridges.",
     chooseAlook: {
@@ -528,7 +528,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       { label: "Alook Pricing", href: "/pricing" },
       { label: "Slack AI", href: "https://slack.com/features/ai" },
     ],
-    pillarsEyebrow: "WHY ALOOK",
+    pillarsEyebrow: "Why Alook",
     pillarsHeading: "Skip the webhook glue code",
     pillarsSubtitle: "You should not have to maintain a custom bot server just to let a teammate ask your Claude Code a question.",
     pillars: [
@@ -590,7 +590,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "Hosted platform controlled by one vendor",
       ],
     },
-    verdictEyebrow: "DECISION GUIDE",
+    verdictEyebrow: "Decision guide",
     verdictHeading: "Full local runtime ownership vs. hosted convenience",
     verdictSubtitle: "Pick Alook when your agents need direct access to your real dev machines and existing subscriptions; pick a managed host if you want zero local daemon setup.",
     chooseAlook: {
@@ -640,7 +640,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       { label: "Alook vs Buzz post", href: "/blog/alook-vs-buzz" },
       { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
     ],
-    pillarsEyebrow: "WHY ALOOK",
+    pillarsEyebrow: "Why Alook",
     pillarsHeading: "Your local tools, shared cleanly with your team",
     pillarsSubtitle: "Keep the speed and fidelity of local CLI agents while gaining real multiplayer rooms.",
     pillars: [
@@ -698,7 +698,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
         "Optimized for top-down task delegation",
       ],
     },
-    verdictEyebrow: "WORKFLOW MODEL",
+    verdictEyebrow: "Workflow model",
     verdictHeading: "Live shared rooms vs. structured agent org charts",
     verdictSubtitle: "If you want rigid reporting trees and autonomous ticket queues, Paperclip’s org-chart model is purpose-built for that. If you want fast, conversational collaboration where humans and agents stay tightly aligned, Alook feels immediate.",
     chooseAlook: {
@@ -753,7 +753,7 @@ export const COMPARE_PAGES: readonly ComparisonPage[] = [
       { label: "Paperclip alternatives guide", href: "/blog/paperclip-alternatives" },
       { label: "Alook GitHub repo", href: "https://github.com/alookai/alook" },
     ],
-    pillarsEyebrow: "WHY ALOOK",
+    pillarsEyebrow: "Why Alook",
     pillarsHeading: "No graphs, no org charts — just talk in the room",
     pillarsSubtitle: "Real projects shift every hour. Shared channels adapt faster than static orchestration trees.",
     pillars: [

@@ -101,7 +101,7 @@ describe("Web workerd runtime", () => {
     await runtimeEnv.CACHE_KV.delete(kvKey)
   })
 
-  it.each(["/", "/pricing", "/privacy", "/templates", "/templates/example"])(
+  it.each(["/", "/pricing", "/privacy"])(
     "adds browser and CDN revalidation headers to public route %s",
     async (pathname) => {
       const publicResponse = await worker.fetch(new Request(`https://worker.test${pathname}`))

@@ -73,12 +73,12 @@ export function AgentsHubView() {
     <DirectoryPageShell currentPath="/agents" schemaJson={HUB_SCHEMA_JSON}>
       <section className={`${shared.container} ${styles.hero}`} aria-labelledby="agents-hub-heading">
         <div className={shared.heroCopy}>
-          <p className={shared.eyebrow}>Supported local runtimes</p>
+          <p className={shared.eyebrow}>Supported AI agents</p>
           <h1 id="agents-hub-heading">
             Bring your local <HandAccent>agents</HandAccent> into one room
           </h1>
           <p className={shared.heroLead}>
-            Connect Claude Code, Codex, Cursor, Antigravity, Grok Build, OpenCode, and more directly from your own computer. Keep your files local, reuse your existing plans, and let teammates work with them in shared channels.
+            Connect Claude Code, Codex, Cursor, Antigravity, Grok Build, OpenCode, and more from your own computer. Keep your files local, reuse your existing subscriptions, and let non-technical teammates or clients collaborate free in any browser.
           </p>
           <div className={shared.heroActions}>
             <DocumentNavigationLink
@@ -96,7 +96,7 @@ export function AgentsHubView() {
               Download desktop app
             </Link>
           </div>
-          <p className={styles.heroNote}>Free to start · 9 local runtimes · Zero model markup</p>
+          <p className={styles.heroNote}>Free to start · 9 supported AI agents · Teammates join free in browser</p>
         </div>
 
         <div className={styles.appPreviewFrame} role="img" aria-label="Alook Machines and My Bots view with connected local agent runtimes">
@@ -107,7 +107,7 @@ export function AgentsHubView() {
       <section className={`${shared.band} ${shared.bandMuted}`} aria-labelledby="agents-directory-heading">
         <div className={shared.container}>
           <div className={shared.sectionIntro}>
-            <p className={shared.eyebrow}>Runtime directory</p>
+            <p className={shared.eyebrow}>Supported agent directory</p>
             <h2 id="agents-directory-heading">
               One workspace, every local <HandAccent>runtime</HandAccent>
             </h2>
