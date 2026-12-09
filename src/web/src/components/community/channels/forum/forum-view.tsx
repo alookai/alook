@@ -250,8 +250,9 @@ export function ForumView({
     selectedKey: tag,
   })
 
-  const closeCompose = () => {
+  const closeCompose = (options?: { restoreFocus?: boolean }) => {
     setComposing(false)
+    if (options?.restoreFocus === false) return
     // Focus returns to the trigger so keyboard/screen-reader users don't lose
     // their place. `queueMicrotask` so the trigger has re-rendered before we
     // reach for its ref.
@@ -267,12 +268,21 @@ export function ForumView({
           forumChannelId={forumChannelId}
           members={members}
           mentionCandidates={mentionCandidates}
-          onCancel={closeCompose}
+          onCancel={() => closeCompose({ restoreFocus: true })}
           onCreatePost={async (post) => {
             if (!onCreatePost) return
-            await onCreatePost(post)
+            let closedBeforeOpen = false
+            await onCreatePost({
+              ...post,
+              onCreated: () => {
+                closedBeforeOpen = true
+                post.onCreated?.()
+                closeCompose({ restoreFocus: false })
+              },
+            })
+            if (closedBeforeOpen) return
             try { post.assertActive?.() } catch { return }
-            closeCompose()
+            closeCompose({ restoreFocus: false })
           }}
         />
       ) : (

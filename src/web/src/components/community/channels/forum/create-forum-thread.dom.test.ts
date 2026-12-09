@@ -4,18 +4,23 @@
  * that renderToStaticMarkup can walk.
  */
 import { beforeEach, describe, it, expect, vi } from "vitest"
-import { createElement } from "react"
+import { createElement, useImperativeHandle } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { act, fireEvent, render as renderDom, waitFor } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 
 const uploadMock = vi.hoisted(() => vi.fn())
+const composerResetMock = vi.hoisted(() => vi.fn())
 const composerCapture = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }))
 
 vi.mock("../../messages/composer/composer", () => ({
   Composer: (props: Record<string, unknown>) => {
     composerCapture.current = props
+    useImperativeHandle(props.ref as React.Ref<unknown>, () => ({
+      resetAfterSubmit: composerResetMock,
+      focusEditor: vi.fn(),
+    }), [])
     return createElement("div", {
       "data-testid": "mock-composer",
       "data-mode": (props.mode as string) ?? "chat",
@@ -29,10 +34,20 @@ vi.mock("../../messages/composer/composer", () => ({
 }))
 
 vi.mock("@/lib/api/client", () => ({ apiFetch: (...args: unknown[]) => uploadMock(...args), toastApiError: vi.fn() }))
+vi.mock("./forum-post-list", () => ({
+  FORUM_LIST_SPACING_CLASS: "px-0 py-2",
+  ForumPostList: () => null,
+}))
 
 import { CreateForumThread } from "./create-forum-thread"
+import { ForumView } from "./forum-view"
 let owner: Awaited<ReturnType<typeof createCommunityQueryOwner>>
-beforeEach(async () => { uploadMock.mockReset(); owner = await createCommunityQueryOwner() })
+beforeEach(async () => {
+  uploadMock.mockReset()
+  composerResetMock.mockReset()
+  sessionStorage.clear()
+  owner = await createCommunityQueryOwner()
+})
 
 function render(over: Partial<Parameters<typeof CreateForumThread>[0]> = {}) {
   return renderToStaticMarkup(
@@ -192,5 +207,63 @@ describe("CreateForumThread — copy + structure", () => {
     expect(renderer.getByText("Discard unsaved changes?")).toBeInTheDocument()
     fireEvent.click(renderer.getByRole("button", { name: "Discard" }))
     expect(onCancel).toHaveBeenCalledTimes(3)
+  })
+
+  it("closes and resets forum composer via onCreated before navigation retires the view without stealing focus", async () => {
+    const events: string[] = []
+    const renderer = renderDom(createElement(
+      CommunityTestProvider,
+      { client: owner.client, registry: owner.registry, retainOwner: true },
+      createElement(ForumView, {
+        forumChannelId: "cha_forum_retained",
+        members: [],
+        posts: [],
+        tag: "All",
+        onTagChange: () => {},
+        onOpenPost: () => {},
+        onCreatePost: async (post) => {
+          post.onCreated?.()
+          events.push("opened")
+          // Simulate route navigation retiring the view source while #parent stays mounted.
+          owner.registry.retireAccount("viewer")
+        },
+      }),
+    ))
+
+    fireEvent.click(renderer.getByTestId("community-forum-new-post"))
+    const titleInput = renderer.getByPlaceholderText("New post")
+    fireEvent.change(titleInput, { target: { value: "Retained parent post" } })
+    expect(sessionStorage.getItem("c-forum-title:cha_forum_retained")).toBe("Retained parent post")
+    act(() => (composerCapture.current?.onDirty as (dirty: boolean) => void)(true))
+
+    const submit = composerCapture.current?.onDeferredSubmit as (
+      text: string,
+      attachments: unknown[],
+      reply: undefined,
+    ) => Promise<void>
+    await act(async () => {
+      await submit("Shortcut body", [], undefined)
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(events).toEqual(["opened"])
+    expect(composerResetMock).toHaveBeenCalledTimes(1)
+    expect(sessionStorage.getItem("c-forum-title:cha_forum_retained")).toBeNull()
+    expect(renderer.queryByRole("region", { name: "Create post" })).toBeNull()
+    // Closing after submit must NOT steal focus to the New Post trigger.
+    const newPostBtn = renderer.getByTestId("community-forum-new-post")
+    expect(document.activeElement).not.toBe(newPostBtn)
+
+    // Explicit Cancel still restores focus to the New Post trigger.
+    fireEvent.click(newPostBtn)
+    fireEvent.click(renderer.getByRole("button", { name: "Cancel post" }))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(renderer.queryByRole("region", { name: "Create post" })).toBeNull()
+    expect(document.activeElement).toBe(renderer.getByTestId("community-forum-new-post"))
+    renderer.unmount()
   })
 })

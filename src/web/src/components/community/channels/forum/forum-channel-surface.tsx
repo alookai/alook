@@ -105,6 +105,7 @@ export function ForumChannelSurface({
       mentionType: post.mentionType,
     })
     post.assertActive?.()
+    post.onCreated?.()
     onOpenPost(data.threadId)
   }, [channelId, createForumThreadMut, onOpenPost])
   const canManage = canManageServer(viewerRole)

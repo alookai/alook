@@ -75,6 +75,7 @@ export type NewForumThread = {
   content: string
   attachments?: UploadFileResult[]
   mentionType?: MentionType
+  onCreated?: () => void
 }
 
 function forumTitleDraftKey(forumChannelId: string): string {
@@ -137,6 +138,12 @@ export function CreateForumThread({
     for (const mutation of client.getMutationCache().findAll({ mutationKey: ["community", "file-upload"], predicate: (mutation) => (mutation.state.variables as UploadFileArgs | undefined)?.receiptScope === scopeId })) client.getMutationCache().remove(mutation)
   }, [client, scopeId])
   useEffect(() => () => clearUploadReceipts(), [clearUploadReceipts])
+  const resetAfterSubmit = useCallback(() => {
+    clearUploadReceipts()
+    nonce.setState(() => ({ value: crypto.randomUUID() }))
+    bodyComposerRef.current?.resetAfterSubmit()
+    setTitle("")
+  }, [clearUploadReceipts, nonce, setTitle])
   const command = useMutation({ mutationKey: key, gcTime: 0,
     mutationFn: async ({ markdown, title, attachments, mentionType, nonce, original }: { markdown: string; title: string; attachments: SendAttachment[]; mentionType?: MentionType; nonce: string; original: ReturnType<typeof source.capture> }) => {
       original()
@@ -150,15 +157,27 @@ export function CreateForumThread({
       }))
       original()
       const uploaded = zipUploadResultsWithDimensions(results, attachments)
-      await onCreatePost({ nonce, name: title, content: markdown, attachments: uploaded.length ? uploaded : undefined, mentionType, assertActive: original })
-      return null
+      let didReset = false
+      const resetOnce = () => {
+        if (didReset) return
+        didReset = true
+        resetAfterSubmit()
+      }
+      await onCreatePost({
+        nonce,
+        name: title,
+        content: markdown,
+        attachments: uploaded.length ? uploaded : undefined,
+        mentionType,
+        assertActive: original,
+        onCreated: resetOnce,
+      })
+      return { didReset }
     },
-    onSuccess: (_result, input) => {
+    onSuccess: (result, input) => {
+      if (result?.didReset) return
       try { input.original() } catch { return }
-      clearUploadReceipts()
-      nonce.setState(() => ({ value: crypto.randomUUID() }))
-      bodyComposerRef.current?.resetAfterSubmit()
-      setTitle("")
+      resetAfterSubmit()
     },
     onError: (error, input) => toastApiError(error, "Failed to create post", input.original),
   })
