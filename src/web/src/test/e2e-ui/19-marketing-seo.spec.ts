@@ -321,6 +321,10 @@ test("homepage keeps Tutorials in the footer and collapses mobile header links",
   await expect(mobileMenu).toHaveJSProperty("open", false)
 
   await page.setViewportSize({ width: 768, height: 900 })
+  for (const link of await inlineLinks.all()) await expect(link).toBeHidden()
+  await expect(mobileMenu).toBeVisible()
+
+  await page.setViewportSize({ width: 1024, height: 900 })
   for (const link of await inlineLinks.all()) await expect(link).toBeVisible()
   await expectLinkTiers(inlineLinks.first())
 })
@@ -410,7 +414,7 @@ for (const width of [1440, 390]) {
     await page.getByRole("heading", { level: 1 }).locator("xpath=ancestor::section").evaluate((hero) => window.scrollTo(0, hero.getBoundingClientRect().bottom + window.scrollY + 1))
     const nav = page.getByRole("navigation", { includeHidden: true }).filter({ has: page.getByTestId(tid.landingHeaderContainer) })
     await expect(nav).toBeVisible()
-    if (width < 640) await nav.locator("summary").click()
+    if (width < 1024) await nav.locator("summary").click()
     await nav.getByRole("link", { name: "Contact", exact: true }).filter({ visible: true }).click()
     await expect(page).toHaveURL(/\/contact$/)
     await expect.poll(contactLayout).toEqual(direct)
@@ -487,7 +491,9 @@ for (const width of [1440, 390]) {
       await page.unrouteAll({ behavior: "wait" })
     }
 
-    await page.getByRole("navigation", { name: "Site navigation" }).getByRole("link", { name: "Download", exact: true }).click()
+    const siteNav = page.getByRole("navigation", { name: "Site navigation" })
+    if (width < 1024) await siteNav.locator("summary").click()
+    await siteNav.getByRole("link", { name: "Download", exact: true }).filter({ visible: true }).click()
     await expect(page).toHaveURL(/\/download$/)
     await expect(page.getByRole("heading", { level: 1 })).toContainText("Good company.")
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", "https://alook.ai/download")
@@ -531,7 +537,9 @@ for (const width of [1440, 390]) {
         await page.unroute(destination.url)
       }
     }
-    await page.getByRole("navigation", { name: "Site navigation" }).getByRole("link", { name: "Contact", exact: true }).focus()
+    const downloadNav = page.getByRole("navigation", { name: "Site navigation" })
+    if (width < 1024) await downloadNav.locator("summary").click()
+    await downloadNav.getByRole("link", { name: "Contact", exact: true }).filter({ visible: true }).focus()
     await page.keyboard.press("Enter")
     await expect(page).toHaveURL(/\/contact$/)
     await expect.poll(contactLayout).toEqual(direct)

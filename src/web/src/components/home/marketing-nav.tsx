@@ -43,8 +43,8 @@ export function MarketingNav({
   highlightActions?: boolean;
   containerClassName?: string;
   containerTestId?: string;
-  /** Subpages: the same bar, always shown and sticky at the page top, with its
-   * links on a second row on phones instead of the overflow menu. */
+  /** Subpages: the same bar, always shown and sticky at the page top, collapsing
+   * links into the overflow menu below lg so the bar never wraps. */
   sticky?: boolean;
   ariaLabel?: string;
   currentPath?: string;
@@ -52,11 +52,12 @@ export function MarketingNav({
   useDocumentAttribute("data-landing-page", "true", { includeBody: true });
   const [revealed, setRevealed] = useAtom(useCreateAtom(false));
   const prefetch = revealAfterHero && !revealed ? false : undefined;
+  const collapseLinks = collapseLinksOnMobile || sticky;
   const navRef = useRef<HTMLElement>(null);
   const mobileMenuRef = useRef<HTMLDetailsElement>(null);
 
   useEffect(() => {
-    if (!collapseLinksOnMobile || sticky) return;
+    if (!collapseLinks) return;
     const dismissOutside = (event: PointerEvent) => {
       const menu = mobileMenuRef.current;
       if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
@@ -74,7 +75,7 @@ export function MarketingNav({
       document.removeEventListener("pointerdown", dismissOutside, true);
       document.removeEventListener("keydown", dismissEscape);
     };
-  }, [collapseLinksOnMobile, sticky]);
+  }, [collapseLinks]);
 
   useEffect(() => {
     if (!revealAfterHero) return;
@@ -104,7 +105,7 @@ export function MarketingNav({
       }}
     >
       <div
-        className={`${containerClassName ?? "mx-auto w-full max-w-5xl px-6"} flex items-center justify-between gap-4 py-2${sticky ? " max-lg:flex-wrap max-lg:gap-y-0" : ""}`}
+        className={`${containerClassName ?? "mx-auto w-full max-w-5xl px-6"} flex items-center justify-between gap-4 py-2`}
         data-testid={containerTestId}
       >
         <Link prefetch={prefetch} href={homeHref} aria-label="Alook home" className="flex min-h-11 shrink-0 items-center gap-1 whitespace-nowrap">
@@ -121,10 +122,9 @@ export function MarketingNav({
           </span>
         </Link>
 
-        <div className={`relative flex shrink-0 items-center gap-2 lg:gap-3${sticky ? " max-lg:contents" : ""}`}>
-          <div className={sticky ? "flex items-center gap-1 scrollbar-none max-lg:order-3 max-lg:-mx-1.5 max-lg:w-[calc(100%+0.75rem)] max-lg:overflow-x-auto max-sm:justify-between max-sm:gap-0 lg:gap-2 xl:gap-3" : "contents"}>
+        <div className="relative flex shrink-0 items-center gap-2 lg:gap-3">
           {MARKETING_SITE_LINKS.map((link) => {
-            const visibility = sticky ? "block max-sm:px-1.5" : collapseLinksOnMobile || link.usesDocumentNavigation ? "hidden lg:block" : "block";
+            const visibility = collapseLinks || link.usesDocumentNavigation ? "hidden lg:block" : "block";
             const className = `${visibility} marketing-site-link ${MARKETING_SITE_LINK_CLASS_NAME}`;
             const current = currentPath === link.href ? "page" : undefined;
 
@@ -134,12 +134,11 @@ export function MarketingNav({
               <Link prefetch={prefetch} key={link.href} href={link.href} aria-current={current} className={className} style={MARKETING_SITE_LINK_STYLE}>{link.label}</Link>
             );
           })}
-          </div>
           <GithubOutboundLink
             surface="public_nav"
             target="_blank"
             rel="noopener noreferrer"
-            className={`${collapseLinksOnMobile || sticky ? "hidden lg:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
+            className={`${collapseLinks ? "hidden lg:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
             aria-label="GitHub"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill={highlightActions ? "var(--landing-accent)" : "var(--landing-text)"}>
@@ -150,7 +149,7 @@ export function MarketingNav({
             href={DISCORD_INVITE_URL}
             target="_blank"
             rel="noopener noreferrer"
-            className={`${collapseLinksOnMobile || sticky ? "hidden lg:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
+            className={`${collapseLinks ? "hidden lg:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
             aria-label="Discord"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill={highlightActions ? "var(--landing-accent)" : "var(--landing-text)"}>
@@ -161,16 +160,15 @@ export function MarketingNav({
             href="https://x.com/alook_ai"
             target="_blank"
             rel="noopener noreferrer"
-            className={`${collapseLinksOnMobile || sticky ? "hidden lg:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
+            className={`${collapseLinks ? "hidden lg:flex" : "flex"} items-center justify-center p-2 transition-opacity duration-150 hover:opacity-70`}
             aria-label="Follow us on X"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill={highlightActions ? "var(--landing-accent)" : "var(--landing-text)"}>
               <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
             </svg>
           </a>
-          <div className="flex shrink-0 items-center gap-2 lg:gap-3">
           <ThemeToggle />
-          {collapseLinksOnMobile && !sticky && (
+          {collapseLinks && (
             <details ref={mobileMenuRef} className="group relative lg:hidden">
               <summary
                 data-variant="outline"
@@ -190,11 +188,24 @@ export function MarketingNav({
                   borderColor: "var(--landing-border)",
                 }}
               >
-                {MARKETING_SITE_LINKS.map((link) => link.usesDocumentNavigation ? (
-                  <a key={link.href} href={link.href} className={`marketing-mobile-site-link block ${MARKETING_SITE_LINK_CLASS_NAME}`} style={MARKETING_SITE_LINK_STYLE}>{link.label}</a>
-                ) : (
-                  <Link prefetch={prefetch} key={link.href} href={link.href} className={`marketing-mobile-site-link block ${MARKETING_SITE_LINK_CLASS_NAME}`} style={MARKETING_SITE_LINK_STYLE}>{link.label}</Link>
-                ))}
+                {MARKETING_SITE_LINKS.map((link) => {
+                  const current = currentPath === link.href ? "page" : undefined;
+                  return link.usesDocumentNavigation ? (
+                    <a key={link.href} href={link.href} aria-current={current} className={`marketing-mobile-site-link block ${MARKETING_SITE_LINK_CLASS_NAME}`} style={MARKETING_SITE_LINK_STYLE}>{link.label}</a>
+                  ) : (
+                    <Link
+                      prefetch={prefetch}
+                      key={link.href}
+                      href={link.href}
+                      aria-current={current}
+                      onClick={() => { if (mobileMenuRef.current) mobileMenuRef.current.open = false; }}
+                      className={`marketing-mobile-site-link block ${MARKETING_SITE_LINK_CLASS_NAME}`}
+                      style={MARKETING_SITE_LINK_STYLE}
+                    >
+                      {link.label}
+                    </Link>
+                  );
+                })}
                 <GithubOutboundLink surface="public_nav" target="_blank" rel="noopener noreferrer" className="block rounded-lg px-3 py-2 text-sm transition-colors hover:bg-accent active:translate-y-px">GitHub</GithubOutboundLink>
                 <a href={DISCORD_INVITE_URL} target="_blank" rel="noopener noreferrer" className="block rounded-lg px-3 py-2 text-sm transition-colors hover:bg-accent active:translate-y-px">Discord</a>
                 <a href="https://x.com/alook_ai" target="_blank" rel="noopener noreferrer" className="block rounded-lg px-3 py-2 text-sm transition-colors hover:bg-accent active:translate-y-px">X</a>
@@ -232,7 +243,6 @@ export function MarketingNav({
               {ctaLabel ?? "Get started"}
             </DocumentNavigationLink>
           )}
-          </div>
         </div>
       </div>
     </nav>

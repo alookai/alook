@@ -68,19 +68,31 @@ it("closes mobile navigation with Escape and restores its disclosure focus", () 
   expect(summary).toHaveFocus();
 });
 
-it("renders all five sticky subpage navigation links with compact tablet/mobile wrap layout and non-shrinking brand", () => {
-  render(<MarketingNav isLoggedIn={false} sticky currentPath="/pricing" ariaLabel="Site navigation" />);
+it("keeps sticky subpage navigation single-row and collapses links into the ellipsis menu below lg", () => {
+  const { container } = render(<MarketingNav isLoggedIn={false} sticky currentPath="/pricing" ariaLabel="Site navigation" />);
   const brand = screen.getByRole("link", { name: "Alook home" });
   expect(brand).toHaveClass("shrink-0", "whitespace-nowrap");
-  const labels = ["Use Cases", "Download", "Pricing", "Blog", "Contact"];
-  const links = labels.map((label) => screen.getByRole("link", { name: label }));
-  const row = links[0]!.parentElement!;
+  const outer = brand.parentElement!;
+  expect(outer).not.toHaveClass("max-lg:flex-wrap", "max-sm:flex-wrap");
 
-  expect(row).toHaveClass("max-lg:order-3", "max-sm:justify-between", "max-sm:gap-0");
-  for (const link of links) {
-    expect(link).toHaveClass("max-sm:px-1.5");
+  const inlineLinks = Array.from(container.querySelectorAll("a.marketing-site-link"));
+  expect(inlineLinks.map((link) => link.textContent)).toEqual(["Use Cases", "Download", "Pricing", "Blog", "Contact"]);
+  for (const link of inlineLinks) {
+    expect(link).toHaveClass("hidden", "lg:block");
   }
-  expect(screen.getByRole("link", { name: "Pricing" })).toHaveAttribute("aria-current", "page");
+  expect(inlineLinks.find((link) => link.textContent === "Pricing")).toHaveAttribute("aria-current", "page");
+
+  const menu = container.querySelector("details")!;
+  expect(menu).toHaveClass("lg:hidden");
+  const menuLinks = Array.from(menu.querySelectorAll("a.marketing-mobile-site-link"));
+  expect(menuLinks.map((link) => link.textContent)).toEqual(["Use Cases", "Download", "Pricing", "Blog", "Contact"]);
+  expect(menuLinks.find((link) => link.textContent === "Pricing")).toHaveAttribute("aria-current", "page");
+
+  const summary = screen.getByLabelText("Open navigation menu");
+  fireEvent.click(summary);
+  expect(menu.open).toBe(true);
+  fireEvent.click(menuLinks.find((link) => link.textContent === "Download")!);
+  expect(menu.open).toBe(false);
 });
 
 it("keeps landing collapse-nav links in the disclosure menu below lg to prevent tablet brand overlap", () => {
