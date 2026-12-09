@@ -356,8 +356,10 @@ export {
   WS_EVENTS,
 } from "./community/ws-events";
 export type {
+  CommunityDeliveryEventPrepareResult,
   CommunityDeliveryOperationId,
   CommunityDeliveryDigest,
+  PreparedCommunityDeliveryEvent,
   PreparedCommunityDeliveryEvents,
 } from "./community/ws-bundle";
 export {
@@ -370,6 +372,8 @@ export {
   isCommunityDeliveryDigest,
   deriveCommunityDeliveryOperationId,
   computeCommunityDeliveryDigestFromBodies,
+  prepareCommunityDeliveryEvent,
+  finalizePreparedCommunityDeliveryEvents,
   prepareCommunityDeliveryEvents,
   encodeCommunityBrowserEventBatch,
   encodePreparedCommunityBrowserEventBatch,

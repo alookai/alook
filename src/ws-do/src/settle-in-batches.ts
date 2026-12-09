@@ -27,3 +27,43 @@ async function settleValidBatches<Input, Output>(
 
   return results
 }
+
+export function settleWithConcurrency<Input, Output>(
+  inputs: readonly Input[],
+  mapper: (input: Input, index: number) => Output | PromiseLike<Output>,
+  concurrency: number,
+): Promise<PromiseSettledResult<Awaited<Output>>[]> {
+  if (!Number.isFinite(concurrency) || !Number.isInteger(concurrency) || concurrency <= 0) {
+    throw new RangeError("concurrency must be a finite integer greater than zero")
+  }
+
+  return settleValidConcurrency(inputs, mapper, concurrency)
+}
+
+async function settleValidConcurrency<Input, Output>(
+  inputs: readonly Input[],
+  mapper: (input: Input, index: number) => Output | PromiseLike<Output>,
+  concurrency: number,
+): Promise<PromiseSettledResult<Awaited<Output>>[]> {
+  const results = new Array<PromiseSettledResult<Awaited<Output>>>(inputs.length)
+  if (inputs.length === 0) return results
+
+  const workerCount = Math.min(concurrency, inputs.length)
+  let nextIndex = 0
+
+  async function worker(): Promise<void> {
+    while (nextIndex < inputs.length) {
+      const index = nextIndex
+      nextIndex += 1
+      try {
+        const value = await Promise.resolve().then(() => mapper(inputs[index]!, index))
+        results[index] = { status: "fulfilled", value }
+      } catch (reason) {
+        results[index] = { status: "rejected", reason }
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()))
+  return results
+}

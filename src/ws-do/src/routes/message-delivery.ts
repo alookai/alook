@@ -3,43 +3,66 @@ import {
   MESSAGE_DELIVERY_BODY_MAX_BYTES,
   WS_EVENTS,
   type CommunityContract,
+  type CommunityDeliveryEventPrepareResult,
   deriveCommunityDeliveryOperationId,
+  finalizePreparedCommunityDeliveryEvents,
   isCommunityDeliveryOperationId,
   parseMessageDeliveryBatch,
-  prepareCommunityDeliveryEvents,
+  prepareCommunityDeliveryEvent,
   type CommunityDeliveryOperationId,
   type CommunityWsEvent,
+  type PreparedCommunityDeliveryEvent,
 } from "@alook/shared"
 import { readBoundedJsonRequest } from "../community-browser-event-ingress"
 import { isExactCommunityDeliveryReceipt, isExactCommunityDeliveryCancellation } from "../community-delivery-receipt"
 import { createInternalCommunityUserBundleRequest } from "../internal-user-broadcast"
 import type { RouterContext } from "../router-context"
-import { settleInBatches } from "../settle-in-batches"
+import { settleWithConcurrency } from "../settle-in-batches"
 
-const targetBatchSize = 40
+const targetDeliveryConcurrency = 80
 
 type TargetResult =
   | { ok: true; outcome: "delivered" | "cancelled" }
   | { ok: false; kind: "throw" | "non-ok" | "invalid-json" | "invalid-receipt" }
 
+type BundleItem =
+  | { kind: "prepared"; result: CommunityDeliveryEventPrepareResult }
+  | { kind: "raw"; event: CommunityWsEvent }
+
+function addBundleItem(
+  bundles: Map<string, BundleItem[]>,
+  userId: string,
+  item: BundleItem,
+): void {
+  const items = bundles.get(userId) ?? []
+  items.push(item)
+  bundles.set(userId, items)
+}
+
 function addEvent(
-  bundles: Map<string, CommunityWsEvent[]>,
+  bundles: Map<string, BundleItem[]>,
   userId: string,
   event: CommunityWsEvent,
 ): void {
-  const events = bundles.get(userId) ?? []
-  events.push(event)
-  bundles.set(userId, events)
+  addBundleItem(bundles, userId, { kind: "raw", event })
 }
 
 async function deliverTarget(
   env: Env,
   userId: string,
-  events: CommunityWsEvent[],
+  items: readonly BundleItem[],
   operationId: CommunityDeliveryOperationId,
   contract: CommunityContract,
 ): Promise<TargetResult> {
-  const prepared = await prepareCommunityDeliveryEvents(events, contract)
+  const preparedItems: PreparedCommunityDeliveryEvent[] = []
+  for (const item of items) {
+    const result = item.kind === "prepared"
+      ? item.result
+      : prepareCommunityDeliveryEvent(item.event, contract)
+    if (!result.ok) return { ok: false, kind: "invalid-receipt" }
+    preparedItems.push(result.prepared)
+  }
+  const prepared = await finalizePreparedCommunityDeliveryEvents(preparedItems, contract)
   if (!prepared.ok) return { ok: false, kind: "invalid-receipt" }
   try {
     const id = env.WS_DO.idFromName(`user:${userId}`)
@@ -50,6 +73,7 @@ async function deliverTarget(
         prepared.prepared.digest,
         prepared.prepared.envelopes,
         contract,
+        prepared.prepared.bodies,
       ),
     )
     if (!response.ok) return { ok: false, kind: "non-ok" }
@@ -60,12 +84,12 @@ async function deliverTarget(
       return { ok: false, kind: "invalid-json" }
     }
     if (response.status === 200 && isExactCommunityDeliveryCancellation(receipt, {
-      targetUserId: userId, operationId, operationDigest: prepared.prepared.digest, eventCount: events.length,
+      targetUserId: userId, operationId, operationDigest: prepared.prepared.digest, eventCount: items.length,
     })) return { ok: true, outcome: "cancelled" }
     if (!isExactCommunityDeliveryReceipt(receipt, {
       operationId,
       operationDigest: prepared.prepared.digest,
-      eventCount: events.length,
+      eventCount: items.length,
     })) {
       return { ok: false, kind: "invalid-receipt" }
     }
@@ -104,9 +128,15 @@ export async function handleMessageDelivery(
     return Response.json({ error: "invalid message delivery", reason: "operation-id-mismatch" }, { status: 400 })
   }
   const operationId = headerOperationId
-  const bundles = new Map<string, CommunityWsEvent[]>()
+  const bundles = new Map<string, BundleItem[]>()
 
-  for (const userId of batch.contentUserIds) addEvent(bundles, userId, batch.messageEvent)
+  if (batch.contentUserIds.length > 0) {
+    const preparedMessageItem: BundleItem = {
+      kind: "prepared",
+      result: prepareCommunityDeliveryEvent(batch.messageEvent, batch.communityContract),
+    }
+    for (const userId of batch.contentUserIds) addBundleItem(bundles, userId, preparedMessageItem)
+  }
   for (const userId of batch.unreadPlainUserIds) {
     addEvent(bundles, userId, {
       type: WS_EVENTS.UNREAD_BUMP,
@@ -155,26 +185,43 @@ export async function handleMessageDelivery(
   }
   if (batch.joinedParticipantUserIds && batch.rosterRefreshUserId && (batch.messageEvent.serverId || batch.messageEvent.parentChannelId)) {
     const joined = new Set(batch.joinedParticipantUserIds)
+    let preparedRosterRefreshItem: BundleItem | null = null
     for (const userId of batch.contentUserIds) {
-      addEvent(bundles, userId, {
-        type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE, channelId: batch.messageEvent.channelId,
-        serverId: batch.messageEvent.serverId ?? null, userId: joined.has(userId) ? userId : batch.rosterRefreshUserId,
-        relation: "notify", present: true,
-      })
+      if (joined.has(userId)) {
+        addEvent(bundles, userId, {
+          type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE, channelId: batch.messageEvent.channelId,
+          serverId: batch.messageEvent.serverId ?? null, userId,
+          relation: "notify", present: true,
+        })
+      } else {
+        preparedRosterRefreshItem ??= {
+          kind: "prepared",
+          result: prepareCommunityDeliveryEvent({
+            type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE, channelId: batch.messageEvent.channelId,
+            serverId: batch.messageEvent.serverId ?? null, userId: batch.rosterRefreshUserId,
+            relation: "notify", present: true,
+          }, batch.communityContract),
+        }
+        addBundleItem(bundles, userId, preparedRosterRefreshItem)
+      }
     }
   }
-  if (batch.parentProjection && batch.parentProjectionUserIds) {
+  if (batch.parentProjection && batch.parentProjectionUserIds && batch.parentProjectionUserIds.length > 0) {
+    const preparedParentProjectionItem: BundleItem = {
+      kind: "prepared",
+      result: prepareCommunityDeliveryEvent(batch.parentProjection, batch.communityContract),
+    }
     for (const userId of batch.parentProjectionUserIds) {
-      addEvent(bundles, userId, batch.parentProjection)
+      addBundleItem(bundles, userId, preparedParentProjectionItem)
     }
   }
 
   const entries = [...bundles.entries()]
   const startedAt = Date.now()
-  const results = await settleInBatches(
+  const results = await settleWithConcurrency(
     entries,
-    ([userId, events]) => deliverTarget(env, userId, events, operationId, batch.communityContract),
-    targetBatchSize,
+    ([userId, items]) => deliverTarget(env, userId, items, operationId, batch.communityContract),
+    targetDeliveryConcurrency,
   )
   const failedUserIds: string[] = []
   let deliveredCount = 0

@@ -3,17 +3,34 @@ import { getUnexpiredEntry, setBoundedMapEntry, type TtlEntry } from "./bounded-
 
 type ReadableChannelScope = { serverId: string | null; parentChannelId: string | null }
 
-const DEFAULT_ACCESS_CACHE_TTL_MS = 30_000
+const DEFAULT_ACCESS_CACHE_TTL_MS = 180_000
+const DEFAULT_ACCESS_CACHE_JITTER_MS = 60_000
 const DEFAULT_MAX_CHANNELS_PER_USER = 512
 
 export class ChannelAccessCache {
   private readonly byUser = new Map<string, Map<string, TtlEntry<ReadableChannelScope>>>()
   private readonly ttlMs: number
+  private readonly jitterMs: number
   private readonly maxPerUser: number
+  private readonly random: () => number
 
-  constructor(options: { ttlMs?: number; maxPerUser?: number } = {}) {
+  constructor(options: {
+    ttlMs?: number
+    jitterMs?: number
+    maxPerUser?: number
+    random?: () => number
+  } = {}) {
     this.ttlMs = options.ttlMs ?? DEFAULT_ACCESS_CACHE_TTL_MS
+    this.jitterMs = Math.max(0, options.jitterMs ?? DEFAULT_ACCESS_CACHE_JITTER_MS)
     this.maxPerUser = options.maxPerUser ?? DEFAULT_MAX_CHANNELS_PER_USER
+    this.random = options.random ?? Math.random
+  }
+
+  private sampleJitterMs(): number {
+    if (this.jitterMs <= 0) return 0
+    const raw = this.random()
+    const clamped = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0
+    return Math.floor(clamped * this.jitterMs)
   }
 
   getReadable(
@@ -42,8 +59,8 @@ export class ChannelAccessCache {
       userCache = new Map()
       this.byUser.set(userId, userCache)
     }
-    const expiresAt = now + this.ttlMs
     for (const row of rows) {
+      const expiresAt = now + this.ttlMs + this.sampleJitterMs()
       setBoundedMapEntry(
         userCache,
         row.id,

@@ -671,8 +671,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+const textEncoder = new TextEncoder()
+
 export function utf8ByteLength(value: string): number {
-  return new TextEncoder().encode(value).byteLength
+  return textEncoder.encode(value).byteLength
 }
 
 export function isCommunityEventType(value: unknown): value is CommunityWsEvent["type"] {

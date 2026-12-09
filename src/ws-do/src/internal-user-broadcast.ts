@@ -56,16 +56,20 @@ export function createInternalCommunityUserBundleRequest(
   operationDigest: string,
   events: readonly unknown[],
   contract: CommunityContract = BUSINESS_SCHEMA_VERSION,
+  preEncodedEventBodies?: readonly string[],
 ): Request {
   const headers = new Headers({
     "content-type": "application/json",
     [INTERNAL_USER_TARGET_HEADER]: encodeURIComponent(targetUserId),
   })
   headers.set(COMMUNITY_CONTRACT_HEADER, String(contract))
+  const body = preEncodedEventBodies !== undefined
+    ? `{"operationId":${JSON.stringify(operationId)},"operationDigest":${JSON.stringify(operationDigest)},"events":[${preEncodedEventBodies.join(",")}],"communityContract":${JSON.stringify(contract)}}`
+    : JSON.stringify({ operationId, operationDigest, events, communityContract: contract })
   return new Request("http://internal/community-broadcast-bundle", {
     method: "POST",
     headers,
-    body: JSON.stringify({ operationId, operationDigest, events, communityContract: contract }),
+    body,
   })
 }
 
