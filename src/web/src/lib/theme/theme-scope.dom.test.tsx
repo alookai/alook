@@ -16,6 +16,7 @@ import {
   createThemeScope,
   resolveServerThemeScope,
   setServerThemeModeOverride,
+  setServerThemeOptOut,
   useThemeScope,
 } from "./theme-scope"
 
@@ -118,6 +119,7 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
       expect(host?.classList.contains(getLoadedThemePackBodyClass("shipmas"))).toBe(true)
     })
     expect(getLoadedThemePackDecorations("shipmas")?.sidebarBackdrop).toBeDefined()
+    expect(getLoadedThemePackDecorations("shipmas")?.mainBackdrop).toBeDefined()
     expect(getLoadedThemePackDecorations("shipmas")?.inviteBackdrop).toBeDefined()
     expect(host?.classList.contains(DEFAULT_THEME_PACK_BODY_CLASS)).toBe(false)
     expect(host?.style.getPropertyValue("--primary")).toBe("#f2b84b")
@@ -258,5 +260,23 @@ describe("ThemeScopeProvider and scoped portal inheritance", () => {
     expect(localStorage.getItem("alook-server-theme-mode-overrides")).toContain("\"srv-2\":\"light\"")
     setServerThemeModeOverride("srv-2", "inherit")
     expect(localStorage.getItem("alook-server-theme-mode-overrides")).toBeNull()
+  })
+
+  it("falls back to the user's personal shell theme when opted out per server", () => {
+    const optedOut = resolveServerThemeScope({
+      serverId: "srv-shipmas",
+      serverThemeRaw: "shipmas",
+      userOptedOut: true,
+      shellPackId: "technostalgia",
+      shellMode: "light",
+    })
+    expect(optedOut.packId).toBe("technostalgia")
+    expect(optedOut.mode).toBe("light")
+    expect(optedOut.inlineStyle).toBeUndefined()
+
+    setServerThemeOptOut("srv-shipmas", true)
+    expect(localStorage.getItem("alook-server-theme-opt-outs")).toBe(JSON.stringify({ "srv-shipmas": true }))
+    setServerThemeOptOut("srv-shipmas", false)
+    expect(localStorage.getItem("alook-server-theme-opt-outs")).toBeNull()
   })
 })

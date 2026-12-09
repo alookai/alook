@@ -2,7 +2,7 @@ import type { ComponentType } from "react"
 import technostalgia from "@/components/brand/technostalgia.module.css"
 import { DEFAULT_THEME_PACK_ID, type ThemeMode, type ThemePackId } from "./registry"
 
-export interface ThemePackBackdropProps {
+interface ThemePackBackdropProps {
   mode: ThemeMode
 }
 

@@ -51,6 +51,7 @@ function UserSettingsDemo({ onClose }: { onClose: () => void }) {
 
 function ServerSettingsDemo({ onClose }: { onClose: () => void }) {
   const [section, setSection] = useState<SettingsSection>("overview")
+  const [serverTheme, setServerTheme] = useState<string | null>("shipmas")
   const feedback = useCommunityViewSource("server-settings-demo")
   const editor = useServerSettingsEditor({ serverId: SERVER?.id ?? "demo-studio", name: SERVER?.name ?? "Alook",
     desc: "Where people and agents build Alook together.", open: true, onSave: noop })
@@ -60,6 +61,8 @@ function ServerSettingsDemo({ onClose }: { onClose: () => void }) {
       isOwner
       myRole="owner"
       currentUserId={ME?.id ?? "demo-gus"}
+      serverTheme={serverTheme}
+      onUpdateTheme={setServerTheme}
       defaultNotificationLevel="all"
       notificationLevel="Only @mentions"
       hasServerNotificationOverride

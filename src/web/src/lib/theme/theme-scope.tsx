@@ -39,16 +39,27 @@ import {
 import { useEnsureThemePack, useThemePackLoadVersion } from "./use-theme-pack-assets"
 
 const SERVER_THEME_MODE_OVERRIDES_STORAGE_KEY = "alook-server-theme-mode-overrides"
+const SERVER_THEME_OPT_OUTS_STORAGE_KEY = "alook-server-theme-opt-outs"
 
 type ServerModeOverrideMap = Readonly<Record<string, ServerThemeMode>>
+type ServerOptOutMap = Readonly<Record<string, true>>
 
+const CACHE_UNSET = Symbol("unset")
 const EMPTY_MODE_OVERRIDES: ServerModeOverrideMap = {}
+const EMPTY_OPT_OUTS: ServerOptOutMap = {}
 const modeOverrideListeners = new Set<() => void>()
-let cachedModeOverridesRaw: string | null = null
+const optOutListeners = new Set<() => void>()
+let cachedModeOverridesRaw: string | null | typeof CACHE_UNSET = CACHE_UNSET
 let cachedModeOverridesValue: ServerModeOverrideMap = EMPTY_MODE_OVERRIDES
+let cachedOptOutsRaw: string | null | typeof CACHE_UNSET = CACHE_UNSET
+let cachedOptOutsValue: ServerOptOutMap = EMPTY_OPT_OUTS
 
 function emitModeOverridesChange() {
   for (const listener of modeOverrideListeners) listener()
+}
+
+function emitOptOutsChange() {
+  for (const listener of optOutListeners) listener()
 }
 
 function subscribeServerModeOverrides(listener: () => void) {
@@ -63,6 +74,78 @@ function subscribeServerModeOverrides(listener: () => void) {
     modeOverrideListeners.delete(listener)
     window.removeEventListener("storage", onStorage)
   }
+}
+
+function subscribeServerOptOuts(listener: () => void) {
+  optOutListeners.add(listener)
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === SERVER_THEME_OPT_OUTS_STORAGE_KEY) {
+      listener()
+    }
+  }
+  window.addEventListener("storage", onStorage)
+  return () => {
+    optOutListeners.delete(listener)
+    window.removeEventListener("storage", onStorage)
+  }
+}
+
+function readServerOptOuts(): ServerOptOutMap {
+  try {
+    const raw = window.localStorage.getItem(SERVER_THEME_OPT_OUTS_STORAGE_KEY)
+    if (raw === cachedOptOutsRaw) return cachedOptOutsValue
+    cachedOptOutsRaw = raw
+    if (!raw) {
+      cachedOptOutsValue = EMPTY_OPT_OUTS
+      return cachedOptOutsValue
+    }
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      cachedOptOutsValue = EMPTY_OPT_OUTS
+      return cachedOptOutsValue
+    }
+    const next: Record<string, true> = {}
+    for (const [key, value] of Object.entries(parsed)) {
+      if (value === true) next[key] = true
+    }
+    cachedOptOutsValue = next
+    return cachedOptOutsValue
+  } catch {
+    return EMPTY_OPT_OUTS
+  }
+}
+
+function readServerOptOutsSnapshot(): ServerOptOutMap {
+  return EMPTY_OPT_OUTS
+}
+
+export function setServerThemeOptOut(serverId: string, optOut: boolean) {
+  try {
+    const current: Record<string, true> = { ...readServerOptOuts() }
+    if (optOut) current[serverId] = true
+    else delete current[serverId]
+    if (Object.keys(current).length === 0) {
+      window.localStorage.removeItem(SERVER_THEME_OPT_OUTS_STORAGE_KEY)
+    } else {
+      window.localStorage.setItem(SERVER_THEME_OPT_OUTS_STORAGE_KEY, JSON.stringify(current))
+    }
+    cachedOptOutsRaw = CACHE_UNSET
+  } catch {}
+  emitOptOutsChange()
+}
+
+export function useServerThemeOptOut(serverId: string | null | undefined): boolean {
+  const optOuts = useSyncExternalStore(
+    subscribeServerOptOuts,
+    readServerOptOuts,
+    readServerOptOutsSnapshot,
+  )
+  return Boolean(serverId && optOuts[serverId])
+}
+
+export function resolveServerThemePackId(serverThemeRaw: string | null | undefined): ThemePackId {
+  const parsed = parseServerThemeConfig(serverThemeRaw)
+  return resolveThemePackId(parsed?.pack)
 }
 
 function readServerModeOverrides(): ServerModeOverrideMap {
@@ -106,7 +189,7 @@ export function setServerThemeModeOverride(serverId: string, mode: ServerThemeMo
     } else {
       window.localStorage.setItem(SERVER_THEME_MODE_OVERRIDES_STORAGE_KEY, JSON.stringify(current))
     }
-    cachedModeOverridesRaw = null
+    cachedModeOverridesRaw = CACHE_UNSET
   } catch {}
   emitModeOverridesChange()
 }
@@ -131,15 +214,24 @@ export function resolveServerThemeScope({
   serverId,
   serverThemeRaw,
   userModeOverride,
+  userOptedOut = false,
   shellPackId,
   shellMode,
 }: {
   serverId: string
   serverThemeRaw: string | null | undefined
   userModeOverride?: ServerThemeMode | null
+  userOptedOut?: boolean
   shellPackId: ThemePackId
   shellMode: ThemeMode
 }): ResolvedThemeScope {
+  if (userOptedOut) {
+    return createThemeScope({
+      scopeId: `server:${serverId}`,
+      packId: shellPackId,
+      mode: shellMode,
+    })
+  }
   const parsed = parseServerThemeConfig(serverThemeRaw)
   const packId = parsed ? resolveThemePackId(parsed.pack) : shellPackId
   const pack = getThemePack(packId)
@@ -198,6 +290,11 @@ export function useServerThemeScope(
     readServerModeOverrides,
     readServerModeOverridesSnapshot,
   )
+  const optOuts = useSyncExternalStore(
+    subscribeServerOptOuts,
+    readServerOptOuts,
+    readServerOptOutsSnapshot,
+  )
   const querySearch = typeof window !== "undefined" ? window.location.search : ""
   const resolved = useMemo(() => {
     void packLoadVersion
@@ -208,10 +305,11 @@ export function useServerThemeScope(
       serverId,
       serverThemeRaw: effectiveRaw,
       userModeOverride: modeOverrides[serverId],
+      userOptedOut: !queryConfig && Boolean(optOuts[serverId]),
       shellPackId: activePackId,
       shellMode: effectiveMode,
     })
-  }, [activePackId, effectiveMode, modeOverrides, packLoadVersion, querySearch, serverId, serverThemeRaw])
+  }, [activePackId, effectiveMode, modeOverrides, optOuts, packLoadVersion, querySearch, serverId, serverThemeRaw])
   return useHydratedThemeScope(resolved)
 }
 

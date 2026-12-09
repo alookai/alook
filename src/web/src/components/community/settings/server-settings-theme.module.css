@@ -1,0 +1,150 @@
+.swatch {
+  position: relative;
+  height: 3.5rem;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+.shipmas {
+  background-color: #0f0d09;
+  border: 2px solid #120d09;
+  box-shadow: 2px 2px 0 #ff5433;
+}
+
+.shipmasBar {
+  display: flex;
+  height: 14px;
+  align-items: center;
+  justify-content: space-around;
+  padding: 0 10px;
+  background-color: #15110c;
+  border-bottom: 1px solid rgba(246, 231, 200, 0.16);
+}
+
+.bulbAmber { background-color: #f6c453; box-shadow: 0 0 6px #f6c453; }
+.bulbRed { background-color: #e84d3d; box-shadow: 0 0 6px #e84d3d; }
+.bulbTeal { background-color: #5bc7c0; box-shadow: 0 0 6px #5bc7c0; }
+.bulbWarm { background-color: #fff0c2; box-shadow: 0 0 6px #fff0c2; }
+.bulbPine { background-color: #73c99b; box-shadow: 0 0 6px #73c99b; }
+
+.bulbDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+}
+
+.swatchBody {
+  display: flex;
+  height: calc(100% - 14px);
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+}
+
+.swatchRail {
+  display: flex;
+  width: 38px;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.swatchLines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shipmasActive {
+  height: 7px;
+  border-radius: 2px;
+  background-color: #f6e7c8;
+  box-shadow: 1.5px 1.5px 0 #ff5433;
+}
+
+.shipmasMuted {
+  height: 5px;
+  width: 26px;
+  border-radius: 2px;
+  background-color: rgba(246, 231, 200, 0.28);
+}
+
+.shipmasLinePrimary {
+  height: 5px;
+  width: 78%;
+  border-radius: 2px;
+  background-color: rgba(246, 231, 200, 0.8);
+}
+
+.shipmasLineSecondary {
+  height: 5px;
+  width: 54%;
+  border-radius: 2px;
+  background-color: rgba(111, 194, 176, 0.78);
+}
+
+.shipmasCta {
+  width: 24px;
+  height: 13px;
+  border-radius: 2px;
+  background-color: #f2b84b;
+  border: 1.5px solid #120d09;
+  box-shadow: 1.5px 1.5px 0 #ff5433;
+}
+
+.defaultPack {
+  background-color: #f6f1e6;
+  border: 1px solid rgba(42, 35, 28, 0.16);
+}
+
+.defaultBar {
+  display: flex;
+  height: 14px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  background-color: #efe8d8;
+  border-bottom: 1px solid rgba(42, 35, 28, 0.1);
+}
+
+.defaultDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background-color: rgba(42, 35, 28, 0.24);
+}
+
+.defaultActive {
+  height: 7px;
+  border-radius: 2px;
+  background-color: rgba(42, 35, 28, 0.16);
+}
+
+.defaultMuted {
+  height: 5px;
+  width: 26px;
+  border-radius: 2px;
+  background-color: rgba(42, 35, 28, 0.1);
+}
+
+.defaultLinePrimary {
+  height: 5px;
+  width: 78%;
+  border-radius: 2px;
+  background-color: rgba(42, 35, 28, 0.45);
+}
+
+.defaultLineSecondary {
+  height: 5px;
+  width: 54%;
+  border-radius: 2px;
+  background-color: rgba(42, 35, 28, 0.22);
+}
+
+.defaultCta {
+  width: 24px;
+  height: 13px;
+  border-radius: 3px;
+  background-color: rgba(42, 35, 28, 0.8);
+}

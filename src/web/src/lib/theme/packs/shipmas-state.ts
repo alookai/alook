@@ -32,11 +32,11 @@ function emit() {
   }
 }
 
-export function getShipmasInteractiveState(): ShipmasInteractiveState {
+function getShipmasInteractiveState(): ShipmasInteractiveState {
   return state
 }
 
-export function subscribeShipmasInteractiveState(listener: () => void): () => void {
+function subscribeShipmasInteractiveState(listener: () => void): () => void {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)

@@ -17,7 +17,6 @@ export {
   getThemePackLoadVersion,
   isThemePackLoaded,
   subscribeThemePackLoads,
-  type ThemePackBackdropProps,
   type ThemePackDecorations,
   type ThemePackRuntimeBundle,
 } from "./pack-registry-runtime"

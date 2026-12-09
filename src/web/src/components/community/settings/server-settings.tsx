@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef } from "react"
 import { toast } from "sonner"
 import type { ServerSettingsEditor } from "./server-settings-editor"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { Link2, Settings, Users, Trash2, X, Shield, Search, Camera, Hash, Bell, Bot, Lock } from "@/components/icons/lucide";
+import { Link2, Settings, Users, Trash2, X, Shield, Search, Camera, Hash, Bell, Bot, Lock, Palette, Eye } from "@/components/icons/lucide";
 import {
   canManageServerMember,
   NOTIF_LEVELS,
@@ -58,6 +58,7 @@ import {
 } from "@/hooks/community/use-notification-settings"
 import { toastApiError } from "@/lib/api/client"
 import { ServerSettingsChannels } from "./server-settings-channels"
+import { ServerSettingsAdminTheme, ServerSettingsPersonalAppearance } from "./server-settings-theme"
 import { ServerSettingsTrust } from "./server-settings-trust"
 import { useServerMyPreferences, useUpdateServerMyPreferences } from "@/hooks/community/use-server-preferences"
 import { VirtualRows } from "../messages/list/virtual-cursor-list"
@@ -69,11 +70,11 @@ function capitalize(s: string): string {
 }
 
 export function ServerSettings({
-  section, setSection, onClose, guardClose = true, serverId, serverName, serverIcon,
+  section, setSection, onClose, guardClose = true, serverId, serverName, serverIcon, serverTheme,
   isAdmin = false, isOwner = false, myRole, currentUserId,
   invitePolicy, privateChannelCreatePolicy, defaultNotificationLevel,
   notificationLevel, hasServerNotificationOverride, onSetNotificationLevel,
-  savingPolicy = false, transferPending = false, onUpdatePolicies, onTransferOwnership,
+  savingPolicy = false, savingTheme = false, transferPending = false, onUpdatePolicies, onUpdateTheme, onTransferOwnership,
   members, membersLoading, membersLoadingMore, membersHasMore, membersTotal, onLoadMoreMembers, onSearchMembers,
   membersKnown = true, membersFailed, membersRefreshing, onRetryMembers,
   onOpenProfile,
@@ -86,6 +87,7 @@ export function ServerSettings({
   serverId: string
   serverName: string
   serverIcon?: string | null
+  serverTheme?: string | null
   isAdmin?: boolean
   isOwner?: boolean
   myRole?: Role
@@ -97,12 +99,14 @@ export function ServerSettings({
   hasServerNotificationOverride?: boolean
   onSetNotificationLevel?: (level: string) => void
   savingPolicy?: boolean
+  savingTheme?: boolean
   transferPending?: boolean
   onUpdatePolicies?: (patch: {
     invitePolicy?: ServerPolicyScope
     privateChannelCreatePolicy?: ServerPolicyScope
     defaultNotificationLevel?: ServerDefaultNotificationLevel
   }) => void
+  onUpdateTheme?: (theme: string | null) => void
   onTransferOwnership?: (targetUserId: string, targetName: string) => void
   members: Member[]
   membersLoading?: boolean
@@ -134,6 +138,7 @@ export function ServerSettings({
   const isAdminSection =
     section === "overview"
     || section === "trust"
+    || section === "theme"
     || section === "channels"
     || section === "members"
     || section === "invites"
@@ -153,6 +158,7 @@ export function ServerSettings({
       ? [
           { value: "overview" as const, label: "Overview", icon: Settings, groupLabel: "Admin" },
           { value: "trust" as const, label: "Trust", icon: Shield },
+          { value: "theme" as const, label: "Theme", icon: Palette },
           { value: "members" as const, label: "Members", icon: Users },
           { value: "channels" as const, label: "Channels", icon: Hash },
           { value: "invites" as const, label: "Invites", icon: Link2 },
@@ -160,6 +166,7 @@ export function ServerSettings({
       : []),
     { value: "notifications", label: "Notifications", icon: Bell, groupLabel: "Personal" },
     { value: "bot-privacy", label: "Bot privacy", icon: Bot },
+    { value: "appearance", label: "Appearance", icon: Eye },
   ]
   const visibleTitle = nav.find((tab) => tab.value === visibleSection)?.label ?? visibleSection
   return (
@@ -205,6 +212,17 @@ export function ServerSettings({
             />
           </SettingsShellPanel>
         )}
+        {isAdmin && visibleSection === "theme" && (
+          <SettingsShellPanel value="theme">
+            <ServerSettingsAdminTheme
+              key={serverId}
+              serverName={serverName}
+              serverTheme={serverTheme}
+              saving={savingTheme}
+              onUpdateTheme={onUpdateTheme}
+            />
+          </SettingsShellPanel>
+        )}
         {isAdmin && visibleSection === "channels" && <SettingsShellPanel value="channels" fill><ServerSettingsChannels key={serverId} serverId={serverId} /></SettingsShellPanel>}
         {isAdmin && (
           <SettingsShellPanel value="members" className="h-full"><SettingsMembers members={members} myRole={actorRole} currentUserId={currentUserId} loading={membersLoading} known={membersKnown} failed={membersFailed} retrying={membersRefreshing} onRetry={onRetryMembers} loadingMore={membersLoadingMore} hasMore={membersHasMore} total={membersTotal} onLoadMore={onLoadMoreMembers} onSearch={onSearchMembers} onOpenProfile={onOpenProfile} onKickMember={onKickMember} onSetRole={onSetRole} /></SettingsShellPanel>
@@ -229,6 +247,16 @@ export function ServerSettings({
         {visibleSection === "bot-privacy" && (
           <SettingsShellPanel value="bot-privacy">
             <ServerBotPrivacyPanel key={serverId} serverId={serverId} />
+          </SettingsShellPanel>
+        )}
+        {visibleSection === "appearance" && (
+          <SettingsShellPanel value="appearance">
+            <ServerSettingsPersonalAppearance
+              key={serverId}
+              serverId={serverId}
+              serverName={serverName}
+              serverTheme={serverTheme}
+            />
           </SettingsShellPanel>
         )}
       </SettingsShell>

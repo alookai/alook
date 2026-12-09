@@ -1,0 +1,162 @@
+import React, { useState } from "react"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import userEvent from "@testing-library/user-event"
+import { screen } from "@/test/react-dom-harness"
+import { renderCommunity } from "@/test/community-owner-harness"
+import { tid } from "@/lib/community/testids"
+import { useServerSettingsEditor } from "./server-settings-editor"
+import { ServerSettings } from "./server-settings"
+import type { SettingsSection } from "./settings-types"
+
+vi.mock("@/hooks/community/use-server-panels", () => ({
+  useInvites: () => ({
+    invites: [],
+    loading: false,
+    isFetching: false,
+    data: [],
+    failed: false,
+    refreshFailed: false,
+    observed: true,
+    isCurrentRead: () => true,
+    refetch: vi.fn(),
+  }),
+}))
+
+vi.mock("@/hooks/community/use-bots", () => ({
+  useBots: () => ({ bots: [], isPending: false, isError: false, refetch: vi.fn() }),
+}))
+
+vi.mock("@/hooks/community/use-notification-settings", () => ({
+  resolveServerNotificationDisplayLevel: (level?: string) => level ?? "All messages",
+  useBotNotificationSetting: () => ({ data: { level: null }, isPending: false, isError: false }),
+  useSetBotNotificationSetting: () => ({ mutate: vi.fn(), isPending: false }),
+}))
+
+vi.mock("@/hooks/community/use-server-preferences", () => ({
+  useServerMyPreferences: () => ({
+    data: { allowBotInPrivateWithoutOwner: false, unattendedPrivateChannels: [] },
+    isLoading: false,
+    isError: false,
+    isFetching: false,
+    refetch: vi.fn(),
+  }),
+  useUpdateServerMyPreferences: () => ({ mutate: vi.fn(), isPending: false }),
+}))
+
+function SettingsHarness({
+  isAdmin,
+  initialSection,
+  serverTheme = null,
+  onUpdateTheme = vi.fn(),
+}: {
+  isAdmin: boolean
+  initialSection: SettingsSection
+  serverTheme?: string | null
+  onUpdateTheme?: (theme: string | null) => void
+}) {
+  const [section, setSection] = useState<SettingsSection>(initialSection)
+  const editor = useServerSettingsEditor({
+    serverId: "srv-theme-1",
+    name: "Shipmas HQ",
+    desc: "",
+    open: true,
+    onSave: vi.fn(),
+  })
+
+  return (
+    <ServerSettings
+      section={section}
+      setSection={setSection}
+      onClose={vi.fn()}
+      guardClose={false}
+      serverId="srv-theme-1"
+      serverName="Shipmas HQ"
+      serverTheme={serverTheme}
+      isAdmin={isAdmin}
+      isOwner={isAdmin}
+      myRole={isAdmin ? "owner" : "member"}
+      currentUserId="u-1"
+      onUpdateTheme={onUpdateTheme}
+      members={[]}
+      editor={editor}
+      captureSaveFeedback={() => () => {}}
+    />
+  )
+}
+
+describe("ServerSettings theme & personal appearance", () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
+  it("lets admins select Shipmas or reset back to Default in Admin -> Theme", async () => {
+    const user = userEvent.setup()
+    const onUpdateTheme = vi.fn()
+    renderCommunity(
+      <SettingsHarness
+        isAdmin
+        initialSection="theme"
+        serverTheme={null}
+        onUpdateTheme={onUpdateTheme}
+      />,
+    )
+
+    expect(screen.getByTestId(tid.settingsTab("theme"))).toBeInTheDocument()
+    expect(screen.getByTestId(tid.settingsTab("appearance"))).toBeInTheDocument()
+
+    const defaultOption = screen.getByRole("radio", { name: /Default/i })
+    const shipmasOption = screen.getByRole("radio", { name: /Shipmas/i })
+    expect(defaultOption).toHaveAttribute("aria-checked", "true")
+    expect(shipmasOption).toHaveAttribute("aria-checked", "false")
+
+    await user.click(shipmasOption)
+    expect(onUpdateTheme).toHaveBeenCalledWith("shipmas")
+  })
+
+  it("lets admins reset Shipmas back to null (Default)", async () => {
+    const user = userEvent.setup()
+    const onUpdateTheme = vi.fn()
+    renderCommunity(
+      <SettingsHarness
+        isAdmin
+        initialSection="theme"
+        serverTheme="shipmas"
+        onUpdateTheme={onUpdateTheme}
+      />,
+    )
+
+    const defaultOption = screen.getByRole("radio", { name: /Default/i })
+    const shipmasOption = screen.getByRole("radio", { name: /Shipmas/i })
+    expect(shipmasOption).toHaveAttribute("aria-checked", "true")
+
+    await user.click(defaultOption)
+    expect(onUpdateTheme).toHaveBeenCalledWith(null)
+  })
+
+  it("hides Admin Theme from non-admin members and lets them opt out per server under Personal -> Appearance", async () => {
+    const user = userEvent.setup()
+    renderCommunity(
+      <SettingsHarness
+        isAdmin={false}
+        initialSection="appearance"
+        serverTheme="shipmas"
+      />,
+    )
+
+    expect(screen.queryByTestId(tid.settingsTab("theme"))).toBeNull()
+    expect(screen.getByTestId(tid.settingsTab("appearance"))).toBeInTheDocument()
+
+    const toggle = screen.getByRole("switch", { name: /Show this server's custom theme/i })
+    expect(toggle).toHaveAttribute("aria-checked", "true")
+    expect(screen.getByText(/uses the Shipmas theme/i)).toBeInTheDocument()
+
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute("aria-checked", "false")
+    expect(window.localStorage.getItem("alook-server-theme-opt-outs")).toBe(JSON.stringify({ "srv-theme-1": true }))
+    expect(screen.getByText(/Custom theme hidden for you/i)).toBeInTheDocument()
+
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute("aria-checked", "true")
+    expect(window.localStorage.getItem("alook-server-theme-opt-outs")).toBeNull()
+  })
+})

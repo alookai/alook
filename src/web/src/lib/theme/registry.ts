@@ -64,7 +64,7 @@ export const THEME_PACKS: readonly ThemePackDefinition[] = [
   {
     id: "shipmas",
     label: "Shipmas",
-    description: "Warm late-night broadcast studio aesthetic inspired by merryshipmas.com: obsidian walnut, cream ink, seafoam teal, vermilion & brushed gold.",
+    description: "Warm obsidian palette with glowing vintage fairy lights, cream ink, brushed gold, and playful holiday Easter eggs.",
     supportedModes: ["dark"],
     defaultMode: "dark",
     startupBackground: {

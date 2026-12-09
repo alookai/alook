@@ -1,11 +1,13 @@
 export type SettingsSection =
   | "overview"
   | "trust"
+  | "theme"
   | "channels"
   | "members"
   | "invites"
   | "notifications"
   | "bot-privacy"
+  | "appearance"
 
 export function serverNotificationActorDescription({
   serverName,
