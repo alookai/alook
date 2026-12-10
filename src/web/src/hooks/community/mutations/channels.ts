@@ -16,7 +16,7 @@ import {
 import { communityKeys } from "@/lib/query-keys"
 import { isAbortError } from "@/lib/errors"
 import type { ChannelRow, CategoryRow } from "@/lib/community-db/schema"
-import { UNCATEGORIZED_CATEGORY_ID, CommunityChannelResourceSchema, CommunityCategoryResourceSchema, type CommunityCategoryResource, type CommunityChannelResource, type ChannelCategoryMove, type ChannelPostingPolicy, type ChannelType } from "@alook/shared"
+import { UNCATEGORIZED_CATEGORY_ID, CommunityChannelResourceSchema, CommunityCategoryResourceSchema, type CommunityCategoryResource, type CommunityChannelResource, type ChannelBotAccessPolicy, type ChannelCategoryMove, type ChannelPostingPolicy, type ChannelType } from "@alook/shared"
 
 // Prefix marks an optimistic row so every consumer can tell it from a real
 // `ch_…` id without a separate flag, and guarantees it never collides with one.
@@ -40,6 +40,7 @@ export type CreateChannelArgs = {
   categoryId: string | null
   name: string
   type: ChannelType
+  botAccessPolicy?: ChannelBotAccessPolicy
 }
 export type CreateChannelResult = { channel: CommunityChannelResource }
 
@@ -95,10 +96,21 @@ export function useCreateChannel() {
         const position = Math.max(-1, ...rows.map((row) => row.position)) + 1
         pending = { id, serverId: args.serverId, categoryId, name: args.name.trim(), type: args.type, topic: "", createdAt: new Date().toISOString(), messageCount: 0,
           parentChannelId: null, parentMessageId: null, creatorId: db.accountId,
+          ...(args.botAccessPolicy !== undefined ? { botAccessPolicy: args.botAccessPolicy } : {}),
           position, archived: false, muted: false, tags: [], pending: true, lastMessageAt: null }
         db.collections.channels.insert(pending)
       }, async (proof, options) => {
-        const result = await apiFetch<CreateChannelResult>("/api/community/channels", { method: "POST", body: JSON.stringify({ type: args.type, serverId: args.serverId, categoryId, name: args.name }), ...options })
+        const result = await apiFetch<CreateChannelResult>("/api/community/channels", {
+          method: "POST",
+          body: JSON.stringify({
+            type: args.type,
+            serverId: args.serverId,
+            categoryId,
+            name: args.name,
+            ...(args.botAccessPolicy !== undefined ? { botAccessPolicy: args.botAccessPolicy } : {}),
+          }),
+          ...options,
+        })
         origin.assert(proof.token)
         const channel = CommunityChannelResourceSchema.parse(result.channel)
         if (channel.serverId !== args.serverId || channel.type !== args.type || channel.categoryId !== categoryId) throw new Error("Created channel scope mismatch")
@@ -115,8 +127,14 @@ export type RenameChannelArgs = {
   channelId: string
   name?: string
   postingPolicy?: ChannelPostingPolicy
+  botAccessPolicy?: ChannelBotAccessPolicy
 }
-export type RenameChannelResult = { id: string; name: string; postingPolicy?: ChannelPostingPolicy }
+export type RenameChannelResult = {
+  id: string
+  name: string
+  postingPolicy?: ChannelPostingPolicy
+  botAccessPolicy?: ChannelBotAccessPolicy
+}
 
 export function useRenameChannel() {
   const origin = useCommunityMutationOrigin()
@@ -140,6 +158,7 @@ export function useRenameChannel() {
       const payload: Record<string, unknown> = {}
       if (args.name !== undefined) payload.name = args.name
       if (args.postingPolicy !== undefined) payload.postingPolicy = args.postingPolicy
+      if (args.botAccessPolicy !== undefined) payload.botAccessPolicy = args.botAccessPolicy
       const persist = async () => {
         try {
           const result = await apiFetch<RenameChannelResult>(`/api/community/channels/${args.channelId}`, {
@@ -157,6 +176,7 @@ export function useRenameChannel() {
                 ...row,
                 ...(result.name !== undefined ? { name: result.name } : {}),
                 ...(result.postingPolicy !== undefined ? { postingPolicy: result.postingPolicy } : {}),
+                ...(result.botAccessPolicy !== undefined ? { botAccessPolicy: result.botAccessPolicy } : {}),
               }),
               { token, signal: undefined },
             ),
@@ -173,6 +193,7 @@ export function useRenameChannel() {
       transaction.mutate(() => registry!.collections.channels.update(args.channelId, (row) => {
         if (args.name !== undefined) row.name = args.name.trim()
         if (args.postingPolicy !== undefined) row.postingPolicy = args.postingPolicy
+        if (args.botAccessPolicy !== undefined) row.botAccessPolicy = args.botAccessPolicy
       }))
       if (transaction.mutations.length === 0) return persist()
       try {
@@ -183,7 +204,13 @@ export function useRenameChannel() {
       }
       return result!
     },
-    onSettled: (_data, error, args) => settleTree(origin, queryClient, args, error),
+    onSettled: (_data, error, args) => {
+      settleTree(origin, queryClient, args, error)
+      if (!isAbortError(error) && origin.registry?.runtime.lifecycle.get().active && args.botAccessPolicy !== undefined) {
+        void queryClient.invalidateQueries({ queryKey: communityKeys.channelMembers(args.channelId, "access"), exact: false })
+        void queryClient.invalidateQueries({ queryKey: communityKeys.channelAddableMembers(args.channelId), exact: false })
+      }
+    },
   })
 }
 

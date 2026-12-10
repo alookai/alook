@@ -19,7 +19,7 @@ export type CommunityUserCore = {
   [Field in "name" | "discriminator" | "avatar" | "avatarVersion"]: NonNullable<CommunityResourceProfile[Field]>
 }
 
-export type Member = CommunityUserCore & Pick<CommunityProfile, "statusEmoji" | "statusText" | "kind"> & Pick<CommunityMemberRelation, "userId"> & Partial<Pick<CommunityMemberRelation, "isCreator">> & {
+export type Member = CommunityUserCore & Pick<CommunityProfile, "statusEmoji" | "statusText" | "kind" | "ownedByViewer"> & Pick<CommunityMemberRelation, "userId"> & Partial<Pick<CommunityMemberRelation, "isCreator">> & {
   id: string
   status: Presence
   sub: string

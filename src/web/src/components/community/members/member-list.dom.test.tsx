@@ -3,6 +3,7 @@ import { act, render } from "@/test/react-dom-harness"
 import { CommunityTestProvider } from "@/test/community-owner-fixture"
 import { createCommunityQueryOwner } from "@/test/community-query-owner"
 import { CurrentUserProvider } from "@/contexts/community/current-user"
+import { tid } from "@/lib/community/testids"
 import type { Member } from "@/lib/community/models/people"
 import { MemberList } from "./member-list"
 
@@ -105,6 +106,109 @@ describe("MemberList deferred scroll-element attachment", () => {
     } finally {
       view?.unmount()
       globalThis.ResizeObserver = OriginalResizeObserver
+    }
+  })
+
+  it("renders restricted public channel bot access summary, Add bot action, and owner/admin Remove bot controls", async () => {
+    const { client, registry } = await createCommunityQueryOwner("viewer", {
+      defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } },
+    })
+    const onAddBot = vi.fn()
+    const onRemoveBot = vi.fn().mockResolvedValue(undefined)
+    const members: Member[] = [
+      {
+        id: "u-owner",
+        userId: "u-owner",
+        name: "Owner",
+        discriminator: "0001",
+        avatar: "O",
+        avatarVersion: 1,
+        role: "owner",
+        status: "online",
+        sub: "",
+        source: "admin",
+      },
+      {
+        id: "b-own",
+        userId: "b-own",
+        name: "MyBot",
+        discriminator: "1001",
+        avatar: "M",
+        avatarVersion: 1,
+        role: "member",
+        status: "online",
+        sub: "",
+        kind: "bot",
+        source: "explicit",
+        ownedByViewer: true,
+      },
+      {
+        id: "b-other",
+        userId: "b-other",
+        name: "OtherBot",
+        discriminator: "1002",
+        avatar: "B",
+        avatarVersion: 1,
+        role: "member",
+        status: "online",
+        sub: "",
+        kind: "bot",
+        source: "explicit",
+      },
+    ]
+
+    const view = render(
+      <CommunityTestProvider client={client} registry={registry} retainOwner>
+        <CurrentUserProvider initialUser={VIEWER_USER}>
+          <MemberList
+            scopeId="srv-bot-access"
+            members={members}
+            myRole="member"
+            currentUserId="viewer"
+            botAccess={{
+              policy: "members_can_add",
+              actionable: true,
+              unitLabel: "alerts",
+              canAddBot: true,
+              viewerIsAdmin: false,
+              onAddBot,
+              onRemoveBot,
+            }}
+          />
+        </CurrentUserProvider>
+      </CommunityTestProvider>,
+    )
+    try {
+      const summary = view.container.querySelector(`[data-testid="${tid.channelMembersBotAccessSummary}"]`)
+      expect(summary?.textContent).toContain("Bots (2)")
+      expect(summary?.textContent).toContain("Members can add their own bots.")
+
+      const addBotBtn = view.container.querySelector(`[data-testid="${tid.channelMembersAddBotButton}"]`) as HTMLButtonElement
+      expect(addBotBtn).not.toBeNull()
+      await act(async () => {
+        addBotBtn.click()
+      })
+      expect(onAddBot).toHaveBeenCalledTimes(1)
+
+      // Regular member sees remove button only for their own bot, not another user's bot.
+      const removeOwnBtn = view.container.querySelector(`[data-testid="${tid.channelMembersRemoveBotButton("b-own")}"]`) as HTMLButtonElement
+      const removeOtherBtn = view.container.querySelector(`[data-testid="${tid.channelMembersRemoveBotButton("b-other")}"]`)
+      expect(removeOwnBtn).not.toBeNull()
+      expect(removeOtherBtn).toBeNull()
+
+      await act(async () => {
+        removeOwnBtn.click()
+      })
+      const confirmBtn = Array.from(document.body.querySelectorAll("button")).find(
+        (btn) => btn.textContent?.trim() === "Remove",
+      ) as HTMLButtonElement | undefined
+      expect(confirmBtn).toBeDefined()
+      await act(async () => {
+        confirmBtn!.click()
+      })
+      expect(onRemoveBot).toHaveBeenCalledWith("b-own", expect.anything())
+    } finally {
+      view.unmount()
     }
   })
 })

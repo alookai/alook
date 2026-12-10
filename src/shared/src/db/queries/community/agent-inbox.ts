@@ -34,6 +34,8 @@ import {
 } from "../../../community/forward";
 import { formatHandle } from "../../../lib/discriminator";
 import {
+  CHANNEL_COLUMNS,
+  channelActiveParticipantSql,
   listVisibleTopLevelChannelsForUser,
   type VisibleTopLevelChannel,
 } from "./channel";
@@ -579,7 +581,7 @@ export async function listAccessVisibleAnchorScopeForUser(
   userId: string,
 ): Promise<AccessVisibleAnchorScope> {
   const [topLevelServerChannels, dmAndGroupChannels] = await Promise.all([
-    listVisibleTopLevelChannelsForUser(db, userId),
+    listVisibleTopLevelChannelsForUser(db, userId, { enforceBotAccessPolicy: true }),
     listReadableDmAndGroupAnchorChannelsForUser(db, userId),
   ]);
   const anchorChannelIds = [
@@ -767,7 +769,7 @@ export async function listUnreadMessagesForAgent(
       .leftJoin(
         communityChannelMember,
         and(
-          eq(communityChannelMember.channelId, communityChannel.id),
+          sql`${communityChannelMember.channelId} = coalesce(${communityChannel.parentChannelId}, ${communityChannel.id})`,
           eq(communityChannelMember.userId, botUserId),
           eq(communityChannelMember.relation, "access")
         )
@@ -845,7 +847,7 @@ export async function hasDeliverableUnreadForAgentScope(
     .leftJoin(
       communityChannelMember,
       and(
-        eq(communityChannelMember.channelId, communityMessage.channelId),
+        sql`${communityChannelMember.channelId} = coalesce(${communityChannel.parentChannelId}, ${communityChannel.id})`,
         eq(communityChannelMember.userId, botUserId),
         eq(communityChannelMember.relation, "access")
       )
@@ -862,6 +864,7 @@ export async function hasDeliverableUnreadForAgentScope(
         eq(communityMessage.channelId, channelId),
         ne(communityMessage.authorId, botUserId),
         gt(communityMessage.seq, seen),
+        channelActiveParticipantSql(botUserId, CHANNEL_COLUMNS, { userIsBot: true }),
         channelJoinBaselineGuard,
         ...(level === "mentions" ? [hasAttentionSql(botUserId, communityMessage.id)] : []),
       )
@@ -915,7 +918,7 @@ export async function getInboxSnapshotForAgent(
       .leftJoin(
         communityChannelMember,
         and(
-          eq(communityChannelMember.channelId, communityChannel.id),
+          sql`${communityChannelMember.channelId} = coalesce(${communityChannel.parentChannelId}, ${communityChannel.id})`,
           eq(communityChannelMember.userId, botUserId),
           eq(communityChannelMember.relation, "access")
         )
@@ -1063,7 +1066,7 @@ export async function getLatestUnreadMessageForAgent(
       .leftJoin(
         communityChannelMember,
         and(
-          eq(communityChannelMember.channelId, communityChannel.id),
+          sql`${communityChannelMember.channelId} = coalesce(${communityChannel.parentChannelId}, ${communityChannel.id})`,
           eq(communityChannelMember.userId, botUserId),
           eq(communityChannelMember.relation, "access")
         )

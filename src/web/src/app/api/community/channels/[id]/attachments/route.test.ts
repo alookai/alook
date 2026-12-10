@@ -61,6 +61,14 @@ vi.mock("@alook/shared", async () => {
       communityChannel: {
         resolveChannelByNameForMember: (...a: unknown[]) => mockResolveChannelByNameForMember(...a),
         getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a),
+        resolveChannelAccessContext: vi.fn(async (_db: unknown, channelId: string) => ({
+          channel: { id: channelId, serverId: "srv_1", type: "text", parentChannelId: null, botAccessPolicy: "all" },
+          anchor: { id: channelId, serverId: "srv_1", type: "text", parentChannelId: null, botAccessPolicy: "all" },
+          role: "member",
+          isPrivate: false,
+          isChannelMember: false,
+          isCreator: false,
+        })),
       },
       communityDm: {
         getDM: (...a: unknown[]) => mockGetDM(...a),

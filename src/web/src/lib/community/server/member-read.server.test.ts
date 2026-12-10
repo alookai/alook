@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({ access: vi.fn(), channel: vi.fn(), participants: vi.fn(), audience: vi.fn(), users: vi.fn(), usersInternal: vi.fn(), groupMembers: vi.fn(), serverMembers: vi.fn(), userProfiles: vi.fn(), resolve: vi.fn() }))
 vi.mock("./permissions.server", () => ({ requireMessageSurfaceAccess: mocks.access }))
 vi.mock("@alook/shared", async (original) => ({ ...await original<typeof import("@alook/shared")>(), queries: {
-  communityChannel: { getChannelForMember: mocks.channel, listChannelMemberUserIds: mocks.audience },
+  communityChannel: { getChannelForMember: mocks.channel, listChannelMemberUserIds: mocks.audience, getChannelScopeDescriptor: vi.fn(async () => null) },
   communityGroupDm: { listGroupDmMembersWithMeta: mocks.groupMembers },
   communityThread: { listThreadParticipants: mocks.participants },
   user: { getUsersByIds: mocks.users, getUsersByIdsInternal: mocks.usersInternal },

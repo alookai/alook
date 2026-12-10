@@ -40,6 +40,14 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
     getChannelType: (...args: unknown[]) => mockGetChannelType(...args),
     getChannel: (...args: unknown[]) => mockGetChannel(...args),
     getThreadChannelByParentMessage: (...args: unknown[]) => mockGetThreadChannelByParentMessage(...args),
+    resolveChannelAccessContext: vi.fn(async (_db: unknown, channelId: string) => ({
+      channel: { id: channelId, serverId: "srv_1", type: "text", parentChannelId: null, botAccessPolicy: "all" },
+      anchor: { id: channelId, serverId: "srv_1", type: "text", parentChannelId: null, botAccessPolicy: "all" },
+      role: "member",
+      isPrivate: false,
+      isChannelMember: false,
+      isCreator: false,
+    })),
   },
   communityMessageMark: {
     listOtherBotMarks: (...args: unknown[]) => mockOtherBotMarks(...args),

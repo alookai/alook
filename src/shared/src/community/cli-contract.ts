@@ -648,7 +648,13 @@ export interface ChannelGroup {
  * (the wire shape is already here).
  */
 export type ChannelMemberResult =
-  | { visibility: "public"; hint: string }
+  | {
+      visibility: "public";
+      hint: string;
+      botAccessPolicy?: "all" | "members_can_add" | "admins_only";
+      members?: ServerMember[];
+      hasMore?: boolean;
+    }
   | { visibility: "private"; members: ServerMember[]; cursor?: string; hasMore: boolean };
 
 export type LeaveChannelResult = {

@@ -5,6 +5,7 @@ import { getPrimaryDb } from "@/lib/db"
 import { communityActorPolicy, requireBot, type CommunityActor } from "@/lib/middleware/community-actor"
 import { resolveTargetForMember, resolveErrorResponse } from "@/lib/community/server/resolve-ref.server"
 import {
+  requireBotChannelParticipation,
   requireChannelMember,
   requireDMCommunicationAccess,
 } from "@/lib/community/server/permissions.server"
@@ -63,6 +64,12 @@ async function handleBotAttachmentUpload(
       } else {
         const gate = await requireChannelMember(db, resolved.channelId, botUserId)
         if (!gate.ok) return NextResponse.json({ error: gate.error }, { status: gate.status })
+        const participation = await requireBotChannelParticipation(db, resolved.channelId, botUserId, {
+          actorIsBot: true,
+        })
+        if (!participation.ok) {
+          return NextResponse.json({ error: participation.error }, { status: participation.status })
+        }
       }
     }
 

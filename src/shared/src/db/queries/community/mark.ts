@@ -2,7 +2,7 @@ import { eq, ne, or, isNull, isNotNull, and, count, inArray, desc, asc, sql } fr
 import { communityMessageMark, communityMessage, communityChannel } from "../../community-schema";
 import { user } from "../../schema";
 import type { Database } from "../..";
-import { channelReadableSql } from "./channel";
+import { channelActiveParticipantSql, channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
 import { formatHandle } from "../../../lib/discriminator";
 import type { OtherBotMark } from "../../../community/cli-contract";
@@ -387,7 +387,7 @@ export async function listOtherBotMarks(
         eq(user.isBot, true),
         isNull(user.deletedAt),
         channelReadableSql(viewerId, channel),
-        channelReadableSql(user.id, channel),
+        channelActiveParticipantSql(user.id, channel, { userIsBot: true }),
         or(ne(communityChannel.type, "dm"), dmPeerReadableSql(db, viewerId, communityChannel.id)),
       )).orderBy(asc(user.id));
     for (const row of rows) {

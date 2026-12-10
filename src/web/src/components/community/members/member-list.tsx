@@ -8,7 +8,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import { elementScroll, useVirtualizer, type Rect, type Virtualizer } from "@tanstack/react-virtual"
-import { Shield, UserMinus, Search, UserPlus, LogOut } from "@/components/icons/lucide";
+import { Bot, Shield, UserMinus, Search, UserPlus, LogOut } from "@/components/icons/lucide";
 import {
   ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
   ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent,
@@ -27,7 +27,7 @@ import { hasStatus } from "../social/status-presets"
 import { tid } from "@/lib/community/testids"
 import type { Member } from "@/lib/community/models/people"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import type { MemberManageContext } from "@/components/community/members/member-management-types"
+import type { MemberBotAccessContext, MemberManageContext } from "@/components/community/members/member-management-types"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
 import {
   canManageServer,
@@ -41,7 +41,7 @@ import {
 import { MemberIdentityRow } from "./member-identity-row"
 import { VirtualRows } from "../messages/list/virtual-cursor-list"
 
-type ManageConfirm = { kind: "leave" | "remove"; memberId: string }
+type ManageConfirm = { kind: "leave" | "remove" | "remove-bot"; memberId: string }
 
 const SETTABLE_ROLES: Role[] = ["admin", "member"]
 
@@ -127,13 +127,20 @@ function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
-function groupMembers(members: Member[]): { label: string; list: Member[] }[] {
-  const owner = members.filter((m) => isServerOwner(m.role))
-  const admin = members.filter((m) => m.role === ROLES.ADMIN)
-  const rest = members.filter((m) => m.role === ROLES.MEMBER)
+function isChannelBotRow(member: Member): boolean {
+  return member.kind === "bot" || member.source === "explicit"
+}
+
+function groupMembers(members: Member[], separateBots = false): { label: string; list: Member[] }[] {
+  const bots = separateBots ? members.filter(isChannelBotRow) : []
+  const humans = separateBots ? members.filter((m) => !isChannelBotRow(m)) : members
+  const owner = humans.filter((m) => isServerOwner(m.role))
+  const admin = humans.filter((m) => m.role === ROLES.ADMIN)
+  const rest = humans.filter((m) => m.role === ROLES.MEMBER)
   const online = rest.filter((m) => isPresenceOnline(m.status))
   const offline = rest.filter((m) => isPresenceOffline(m.status))
   return [
+    { label: "Bots", list: bots },
     { label: "Owner", list: owner },
     { label: "Admin", list: admin },
     { label: "Online", list: online },
@@ -157,9 +164,9 @@ export function computeDuplicateNames(members: Member[]): Set<string> {
   return dupes
 }
 
-function flattenGroups(members: Member[]): MemberListFlatItem[] {
+function flattenGroups(members: Member[], separateBots = false): MemberListFlatItem[] {
   const items: MemberListFlatItem[] = []
-  for (const group of groupMembers(members)) {
+  for (const group of groupMembers(members, separateBots)) {
     items.push({
       kind: "header",
       label: group.label,
@@ -183,6 +190,7 @@ export function MemberList({
   onSearch,
   onAddMember,
   manageContext,
+  botAccess,
   myRole,
   currentUserId,
   onOpenProfile,
@@ -212,6 +220,7 @@ export function MemberList({
   // other explicit members (creator only), instead of the server-scoped
   // Role/Kick menu. Presence of this prop switches the row menu.
   manageContext?: MemberManageContext
+  botAccess?: MemberBotAccessContext
   myRole?: Role
   currentUserId?: string
   onOpenProfile?: OpenProfile
@@ -230,7 +239,7 @@ export function MemberList({
   const setQuery = (query: string) => ui.setState((state) => ({ ...state, query }))
   const kickTarget = members.find((member) => member.id === kickTargetId)
   const manageTarget = members.find((member) => member.id === manageConfirm?.memberId)
-  type Intent = { kind: "kick" | "leave" | "remove"; memberId: string; userId: string; work: (id: string, assert?: ActiveViewGuard) => Promise<unknown> | void; assert: ReturnType<typeof source.capture> }
+  type Intent = { kind: "kick" | "leave" | "remove" | "remove-bot"; memberId: string; userId: string; work: (id: string, assert?: ActiveViewGuard) => Promise<unknown> | void; assert: ReturnType<typeof source.capture> }
   const command = useMutation({
     mutationKey: commandKey,
     gcTime: 0,
@@ -260,7 +269,8 @@ export function MemberList({
     onSearch(query)
   }, [query, onSearch, source.signal, source])
 
-  const items = useMemo(() => flattenGroups(members), [members])
+  const items = useMemo(() => flattenGroups(members, Boolean(botAccess)), [botAccess, members])
+  const addedBotCount = useMemo(() => (botAccess ? members.filter(isChannelBotRow).length : 0), [botAccess, members])
   const duplicateNames = useMemo(() => computeDuplicateNames(members), [members])
   const scrollRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
@@ -321,23 +331,33 @@ export function MemberList({
           title={
             manageConfirm.kind === "leave"
               ? `Leave /${manageContext?.unitLabel ?? ""}?`
-              : `Remove ${manageTarget?.name ?? "this member"}?`
+              : manageConfirm.kind === "remove-bot"
+                ? `Remove ${manageTarget?.name ?? "this bot"} from /${botAccess?.unitLabel ?? ""}?`
+                : `Remove ${manageTarget?.name ?? "this member"}?`
           }
           description={
-            manageContext?.unitKind === "thread"
-              ? manageConfirm.kind === "leave"
-                ? "You'll stop getting notified about new replies. You can still read this thread or reply anytime."
-                : "They'll stop getting notified about new replies, but can still read this thread."
-              : manageConfirm.kind === "leave"
-                ? "You'll lose access until you're added back."
-                : "They'll lose access until they're added back."
+            manageConfirm.kind === "remove-bot"
+              ? "This bot will become read-only in this channel and stop following it."
+              : manageContext?.unitKind === "thread"
+                ? manageConfirm.kind === "leave"
+                  ? "You'll stop getting notified about new replies. You can still read this thread or reply anytime."
+                  : "They'll stop getting notified about new replies, but can still read this thread."
+                : manageConfirm.kind === "leave"
+                  ? "You'll lose access until you're added back."
+                  : "They'll lose access until they're added back."
           }
           confirmLabel={manageConfirm.kind === "leave" ? "Leave" : "Remove"}
           loadingLabel={manageConfirm.kind === "leave" ? "Leaving…" : "Removing…"}
           loading={actioning}
           confirmVariant="destructive"
           onConfirm={() => {
-            if (!manageContext || manageContext.actionable === false || !manageTarget || pending()) return
+            if (!manageTarget || pending()) return
+            if (manageConfirm.kind === "remove-bot") {
+              if (!botAccess || botAccess.actionable === false) return
+              command.mutate({ kind: "remove-bot", memberId: manageTarget.id, userId: manageTarget.userId, work: botAccess.onRemoveBot, assert: source.capture() })
+              return
+            }
+            if (!manageContext || manageContext.actionable === false) return
             const work = manageConfirm.kind === "leave" ? manageContext.onLeave : manageContext.onRemove
             command.mutate({ kind: manageConfirm.kind, memberId: manageTarget.id, userId: manageTarget.userId, work, assert: source.capture() })
           }}
@@ -375,6 +395,37 @@ export function MemberList({
             )}
           </div>
         )}
+        {botAccess && (
+          <div
+            data-testid={tid.channelMembersBotAccessSummary}
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/30 px-4 py-2.5"
+          >
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                <Bot className="size-3.5 shrink-0 text-muted-foreground" />
+                <span>Bots ({addedBotCount})</span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {botAccess.policy === "admins_only"
+                  ? "Admins only can add bots."
+                  : "Members can add their own bots."}
+              </p>
+            </div>
+            {botAccess.canAddBot && botAccess.onAddBot && (
+              <Button
+                variant="outline"
+                size="xs"
+                type="button"
+                data-testid={tid.channelMembersAddBotButton}
+                disabled={botAccess.actionable === false}
+                onClick={botAccess.onAddBot}
+              >
+                <UserPlus className="size-3" />
+                Add bot
+              </Button>
+            )}
+          </div>
+        )}
         <ScrollArea className="min-h-0 flex-1" viewportClassName="scroll-fade-y scroll-fade-4" viewportRef={scrollRef}>
           <div className="px-4">
             <VirtualRows
@@ -397,6 +448,7 @@ export function MemberList({
                   onKick={onKick ? (mem) => setKickTargetId(mem.id) : undefined}
                   onRequestManage={(kind, mem) => setManageConfirm({ kind, memberId: mem.id })}
                   manageContext={manageContext}
+                  botAccess={botAccess}
                 />
               )}
             />
@@ -455,6 +507,7 @@ function MemberRow({
   onKick,
   onRequestManage,
   manageContext,
+  botAccess,
 }: {
   mem: Member
   canManage: boolean
@@ -470,11 +523,50 @@ function MemberRow({
   // Opens the server-kick confirm — receives the member so the caller can key
   // the DELETE on the member row id (not the display name).
   onKick?: (mem: Member) => void
-  // Opens the Leave/Remove confirm for a private channel/post/thread row.
-  onRequestManage: (kind: "leave" | "remove", mem: Member) => void
+  // Opens the Leave/Remove confirm for a private channel/post/thread row or restricted public bot row.
+  onRequestManage: (kind: "leave" | "remove" | "remove-bot", mem: Member) => void
   manageContext?: MemberManageContext
+  botAccess?: MemberBotAccessContext
 }) {
-  const button = (
+  const isRemovableChannelBot = Boolean(
+    botAccess
+    && botAccess.actionable !== false
+    && isChannelBotRow(mem)
+    && (botAccess.viewerIsAdmin || mem.ownedByViewer === true),
+  )
+  const button = isRemovableChannelBot ? (
+    <div className="flex w-full items-center gap-1 rounded-md hover:bg-accent">
+      <button
+        data-testid={tid.memberRow(mem.userId)}
+        onClick={(e) => onOpenProfile?.(mem.name, e, undefined, mem.userId)}
+        className="flex min-w-0 flex-1 items-center gap-3 px-2 py-2 text-left select-none"
+      >
+        <MemberIdentityRow
+          name={mem.name}
+          discriminator={showDiscriminator ? mem.discriminator : undefined}
+          avatarLabel={mem.avatar}
+          avatarSeed={mem.userId}
+          presence={mem.status}
+          dim={isPresenceOffline(mem.status)}
+          secondary={hasStatus(mem.statusEmoji, mem.statusText) ? `${mem.statusEmoji} ${mem.statusText}` : (mem.sub || undefined)}
+        />
+        {mem.kind === "bot" && (
+          <Badge variant="secondary" className="h-4.5 px-1.5 py-0 text-muted-foreground">Bot</Badge>
+        )}
+      </button>
+      <IconButton
+        variant="ghost"
+        size="icon-xs"
+        type="button"
+        data-testid={tid.channelMembersRemoveBotButton(mem.userId)}
+        tooltip="Remove bot from channel"
+        onClick={() => onRequestManage("remove-bot", mem)}
+        className="mr-1 shrink-0 text-muted-foreground hover:text-destructive"
+      >
+        <UserMinus className="size-3.5" />
+      </IconButton>
+    </div>
+  ) : (
     <button
       data-testid={tid.memberRow(mem.userId)}
       onClick={(e) => onOpenProfile?.(mem.name, e, undefined, mem.userId)}

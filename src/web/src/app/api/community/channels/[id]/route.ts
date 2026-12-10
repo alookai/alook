@@ -8,6 +8,7 @@ import {
   queries,
   canManageServer,
   evaluateChannelCapability,
+  isChannelBotAccessPolicy,
   isChannelPostingPolicy,
   isForum,
   isGroupDm,
@@ -15,8 +16,10 @@ import {
   isUniqueConstraintError,
   MAX_CHANNEL_NAME_LENGTH,
   MAX_CHANNEL_TOPIC_LENGTH,
+  normalizeChannelBotAccessPolicy,
   WS_EVENTS,
   slugify,
+  type ChannelBotAccessPolicy,
   type ChannelPostingPolicy,
 } from "@alook/shared"
 import { broadcastDeliveriesSafe, fanOutToChannel, fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
@@ -63,6 +66,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     topic?: string
     categoryId?: string | null
     postingPolicy?: unknown
+    botAccessPolicy?: unknown
   }>(req)
   if (bodyErr) return bodyErr
 
@@ -71,6 +75,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     topic?: string
     categoryId?: string | null
     postingPolicy?: ChannelPostingPolicy
+    botAccessPolicy?: ChannelBotAccessPolicy
   } = {}
   if (body.name !== undefined) {
     if (isGroup) {
@@ -138,11 +143,33 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     if (!canManagePolicy) return writeError("admin permission required", 403)
     changes.postingPolicy = body.postingPolicy
   }
+  if (body.botAccessPolicy !== undefined) {
+    if (isGroup || isThread(channel.type) || !channel.serverId || channel.parentChannelId || access.value.isPrivate) {
+      return writeError("botAccessPolicy is only supported on top-level public server channels", 400)
+    }
+    if (!isChannelBotAccessPolicy(body.botAccessPolicy)) {
+      return writeError("botAccessPolicy must be 'all', 'members_can_add', or 'admins_only'", 400)
+    }
+    const canManageBotPolicy = evaluateChannelCapability(
+      { userId: ctx.userId, role: access.value.member.role },
+      "channel.manage_bot_access_policy",
+      {
+        isPrivate: access.value.isPrivate,
+        isCreator: access.value.isCreator,
+        isChannelMember: true,
+        isTopLevel: !channel.parentChannelId,
+        botAccessPolicy: channel.botAccessPolicy,
+      },
+    )
+    if (!canManageBotPolicy) return writeError("admin permission required", 403)
+    changes.botAccessPolicy = body.botAccessPolicy
+  }
 
   if (Object.keys(changes).length === 0) {
     return writeError("no changes provided", 400)
   }
 
+  const previousBotAccessPolicy = normalizeChannelBotAccessPolicy(channel.botAccessPolicy)
   let updated
   try {
     updated = await queries.communityChannel.updateChannel(db, channelId, changes)
@@ -153,6 +180,19 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
     throw err
   }
   if (!updated) return writeError("channel not found", 404)
+
+  const policyTransition =
+    changes.botAccessPolicy !== undefined
+    && previousBotAccessPolicy !== changes.botAccessPolicy
+    && channel.serverId
+      ? await queries.communityChannel.transitionChannelBotAccessPolicy(db, {
+          channelId,
+          serverId: channel.serverId,
+          actorUserId: ctx.userId,
+          fromPolicy: previousBotAccessPolicy,
+          toPolicy: changes.botAccessPolicy,
+        })
+      : null
 
   if (isGroup && changes.name !== undefined) {
     await postGroupDmSystemMessage(db, {
@@ -193,6 +233,21 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
       channelId,
       changes: broadcastChanges,
     })
+    if (policyTransition && policyTransition.removedFollows.length > 0) {
+      const updatedAt = new Date().toISOString()
+      await Promise.all(
+        policyTransition.removedFollows.map((follow) =>
+          fanOutToServerMembers(channel.serverId!, {
+            type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+            channelId: follow.channelId,
+            serverId: follow.serverId,
+            botId: follow.botId,
+            state: "unfollowed",
+            updatedAt,
+          }),
+        ),
+      )
+    }
   }
 
   return writeJSON(updated)

@@ -41,6 +41,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
         name?: unknown
         categoryId?: unknown
         topic?: unknown
+        botAccessPolicy?: unknown
         memberIds?: unknown
         userId?: unknown
         messageId?: unknown
@@ -69,6 +70,7 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
             type: body.type,
             categoryId: body.categoryId,
             topic: body.topic,
+            botAccessPolicy: body.botAccessPolicy,
             memberIds: body.memberIds,
           })
           if (!result.ok) return writeError(result.error, result.status)

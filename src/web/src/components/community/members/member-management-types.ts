@@ -3,7 +3,18 @@
 // non-creator) / Remove (viewer is the unit creator, on other explicit members)
 // instead of the server-scoped Role/Kick menu. Remove is CREATOR-ONLY on every
 // unit (admins have no content privilege). The creator's own row is locked.
+import type { ChannelBotAccessPolicy } from "@alook/shared"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
+
+export type MemberBotAccessContext = {
+  policy: Exclude<ChannelBotAccessPolicy, "all">
+  actionable?: boolean
+  unitLabel?: string
+  canAddBot: boolean
+  viewerIsAdmin: boolean
+  onAddBot?: () => void
+  onRemoveBot: (userId: string, assert?: ActiveViewGuard) => Promise<unknown> | void
+}
 
 export type MemberManageContext = {
   actionable?: boolean

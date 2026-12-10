@@ -12,7 +12,7 @@ import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Button } from "@/components/ui/button"
 import { formatRelativeTime } from "@/lib/community/format-time"
-import type { MemberManageContext } from "@/components/community/members/member-management-types"
+import type { MemberBotAccessContext, MemberManageContext } from "@/components/community/members/member-management-types"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { RightPanel } from "@/components/community/shell/panel-types"
 import type { Msg, Thread } from "@/lib/community/models/message"
@@ -39,6 +39,7 @@ export type CommunityPanelProps = {
   onSearchMembers?: (query: string) => void
   onAddMember?: () => void
   manageContext?: MemberManageContext
+  botAccess?: MemberBotAccessContext
   pinned: Msg[]
   pinnedLoading?: boolean
   pinnedKnown?: boolean
@@ -128,6 +129,7 @@ function renderCommunityPanelBody({
   onSearchMembers,
   onAddMember,
   manageContext,
+  botAccess,
   pinned,
   pinnedLoading,
   pinnedKnown = true,
@@ -163,6 +165,7 @@ function renderCommunityPanelBody({
         onSearch={onSearchMembers}
         onAddMember={onAddMember}
         manageContext={manageContext}
+        botAccess={botAccess}
         myRole={myRole}
         currentUserId={currentUserId}
         onOpenProfile={onOpenProfile}

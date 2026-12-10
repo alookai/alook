@@ -1100,11 +1100,11 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--limit <n>", "max messages to return")
     .action(jsonAction(cmdChannelHistory));
 
-  silentCommand(channel, "member", "fetch the followed members of a channel, temporary group chat (/.group/<id>), or thread; public channels return a hint pointing at `alook server member`")
+  silentCommand(channel, "member", "fetch the active members of a channel, temporary group chat (/.group/<id>), or thread; unrestricted public channels return a hint pointing at `alook server member`")
     .option("--channel <ref>", "channel/thread/group ref (path-style)")
     .action(jsonAction(cmdChannelMember));
 
-  silentCommand(channel, "leave", "leave a thread, temporary group chat, or private channel/forum (public channels require leaving the server; 1:1 DMs cannot be left)")
+  silentCommand(channel, "leave", "leave a thread, temporary group chat, private channel/forum, or bot-restricted public channel/forum (unrestricted public channels require leaving the server; 1:1 DMs cannot be left)")
     .option("--channel <ref>", "channel/thread/group ref (path-style)")
     .action(jsonAction(cmdChannelLeave));
 

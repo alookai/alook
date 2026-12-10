@@ -315,6 +315,12 @@
     "key": "src/shared/src/db/queries/community/channel.ts:filterChannelVisibleUserIds:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel.ts:filterChannelVisibleUserIds:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:filterChannelVisibleUserIds:inArray:3"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel.ts:getChannelsByIds:inArray:1"
   },
   {
@@ -343,6 +349,27 @@
   },
   {
     "key": "src/shared/src/db/queries/community/channel.ts:resolveTopLevelChannelsForRefBatch:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:transitionChannelBotAccessPolicy:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:transitionChannelBotAccessPolicy:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:transitionChannelBotAccessPolicy:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:transitionChannelBotAccessPolicy:inArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:transitionChannelBotAccessPolicy:inArray:5"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:transitionChannelBotAccessPolicy:inArray:6"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/channel.ts:transitionChannelBotAccessPolicy:values:1"
   },
   {
     "key": "src/shared/src/db/queries/community/delete-media.ts:deleteChannelWithMediaAttempt:inArray:1"

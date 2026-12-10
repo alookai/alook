@@ -19,6 +19,7 @@ import {
 } from "../../../constants/community";
 import { escapeLikePattern } from "../../../lib/sql-like";
 import { canSeePrivateChannel, reachIsParticipantSet } from "../../../lib/community-roles";
+import { normalizeChannelBotAccessPolicy } from "../../../lib/community-capabilities";
 import { buildCreatorHandoffStatement, resolveChannelAccessContext } from "./channel";
 import { buildPruneServerRailStatement } from "./server-rail";
 import { isThreadParticipant } from "./thread";
@@ -245,6 +246,8 @@ export type ExcludeChannelMemberFilter = {
   channelId: string;
   relation?: "access" | "notify";
   excludeUserId?: string | null;
+  botsOnly?: boolean;
+  botOwnerUserId?: string;
 };
 
 function buildExcludeChannelConditions(
@@ -268,6 +271,12 @@ function buildExcludeChannelConditions(
   ];
   if (filter.excludeUserId) {
     result.push(ne(communityServerMember.userId, filter.excludeUserId));
+  }
+  if (filter.botsOnly) {
+    result.push(eq(user.isBot, true));
+  }
+  if (filter.botOwnerUserId) {
+    result.push(eq(user.ownerUserId, filter.botOwnerUserId));
   }
   return result;
 }
@@ -584,7 +593,10 @@ export async function canBotReadWakeScope(
   // relation='access' member row), no server walk or notify narrowing.
   if (ctx.channel.type === "dm") return true;
 
-  const accessible = !ctx.isPrivate || canSeePrivateChannel({ isCreator: ctx.isCreator, isChannelMember: ctx.isChannelMember });
+  const botAccessPolicy = normalizeChannelBotAccessPolicy(ctx.anchor.botAccessPolicy);
+  const accessible = ctx.isPrivate
+    ? canSeePrivateChannel({ isCreator: ctx.isCreator, isChannelMember: ctx.isChannelMember })
+    : (botAccessPolicy === "all" || ctx.isChannelMember);
   if (!accessible) return false;
 
   // Notification-set narrowing — child-thread scopes only notify users with a

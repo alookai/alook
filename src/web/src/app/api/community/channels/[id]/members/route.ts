@@ -4,9 +4,20 @@ import { communityActorPolicy, rejectBot } from "@/lib/middleware/community-acto
 import { writeJSON, writeError } from "@/lib/middleware/helpers"
 import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
-import { queries, WS_EVENTS, isGroupDm, isThread, isDmRef, MAX_GROUP_DM_MEMBERS, formatHandle, withD1Retry } from "@alook/shared"
+import {
+  queries,
+  WS_EVENTS,
+  evaluateChannelCapability,
+  isGroupDm,
+  isThread,
+  isDmRef,
+  MAX_GROUP_DM_MEMBERS,
+  normalizeChannelBotAccessPolicy,
+  formatHandle,
+  withD1Retry,
+} from "@alook/shared"
 import type { CommunityCliServerMember as ServerMember } from "@alook/shared"
-import { fanOutToUsers } from "@/lib/community/server/fanout.server"
+import { fanOutToServerMembers, fanOutToUsers } from "@/lib/community/server/fanout.server"
 import { requireChannelAccess } from "@/lib/community/server/permissions.server"
 import { resolveTargetForMember } from "@/lib/community/server/resolve-ref.server"
 import { postGroupDmSystemMessage, validateGroupDmInvitees } from "@/lib/community/server/group-dm.server"
@@ -154,9 +165,11 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
   if (isThread(channel.type) || channel.parentMessageId) {
     return writeError("threads inherit their parent's members — add participants instead", 400)
   }
-  // `isPrivate` from requireChannelAccess reflects the category. A public
-  // channel/forum has no explicit roster (everyone can access it).
-  if (!access.value.isPrivate) {
+
+  const isRestrictedPublic = !access.value.isPrivate
+    && normalizeChannelBotAccessPolicy(channel.botAccessPolicy) !== "all"
+
+  if (!access.value.isPrivate && !isRestrictedPublic) {
     return writeError("channel is not in a private category", 400)
   }
 
@@ -169,6 +182,55 @@ export const POST = withAuth(communityActorPolicy(), async (req: NextRequest, ct
 
   const targetMember = await queries.communityMember.getMember(db, channel.serverId, targetUserId)
   if (!targetMember) return writeError("user is not a member of this server", 400)
+
+  if (isRestrictedPublic) {
+    const botAccessPolicy = normalizeChannelBotAccessPolicy(channel.botAccessPolicy)
+    const [targetUser] = await queries.user.getUsersByIdsInternal(db, [targetUserId])
+    if (!targetUser?.isBot) {
+      return writeError("Only bots can be added to a public channel", 400)
+    }
+    const canAdd = evaluateChannelCapability(
+      { userId, role: access.value.member.role },
+      "channel.add_member",
+      {
+        isPrivate: false,
+        isCreator: access.value.isCreator,
+        isChannelMember: true,
+        isTopLevel: true,
+        botAccessPolicy,
+        targetIsBot: true,
+        targetOwnerUserId: targetUser.ownerUserId,
+      },
+    )
+    if (!canAdd) {
+      return writeError(
+        botAccessPolicy === "admins_only"
+          ? "Only server admins can add bots to this channel"
+          : "You can only add your own bots to this channel",
+        403,
+      )
+    }
+
+    await queries.communityChannel.createChannelMember(db, {
+      channelId,
+      userId: targetUserId,
+      addedBy: userId,
+      hasUnread: 0,
+    })
+
+    const event = {
+      type: WS_EVENTS.CHANNEL_MEMBERSHIP_CHANGE,
+      relation: "access",
+      present: true,
+      serverId: channel.serverId,
+      channelId,
+      userId: targetUserId,
+    } as const
+    if (channel.serverId) {
+      await fanOutToServerMembers(channel.serverId, event)
+    }
+    return writeJSON({ ok: true }, 201)
+  }
 
   if (channel.serverId) {
     const restrictedBots = await queries.communityMember.findRestrictedBotsForPrivateChannelAdd(db, {
@@ -289,6 +351,16 @@ async function handleBotChannelMember(
   if (!isPrivate) {
     const server = await queries.communityServer.getServer(db, channel.serverId)
     const serverName = server?.name ?? channel.serverId
+    const botAccessPolicy = normalizeChannelBotAccessPolicy(channel.botAccessPolicy)
+    if (botAccessPolicy !== "all") {
+      const scoped = await withD1Retry(
+        () => queries.communityMembersResolver.resolveScopeMembers(db, channelId),
+        { route: "community/channel-members:resolve-scope" },
+      )
+      const members = await hydrateBotMembers(db, env, channel.serverId, scoped.map((s) => s.userId))
+      const hint = `This channel is public for humans and restricts bot participation (${botAccessPolicy}). Listed members are active participants; use \`alook server member --server ${serverName}\` for the full server roster.`
+      return writeJSON({ visibility: "public", botAccessPolicy, members, hasMore: false, hint })
+    }
     const hint = `This channel is public. Use \`alook server member --server ${serverName}\` to list who can see it.`
     return writeJSON({ visibility: "public", hint })
   }

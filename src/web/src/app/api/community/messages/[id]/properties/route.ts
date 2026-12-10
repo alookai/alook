@@ -14,6 +14,7 @@ import { listForumTagsForActor, mutateForumTagsForActor } from "@/lib/community/
 import { listReactionsForActor, removeReactionForActor, setReactionForActor } from "@/lib/community/server/reaction-operations.server"
 import { resolveMessageRefForBot } from "@/lib/community/server/resolve-message-ref.server"
 import { fanOutToChannel } from "@/lib/community/server/fanout.server"
+import { requireBotChannelParticipation } from "@/lib/community/server/permissions.server"
 import { canonicalUserImage } from "@/lib/community/storage"
 import { isBotActivityActive } from "@/lib/community/bots/bot-activity-status"
 import { requireBot, communityActorPolicy } from "@/lib/middleware/community-actor"
@@ -301,6 +302,11 @@ async function mutate(req: NextRequest, ctx: Parameters<CommunityActorHandler>[1
   const db = getPrimaryDb(ctx.env.DB)
   const target = await resolveTarget(db, gate.bot.userId, raw)
   if (!target.ok) return writeError(target.error, target.status)
+
+  const participation = await requireBotChannelParticipation(db, target.channelId, gate.bot.userId, {
+    actorIsBot: true,
+  })
+  if (!participation.ok) return writeError(participation.error, participation.status)
 
   if (!hasExactMutationKeys(raw)) {
     return writeError("request must contain exactly channel, seq, and property", 400)

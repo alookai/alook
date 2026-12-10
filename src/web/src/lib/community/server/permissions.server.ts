@@ -4,6 +4,7 @@ import {
   canSeePrivateChannel,
   evaluateChannelCapability,
   evaluateServerCapability,
+  normalizeChannelBotAccessPolicy,
   normalizeChannelPostingPolicy,
   normalizeServerPolicy,
   visibilityIsDmParticipant,
@@ -13,6 +14,8 @@ import {
   type ServerCapabilityContext,
 } from "@alook/shared"
 import type { Database } from "@alook/shared"
+
+export const BOT_ACCESS_RESTRICTED_ERROR = "This channel only allows added bots to participate"
 
 type PermissionError =
   | { ok: false; status: 401 | 403 | 404; error: string }
@@ -162,6 +165,7 @@ export type ChannelAccess = {
   canManage: boolean
   isCreator: boolean
   isPrivate: boolean
+  isChannelMember: boolean
 }
 
 /**
@@ -210,7 +214,32 @@ export async function requireChannelAccess(
     canManage,
     isCreator,
     isPrivate: ctx.isPrivate,
+    isChannelMember: ctx.isChannelMember,
   })
+}
+
+export async function requireBotChannelParticipation(
+  db: Database,
+  channelId: string,
+  userId: string,
+  opts?: { actorIsBot?: boolean },
+): Promise<PermissionResult<true>> {
+  let isBot = opts?.actorIsBot
+  if (isBot === undefined) {
+    const [u] = await queries.user.getUsersByIdsInternal(db, [userId])
+    isBot = Boolean(u?.isBot)
+  }
+  if (!isBot) return ok(true)
+
+  const ctx = await queries.communityChannel.resolveChannelAccessContext(db, channelId, userId)
+  if (!ctx) return err(403, "forbidden")
+  if (ctx.isPrivate || !ctx.channel.serverId) return ok(true)
+
+  const botAccessPolicy = normalizeChannelBotAccessPolicy(ctx.anchor.botAccessPolicy)
+  if (botAccessPolicy !== "all" && !ctx.isChannelMember) {
+    return err(403, BOT_ACCESS_RESTRICTED_ERROR)
+  }
+  return ok(true)
 }
 
 type DMAccess = {
@@ -407,23 +436,35 @@ function evaluateMessageSurfaceAccessContext(
 
   if (!canRead) return err(403, "forbidden")
 
-  if (opts.checkCommunication && opts.enforcePostingPolicy && channel.serverId) {
-    const rawPolicy = channel.parentChannelId && ctx.parentExists
-      ? ctx.parentPostingPolicy
-      : channel.postingPolicy
-    const effectivePostingPolicy = normalizeChannelPostingPolicy(rawPolicy)
-    if (effectivePostingPolicy !== "everyone") {
-      const allowed = ctx.serverMemberRole !== null && evaluateChannelCapability(
-        { userId, role: ctx.serverMemberRole },
-        channel.parentChannelId ? "channel.reply_thread" : "channel.post",
-        {
-          isPrivate: false,
-          isCreator: false,
-          isChannelMember: true,
-          postingPolicy: effectivePostingPolicy,
-        },
-      )
-      if (!allowed) return err(403, "This channel is read-only")
+  if (opts.checkCommunication && channel.serverId) {
+    if (!ctx.anchorCategoryPrivate && ctx.selfIsBot) {
+      const rawBotPolicy = channel.parentChannelId && ctx.parentExists
+        ? ctx.parentBotAccessPolicy
+        : channel.botAccessPolicy
+      const effectiveBotPolicy = normalizeChannelBotAccessPolicy(rawBotPolicy)
+      if (effectiveBotPolicy !== "all" && !ctx.hasAnchorAccess) {
+        return err(403, BOT_ACCESS_RESTRICTED_ERROR)
+      }
+    }
+
+    if (opts.enforcePostingPolicy) {
+      const rawPolicy = channel.parentChannelId && ctx.parentExists
+        ? ctx.parentPostingPolicy
+        : channel.postingPolicy
+      const effectivePostingPolicy = normalizeChannelPostingPolicy(rawPolicy)
+      if (effectivePostingPolicy !== "everyone") {
+        const allowed = ctx.serverMemberRole !== null && evaluateChannelCapability(
+          { userId, role: ctx.serverMemberRole },
+          channel.parentChannelId ? "channel.reply_thread" : "channel.post",
+          {
+            isPrivate: false,
+            isCreator: false,
+            isChannelMember: true,
+            postingPolicy: effectivePostingPolicy,
+          },
+        )
+        if (!allowed) return err(403, "This channel is read-only")
+      }
     }
   }
 
@@ -563,13 +604,15 @@ export async function requireMessageSurfaceCommunicationAccess(
     requireDMCommunicationAccess,
   )
   if (!access.ok) return access
-  if (
-    opts?.enforcePostingPolicy !== false &&
-    access.value.surface === "channel" &&
-    access.value.channel.serverId
-  ) {
-    const allowed = await canCommunicateInServerChannel(db, access.value.channel, userId)
-    if (!allowed) return err(403, "This channel is read-only")
+  if (access.value.surface === "channel" && access.value.channel.serverId) {
+    if (typeof queries.user?.getUsersByIdsInternal === "function" && typeof queries.communityChannel?.resolveChannelAccessContext === "function") {
+      const botGate = await requireBotChannelParticipation(db, channelId, userId)
+      if (!botGate.ok) return botGate
+    }
+    if (opts?.enforcePostingPolicy !== false) {
+      const allowed = await canCommunicateInServerChannel(db, access.value.channel, userId)
+      if (!allowed) return err(403, "This channel is read-only")
+    }
   }
   return access
 }

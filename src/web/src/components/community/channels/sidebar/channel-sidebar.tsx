@@ -27,7 +27,7 @@ import { InviteDialog } from "../../social/invite-dialog"
 import { ChannelAddMembersDialog } from "../../members/channel-add-members-dialog"
 import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { SettingsSection } from "@/components/community/settings/settings-types"
-import type { ChannelPostingPolicy, ChannelType } from "@alook/shared"
+import type { ChannelBotAccessPolicy, ChannelPostingPolicy, ChannelType } from "@alook/shared"
 import { tid } from "@/lib/community/testids"
 import type { ForumSidebarThread } from "@/hooks/community/use-forum-sidebar-threads"
 import { selectUnreadPresentation } from "@/lib/community/navigation/unread-presentation"
@@ -70,7 +70,7 @@ type SidebarVirtualEntry =
 
 type Dialog =
   | { kind: "create-channel"; categoryId: string }
-  | { kind: "edit-channel"; id: string; categoryId: string; name: string; type: ChannelType; postingPolicy?: ChannelPostingPolicy }
+  | { kind: "edit-channel"; id: string; categoryId: string; name: string; type: ChannelType; postingPolicy?: ChannelPostingPolicy; botAccessPolicy?: ChannelBotAccessPolicy }
   | { kind: "create-category" }
   | { kind: "category-settings"; categoryId: string }
   | { kind: "manage-members"; channelId: string; channelName: string }
@@ -97,12 +97,12 @@ export type ChannelSidebarProps = {
   onBlockedCreate?: () => void
   mutedChannels?: Record<string, boolean>
   serverMuted?: boolean
-  onCreateChannel?: (categoryId: string, name: string, type: ChannelType) => Promise<string | null> | void
+  onCreateChannel?: (categoryId: string, name: string, type: ChannelType, opts?: { botAccessPolicy?: ChannelBotAccessPolicy }) => Promise<string | null> | void
   onCreateCategory?: (name: string, opts?: { private?: boolean }) => Promise<string | null> | void
   onDeleteChannel?: (channelId: string) => void
   onDeleteCategory?: (categoryId: string) => void
   onUpdateCategory?: (categoryId: string, opts: { name?: string }) => void
-  onRenameChannel?: (channelId: string, name: string, opts?: { postingPolicy?: ChannelPostingPolicy }) => void
+  onRenameChannel?: (channelId: string, name: string, opts?: { postingPolicy?: ChannelPostingPolicy; botAccessPolicy?: ChannelBotAccessPolicy }) => void
   onReorderCategories?: (categoryIds: string[]) => void
   onReorderChannels?: (channelIds: string[], move?: ChannelCategoryMove) => void
   serverId?: string
@@ -173,8 +173,8 @@ function ChannelSidebarContent({
     setDialog({ kind: "create-channel", categoryId })
   }, [canCreateInCategory, onBlockedCreate, setDialog])
 
-  const createChannel = useCallback(async (categoryId: string, { name, type }: { name: string; type: ChannelType }) => {
-    const id = await onCreateChannel?.(categoryId, name, type)
+  const createChannel = useCallback(async (categoryId: string, { name, type, botAccessPolicy }: { name: string; type: ChannelType; botAccessPolicy?: ChannelBotAccessPolicy }) => {
+    const id = await onCreateChannel?.(categoryId, name, type, botAccessPolicy ? { botAccessPolicy } : undefined)
     if (id) setActiveChannel(id)
   }, [onCreateChannel, setActiveChannel])
 
@@ -186,6 +186,7 @@ function ChannelSidebarContent({
       name: ch.name,
       type: ch.type ?? "text",
       postingPolicy: ch.postingPolicy,
+      botAccessPolicy: ch.botAccessPolicy,
     })
   }, [setDialog])
   const handleRequestDeleteChannel = useCallback((ch: NavigationChannel) => {
@@ -596,6 +597,7 @@ function ChannelSidebarContent({
       {dialog?.kind === "create-channel" && (
         <CreateChannelDialog
           category={catNames[dialog.categoryId] ?? ""}
+          canEditBotAccessPolicy={isAdmin && !catPrivate[dialog.categoryId]}
           onClose={() => setDialog(null)}
           onCreate={(ch) => createChannel(dialog.categoryId, ch)}
         />
@@ -603,11 +605,21 @@ function ChannelSidebarContent({
       {dialog?.kind === "edit-channel" && (
         <CreateChannelDialog
           category={catNames[dialog.categoryId] ?? ""}
-          initial={{ name: dialog.name, type: dialog.type, postingPolicy: dialog.postingPolicy }}
+          initial={{
+            name: dialog.name,
+            type: dialog.type,
+            postingPolicy: dialog.postingPolicy,
+            botAccessPolicy: dialog.botAccessPolicy,
+          }}
           canEditPostingPolicy={isAdmin}
+          canEditBotAccessPolicy={isAdmin && !catPrivate[dialog.categoryId]}
           onClose={() => setDialog(null)}
-          onCreate={({ name, postingPolicy }) => {
-            onRenameChannel?.(dialog.id, name, postingPolicy ? { postingPolicy } : undefined)
+          onCreate={({ name, postingPolicy, botAccessPolicy }) => {
+            const opts = {
+              ...(postingPolicy ? { postingPolicy } : {}),
+              ...(botAccessPolicy ? { botAccessPolicy } : {}),
+            }
+            onRenameChannel?.(dialog.id, name, Object.keys(opts).length > 0 ? opts : undefined)
           }}
         />
       )}

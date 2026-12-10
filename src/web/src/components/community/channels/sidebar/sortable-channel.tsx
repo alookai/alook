@@ -7,7 +7,8 @@ import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { useCommunityPreviewNavigation } from "../../shell/community-preview-navigation"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { BellOff, Loader2, Pencil, Trash2, Users } from "@/components/icons/lucide";
+import { BellOff, Bot, Loader2, Pencil, Trash2, Users } from "@/components/icons/lucide";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { EntityIcon } from "../../entity-icon"
 import { ChannelDndBinding, useChannelDndRow } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, isKeyboardContextMenu } from "@/components/ui/context-menu"
@@ -137,6 +138,11 @@ export const SortableChannel = memo(function SortableChannel({
           : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
     ].join(" "),
   }
+  const botAccessTooltip = ch.botAccessPolicy === "admins_only"
+    ? "Bot access: Admins only"
+    : ch.botAccessPolicy === "members_can_add"
+      ? "Bot access: Members can add their bots"
+      : null
   const content = (
     <>
       {showLine && <DropLine side={lineSide} />}
@@ -149,6 +155,22 @@ export const SortableChannel = memo(function SortableChannel({
         {ch.type === "forum" ? <ForumPostCount channelId={ch.id} previewCount={ch.unarchivedPostCount} /> : null}
       </span>
       {ch.type !== "forum" ? <ChannelRowFollowingBots channelId={ch.id} active={active} /> : null}
+      {botAccessTooltip ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span
+                data-testid={tid.channelBotAccessIndicator(ch.id)}
+                aria-label={botAccessTooltip}
+                className="inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground/75"
+              />
+            }
+          >
+            <Bot className="size-3.5" />
+          </TooltipTrigger>
+          <TooltipContent>{botAccessTooltip}</TooltipContent>
+        </Tooltip>
+      ) : null}
       {isMuted ? (
       <BellOff className="pointer-events-none size-4 shrink-0 opacity-70" />
       ) : null}

@@ -189,6 +189,16 @@ export function handleChannelEvent(
       invalidateThreads(projection, event.parentChannelId)
     }
   }
+  if (event.type === "community:channel.update" && event.changes.botAccessPolicy !== undefined) {
+    projection.invalidate("channel-bot-access:members", {
+      queryKey: communityKeys.channelMembers(event.channelId, "access"),
+      exact: false,
+    })
+    projection.invalidate("channel-bot-access:addable", {
+      queryKey: communityKeys.channelAddableMembers(event.channelId),
+      exact: false,
+    })
+  }
   if (event.serverId) {
     refreshForumPostCounts(queryClient, event.serverId)
     invalidateServerDetail(projection, event.serverId)

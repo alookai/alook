@@ -138,7 +138,9 @@ describe("canonical channel tree ownership", () => {
 describe("ChannelSidebar rename ownership", () => {
   it("submits through the external mutation without eagerly mutating the local tree", () => {
     const source = staticContractInput0
-    expect(source).toContain("onRenameChannel?.(dialog.id, name, postingPolicy ? { postingPolicy } : undefined)")
+    expect(source).toContain("onRenameChannel?.(dialog.id, name, Object.keys(opts).length > 0 ? opts : undefined)")
+    expect(source).toContain("...(postingPolicy ? { postingPolicy } : {})")
+    expect(source).toContain("...(botAccessPolicy ? { botAccessPolicy } : {})")
     expect(source).not.toContain("renameChannel(dialog.id, name)")
   })
 

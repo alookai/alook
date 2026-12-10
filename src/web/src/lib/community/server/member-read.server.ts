@@ -81,7 +81,7 @@ export async function readCommunityMembers(
   const nextCursor = hasMore && relations.length > 0 ? relations[relations.length - 1]!.userId : null
 
   const ids = relations.map((row) => row.userId)
-  const [users, serverMembers, userProfiles] = await Promise.all([
+  const [users, serverMembers, userProfiles, channelScope] = await Promise.all([
     isGroupScoped
       ? queries.user.getUsersByIdsInternal(db, ids)
       : queries.user.getUsersByIds(db, ids),
@@ -91,14 +91,22 @@ export async function readCommunityMembers(
     !channel.serverId && ids.length > 0
       ? queries.communityUserProfile.getProfilesByUserIds(db, ids)
       : Promise.resolve([]),
+    !isGroupScoped && channel.serverId
+      ? queries.communityChannel.getChannelScopeDescriptor(db, channelId)
+      : Promise.resolve(null),
   ])
+  const isRestrictedPublic = Boolean(
+    channelScope && !channelScope.isPrivate && channelScope.anchorBotAccessPolicy !== "all",
+  )
   const memberByUser = new Map(serverMembers.map((row) => [row.userId, row]))
   const userProfileByUser = new Map(userProfiles.map((row) => [row.userId, row]))
   const profiles = users.map((row) => {
     const internal = "isBot" in row ? (row as { isBot?: boolean; ownerUserId?: string | null }) : null
     const serverMember = memberByUser.get(row.id)
     const userProfile = userProfileByUser.get(row.id)
-    const isOwnServerBot = !internal && serverMember?.userIsBot === true && serverMember.userOwnerUserId === userId
+    const isServerBot = !internal && serverMember?.userIsBot === true
+    const isOwnServerBot = isServerBot && serverMember.userOwnerUserId === userId
+    const exposeServerBotKind = isOwnServerBot || (isRestrictedPublic && isServerBot)
     return resourceProfile({
       id: row.id,
       name: CommunityResourceProfileSchema.shape.name.parse(row.name),
@@ -112,8 +120,11 @@ export async function readCommunityMembers(
           }
         : internal?.isBot === false
           ? { kind: "human" as const }
-          : isOwnServerBot
-            ? { kind: "bot" as const, ownerUserId: userId, ownedByViewer: true }
+          : exposeServerBotKind
+            ? {
+                kind: "bot" as const,
+                ...(isOwnServerBot ? { ownerUserId: userId, ownedByViewer: true } : {}),
+              }
             : {}),
       ...(serverMember
         ? { statusEmoji: serverMember.statusEmoji, statusText: serverMember.statusText }

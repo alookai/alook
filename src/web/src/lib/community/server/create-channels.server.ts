@@ -1,6 +1,8 @@
 import {
   queries,
+  evaluateChannelCapability,
   evaluateServerCapability,
+  isChannelBotAccessPolicy,
   isChannelType,
   normalizeServerPolicy,
   channelCreation,
@@ -11,6 +13,7 @@ import {
   PARTICIPANT_SOURCE,
   CommunityResourceWsEventSchema,
   communityChannelResourceFromStorage,
+  type ChannelBotAccessPolicy,
   type ChannelType,
   type StoredChannelType,
   type Database,
@@ -19,6 +22,7 @@ import { fanOutToServerMembers, fanOutToChannel } from "@/lib/community/server/f
 import { createWithCollisionPolicy } from "@/lib/community/channels/create-collision"
 import {
   canCommunicateInServerChannel,
+  requireBotChannelParticipation,
   requireServerMember,
   requireChannelMember,
 } from "@/lib/community/server/permissions.server"
@@ -45,6 +49,7 @@ export async function createServerChannelForUser(
     type?: unknown
     categoryId?: unknown
     topic?: unknown
+    botAccessPolicy?: unknown
     memberIds?: unknown
   },
 ): Promise<CommunityOperationResult<ReturnType<typeof communityChannelResourceFromStorage>>> {
@@ -107,6 +112,25 @@ export async function createServerChannelForUser(
     return { ok: false, status: 403, error: "admin permission required" }
   }
 
+  let botAccessPolicy: ChannelBotAccessPolicy | undefined
+  if (params.botAccessPolicy !== undefined) {
+    if (isPrivateCategory) {
+      return { ok: false, status: 400, error: "botAccessPolicy is only supported on top-level public server channels" }
+    }
+    if (!isChannelBotAccessPolicy(params.botAccessPolicy)) {
+      return { ok: false, status: 400, error: "botAccessPolicy must be 'all', 'members_can_add', or 'admins_only'" }
+    }
+    const canManageBotPolicy = evaluateChannelCapability(
+      { userId: actorUserId, role: member.role },
+      "channel.manage_bot_access_policy",
+      { isPrivate: false, isCreator: true, isChannelMember: true, isTopLevel: true },
+    )
+    if (!canManageBotPolicy) {
+      return { ok: false, status: 403, error: "admin permission required" }
+    }
+    botAccessPolicy = params.botAccessPolicy
+  }
+
   if (initialMemberIds.length > 0) {
     if (!isPrivateCategory) {
       return { ok: false, status: 400, error: "memberIds is only supported for private channels" }
@@ -140,6 +164,7 @@ export async function createServerChannelForUser(
       type,
       topic,
       creatorId: actorUserId,
+      ...(botAccessPolicy !== undefined ? { botAccessPolicy } : {}),
     }),
     onReject: () => ({ status: 409, error: "a channel with this name already exists" }),
   })
@@ -230,6 +255,8 @@ export async function createThreadForUser(
   if (!bearing.ok) return { ok: false, status: bearing.status, error: bearing.error }
 
   if (channel.serverId) {
+    const botGate = await requireBotChannelParticipation(db, channel.id, actorUserId)
+    if (!botGate.ok) return { ok: false, status: botGate.status, error: botGate.error }
     const canPost = await canCommunicateInServerChannel(db, channel, actorUserId)
     if (!canPost) return { ok: false, status: 403, error: "This channel is read-only" }
   }

@@ -87,6 +87,21 @@ vi.mock("@alook/shared", async () => {
         listChildChannels: (...a: unknown[]) => mockListChildChannels(...a),
         listChildChannelsByParentMessageIds: (...a: unknown[]) => mockListChildChannels(...a),
         isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a),
+        getChannelScopeDescriptor: async (db: unknown, channelId: string) => {
+          const isPrivate = await mockIsChannelPrivate(db, channelId)
+          return {
+            id: channelId,
+            type: "text",
+            serverId: "s1",
+            categoryId: null,
+            parentChannelId: null,
+            creatorId: null,
+            anchorId: channelId,
+            anchorCreatorId: null,
+            isPrivate: Boolean(isPrivate),
+            anchorBotAccessPolicy: "all" as const,
+          }
+        },
         getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a),
         createChannel: (...a: unknown[]) => mockCreateChannel(...a),
         getThreadChannelByParentMessage: (...a: unknown[]) => mockGetThreadChannelByParentMessage(...a),

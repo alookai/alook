@@ -44,7 +44,7 @@ vi.mock("@/lib/community/social/member-presence", async () => {
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
-  communityChannel: { getChannel: (...a: unknown[]) => mockGetChannel(...a), getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a), createChannelMember: (...a: unknown[]) => mockCreateChannelMember(...a), listChannelMembers: (...a: unknown[]) => mockListChannelMembers(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },
+  communityChannel: { getChannel: (...a: unknown[]) => mockGetChannel(...a), getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a), createChannelMember: (...a: unknown[]) => mockCreateChannelMember(...a), listChannelMembers: (...a: unknown[]) => mockListChannelMembers(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a), getChannelScopeDescriptor: vi.fn(async () => null) },
   communityMember: {
     getMember: (...a: unknown[]) => mockGetMember(...a),
     getMembersByUserIds: (...a: unknown[]) => mockGetMembersByUserIds(...a),

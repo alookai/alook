@@ -15,6 +15,9 @@ export type ServerDefaultNotificationLevel = (typeof SERVER_DEFAULT_NOTIFICATION
 export const CHANNEL_POSTING_POLICIES = ["everyone", "admins_only"] as const
 export type ChannelPostingPolicy = (typeof CHANNEL_POSTING_POLICIES)[number]
 
+export const CHANNEL_BOT_ACCESS_POLICIES = ["all", "members_can_add", "admins_only"] as const
+export type ChannelBotAccessPolicy = (typeof CHANNEL_BOT_ACCESS_POLICIES)[number]
+
 export type ServerPolicy = {
   invitePolicy: ServerPolicyScope
   privateChannelCreatePolicy: ServerPolicyScope
@@ -58,6 +61,7 @@ export const CHANNEL_CAPABILITIES = [
   "channel.reply_thread",
   "channel.manage",
   "channel.manage_posting_policy",
+  "channel.manage_bot_access_policy",
   "channel.add_member",
   "channel.remove_member",
 ] as const
@@ -83,6 +87,10 @@ export function isChannelPostingPolicy(value: unknown): value is ChannelPostingP
   return typeof value === "string" && (CHANNEL_POSTING_POLICIES as readonly string[]).includes(value)
 }
 
+export function isChannelBotAccessPolicy(value: unknown): value is ChannelBotAccessPolicy {
+  return typeof value === "string" && (CHANNEL_BOT_ACCESS_POLICIES as readonly string[]).includes(value)
+}
+
 export function normalizeServerPolicy(input?: Partial<{
   invitePolicy?: string | null
   privateChannelCreatePolicy?: string | null
@@ -101,6 +109,10 @@ export function normalizeServerPolicy(input?: Partial<{
 
 export function normalizeChannelPostingPolicy(value?: string | null): ChannelPostingPolicy {
   return isChannelPostingPolicy(value) ? value : "everyone"
+}
+
+export function normalizeChannelBotAccessPolicy(value?: string | null): ChannelBotAccessPolicy {
+  return isChannelBotAccessPolicy(value) ? value : "all"
 }
 
 function isMemberRole(role?: string | null): boolean {
@@ -173,8 +185,12 @@ export type ChannelCapabilityContext = {
   isCreator: boolean
   isChannelMember: boolean
   postingPolicy?: string | null
+  botAccessPolicy?: string | null
+  isTopLevel?: boolean
   targetUserId?: string | null
   targetIsCreator?: boolean
+  targetIsBot?: boolean
+  targetOwnerUserId?: string | null
 }
 
 export function evaluateChannelCapability(
@@ -190,26 +206,53 @@ export function evaluateChannelCapability(
   if (!canRead) return false
 
   const postingPolicy = normalizeChannelPostingPolicy(context.postingPolicy)
+  const botAccessPolicy = normalizeChannelBotAccessPolicy(context.botAccessPolicy)
   const isHuman = !subject.isBot
+  const isTopLevel = context.isTopLevel !== false
+  const isRestrictedPublicBot = !context.isPrivate && Boolean(subject.isBot) && botAccessPolicy !== "all" && !context.isChannelMember
 
   switch (capability) {
     case "channel.read":
-    case "channel.react":
       return true
+    case "channel.react":
+      return !isRestrictedPublicBot
     case "channel.post":
     case "channel.reply_thread":
+      if (isRestrictedPublicBot) return false
       return postingPolicy === "everyone" ? true : isAdmin
     case "channel.manage":
       return isHuman && (isAdmin || (context.isPrivate && context.isCreator))
     case "channel.manage_posting_policy":
       return isHuman && isAdmin
-    case "channel.add_member":
-      return isHuman && context.isPrivate
+    case "channel.manage_bot_access_policy":
+      return isHuman && isAdmin && !context.isPrivate && isTopLevel
+    case "channel.add_member": {
+      if (!isHuman) return false
+      if (context.isPrivate) return true
+      if (!isTopLevel || botAccessPolicy === "all") return false
+      if (context.targetIsBot === false) return false
+      if (botAccessPolicy === "admins_only") return isAdmin
+      if (isAdmin) return true
+      if (context.targetOwnerUserId !== undefined) {
+        return Boolean(subject.userId) && context.targetOwnerUserId === subject.userId
+      }
+      return true
+    }
     case "channel.remove_member": {
-      if (!context.isPrivate) return false
       const isSelf = Boolean(subject.userId) && Boolean(context.targetUserId) && subject.userId === context.targetUserId
-      if (context.targetIsCreator && !isSelf) return false
-      return isSelf || (isHuman && context.isCreator)
+      if (context.isPrivate) {
+        if (context.targetIsCreator && !isSelf) return false
+        return isSelf || (isHuman && context.isCreator)
+      }
+      if (!isTopLevel || botAccessPolicy === "all") return false
+      if (context.targetIsBot === false) return false
+      if (isSelf) return Boolean(subject.isBot)
+      if (!isHuman) return false
+      if (isAdmin) return true
+      if (context.targetOwnerUserId !== undefined) {
+        return Boolean(subject.userId) && context.targetOwnerUserId === subject.userId
+      }
+      return false
     }
   }
 }

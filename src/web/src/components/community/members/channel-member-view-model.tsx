@@ -5,7 +5,13 @@ import { useAtom, useCreateAtom } from "@tanstack/react-store";
 import { useCallback, useContext, useEffect, useMemo, type ComponentProps, type ReactNode } from "react"
 import { toast } from "sonner"
 import { supportsSidebarThreads } from "@/lib/community/channels/forum-sidebar"
-import { type CommunityRole as Role, type CommunityChannelIdentity } from "@alook/shared"
+import {
+  canManageServer,
+  normalizeChannelBotAccessPolicy,
+  type ChannelBotAccessPolicy,
+  type CommunityRole as Role,
+  type CommunityChannelIdentity,
+} from "@alook/shared"
 import type { Category, NavigationChannel } from "@/lib/community/models/navigation"
 import { AddMembersDialog } from "@/components/community/members/add-members-dialog"
 import type { CommunityPanel } from "@/components/community/shell/community-panel"
@@ -52,6 +58,7 @@ export type ChannelMemberPanelProps = Pick<
   | "onSearchMembers"
   | "onAddMember"
   | "manageContext"
+  | "botAccess"
   | "onSetRole"
   | "onKickMember"
   | "myRole"
@@ -59,10 +66,16 @@ export type ChannelMemberPanelProps = Pick<
 >
 
 type ServerModel = {
-  categories?: Array<Pick<Category, "private"> & { channels: Array<Pick<NavigationChannel, "id"> & { type?: string }> }>
+  categories?: Array<
+    Pick<Category, "private"> & {
+      channels: Array<Pick<NavigationChannel, "id" | "botAccessPolicy"> & { type?: string }>
+    }
+  >
 } | null | undefined
 
-type ChannelModel = Partial<Pick<CommunityChannelIdentity, "creatorId">> | null
+type ChannelModel = Partial<Pick<CommunityChannelIdentity, "creatorId">> & {
+  botAccessPolicy?: ChannelBotAccessPolicy
+} | null
 
 type ChannelMeta = Pick<CommunityChannelIdentity, "parentChannelId"> & Partial<Pick<CommunityChannelIdentity, "creatorId">> & { name: NonNullable<CommunityChannelIdentity["name"]> } | null
 
@@ -142,20 +155,35 @@ export function useChannelMemberViewModel({
     )
   }, [channelId, setMemberUi])
 
-  const currentChannelPrivate = useMemo(() => {
+  const anchorChannelInfo = useMemo(() => {
     const anchorId = isChildChannel
       ? (currentChannelMeta?.parentChannelId ?? channelId)
       : channelId
-    const category = currentServer?.categories?.find((candidate) =>
-      candidate.channels.some((channel) => channel.id === anchorId),
-    )
-    return !!category?.private
-  }, [channelId, currentChannelMeta, currentServer, isChildChannel])
+    for (const candidate of currentServer?.categories ?? []) {
+      const found = candidate.channels.find((channel) => channel.id === anchorId)
+      if (found) {
+        return {
+          isPrivate: !!candidate.private,
+          botAccessPolicy: normalizeChannelBotAccessPolicy(found.botAccessPolicy),
+        }
+      }
+    }
+    return {
+      isPrivate: false,
+      botAccessPolicy: normalizeChannelBotAccessPolicy(
+        !isChildChannel ? channelInServer?.botAccessPolicy : undefined,
+      ),
+    }
+  }, [channelId, channelInServer?.botAccessPolicy, currentChannelMeta, currentServer, isChildChannel])
 
-  const usesParentAccessRoster = currentChannelPrivate || serverId === null
+  const currentChannelPrivate = anchorChannelInfo.isPrivate
+  const currentChannelBotAccessPolicy = anchorChannelInfo.botAccessPolicy
+  const isRestrictedPublicChannel = !currentChannelPrivate && serverId !== null && currentChannelBotAccessPolicy !== "all"
+
+  const usesParentAccessRoster = currentChannelPrivate || isRestrictedPublicChannel || serverId === null
   const channelMembersHook = useChannelMembers(
     channelId,
-    accessAllowed && (isNotifyUnit || (currentChannelPrivate && !isNotifyUnit)),
+    accessAllowed && (isNotifyUnit || ((currentChannelPrivate || isRestrictedPublicChannel) && !isNotifyUnit)),
     serverId,
     isNotifyUnit ? "notify" : "access",
   )
@@ -168,7 +196,7 @@ export function useChannelMemberViewModel({
   )
   const privateComposerChannelMembersHook = useChannelMembers(
     channelId,
-    accessAllowed && currentChannelPrivate && !isNotifyUnit,
+    accessAllowed && (currentChannelPrivate || isRestrictedPublicChannel) && !isNotifyUnit,
     serverId,
     "access",
   )
@@ -197,10 +225,12 @@ export function useChannelMemberViewModel({
     parentChannelMembersHook.failed,
     parentChannelMembersHook.isError,
   ])
+  const viewerIsAdmin = canManageServer(myRole)
+  const canAddBot = isRestrictedPublicChannel && !isNotifyUnit && (currentChannelBotAccessPolicy === "members_can_add" || viewerIsAdmin)
   const addableChannelMembers = useAddableMembers(
     serverId,
     channelId,
-    accessAllowed && manageMembersOpen && currentChannelPrivate && !isNotifyUnit,
+    accessAllowed && manageMembersOpen && !isNotifyUnit && (currentChannelPrivate || canAddBot),
   )
   const {
     data: addableMembersData,
@@ -275,6 +305,7 @@ export function useChannelMemberViewModel({
         isCreator: member.isCreator,
         source: member.source,
         ...(kind ? { kind } : {}),
+        ...(rawProfile?.ownedByViewer ? { ownedByViewer: true } : {}),
       }
     }
 
@@ -283,7 +314,7 @@ export function useChannelMemberViewModel({
         .map((member) => withPresence({ ...member, source: undefined }))
         .filter((member) => matches(member.name, member.discriminator))
     }
-    if (!currentChannelPrivate) return panelServerMembers
+    if (!currentChannelPrivate && !isRestrictedPublicChannel) return panelServerMembers
     return channelMembersHook.members
       .map(withPresence)
       .filter((member) => matches(member.name, member.discriminator))
@@ -292,6 +323,7 @@ export function useChannelMemberViewModel({
     channelMembersHook.members,
     currentChannelPrivate,
     isNotifyUnit,
+    isRestrictedPublicChannel,
     memberQuery,
     panelServerMembers,
     profilesByUserId,
@@ -388,7 +420,8 @@ export function useChannelMemberViewModel({
     ? currentChannelMeta?.creatorId
     : channelInServer?.creatorId
   const viewerIsUnitCreator = !!unitCreatorId && unitCreatorId === currentUser.id
-  const scopedDrawer = isNotifyUnit || currentChannelPrivate
+  const scopedDrawer = isNotifyUnit || currentChannelPrivate || isRestrictedPublicChannel
+  const privateOrThreadDrawer = isNotifyUnit || currentChannelPrivate
   const removeMember = isNotifyUnit ? removeThreadParticipantMut : removeChannelMemberMut
   const cachedNotifyRows = useChannelRosterRows(
     roleDisplayAllowed && isNotifyUnit ? channelId : "",
@@ -416,7 +449,7 @@ export function useChannelMemberViewModel({
   }, [canLeaveChannel, currentUser.id, leaveSource, removeMember, channelMembersHook])
   const isChannelMembersCurrentRead = channelMembersHook.isCurrentRead
   const isMembersCurrentRead = panelMembersHook.isCurrentRead
-  const manageContext = useMemo(() => scopedDrawer
+  const manageContext = useMemo(() => privateOrThreadDrawer
     ? {
         viewerUserId: currentUser.id,
         actionable: channelMembersHook.observed,
@@ -432,7 +465,7 @@ export function useChannelMemberViewModel({
           return removeMember.mutateAsync({ userId, assertActive: originalView(caller) })
         },
       }
-    : undefined, [channelMembersHook.observed, channelName, currentChannelMeta?.name, currentUser.id, isChannelMembersCurrentRead, isNotifyUnit, leaveView, originalView, removeMember, scopedDrawer, viewerIsUnitCreator])
+    : undefined, [channelMembersHook.observed, channelName, currentChannelMeta?.name, currentUser.id, isChannelMembersCurrentRead, isNotifyUnit, leaveView, originalView, privateOrThreadDrawer, removeMember, viewerIsUnitCreator])
 
   const searchChannelMembers = channelMembersHook.searchMembers
   const channelHasMoreOrSearching = channelMembersHook.hasMore || channelMembersHook.isSearching
@@ -464,6 +497,23 @@ export function useChannelMemberViewModel({
     return kickMemberMut.mutateAsync({ serverId, memberId, assertActive: assert }).then(() => { assert(); toast("Member kicked") })
   }, [isMembersCurrentRead, kickMemberMut, originalView, serverId])
 
+  const botAccess = useMemo(() => (
+    !currentChannelPrivate && serverId !== null && !isNotifyUnit && currentChannelBotAccessPolicy !== "all"
+      ? {
+          policy: currentChannelBotAccessPolicy,
+          actionable: channelMembersHook.observed,
+          unitLabel: currentChannelMeta?.name ?? channelName,
+          canAddBot,
+          viewerIsAdmin,
+          onAddBot: canAddBot ? openManageMembers : undefined,
+          onRemoveBot: (userId: string, caller?: ActiveViewGuard) => {
+            if (!isChannelMembersCurrentRead()) throw new DOMException("Member roster changed", "AbortError")
+            return removeChannelMemberMut.mutateAsync({ userId, assertActive: originalView(caller) })
+          },
+        }
+      : undefined
+  ), [canAddBot, channelMembersHook.observed, channelName, currentChannelBotAccessPolicy, currentChannelMeta?.name, currentChannelPrivate, isChannelMembersCurrentRead, isNotifyUnit, openManageMembers, originalView, removeChannelMemberMut, serverId, viewerIsAdmin])
+
   const memberPanelProps = useMemo<ChannelMemberPanelProps>(() => ({
     memberScopeId: `${serverId ?? "dm"}:${channelId}`,
     members: panelMembers,
@@ -477,13 +527,15 @@ export function useChannelMemberViewModel({
     membersHasMore: scopedDrawer ? Boolean(channelMembersHook.hasMore) : panelMembersHook.hasMore,
     onLoadMoreMembers: scopedDrawer ? channelMembersHook.loadMore : panelMembersHook.loadMore,
     onSearchMembers: scopedDrawer ? searchLocalMembers : panelMembersHook.searchMembers,
-    onAddMember: scopedDrawer ? openManageMembers : undefined,
+    onAddMember: privateOrThreadDrawer ? openManageMembers : undefined,
     manageContext,
+    botAccess,
     myRole,
     currentUserId: currentUser.id,
     onSetRole: serverId ? onSetRole : undefined,
     onKickMember: serverId ? onKickMember : undefined,
   }), [
+    botAccess,
     channelId,
     channelMembersHook.data,
     channelMembersHook.failed,
@@ -512,6 +564,7 @@ export function useChannelMemberViewModel({
     onSetRole,
     openManageMembers,
     panelMembers,
+    privateOrThreadDrawer,
     retryScopedMembers,
     scopedDrawer,
     searchLocalMembers,
@@ -562,8 +615,14 @@ export function useChannelMemberViewModel({
     return (
       <AddMembersDialog
         scopeId={`${serverId}:${channelId}:access`}
-        title={`Add members to /${channelName}`}
-        subtitle="Added members can see and post here."
+        title={isRestrictedPublicChannel ? `Add bots to /${channelName}` : `Add members to /${channelName}`}
+        subtitle={
+          isRestrictedPublicChannel
+            ? currentChannelBotAccessPolicy === "admins_only"
+              ? "Only server admins can add bots to participate here."
+              : "Members can add their own bots. Admins can add any server bot."
+            : "Added members can see and post here."
+        }
         candidates={candidates}
         hasMore={Boolean(addableChannelMembers.hasMore)}
         loadingMore={Boolean(addableChannelMembers.loadingMore)}
@@ -584,7 +643,7 @@ export function useChannelMemberViewModel({
         onClose={() => setMemberUi({ channelId, query: memberQuery, dialogOpen: false })}
       />
     )
-  }, [manageMembersOpen, isNotifyUnit, addableMembers, serverId, channelId, channelName, addableMembersData, addableMembersLoading, addableMembersError, addableMembersFetching, participantMembersData, parentMembersData, currentChannelMeta?.name, participantCandidatesResolved, participantCandidatesLoading, participantCandidatesError, participantCandidatesRetrying, retryParticipantCandidates, currentUser.id, addThreadParticipantMut, originalView, setMemberUi, memberQuery, refetchAddableMembers, addChannelMemberMut, channelMembersHook, parentChannelMembersHook, addableChannelMembers])
+  }, [manageMembersOpen, isNotifyUnit, isRestrictedPublicChannel, currentChannelBotAccessPolicy, addableMembers, serverId, channelId, channelName, addableMembersData, addableMembersLoading, addableMembersError, addableMembersFetching, participantMembersData, parentMembersData, currentChannelMeta?.name, participantCandidatesResolved, participantCandidatesLoading, participantCandidatesError, participantCandidatesRetrying, retryParticipantCandidates, currentUser.id, addThreadParticipantMut, originalView, setMemberUi, memberQuery, refetchAddableMembers, addChannelMemberMut, channelMembersHook, parentChannelMembersHook, addableChannelMembers])
 
   const localResolveUserName = useMemoizedMemberNameResolver(
     useSharedMembers

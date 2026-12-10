@@ -13,7 +13,7 @@ import { user } from "../../schema";
 import type { Database } from "../..";
 import type { NotificationLevelValue } from "../../../constants/community";
 import { jsonTextSet } from "../json-set";
-import { channelReadableSql } from "./channel";
+import { channelActiveParticipantSql } from "./channel";
 
 type SqlValue = string | number | SQLWrapper;
 
@@ -269,12 +269,12 @@ export async function resolveNotificationEligibilityForUsers(
       currentLevel: currentEffectiveLevelSql(user.id, channelSql),
       hasAttention: attention,
       isUnread: sql<boolean>`${communityMessage.seq} > coalesce(${communityReadState.lastReadSeq}, 0)`,
-      isReadable: channelReadableSql(user.id, {
+      isReadable: channelActiveParticipantSql(user.id, {
         id: communityChannel.id,
         type: communityChannel.type,
         serverId: communityChannel.serverId,
         parentChannelId: communityChannel.parentChannelId,
-      }),
+      }, { userIsBot: user.isBot }),
     })
     .from(user)
     .innerJoin(communityMessage, eq(communityMessage.id, messageId))

@@ -377,18 +377,28 @@ export async function createCommunityMessage(params: {
                 { route: "message-handler:group-dm-audience" },
               ).then((ids) => new Set(ids))
             : withD1Retry(
-                () => queries.communityChannel.isChannelPrivate(db, target.channelId),
-                { route: "message-handler:is-private" },
-              ).then(async (isPrivate) =>
-                isPrivate
-                  ? new Set(
-                      await withD1Retry(
-                        () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, target.channelId),
-                        { route: "message-handler:private-audience" },
-                      ),
-                    )
-                  : null,
-              )
+                () => queries.communityChannel.getChannelScopeDescriptor(db, target.channelId),
+                { route: "message-handler:scope-descriptor" },
+              ).then(async (scope) => {
+                if (!scope) return null
+                if (scope.isPrivate) {
+                  return new Set(
+                    await withD1Retry(
+                      () => queries.communityChannel.getPrivateChannelAudienceUserIds(db, target.channelId),
+                      { route: "message-handler:private-audience" },
+                    ),
+                  )
+                }
+                if (scope.anchorBotAccessPolicy !== "all") {
+                  return new Set(
+                    await withD1Retry(
+                      () => queries.communityMembersResolver.resolveScopeMemberUserIds(db, scope.anchorId),
+                      { route: "message-handler:restricted-public-audience" },
+                    ),
+                  )
+                }
+                return null
+              })
           : Promise.resolve(null),
         mentionedHandles.length > 0
           ? isGroupScoped

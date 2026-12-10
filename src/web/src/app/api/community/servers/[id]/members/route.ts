@@ -5,7 +5,9 @@ import { parseJsonBody } from "@/lib/middleware/route-guards"
 import { getDb, getPrimaryDb } from "@/lib/db"
 import {
   queries, parseCommunityServerMembersRead,
+  canManageServer,
   formatHandle,
+  normalizeChannelBotAccessPolicy,
   parseNameAndTag,
   DEFAULT_MEMBERS_PAGE_SIZE,
   MAX_MEMBERS_PAGE_SIZE,
@@ -144,7 +146,13 @@ async function handleHumanList(
   if (rawExcludeRelation !== null && rawExcludeRelation !== "access" && rawExcludeRelation !== "notify") {
     return writeError("invalid excludeRelation", 400)
   }
-  let excludeChannel: { channelId: string; relation: "access" | "notify"; excludeUserId?: string | null } | undefined
+  let excludeChannel: {
+    channelId: string
+    relation: "access" | "notify"
+    excludeUserId?: string | null
+    botsOnly?: boolean
+    botOwnerUserId?: string
+  } | undefined
   let privateAccessChannel: { channelId: string; creatorId: string | null } | null = null
   if (excludeChannelId) {
     const channelAccess = await requireChannelAccess(db, excludeChannelId, userId)
@@ -153,13 +161,32 @@ async function handleHumanList(
       return writeError("channel does not belong to this server", 400)
     }
     const relation = rawExcludeRelation ?? "access"
-    excludeChannel = relation === "notify"
-      ? { channelId: channelAccess.value.channel.id, relation: "notify" }
-      : { channelId: channelAccess.value.anchor.id, relation: "access", excludeUserId: channelAccess.value.anchor.creatorId }
-    if (relation === "access" && channelAccess.value.isPrivate) {
+    if (relation === "notify") {
+      excludeChannel = { channelId: channelAccess.value.channel.id, relation: "notify" }
+    } else if (channelAccess.value.isPrivate) {
+      excludeChannel = {
+        channelId: channelAccess.value.anchor.id,
+        relation: "access",
+        excludeUserId: channelAccess.value.anchor.creatorId,
+      }
       privateAccessChannel = {
         channelId: channelAccess.value.anchor.id,
         creatorId: channelAccess.value.anchor.creatorId,
+      }
+    } else {
+      const botAccessPolicy = normalizeChannelBotAccessPolicy(channelAccess.value.anchor.botAccessPolicy)
+      if (botAccessPolicy === "all") {
+        return writeError("channel allows all server bots", 400)
+      }
+      const isAdmin = canManageServer(channelAccess.value.member.role)
+      if (botAccessPolicy === "admins_only" && !isAdmin) {
+        return writeError("Only server admins can add bots to this channel", 403)
+      }
+      excludeChannel = {
+        channelId: channelAccess.value.anchor.id,
+        relation: "access",
+        botsOnly: true,
+        ...(botAccessPolicy === "members_can_add" && !isAdmin ? { botOwnerUserId: userId } : {}),
       }
     }
   }

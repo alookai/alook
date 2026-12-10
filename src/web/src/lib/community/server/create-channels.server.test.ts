@@ -21,6 +21,7 @@ const mockGetServer = vi.fn()
 const mockCreateChannelMember = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
 const mockCanCommunicateInServerChannel = vi.fn()
+const mockRequireBotChannelParticipation = vi.fn()
 
 vi.mock("@/lib/community/server/message-handler.server", () => ({
   createCommunityMessage: (...a: unknown[]) => mockCreateCommunityMessage(...a),
@@ -36,6 +37,7 @@ vi.mock("@/lib/community/server/permissions.server", () => ({
   requireServerMember: (...a: unknown[]) => mockRequireServerMember(...a),
   requireChannelMember: (...a: unknown[]) => mockRequireChannelMember(...a),
   canCommunicateInServerChannel: (...a: unknown[]) => mockCanCommunicateInServerChannel(...a),
+  requireBotChannelParticipation: (...a: unknown[]) => mockRequireBotChannelParticipation(...a),
 }))
 
 vi.mock("@alook/shared", async () => {
@@ -79,6 +81,7 @@ describe("createServerChannelForUser producer contracts", () => {
       defaultNotificationLevel: "all",
     })
     mockCanCommunicateInServerChannel.mockResolvedValue(true)
+    mockRequireBotChannelParticipation.mockResolvedValue({ ok: true, value: true })
   })
   it.each([false, true])("fans out the current full resource only to the private=%s audience", async (privateCategory) => {
     const row = { id: "channel", type: "text", serverId: "server", name: "channel", categoryId: "category", topic: "Topic",
@@ -99,6 +102,27 @@ describe("createServerChannelForUser producer contracts", () => {
       expect(mockCreateChannelMember).not.toHaveBeenCalled()
     }
   })
+
+  it("accepts botAccessPolicy on public server channels and rejects it on private channels", async () => {
+    const row = {
+      id: "channel-rest", type: "text", serverId: "server", name: "alerts", categoryId: "cat-pub", topic: "",
+      parentChannelId: null, parentMessageId: null, creatorId: "viewer", position: 0, archived: 0,
+      postingPolicy: "everyone", botAccessPolicy: "admins_only", createdAt: "now", lastMessageAt: null, messageCount: 0,
+    }
+    mockGetCategory.mockResolvedValueOnce({ id: "cat-pub", serverId: "server", private: false })
+    mockCreateChannel.mockResolvedValueOnce(row)
+    const okRes = await createServerChannelForUser({} as never, {
+      serverId: "server", actorUserId: "viewer", name: "alerts", type: "text", categoryId: "cat-pub", botAccessPolicy: "admins_only",
+    })
+    expect(okRes).toMatchObject({ ok: true, value: { id: "channel-rest", botAccessPolicy: "admins_only" } })
+    expect(mockCreateChannel).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ botAccessPolicy: "admins_only" }))
+
+    mockGetCategory.mockResolvedValueOnce({ id: "cat-priv", serverId: "server", private: true })
+    const privRes = await createServerChannelForUser({} as never, {
+      serverId: "server", actorUserId: "viewer", name: "secret", type: "text", categoryId: "cat-priv", botAccessPolicy: "admins_only",
+    })
+    expect(privRes).toEqual({ ok: false, status: 400, error: "botAccessPolicy is only supported on top-level public server channels" })
+  })
 })
 
 describe("createThreadForUser", () => {
@@ -106,6 +130,8 @@ describe("createThreadForUser", () => {
     vi.clearAllMocks()
     mockGetThreadChannelByParentMessage.mockResolvedValue(null)
     mockFanOutToChannel.mockResolvedValue(undefined)
+    mockCanCommunicateInServerChannel.mockResolvedValue(true)
+    mockRequireBotChannelParticipation.mockResolvedValue({ ok: true, value: true })
   })
 
   it("derives the CLI thread name and commits participants before the canonical child-create frame", async () => {

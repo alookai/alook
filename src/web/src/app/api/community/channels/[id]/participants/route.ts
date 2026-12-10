@@ -40,13 +40,13 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
     return writeError("userId is required", 400)
   }
 
-  // The target must be able to see the parent channel. Verify single-user
-  // membership/readability via the same SQL access predicate used by channel
-  // reads instead of materializing the full parent roster.
+  // The target must be an active participant of the parent channel (humans or
+  // explicitly added bots on restricted public channels; explicit access on
+  // private channels / group DMs).
   const parentId = channel.parentChannelId
   if (!parentId) return writeError("thread has no parent channel", 400)
-  const readableParent = await queries.communityChannel.getChannelForMember(db, parentId, targetUserId)
-  if (!readableParent) {
+  const parentActive = await queries.communityChannel.isChannelActiveParticipant(db, parentId, targetUserId)
+  if (!parentActive) {
     return writeError("user is not a member of the parent channel", 400)
   }
 

@@ -1,6 +1,6 @@
-import { and, asc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
-  communityChannel,
+  communityChannelMember,
   communityServerMember,
 } from "../../community-schema";
 import { user } from "../../schema";
@@ -14,13 +14,16 @@ import {
   isStoredChannelType,
 } from "../../../lib/community-roles";
 import {
+  normalizeChannelBotAccessPolicy,
+  type ChannelBotAccessPolicy,
+} from "../../../lib/community-capabilities";
+import {
   getChannelAnchorScope,
   getChannelScopeDescriptor,
   getChannelType,
   filterChannelReadableUserIds,
   getPrivateChannelAudienceUserIds,
   isCategoryPrivate,
-  isChannelPrivate,
   listChannelMemberUserIds,
   listPrivateAnchorAudienceUserIds,
 } from "./channel";
@@ -59,7 +62,41 @@ export type PreloadedChannelScope = {
   categoryId: string | null;
   parentChannelId: string | null;
   creatorId: string | null;
+  botAccessPolicy?: string | null;
 };
+
+async function listRestrictedPublicScopeMemberUserIds(
+  db: Database,
+  serverId: string,
+  anchorId: string,
+): Promise<string[]> {
+  const rows = await db
+    .select({ userId: communityServerMember.userId })
+    .from(communityServerMember)
+    .innerJoin(user, eq(user.id, communityServerMember.userId))
+    .where(
+      and(
+        eq(communityServerMember.serverId, serverId),
+        isNull(user.deletedAt),
+        or(
+          eq(user.isBot, false),
+          exists(
+            db
+              .select({ id: communityChannelMember.id })
+              .from(communityChannelMember)
+              .where(
+                and(
+                  eq(communityChannelMember.channelId, anchorId),
+                  eq(communityChannelMember.userId, communityServerMember.userId),
+                  eq(communityChannelMember.relation, "access"),
+                ),
+              ),
+          ),
+        )!,
+      ),
+    );
+  return rows.map((row) => row.userId);
+}
 
 export async function resolveChannelNotificationRecipientUserIds(
   db: Database,
@@ -110,6 +147,7 @@ export async function resolveChannelContentRecipientUserIds(
     let isPrivate = false;
     let anchorId = preloadedChannel.id;
     let anchorCreatorId: string | null = preloadedChannel.creatorId;
+    let anchorBotAccessPolicy: ChannelBotAccessPolicy = "all";
     if (preloadedChannel.parentChannelId) {
       anchorId = preloadedChannel.parentChannelId;
       const anchor = await runQuery(
@@ -118,14 +156,23 @@ export async function resolveChannelContentRecipientUserIds(
       );
       isPrivate = anchor?.isPrivate ?? false;
       anchorCreatorId = anchor?.creatorId ?? null;
-    } else if (preloadedChannel.categoryId) {
-      isPrivate = await runQuery(
-        "scope-members",
-        () => isCategoryPrivate(db, preloadedChannel.categoryId!),
-      );
+      anchorBotAccessPolicy = anchor?.botAccessPolicy ?? "all";
+    } else {
+      anchorBotAccessPolicy = normalizeChannelBotAccessPolicy(preloadedChannel.botAccessPolicy);
+      if (preloadedChannel.categoryId) {
+        isPrivate = await runQuery(
+          "scope-members",
+          () => isCategoryPrivate(db, preloadedChannel.categoryId!),
+        );
+      }
     }
 
     if (!isPrivate) {
+      if (anchorBotAccessPolicy !== "all") {
+        return runQuery("scope-members", () =>
+          listRestrictedPublicScopeMemberUserIds(db, preloadedChannel.serverId!, anchorId),
+        );
+      }
       return runQuery("scope-members", () => listMemberUserIds(db, preloadedChannel.serverId!));
     }
     const candidates = await runQuery(
@@ -148,6 +195,11 @@ export async function resolveChannelContentRecipientUserIds(
     return [];
   }
   if (!scope.isPrivate) {
+    if (scope.anchorBotAccessPolicy !== "all") {
+      return runQuery("scope-members", () =>
+        listRestrictedPublicScopeMemberUserIds(db, scope.serverId!, scope.anchorId),
+      );
+    }
     return runQuery("scope-members", () => listMemberUserIds(db, scope.serverId!));
   }
   const candidates = await runQuery(
@@ -174,25 +226,26 @@ export async function resolveScopeMemberUserIds(
   db: Database,
   scopeId: string
 ): Promise<string[]> {
-  const channel = await db
-    .select({ serverId: communityChannel.serverId })
-    .from(communityChannel)
-    .where(eq(communityChannel.id, scopeId))
-    .limit(1);
-  if (channel.length === 0) return [];
+  const scope = await getChannelScopeDescriptor(db, scopeId);
+  if (!scope) return [];
 
-  if (await isChannelPrivate(db, scopeId)) {
+  const isGroup = scope.type === "group_dm" || (scope.serverId === null && scope.parentChannelId !== null);
+  if (isGroup || scope.isPrivate) {
     return getPrivateChannelAudienceUserIds(db, scopeId);
   }
-  return listMemberUserIds(db, channel[0]!.serverId);
+  if (!scope.serverId) return [];
+  if (scope.anchorBotAccessPolicy !== "all") {
+    return listRestrictedPublicScopeMemberUserIds(db, scope.serverId, scope.anchorId);
+  }
+  return listMemberUserIds(db, scope.serverId);
 }
 
 /**
  * Same resolution as `resolveScopeMemberUserIds`, tagged with each member's
  * server role and the reason they belong to the scope:
  *   - `admin`     — server owner/admin (always in every audience).
- *   - `explicit`  — an explicitly added private-channel member or the anchor
- *                   creator.
+ *   - `explicit`  — an explicitly added private-channel member, anchor creator,
+ *                   or an explicitly added bot on a restricted public channel.
  *   - `inherited` — a plain server member of a public/uncategorized channel.
  */
 export async function resolveScopeMembers(
@@ -200,22 +253,59 @@ export async function resolveScopeMembers(
   scopeId: string,
   opts?: { limit?: number; cursor?: string; q?: string }
 ): Promise<ScopeMember[]> {
-  const target = await db
-    .select({
-      id: communityChannel.id,
-      serverId: communityChannel.serverId,
-      creatorId: communityChannel.creatorId,
-      parentChannelId: communityChannel.parentChannelId,
-    })
-    .from(communityChannel)
-    .where(eq(communityChannel.id, scopeId))
-    .limit(1);
-  if (target.length === 0) return [];
-  const serverId = target[0]!.serverId;
-  const isPrivate = await isChannelPrivate(db, scopeId);
+  const scope = await getChannelScopeDescriptor(db, scopeId);
+  if (!scope || !scope.serverId) return [];
+  const serverId = scope.serverId;
+  const isPrivate = scope.isPrivate;
   const queryText = opts?.q?.trim();
 
   if (!isPrivate) {
+    if (scope.anchorBotAccessPolicy !== "all") {
+      const conditions = [
+        eq(communityServerMember.serverId, serverId),
+        isNull(user.deletedAt),
+        or(eq(user.isBot, false), isNotNull(communityChannelMember.id))!,
+      ];
+      if (queryText) {
+        const pattern = `${escapeLikePattern(queryText)}%`;
+        conditions.push(
+          or(
+            sql`${user.name} LIKE ${pattern} ESCAPE '\\'`,
+            sql`${user.email} LIKE ${pattern} ESCAPE '\\'`,
+          )!,
+        );
+      }
+      if (opts?.cursor) {
+        conditions.push(gt(communityServerMember.userId, opts.cursor));
+      }
+      const restrictedQuery = db
+        .select({
+          userId: communityServerMember.userId,
+          role: communityServerMember.role,
+          userIsBot: user.isBot,
+        })
+        .from(communityServerMember)
+        .innerJoin(user, eq(user.id, communityServerMember.userId))
+        .leftJoin(
+          communityChannelMember,
+          and(
+            eq(communityChannelMember.channelId, scope.anchorId),
+            eq(communityChannelMember.userId, communityServerMember.userId),
+            eq(communityChannelMember.relation, "access"),
+          ),
+        )
+        .where(and(...conditions))
+        .orderBy(asc(communityServerMember.userId));
+      const rows = opts?.limit !== undefined ? await restrictedQuery.limit(opts.limit) : await restrictedQuery;
+      return rows.map((r) => {
+        const role = (r.role as CommunityRole) ?? "member";
+        return {
+          userId: r.userId,
+          role,
+          source: r.userIsBot ? "explicit" : (canManageServer(role) ? "admin" : "inherited"),
+        };
+      });
+    }
     if (queryText) {
       const pattern = `${escapeLikePattern(queryText)}%`;
       const conditions = [
@@ -265,16 +355,9 @@ export async function resolveScopeMembers(
     });
   }
 
-  const anchorId = target[0]!.parentChannelId ?? target[0]!.id;
+  const anchorId = scope.anchorId;
   const explicit = new Set<string>(await listChannelMemberUserIds(db, anchorId));
-  const anchorCreatorId =
-    anchorId === target[0]!.id
-      ? target[0]!.creatorId
-      : (await db
-          .select({ creatorId: communityChannel.creatorId })
-          .from(communityChannel)
-          .where(eq(communityChannel.id, anchorId))
-          .limit(1))[0]?.creatorId;
+  const anchorCreatorId = scope.anchorCreatorId;
   if (anchorCreatorId) explicit.add(anchorCreatorId);
 
   let userIds = [...explicit];

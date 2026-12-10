@@ -22,7 +22,7 @@ import type { StoredChannelType } from "../../../lib/community-roles";
 import { chunk, D1_MAX_IN_PARAMS, maxInParams } from "../chunk";
 import { jsonTextSet } from "../json-set";
 import { listBotsForMachine } from "./bot";
-import { channelReadableSql } from "./channel";
+import { channelActiveParticipantSql, channelReadableSql } from "./channel";
 import { dmPeerReadableSql } from "./dm";
 import { MAX_FOLLOW_MARKS_PER_CHANNEL, unfollowMarksForUserInChannels } from "./mark";
 
@@ -137,7 +137,7 @@ export async function listBotChannelFollowsForMachine(
         and(
           inArray(communityBotChannelFollow.botId, botIds),
           eq(communityChannel.archived, 0),
-          channelReadableSql(communityBotChannelFollow.botId, channel),
+          channelActiveParticipantSql(communityBotChannelFollow.botId, channel, { userIsBot: true }),
           or(
             ne(communityChannel.type, "dm"),
             dmPeerReadableSql(db, communityBotChannelFollow.botId, communityChannel.id),
@@ -499,7 +499,7 @@ export async function listFollowingBotsForChannel(
         eq(user.isBot, true),
         isNull(user.deletedAt),
         eq(communityBotBinding.isActive, true),
-        channelReadableSql(communityBotChannelFollow.botId, channel),
+        channelActiveParticipantSql(communityBotChannelFollow.botId, channel, { userIsBot: true }),
         or(
           ne(communityChannel.type, "dm"),
           dmPeerReadableSql(db, communityBotChannelFollow.botId, communityChannel.id),
@@ -572,7 +572,7 @@ export async function listFollowingBotsForServer(
         eq(user.isBot, true),
         isNull(user.deletedAt),
         eq(communityBotBinding.isActive, true),
-        channelReadableSql(communityBotChannelFollow.botId, channel),
+        channelActiveParticipantSql(communityBotChannelFollow.botId, channel, { userIsBot: true }),
       ),
     );
 }

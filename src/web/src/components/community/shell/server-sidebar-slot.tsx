@@ -47,6 +47,7 @@ import {
   evaluateServerCapability,
   isServerOwner,
   notifLevelDisplay,
+  type ChannelBotAccessPolicy,
   type ChannelPostingPolicy,
   type ChannelType,
   type ServerDefaultNotificationLevel,
@@ -466,9 +467,15 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     [channelNotif]
   )
 
-  const onCreateChannelInSidebar = useCallback(async (categoryId: string, name: string, type: ChannelType) => {
+  const onCreateChannelInSidebar = useCallback(async (categoryId: string, name: string, type: ChannelType, opts?: { botAccessPolicy?: ChannelBotAccessPolicy }) => {
     try {
-      const res = await createChannelMut.mutateAsync({ serverId, categoryId, name, type })
+      const res = await createChannelMut.mutateAsync({
+        serverId,
+        categoryId,
+        name,
+        type,
+        ...(opts?.botAccessPolicy ? { botAccessPolicy: opts.botAccessPolicy } : {}),
+      })
       return res.channel.id
     } catch (e) {
       toastApiError(e, "Failed to create channel")
@@ -481,9 +488,15 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
       { onError: (e) => toastApiError(e, "Failed to create category") },
     )
   }, [createCategoryMut, serverId])
-  const onRenameChannel = useCallback((channelId: string, name: string, opts?: { postingPolicy?: ChannelPostingPolicy }) => {
+  const onRenameChannel = useCallback((channelId: string, name: string, opts?: { postingPolicy?: ChannelPostingPolicy; botAccessPolicy?: ChannelBotAccessPolicy }) => {
     renameChannelMut.mutate(
-      { serverId, channelId, name, ...(opts?.postingPolicy ? { postingPolicy: opts.postingPolicy } : {}) },
+      {
+        serverId,
+        channelId,
+        name,
+        ...(opts?.postingPolicy ? { postingPolicy: opts.postingPolicy } : {}),
+        ...(opts?.botAccessPolicy ? { botAccessPolicy: opts.botAccessPolicy } : {}),
+      },
       { onError: (e) => toastApiError(e, "Failed to update channel") },
     )
   }, [renameChannelMut, serverId])

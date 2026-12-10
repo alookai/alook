@@ -4,8 +4,15 @@ import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { writeError } from "@/lib/middleware/helpers"
 import { resolveChannelLeaveTarget } from "@/lib/middleware/route-guards"
 import { getPrimaryDb } from "@/lib/db"
-import { queries, WS_EVENTS, isGroupDm, isThread } from "@alook/shared"
-import { broadcastToUserSafe } from "@/lib/community/server/fanout.server"
+import {
+  queries,
+  WS_EVENTS,
+  evaluateChannelCapability,
+  isGroupDm,
+  isThread,
+  normalizeChannelBotAccessPolicy,
+} from "@alook/shared"
+import { broadcastToUserSafe, fanOutToServerMembers } from "@/lib/community/server/fanout.server"
 import { requireChannelAccess } from "@/lib/community/server/permissions.server"
 import { postGroupDmSystemMessage } from "@/lib/community/server/group-dm.server"
 import { postChannelSystemMessage } from "@/lib/community/server/message-send.server"
@@ -30,18 +37,47 @@ export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }),
   const channel = access.value.channel
   const isGroup = isGroupDm(channel.type)
 
+  const botAccessPolicy = normalizeChannelBotAccessPolicy(channel.botAccessPolicy)
+  const isRestrictedPublic = !isGroup && !access.value.isPrivate && botAccessPolicy !== "all"
+
   if (isThread(channel.type) || channel.parentMessageId) {
     return writeError("threads inherit their parent's members — remove participants instead", 400)
   }
-  if (!isGroup && !access.value.isPrivate) {
+  if (!isGroup && !access.value.isPrivate && !isRestrictedPublic) {
     return writeError("public channels cannot be left independently — leave the server instead", 400)
   }
   const isSelf = targetUserId === ctx.actor.userId
-  if (channel.creatorId === targetUserId && !isSelf) {
-    return writeError(isGroup ? "can't remove the group owner" : "can't remove the channel creator", 400)
+  if (isRestrictedPublic) {
+    const [targetUserRecord] = await queries.user.getUsersByIdsInternal(db, [targetUserId])
+    if (!targetUserRecord?.isBot) {
+      return writeError("Human members cannot be removed from a public channel", 400)
+    }
+    const canRemove = evaluateChannelCapability(
+      {
+        userId: ctx.actor.userId,
+        role: access.value.member.role,
+        isBot: ctx.actor.kind === "bot",
+      },
+      "channel.remove_member",
+      {
+        isPrivate: false,
+        isCreator: access.value.isCreator,
+        isChannelMember: access.value.isChannelMember,
+        isTopLevel: true,
+        botAccessPolicy,
+        targetUserId,
+        targetIsBot: true,
+        targetOwnerUserId: targetUserRecord.ownerUserId,
+      },
+    )
+    if (!canRemove) return writeError("forbidden", 403)
+  } else {
+    if (channel.creatorId === targetUserId && !isSelf) {
+      return writeError(isGroup ? "can't remove the group owner" : "can't remove the channel creator", 400)
+    }
+    // Self-leave is always allowed; removing anyone else is creator-only.
+    if (!isSelf && !access.value.isCreator) return writeError("forbidden", 403)
   }
-  // Self-leave is always allowed; removing anyone else is creator-only.
-  if (!isSelf && !access.value.isCreator) return writeError("forbidden", 403)
 
   let cascadedBots: Array<{ userId: string; name: string }> = []
   if (!isGroup && access.value.isPrivate && channel.serverId) {
@@ -60,7 +96,7 @@ export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }),
     channelId,
     targetUserId,
     {
-      requireSurvivingHuman: ctx.actor.kind === "human" && isSelf,
+      requireSurvivingHuman: !isRestrictedPublic && ctx.actor.kind === "human" && isSelf,
       ...(cascadedBots.length > 0 ? { extraBotUserIds: cascadedBots.map((bot) => bot.userId) } : {}),
     },
   )
@@ -78,7 +114,9 @@ export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }),
     ? (await queries.user.getUsersByIds(db, [targetUserId]))[0]
     : undefined
   // Notify the removed user (drop the channel) plus the remaining audience.
-  const recipients = await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
+  const recipients = isRestrictedPublic
+    ? []
+    : await queries.communityChannel.getPrivateChannelAudienceUserIds(db, channelId)
   const newCreatorId = isGroup && channel.creatorId === targetUserId
     ? (await queries.communityChannel.getChannel(db, channelId))?.creatorId ?? null
     : null
@@ -133,21 +171,37 @@ export const DELETE = withAuth(communityActorPolicy({ allowInactiveBot: true }),
   } as const))
   const updatedAt = new Date().toISOString()
   const removedFollows = result.removedFollows ?? []
-  await Promise.all([
-    ...membershipEvents.flatMap((event) => notifyUsers.map((uid) => broadcastToUserSafe(uid, event))),
-    ...removedFollows.flatMap((follow) =>
-      notifyUsers.map((uid) =>
-        broadcastToUserSafe(uid, {
+  if (isRestrictedPublic && channel.serverId) {
+    await Promise.all([
+      ...membershipEvents.map((event) => fanOutToServerMembers(channel.serverId!, event)),
+      ...removedFollows.map((follow) =>
+        fanOutToServerMembers(channel.serverId!, {
           type: WS_EVENTS.BOT_FOLLOW_UPDATE,
           channelId: follow.channelId,
           serverId: follow.serverId,
           botId: follow.botId,
           state: "unfollowed",
           updatedAt,
-        })
-      )
-    ),
-  ])
+        }),
+      ),
+    ])
+  } else {
+    await Promise.all([
+      ...membershipEvents.flatMap((event) => notifyUsers.map((uid) => broadcastToUserSafe(uid, event))),
+      ...removedFollows.flatMap((follow) =>
+        notifyUsers.map((uid) =>
+          broadcastToUserSafe(uid, {
+            type: WS_EVENTS.BOT_FOLLOW_UPDATE,
+            channelId: follow.channelId,
+            serverId: follow.serverId,
+            botId: follow.botId,
+            state: "unfollowed",
+            updatedAt,
+          })
+        )
+      ),
+    ])
+  }
 
   if (isGroup && newCreatorId && newCreatorId !== targetUserId && recipients.length > 0) {
     const updateEvent = {

@@ -11,6 +11,32 @@ const mockListThreadParticipantUserIds = vi.fn<() => Promise<string[]>>();
 
 vi.mock("../../src/db/queries/community/channel", () => ({
   isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...(a as [])),
+  getChannelScopeDescriptor: async (db: Database, channelId: string) => {
+    const rows = (await (db as unknown as { select: () => Promise<Array<Record<string, unknown>>> }).select()) as Array<{
+      id?: string;
+      type?: string;
+      serverId?: string | null;
+      categoryId?: string | null;
+      parentChannelId?: string | null;
+      creatorId?: string | null;
+      botAccessPolicy?: string;
+    }>;
+    const row = rows[0];
+    if (!row) return null;
+    const isPrivate = await mockIsChannelPrivate();
+    return {
+      id: row.id ?? channelId,
+      type: row.type ?? "text",
+      serverId: row.serverId ?? null,
+      categoryId: row.categoryId ?? null,
+      parentChannelId: row.parentChannelId ?? null,
+      creatorId: row.creatorId ?? null,
+      anchorId: row.parentChannelId ?? row.id ?? channelId,
+      anchorCreatorId: row.creatorId ?? null,
+      isPrivate,
+      anchorBotAccessPolicy: row.botAccessPolicy ?? "all",
+    };
+  },
   getPrivateChannelAudienceUserIds: (...a: unknown[]) =>
     mockGetPrivateChannelAudienceUserIds(...(a as [])),
   listChannelMemberUserIds: (...a: unknown[]) => mockListChannelMemberUserIds(...(a as [])),
