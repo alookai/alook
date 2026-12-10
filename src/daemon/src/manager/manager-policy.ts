@@ -88,6 +88,8 @@ export interface AgentState {
   status: AgentStatus;
   inbox: AgentMsg[];
   sessionId: string | null;
+  sessionStartedAtMs: number | null;
+  lastDailyResetDayKey: string | null;
   /** Backend session that has already consumed its one same-session stall recovery. */
   stalledSessionId: string | null;
   execution: ExecutionEpoch;
@@ -123,6 +125,7 @@ export interface ManagerState {
   idleResetTimeoutMs: number;
   resetStuckThresholdMs: number;
   stoppingStuckThresholdMs: number;
+  activeDailyReset: { agentId: string; startedAtMs: number } | null;
 }
 
 export type ManagerEvent =
@@ -131,7 +134,7 @@ export type ManagerEvent =
   | { type: "wake"; agentId: string; message: AgentMsg; nowMs: number }
   | { type: "spawned"; agentId: string; nowMs: number }
   | { type: "queue_delivery"; agentId: string; messages: readonly AgentMsg[] }
-  | { type: "backend_session"; agentId: string; sessionId: string; stalledBefore?: boolean }
+  | { type: "backend_session"; agentId: string; sessionId: string; stalledBefore?: boolean; nowMs?: number }
   | {
       type: "attach_session";
       agentId: string;
@@ -233,7 +236,7 @@ export type ManagerEffect =
   | { type: "clear_stall_recovery"; agentId: string; sessionId: string }
   | { type: "expire_admission"; agentId: string; sessionInstanceId: string; commandIds: string[] }
   | { type: "requeue_delivery"; agentId: string; message: AgentMsg; mode: "busy" | "idle" }
-  | { type: "maintain_idle_memory"; agentId: string; sessionId: string }
+  | { type: "maintain_idle_memory"; agentId: string; sessionId: string; reason?: "daily" }
   | { type: "force_exit"; agentId: string; reason: string };
 
 export const DEFAULT_STALE_THRESHOLD_MS = 120_000;
@@ -248,6 +251,35 @@ export const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1_000;
 export const DEFAULT_IDLE_RESET_TIMEOUT_MS = 3 * 60 * 60 * 1_000;
 export const DEFAULT_RESET_STUCK_THRESHOLD_MS = 120_000;
 export const DEFAULT_STOPPING_STUCK_THRESHOLD_MS = 30_000;
+export const DAILY_RESET_START_HOUR = 5;
+export const DAILY_RESET_END_HOUR = 8;
+export const DAILY_RESET_ACTIVE_TIMEOUT_MS = 15 * 60_000;
+export const DAILY_RESET_MIN_SESSION_AGE_MS = 60_000;
+const MIN_DAILY_RESET_EPOCH_MS = 946_684_800_000; // 2000-01-01T00:00:00Z (excludes relative-0 test clocks)
+
+export function dailyResetSlotMs(
+  nowMs: number,
+  agentId: string,
+): { dayKey: string; startMs: number; endMs: number; slotMs: number } | null {
+  if (nowMs < MIN_DAILY_RESET_EPOCH_MS) return null;
+  const d = new Date(nowMs);
+  const hour = d.getHours();
+  if (hour < DAILY_RESET_START_HOUR || hour >= DAILY_RESET_END_HOUR) return null;
+  const year = d.getFullYear();
+  const month = d.getMonth();
+  const day = d.getDate();
+  const startMs = new Date(year, month, day, DAILY_RESET_START_HOUR, 0, 0, 0).getTime();
+  const endMs = new Date(year, month, day, DAILY_RESET_END_HOUR, 0, 0, 0).getTime();
+  const dayKey = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  let hash = 2166136261;
+  const key = `${dayKey}:${agentId}`;
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const unit = (hash >>> 0) / 0x1_0000_0000;
+  return { dayKey, startMs, endMs, slotMs: startMs + Math.floor(unit * (endMs - startMs)) };
+}
 
 export interface ReduceResult {
   state: ManagerState;
@@ -268,6 +300,7 @@ export function createInitialManagerState(
     idleResetTimeoutMs,
     resetStuckThresholdMs,
     stoppingStuckThresholdMs,
+    activeDailyReset: null,
   };
 }
 
@@ -320,6 +353,9 @@ export function reduceManager(state: ManagerState, event: ManagerEvent): ReduceR
           a.stalledSessionId = event.sessionId;
         } else if (a.stalledSessionId !== null && a.stalledSessionId !== event.sessionId) {
           a.stalledSessionId = null;
+        }
+        if (a.sessionId === null && event.nowMs !== undefined) {
+          a.sessionStartedAtMs = event.nowMs;
         }
         a.sessionId = event.sessionId;
       });
@@ -403,13 +439,18 @@ export function reduceManager(state: ManagerState, event: ManagerEvent): ReduceR
       });
     }
 
-    case "reset_session":
+    case "reset_session": {
       if (!state.agents[event.agentId]) return { state, effects: [] };
-      return mutate(state, event.agentId, (a) => {
+      const next = mutate(state, event.agentId, (a) => {
         a.sessionId = null;
+        a.sessionStartedAtMs = null;
         a.stalledSessionId = null;
         a.idleSince = null;
       });
+      return state.activeDailyReset?.agentId === event.agentId
+        ? { ...next, state: { ...next.state, activeDailyReset: null } }
+        : next;
+    }
 
     case "begin_reset":
       if (!state.agents[event.agentId]) return { state, effects: [] };
@@ -917,7 +958,12 @@ function onTick(state: ManagerState, nowMs: number): ReduceResult {
         (a.status === "running" && lease.state === "none" && lease.lastTerminal !== null)
       );
     if (idleResetEligible && nowMs - a.idleSince! >= state.idleResetTimeoutMs) {
-      agents[id] = { ...a, idleSince: nowMs };
+      const dailySlot = dailyResetSlotMs(nowMs, id);
+      agents[id] = {
+        ...a,
+        idleSince: nowMs,
+        ...(dailySlot ? { lastDailyResetDayKey: dailySlot.dayKey } : {}),
+      };
       effects.push({ type: "maintain_idle_memory", agentId: id, sessionId: a.sessionId! });
       continue;
     }
@@ -938,7 +984,51 @@ function onTick(state: ManagerState, nowMs: number): ReduceResult {
       effects.push({ type: "stop", agentId: id, reason: "idle_timeout" });
     }
   }
-  return { state: { ...state, agents }, effects };
+
+  let activeDailyReset = state.activeDailyReset;
+  if (activeDailyReset) {
+    const active = agents[activeDailyReset.agentId];
+    if (
+      !active
+      || active.sessionId === null
+      || nowMs - activeDailyReset.startedAtMs >= DAILY_RESET_ACTIVE_TIMEOUT_MS
+      || (
+        nowMs > activeDailyReset.startedAtMs
+        && active.idleSince !== null
+        && active.idleSince >= activeDailyReset.startedAtMs
+        && !isActivelyWorking(active)
+      )
+    ) {
+      activeDailyReset = null;
+    }
+  }
+
+  if (!activeDailyReset && state.idleResetTimeoutMs > 0 && Number.isFinite(state.idleResetTimeoutMs)) {
+    const dueDaily: Array<{ agentId: string; sessionId: string; dayKey: string; slotMs: number }> = [];
+    for (const id of Object.keys(agents)) {
+      const a = agents[id];
+      if (a.sessionId === null || a.resetting || a.status === "stopping") continue;
+      if (a.sessionStartedAtMs !== null && nowMs - a.sessionStartedAtMs < DAILY_RESET_MIN_SESSION_AGE_MS) continue;
+      const slot = dailyResetSlotMs(nowMs, id);
+      if (!slot || a.lastDailyResetDayKey === slot.dayKey || nowMs < slot.slotMs) continue;
+      dueDaily.push({ agentId: id, sessionId: a.sessionId, dayKey: slot.dayKey, slotMs: slot.slotMs });
+    }
+    dueDaily.sort((a, b) => a.slotMs - b.slotMs || a.agentId.localeCompare(b.agentId));
+    const next = dueDaily[0];
+    if (next) {
+      const target = agents[next.agentId];
+      agents[next.agentId] = { ...target, lastDailyResetDayKey: next.dayKey };
+      activeDailyReset = { agentId: next.agentId, startedAtMs: nowMs };
+      effects.push({
+        type: "maintain_idle_memory",
+        agentId: next.agentId,
+        sessionId: next.sessionId,
+        reason: "daily",
+      });
+    }
+  }
+
+  return { state: { ...state, agents, activeDailyReset }, effects };
 }
 
 function freshAgent(agentId: string): AgentState {
@@ -947,6 +1037,8 @@ function freshAgent(agentId: string): AgentState {
     status: "idle",
     inbox: [],
     sessionId: null,
+    sessionStartedAtMs: null,
+    lastDailyResetDayKey: null,
     stalledSessionId: null,
     execution: { sessionInstanceId: null, lease: { state: "detached" } },
     pendingAdmissions: [],

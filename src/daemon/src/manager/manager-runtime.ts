@@ -1908,7 +1908,8 @@ export class AgentProcessManager {
         break;
       case "maintain_idle_memory": {
         const agent = this.state.agents[effect.agentId];
-        if (!agent || agent.sessionId !== effect.sessionId || agent.resetting || agent.idleSince === null) break;
+        if (!agent || agent.sessionId !== effect.sessionId || agent.resetting) break;
+        if (effect.reason !== "daily" && agent.idleSince === null) break;
         this.deliver(effect.agentId, {
           id: `${effect.agentId}:memory-maintenance:${randomUUID()}`,
           text: MEMORY_MAINTENANCE_PROMPT,
@@ -2636,6 +2637,7 @@ export class AgentProcessManager {
         agentId,
         sessionId: event.backendSessionId,
         stalledBefore: owner.stalledSessionIdAtLaunch === event.backendSessionId,
+        nowMs: this.now(),
       }, owner);
       this.liveSessions.set(agentId, event.backendSessionId);
       this.opts.onAgentSession?.({
