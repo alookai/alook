@@ -3735,7 +3735,8 @@
         "AttachmentIcon",
         "ConnectedForwardedSourceLink",
         "ForwardedCompactItemRow",
-        "ForwardedMessageCard"
+        "ForwardedMessageCard",
+        "ForwardedMessagesSheet"
       ],
       "kind": "direct",
       "examples": [
@@ -3750,10 +3751,7 @@
       "source": "src/web/src/components/community/messages/forwarded-messages-sheet.tsx",
       "application": "Web",
       "candidates": [
-        "ForwardedMessagesSheet",
-        "ForwardedSheetMessageRow",
-        "Icon",
-        "SummaryAttachmentChips"
+        "ForwardedMessagesSheet"
       ],
       "kind": "composition",
       "examples": [

@@ -1,5 +1,6 @@
 "use client"
 
+import dynamic from "next/dynamic"
 import { useState } from "react"
 import { Forward } from "lucide-react"
 import { ChevronRight, File, ImageIcon } from "@/components/icons/lucide"
@@ -17,8 +18,12 @@ import type { Attachment, FileAttachment, ImagePreview } from "@/lib/community/m
 import { tid } from "@/lib/community/testids"
 import { cn } from "@/lib/utils"
 import { useCommunityStore, useUiHandlers } from "@/stores/community"
-import { ForwardedMessagesSheet } from "./forwarded-messages-sheet"
 import { useMessagePaneNavigation } from "./message-pane-navigation"
+
+const ForwardedMessagesSheet = dynamic(
+  () => import("./forwarded-messages-sheet").then((module) => module.ForwardedMessagesSheet),
+  { loading: () => null },
+)
 
 const PREVIEW_ITEM_LIMIT = 4
 

@@ -61,14 +61,15 @@ export function AttachmentCard({
   contextMenuDisabled?: boolean
 }) {
   const presentation = resolveAttachmentPresentation(attachment.name, attachment.contentType)
-  if (presentation.category === "video") {
+  const hasUrl = attachment.url.trim().length > 0
+  if (hasUrl && presentation.category === "video") {
     return (
       <Suspense fallback={<VideoAttachmentFallback attachment={attachment} />}>
         <LazyVideoAttachmentBlock attachment={attachment} contextMenuDisabled={contextMenuDisabled} />
       </Suspense>
     )
   }
-  if (presentation.category === "audio") {
+  if (hasUrl && presentation.category === "audio") {
     return (
       <MediaAttachmentBlock
         attachment={attachment}
@@ -92,7 +93,9 @@ function FileAttachmentCard({
   const presentation = resolveAttachmentPresentation(attachment.name, attachment.contentType)
   const download = useFileDownload(attachment)
   const Icon = CATEGORY_ICONS[presentation.category]
-  const canPreview = presentation.previewKind !== null && !!onPreview
+  const hasUrl = attachment.url.trim().length > 0
+  const canPreview = hasUrl && presentation.previewKind !== null && !!onPreview
+  const isUnavailable = !hasUrl
   const statusText = canPreview ? null : fileDownloadStatusText(download.state)
   const ActionIcon = canPreview
     ? Eye
@@ -115,11 +118,14 @@ function FileAttachmentCard({
   const card = (
     <button
       type="button"
+      disabled={isUnavailable}
       data-testid={tid.attachmentCard(attachment.name)}
       data-attachment-category={presentation.category}
       onClick={() => canPreview
         ? onPreview(attachment)
-        : download.state.status === "downloading" ? download.cancel() : void download.start()}
+        : hasUrl
+          ? (download.state.status === "downloading" ? download.cancel() : void download.start())
+          : undefined}
       className="flex w-full max-w-[320px] items-center gap-2 rounded-lg border border-border bg-card p-2 text-left transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
       aria-label={detailText ? `${action} ${attachment.name}, ${detailText}` : `${action} ${attachment.name}`}
       aria-busy={!canPreview && download.state.status === "downloading"}
@@ -144,17 +150,19 @@ function FileAttachmentCard({
           </>
         )}
       </div>
-      <ActionIcon
-        className={`size-4 shrink-0 text-muted-foreground ${download.state.status === "downloading" ? "animate-spin motion-reduce:animate-none" : ""}`}
-      />
+      {!isUnavailable && (
+        <ActionIcon
+          className={`size-4 shrink-0 text-muted-foreground ${download.state.status === "downloading" ? "animate-spin motion-reduce:animate-none" : ""}`}
+        />
+      )}
     </button>
   )
   return <AttachmentContextMenu
     attachmentName={attachment.name}
     trigger={card}
-    disabled={contextMenuDisabled}
-    onOpen={onPreview ? () => onPreview(attachment) : undefined}
-    onDownload={() => { void download.start() }}
+    disabled={contextMenuDisabled || isUnavailable}
+    onOpen={canPreview ? () => onPreview(attachment) : undefined}
+    onDownload={() => { if (hasUrl) void download.start() }}
     downloading={download.state.status === "downloading"}
   />
 }

@@ -322,8 +322,11 @@ function useMessageRowView({
   const htmlPreviews = selectHtmlPreviews(m.approval || m.botCreation || m.serverSetup || m.botTrigger || m.decisionCard || m.botError ? "" : visibleContent, m.attachments)
   const reactionGroup = useMessageReactionMotion(m.reactions)
 
+  const forwardedAttachmentIds = m.forwarded
+    ? new Set(m.forwarded.items.flatMap((item) => (item.attachments ?? []).map((att) => att.id)))
+    : null
   const visibleAttachments = m.attachments?.map((attachment, index) => ({ attachment, index }))
-    .filter(({ attachment }) => !attachment.id || !htmlPreviews.has(attachment.id)) ?? []
+    .filter(({ attachment }) => !attachment.id || (!htmlPreviews.has(attachment.id) && !forwardedAttachmentIds?.has(attachment.id))) ?? []
 
   const avatarMention = useMobileAvatarMention({
     onMention: onMentionAuthor,
