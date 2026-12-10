@@ -877,8 +877,12 @@ export function CommunityShellLayout({
               className={cn("relative flex min-w-0 flex-col sm:bg-background max-sm:absolute max-sm:inset-0 max-sm:pointer-events-none", isInitialDetail && "max-sm:bg-background", mainMobileHidden && "max-sm:hidden")}
             >
               {!preview && <div aria-hidden data-slot="community-main-background" className="community-pane-background community-main-background" />}
-              {MainBackdrop && (
-                <div aria-hidden className="pointer-events-none absolute inset-0 z-1 overflow-hidden">
+              {breakpoint !== "mobile" && MainBackdrop && (
+                <div
+                  aria-hidden
+                  data-slot="community-main-backdrop"
+                  className="pointer-events-none absolute inset-0 z-20 overflow-hidden max-sm:hidden"
+                >
                   <MainBackdrop mode={contentScope.mode} />
                 </div>
               )}

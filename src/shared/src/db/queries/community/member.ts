@@ -45,9 +45,8 @@ export async function addMember(
  * The target delete is scoped by both ids so a stale/cross-server member id
  * cannot make the cascade appear successful.
  */
-export async function removeMemberAndOwnerBots(
+export function buildMemberRemovalCleanupStatements(
   db: Database,
-  memberId: string,
   serverId: string,
   targetUserId: string,
   botUserIds: string[],
@@ -92,15 +91,6 @@ export async function removeMemberAndOwnerBots(
       channelId: communityBotChannelFollow.channelId,
       serverId: communityBotChannelFollow.serverId,
     });
-  const removeTarget = db
-    .delete(communityServerMember)
-    .where(
-      and(
-        eq(communityServerMember.id, memberId),
-        eq(communityServerMember.serverId, serverId),
-      ),
-    )
-    .returning();
   const serverChannelIds = db
     .select({ id: communityChannel.id })
     .from(communityChannel)
@@ -118,7 +108,7 @@ export async function removeMemberAndOwnerBots(
       inArray(communityMessageMark.userId, jsonTextSet(db, removedUserIds)),
     ));
   const removeBots = removeOwnerBotsFromServerStatement(db, serverId, botUserIds);
-  const results = (await db.batch([
+  return {
     handoffCreators,
     cleanupFolderItems,
     cleanupEmptyFolders,
@@ -126,8 +116,37 @@ export async function removeMemberAndOwnerBots(
     cleanupBotFollows,
     cleanupChannelMemberships,
     cleanupMessageMarks,
-    removeTarget,
     removeBots,
+  };
+}
+
+export async function removeMemberAndOwnerBots(
+  db: Database,
+  memberId: string,
+  serverId: string,
+  targetUserId: string,
+  botUserIds: string[],
+) {
+  const cleanup = buildMemberRemovalCleanupStatements(db, serverId, targetUserId, botUserIds);
+  const removeTarget = db
+    .delete(communityServerMember)
+    .where(
+      and(
+        eq(communityServerMember.id, memberId),
+        eq(communityServerMember.serverId, serverId),
+      ),
+    )
+    .returning();
+  const results = (await db.batch([
+    cleanup.handoffCreators,
+    cleanup.cleanupFolderItems,
+    cleanup.cleanupEmptyFolders,
+    cleanup.pruneServerRails,
+    cleanup.cleanupBotFollows,
+    cleanup.cleanupChannelMemberships,
+    cleanup.cleanupMessageMarks,
+    removeTarget,
+    cleanup.removeBots,
   ] as any)) as any[];
   const removed = (results[7] as Array<typeof communityServerMember.$inferSelect>)[0] ?? null;
   if (!removed) return null;

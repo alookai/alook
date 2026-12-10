@@ -42,6 +42,8 @@ export const communityKeys = {
     [...communityKeys.server(serverId), "presence"] as const,
   invites: (serverId: string) =>
     [...communityKeys.server(serverId), "invites"] as const,
+  bans: (serverId: string) =>
+    [...communityKeys.server(serverId), "bans"] as const,
   adminChannels: (serverId: string) =>
     [...communityKeys.server(serverId), "admin-channels"] as const,
   serverMyPreferences: (serverId: string) =>

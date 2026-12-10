@@ -10,6 +10,7 @@ vi.mock("./settings-shell.module.css", () => ({ default: { shell: "settings-shel
 vi.mock("@/hooks/community/use-bots", () => ({ useBots: () => ({ bots: [] }) }))
 vi.mock("@/hooks/community/use-server-panels", () => ({
   useInvites: () => ({ invites: [], loading: false, isFetching: false, refetch: vi.fn(), data: [], failed: false, refreshFailed: false, observed: true, isCurrentRead: () => true }),
+  useServerBans: () => ({ bans: [], loading: false, isFetching: false, refetch: vi.fn(), failed: false, refreshFailed: false, observed: true, isCurrentRead: () => true }),
 }))
 vi.mock("@/hooks/community/use-notification-settings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/hooks/community/use-notification-settings")>()

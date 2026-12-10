@@ -498,6 +498,24 @@
     "key": "src/shared/src/db/queries/community/mark.ts:unfollowMarksForUserInChannels:inArray:2"
   },
   {
+    "key": "src/shared/src/db/queries/community/member.ts:buildMemberRemovalCleanupStatements:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member.ts:buildMemberRemovalCleanupStatements:inArray:2"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member.ts:buildMemberRemovalCleanupStatements:inArray:3"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member.ts:buildMemberRemovalCleanupStatements:inArray:4"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member.ts:buildMemberRemovalCleanupStatements:inArray:5"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/member.ts:buildMemberRemovalCleanupStatements:inArray:6"
+  },
+  {
     "key": "src/shared/src/db/queries/community/member.ts:findRestrictedBotsForPrivateChannelAdd:inArray:1"
   },
   {
@@ -520,24 +538,6 @@
   },
   {
     "key": "src/shared/src/db/queries/community/member.ts:listUnattendedPrivateChannelsForOwnerBots:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member.ts:removeMemberAndOwnerBots:inArray:1"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member.ts:removeMemberAndOwnerBots:inArray:2"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member.ts:removeMemberAndOwnerBots:inArray:3"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member.ts:removeMemberAndOwnerBots:inArray:4"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member.ts:removeMemberAndOwnerBots:inArray:5"
-  },
-  {
-    "key": "src/shared/src/db/queries/community/member.ts:removeMemberAndOwnerBots:inArray:6"
   },
   {
     "key": "src/shared/src/db/queries/community/member.ts:setAllowBotInPrivateWithoutOwner:values:1"

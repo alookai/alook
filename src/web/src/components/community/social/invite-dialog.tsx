@@ -4,16 +4,18 @@ import { createStore, useSelector } from "@tanstack/react-store"
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useVirtualizer } from "@tanstack/react-virtual"
 import { memo, useCallback, useEffect, useMemo, useRef } from "react"
-import { Link2, Loader2, Search } from "@/components/icons/lucide";
+import { ChevronDown, Link2, Loader2, Search } from "@/components/icons/lucide";
 import { toast } from "sonner"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Avatar } from "../community-avatar"
 import { PeoplePickerBody, PeoplePickerHeader, PeoplePickerRowsSkeleton, resolvePeoplePickerViewState } from "../people-picker"
 import { hasStatus } from "./status-presets"
-import { isSelfBotFriendship } from "@alook/shared"
+import { isSelfBotFriendship, MAX_INVITE_EXPIRY_DAYS } from "@alook/shared"
+import { formatExpiryTime } from "@/lib/community/format-time"
 import { useInvitableFriends } from "@/hooks/community/use-invitable-friends"
 import { useResolveOrCreateInvite, useCreateOrGetDm, useAddOwnedBotToServer } from "@/hooks/community/mutations"
 import { useFriendsPresence } from "@/hooks/community/use-friends"
@@ -35,6 +37,61 @@ import { captureProductAnalytics } from "@/lib/product-analytics"
 const INVITE_ORIGIN =
   typeof window !== "undefined" ? window.location.origin : ""
 const INVITE_FRIEND_ROW_ESTIMATE = 60
+const MAX_EXPIRY_CLOCK_SKEW_BUFFER_MS = 2 * 60 * 1000
+
+const INVITE_EXPIRY_PRESETS = [
+  { value: "30m", label: "30 minutes", ms: 30 * 60 * 1000 },
+  { value: "1h", label: "1 hour", ms: 60 * 60 * 1000 },
+  { value: "6h", label: "6 hours", ms: 6 * 60 * 60 * 1000 },
+  { value: "12h", label: "12 hours", ms: 12 * 60 * 60 * 1000 },
+  { value: "1d", label: "1 day", ms: 24 * 60 * 60 * 1000 },
+  { value: "7d", label: "7 days", ms: 7 * 24 * 60 * 60 * 1000 },
+  { value: "30d", label: "30 days", ms: MAX_INVITE_EXPIRY_DAYS * 24 * 60 * 60 * 1000 - MAX_EXPIRY_CLOCK_SKEW_BUFFER_MS },
+  { value: "never", label: "Never", ms: null },
+] as const
+
+type InviteExpiryPreset = (typeof INVITE_EXPIRY_PRESETS)[number]["value"]
+
+const INVITE_MAX_USES_PRESETS = [
+  { value: "unlimited", label: "No limit", maxUses: undefined },
+  { value: "1", label: "1 use", maxUses: 1 },
+  { value: "5", label: "5 uses", maxUses: 5 },
+  { value: "10", label: "10 uses", maxUses: 10 },
+  { value: "25", label: "25 uses", maxUses: 25 },
+  { value: "50", label: "50 uses", maxUses: 50 },
+  { value: "100", label: "100 uses", maxUses: 100 },
+] as const
+
+type InviteMaxUsesPreset = (typeof INVITE_MAX_USES_PRESETS)[number]["value"]
+
+export function buildInviteCreateOptions(
+  expiryPreset: InviteExpiryPreset,
+  maxUsesPreset: InviteMaxUsesPreset,
+  nowMs = Date.now(),
+): { expiresAt?: string; maxUses?: number } {
+  const expiry = INVITE_EXPIRY_PRESETS.find((item) => item.value === expiryPreset)
+  const uses = INVITE_MAX_USES_PRESETS.find((item) => item.value === maxUsesPreset)
+  return {
+    ...(expiry?.ms ? { expiresAt: new Date(nowMs + expiry.ms).toISOString() } : {}),
+    ...(uses?.maxUses !== undefined ? { maxUses: uses.maxUses } : {}),
+  }
+}
+
+export function formatInviteLinkSummary(
+  invite: { uses?: number; maxUses?: number | null; expiresAt?: string | null },
+  nowMs = Date.now(),
+): string {
+  const expiryText = invite.expiresAt
+    ? (() => {
+        const formatted = formatExpiryTime(invite.expiresAt, nowMs)
+        return formatted === "expired" ? "Expired" : `Expires ${formatted}`
+      })()
+    : "Never expires"
+  const usesText = invite.maxUses != null
+    ? `${invite.uses ?? 0} / ${invite.maxUses} ${invite.maxUses === 1 ? "use" : "uses"}`
+    : "Unlimited uses"
+  return `${expiryText} · ${usesText}`
+}
 
 function inviteUrl(token: string) {
   return `${INVITE_ORIGIN}/c/invite/${token}`
@@ -145,10 +202,27 @@ export function InviteDialog({
   const currentUser = useCurrentUser()
   const client = useQueryClient()
   const view = useCommunityViewSource("server-invite:" + serverId, open)
-  const ui = useMemo(() => ({ scope: [serverId, currentUser.id, open], store: createStore({ query: "", invitedUserIds: new Set<string>() }) }), [serverId, currentUser.id, open]).store
+  const ui = useMemo(() => ({
+    scope: [serverId, currentUser.id, open],
+    store: createStore({
+      query: "",
+      invitedUserIds: new Set<string>(),
+      editingLink: false,
+      expiryPreset: "7d" as InviteExpiryPreset,
+      maxUsesPreset: "unlimited" as InviteMaxUsesPreset,
+      resolvedCode: undefined as string | undefined,
+    }),
+  }), [serverId, currentUser.id, open]).store
   const query = useSelector(ui, (state) => state.query)
   const invitedUserIds = useSelector(ui, (state) => state.invitedUserIds)
+  const editingLink = useSelector(ui, (state) => state.editingLink)
+  const expiryPreset = useSelector(ui, (state) => state.expiryPreset)
+  const maxUsesPreset = useSelector(ui, (state) => state.maxUsesPreset)
+  const resolvedCode = useSelector(ui, (state) => state.resolvedCode)
   const setQuery = (query: string) => ui.setState((state) => ({ ...state, query }))
+  const setEditingLink = (editingLink: boolean) => ui.setState((state) => ({ ...state, editingLink }))
+  const setExpiryPreset = (expiryPreset: InviteExpiryPreset) => ui.setState((state) => ({ ...state, expiryPreset }))
+  const setMaxUsesPreset = (maxUsesPreset: InviteMaxUsesPreset) => ui.setState((state) => ({ ...state, maxUsesPreset }))
   useFriendsPresence(open)
   const friendsQuery = useInvitableFriends(serverId, open)
   const invitesQuery = useInvites(serverId, open)
@@ -158,16 +232,36 @@ export function InviteDialog({
   const addOwnedBot = useAddOwnedBotToServer()
   const { accept: acceptDmMessage } = useDmMessageSender()
   const currentResolution = resolver.variables?.assert.signal === view.signal
-  const selectedCode = currentResolution ? resolver.data?.token : undefined
-  const token = invitesQuery.observed ? invitesQuery.invites.find((row) => row.code === selectedCode)?.code : undefined
+  const selectedCode = (currentResolution ? resolver.data?.token : undefined) ?? resolvedCode
+  const activeInvite = invitesQuery.observed ? invitesQuery.invites.find((row) => row.code === selectedCode) : undefined
+  const token = activeInvite?.code
+  const isGeneratingCustom = currentResolution && Boolean(resolver.variables?.forceNew) && resolver.isPending
   const resolveError = currentResolution && resolver.error && !isAbortError(resolver.error) ? resolver.error.message : null
   const resolveInvite = resolver.mutate
   useEffect(() => {
     if (!open || currentResolution) return
     const assert = view.tryCapture()
     if (!assert) return
-    resolveInvite({ currentUserId: currentUser.id, assert })
-  }, [open, currentResolution, view, currentUser.id, resolveInvite])
+    resolveInvite({ currentUserId: currentUser.id, assert }, {
+      onSuccess: (result) => {
+        try { assert() } catch { return }
+        ui.setState((state) => ({ ...state, resolvedCode: result.token }))
+      },
+    })
+  }, [open, currentResolution, view, currentUser.id, resolveInvite, ui])
+  const generateCustomLink = () => {
+    if (resolver.isPending) return
+    const assert = view.tryCapture()
+    if (!assert) return
+    const opts = buildInviteCreateOptions(expiryPreset, maxUsesPreset)
+    resolveInvite({ currentUserId: currentUser.id, assert, forceNew: true, ...opts }, {
+      onSuccess: (result) => {
+        try { assert() } catch { return }
+        ui.setState((state) => ({ ...state, resolvedCode: result.token, editingLink: false }))
+        toast("New invite link created")
+      },
+    })
+  }
 
   type SendIntent =
     | { kind: "bot-add"; userId: string; name: string; assert: ReturnType<typeof view.capture> }
@@ -341,26 +435,116 @@ export function InviteDialog({
 
         <footer
           data-slot="invite-link-well"
-          className="mx-5 mt-2 mb-5 rounded-2xl px-4 py-3.5"
+          className="mx-5 mt-2 mb-5 rounded-2xl px-3.5 py-3"
         >
           <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
             <Link2 aria-hidden className="size-3.5 shrink-0" />
             <span>Or, send a server invite link to a friend</span>
           </div>
-          {resolveError ? (
+          {resolveError && !token ? (
             <p className="mt-2 text-xs text-destructive">{resolveError}</p>
           ) : (
-            <div className="mt-2.5 flex items-center gap-2">
-              <Input
-                readOnly
-                value={token ? inviteUrl(token) : ""}
-                placeholder={token ? "" : "Loading…"}
-                className="h-9 font-mono text-xs"
-              />
-              <Button size="sm" onClick={copyLink} disabled={!token}>
-                Copy
-              </Button>
-            </div>
+            <>
+              <div className="mt-2 flex items-center gap-2">
+                <Input
+                  readOnly
+                  value={token ? inviteUrl(token) : ""}
+                  placeholder={token ? "" : "Loading…"}
+                  className="h-9 font-mono text-xs"
+                />
+                <Button size="sm" onClick={copyLink} disabled={!token || isGeneratingCustom}>
+                  Copy
+                </Button>
+              </div>
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span data-slot="invite-link-summary" suppressHydrationWarning>
+                  {activeInvite ? formatInviteLinkSummary(activeInvite) : "Resolving link…"}
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  aria-expanded={editingLink}
+                  onClick={() => setEditingLink(!editingLink)}
+                  className="-mr-1.5 gap-1 text-muted-foreground hover:text-foreground"
+                >
+                  <span>Edit link</span>
+                  <ChevronDown
+                    aria-hidden
+                    className={`size-3.5 transition-transform ${editingLink ? "rotate-0" : "-rotate-90"}`}
+                  />
+                </Button>
+              </div>
+              {editingLink && (
+                <div
+                  data-slot="invite-link-settings"
+                  className="mt-2 space-y-1.5 border-t border-border/50 pt-2"
+                >
+                  <div className="grid grid-cols-2 items-end gap-2 sm:flex">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="text-xs text-muted-foreground">Expire after</div>
+                      <Select
+                        value={expiryPreset}
+                        onValueChange={(value) => { if (value) setExpiryPreset(value as InviteExpiryPreset) }}
+                      >
+                        <SelectTrigger size="sm" aria-label="Expire after" className="min-h-9 w-full text-xs sm:min-h-7">
+                          <SelectValue>
+                            {INVITE_EXPIRY_PRESETS.find((preset) => preset.value === expiryPreset)?.label}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent alignItemWithTrigger={false}>
+                          {INVITE_EXPIRY_PRESETS.map((preset) => (
+                            <SelectItem key={preset.value} value={preset.value} className="min-h-9 text-xs sm:min-h-7">
+                              {preset.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="text-xs text-muted-foreground">Max uses</div>
+                      <Select
+                        value={maxUsesPreset}
+                        onValueChange={(value) => { if (value) setMaxUsesPreset(value as InviteMaxUsesPreset) }}
+                      >
+                        <SelectTrigger size="sm" aria-label="Max uses" className="min-h-9 w-full text-xs sm:min-h-7">
+                          <SelectValue>
+                            {INVITE_MAX_USES_PRESETS.find((preset) => preset.value === maxUsesPreset)?.label}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent alignItemWithTrigger={false}>
+                          {INVITE_MAX_USES_PRESETS.map((preset) => (
+                            <SelectItem key={preset.value} value={preset.value} className="min-h-9 text-xs sm:min-h-7">
+                              {preset.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={isGeneratingCustom || resolver.isPending}
+                      onClick={generateCustomLink}
+                      className="col-span-2 min-h-9 shrink-0 sm:min-h-7 sm:h-7"
+                    >
+                      {isGeneratingCustom ? (
+                        <>
+                          <Loader2 aria-hidden className="size-3.5 animate-spin" />
+                          <span>Generating…</span>
+                        </>
+                      ) : (
+                        "Generate"
+                      )}
+                    </Button>
+                  </div>
+                  {resolveError && (
+                    <p className="text-xs text-destructive">{resolveError}</p>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </footer>
       </DialogContent>

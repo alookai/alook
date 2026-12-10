@@ -182,6 +182,7 @@ function hasActiveServerQuery(queryClient: QueryClient, serverId: string) {
     || hasActiveQuery(queryClient, communityKeys.members(serverId), false)
     || hasActiveQuery(queryClient, communityKeys.presence(serverId), true)
     || hasActiveQuery(queryClient, communityKeys.invites(serverId), true)
+    || hasActiveQuery(queryClient, communityKeys.bans(serverId), true)
     || hasActiveQuery(queryClient, communityKeys.invitableFriends(serverId), true)
     || hasActiveQuery(queryClient, communityKeys.forumSidebarThreads(serverId), true)
 }
@@ -191,6 +192,7 @@ export const EXACT_SERVER_QUERY_FAMILIES = new Set([
   "members",
   "presence",
   "invites",
+  "bans",
   "invitable-friends",
 ])
 
@@ -333,6 +335,11 @@ async function reconcileCachedServer(
     }),
     queryClient.invalidateQueries({
       queryKey: communityKeys.invites(serverId),
+      exact: true,
+      refetchType,
+    }),
+    queryClient.invalidateQueries({
+      queryKey: communityKeys.bans(serverId),
       exact: true,
       refetchType,
     }),

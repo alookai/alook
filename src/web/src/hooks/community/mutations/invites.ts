@@ -11,7 +11,13 @@ import { communityKeys } from "@/lib/query-keys"
 import { invitesQueryFn, type InvitesResponse } from "../use-server-panels"
 
 export type ResolveInviteResult = { token: string; uses: number; maxUses: number | null; expiresAt: string | null }
-type ResolveInviteArgs = { currentUserId: string; assert: ActiveViewGuard }
+export type ResolveInviteArgs = {
+  currentUserId: string
+  assert: ActiveViewGuard
+  forceNew?: boolean
+  maxUses?: number
+  expiresAt?: string
+}
 
 export function useResolveOrCreateInvite(serverId: string) {
   const client = useQueryClient(), origin = useCommunityMutationOrigin()
@@ -20,23 +26,38 @@ export function useResolveOrCreateInvite(serverId: string) {
     mutationKey: ["community", "invite-resolve", serverId],
     scope: { id: "community-invite-command" },
     gcTime: 0,
-    mutationFn: async ({ currentUserId, assert, original }: Intent): Promise<ResolveInviteResult> => {
+    mutationFn: async ({ currentUserId, assert, original, forceNew, maxUses, expiresAt }: Intent): Promise<ResolveInviteResult> => {
       origin.assert(original); assert()
       const options = { queryKey: communityKeys.invites(serverId), queryFn: invitesQueryFn(serverId),
         staleTime: (query: { state: { data: unknown; status: string } }) => query.state.status === "error" || (query.state.data as InvitesResponse | undefined)?.observed !== true ? 0 : 60_000 }
-      const observer = new QueryObserver(client, { ...options, enabled: false })
-      const unsubscribe = observer.subscribe(() => undefined)
-      assert.signal.addEventListener("abort", unsubscribe, { once: true })
-      let cached: InvitesResponse
-      try { cached = await client.query({ ...options, select: undefined }); origin.assert(original); assert() }
-      finally { assert.signal.removeEventListener("abort", unsubscribe); unsubscribe() }
-      const now = new Date().toISOString()
-      const reusable = cached.invites.find((invite) => invite.creatorId === currentUserId && (!invite.expiresAt || invite.expiresAt > now) && (invite.maxUses === null || invite.uses < invite.maxUses))
-      if (reusable) return { token: reusable.code, uses: reusable.uses, maxUses: reusable.maxUses, expiresAt: reusable.expiresAt }
+      if (!forceNew) {
+        const observer = new QueryObserver(client, { ...options, enabled: false })
+        const unsubscribe = observer.subscribe(() => undefined)
+        assert.signal.addEventListener("abort", unsubscribe, { once: true })
+        let cached: InvitesResponse
+        try { cached = await client.query({ ...options, select: undefined }); origin.assert(original); assert() }
+        finally { assert.signal.removeEventListener("abort", unsubscribe); unsubscribe() }
+        const now = new Date().toISOString()
+        const reusable = cached.invites.find((invite) => invite.creatorId === currentUserId && (!invite.expiresAt || invite.expiresAt > now) && (invite.maxUses === null || invite.uses < invite.maxUses))
+        if (reusable) return { token: reusable.code, uses: reusable.uses, maxUses: reusable.maxUses, expiresAt: reusable.expiresAt }
+      }
       const resource = client.getQueryCache().find({ queryKey: options.queryKey, exact: true })
       await client.cancelQueries({ queryKey: options.queryKey, exact: true })
       origin.assert(original); assert()
-      const result = await origin.request<{ invite: ResolveInviteResult }>(original, "/api/community/servers/" + serverId + "/invites", { method: "POST", signal: assert.signal, assertActive: assert })
+      const payload: { maxUses?: number; expiresAt?: string } = {}
+      if (maxUses !== undefined) payload.maxUses = maxUses
+      if (expiresAt !== undefined) payload.expiresAt = expiresAt
+      const hasBody = Object.keys(payload).length > 0
+      const result = await origin.request<{ invite: ResolveInviteResult }>(
+        original,
+        "/api/community/servers/" + serverId + "/invites",
+        {
+          method: "POST",
+          signal: assert.signal,
+          assertActive: assert,
+          ...(hasBody ? { body: JSON.stringify(payload) } : {}),
+        },
+      )
       origin.assert(original); assert()
       if (resource && client.getQueryCache().find({ queryKey: options.queryKey, exact: true }) === resource) {
         await client.cancelQueries({ queryKey: options.queryKey, exact: true })

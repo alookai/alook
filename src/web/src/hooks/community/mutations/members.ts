@@ -19,11 +19,13 @@ import {
 
 export type SetMemberRoleArgs = { serverId: string; memberId: string; role: CommunityRole; assertActive?: ActiveViewGuard }
 export type KickMemberArgs = { serverId: string; memberId: string; assertActive?: ActiveViewGuard }
+export type BanMemberArgs = { serverId: string; memberId: string; userId: string; reason?: string; assertActive?: ActiveViewGuard }
+export type UnbanMemberArgs = { serverId: string; userId: string; assertActive?: ActiveViewGuard }
 type AddOwnedBotToServerArgs = { serverId: string; userId: string; assertActive?: ActiveViewGuard }
 
-function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") {
+function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick" | "ban") {
   const origin = useCommunityMutationOrigin(), queryClient = useQueryClient()
-  type Intent = { kind: typeof kind; input: SetMemberRoleArgs | KickMemberArgs; original: ReturnType<typeof origin.begin>["token"]; resources: Query[]; channelResources: Query[] }
+  type Intent = { kind: typeof kind; input: SetMemberRoleArgs | KickMemberArgs | BanMemberArgs; original: ReturnType<typeof origin.begin>["token"]; resources: Query[]; channelResources: Query[] }
   const native = useMutation({
     mutationKey: ["community", "member-command"], scope: { id: "community-member-command" }, gcTime: 0,
     mutationFn: async ({ kind, input, original, resources, channelResources }: Intent) => {
@@ -32,9 +34,10 @@ function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") 
       const registry = origin.registry!
       await registry.ready
       origin.assert(original)
+      const isRemoval = kind === "kick" || kind === "ban"
       await Promise.all([
         registry.collections.serverMemberships.preload(),
-        kind === "kick" ? registry.collections.channelMemberships.preload() : Promise.resolve(),
+        isRemoval ? registry.collections.channelMemberships.preload() : Promise.resolve(),
       ])
       origin.assert(original)
       const root = communityKeys.members(input.serverId)
@@ -45,9 +48,22 @@ function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") 
       const committed = () => queryClient.getQueryData<ReturnType<typeof serverMembershipSchema.parse>[]>(communityKeys.communityDbCollection(registry.scopeId, "serverMemberships")) ?? [...registry.collections.serverMemberships.values()]
       const row = committed().find((row) => row.serverId === input.serverId && row.memberId === input.memberId)
       const memberKey = row?.id
-      const targetUserId = row?.userId
+      const targetUserId = row?.userId ?? (kind === "ban" ? (input as BanMemberArgs).userId : undefined)
       const persist = async () => {
-        await origin.request(original, "/api/community/servers/" + input.serverId + "/members/" + input.memberId, { method: kind === "role" ? "PATCH" : "DELETE", signal: input.assertActive?.signal, assertActive: input.assertActive, ...(kind === "role" ? { body: JSON.stringify({ role: (input as SetMemberRoleArgs).role }) } : {}) })
+        if (kind === "ban") {
+          const banInput = input as BanMemberArgs
+          await origin.request(original, "/api/community/servers/" + input.serverId + "/bans", {
+            method: "POST",
+            signal: input.assertActive?.signal,
+            assertActive: input.assertActive,
+            body: JSON.stringify({
+              userId: banInput.userId,
+              ...(banInput.reason?.trim() ? { reason: banInput.reason.trim() } : {}),
+            }),
+          })
+        } else {
+          await origin.request(original, "/api/community/servers/" + input.serverId + "/members/" + input.memberId, { method: kind === "role" ? "PATCH" : "DELETE", signal: input.assertActive?.signal, assertActive: input.assertActive, ...(kind === "role" ? { body: JSON.stringify({ role: (input as SetMemberRoleArgs).role }) } : {}) })
+        }
         origin.assert(original)
         if (kind === "role") {
           if (memberKey) await completeCommunityPublication(queryClient, () => publishCommunityMemberRole(queryClient, memberKey, input.memberId, (input as SetMemberRoleArgs).role, { token: proof, signal: input.assertActive?.signal }))
@@ -65,8 +81,11 @@ function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") 
         for (const resource of [...resources, ...channelResources]) {
           if (queryClient.getQueryCache().find({ queryKey: resource.queryKey, exact: true }) === resource) void queryClient.invalidateQueries({ queryKey: resource.queryKey, exact: true }, { cancelRefetch: false })
         }
-        if (kind === "kick") {
+        if (isRemoval) {
           void queryClient.invalidateQueries({ queryKey: communityKeys.serverMyPreferences(input.serverId), exact: true }, { cancelRefetch: false })
+        }
+        if (kind === "ban") {
+          void queryClient.invalidateQueries({ queryKey: communityKeys.bans(input.serverId), exact: true }, { cancelRefetch: false })
         }
       }
       try {
@@ -99,7 +118,7 @@ function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") 
       input,
       original: origin.begin().token,
       resources: queryClient.getQueryCache().findAll({ queryKey: communityKeys.members(input.serverId) }),
-      channelResources: kind === "kick" ? findServerChannelMemberQueries(queryClient, input.serverId) : [],
+      channelResources: kind === "kick" || kind === "ban" ? findServerChannelMemberQueries(queryClient, input.serverId) : [],
     }
   }, [kind, origin, queryClient])
   const assertCurrent = useCallback((intent: Intent) => { origin.assert(intent.original); intent.input.assertActive?.() }, [origin])
@@ -108,6 +127,45 @@ function useMemberCommand<TInput extends KickMemberArgs>(kind: "role" | "kick") 
 
 export const useSetMemberRole = () => useMemberCommand<SetMemberRoleArgs>("role")
 export const useKickMember = () => useMemberCommand<KickMemberArgs>("kick")
+export const useBanMember = () => useMemberCommand<BanMemberArgs>("ban")
+
+export function useUnbanMember() {
+  const origin = useCommunityMutationOrigin(), queryClient = useQueryClient()
+  type Intent = { input: UnbanMemberArgs; original: ReturnType<typeof origin.begin>["token"] }
+  const native = useMutation({
+    mutationKey: ["community", "member-unban"],
+    scope: { id: "community-member-command" },
+    gcTime: 0,
+    mutationFn: async ({ input, original }: Intent) => {
+      origin.assert(original)
+      input.assertActive?.()
+      await origin.request(
+        original,
+        `/api/community/servers/${input.serverId}/bans/${encodeURIComponent(input.userId)}`,
+        {
+          method: "DELETE",
+          signal: input.assertActive?.signal,
+          assertActive: input.assertActive,
+        },
+      )
+      origin.assert(original)
+      queryClient.setQueryData<{ serverId: string; bans: Array<{ userId: string }> }>(
+        communityKeys.bans(input.serverId),
+        (current) => (current ? { ...current, bans: current.bans.filter((row) => row.userId !== input.userId) } : current),
+      )
+      void queryClient.invalidateQueries({ queryKey: communityKeys.bans(input.serverId), exact: true }, { cancelRefetch: false })
+    },
+  })
+  const capture = useCallback((input: UnbanMemberArgs): Intent => {
+    input.assertActive?.()
+    return { input, original: origin.begin().token }
+  }, [origin])
+  const assertCurrent = useCallback((intent: Intent) => {
+    origin.assert(intent.original)
+    intent.input.assertActive?.()
+  }, [origin])
+  return useNativeMutationFacade(native, capture, assertCurrent, { projectInput: (intent) => intent.input })
+}
 
 export function useAddOwnedBotToServer() {
   const origin = useCommunityMutationOrigin(), queryClient = useQueryClient()

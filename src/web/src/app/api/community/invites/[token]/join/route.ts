@@ -30,11 +30,15 @@ export const POST = withAuth(communityActorPolicy(), async (_req, ctx) => {
   const db = getPrimaryDb(ctx.env.DB)
   const actor = ctx.actor
 
+  const invite = await queries.communityInvite.getInviteByToken(db, token)
+  if (!invite) {
+    return writeError("Invalid or expired invite", 400)
+  }
+
   // Bot owner-gate — runs BEFORE useInvite so a rejected attempt never consumes
   // the invite. A human skips this and may join any valid invite.
   if (actor.kind === "bot") {
-    const invite = await queries.communityInvite.getInviteByToken(db, token)
-    if (!invite || invite.createdBy === null) {
+    if (invite.createdBy === null) {
       return writeError("Invalid or expired invite", 400)
     }
     if (invite.createdBy !== actor.ownerUserId) {
@@ -49,9 +53,34 @@ export const POST = withAuth(communityActorPolicy(), async (_req, ctx) => {
     }
   }
 
+  // Ban gate — runs BEFORE useInvite so a banned user (or a bot whose owner is
+  // banned) gets an explicit 403 and never consumes an invite use. `useInvite`
+  // also enforces `NOT EXISTS (SELECT 1 FROM community_server_ban ...)`
+  // atomically inside its batch INSERT to close concurrent ban-vs-join races.
+  const bannedUserId = await queries.communityBan.findBannedUserIdInServer(
+    db,
+    invite.serverId,
+    actor.userId,
+    actor.kind === "bot" ? actor.ownerUserId : undefined,
+  )
+  if (bannedUserId) {
+    if (actor.kind === "bot" && bannedUserId === actor.ownerUserId) {
+      return writeError("Your owner is banned from this server", 403)
+    }
+    if (actor.kind === "bot") {
+      return writeError("This bot is banned from this server", 403)
+    }
+    return writeError("You are banned from this server", 403)
+  }
+
   let result: Awaited<ReturnType<typeof queries.communityInvite.useInvite>>
   try {
-    result = await queries.communityInvite.useInvite(db, token, actor.userId)
+    result = await queries.communityInvite.useInvite(
+      db,
+      token,
+      actor.userId,
+      actor.kind === "bot" ? { ownerUserId: actor.ownerUserId } : undefined,
+    )
   } catch (err: unknown) {
     if (isUniqueConstraintError(err)) {
       return writeError("Already a member", 400)

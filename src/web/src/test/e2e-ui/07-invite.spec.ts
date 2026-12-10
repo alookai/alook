@@ -123,4 +123,153 @@ test.describe("invite accept", () => {
     await page.waitForURL(new RegExp(`/c/channels/${serverId}`), { timeout: 20_000, waitUntil: "commit" })
     await expect(page).toHaveURL(new RegExp(`/c/channels/${serverId}`))
   })
+
+  test("generates a custom invite link with expiration and max uses and shows formatted expiry in Server Settings", async ({ caseActors }) => {
+    test.setTimeout(120_000)
+
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser, userId } = actors
+    const { seedChannel, seedFriendship, seedServer } = actors.seed
+
+    const serverName = `Invite limits ${Date.now()}`
+    const serverId = await seedServer("alice", serverName)
+    const channelId = await seedChannel("alice", serverId, "general")
+    await seedFriendship("alice", "bob", userId("bob"))
+
+    const { page } = await asUser("alice")
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await page.getByRole("button", { name: "Invite to server" }).click()
+
+    const dialog = page.getByRole("dialog")
+    const inviteInput = dialog.locator("input[readonly]")
+    await expect(inviteInput).not.toHaveValue("", { timeout: 20_000 })
+    const initialUrl = await inviteInput.inputValue()
+    await expect(dialog.locator('[data-slot="invite-link-summary"]')).toHaveText("Never expires · Unlimited uses")
+
+    await dialog.getByRole("button", { name: "Edit link" }).click()
+    await expect(dialog.locator('[data-slot="invite-link-settings"]')).toBeVisible()
+
+    await dialog.getByRole("combobox", { name: "Expire after" }).click()
+    await page.getByRole("option", { name: "7 days", exact: true }).click()
+    await dialog.getByRole("combobox", { name: "Max uses" }).click()
+    await page.getByRole("option", { name: "10 uses", exact: true }).click()
+
+    const createResponsePromise = page.waitForResponse((response) =>
+      response.request().method() === "POST"
+      && new URL(response.url()).pathname === `/api/community/servers/${serverId}/invites`,
+    )
+    await dialog.getByRole("button", { name: "Generate", exact: true }).click()
+    const createResponse = await createResponsePromise
+    expect(createResponse.status()).toBe(201)
+    const reqBody = createResponse.request().postDataJSON() as { maxUses?: number; expiresAt?: string }
+    expect(reqBody.maxUses).toBe(10)
+    expect(typeof reqBody.expiresAt).toBe("string")
+    const deltaDays = (Date.parse(reqBody.expiresAt!) - Date.now()) / 86_400_000
+    expect(deltaDays).toBeGreaterThan(6.9)
+    expect(deltaDays).toBeLessThanOrEqual(7.05)
+
+    const payload = await createResponse.json() as { invite: { token: string; maxUses: number | null; expiresAt: string | null } }
+    expect(payload.invite.maxUses).toBe(10)
+    expect(payload.invite.expiresAt).not.toBeNull()
+    await expect(inviteInput).toHaveValue(new RegExp(`/c/invite/${payload.invite.token}$`))
+    expect(await inviteInput.inputValue()).not.toBe(initialUrl)
+    await expect(dialog.locator('[data-slot="invite-link-settings"]')).toBeHidden()
+    await expect(dialog.locator('[data-slot="invite-link-summary"]')).toHaveText("Expires in 7d · 0 / 10 uses")
+
+    await dialog.getByRole("button", { name: "Close" }).click()
+    await expect(dialog).toBeHidden()
+
+    await page.locator('[data-slot="community-sidebar-server-name"]').click()
+    await page.getByRole("menuitem", { name: "Invites", exact: true }).click()
+    const tokenEl = page.getByTestId(tid.inviteToken).filter({ hasText: payload.invite.token })
+    await expect(tokenEl).toBeVisible({ timeout: 20_000 })
+    const inviteRow = tokenEl.locator("..")
+    await expect(inviteRow).toContainText("0 / 10 uses")
+    await expect(inviteRow).toContainText("expires in 7d")
+    await expect(inviteRow).not.toContainText("expires now")
+  })
+
+  test("server owner bans a member with reason, blocks invite rejoin with 403, then unbans so they can rejoin", async ({ caseActors }) => {
+    test.setTimeout(120_000)
+
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser, userId, userName } = actors
+    const { seedServer, seedChannel, createInvite } = actors.seed
+
+    const serverName = `Ban Guard ${Date.now()}`
+    const serverId = await seedServer("alice", serverName)
+    const channelId = await seedChannel("alice", serverId, "general")
+    const inviteToken = await createInvite("alice", serverId)
+
+    // Bob joins via invite first so he is a real server member.
+    const bob = await asUser("bob")
+    await bob.page.goto(`/c/invite/${inviteToken}`)
+    await bob.page.getByRole("button", { name: /join server/i }).first().click()
+    await bob.page.waitForURL(new RegExp(`/c/channels/${serverId}`), { timeout: 20_000, waitUntil: "commit" })
+
+    // Alice opens Server Settings -> Members and bans Bob with a reason.
+    const alice = await asUser("alice")
+    await gotoAfterUserWsAuth(alice.page, `/c/channels/${serverId}/${channelId}`)
+    await alice.page.locator('[data-slot="community-sidebar-server-name"]').click()
+    await alice.page.getByRole("menuitem", { name: "Members", exact: true }).click()
+
+    await expect(alice.page.getByText(userName("bob"), { exact: true }).first()).toBeVisible({ timeout: 20_000 })
+    const actionsBtn = alice.page.getByTestId(tid.serverMemberActions(userId("bob")))
+    await expect(actionsBtn).toBeVisible({ timeout: 20_000 })
+    await actionsBtn.click()
+    await alice.page.getByTestId(tid.serverMemberBan(userId("bob"))).click()
+
+    const banDialog = alice.page.getByRole("dialog", { name: new RegExp(`Ban ${userName("bob")}`) })
+    await expect(banDialog).toBeVisible()
+    await banDialog.getByTestId(tid.serverBanReasonInput).fill("Spamming promo links")
+
+    const banResponsePromise = alice.page.waitForResponse((response) =>
+      response.request().method() === "POST"
+      && new URL(response.url()).pathname === `/api/community/servers/${serverId}/bans`,
+    )
+    await banDialog.getByTestId(tid.serverBanConfirm).click()
+    const banResponse = await banResponsePromise
+    expect(banResponse.status()).toBe(201)
+    await expect(banDialog).toBeHidden()
+
+    // Switch to Banned tab and verify Bob appears with reason + count badge.
+    const bannedTab = alice.page.getByTestId(tid.serverBansTab)
+    await expect(bannedTab).toContainText("1", { timeout: 20_000 })
+    await bannedTab.click()
+    const banRow = alice.page.getByTestId(tid.serverBanRow(userId("bob")))
+    await expect(banRow).toBeVisible({ timeout: 20_000 })
+    await expect(banRow).toContainText(userName("bob"))
+    await expect(banRow).toContainText("Spamming promo links")
+
+    // Bob tries to rejoin using the invite link -> rejected with 403 and clear message.
+    await bob.page.goto(`/c/invite/${inviteToken}`)
+    const joinResPromise = bob.page.waitForResponse((response) =>
+      response.request().method() === "POST"
+      && new URL(response.url()).pathname === `/api/community/invites/${inviteToken}/join`,
+    )
+    await bob.page.getByRole("button", { name: /join server/i }).first().click()
+    const joinRes = await joinResPromise
+    expect(joinRes.status()).toBe(403)
+    await expect(bob.page.getByText(/banned from this server/i)).toBeVisible({ timeout: 10_000 })
+
+    // Alice unbans Bob from the Banned tab.
+    await alice.page.getByTestId(tid.serverUnbanButton(userId("bob"))).click()
+    const unbanDialog = alice.page.getByRole("dialog", { name: new RegExp(`Unban ${userName("bob")}`) })
+    await expect(unbanDialog).toBeVisible()
+    const unbanResPromise = alice.page.waitForResponse((response) =>
+      response.request().method() === "DELETE"
+      && new URL(response.url()).pathname === `/api/community/servers/${serverId}/bans/${userId("bob")}`,
+    )
+    await unbanDialog.getByRole("button", { name: "Unban", exact: true }).click()
+    const unbanRes = await unbanResPromise
+    expect(unbanRes.status()).toBe(204)
+    await expect(banRow).toHaveCount(0)
+    await expect(alice.page.getByText("No banned users", { exact: true })).toBeVisible({ timeout: 20_000 })
+
+    // Bob can now rejoin via the same invite link!
+    await bob.page.goto(`/c/invite/${inviteToken}`)
+    await bob.page.getByRole("button", { name: /join server/i }).first().click()
+    await bob.page.waitForURL(new RegExp(`/c/channels/${serverId}`), { timeout: 20_000, waitUntil: "commit" })
+    await expect(bob.page).toHaveURL(new RegExp(`/c/channels/${serverId}`))
+  })
 })

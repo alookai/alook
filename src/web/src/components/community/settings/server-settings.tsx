@@ -6,9 +6,11 @@ import { useCallback, useEffect, useMemo, useRef } from "react"
 import { toast } from "sonner"
 import type { ServerSettingsEditor } from "./server-settings-editor"
 import { useVirtualizer } from "@tanstack/react-virtual"
-import { Link2, Settings, Users, Trash2, X, Shield, Search, Camera, Hash, Bell, Bot, Lock, Palette, Eye } from "@/components/icons/lucide";
+import { Ban, Link2, MoreHorizontal, Settings, Users, Trash2, UserMinus, X, Shield, Search, Camera, Hash, Bell, Bot, Lock, Palette, Eye } from "@/components/icons/lucide";
 import {
+  canManageServer,
   canManageServerMember,
+  MAX_SERVER_BAN_REASON_LENGTH,
   NOTIF_LEVELS,
   notifLevelDisplay,
   ROLES,
@@ -25,8 +27,8 @@ import { IconButton } from "@/components/ui/icon-button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { FieldLabel } from "@/components/ui/field"
 import { Switch } from "@/components/ui/switch"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { formatRelativeTime } from "@/lib/community/format-time"
+import { Tabs, TabsContent, TabsCount, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { formatExpiryTime, formatRelativeTime } from "@/lib/community/format-time"
 import { Input } from "@/components/ui/input"
 import { AutoResizeTextarea } from "@/components/ui/auto-resize-textarea"
 import { Badge } from "@/components/ui/badge"
@@ -41,13 +43,13 @@ import { avatarInitial } from "@/lib/community/media/avatar"
 import { SlugHint } from "./slug-hint"
 import { previewSlug } from "@/lib/community/channels/slug-preview"
 import { tid } from "@/lib/community/testids"
-import { useInvites } from "@/hooks/community/use-server-panels"
+import { useInvites, useServerBans } from "@/hooks/community/use-server-panels"
 import { COMMUNITY_VIRTUALIZER_REACT_OPTIONS } from "@/hooks/community/virtualizer-react-options"
 import {
   serverNotificationActorDescription,
   type SettingsSection,
 } from "@/components/community/settings/settings-types"
-import type { Member, InviteRow } from "@/lib/community/models/people"
+import type { Member, InviteRow, ServerBanRow } from "@/lib/community/models/people"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { SettingsShell, SettingsShellPanel, type SettingsShellTab } from "./settings-shell"
 import { useBots } from "@/hooks/community/use-bots"
@@ -79,7 +81,7 @@ export function ServerSettings({
   members, membersLoading, membersLoadingMore, membersHasMore, membersTotal, onLoadMoreMembers, onSearchMembers,
   membersKnown = true, membersFailed, membersRefreshing, onRetryMembers,
   onOpenProfile,
-  onKickMember, onSetRole, onRevokeInvite, onCopyInvite, onDeleteServer, onUploadIcon, editor, captureSaveFeedback,
+  onKickMember, onBanMember, onUnbanMember, onSetRole, onRevokeInvite, onCopyInvite, onDeleteServer, onUploadIcon, editor, captureSaveFeedback,
 }: {
   section: SettingsSection
   setSection: (s: SettingsSection) => void
@@ -122,6 +124,8 @@ export function ServerSettings({
   onSearchMembers?: (q: string) => void
   onOpenProfile?: OpenProfile
   onKickMember?: (memberId: string) => void
+  onBanMember?: (memberId: string, userId: string, reason?: string) => void
+  onUnbanMember?: (userId: string) => void
   onSetRole?: (memberId: string, role: Role) => void
   onRevokeInvite?: (code: string) => void
   onCopyInvite?: (code: string) => void
@@ -152,6 +156,7 @@ export function ServerSettings({
   const { invites, loading: invitesLoading, isFetching: invitesFetching, refetch: retryInvites } = invitesQuery
   const invitesKnown = invitesQuery.data !== undefined
   const invitesFailed = invitesQuery.failed
+  const bansQuery = useServerBans(serverId, isAdmin && visibleSection === "members" && Boolean(onBanMember || onUnbanMember))
 
   const nav: SettingsShellTab<SettingsSection>[] = [
     ...(isAdmin
@@ -227,7 +232,33 @@ export function ServerSettings({
         )}
         {isAdmin && visibleSection === "channels" && <SettingsShellPanel value="channels" fill><ServerSettingsChannels key={serverId} serverId={serverId} /></SettingsShellPanel>}
         {isAdmin && (
-          <SettingsShellPanel value="members" className="h-full"><SettingsMembers members={members} myRole={actorRole} currentUserId={currentUserId} loading={membersLoading} known={membersKnown} failed={membersFailed} retrying={membersRefreshing} onRetry={onRetryMembers} loadingMore={membersLoadingMore} hasMore={membersHasMore} total={membersTotal} onLoadMore={onLoadMoreMembers} onSearch={onSearchMembers} onOpenProfile={onOpenProfile} onKickMember={onKickMember} onSetRole={onSetRole} /></SettingsShellPanel>
+          <SettingsShellPanel value="members" className="h-full">
+            <SettingsMembers
+              members={members}
+              myRole={actorRole}
+              currentUserId={currentUserId}
+              loading={membersLoading}
+              known={membersKnown}
+              failed={membersFailed}
+              retrying={membersRefreshing}
+              onRetry={onRetryMembers}
+              loadingMore={membersLoadingMore}
+              hasMore={membersHasMore}
+              total={membersTotal}
+              onLoadMore={onLoadMoreMembers}
+              onSearch={onSearchMembers}
+              onOpenProfile={onOpenProfile}
+              onKickMember={onKickMember}
+              onBanMember={onBanMember}
+              onUnbanMember={onUnbanMember}
+              bans={onBanMember || onUnbanMember ? bansQuery.bans : undefined}
+              bansLoading={bansQuery.loading}
+              bansFailed={bansQuery.failed}
+              bansRetrying={bansQuery.isFetching}
+              onRetryBans={() => { void bansQuery.refetch() }}
+              onSetRole={onSetRole}
+            />
+          </SettingsShellPanel>
         )}
         {isAdmin && (
           <SettingsShellPanel value="invites" fill>{invitesFailed && invites.length === 0 ? <ConversationResolutionErrorFrame as="div" title="Could not load invites." retrying={invitesFetching} onRetry={() => { void retryInvites() }} /> : <>
@@ -350,7 +381,7 @@ function SettingsOverview({
                 placeholder="Server name"
                 aria-label="Server name"
                 data-testid={tid.serverSettingsName}
-                className="min-h-11 w-full rounded-sm border-0 bg-transparent px-0 py-1 text-xl font-medium leading-[1.2] tracking-tight shadow-none outline-none placeholder:font-normal placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-4 focus-visible:ring-offset-background sm:text-2xl"
+                className="min-h-11 w-full rounded-sm border-0 bg-transparent px-0 py-1 text-xl font-medium leading-tight tracking-tight shadow-none outline-none placeholder:font-normal placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-4 focus-visible:ring-offset-background sm:text-2xl"
               />
               <SlugHint {...namePreview} />
             </div>
@@ -398,7 +429,31 @@ function SettingsOverview({
 
 const SETTINGS_ROW_HEIGHT = 68
 
-export function SettingsMembers({ members, myRole = ROLES.OWNER, currentUserId, loading, known, failed, retrying, onRetry, loadingMore, hasMore, total, onLoadMore, onSearch, onOpenProfile, onKickMember, onSetRole }: {
+export function SettingsMembers({
+  members,
+  myRole = ROLES.OWNER,
+  currentUserId,
+  loading,
+  known,
+  failed,
+  retrying,
+  onRetry,
+  loadingMore,
+  hasMore,
+  total,
+  onLoadMore,
+  onSearch,
+  onOpenProfile,
+  onKickMember,
+  onBanMember,
+  onUnbanMember,
+  bans,
+  bansLoading,
+  bansFailed,
+  bansRetrying,
+  onRetryBans,
+  onSetRole,
+}: {
   members: Member[]
   myRole?: Role
   currentUserId?: string
@@ -414,10 +469,21 @@ export function SettingsMembers({ members, myRole = ROLES.OWNER, currentUserId, 
   onSearch?: (q: string) => void
   onOpenProfile?: OpenProfile
   onKickMember?: (memberId: string) => void
+  onBanMember?: (memberId: string, userId: string, reason?: string) => void
+  onUnbanMember?: (userId: string) => void
+  bans?: ServerBanRow[]
+  bansLoading?: boolean
+  bansFailed?: boolean
+  bansRetrying?: boolean
+  onRetryBans?: () => void
   onSetRole?: (memberId: string, role: Role) => void
 }) {
+  const [tab, setTab] = useAtom(useCreateAtom<"members" | "banned">("members"))
   const [query, setQuery] = useAtom(useCreateAtom(""))
   const [removingMember, setRemovingMember] = useAtom(useCreateAtom<Member | null>(null))
+  const [banningMember, setBanningMember] = useAtom(useCreateAtom<Member | null>(null))
+  const [banReason, setBanReason] = useAtom(useCreateAtom(""))
+  const [unbanningUser, setUnbanningUser] = useAtom(useCreateAtom<ServerBanRow | null>(null))
   const scrollRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
   const getItemKey = useCallback((index: number) => members[index]?.id ?? index, [members])
@@ -445,13 +511,14 @@ export function SettingsMembers({ members, myRole = ROLES.OWNER, currentUserId, 
     if (sentinel && root) return observeVisibilitySentinel(root, sentinel, onLoadMore)
   }, [onLoadMore, hasMore, loadingMore])
 
-  if (loading && members.length === 0 && !query) {
-    return <SettingsMembersSkeleton showSearch={Boolean(onSearch)} />
-  }
-
+  const showBansTab = canManageServer(myRole) && Boolean(onBanMember || onUnbanMember || bans !== undefined)
   const shownCount = total ?? members.length
-  return (
-    <div className="flex h-full min-h-0 w-full flex-col">
+  const banRows = bans ?? []
+
+  const membersPane = loading && members.length === 0 && !query ? (
+    <SettingsMembersSkeleton showSearch={Boolean(onSearch)} />
+  ) : (
+    <div className="flex min-h-0 flex-1 flex-col">
       {failed && <div role="alert" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground"><span>Could not {known ? "refresh" : "load"} members.</span><Button variant="ghost" size="sm" disabled={!onRetry || retrying} onClick={onRetry}>{retrying ? "Retrying…" : "Retry"}</Button></div>}
       {onSearch && (
         <div className="relative mb-4 shrink-0">
@@ -486,7 +553,7 @@ export function SettingsMembers({ members, myRole = ROLES.OWNER, currentUserId, 
                   <Avatar label={m.avatar} seed={m.userId} size={32} presence={m.status} ringColor="var(--background)" />
                 </button>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[15px] font-medium">{m.name}</div>
+                  <div className="truncate text-base font-medium">{m.name}</div>
                   <div className="text-xs text-muted-foreground">{capitalize(m.role)}</div>
                 </div>
                 {!canManageTarget ? (
@@ -514,7 +581,46 @@ export function SettingsMembers({ members, myRole = ROLES.OWNER, currentUserId, 
                   </DropdownMenu>
                 )}
                 {canManageTarget && (
-                  <IconButton disabled={!onKickMember} variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" tooltip="Remove member" onClick={() => setRemovingMember(m)}><Trash2 className="size-4" /></IconButton>
+                  onBanMember ? (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={(
+                          <IconButton
+                            disabled={!onKickMember && !onBanMember}
+                            variant="ghost"
+                            size="icon-sm"
+                            data-testid={tid.serverMemberActions(m.userId)}
+                            className="text-muted-foreground hover:text-foreground"
+                            tooltip="Member actions"
+                          >
+                            <MoreHorizontal className="size-4" />
+                          </IconButton>
+                        )}
+                      />
+                      <DropdownMenuContent align="end" className="w-48">
+                        {onKickMember && (
+                          <DropdownMenuItem
+                            data-testid={tid.serverMemberKick(m.userId)}
+                            onClick={() => setRemovingMember(m)}
+                          >
+                            <UserMinus className="size-4" /> Remove from server
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem
+                          data-testid={tid.serverMemberBan(m.userId)}
+                          className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive"
+                          onClick={() => {
+                            setBanReason("")
+                            setBanningMember(m)
+                          }}
+                        >
+                          <Ban className="size-4" /> Ban from server
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ) : (
+                    <IconButton disabled={!onKickMember} variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" tooltip="Remove member" onClick={() => setRemovingMember(m)}><Trash2 className="size-4" /></IconButton>
+                  )
                 )}
               </div>
             </div>
@@ -541,6 +647,92 @@ export function SettingsMembers({ members, myRole = ROLES.OWNER, currentUserId, 
           </div>
         )}
       </ScrollArea>
+    </div>
+  )
+
+  const bannedPane = bansLoading && banRows.length === 0 ? (
+    <SettingsMembersSkeleton showSearch={false} />
+  ) : bansFailed && banRows.length === 0 ? (
+    <ConversationResolutionErrorFrame
+      as="div"
+      title="Could not load banned users."
+      retrying={Boolean(bansRetrying)}
+      onRetry={() => onRetryBans?.()}
+    />
+  ) : banRows.length === 0 ? (
+    <div className="flex flex-1 flex-col">
+      <EmptyState
+        icon={Shield}
+        label="No banned users"
+        description="Banned members cannot rejoin this server until you unban them."
+      />
+    </div>
+  ) : (
+    <ScrollArea className="min-h-0 flex-1">
+      <div className="space-y-1.5 pb-2">
+        {banRows.map((row) => (
+          <div
+            key={row.userId}
+            data-testid={tid.serverBanRow(row.userId)}
+            className="flex items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-accent/40"
+          >
+            <Avatar label={row.avatar} seed={row.userId} size={32} ringColor="var(--background)" />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-base font-medium">{row.name}</span>
+                <span className="shrink-0 font-mono text-xs text-muted-foreground">#{row.discriminator}</span>
+                {row.isBot && <Badge variant="outline" className="text-xs">Bot</Badge>}
+              </div>
+              {row.reason && (
+                <div className="truncate text-xs text-foreground/80">{row.reason}</div>
+              )}
+              <div className="text-xs text-muted-foreground" suppressHydrationWarning>
+                Banned by {row.bannedByName} · {formatRelativeTime(row.createdAt)}
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              data-testid={tid.serverUnbanButton(row.userId)}
+              disabled={!onUnbanMember}
+              onClick={() => setUnbanningUser(row)}
+            >
+              Unban
+            </Button>
+          </div>
+        ))}
+      </div>
+    </ScrollArea>
+  )
+
+  return (
+    <div className="flex h-full min-h-0 w-full flex-col">
+      {showBansTab ? (
+        <Tabs
+          value={tab}
+          onValueChange={(value) => setTab(value as "members" | "banned")}
+          className="flex min-h-0 flex-1 flex-col gap-4"
+        >
+          <TabsList className="grid w-full shrink-0 grid-cols-2 p-1 group-data-horizontal/tabs:h-11 sm:group-data-horizontal/tabs:h-9">
+            <TabsTrigger value="members" data-testid={tid.serverMembersTab} className="min-w-0 justify-center! gap-1.5 text-xs sm:text-sm">
+              Active
+            </TabsTrigger>
+            <TabsTrigger value="banned" data-testid={tid.serverBansTab} className="min-w-0 justify-center! gap-1.5 text-xs sm:text-sm">
+              Banned
+              {banRows.length > 0 && <TabsCount>{banRows.length}</TabsCount>}
+            </TabsTrigger>
+          </TabsList>
+          <TabsContent value="members" className="flex min-h-0 flex-1 flex-col outline-none">
+            {membersPane}
+          </TabsContent>
+          <TabsContent value="banned" className="flex min-h-0 flex-1 flex-col outline-none">
+            {bannedPane}
+          </TabsContent>
+        </Tabs>
+      ) : (
+        membersPane
+      )}
+
       <ConfirmDialog
         open={removingMember !== null}
         onOpenChange={(o) => { if (!o) setRemovingMember(null) }}
@@ -551,6 +743,54 @@ export function SettingsMembers({ members, myRole = ROLES.OWNER, currentUserId, 
         onConfirm={() => {
           if (removingMember) onKickMember?.(removingMember.id)
           setRemovingMember(null)
+        }}
+      />
+
+      <ConfirmDialog
+        open={banningMember !== null}
+        onOpenChange={(o) => {
+          if (!o) {
+            setBanningMember(null)
+            setBanReason("")
+          }
+        }}
+        title={`Ban ${banningMember?.name ?? "this member"} from this server?`}
+        description="They and their bots will be removed immediately and blocked from rejoining with any invite link until unbanned."
+        confirmLabel="Ban member"
+        confirmVariant="destructive"
+        confirmTestId={tid.serverBanConfirm}
+        onConfirm={() => {
+          if (banningMember) {
+            onBanMember?.(banningMember.id, banningMember.userId, banReason.trim() || undefined)
+          }
+          setBanningMember(null)
+          setBanReason("")
+        }}
+      >
+        <div className="space-y-1.5">
+          <label htmlFor="server-ban-reason" className="text-xs font-medium text-muted-foreground">
+            Reason (optional)
+          </label>
+          <Input
+            id="server-ban-reason"
+            data-testid={tid.serverBanReasonInput}
+            value={banReason}
+            maxLength={MAX_SERVER_BAN_REASON_LENGTH}
+            onChange={(e) => setBanReason(e.target.value)}
+            placeholder="Spam, harassment, etc."
+          />
+        </div>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={unbanningUser !== null}
+        onOpenChange={(o) => { if (!o) setUnbanningUser(null) }}
+        title={`Unban ${unbanningUser?.name ?? "this user"}?`}
+        description="They will be allowed to rejoin this server with a valid invite link."
+        confirmLabel="Unban"
+        onConfirm={() => {
+          if (unbanningUser) onUnbanMember?.(unbanningUser.userId)
+          setUnbanningUser(null)
         }}
       />
     </div>
@@ -575,7 +815,7 @@ function SettingsInvites({ invites, loading, onRevokeInvite, onCopyInvite }: {
           <Link2 className="size-5 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
             <div data-testid={tid.inviteToken} className="truncate font-mono text-sm">{iv.code}</div>
-            <div className="text-xs text-muted-foreground" suppressHydrationWarning>by {iv.by} · {iv.uses}{iv.maxUses ? ` / ${iv.maxUses}` : ""} uses · {iv.expiresAt ? `expires ${formatRelativeTime(iv.expiresAt)}` : "never expires"}</div>
+            <div className="text-xs text-muted-foreground" suppressHydrationWarning>by {iv.by} · {iv.uses}{iv.maxUses ? ` / ${iv.maxUses}` : ""} uses · {iv.expiresAt ? (formatExpiryTime(iv.expiresAt) === "expired" ? "expired" : `expires ${formatExpiryTime(iv.expiresAt)}`) : "never expires"}</div>
           </div>
           <Button disabled={!onCopyInvite} variant="secondary" size="sm" data-testid={tid.inviteCopy} onClick={() => onCopyInvite?.(iv.code)}>Copy</Button>
           <IconButton disabled={!onRevokeInvite} variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" tooltip="Revoke invite" onClick={() => setRevokingCode(iv.code)}><X className="size-4" /></IconButton>

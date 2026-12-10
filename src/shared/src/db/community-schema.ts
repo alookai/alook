@@ -333,6 +333,27 @@ export const communityServerInvite = sqliteTable(
     index("idx_server_invite_server").on(t.serverId)]
 );
 
+export const communityServerBan = sqliteTable(
+  "community_server_ban",
+  {
+    serverId: text("server_id")
+      .notNull()
+      .references(() => communityServer.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    bannedBy: text("banned_by").references(() => user.id, { onDelete: "set null" }),
+    reason: text("reason"),
+    createdAt: text("created_at").notNull().$defaultFn(() => new Date().toISOString()),
+  },
+  (t) => [
+    primaryKey({ columns: [t.serverId, t.userId] }),
+    index("idx_community_server_ban_server_created").on(t.serverId, desc(t.createdAt), desc(t.userId)),
+    index("idx_community_server_ban_banned_by_lookup").on(t.bannedBy),
+    index("idx_community_server_ban_user_lookup").on(t.userId),
+  ]
+);
+
 // 11. community_friendship
 //
 // schema-drift: `uq_friendship_active` is a partial unique index over the

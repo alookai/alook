@@ -1,7 +1,7 @@
 import { expectInertBackground } from "./_fixtures/inert-background"
 import { expect, test } from "./_fixtures/case-fixture"
 import { tid } from "./_fixtures/testids"
-import { communityFixtureFetch } from "./_fixtures/business-contract"
+import { communityFixtureFetch, CURRENT_COMMUNITY_FIXTURE_HEADERS } from "./_fixtures/business-contract"
 import { WEB_URL } from "./_setup/paths"
 import { expectNoWrongMeConversationLoading, expectPanelToFillGroup, expectSeqTargetVisible, installMeLoadingProbe, prepareCase1, shellGroup, shellPanel } from "./08-mobile.helpers"
 
@@ -232,5 +232,87 @@ test.describe("mobile layout", () => {
     await expect.poll(() => new URL(page.url()).searchParams.has("seq")).toBe(false)
     await expectSeqTargetVisible(page, childMessageId, "mobile child seq target")
     await expect(page.getByTestId(tid.businessSchemaUpdate)).toHaveCount(0)
+  })
+
+  test("Shipmas server theme keeps message panel top fairy lights visible on mobile and desktop", async ({ caseActors }) => {
+    test.setTimeout(120_000)
+
+    const actors = await caseActors(["alice"])
+    const { asUser } = actors
+    const { seedServer, seedChannel, seedMessage } = actors.seed
+
+    const serverId = await seedServer("alice", `Shipmas Lights ${Date.now()}`)
+    const channelId = await seedChannel("alice", serverId, "cozy-chat")
+    await seedMessage("alice", channelId, "Welcome to the Shipmas cabin!")
+    await seedMessage("alice", channelId, "Checking the top fairy lights on mobile and desktop.")
+
+    const { page } = await asUser("alice")
+    await page.goto(`/c/channels/${serverId}`)
+    const patchRes = await page.evaluate(async ({ id, headers }) => {
+      const res = await fetch(`/api/community/servers/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify({ theme: "shipmas" }),
+      })
+      return res.status
+    }, { id: serverId, headers: CURRENT_COMMUNITY_FIXTURE_HEADERS })
+    expect(patchRes).toBe(200)
+
+    // Reload at 390x844 mobile list view so Shipmas theme pack mounts cleanly.
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto(`/c/channels/${serverId}`)
+    const channelRow = page.getByTestId(tid.channelRow(channelId))
+    await expect(channelRow).toBeVisible({ timeout: 20_000 })
+    await expect(page.locator('[data-theme-decoration="shipmas-sidebar"]')).toBeVisible({ timeout: 20_000 })
+
+    // Tap into the channel (message panel) on mobile.
+    await channelRow.click()
+    await expect.poll(() => new URL(page.url()).pathname).toBe(`/c/channels/${serverId}/${channelId}`)
+    await expect(page.getByTestId(tid.composerInput)).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText("Welcome to the Shipmas cabin!")).toBeVisible({ timeout: 20_000 })
+
+    // Strictly 1 main decoration exists (no duplicate SVG gradient IDs) and lives
+    // inside the active mobile page content above the opaque SwipePopup surface.
+    const mobileMainDecos = page.locator('[data-theme-decoration="shipmas-main"]')
+    await expect(mobileMainDecos).toHaveCount(1, { timeout: 20_000 })
+    const mobileNestedDeco = page.locator('[data-mobile-page-active="true"] [data-slot="mobile-page-content"] [data-theme-decoration="shipmas-main"]')
+    await expect(mobileNestedDeco).toHaveCount(1)
+    await expect(mobileNestedDeco).toBeVisible()
+
+    const mobileSvgBox = await mobileNestedDeco.locator("svg").first().boundingBox()
+    expect(mobileSvgBox).not.toBeNull()
+    expect(mobileSvgBox!.width).toBeGreaterThan(300)
+    expect(mobileSvgBox!.height).toBeGreaterThan(20)
+    expect(mobileSvgBox!.y).toBeGreaterThanOrEqual(40)
+    expect(mobileSvgBox!.y).toBeLessThanOrEqual(60)
+
+    const mobileLayerCheck = await page.evaluate(() => {
+      const backdrop = document.querySelector<HTMLElement>('[data-mobile-page-active="true"] [data-slot="mobile-page-content"] [data-slot="community-main-backdrop"]')
+      const target = document.querySelector<HTMLElement>('[data-mobile-page-active="true"] [data-slot="mobile-page-content"] [data-community-target-href]')
+      const header = document.querySelector<HTMLElement>('[data-mobile-page-active="true"] header[role="banner"]')
+      return {
+        backdropZ: backdrop ? getComputedStyle(backdrop).zIndex : null,
+        headerZ: header ? getComputedStyle(header).zIndex : null,
+        backdropDisplay: backdrop ? getComputedStyle(backdrop).display : null,
+        backdropAfterTarget: Boolean(backdrop && target && (target.compareDocumentPosition(backdrop) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      }
+    })
+    expect(mobileLayerCheck).toEqual({
+      backdropZ: "20",
+      headerZ: "30",
+      backdropDisplay: "block",
+      backdropAfterTarget: true,
+    })
+
+    // Verify desktop (1280x800) also shows strictly 1 visible fairy-lights garland above the message list.
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await expect(page.locator('[data-theme-decoration="shipmas-main"]')).toHaveCount(1, { timeout: 20_000 })
+    await expect(page.locator('[data-theme-decoration="shipmas-main"]')).toBeVisible()
+    const desktopSvgBox = await page.locator('[data-theme-decoration="shipmas-main"] svg').first().boundingBox()
+    expect(desktopSvgBox).not.toBeNull()
+    expect(desktopSvgBox!.width).toBeGreaterThan(600)
+    expect(desktopSvgBox!.height).toBeGreaterThan(20)
+    expect(desktopSvgBox!.y).toBeGreaterThanOrEqual(40)
+    expect(desktopSvgBox!.y).toBeLessThanOrEqual(60)
   })
 })

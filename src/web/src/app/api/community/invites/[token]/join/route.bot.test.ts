@@ -25,6 +25,7 @@ const mockGetUserInternal = vi.fn()
 const mockGetBotBinding = vi.fn()
 const mockGetInviteByToken = vi.fn()
 const mockUseInvite = vi.fn()
+const mockFindBannedUserIdInServer = vi.fn()
 const mockGetServer = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
 const mockBroadcastToUserSafe = vi.fn()
@@ -34,6 +35,7 @@ vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).
   user: { getUserInternal: (...a: unknown[]) => mockGetUserInternal(...a) },
   communityBot: { getBotBinding: (...a: unknown[]) => mockGetBotBinding(...a) },
   communityInvite: { getInviteByToken: (...a: unknown[]) => mockGetInviteByToken(...a), useInvite: (...a: unknown[]) => mockUseInvite(...a) },
+  communityBan: { findBannedUserIdInServer: (...a: unknown[]) => mockFindBannedUserIdInServer(...a) },
   communityServer: { getServer: (...a: unknown[]) => mockGetServer(...a) },
 }))
 
@@ -66,6 +68,7 @@ describe("POST /api/community/invites/[token]/join — bot path", () => {
     mockFindActiveAgentRunnerKeyByBearer.mockResolvedValue({ userId: "owner_1", machineId: "m_1", agentId: "bot_1" })
     mockGetUserInternal.mockResolvedValue({ isBot: true, deletedAt: null })
     mockGetBotBinding.mockResolvedValue({ machineId: "m_1", runtime: "claude", isActive: true })
+    mockFindBannedUserIdInServer.mockResolvedValue(null)
   })
 
   it("401 without Authorization", async () => {
@@ -97,6 +100,16 @@ describe("POST /api/community/invites/[token]/join — bot path", () => {
     const body = await res.json()
     expect(body.error).toContain("not created by your owner")
     expect(body.hint).toBe("Ask your owner to send an invite link they created themselves.")
+    expect(mockUseInvite).not.toHaveBeenCalled()
+  })
+
+  it("403 without burning the invite when the bot or its owner is banned", async () => {
+    mockGetInviteByToken.mockResolvedValue({ id: "inv_1", serverId: "srv_1", createdBy: "owner_1" })
+    mockFindBannedUserIdInServer.mockResolvedValue("owner_1")
+    const res = await POST(req(TOKEN, { Authorization: "Bearer crk_abc" }), params(TOKEN))
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toBe("Your owner is banned from this server")
+    expect(mockFindBannedUserIdInServer).toHaveBeenCalledWith(expect.anything(), "srv_1", "bot_1", "owner_1")
     expect(mockUseInvite).not.toHaveBeenCalled()
   })
 

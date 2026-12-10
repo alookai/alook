@@ -59,11 +59,6 @@
       "count": 2
     }
   },
-  "src/components/community/channels/sidebar/channel-sidebar.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/components/community/channels/dm/dm-header.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2
@@ -94,6 +89,11 @@
       "count": 4
     }
   },
+  "src/components/community/channels/sidebar/channel-sidebar.tsx": {
+    "shadcn/no-arbitrary-values": {
+      "count": 1
+    }
+  },
   "src/components/community/machines/machine-card.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
@@ -102,11 +102,6 @@
   "src/components/community/members/add-members-dialog.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 2
-    }
-  },
-  "src/components/community/messages/media/code-preview.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
     }
   },
   "src/components/community/messages/composer/composer-view.tsx": {
@@ -125,6 +120,11 @@
     }
   },
   "src/components/community/messages/markdown/message-body.tsx": {
+    "shadcn/no-arbitrary-values": {
+      "count": 1
+    }
+  },
+  "src/components/community/messages/media/code-preview.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
     }
@@ -209,11 +209,6 @@
       "count": 4
     }
   },
-  "src/components/community/settings/server-settings.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 2
-    }
-  },
   "src/components/community/settings/user-settings.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 1
@@ -294,14 +289,14 @@
       "count": 10
     }
   },
-  "src/components/privacy/privacy-policy-content.tsx": {
-    "shadcn/no-arbitrary-values": {
-      "count": 1
-    }
-  },
   "src/components/layout/public-layout.tsx": {
     "shadcn/no-arbitrary-values": {
       "count": 12
+    }
+  },
+  "src/components/privacy/privacy-policy-content.tsx": {
+    "shadcn/no-arbitrary-values": {
+      "count": 1
     }
   },
   "src/components/terms/terms-content.tsx": {

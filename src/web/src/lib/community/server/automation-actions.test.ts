@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "next/server"
-const mocks = vi.hoisted(() => ({ machines: vi.fn(), friends: vi.fn(), servers: vi.fn(), friend: vi.fn(), server: vi.fn(), listInvites: vi.fn(), createInvite: vi.fn(), dm: vi.fn(), message: vi.fn(), rate: vi.fn(), fanout: vi.fn(), getBotOwnedBy: vi.fn(), addMember: vi.fn(), getMember: vi.fn(), isBotOnline: vi.fn() }))
+const mocks = vi.hoisted(() => ({ machines: vi.fn(), friends: vi.fn(), servers: vi.fn(), friend: vi.fn(), server: vi.fn(), listInvites: vi.fn(), createInvite: vi.fn(), dm: vi.fn(), message: vi.fn(), rate: vi.fn(), fanout: vi.fn(), getBotOwnedBy: vi.fn(), addMember: vi.fn(), getMember: vi.fn(), isBotOnline: vi.fn(), findBannedUserIdInServer: vi.fn() }))
 vi.mock("@alook/shared", async (importOriginal) => { const actual = await importOriginal<typeof import("@alook/shared")>(); return { ...actual, queries: { ...actual.queries,
   automation: { listMachines: mocks.machines, listFriends: mocks.friends, getFriendByHandle: mocks.friend },
+  communityBan: { findBannedUserIdInServer: mocks.findBannedUserIdInServer },
   communityBot: { ...actual.queries.communityBot, getBotOwnedBy: mocks.getBotOwnedBy },
   communityMember: { ...actual.queries.communityMember, addMember: mocks.addMember, getMember: mocks.getMember },
   communityMachine: { ...actual.queries.communityMachine, isBotOnline: mocks.isBotOnline },
@@ -32,6 +33,7 @@ beforeEach(() => {
   mocks.createInvite.mockResolvedValue({ id: "invite", token: "token", maxUses: null, uses: 0, expiresAt: null, createdAt: "now", serverId: "s1" })
   mocks.dm.mockResolvedValue({ id: "dm" })
   mocks.message.mockResolvedValue({ ok: true })
+  mocks.findBannedUserIdInServer.mockResolvedValue(null)
 })
 
 describe("Automation Read and invitation boundaries", () => {

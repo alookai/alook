@@ -13,6 +13,7 @@ const mockCountMembers = vi.fn()
 const mockFindRestrictedBotsForPrivateChannelAdd = vi.fn(async () => new Set<string>())
 const mockResolveChannelAccessContext = vi.fn()
 const mockGetBotOwnedBy = vi.fn()
+const mockFindBannedUserIdInServer = vi.fn()
 const mockIsBotOnline = vi.fn()
 const mockFanOutToServerMembers = vi.fn()
 const mockResolveBotActor = vi.fn()
@@ -33,6 +34,9 @@ vi.mock("@alook/shared", async () => {
     queries: {
       communityBot: {
         getBotOwnedBy: (...a: unknown[]) => mockGetBotOwnedBy(...a),
+      },
+      communityBan: {
+        findBannedUserIdInServer: (...a: unknown[]) => mockFindBannedUserIdInServer(...a),
       },
       communityMachine: {
         isBotOnline: (...a: unknown[]) => mockIsBotOnline(...a),
@@ -348,6 +352,7 @@ describe("POST /api/community/servers/[id]/members — direct add own bot", () =
     authOverride = {}
     mockGetMember.mockResolvedValue({ id: "mem_owner", userId: "u1", serverId: "srv_1", role: "member" })
     mockGetBotOwnedBy.mockResolvedValue(ownedBot)
+    mockFindBannedUserIdInServer.mockResolvedValue(null)
     mockAddMember.mockResolvedValue({
       id: "mem_bot",
       serverId: "srv_1",
@@ -426,6 +431,16 @@ describe("POST /api/community/servers/[id]/members — direct add own bot", () =
       alreadyMember: true,
       member: { id: "mem_existing", userId: "bot_1" },
     })
+    expect(mockFanOutToServerMembers).not.toHaveBeenCalled()
+  })
+
+  it("rejects adding a banned bot with 403 without adding membership", async () => {
+    mockFindBannedUserIdInServer.mockResolvedValueOnce("bot_1")
+    const res = await POST(postReq({ userId: "bot_1" }), ctx)
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toBe("This bot is banned from this server")
+    expect(mockFindBannedUserIdInServer).toHaveBeenCalledWith(expect.anything(), "srv_1", "bot_1", "u1")
+    expect(mockAddMember).not.toHaveBeenCalled()
     expect(mockFanOutToServerMembers).not.toHaveBeenCalled()
   })
 

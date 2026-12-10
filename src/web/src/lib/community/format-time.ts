@@ -46,6 +46,25 @@ export function formatRelativeTime(iso: string): string {
   return DATE_FMT.format(d)
 }
 
+/**
+ * Format a future expiration timestamp (e.g., server invite expiry) as a
+ * human-readable remaining duration ("in 30m", "in 7d", "in 30d") or
+ * "expired" once past.
+ */
+export function formatExpiryTime(iso: string, nowMs = Date.now()): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const diffMs = d.getTime() - nowMs
+  if (diffMs <= 0) return "expired"
+  const mins = Math.ceil(diffMs / 60_000)
+  if (mins < 60) return mins <= 1 ? "in <1m" : `in ${mins}m`
+  const hours = Math.round(diffMs / 3_600_000)
+  if (hours < 24) return `in ${hours}h`
+  const days = Math.round(diffMs / 86_400_000)
+  if (days <= 30) return `in ${days}d`
+  return `on ${DATE_FMT.format(d)}`
+}
+
 // How long the agent has been awake since it last refreshed its context (nap /
 // session reset), as a magnitude — "Awake 5m" / "Awake 17h" / "Awake 3d" (Gus
 // #672/#674: the awake concept reads clearer than "Refreshed X ago"). Unlike

@@ -101,6 +101,8 @@ import {
   useSetServerNotifLevel,
   useSetMemberRole,
   useKickMember,
+  useBanMember,
+  useUnbanMember,
   useRevokeInvite,
 } from "@/hooks/community/mutations"
 import {
@@ -263,6 +265,8 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
   const setServerNotifMut = useSetServerNotifLevel()
   const setMemberRoleMut = useSetMemberRole()
   const kickMemberMut = useKickMember()
+  const banMemberMut = useBanMember()
+  const unbanMemberMut = useUnbanMember()
   const revokeInviteMut = useRevokeInvite()
 
   // Eject when the URL is scoped to a server the viewer isn't in. Covers
@@ -658,6 +662,21 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
               onError: (e) => toastApiError(e, "Failed to kick member", assert),
             })
           } : undefined}
+          onBanMember={membersHook.observed ? (memberId, userId, reason) => {
+            if (!membersHook.isCurrentRead()) return
+            const assert = settingsView.capture()
+            banMemberMut.mutate({ serverId, memberId, userId, reason, assertActive: assert }, {
+              onSuccess: () => { try { assert(); toast("Member banned") } catch {} },
+              onError: (e) => toastApiError(e, "Failed to ban member", assert),
+            })
+          } : undefined}
+          onUnbanMember={(userId) => {
+            const assert = settingsView.capture()
+            unbanMemberMut.mutate({ serverId, userId, assertActive: assert }, {
+              onSuccess: () => { try { assert(); toast("User unbanned") } catch {} },
+              onError: (e) => toastApiError(e, "Failed to unban user", assert),
+            })
+          }}
           onSetRole={membersHook.observed ? (memberId, role) => {
             if (!membersHook.isCurrentRead()) return
             const assert = settingsView.capture()
