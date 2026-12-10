@@ -580,6 +580,7 @@ const messageProjection = {
   replyToId: communityMessage.replyToId,
   embeds: communityMessage.embeds,
   createdAt: communityMessage.createdAt,
+  deletedAt: communityMessage.deletedAt,
   channelId: communityMessage.channelId,
   authorName: user.name,
   authorImage: user.image,
@@ -911,6 +912,7 @@ export async function getMessageByChannelAndSeq(
       replyToId: communityMessage.replyToId,
       type: communityMessage.type,
       embeds: communityMessage.embeds,
+      deletedAt: communityMessage.deletedAt,
     })
     .from(communityMessage)
     .where(and(eq(communityMessage.channelId, target.channelId), eq(communityMessage.seq, seq)));
@@ -946,6 +948,7 @@ export async function getFirstPeerMessageAfterSeq(
     .from(communityMessage)
     .where(and(
       eq(communityMessage.channelId, target.channelId),
+      isNull(communityMessage.deletedAt),
       sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
       ne(communityMessage.authorId, target.viewerId),
       gt(communityMessage.seq, target.afterSeq),
@@ -972,7 +975,11 @@ export async function getMessageIdentityByChannelAndSeq(
       channelId: communityMessage.channelId,
     })
     .from(communityMessage)
-    .where(and(eq(communityMessage.channelId, target.channelId), eq(communityMessage.seq, seq)));
+    .where(and(
+      eq(communityMessage.channelId, target.channelId),
+      eq(communityMessage.seq, seq),
+      isNull(communityMessage.deletedAt),
+    ));
   return rows[0] ?? null;
 }
 
@@ -1000,7 +1007,7 @@ export async function getWakeMessageScopeById(
       channelId: communityMessage.channelId,
     })
     .from(communityMessage)
-    .where(eq(communityMessage.id, messageId))
+    .where(and(eq(communityMessage.id, messageId), isNull(communityMessage.deletedAt)))
     .limit(1);
   return rows[0] ?? null;
 }
@@ -1033,7 +1040,7 @@ export async function getMessageClientNonceForDelivery(
   const rows = await db
     .select({ clientNonce: communityMessage.clientNonce })
     .from(communityMessage)
-    .where(eq(communityMessage.id, messageId))
+    .where(and(eq(communityMessage.id, messageId), isNull(communityMessage.deletedAt)))
     .limit(1);
   return rows[0]?.clientNonce ?? null;
 }
@@ -1184,7 +1191,7 @@ export async function getFirstMessageResourcesByChannelIds(db: Database, channel
   const targetChannelId = sql<string>`CAST(first_target.value AS TEXT)`;
   const first = db.select({
     channelId: targetChannelId.as("first_channel_id"),
-    seq: sql<number | null>`(SELECT MIN(first_m.seq) FROM ${communityMessage} AS first_m WHERE first_m.channel_id = ${targetChannelId})`.as("first_seq"),
+    seq: sql<number | null>`(SELECT MIN(first_m.seq) FROM ${communityMessage} AS first_m WHERE first_m.channel_id = ${targetChannelId} AND first_m.deleted_at IS NULL)`.as("first_seq"),
   })
     .from(sql`json_each(${encodedChannelIds}) AS first_target`).as("first_messages");
   const rows = await db.select({
@@ -1217,6 +1224,7 @@ export async function listReplierUserIdsByReplyTargets(
           and(
             eq(communityMessage.channelId, channelId),
             inArray(communityMessage.replyToId, batch),
+            isNull(communityMessage.deletedAt),
           ),
         ),
   );

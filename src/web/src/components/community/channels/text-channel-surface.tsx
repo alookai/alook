@@ -188,6 +188,7 @@ export function TextChannelSurface({
             onQuoteBlock: inputActive ? controller.messageActions.onQuoteBlock : undefined,
             onSubmitDecisionCard: canWrite ? controller.sendDecisionReply : undefined,
             onPin: canManagePins ? controller.messageActions.onPin : undefined,
+            canModerateDelete: canManagePins && !isPrivate && Boolean(serverId),
             onOpenProfile,
             resolveUserName,
             resolveAuthorMentionText: mentionInsertion.resolveAuthorMentionText,

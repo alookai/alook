@@ -758,4 +758,24 @@ describe("stabilizeFirstRowGrouping", () => {
     expect(mixed.some((item) => item.kind === "bot_error_fold")).toBe(false)
     expect(mixed.filter((item) => item.kind === "message").map((item) => item.m.id)).toEqual(["b1a", "b1b", "b2a", "b1c", "b1d"])
   })
+
+  it("hides ordinary soft-deleted messages completely while keeping threaded tombstones ungrouped", () => {
+    const rows = flattenMessageItems([
+      msg({ id: "m1", createdAt: "2026-01-01T10:00:00.000Z" }),
+      msg({ id: "m2", createdAt: "2026-01-01T10:00:30.000Z", content: "", deletedAt: "2026-01-01T10:01:00.000Z" }),
+      msg({ id: "m3", createdAt: "2026-01-01T10:01:00.000Z" }),
+      msg({
+        id: "m4",
+        createdAt: "2026-01-01T10:01:30.000Z",
+        content: "",
+        deletedAt: "2026-01-01T10:02:00.000Z",
+        thread: { id: "th_4", messageCount: 2, lastReplyAt: "2026-01-01T10:01:45.000Z" },
+      }),
+      msg({ id: "m5", createdAt: "2026-01-01T10:02:00.000Z" }),
+    ], undefined).filter((item) => item.kind === "message")
+
+    expect(rows.map((item) => item.m.id)).toEqual(["m1", "m3", "m4", "m5"])
+    // m3 groups with m1 after ordinary m2 disappears; threaded tombstone m4 breaks grouping on both sides.
+    expect(rows.map((item) => item.m.grouped)).toEqual([false, true, false, false])
+  })
 })

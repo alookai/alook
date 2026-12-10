@@ -278,7 +278,7 @@ export async function createCommunityMessage(params: {
   let replyToId = rawReplyToId
 
   let resolvedReplyMsg:
-    | { id: string; authorId?: string | null; type?: string | null }
+    | { id: string; authorId?: string | null; type?: string | null; deletedAt?: string | null }
     | null = null
   if (rawReplyToId !== undefined) {
     resolvedReplyMsg = resolvedReplyMessage && resolvedReplyMessage.id === rawReplyToId
@@ -287,7 +287,7 @@ export async function createCommunityMessage(params: {
           () => queries.communityMessage.getMessageInScope(db, rawReplyToId, { channelId: target.channelId }),
           { route: "message-handler:reply-scope" },
         )
-    if (!resolvedReplyMsg) {
+    if (!resolvedReplyMsg || resolvedReplyMsg.deletedAt) {
       if (preserveReadState && authorKind === "human") {
         return { ok: false, status: 404, error: "question message not found" }
       }
@@ -298,6 +298,7 @@ export async function createCommunityMessage(params: {
         source: source ?? "web",
       })
       replyToId = undefined
+      resolvedReplyMsg = null
     }
   }
   if (
@@ -596,6 +597,7 @@ export async function createCommunityMessage(params: {
       replyToId: created.replyToId,
       embeds: parsedEmbeds,
       createdAt: created.createdAt,
+      deletedAt: created.deletedAt ?? null,
       channelId: created.channelId,
       seq: created.seq,
       friendshipId: created.friendshipId ?? null,

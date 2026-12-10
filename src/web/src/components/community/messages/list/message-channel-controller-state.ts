@@ -29,6 +29,7 @@ import {
 import {
   useAddReactionApi,
   useCreateThread,
+  useDeleteMessage,
   usePinMessage,
   useSendMessage,
   useToggleMark,
@@ -82,7 +83,10 @@ export function useMessageChannelController({
   const replyIds = useMemo(() => replyIntent ? [replyIntent.id] : [], [replyIntent])
   const replyResources = useCanonicalMessagesById(replyIds)
   const replyMessage = replyIntent ? replyResources?.get(replyIntent.id) : undefined
-  const replyTo = useMemo(() => replyIntent && replyMessage ? { ...replyIntent, text: messagePreviewText(replyMessage) } : replyIntent, [replyIntent, replyMessage])
+  const replyTo = useMemo(() => {
+    if (!replyIntent || replyMessage?.deletedAt) return null
+    return replyMessage ? { ...replyIntent, text: messagePreviewText(replyMessage) } : replyIntent
+  }, [replyIntent, replyMessage])
   const [localSubmitVersion, setLocalSubmitVersion] = useAtom(useCreateAtom(0))
   const resolvedAnchorMessageId = feed.resolvedAnchorMessageId ?? anchorMessageId ?? null
   const [targetEntryState, setTargetEntryState] = useState(() => ({
@@ -124,6 +128,7 @@ export function useMessageChannelController({
   const { mutate: unpinMessageMutate } = useUnpinMessage()
   const toggleMark = useToggleMark()
   const { mutateAsync: createThreadAsync } = useCreateThread()
+  const { mutateAsync: deleteMessageAsync } = useDeleteMessage()
   const { mutateAsync: uploadFileAsync } = useUploadFile()
   const typingScope = `ch:${channelId}`
   const pinnedIds = useMemo(
@@ -419,9 +424,10 @@ export function useMessageChannelController({
     pinMessageMutate,
     toggleMark,
     createThreadAsync,
+    deleteMessageAsync,
     messageScope,
     runAcceptedIntent,
-  }), [communityRuntime, actionContext, getMessage, source.capture, serverId, channelId, viewer.id, setReplyTo, onInsertQuote, resolveQuoteSourceRef, toggleReactionApi, addReactionApi, unpinMessageMutate, pinMessageMutate, toggleMark, createThreadAsync, messageScope, runAcceptedIntent])
+  }), [communityRuntime, actionContext, getMessage, source.capture, serverId, channelId, viewer.id, setReplyTo, onInsertQuote, resolveQuoteSourceRef, toggleReactionApi, addReactionApi, unpinMessageMutate, pinMessageMutate, toggleMark, createThreadAsync, deleteMessageAsync, messageScope, runAcceptedIntent])
 
   const { hasMoreNewer, jumpToPresent } = feed
   const acceptMessage = useCallback((

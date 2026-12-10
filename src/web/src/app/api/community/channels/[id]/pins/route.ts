@@ -49,7 +49,7 @@ export const POST = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
 
   // Ensure the target message belongs to this channel.
   const target = await queries.communityMessage.getMessage(db, body.messageId)
-  if (!target || target.channelId !== channelId) {
+  if (!target || target.channelId !== channelId || target.deletedAt) {
     return writeError("message not found", 404)
   }
 

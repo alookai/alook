@@ -1,9 +1,9 @@
-import { ExternalLink, Reply, Pin, Share } from "@/components/icons/lucide";
+import { ExternalLink, Reply, Pin, Share, Trash2 } from "@/components/icons/lucide";
 import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu"
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu"
 import type { MessageExternalLinkTarget } from "./markdown/message-external-link"
 
-type Item = { label: string; icon?: typeof Pin; onClick?: () => void }
+type Item = { label: string; icon?: typeof Pin; onClick?: () => void; destructive?: boolean }
 
 // Menu design (locked spec, uiux #14 — Gus/Alli, "less is more"): ONE flat list, no
 // sections/divider. In the ordinary message-action list, only the HIGH-FREQUENCY
@@ -29,6 +29,7 @@ export function messageMenuItems(handlers: {
   onCreateThread?: () => void
   onCopy?: () => void
   onShare?: () => void
+  onDelete?: () => void
 }): Item[] {
   const items: Item[] = []
 
@@ -46,6 +47,7 @@ export function messageMenuItems(handlers: {
     : { label: "Mark", onClick: handlers.onMark })
   if (handlers.onCopy) items.push({ label: "Copy Text", onClick: handlers.onCopy })
   if (handlers.onShare) items.push({ label: "Share Messages", icon: Share, onClick: handlers.onShare })
+  if (handlers.onDelete) items.push({ label: "Delete Message", icon: Trash2, onClick: handlers.onDelete, destructive: true })
   return items
 }
 
@@ -78,17 +80,26 @@ function IconSlot({ icon: Icon }: { icon?: Item["icon"] }) {
 }
 
 export function MessageContextItems(props: MessageMenuHandlers & MessageLinkMenuHandlers) {
+  const allItems = messageMenuItems(props)
+  const regularItems = allItems.filter((item) => !item.destructive)
+  const destructiveItems = allItems.filter((item) => item.destructive)
   const linkItems = messageLinkMenuItems(props)
   return (
     <>
-      {messageMenuItems(props).map((it) => (
+      {regularItems.map((it) => (
         <ContextMenuItem key={it.label} onClick={it.onClick}>
           <IconSlot icon={it.icon} /> {it.label}
         </ContextMenuItem>
       ))}
-      {linkItems.length > 0 && <ContextMenuSeparator />}
+      {linkItems.length > 0 && regularItems.length > 0 && <ContextMenuSeparator />}
       {linkItems.map((it) => (
         <ContextMenuItem key={it.label} onClick={it.onClick}>
+          <IconSlot icon={it.icon} /> {it.label}
+        </ContextMenuItem>
+      ))}
+      {destructiveItems.length > 0 && (regularItems.length > 0 || linkItems.length > 0) && <ContextMenuSeparator />}
+      {destructiveItems.map((it) => (
+        <ContextMenuItem key={it.label} variant="destructive" onClick={it.onClick}>
           <IconSlot icon={it.icon} /> {it.label}
         </ContextMenuItem>
       ))}
@@ -100,10 +111,13 @@ export function MessageDropdownItems({
   touch = false,
   ...props
 }: MessageMenuHandlers & MessageLinkMenuHandlers & { touch?: boolean }) {
+  const allItems = messageMenuItems(props)
+  const regularItems = allItems.filter((item) => !item.destructive)
+  const destructiveItems = allItems.filter((item) => item.destructive)
   const linkItems = messageLinkMenuItems(props)
   return (
     <>
-      {messageMenuItems(props).map((it) => (
+      {regularItems.map((it) => (
         <DropdownMenuItem
           key={it.label}
           onClick={it.onClick}
@@ -112,10 +126,21 @@ export function MessageDropdownItems({
           <IconSlot icon={it.icon} /> {it.label}
         </DropdownMenuItem>
       ))}
-      {linkItems.length > 0 && <DropdownMenuSeparator />}
+      {linkItems.length > 0 && regularItems.length > 0 && <DropdownMenuSeparator />}
       {linkItems.map((it) => (
         <DropdownMenuItem
           key={it.label}
+          onClick={it.onClick}
+          className={touch ? "min-h-11" : undefined}
+        >
+          <IconSlot icon={it.icon} /> {it.label}
+        </DropdownMenuItem>
+      ))}
+      {destructiveItems.length > 0 && (regularItems.length > 0 || linkItems.length > 0) && <DropdownMenuSeparator />}
+      {destructiveItems.map((it) => (
+        <DropdownMenuItem
+          key={it.label}
+          variant="destructive"
           onClick={it.onClick}
           className={touch ? "min-h-11" : undefined}
         >

@@ -121,5 +121,6 @@ export type {
 } from "./sync-attention"
 
 export {
+  applySoftDeletedMessageToDb,
   projectCommunityWsEventToDb,
 } from "./sync-ws-project"

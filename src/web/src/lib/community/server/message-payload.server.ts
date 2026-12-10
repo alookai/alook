@@ -9,9 +9,9 @@ import { groupAttachments, groupReactions } from "../messages/messages"
 import type { Reaction } from "../models/message"
 
 export type MessagePayloadRow = Pick<Awaited<ReturnType<typeof queries.communityMessage.getMessagesByIdsInScope>>[number],
-  "id" | "authorId" | "authorName" | "authorImage" | "authorAvatarVersion" | "mentionType" | "replyToId" | "seq" | "createdAt"> & { content: string | null; type: string | null; embeds: unknown; clientNonce?: string | null; friendshipId?: string | null }
+  "id" | "authorId" | "authorName" | "authorImage" | "authorAvatarVersion" | "mentionType" | "replyToId" | "seq" | "createdAt"> & { content: string | null; type: string | null; embeds: unknown; clientNonce?: string | null; friendshipId?: string | null; deletedAt?: string | null }
 
-type ReplyIdentity = Pick<MessagePayloadRow, "id" | "authorId" | "authorName">
+type ReplyIdentity = Pick<MessagePayloadRow, "id" | "authorId" | "authorName" | "deletedAt">
 
 type ReplyPreview = NonNullable<CommunityMessageResource["replyTo"]>
 type ThreadPreview = NonNullable<CommunityMessageResource["thread"]>
@@ -34,6 +34,7 @@ function coreFields(row: MessagePayloadRow, replyMap: ReadonlyMap<string, ReplyI
     // both are correct; we keep the difference at the variant boundary below.
     seq: row.seq,
     createdAt: row.createdAt,
+    ...(row.deletedAt ? { deletedAt: row.deletedAt } : {}),
     mentionType: (row.mentionType ?? null) as MentionType | null,
     replyToId: row.replyToId,
   }
@@ -48,7 +49,7 @@ function coreFields(row: MessagePayloadRow, replyMap: ReadonlyMap<string, ReplyI
 function resolveReply(row: MessagePayloadRow, replyMap: ReadonlyMap<string, ReplyIdentity>): ReplyPreview | undefined {
   if (!row.replyToId) return undefined
   const target = replyMap.get(row.replyToId)
-  if (!target) return { id: row.replyToId, authorName: "Deleted user", deleted: true }
+  if (!target || target.deletedAt) return { id: row.replyToId, authorName: "Deleted user", deleted: true }
   return {
     id: target.id,
     authorId: target.authorId,
@@ -124,7 +125,7 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
     readReplies(),
   ])
   const replies = [...new Map(replyRows.map(reply => [`${reply.channelId}:${reply.id}`, reply])).values()]
-  const related = replies.filter(reply => !ids.includes(reply.id))
+  const related = replies.filter(reply => !reply.deletedAt && !ids.includes(reply.id))
   const relatedIds = related.map(reply => reply.id)
   const cardRows = [...new Map([...(options.rootMessages ?? []), ...related].map(row => [row.id, row])).values()]
   const questionCardIds = cardRows.filter(row => row.type === DECISION_CARD_MESSAGE_TYPE).map(row => row.id)
@@ -143,7 +144,7 @@ export async function loadApiMessageContext(db: Database, userId: string, ids: s
   return (channelId: string): ApiMessageContext => {
     const replyMap = new Map(replies.filter(reply => reply.channelId === channelId).map(reply => [reply.id, reply]))
     const context: ApiMessageContext = { viewerId: userId, attachmentsByMessage, reactionsByMessage, replyMap, approvalByMessageId, botCreationByMessageId, serverSetupByMessageId, botTriggerByMessageId, respondedUserIdsByMessageId, dismissedQuestionMessageIds }
-    context.relatedMessages = [...replyMap.values()].filter(reply => !ids.includes(reply.id)).map(reply => {
+    context.relatedMessages = [...replyMap.values()].filter(reply => !reply.deletedAt && !ids.includes(reply.id)).map(reply => {
       const resource = mapMessageForApi(reply, context, BUSINESS_SCHEMA_VERSION, channelId)
       delete resource.replyTo
       return resource

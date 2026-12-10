@@ -201,6 +201,7 @@ export const communityMessage = sqliteTable(
     // client_nonce IS NOT NULL lives in the migration (Drizzle DSL can't
     // express partial indexes — same as the seq partial indexes above).
     clientNonce: text("client_nonce"),
+    deletedAt: text("deleted_at"),
   },
   (t) => [
     index("idx_community_message_author_id_lookup").on(t.authorId),

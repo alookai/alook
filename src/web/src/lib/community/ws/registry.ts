@@ -15,6 +15,7 @@ import { runCommunityWsProjectionTransaction } from "@/lib/community/ws/projecti
 import {
   handleBotFollowUpdate,
   handleMessageCreate,
+  handleMessageDelete,
   handleMessageUpdated,
   handlePinEvent,
 } from "@/lib/community/ws/message-events"
@@ -68,6 +69,7 @@ type CommunityWsRegistry = { [T in CommunityEventType]: RegistryEntry<T> }
 export const communityWsRegistry = {
   "community:message.create": { handler: handleMessageCreate, reconnectPolicies: ["focused-messages", "inbox-dms"] },
   "community:message.updated": { handler: handleMessageUpdated, reconnectPolicies: ["focused-messages", "friends"] },
+  "community:message.delete": { handler: handleMessageDelete, reconnectPolicies: ["focused-messages", "focused-pins", "inbox-dms"] },
   "community:reaction.add": { reconnectPolicies: ["focused-messages", "focused-opener"] },
   "community:reaction.remove": { reconnectPolicies: ["focused-messages", "focused-opener"] },
   "community:pin.add": { handler: handlePinEvent, reconnectPolicies: ["focused-messages", "focused-pins"] },

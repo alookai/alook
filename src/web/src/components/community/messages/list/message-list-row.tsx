@@ -143,6 +143,8 @@ export function renderMessageListRow(
             onMarkId={props.onMark}
             onCreateThreadId={props.onCreateThread}
             onCopyId={props.onCopy}
+            onDeleteId={props.onDelete ? controller.requestDeleteMessage : undefined}
+            canModerateDelete={props.canModerateDelete}
             onRetryId={props.onRetry}
             onDismissId={props.onDismiss}
             onJumpToId={controller.jumpTo}

@@ -340,6 +340,7 @@ function unreadRailMentionWhere(userId: string) {
     eq(communityMention.userId, userId),
     eq(communityMention.read, 0),
     eq(communityMention.kind, MENTION_KIND.MENTION),
+    isNull(communityMessage.deletedAt),
     sql`COALESCE(${communityMessage.type}, 'default') != 'system'`,
     sql`${communityMessage.seq} > COALESCE(${communityReadState.lastReadSeq}, 0)`,
     channelReadableSql(userId, {

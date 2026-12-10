@@ -96,6 +96,7 @@ vi.mock("@/hooks/community/mutations", () => ({
   useUnpinMessage: () => ({ mutate: mutationMocks.unpinMessage }),
   useToggleMark: () => mutationMocks.toggleMark,
   useCreateThread: () => ({ mutateAsync: mutationMocks.createThread }),
+  useDeleteMessage: () => ({ mutateAsync: mutationMocks.uploadFile }),
   useUploadFile: () => ({ mutateAsync: mutationMocks.uploadFile }),
 }))
 vi.mock("@/lib/community/messages/message-send-input", async (importOriginal) => ({

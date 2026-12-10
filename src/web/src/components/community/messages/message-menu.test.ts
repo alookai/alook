@@ -71,6 +71,18 @@ describe("messageMenuItems", () => {
     }).map((it) => it.label)
     expect(labels).toEqual(["Reply", "Pin Message", "Mark", "Copy Text"])
   })
+
+  it("includes destructive Delete Message only when onDelete is provided and counts toward hasMessageMenu", () => {
+    expect(hasMessageMenu({ onDelete: () => {} })).toBe(true)
+    const onDelete = vi.fn()
+    const items = messageMenuItems({ onReply: () => {}, onDelete })
+    const del = items.find((it) => it.label === "Delete Message")
+    expect(del).toBeDefined()
+    expect(del?.destructive).toBe(true)
+    expect(del?.icon).toBeDefined()
+    del?.onClick?.()
+    expect(onDelete).toHaveBeenCalledOnce()
+  })
 })
 
 describe("messageLinkMenuItems", () => {

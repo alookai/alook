@@ -264,6 +264,8 @@ type MessageProps = {
   onMark?: () => void
   onCreateThread?: () => void
   onCopy?: (selectedText?: string) => void
+  onDelete?: () => void
+  canModerateDelete?: boolean
   onRetry?: () => void
   onDismiss?: () => void
   onPreviewImage?: (image: ImagePreview) => void
@@ -298,7 +300,7 @@ function useMessageRowView({
 }) {
   const {
     m, bodyKey, compact, pinned, readOnly, avatarSize = 40, hideAvatar = false, hideAuthorName = false, onOpenThread, onOpenProfile, onJumpReply,
-    onToggleReaction, onReact, onReply, onMentionAuthor, onPin, onMark, onCreateThread, onCopy, onRetry, onDismiss,
+    onToggleReaction, onReact, onReply, onMentionAuthor, onPin, onMark, onCreateThread, onCopy, onDelete, canModerateDelete, onRetry, onDismiss,
     onPreviewImage, onPreviewAttachment, onOpenPage, highlighted, resolveUserName, onImageLoad,
     selectMode, selected, onToggleSelect, onEnterSelect, onShareSingle,
     viewerUserId, onSubmitDecisionCard, allowDecisionCardSubmit, liveRespondedUserIds, hoverCapable = true,
@@ -331,6 +333,22 @@ function useMessageRowView({
   })
 
   const canShare = messageCanShare(m, compact)
+  const isOwnMessage = Boolean(viewerUserId && m.authorId === viewerUserId)
+  const isOwnBotMessage = Boolean(
+    viewerUserId
+    && authorProfile?.kind === "bot"
+    && authorProfile.ownerUserId === viewerUserId
+  )
+  const canDeleteMessage = Boolean(
+    onDelete
+    && !readOnly
+    && !compact
+    && !m.deletedAt
+    && !m.failed
+    && m.seq !== undefined
+    && m.type !== "system"
+    && (isOwnMessage || isOwnBotMessage || canModerateDelete)
+  )
   const menuHandlers = {
     onAddReaction: onReact ? () => onReact("👍") : undefined,
     onReply,
@@ -340,6 +358,7 @@ function useMessageRowView({
     onCreateThread: m.thread ? undefined : onCreateThread,
     onCopy: onCopy ? () => onCopy() : undefined,
     onShare: canShare ? (onEnterSelect ?? onShareSingle) : undefined,
+    onDelete: canDeleteMessage ? onDelete : undefined,
   }
   const showMenu = hasMessageMenu(menuHandlers)
   const interactive = !readOnly && !compact && !m.failed && showMenu
@@ -733,8 +752,67 @@ function StandaloneMessageRow({ props }: { props: MessageProps }) {
   )
 }
 
+function DeletedMessageRow({
+  m,
+  compact,
+  avatarSize = 40,
+  hideAvatar = false,
+  onOpenThread,
+}: Pick<MessageProps, "m" | "compact" | "avatarSize" | "hideAvatar" | "onOpenThread">) {
+  return (
+    <div
+      data-msg-deleted="true"
+      data-testid={tid.messageDeleted(m.id)}
+      className="relative -mx-2 -my-1 flex gap-2 rounded-md px-2 py-1"
+    >
+      {!hideAvatar && (
+        <div
+          aria-hidden="true"
+          className={avatarSize === 32 ? "w-8 shrink-0" : "w-10 shrink-0"}
+          style={avatarSize !== 40 && avatarSize !== 32 ? { width: avatarSize } : undefined}
+        />
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        <p className="text-sm italic text-muted-foreground">This message was deleted</p>
+        {m.thread && !compact && onOpenThread && (
+          <div className="flex w-full min-w-0 items-start gap-1">
+            <span
+              aria-hidden="true"
+              className="ml-1 h-3.5 w-3 shrink-0 rounded-bl-md border-b-2 border-l-2 border-border/80"
+            />
+            <button
+              type="button"
+              data-testid={tid.threadIndicator(m.id)}
+              onClick={() => onOpenThread(m.thread!.id)}
+              className="group/thread relative flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border border-border/60 bg-muted/45 px-2.5 py-1 text-left text-xs transition-colors hover:border-border hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none before:absolute before:-inset-y-2 before:inset-x-0 before:content-[''] sm:before:hidden"
+            >
+              <MessagesSquare className="size-3.5 shrink-0 text-primary" />
+              <span className="shrink-0 whitespace-nowrap font-medium text-primary">
+                {m.thread.messageCount} {m.thread.messageCount === 1 ? "reply" : "replies"}
+              </span>
+              <span className="text-muted-foreground">View thread</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function MessageImpl(props: MessageProps) {
   const overlayHost = useMessageOverlayHost()
+
+  if (props.m.deletedAt) {
+    return (
+      <DeletedMessageRow
+        m={props.m}
+        compact={props.compact}
+        avatarSize={props.avatarSize}
+        hideAvatar={props.hideAvatar}
+        onOpenThread={props.onOpenThread}
+      />
+    )
+  }
 
   if (props.m.type === "system") {
     return <MutedSystemEventRow event={mutedSystemEventFromMessage(props.m)} avatarSize={props.hideAvatar ? 0 : props.avatarSize} />

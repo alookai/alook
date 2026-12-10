@@ -564,6 +564,12 @@
     "key": "src/shared/src/db/queries/community/mention.ts:markChannelMentionsReadBuilder:inArray:1"
   },
   {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:inArray:1"
+  },
+  {
+    "key": "src/shared/src/db/queries/community/message-delete.ts:softDeleteMessageAttempt:notInArray:1"
+  },
+  {
     "key": "src/shared/src/db/queries/community/message-tag.ts:filterMessageIdsByTag:inArray:1"
   },
   {

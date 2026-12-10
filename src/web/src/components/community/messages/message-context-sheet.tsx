@@ -271,14 +271,20 @@ function MessageContextSheetContent({
     if (open && cached && !cached.notFound && !graph && query.isSuccess && !query.isFetching) void refetch({ cancelRefetch: false })
   }, [open, cached, graph, query.isSuccess, query.isFetching, refetch])
 
+  const anchorId = cached?.notFound ? null : localAnchorId ?? cached?.anchorId ?? directTargetId ?? null
+
   const renderRows = useMemo<RenderMsg[]>(() => {
     if (cached?.notFound) return []
-    const src = materializeCanonicalMessages(references, canonicalMessages)
+    const src = materializeCanonicalMessages(references, canonicalMessages).filter(
+      (m) => !m.deletedAt || !!m.thread || m.id === anchorId,
+    )
 
     return src.map((m, i) => {
       const prev = i > 0 ? src[i - 1] : null
       const grouped =
+        !m.deletedAt &&
         !!prev &&
+        !prev.deletedAt &&
         prev.authorId != null &&
         prev.authorId === m.authorId &&
         prev.type === m.type &&
@@ -287,9 +293,7 @@ function MessageContextSheetContent({
         new Date(m.createdAt).getTime() - new Date(prev.createdAt).getTime() < 5 * 60_000
       return { ...m, grouped }
     })
-  }, [canonicalMessages, references, cached])
-
-  const anchorId = cached?.notFound ? null : localAnchorId ?? cached?.anchorId ?? directTargetId ?? null
+  }, [canonicalMessages, references, cached, anchorId])
 
   const canonicalPending = !cached?.notFound && (canonicalMessages === undefined || !graphReady)
   const anchorMissing = cached?.notFound === true

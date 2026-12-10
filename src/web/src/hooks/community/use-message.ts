@@ -53,7 +53,7 @@ import {
  * Pass a falsy id when there's nothing to load — the query stays disabled.
  */
 export type OpenerPayload = Required<Pick<Msg, "id" | "authorId" | "authorName" | "authorAvatar" | "authorAvatarVersion" | "content" | "type" | "createdAt">>
-  & Pick<Msg, "replyTo" | "attachments" | "embeds" | "reactions" | "seq"> & { channelId?: string }
+  & Pick<Msg, "replyTo" | "attachments" | "embeds" | "reactions" | "seq" | "deletedAt"> & { channelId?: string }
 
 export const messageQueryFn = (
   messageId: string,

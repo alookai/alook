@@ -5,6 +5,7 @@ import { applyMessageReaction, type Msg } from "@/lib/community/models/message"
 import { communityUserProfilePatch, writeCommunityProfilePatches } from "@/lib/community/social/profile-seed"
 import { canonicalUserImage } from "@/lib/community/storage"
 import { projectCommunityMessageCreate } from "@/lib/community/messages/message-wire"
+import { communityKeys } from "@/lib/query-keys"
 import { getCommunityDbRegistry, type CommunityDbRegistry } from "./collections"
 import { channelMembershipKey, canonicalChannelMembershipRow, canonicalChannelRow, serverMembershipKey, type MessageRow } from "./schema"
 import { retireBotDirectoryScopes } from "@/lib/community/bots/bot-directory-lifecycle"
@@ -19,6 +20,117 @@ function projectProfilePatch(
   patch: Omit<CommunityProfilePatch, "id">,
 ) {
   void writeCommunityProfilePatches([{ id: userId, ...patch }], registry, { event: true })
+}
+
+export function applySoftDeletedMessageToDb(
+  registry: CommunityDbRegistry,
+  input: {
+    channelId: string
+    messageId: string
+    deletedAt: string
+    lastMessageAt?: string | null
+  },
+): boolean {
+  const existing = registry.collections.messages.get(input.messageId)
+  const alreadyDeleted = Boolean(existing?.deletedAt)
+  const hadAttention = collectionRows(registry, "attentionItems").some(
+    (row) => row.messageId === input.messageId,
+  )
+  const hasChannelUnread = collectionRows(registry, "attentionScopes").some(
+    (row) => row.channelId === input.channelId && ((row.unreadCount ?? 0) > 0 || row.attentionCount > 0),
+  )
+
+  void registry.retireAuxiliaryDisk([{ kind: "message", id: input.messageId }]).catch(
+    (error) => console.error("Message cache retirement failed", error),
+  )
+  for (const key of [
+    communityKeys.message(input.messageId),
+    communityKeys.messageMarked(input.messageId),
+    communityKeys.reactionDetails(input.messageId),
+  ]) {
+    void registry.queryClient.cancelQueries({ queryKey: key, exact: true })
+    registry.queryClient.removeQueries({ queryKey: key, exact: true })
+  }
+
+  const pendingReply = registry.runtime.ui.get().pendingReply
+  if (pendingReply && pendingReply.target.id === input.messageId) {
+    registry.runtime.ui.actions.setPendingReply(null)
+  }
+
+  const dependentReplyIds = collectionRows(registry, "messages")
+    .filter((row) => row.channelId === input.channelId && (row.replyToId === input.messageId || row.replyTo?.id === input.messageId))
+    .map((row) => row.id)
+
+  notifyManager.batch(() => {
+    patchRows(
+      registry,
+      "messages",
+      (row) => {
+        if (row.channelId !== input.channelId) return row
+        const sanitized: MessageRow = {
+          id: row.id,
+          channelId: row.channelId,
+          seq: row.seq,
+          authorId: row.authorId,
+          createdAt: row.createdAt,
+          deletedAt: input.deletedAt,
+          type: row.type,
+          content: "",
+          replyToId: row.replyToId,
+          clientNonce: row.clientNonce,
+          attachments: [],
+          ...(row.authorName !== undefined ? { authorName: row.authorName } : {}),
+          ...(row.authorAvatar !== undefined ? { authorAvatar: row.authorAvatar } : {}),
+          ...(row.authorAvatarVersion !== undefined ? { authorAvatarVersion: row.authorAvatarVersion } : {}),
+          mentionType: null,
+          ...(row.thread !== undefined ? { thread: row.thread } : {}),
+        }
+        return sanitized
+      },
+      (row) => row.id === input.messageId && row.channelId === input.channelId,
+      [input.messageId],
+      ["deletedAt", "content", "attachments", "embeds", "reactions", "mentionType"],
+    )
+
+    if (dependentReplyIds.length > 0) {
+      const dependentSet = new Set(dependentReplyIds)
+      patchRows(
+        registry,
+        "messages",
+        (row) => ({
+          ...row,
+          replyTo: { id: input.messageId, authorName: "Deleted user", deleted: true },
+        }),
+        (row) => dependentSet.has(row.id),
+        dependentReplyIds,
+        ["replyTo"],
+      )
+    }
+
+    if (input.lastMessageAt !== undefined || !alreadyDeleted) {
+      const fields: string[] = []
+      if (input.lastMessageAt !== undefined) fields.push("lastMessageAt")
+      if (!alreadyDeleted) fields.push("messageCount")
+      patchRows(
+        registry,
+        "channels",
+        (row) => ({
+          ...row,
+          ...(input.lastMessageAt !== undefined ? { lastMessageAt: input.lastMessageAt } : {}),
+          ...(!alreadyDeleted
+            ? { messageCount: Math.max(0, (row.messageCount ?? 0) - 1) }
+            : {}),
+        }),
+        (row) => row.id === input.channelId,
+        [input.channelId],
+        fields,
+      )
+    }
+
+    deleteRows(registry, "attentionItems", (row) => row.messageId === input.messageId)
+  })
+
+  return hadAttention || hasChannelUnread
 }
 
 export function projectCommunityWsEventToDb(
@@ -93,6 +205,15 @@ export function projectCommunityWsEventToDb(
         [event.messageId],
         Object.keys(changes),
       )
+      return
+    }
+    case "community:message.delete": {
+      applySoftDeletedMessageToDb(registry, {
+        channelId: event.channelId,
+        messageId: event.messageId,
+        deletedAt: event.deletedAt,
+        lastMessageAt: event.lastMessageAt,
+      })
       return
     }
     case "community:reaction.add":

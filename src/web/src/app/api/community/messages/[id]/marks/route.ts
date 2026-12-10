@@ -32,7 +32,7 @@ export const PUT = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => {
   // The target message must belong to the channel the caller claims — prevents
   // marking a message via a channel the caller can see but the message isn't in.
   const target = await queries.communityMessage.getMessage(db, messageId)
-  if (!target || target.channelId !== body.channelId) {
+  if (!target || target.channelId !== body.channelId || target.deletedAt) {
     return writeError("message not found", 404)
   }
 

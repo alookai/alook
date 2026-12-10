@@ -378,6 +378,7 @@ vi.mock("@/hooks/community/mutations", () => ({
   useUnpinMessage: () => ({ mutate: vi.fn() }),
   useToggleMark: () => vi.fn(),
   useCreateThread: () => ({ mutateAsync: vi.fn() }),
+  useDeleteMessage: () => ({ mutateAsync: vi.fn() }),
   useCreateForumThread: () => ({ mutateAsync: vi.fn() }),
   useUpdatePostTags: () => ({ mutate: vi.fn(), isPending: false }),
   useDeleteForumThread: () => ({ mutate: vi.fn(), isPending: false }),

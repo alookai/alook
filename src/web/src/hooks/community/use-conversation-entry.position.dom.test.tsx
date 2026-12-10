@@ -47,7 +47,7 @@ vi.mock("./mutations", () => ({
   useToggleReactionApi: () => vi.fn(), useAddReactionApi: () => vi.fn(),
   usePinMessage: () => ({ mutate: vi.fn() }), useUnpinMessage: () => ({ mutate: vi.fn() }),
   useToggleMark: () => vi.fn(),
-  useCreateThread: () => ({ mutateAsync: vi.fn() }), useUploadFile: () => ({ mutateAsync: vi.fn() }),
+  useCreateThread: () => ({ mutateAsync: vi.fn() }), useDeleteMessage: () => ({ mutateAsync: vi.fn() }), useUploadFile: () => ({ mutateAsync: vi.fn() }),
 }))
 
 type Observer = { callback: IntersectionObserverCallback; observed: Set<Element>; disconnected: boolean }

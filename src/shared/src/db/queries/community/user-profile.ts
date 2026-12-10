@@ -1,5 +1,5 @@
 import { CommunityResourceProfileSchema, canonicalCommunityUserImage } from "../../../community/resources"
-import { getUsersByIds } from "../user"
+import { getUsersByIdsInternal } from "../user"
 import { D1_MAX_IN_PARAMS, queryInChunks } from "../chunk";
 import { and, inArray, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
@@ -190,12 +190,13 @@ export async function getResourceProfiles(db: Database, userIds: readonly string
   const uniqueIds = [...new Set(userIds)]
   if (uniqueIds.length === 0) return []
   const [users, profileRows] = await Promise.all([
-    getUsersByIds(db, uniqueIds),
+    getUsersByIdsInternal(db, uniqueIds),
     getProfilesByUserIds(db, uniqueIds),
   ])
   const profiles = new Map(profileRows.map(row => [row.userId, row]))
   return users.map(row => CommunityResourceProfileSchema.parse({
     id: row.id, name: row.name, discriminator: row.discriminator,
+    ...(row.isBot ? { kind: "bot" as const, ownerUserId: row.ownerUserId ?? null } : {}),
     ...(profiles.has(row.id) ? { aboutMe: profiles.get(row.id)!.aboutMe, bannerColor: profiles.get(row.id)!.bannerColor, statusEmoji: profiles.get(row.id)!.statusEmoji, statusText: profiles.get(row.id)!.statusText } : {}),
     avatar: canonicalCommunityUserImage(row.id, row.image, row.avatarVersion), avatarVersion: row.avatarVersion,
   }))

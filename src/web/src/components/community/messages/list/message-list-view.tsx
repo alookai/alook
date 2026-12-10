@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import { createPortal } from "react-dom"
 import { ConversationResolutionErrorFrame } from "../../channels/conversation-resolution-error-frame"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollAreaContent, ScrollAreaRoot, ScrollAreaViewport, ScrollBar } from "@/components/ui/scroll-area"
 import { tid } from "@/lib/community/testids"
@@ -102,6 +103,22 @@ export function renderMessageListView(
           onForwarded={controller.closeForward}
         />
       )}
+      {controller.deletingMessage && (
+        <ConfirmDialog
+          alert
+          open
+          onOpenChange={(open) => { if (!open) controller.closeDeleteDialog() }}
+          title="Delete message?"
+          description={controller.deletingMessage.thread
+            ? "This permanently deletes the message content and attachments. Its side thread replies will remain accessible."
+            : "This permanently deletes the message for everyone in this conversation."}
+          error={controller.deletingError}
+          confirmLabel="Delete message"
+          loadingLabel="Deleting…"
+          loading={controller.deletingPending}
+          onConfirm={controller.confirmDeleteMessage}
+        />
+      )}
       <ScrollAreaRoot data-alook="message-stream" data-message-scroller-boundary className="relative isolate min-h-0 flex-1">
         <ScrollAreaViewport
           ref={controller.scrollRef}
@@ -128,7 +145,11 @@ export function renderMessageListView(
             <>
               {isEmpty
                 ? <div className="mt-auto flex flex-col">
-                    {props.historyStartKnown && <div className="mb-6">{renderMessageListHero(props)}</div>}
+                    {!props.historyStartKnown && props.isFetchingOlder ? (
+                      <div className="flex h-8 items-center justify-center text-xs text-muted-foreground">
+                        <span role="status">Loading older messages…</span>
+                      </div>
+                    ) : props.historyStartKnown ? <div className="mb-6">{renderMessageListHero(props)}</div> : null}
                     <div aria-hidden="true" data-message-empty-tail className="shrink-0" style={{ height: capsuleHeight }} />
                   </div>
                 : renderRows()}

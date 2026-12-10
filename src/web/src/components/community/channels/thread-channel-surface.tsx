@@ -335,6 +335,7 @@ export function ThreadChannelSurface({
             onQuoteBlock: inputActive ? controller.threadActions.onQuoteBlock : undefined,
             onSubmitDecisionCard: canWrite ? controller.sendDecisionReply : undefined,
             onPin: canManagePins ? controller.threadActions.onPin : undefined,
+            canModerateDelete: canManagePins && !isPrivate && Boolean(serverId),
             onOpenProfile,
             resolveUserName,
             resolveAuthorMentionText: mentionInsertion.resolveAuthorMentionText,

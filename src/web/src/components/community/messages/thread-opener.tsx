@@ -105,6 +105,18 @@ export function ThreadOpener({
 
   if (isLoading && !msg) return <ThreadOpenerSkeleton />
 
+  if (msg?.deletedAt) {
+    return (
+      <div data-thread-opener data-msg-deleted="true" className="flex flex-col gap-2">
+        <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+          <Hash className="size-3.5" />
+          <span>Thread started from a message</span>
+        </div>
+        <p className="text-sm italic text-muted-foreground">Original message was deleted.</p>
+      </div>
+    )
+  }
+
   if (!msg) {
     // The parent lives in the outer channel; if it was deleted (or the caller
     // lost access) we don't fail the thread view — just render a minimal
