@@ -123,14 +123,22 @@ export function useBillingCore(
   }, [tryCapture, enabled, invalidateDependents, key, qc, ui])
   useEffect(() => {
     if (!enabled || !state.awaitingExternalReturn) return
-    const onFocus = () => {
+    const onReturn = () => {
+      if (!ui.get().awaitingExternalReturn) return
       if (!tryCapture()) return
       ui.setState((prev) => ({ ...prev, awaitingExternalReturn: false }))
       void qc.invalidateQueries({ queryKey: key, exact: true })
       invalidateDependents()
     }
-    window.addEventListener("focus", onFocus)
-    return () => window.removeEventListener("focus", onFocus)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") onReturn()
+    }
+    window.addEventListener("focus", onReturn)
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    return () => {
+      window.removeEventListener("focus", onReturn)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+    }
   }, [enabled, state.awaitingExternalReturn, tryCapture, ui, qc, key, invalidateDependents])
   useEffect(() => {
     const current = ui.get()

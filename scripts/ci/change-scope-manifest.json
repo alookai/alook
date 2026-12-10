@@ -682,6 +682,16 @@
       ]
     },
     {
+      "file": "scripts/ci/contracts/native-webview-external-link-contract.test.ts",
+      "prefixes": [
+        "src/web/src/app/c/",
+        "src/web/src/app/(auth)/",
+        "src/web/src/components/community/",
+        "src/web/src/hooks/",
+        "src/web/src/lib/community/"
+      ]
+    },
+    {
       "file": "scripts/ci/release/sync-release-manifest.test.ts",
       "prefixes": [
         "src/web/src/lib/release-manifest.ts"

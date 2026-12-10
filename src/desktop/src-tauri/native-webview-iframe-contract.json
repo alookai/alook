@@ -17,6 +17,21 @@
       "http://localhost:3000/api/community/channels/c1/attachments/att_1?preview=html&v=0.1.89"
     ]
   },
+  "onboardingDemo": {
+    "expectedRelativeUrl": "/c/demo",
+    "allowedProduction": [
+      "https://alook.ai/c/demo",
+      "https://alook.ai/c/demo?theme=technostalgia"
+    ],
+    "allowedDevelopment": [
+      "http://localhost:3000/c/demo"
+    ],
+    "rejectedLegacyPublicDemo": [
+      "https://alook.ai/demo",
+      "https://alook.ai/demo?theme=technostalgia",
+      "http://localhost:3000/demo"
+    ]
+  },
   "embeddedAlookPage": {
     "allowedProduction": [
       "https://page.alook.ai/alook/open/art_abc123456789#ticket=xyz",
