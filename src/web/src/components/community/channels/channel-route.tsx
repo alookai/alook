@@ -17,10 +17,11 @@ import { ForumViewSkeleton } from "@/components/community/channels/forum/forum-v
 import { ConversationResolutionErrorFrame } from "@/components/community/channels/conversation-resolution-error-frame"
 import { ConversationResolutionPendingFrame } from "@/components/community/channels/conversation-resolution-pending-frame"
 import { useChannelMemberViewModel } from "@/components/community/members/channel-member-view-model"
+import { useReadOnlyChannelPosters } from "@/hooks/community/use-channel-posters"
 import { ServerMemberProvider } from "@/hooks/community/server-member-context"
 import { ConversationResourceProvider } from "@/hooks/community/conversation-resource-context"
 import type { OpenProfile } from "@/components/community/social/profile-types"
-import { canManageServer, evaluateChannelCapability, USE_SERVER_DEFAULT, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
+import { canManageServer, USE_SERVER_DEFAULT, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
 import { commitCommunityChannelRoute } from "@/lib/community/navigation/last-community-route"
 import { resolveChannelDisplayName } from "@/lib/community/channels/channel-display-name"
 import { toChannelRefCandidate } from "@/lib/community/messages/channel-ref-extension"
@@ -515,19 +516,30 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
   const effectivePostingPolicy: ChannelPostingPolicy = isChildChannel
     ? (routeModel.parent?.postingPolicy ?? channelInServer?.postingPolicy ?? "everyone")
     : (channelInServer?.postingPolicy ?? "everyone")
-  const isReadOnlyChannel = effectivePostingPolicy === "admins_only"
-  const canPostInChannel = myRole === undefined
-    ? true
-    : evaluateChannelCapability(
-        { userId: currentUser.id, role: myRole },
-        isChildChannel ? "channel.reply_thread" : "channel.post",
-        {
-          isPrivate,
-          isCreator: false,
-          isChannelMember: true,
-          postingPolicy: effectivePostingPolicy,
-        },
-      )
+  const posterAnchorChannelId = isChildChannel
+    ? (currentChannelMeta?.parentChannelId ?? channelId)
+    : channelId
+  const {
+    isReadOnlyChannel,
+    canPost: canPostInChannel,
+    canManagePosters,
+    allowedPosterCount,
+    readOnlyPosters,
+  } = useReadOnlyChannelPosters({
+    anchorChannelId: posterAnchorChannelId,
+    postingPolicy: effectivePostingPolicy,
+    isChildChannel,
+    isPrivate,
+    viewerUserId: currentUser.id,
+    viewerRole: myRole,
+    enabled: isSplitParent
+      ? active && splitParentCanRead
+      : presented && !resolvingParent && routeModel.routeLifecycle === "ready",
+  })
+  const resolvedMemberPanelProps = useMemo(
+    () => (readOnlyPosters ? { ...memberPanelProps, readOnlyPosters } : memberPanelProps),
+    [memberPanelProps, readOnlyPosters],
+  )
 
   // `/`-autocomplete candidates for both Composer call sites below — single
   // server, so no directory hook needed here (see `me/[dmId]/page.tsx` for
@@ -628,6 +640,10 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
             viewerRole={myRole}
             onNavigateParent={navigateServerRoot}
             isPrivate={isPrivate}
+            isReadOnly={isReadOnlyChannel}
+            canPost={canPostInChannel}
+            canManagePosters={canManagePosters}
+            allowedPosterCount={allowedPosterCount}
             canShowLeaveChannel={canShowLeaveChannel}
             onLeaveChannel={onLeaveChannel}
             notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -635,7 +651,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
             onSetNotificationLevel={setNotificationLevel}
             composerMembers={composerMembers}
             composerMentionCandidates={composerMentionCandidates}
-            memberPanelProps={memberPanelProps}
+            memberPanelProps={resolvedMemberPanelProps}
             manageMembersDialog={manageMembersDialog}
             onOpenPost={onOpenChild}
             onOpenProfile={openProfile}
@@ -654,6 +670,10 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
           anchorSeq={null}
           onNavigateParent={navigateServerRoot}
           isPrivate={isPrivate}
+          isReadOnly={isReadOnlyChannel}
+          canPost={canPostInChannel}
+          canManagePosters={canManagePosters}
+          allowedPosterCount={allowedPosterCount}
           canShowLeaveChannel={canShowLeaveChannel}
           onLeaveChannel={onLeaveChannel}
           notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -662,7 +682,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
           composerMembers={composerMembers}
           composerMentionCandidates={composerMentionCandidates}
           channelRefCandidates={channelRefCandidates}
-          memberPanelProps={memberPanelProps}
+          memberPanelProps={resolvedMemberPanelProps}
           manageMembersDialog={manageMembersDialog}
           uiHandlers={uiHandlers}
           onOpenThread={onOpenChild}
@@ -704,6 +724,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
               isPrivate={isPrivate}
               isReadOnly={isReadOnlyChannel}
               canPost={canPostInChannel}
+              canManagePosters={canManagePosters}
+              allowedPosterCount={allowedPosterCount}
               canShowLeaveChannel={canShowLeaveChannel}
               onLeaveChannel={onLeaveChannel}
               notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -712,7 +734,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
               composerMembers={composerMembers}
               composerMentionCandidates={composerMentionCandidates}
               channelRefCandidates={channelRefCandidates}
-              memberPanelProps={memberPanelProps}
+              memberPanelProps={resolvedMemberPanelProps}
               manageMembersDialog={manageMembersDialog}
               uiHandlers={uiHandlers}
               onOpenChild={onOpenChild}
@@ -757,6 +779,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
           isPrivate={isPrivate}
           isReadOnly={isReadOnlyChannel}
           canPost={canPostInChannel}
+          canManagePosters={canManagePosters}
+          allowedPosterCount={allowedPosterCount}
           canShowLeaveChannel={canShowLeaveChannel}
           onLeaveChannel={onLeaveChannel}
           notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -764,7 +788,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
           onSetNotificationLevel={setNotificationLevel}
           composerMembers={composerMembers}
           composerMentionCandidates={composerMentionCandidates}
-          memberPanelProps={memberPanelProps}
+          memberPanelProps={resolvedMemberPanelProps}
           manageMembersDialog={manageMembersDialog}
           onOpenPost={onOpenChild}
           onOpenProfile={openProfile}
@@ -786,6 +810,8 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
         isPrivate={isPrivate}
         isReadOnly={isReadOnlyChannel}
         canPost={canPostInChannel}
+        canManagePosters={canManagePosters}
+        allowedPosterCount={allowedPosterCount}
         canShowLeaveChannel={canShowLeaveChannel}
         onLeaveChannel={onLeaveChannel}
         notificationLevel={(channelNotif[channelId] as ChannelNotifLevel) ?? USE_SERVER_DEFAULT}
@@ -794,7 +820,7 @@ function ChannelTargetPane({ serverId, serverParam, channelId, searchParams, rou
         composerMembers={composerMembers}
         composerMentionCandidates={composerMentionCandidates}
         channelRefCandidates={channelRefCandidates}
-        memberPanelProps={memberPanelProps}
+        memberPanelProps={resolvedMemberPanelProps}
         manageMembersDialog={manageMembersDialog}
         uiHandlers={uiHandlers}
         onOpenThread={onOpenChild}

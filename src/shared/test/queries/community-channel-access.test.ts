@@ -98,6 +98,8 @@ describe("deleteChannelMemberAndChildParticipants", () => {
     const botFollowsStatement: any = {};
     botFollowsStatement.where = vi.fn(() => botFollowsStatement);
     botFollowsStatement.returning = vi.fn(() => botFollowsStatement);
+    const posterGrantsStatement: any = {};
+    posterGrantsStatement.where = vi.fn(() => posterGrantsStatement);
     const selectStatement: any = {};
     selectStatement.from = vi.fn(() => selectStatement);
     selectStatement.where = vi.fn(() => selectStatement);
@@ -108,9 +110,10 @@ describe("deleteChannelMemberAndChildParticipants", () => {
         .mockReturnValueOnce(accessStatement)
         .mockReturnValueOnce(notifyStatement)
         .mockReturnValueOnce(marksStatement)
-        .mockReturnValueOnce(botFollowsStatement),
+        .mockReturnValueOnce(botFollowsStatement)
+        .mockReturnValueOnce(posterGrantsStatement),
       select: vi.fn(() => selectStatement),
-      batch: vi.fn().mockResolvedValue([[], [{ id: "cm1" }], { rowsAffected: 3 }, { rowsAffected: 2 }, []]),
+      batch: vi.fn().mockResolvedValue([[], [{ id: "cm1" }], { rowsAffected: 3 }, { rowsAffected: 2 }, [], { rowsAffected: 0 }]),
     };
 
     await expect(channelQueries.deleteChannelMemberAndChildParticipants(
@@ -125,6 +128,7 @@ describe("deleteChannelMemberAndChildParticipants", () => {
       notifyStatement,
       marksStatement,
       botFollowsStatement,
+      posterGrantsStatement,
     ]);
   });
 
@@ -281,5 +285,95 @@ describe("canonical scoped channel visibility through real SQLite", () => {
     expect(await channelQueries.getChannelForMember(fixture.db, 'dm', 'viewer')).toBeNull();
     fixture.sqlite.exec("INSERT INTO community_channel_member(id,channel_id,user_id,relation,added_at) VALUES ('dm-access','dm','viewer','access','now')");
     expect(await channelQueries.getChannelForMember(fixture.db, 'dm', 'viewer')).toMatchObject({ id: 'dm', serverId: null });
+  });
+});
+
+describe("read-only channel allowed posters through real SQLite", () => {
+  it("lists, adds, removes posters, resolves isAllowedPoster on anchor + child thread, excludes poster from attention memberships, and cleans poster on private removal", async () => {
+    const { db, sqlite } = createMigratedDb();
+    try {
+      await db.insert(user).values([
+        { id: "owner", name: "Owner", email: "owner@example.test" },
+        { id: "member", name: "Member", email: "member@example.test" },
+        { id: "bot", name: "HelperBot", email: "bot@example.test", isBot: true, ownerUserId: "owner" },
+      ]).run();
+      await db.insert(communityServer).values({ id: "srv", name: "Studio", ownerId: "owner" }).run();
+      await db.insert(communityServerMember).values([
+        { id: "sm-owner", serverId: "srv", userId: "owner", role: "owner" },
+        { id: "sm-member", serverId: "srv", userId: "member", role: "member" },
+        { id: "sm-bot", serverId: "srv", userId: "bot", role: "member" },
+      ]).run();
+      await db.insert(communityCategory).values({
+        id: "cat-priv",
+        serverId: "srv",
+        name: "Private",
+        private: 1,
+        creatorId: "owner",
+      }).run();
+
+      const ch = await channelQueries.createChannel(db, {
+        serverId: "srv",
+        categoryId: "cat-priv",
+        name: "announcements",
+        type: "text",
+        postingPolicy: "admins_only",
+        creatorId: "owner",
+      });
+      expect(ch.postingPolicy).toBe("admins_only");
+
+      await channelQueries.createChannelMember(db, { channelId: ch.id, userId: "owner", relation: "access" });
+      await channelQueries.createChannelMember(db, { channelId: ch.id, userId: "member", relation: "access" });
+
+      const thread = await channelQueries.createChannel(db, {
+        serverId: "srv",
+        parentChannelId: ch.id,
+        name: "release-notes",
+        type: "thread",
+        creatorId: "owner",
+      });
+
+      // Before grant: isAllowedPoster is false on both anchor and child thread.
+      const beforeAnchor = await channelQueries.getMessageSurfaceAccessContext(db, ch.id, "member", { includeCommunicationChecks: true });
+      const beforeThread = await channelQueries.getMessageSurfaceAccessContext(db, thread.id, "member", { includeCommunicationChecks: true });
+      expect(beforeAnchor?.isAllowedPoster).toBe(false);
+      expect(beforeThread?.isAllowedPoster).toBe(false);
+
+      // Grant poster to member and bot.
+      await channelQueries.addChannelPoster(db, { channelId: ch.id, userId: "member", addedBy: "owner" });
+      await channelQueries.addChannelPoster(db, { channelId: ch.id, userId: "bot", addedBy: "owner" });
+      // Idempotent re-add succeeds cleanly.
+      await expect(
+        channelQueries.addChannelPoster(db, { channelId: ch.id, userId: "member", addedBy: "owner" }),
+      ).resolves.toBeNull();
+
+      const posters = await channelQueries.listChannelPosters(db, ch.id, "srv");
+      expect(posters.map((row) => ({ userId: row.userId, isBot: row.isBot }))).toEqual([
+        { userId: "bot", isBot: true },
+        { userId: "member", isBot: false },
+      ]);
+
+      // After grant: isAllowedPoster is true on both anchor and child thread.
+      const afterAnchor = await channelQueries.getMessageSurfaceAccessContext(db, ch.id, "member", { includeCommunicationChecks: true });
+      const afterThread = await channelQueries.getMessageSurfaceAccessContext(db, thread.id, "member", { includeCommunicationChecks: true });
+      expect(afterAnchor?.isAllowedPoster).toBe(true);
+      expect(afterThread?.isAllowedPoster).toBe(true);
+
+      // listChannelMembershipsForUserInChannels must only return access/notify, never poster.
+      const attentionMemberships = await channelQueries.listChannelMembershipsForUserInChannels(db, "member", [ch.id]);
+      expect(attentionMemberships.map((row) => row.relation)).toEqual(["access"]);
+
+      // Explicit remove revokes poster.
+      const removedBot = await channelQueries.removeChannelPoster(db, ch.id, "bot");
+      expect(removedBot?.userId).toBe("bot");
+      expect(await channelQueries.removeChannelPoster(db, ch.id, "bot")).toBeNull();
+
+      // Removing member from private channel also cleans up their poster row.
+      await expect(
+        channelQueries.deleteChannelMemberAndChildParticipants(db, ch.id, "member"),
+      ).resolves.toMatchObject({ status: "removed" });
+      expect(await channelQueries.listChannelPosters(db, ch.id, "srv")).toEqual([]);
+    } finally {
+      sqlite.close();
+    }
   });
 });

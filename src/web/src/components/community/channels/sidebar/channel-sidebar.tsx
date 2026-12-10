@@ -97,7 +97,7 @@ export type ChannelSidebarProps = {
   onBlockedCreate?: () => void
   mutedChannels?: Record<string, boolean>
   serverMuted?: boolean
-  onCreateChannel?: (categoryId: string, name: string, type: ChannelType) => Promise<string | null> | void
+  onCreateChannel?: (categoryId: string, name: string, type: ChannelType, opts?: { postingPolicy?: ChannelPostingPolicy }) => Promise<string | null> | void
   onCreateCategory?: (name: string, opts?: { private?: boolean }) => Promise<string | null> | void
   onDeleteChannel?: (channelId: string) => void
   onDeleteCategory?: (categoryId: string) => void
@@ -173,8 +173,11 @@ function ChannelSidebarContent({
     setDialog({ kind: "create-channel", categoryId })
   }, [canCreateInCategory, onBlockedCreate, setDialog])
 
-  const createChannel = useCallback(async (categoryId: string, { name, type }: { name: string; type: ChannelType }) => {
-    const id = await onCreateChannel?.(categoryId, name, type)
+  const createChannel = useCallback(async (
+    categoryId: string,
+    { name, type, postingPolicy }: { name: string; type: ChannelType; postingPolicy?: ChannelPostingPolicy },
+  ) => {
+    const id = await onCreateChannel?.(categoryId, name, type, postingPolicy ? { postingPolicy } : undefined)
     if (id) setActiveChannel(id)
   }, [onCreateChannel, setActiveChannel])
 
@@ -596,6 +599,7 @@ function ChannelSidebarContent({
       {dialog?.kind === "create-channel" && (
         <CreateChannelDialog
           category={catNames[dialog.categoryId] ?? ""}
+          canEditPostingPolicy={isAdmin}
           onClose={() => setDialog(null)}
           onCreate={(ch) => createChannel(dialog.categoryId, ch)}
         />

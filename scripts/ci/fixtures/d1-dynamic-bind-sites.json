@@ -309,6 +309,9 @@
     "key": "src/shared/src/db/queries/community/channel.ts:deleteChannelMemberAndChildParticipants:inArray:7"
   },
   {
+    "key": "src/shared/src/db/queries/community/channel.ts:deleteChannelMemberAndChildParticipants:inArray:8"
+  },
+  {
     "key": "src/shared/src/db/queries/community/channel.ts:filterChannelReadableUserIds:inArray:1"
   },
   {

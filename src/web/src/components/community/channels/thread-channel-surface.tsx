@@ -27,7 +27,11 @@ import { ThreadPanelActions } from "@/components/community/channels/thread-panel
 import { ConversationSurface } from "./conversation-surface"
 import { useConversationFollowingBots } from "./channel-following-bots"
 import { buildMessageListProps } from "./build-message-list-props"
-import { ChannelReadOnlyBadge, ChannelReadOnlyBanner } from "./channel-read-only"
+import {
+  ChannelReadOnlyBadge,
+  ChannelReadOnlyBanner,
+  ChannelReadOnlyWriterNotice,
+} from "./channel-read-only"
 import type { MessageHeaderTitleState } from "./message-header"
 import {
   formatQuoteSourceRef,
@@ -69,6 +73,8 @@ export function ThreadChannelSurface({
   isPrivate,
   isReadOnly = false,
   canPost = true,
+  canManagePosters = false,
+  allowedPosterCount = 0,
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
@@ -107,6 +113,8 @@ export function ThreadChannelSurface({
   isPrivate?: boolean
   isReadOnly?: boolean
   canPost?: boolean
+  canManagePosters?: boolean
+  allowedPosterCount?: number
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
@@ -356,23 +364,32 @@ export function ThreadChannelSurface({
           }}
           inputActive={inputActive}
           footer={canWrite ? (
-            <Composer
-              ref={mentionInsertion.composerRef}
-              channel={displayName}
-              context="thread"
-              members={composerMembers}
-              mentionCandidates={composerMentionCandidates}
-              channelRefCandidates={channelRefCandidates}
-              onJumpToQuote={controller.jumpToQuote}
-              sendContract="accepted"
-              onAcceptSend={controller.acceptMessage}
-              onTyping={controller.handleTyping}
-              replyingTo={controller.replyTo ?? undefined}
-              onCancelReply={() => controller.setReplyTo(null)}
-              autoFocus={breakpoint === "desktop"}
-              deferEditorMount={breakpoint === "mobile"}
-              draftKey={`${serverId ?? "dm"}/${channelId}`}
-            />
+            <>
+              {isReadOnly && (
+                <ChannelReadOnlyWriterNotice
+                  canManagePosters={canManagePosters}
+                  allowedPosterCount={allowedPosterCount}
+                  onManagePosters={canManagePosters ? () => setRightPanel("members") : undefined}
+                />
+              )}
+              <Composer
+                ref={mentionInsertion.composerRef}
+                channel={displayName}
+                context="thread"
+                members={composerMembers}
+                mentionCandidates={composerMentionCandidates}
+                channelRefCandidates={channelRefCandidates}
+                onJumpToQuote={controller.jumpToQuote}
+                sendContract="accepted"
+                onAcceptSend={controller.acceptMessage}
+                onTyping={controller.handleTyping}
+                replyingTo={controller.replyTo ?? undefined}
+                onCancelReply={() => controller.setReplyTo(null)}
+                autoFocus={breakpoint === "desktop"}
+                deferEditorMount={breakpoint === "mobile"}
+                draftKey={`${serverId ?? "dm"}/${channelId}`}
+              />
+            </>
           ) : (
             <ChannelReadOnlyBanner />
           )}

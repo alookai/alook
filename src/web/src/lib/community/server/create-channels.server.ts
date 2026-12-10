@@ -1,6 +1,8 @@
 import {
   queries,
+  evaluateChannelCapability,
   evaluateServerCapability,
+  isChannelPostingPolicy,
   isChannelType,
   normalizeServerPolicy,
   channelCreation,
@@ -11,6 +13,7 @@ import {
   PARTICIPANT_SOURCE,
   CommunityResourceWsEventSchema,
   communityChannelResourceFromStorage,
+  type ChannelPostingPolicy,
   type ChannelType,
   type StoredChannelType,
   type Database,
@@ -45,6 +48,7 @@ export async function createServerChannelForUser(
     type?: unknown
     categoryId?: unknown
     topic?: unknown
+    postingPolicy?: unknown
     memberIds?: unknown
   },
 ): Promise<CommunityOperationResult<ReturnType<typeof communityChannelResourceFromStorage>>> {
@@ -76,6 +80,13 @@ export async function createServerChannelForUser(
     }
   }
   const topic = params.topic as string | undefined
+  let postingPolicy: ChannelPostingPolicy | undefined
+  if (params.postingPolicy !== undefined) {
+    if (!isChannelPostingPolicy(params.postingPolicy)) {
+      return { ok: false, status: 400, error: "postingPolicy must be 'everyone' or 'admins_only'" }
+    }
+    postingPolicy = params.postingPolicy
+  }
   const categoryId = typeof params.categoryId === "string" ? params.categoryId : undefined
   let initialMemberIds: string[] = []
   if (params.memberIds !== undefined) {
@@ -105,6 +116,16 @@ export async function createServerChannelForUser(
   )
   if (!canCreate) {
     return { ok: false, status: 403, error: "admin permission required" }
+  }
+  if (postingPolicy === "admins_only") {
+    const canSetReadOnly = evaluateChannelCapability(
+      { userId: actorUserId, role: member.role },
+      "channel.manage_posting_policy",
+      { isPrivate: isPrivateCategory, isCreator: true, isChannelMember: true },
+    )
+    if (!canSetReadOnly) {
+      return { ok: false, status: 403, error: "admin permission required" }
+    }
   }
 
   if (initialMemberIds.length > 0) {
@@ -139,6 +160,7 @@ export async function createServerChannelForUser(
       name,
       type,
       topic,
+      ...(postingPolicy ? { postingPolicy } : {}),
       creatorId: actorUserId,
     }),
     onReject: () => ({ status: 409, error: "a channel with this name already exists" }),

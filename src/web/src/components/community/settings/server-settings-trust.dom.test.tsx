@@ -48,7 +48,11 @@ vi.mock("@/hooks/community/use-server-preferences", () => ({
 import { ServerSettings } from "./server-settings"
 import type { SettingsSection } from "./settings-types"
 import { CreateChannelDialog } from "./create-channel-dialog"
-import { ChannelReadOnlyBadge, ChannelReadOnlyBanner } from "../channels/channel-read-only"
+import {
+  ChannelReadOnlyBadge,
+  ChannelReadOnlyBanner,
+  ChannelReadOnlyWriterNotice,
+} from "../channels/channel-read-only"
 
 function makeWrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -291,15 +295,41 @@ describe("ServerSettings Trust, Bot Privacy, and Read-only controls", () => {
     expect(nonAdminView.queryByTestId(tid.channelReadOnlySwitch)).toBeNull()
     nonAdminView.unmount()
 
+    const createOnSubmit = vi.fn()
+    const createView = render(
+      <CreateChannelDialog
+        category="General"
+        canEditPostingPolicy
+        onClose={vi.fn()}
+        onCreate={createOnSubmit}
+      />,
+    )
+    await user.type(createView.getByLabelText("Channel name"), "release-updates")
+    await user.click(createView.getByTestId(tid.channelReadOnlySwitch))
+    await user.click(createView.getByTestId(tid.createChannelSubmit))
+    expect(createOnSubmit).toHaveBeenCalledWith({
+      name: "release-updates",
+      type: "text",
+      postingPolicy: "admins_only",
+    })
+    createView.unmount()
+
+    const onManagePosters = vi.fn()
     const surfaceHints = render(
       <div>
         <ChannelReadOnlyBadge />
         <ChannelReadOnlyBanner />
+        <ChannelReadOnlyWriterNotice canManagePosters allowedPosterCount={2} onManagePosters={onManagePosters} />
       </div>,
     )
     expect(surfaceHints.getByTestId(tid.channelReadOnlyBadge)).toHaveTextContent("Read-only")
     expect(surfaceHints.getByTestId(tid.channelReadOnlyBanner)).toHaveTextContent(
-      /This channel is read-only\. Only admins and the server owner can post\./i,
+      /This channel is read-only\. Only admins and allowed posters can post\./i,
     )
+    expect(surfaceHints.getByTestId(tid.channelReadOnlyWriterNotice)).toHaveTextContent(
+      /Read-only · Admins \+ 2 allowed posters/i,
+    )
+    await user.click(surfaceHints.getByTestId(tid.channelReadOnlyManagePosters))
+    expect(onManagePosters).toHaveBeenCalledTimes(1)
   })
 })

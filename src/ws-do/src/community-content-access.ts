@@ -24,6 +24,7 @@ export const communityContentAccessKinds = {
   "community:member.leave": "control",
   "community:server.delete": "control",
   "community:channel.membership.change": "control",
+  "community:channel.poster.change": "channel",
   "community:member.join": "control",
   "community:server.update": "control",
   "community:server_rail.changed": "control",
@@ -102,6 +103,7 @@ export async function canDeliverCommunityContent(
           parentChannelId: event.parentChannelId })
         break
       case "community:channel.update":
+      case "community:channel.poster.change":
         scopes.push({ id: event.channelId, serverId: event.serverId })
         break
       case "community:message.delete":

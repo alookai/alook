@@ -557,6 +557,11 @@ function policyExecutors(
           refetchType: "active",
         })),
         ...channelIds.map((channelId) => queryClient.invalidateQueries({
+          queryKey: communityKeys.channelPosters(channelId),
+          exact: true,
+          refetchType: "active",
+        })),
+        ...channelIds.map((channelId) => queryClient.invalidateQueries({
           queryKey: communityKeys.channelPresence(channelId),
           exact: true,
           refetchType: "active",
@@ -568,6 +573,11 @@ function policyExecutors(
         })),
         ...parentChannelIds.map((parentChannelId) => queryClient.invalidateQueries({
           queryKey: communityKeys.channelMembers(parentChannelId, "access"),
+          refetchType: "active",
+        })),
+        ...parentChannelIds.map((parentChannelId) => queryClient.invalidateQueries({
+          queryKey: communityKeys.channelPosters(parentChannelId),
+          exact: true,
           refetchType: "active",
         })),
       ])

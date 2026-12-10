@@ -1,14 +1,15 @@
 "use client"
 
 import { useConversationActivity } from "@/contexts/view-activity"
-import { useLayoutEffect, useState, type ComponentProps } from "react"
-import { canManageServer, evaluateChannelCapability, isForum, USE_SERVER_DEFAULT, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
+import { useLayoutEffect, useMemo, useState, type ComponentProps } from "react"
+import { canManageServer, isForum, USE_SERVER_DEFAULT, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
 import { toastApiError } from "@/lib/api/client"
 import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { ServerDetail } from "@/hooks/community/use-servers"
 import { useNotificationSettings } from "@/hooks/community/use-notification-settings"
 import { useSetChannelNotif } from "@/hooks/community/mutations"
 import { useChannelMemberViewModel } from "@/components/community/members/channel-member-view-model"
+import { useReadOnlyChannelPosters } from "@/hooks/community/use-channel-posters"
 import type { ComposerProps } from "@/components/community/messages/composer/composer"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import { ForumChannelSurface } from "@/components/community/channels/forum/forum-channel-surface"
@@ -95,19 +96,25 @@ export function ThreadSplitParentSurface({
   }
 
   const effectivePostingPolicy: ChannelPostingPolicy = channel.postingPolicy ?? "everyone"
-  const isReadOnlyChannel = effectivePostingPolicy === "admins_only"
-  const canPostInChannel = members.myRole === undefined
-    ? true
-    : evaluateChannelCapability(
-        { userId: viewer.id, role: members.myRole },
-        "channel.post",
-        {
-          isPrivate: members.isPrivate,
-          isCreator: false,
-          isChannelMember: true,
-          postingPolicy: effectivePostingPolicy,
-        },
-      )
+  const {
+    isReadOnlyChannel,
+    canPost: canPostInChannel,
+    canManagePosters,
+    allowedPosterCount,
+    readOnlyPosters,
+  } = useReadOnlyChannelPosters({
+    anchorChannelId: channel.id,
+    postingPolicy: effectivePostingPolicy,
+    isChildChannel: false,
+    isPrivate: members.isPrivate,
+    viewerUserId: viewer.id,
+    viewerRole: members.myRole,
+    enabled: active && metadata.canRead,
+  })
+  const resolvedMemberPanelProps = useMemo(
+    () => (readOnlyPosters ? { ...members.memberPanelProps, readOnlyPosters } : members.memberPanelProps),
+    [members.memberPanelProps, readOnlyPosters],
+  )
 
   if (!metadata.canRead) {
     if (metadata.status === "retryable-error") return <ConversationResolutionErrorFrame
@@ -134,6 +141,8 @@ export function ThreadSplitParentSurface({
           isPrivate={members.isPrivate}
           isReadOnly={isReadOnlyChannel}
           canPost={canPostInChannel}
+          canManagePosters={canManagePosters}
+          allowedPosterCount={allowedPosterCount}
           canShowLeaveChannel={members.canShowLeaveChannel}
           onLeaveChannel={members.onLeaveChannel}
           notificationLevel={notificationLevel}
@@ -141,7 +150,7 @@ export function ThreadSplitParentSurface({
           onSetNotificationLevel={setNotificationLevel}
           composerMembers={members.composerMembers}
           composerMentionCandidates={members.composerMentionCandidates}
-          memberPanelProps={members.memberPanelProps}
+          memberPanelProps={resolvedMemberPanelProps}
           manageMembersDialog={members.manageMembersDialog}
           onOpenPost={onOpenChild}
           onOpenProfile={onOpenProfile}
@@ -166,6 +175,8 @@ export function ThreadSplitParentSurface({
         isPrivate={members.isPrivate}
         isReadOnly={isReadOnlyChannel}
         canPost={canPostInChannel}
+        canManagePosters={canManagePosters}
+        allowedPosterCount={allowedPosterCount}
         canShowLeaveChannel={members.canShowLeaveChannel}
         onLeaveChannel={members.onLeaveChannel}
         notificationLevel={notificationLevel}
@@ -174,7 +185,7 @@ export function ThreadSplitParentSurface({
         composerMembers={members.composerMembers}
         composerMentionCandidates={members.composerMentionCandidates}
         channelRefCandidates={channelRefCandidates}
-        memberPanelProps={members.memberPanelProps}
+        memberPanelProps={resolvedMemberPanelProps}
         manageMembersDialog={members.manageMembersDialog}
         uiHandlers={uiHandlers}
         onOpenThread={onOpenChild}

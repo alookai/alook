@@ -7,6 +7,7 @@ import { getCommunityRuntime } from "@/stores/community/runtime"
 
 import type {
   CommunityChannelMembershipChange,
+  CommunityChannelPosterChange,
   CommunityMemberJoin,
   CommunityMemberLeave,
   CommunityMemberUpdate,
@@ -109,6 +110,16 @@ export function handleChannelMembershipChange(event: CommunityChannelMembershipC
   if (!event.present) retireChannelAccess(event, context)
   else getCommunityRuntime(queryClient).ws.actions.beginChannelMembershipChange(event.serverId, event.channelId)
   refreshChannelAccess(event, context)
+}
+
+export function handleChannelPosterChange(
+  event: CommunityChannelPosterChange,
+  context: MembershipEventContext,
+) {
+  context.projection.invalidate("channel-posters", {
+    queryKey: communityKeys.channelPosters(event.channelId),
+    exact: true,
+  })
 }
 
 function finishMemberEvent(

@@ -176,6 +176,7 @@ export async function createChannel(
     name: string;
     type?: string;
     topic?: string;
+    postingPolicy?: string;
     parentChannelId?: string | null;
     creatorId?: string | null;
     parentMessageId?: string | null;
@@ -192,6 +193,7 @@ export async function createChannel(
       name: data.name,
       type: data.type ?? "text",
       topic: data.topic ?? "",
+      ...(data.postingPolicy ? { postingPolicy: data.postingPolicy } : {}),
       parentChannelId: data.parentChannelId ?? null,
       creatorId: data.creatorId ?? null,
       parentMessageId: data.parentMessageId ?? null,
@@ -261,6 +263,7 @@ export type MessageSurfaceAccessContext = {
   parentPostingPolicy: string | null;
   anchorCategoryPrivate: boolean;
   hasAnchorAccess: boolean;
+  isAllowedPoster: boolean;
   dmOtherUserId: string | null;
   dmBlocked: boolean;
   dmAreFriends: boolean;
@@ -372,12 +375,14 @@ export async function getMessageSurfaceAccessContext(
       parentPostingPolicy: row.parentPostingPolicy as string | null,
       anchorCategoryPrivate: Boolean(row.anchorCategoryPrivate),
       hasAnchorAccess: row.selfAccessId !== null,
+      isAllowedPoster: false,
       dmOtherUserId: row.dmOtherUserId,
       dmBlocked: Boolean(row.dmBlocked),
       dmAreFriends: false,
     };
   }
 
+  const selfPoster = alias(communityChannelMember, "surface_self_poster");
   const selfUser = alias(user, "surface_self_user");
   const peerUser = alias(user, "surface_peer_user");
   const friendFwd = alias(communityFriendship, "surface_friend_fwd");
@@ -412,6 +417,7 @@ export async function getMessageSurfaceAccessContext(
   const [row] = await db
     .select({
       ...baseSelection,
+      selfPosterId: selfPoster.id,
       selfIsBot: selfUser.isBot,
       selfOwnerUserId: selfUser.ownerUserId,
       peerIsBot: peerUser.isBot,
@@ -431,6 +437,14 @@ export async function getMessageSurfaceAccessContext(
         eq(selfAccess.channelId, anchorChannelIdExpr),
         eq(selfAccess.userId, userId),
         eq(selfAccess.relation, "access"),
+      ),
+    )
+    .leftJoin(
+      selfPoster,
+      and(
+        eq(selfPoster.channelId, anchorChannelIdExpr),
+        eq(selfPoster.userId, userId),
+        eq(selfPoster.relation, "poster"),
       ),
     )
     .leftJoin(
@@ -461,6 +475,7 @@ export async function getMessageSurfaceAccessContext(
     parentPostingPolicy: row.parentPostingPolicy as string | null,
     anchorCategoryPrivate: Boolean(row.anchorCategoryPrivate),
     hasAnchorAccess: row.selfAccessId !== null,
+    isAllowedPoster: row.selfPosterId !== null,
     dmOtherUserId: row.dmOtherUserId,
     dmBlocked: Boolean(row.dmBlocked),
     dmAreFriends: isOwnBotPair || Boolean(row.dmAcceptedFriend),
@@ -767,7 +782,11 @@ export async function getServerRootChannelsByIds(db: Database, serverId: string,
 export async function listChannelMembershipsForUserInChannels(db: Database, userId: string, channelIds: string[]) {
   return queryInChunks(channelIds, D1_MAX_IN_PARAMS, (ids) =>
     db.select({ channelId: communityChannelMember.channelId, userId: communityChannelMember.userId, relation: communityChannelMember.relation, source: communityChannelMember.source })
-      .from(communityChannelMember).where(and(eq(communityChannelMember.userId, userId), inArray(communityChannelMember.channelId, ids)))
+      .from(communityChannelMember).where(and(
+        eq(communityChannelMember.userId, userId),
+        sql`${communityChannelMember.relation} IN ('access', 'notify')`,
+        inArray(communityChannelMember.channelId, ids),
+      ))
   );
 }
 
@@ -1222,6 +1241,18 @@ export async function deleteChannelMemberAndChildParticipants(
       channelId: communityBotChannelFollow.channelId,
       serverId: communityBotChannelFollow.serverId,
     });
+  const removePosterGrants = db
+    .delete(communityChannelMember)
+    .where(
+      and(
+        eq(communityChannelMember.channelId, channelId),
+        extraBotUserIds.length > 0
+          ? inArray(communityChannelMember.userId, jsonTextSet(db, removedUserIds))
+          : eq(communityChannelMember.userId, userId),
+        eq(communityChannelMember.relation, "poster"),
+        ...cascadeGuards,
+      ),
+    );
   // When cascading owner bots, remove bot access BEFORE handing off creator_id
   // and removing the owner's own access row so `targetUserPresentGuard` stays
   // true for all cascade steps when the owner is present and blocks every write
@@ -1271,6 +1302,7 @@ export async function deleteChannelMemberAndChildParticipants(
         removeChildParticipants,
         removeChannelMarks,
         removeChannelBotFollows,
+        removePosterGrants,
         removeBotAccess,
         handoffCreators,
         removeUserAccess,
@@ -1282,14 +1314,15 @@ export async function deleteChannelMemberAndChildParticipants(
         removeChildParticipants,
         removeChannelMarks,
         removeChannelBotFollows,
+        removePosterGrants,
         ...(stillMemberOrCreator ? [stillMemberOrCreator] : []),
       ];
   const results = (await db.batch(batch as any)) as any[];
   const followsIdx = removeBotAccess ? 2 : 4;
-  const botAccessIdx = removeBotAccess ? 3 : -1;
-  const handoffIdx = removeBotAccess ? 4 : 0;
-  const userAccessIdx = removeBotAccess ? 5 : 1;
-  const stillIdx = removeBotAccess ? 6 : 5;
+  const botAccessIdx = removeBotAccess ? 4 : -1;
+  const handoffIdx = removeBotAccess ? 5 : 0;
+  const userAccessIdx = removeBotAccess ? 6 : 1;
+  const stillIdx = removeBotAccess ? 7 : 6;
 
   const removedUserAccessRows = (results[userAccessIdx] as Array<typeof communityChannelMember.$inferSelect>) ?? [];
   const removed = removedUserAccessRows[0]
@@ -1944,4 +1977,79 @@ export async function resolveChannelAccessContext(
     // this flag.
     isCreator: anchor.creatorId === userId,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Read-only channel allowed posters (`relation = "poster"`).
+// ---------------------------------------------------------------------------
+
+export const MAX_CHANNEL_POSTERS_LIMIT = 200;
+
+export async function listChannelPosters(
+  db: Database,
+  channelId: string,
+  serverId: string,
+  limit = MAX_CHANNEL_POSTERS_LIMIT,
+) {
+  const safeLimit = Math.max(1, Math.min(limit, MAX_CHANNEL_POSTERS_LIMIT));
+  return db
+    .select({
+      userId: communityChannelMember.userId,
+      addedBy: communityChannelMember.addedBy,
+      addedAt: communityChannelMember.addedAt,
+      name: user.name,
+      discriminator: user.discriminator,
+      image: user.image,
+      avatarVersion: user.avatarVersion,
+      isBot: user.isBot,
+      role: communityServerMember.role,
+    })
+    .from(communityChannelMember)
+    .innerJoin(
+      communityServerMember,
+      and(
+        eq(communityServerMember.serverId, serverId),
+        eq(communityServerMember.userId, communityChannelMember.userId),
+      ),
+    )
+    .innerJoin(user, and(eq(user.id, communityChannelMember.userId), isNull(user.deletedAt)))
+    .where(
+      and(
+        eq(communityChannelMember.channelId, channelId),
+        eq(communityChannelMember.relation, "poster"),
+      ),
+    )
+    .orderBy(asc(user.name), asc(communityChannelMember.userId))
+    .limit(safeLimit);
+}
+
+export async function addChannelPoster(
+  db: Database,
+  data: { channelId: string; userId: string; addedBy: string },
+) {
+  return createChannelMember(db, {
+    channelId: data.channelId,
+    userId: data.userId,
+    addedBy: data.addedBy,
+    relation: "poster",
+    source: "explicit",
+  });
+}
+
+export async function removeChannelPoster(
+  db: Database,
+  channelId: string,
+  userId: string,
+) {
+  const rows = await db
+    .delete(communityChannelMember)
+    .where(
+      and(
+        eq(communityChannelMember.channelId, channelId),
+        eq(communityChannelMember.userId, userId),
+        eq(communityChannelMember.relation, "poster"),
+      ),
+    )
+    .returning();
+  return rows[0] ?? null;
 }

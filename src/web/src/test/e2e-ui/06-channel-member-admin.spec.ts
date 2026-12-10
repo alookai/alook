@@ -360,4 +360,122 @@ test.describe("channel & member admin", () => {
       await machine.close()
     }
   })
+
+  test("Read-only channel create toggle, composer notice, and Member List allowed-posters management work live across Desktop and Mobile", async ({ caseActors }) => {
+    const actors = await caseActors(["alice", "bob", "carol"])
+    const { asUser, userId } = actors
+    const { seedServer, seedChannel, seedJoinServer } = actors.seed
+
+    const serverId = await seedServer("alice", `ReadOnly ${Date.now()}`)
+    const generalId = await seedChannel("alice", serverId, "general")
+    await seedJoinServer("alice", "bob", serverId)
+    await seedJoinServer("alice", "carol", serverId)
+    const bobId = userId("bob")
+    const carolId = userId("carol")
+
+    const { page: alicePage } = await asUser("alice")
+    await alicePage.goto(`/c/channels/${serverId}/${generalId}`)
+    await alicePage.waitForURL(new RegExp(generalId), { timeout: 20_000, waitUntil: "commit" })
+    await expect(alicePage.getByTestId(tid.composerInput)).toBeVisible({ timeout: 15_000 })
+
+    // 1. Open Create channel dialog from sidebar context menu and toggle Read-only ON.
+    await alicePage.getByTestId(tid.channelSidebarScroll).click({ button: "right", position: { x: 80, y: 260 } })
+    await alicePage.getByRole("menuitem", { name: "Create channel" }).click()
+    await expect(alicePage.getByTestId(tid.channelReadOnlySwitch)).toBeVisible({ timeout: 10_000 })
+    await alicePage.getByLabel("Channel name").fill("announcements")
+    await alicePage.getByTestId(tid.channelReadOnlySwitch).click()
+    await expect(alicePage.getByTestId(tid.channelReadOnlySwitch)).toHaveAttribute("aria-checked", "true")
+    const createChannelResPromise = alicePage.waitForResponse((res) =>
+      new URL(res.url()).pathname === "/api/community/channels"
+      && res.request().method() === "POST",
+    )
+    await alicePage.getByTestId(tid.createChannelSubmit).click()
+    const createChannelRes = await createChannelResPromise
+    expect(createChannelRes.status()).toBe(201)
+    const createdBody = (await createChannelRes.json()) as { channel: { id: string; postingPolicy: string } }
+    expect(createdBody.channel.postingPolicy).toBe("admins_only")
+    const announcementsId = createdBody.channel.id
+
+    // 2. Verify sidebar lock icon, non-clickable header badge, and composer writer notice with Manage button.
+    await expect(alicePage.getByTestId(tid.channelRowReadOnly(announcementsId))).toBeVisible({ timeout: 15_000 })
+    await expect(alicePage.getByTestId(tid.channelReadOnlyBadge)).toBeVisible({ timeout: 15_000 })
+    await expect(alicePage.getByTestId(tid.channelReadOnlyWriterNotice)).toContainText("Read-only · Only admins can post")
+    await expect(alicePage.getByTestId(tid.composerInput)).toBeVisible()
+
+    // Click Manage on the writer notice to open right-hand Member List with Can post / Read-only switch tabs.
+    await alicePage.getByTestId(tid.channelReadOnlyManagePosters).click()
+    await expect(alicePage.getByTestId(tid.memberListTabCanPost)).toContainText("Can post")
+    await expect(alicePage.getByTestId(tid.memberListTabCanPost)).toContainText("1")
+    await expect(alicePage.getByTestId(tid.memberListTabReadOnly)).toContainText("Read-only")
+    await expect(alicePage.getByTestId(tid.memberListTabReadOnly)).toContainText("2")
+
+    // Switch to Read-only tab -> Bob and Carol appear -> right-click Bob to see "Allow posting".
+    await alicePage.getByTestId(tid.memberListTabReadOnly).click()
+    await expect(alicePage.getByTestId(tid.memberRow(bobId))).toBeVisible({ timeout: 15_000 })
+    await expect(alicePage.getByTestId(tid.memberRow(carolId))).toBeVisible()
+    await alicePage.getByTestId(tid.memberRow(bobId)).click({ button: "right" })
+    await expect(alicePage.getByTestId(tid.memberPosterToggleMenuItem(bobId))).toContainText("Allow posting")
+
+    // 3. Bob opens #announcements and sees Read-only banner (no composer) + 403 on direct POST.
+    const { page: bobPage } = await asUser("bob")
+    await bobPage.goto(`/c/channels/${serverId}/${announcementsId}`)
+    await expect(bobPage.getByTestId(tid.channelReadOnlyBadge)).toBeVisible({ timeout: 15_000 })
+    await expect(bobPage.getByTestId(tid.channelReadOnlyBanner)).toContainText(
+      /This channel is read-only\. Only admins and allowed posters can post\./i,
+    )
+    await expect(bobPage.getByTestId(tid.composerInput)).toHaveCount(0)
+    const blockedPost = await bobPage.request.post(`/api/community/channels/${announcementsId}/messages`, {
+      headers: CURRENT_COMMUNITY_FIXTURE_HEADERS,
+      data: { content: "should be blocked" },
+    })
+    expect(blockedPost.status()).toBe(403)
+
+    // 4. Alice clicks "Allow posting" from Bob's context menu -> Bob moves to Can post tab and unlocks live via WS!
+    const grantResPromise = alicePage.waitForResponse((res) =>
+      new URL(res.url()).pathname === `/api/community/channels/${announcementsId}/posters`
+      && res.request().method() === "POST",
+    )
+    await alicePage.getByTestId(tid.memberPosterToggleMenuItem(bobId)).click()
+    expect((await grantResPromise).status()).toBe(201)
+    await expect(alicePage.getByTestId(tid.memberListTabCanPost)).toContainText("2", { timeout: 15_000 })
+    await expect(alicePage.getByTestId(tid.memberListTabReadOnly)).toContainText("1")
+    await alicePage.getByTestId(tid.memberListTabCanPost).click()
+    await expect(alicePage.getByTestId(tid.memberRow(bobId))).toBeVisible({ timeout: 15_000 })
+    await expect(alicePage.getByTestId(tid.channelReadOnlyWriterNotice)).toContainText(
+      "Read-only · Admins + 1 allowed poster",
+    )
+
+    // Bob's UI unlocks live without reload!
+    await expect(bobPage.getByTestId(tid.composerInput)).toBeVisible({ timeout: 15_000 })
+    await expect(bobPage.getByTestId(tid.channelReadOnlyWriterNotice)).toContainText(
+      "Read-only · You have permission to post here",
+    )
+    await bobPage.getByTestId(tid.composerInput).click()
+    await bobPage.keyboard.type("Release notes from allowed poster!")
+    await bobPage.keyboard.press("Enter")
+    await expect(bobPage.getByText("Release notes from allowed poster!")).toBeVisible({ timeout: 15_000 })
+    await expect(alicePage.getByText("Release notes from allowed poster!")).toBeVisible({ timeout: 15_000 })
+
+    // 5. Mobile (390x844) visual verification + zero horizontal overflow.
+    await alicePage.setViewportSize({ width: 390, height: 844 })
+    await expect(alicePage.getByTestId(tid.memberListTabCanPost)).toBeVisible({ timeout: 10_000 })
+    await expect.poll(() => alicePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+    await alicePage.setViewportSize({ width: 1280, height: 800 })
+
+    // 6. Alice right-clicks Bob in Can post tab -> Set to read-only -> Bob returns to read-only banner live!
+    await alicePage.getByTestId(tid.memberRow(bobId)).click({ button: "right" })
+    await expect(alicePage.getByTestId(tid.memberPosterToggleMenuItem(bobId))).toContainText("Set to read-only")
+    const revokeResPromise = alicePage.waitForResponse((res) =>
+      new URL(res.url()).pathname === `/api/community/channels/${announcementsId}/posters/${bobId}`
+      && res.request().method() === "DELETE",
+    )
+    await alicePage.getByTestId(tid.memberPosterToggleMenuItem(bobId)).click()
+    expect((await revokeResPromise).status()).toBe(200)
+    await expect(bobPage.getByTestId(tid.channelReadOnlyBanner)).toBeVisible({ timeout: 15_000 })
+    await expect(bobPage.getByTestId(tid.composerInput)).toHaveCount(0)
+
+    await bobPage.setViewportSize({ width: 390, height: 844 })
+    await expect(bobPage.getByTestId(tid.channelReadOnlyBanner)).toBeVisible({ timeout: 10_000 })
+    await expect.poll(() => bobPage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  })
 })

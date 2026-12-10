@@ -40,6 +40,7 @@ export type CreateChannelArgs = {
   categoryId: string | null
   name: string
   type: ChannelType
+  postingPolicy?: ChannelPostingPolicy
 }
 export type CreateChannelResult = { channel: CommunityChannelResource }
 
@@ -95,10 +96,21 @@ export function useCreateChannel() {
         const position = Math.max(-1, ...rows.map((row) => row.position)) + 1
         pending = { id, serverId: args.serverId, categoryId, name: args.name.trim(), type: args.type, topic: "", createdAt: new Date().toISOString(), messageCount: 0,
           parentChannelId: null, parentMessageId: null, creatorId: db.accountId,
+          postingPolicy: args.postingPolicy ?? "everyone",
           position, archived: false, muted: false, tags: [], pending: true, lastMessageAt: null }
         db.collections.channels.insert(pending)
       }, async (proof, options) => {
-        const result = await apiFetch<CreateChannelResult>("/api/community/channels", { method: "POST", body: JSON.stringify({ type: args.type, serverId: args.serverId, categoryId, name: args.name }), ...options })
+        const result = await apiFetch<CreateChannelResult>("/api/community/channels", {
+          method: "POST",
+          body: JSON.stringify({
+            type: args.type,
+            serverId: args.serverId,
+            categoryId,
+            name: args.name,
+            ...(args.postingPolicy ? { postingPolicy: args.postingPolicy } : {}),
+          }),
+          ...options,
+        })
         origin.assert(proof.token)
         const channel = CommunityChannelResourceSchema.parse(result.channel)
         if (channel.serverId !== args.serverId || channel.type !== args.type || channel.categoryId !== categoryId) throw new Error("Created channel scope mismatch")

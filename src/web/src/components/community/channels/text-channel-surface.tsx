@@ -28,6 +28,7 @@ import { buildMessageListProps } from "./build-message-list-props"
 import {
   ChannelReadOnlyBadge,
   ChannelReadOnlyBanner,
+  ChannelReadOnlyWriterNotice,
   PRIVATE_CHANNEL_LEAVE_DESCRIPTION,
 } from "./channel-read-only"
 import type { MessageHeaderTitleState } from "./message-header"
@@ -46,6 +47,8 @@ export function TextChannelSurface({
   isPrivate,
   isReadOnly = false,
   canPost = true,
+  canManagePosters = false,
+  allowedPosterCount = 0,
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
@@ -76,6 +79,8 @@ export function TextChannelSurface({
   isPrivate?: boolean
   isReadOnly?: boolean
   canPost?: boolean
+  canManagePosters?: boolean
+  allowedPosterCount?: number
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
@@ -210,23 +215,32 @@ export function TextChannelSurface({
           }}
           inputActive={inputActive}
           footer={canWrite ? (
-            <Composer
-              ref={mentionInsertion.composerRef}
-              channel={channelName}
-              context="channel"
-              members={composerMembers}
-              mentionCandidates={composerMentionCandidates}
-              channelRefCandidates={channelRefCandidates}
-              onJumpToQuote={controller.jumpToQuote}
-              sendContract="accepted"
-              onAcceptSend={controller.acceptMessage}
-              onTyping={controller.handleTyping}
-              replyingTo={controller.replyTo ?? undefined}
-              onCancelReply={() => controller.setReplyTo(null)}
-              autoFocus={breakpoint === "desktop" && !embedded && !secondary}
-              deferEditorMount={breakpoint === "mobile" || embedded || secondary}
-              draftKey={`${serverId}/${channelId}`}
-            />
+            <>
+              {isReadOnly && (
+                <ChannelReadOnlyWriterNotice
+                  canManagePosters={canManagePosters}
+                  allowedPosterCount={allowedPosterCount}
+                  onManagePosters={canManagePosters ? () => setRightPanel("members") : undefined}
+                />
+              )}
+              <Composer
+                ref={mentionInsertion.composerRef}
+                channel={channelName}
+                context="channel"
+                members={composerMembers}
+                mentionCandidates={composerMentionCandidates}
+                channelRefCandidates={channelRefCandidates}
+                onJumpToQuote={controller.jumpToQuote}
+                sendContract="accepted"
+                onAcceptSend={controller.acceptMessage}
+                onTyping={controller.handleTyping}
+                replyingTo={controller.replyTo ?? undefined}
+                onCancelReply={() => controller.setReplyTo(null)}
+                autoFocus={breakpoint === "desktop" && !embedded && !secondary}
+                deferEditorMount={breakpoint === "mobile" || embedded || secondary}
+                draftKey={`${serverId}/${channelId}`}
+              />
+            </>
           ) : (
             <ChannelReadOnlyBanner />
           )}
