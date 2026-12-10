@@ -175,6 +175,7 @@ export type ChannelCapabilityContext = {
   isCreator: boolean
   isChannelMember: boolean
   postingPolicy?: string | null
+  isAllowedPoster?: boolean
   targetUserId?: string | null
   targetIsCreator?: boolean
 }
@@ -200,7 +201,7 @@ export function evaluateChannelCapability(
       return true
     case "channel.post":
     case "channel.reply_thread":
-      return postingPolicy === "everyone" ? true : isAdmin
+      return postingPolicy === "everyone" ? true : (isAdmin || Boolean(context.isAllowedPoster))
     case "channel.manage":
       return isHuman && (isAdmin || (context.isPrivate && context.isCreator))
     case "channel.manage_posting_policy":

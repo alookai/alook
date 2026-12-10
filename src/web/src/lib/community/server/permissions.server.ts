@@ -421,6 +421,7 @@ function evaluateMessageSurfaceAccessContext(
           isCreator: false,
           isChannelMember: true,
           postingPolicy: effectivePostingPolicy,
+          isAllowedPoster: ctx.isAllowedPoster,
         },
       )
       if (!allowed) return err(403, "This channel is read-only")
@@ -506,7 +507,7 @@ async function requireMessageSurfaceAccessWithDmGate(
 
 export async function canCommunicateInServerChannel(
   db: Database,
-  channel: { serverId: string | null; parentChannelId: string | null; postingPolicy?: string | null },
+  channel: { id?: string; serverId: string | null; parentChannelId: string | null; postingPolicy?: string | null },
   userId: string,
 ): Promise<boolean> {
   if (!channel.serverId) return true
@@ -520,6 +521,10 @@ export async function canCommunicateInServerChannel(
   if (effectivePostingPolicy === "everyone") return true
   const member = await queries.communityMember.getMember(db, channel.serverId, userId)
   if (!member) return false
+  const anchorId = channel.parentChannelId ?? channel.id ?? null
+  const isAllowedPoster = !canManageServer(member.role) && anchorId
+    ? await queries.communityChannel.isChannelMember(db, anchorId, userId, "poster")
+    : false
   return evaluateChannelCapability(
     { userId, role: member.role },
     channel.parentChannelId ? "channel.reply_thread" : "channel.post",
@@ -528,6 +533,7 @@ export async function canCommunicateInServerChannel(
       isCreator: false,
       isChannelMember: true,
       postingPolicy: effectivePostingPolicy,
+      isAllowedPoster,
     },
   )
 }

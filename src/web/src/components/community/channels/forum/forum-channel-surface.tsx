@@ -16,6 +16,7 @@ import type { ComposerProps } from "@/components/community/messages/composer/com
 import { ForumSurface } from "@/components/community/channels/forum/forum-surface"
 import {
   ChannelReadOnlyBadge,
+  ChannelReadOnlyWriterNotice,
   PRIVATE_CHANNEL_LEAVE_DESCRIPTION,
 } from "../channel-read-only"
 import type { Member } from "@/lib/community/models/people"
@@ -37,6 +38,8 @@ export function ForumChannelSurface({
   isPrivate,
   isReadOnly = false,
   canPost = true,
+  canManagePosters = false,
+  allowedPosterCount = 0,
   canShowLeaveChannel,
   onLeaveChannel,
   notificationLevel,
@@ -62,6 +65,8 @@ export function ForumChannelSurface({
   isPrivate?: boolean
   isReadOnly?: boolean
   canPost?: boolean
+  canManagePosters?: boolean
+  allowedPosterCount?: number
   canShowLeaveChannel?: boolean
   onLeaveChannel?: () => Promise<void>
   notificationLevel: ChannelNotifLevel
@@ -142,6 +147,15 @@ export function ForumChannelSurface({
       )}
 {(
         <Body className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {isReadOnly && canPost && (
+            <div className="border-b border-border/60 bg-muted/20 pb-1.5">
+              <ChannelReadOnlyWriterNotice
+                canManagePosters={canManagePosters}
+                allowedPosterCount={allowedPosterCount}
+                onManagePosters={canManagePosters ? () => setPanelState({ channelId, panel: "members" }) : undefined}
+              />
+            </div>
+          )}
           <ForumSurface
             serverId={serverId}
             forumChannelId={channelId}

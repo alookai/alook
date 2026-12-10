@@ -2,6 +2,7 @@
 
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
+import { Lock } from "@/components/icons/lucide"
 import { EntityIcon } from "../entity-icon"
 import { CreateDialogShell } from "./create-dialog-shell"
 import { Button } from "@/components/ui/button"
@@ -10,7 +11,6 @@ import { onEnterSubmit } from "@/lib/ime"
 import { SlugHint } from "./slug-hint"
 import { previewSlug } from "@/lib/community/channels/slug-preview"
 import type { ChannelPostingPolicy, ChannelType } from "@alook/shared"
-import { Card, CardContent } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { FieldLabel } from "@/components/ui/field"
@@ -36,7 +36,7 @@ export function CreateChannelDialog({ category, initial, canEditPostingPolicy = 
   const trimmedName = name.trim()
   const dirty = editing
     ? trimmedName !== initialName.trim() || (canEditPostingPolicy && postingPolicy !== initialPostingPolicy)
-    : name !== initialName || type !== initialType
+    : name !== initialName || type !== initialType || (canEditPostingPolicy && postingPolicy !== initialPostingPolicy)
 
   const options: { value: ChannelType; label: string; desc: string }[] = [
     { value: "text", label: "Text", desc: "Send messages, images, emoji, and opinions" },
@@ -49,7 +49,7 @@ export function CreateChannelDialog({ category, initial, canEditPostingPolicy = 
     onCreate({
       name: trimmedName,
       type,
-      ...(editing && canEditPostingPolicy ? { postingPolicy } : {}),
+      ...(canEditPostingPolicy ? { postingPolicy } : {}),
     })
     onClose()
   }
@@ -66,7 +66,7 @@ export function CreateChannelDialog({ category, initial, canEditPostingPolicy = 
         </>
       )}
     >
-        <div className="space-y-6 px-5 pb-5 pt-2">
+        <div className="space-y-4 px-5 pb-5 pt-2">
           {/* Channel name = hero: large inline title input, glyph in front. */}
           <div>
             <div className="flex items-center gap-2">
@@ -110,24 +110,24 @@ export function CreateChannelDialog({ category, initial, canEditPostingPolicy = 
               </RadioGroup>
             </div>
           )}
-          {editing && canEditPostingPolicy && (
-            <Card size="sm" className="bg-muted/35">
-              <CardContent className="flex items-start justify-between gap-4">
-                <div className="min-w-0 space-y-1">
-                  <div className="text-sm font-medium text-foreground">Read-only channel</div>
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    Only admins and the server owner can post. Everyone else can still read and react.
-                  </p>
+          {canEditPostingPolicy && (
+            <div className="flex items-center justify-between gap-3 border-t border-border/60 pt-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-foreground">Read-only</div>
+                  <div className="truncate text-xs text-muted-foreground">
+                    Only admins and allowed posters can post
+                  </div>
                 </div>
-                <Switch
-                  data-testid={tid.channelReadOnlySwitch}
-                  aria-label="Read-only channel"
-                  checked={postingPolicy === "admins_only"}
-                  onCheckedChange={(checked) => setPostingPolicy(checked ? "admins_only" : "everyone")}
-                  className="mt-0.5"
-                />
-              </CardContent>
-            </Card>
+              </div>
+              <Switch
+                data-testid={tid.channelReadOnlySwitch}
+                aria-label="Read-only channel"
+                checked={postingPolicy === "admins_only"}
+                onCheckedChange={(checked) => setPostingPolicy(checked ? "admins_only" : "everyone")}
+              />
+            </div>
           )}
         </div>
     </CreateDialogShell>

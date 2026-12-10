@@ -52,6 +52,7 @@ export type ChannelMemberPanelProps = Pick<
   | "onSearchMembers"
   | "onAddMember"
   | "manageContext"
+  | "readOnlyPosters"
   | "onSetRole"
   | "onKickMember"
   | "myRole"

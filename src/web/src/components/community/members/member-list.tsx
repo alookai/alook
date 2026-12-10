@@ -8,7 +8,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCommunityViewSource } from "@/hooks/community/use-community-view-source"
 import { useCallback, useEffect, useMemo, useRef } from "react"
 import { elementScroll, useVirtualizer, type Rect, type Virtualizer } from "@tanstack/react-virtual"
-import { Shield, UserMinus, Search, UserPlus, LogOut } from "@/components/icons/lucide";
+import { Lock, Pencil, Shield, UserMinus, Search, UserPlus, LogOut } from "@/components/icons/lucide";
 import {
   ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator,
   ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent,
@@ -17,6 +17,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Input } from "@/components/ui/input"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { toastApiError } from "@/lib/api/client"
 import {
@@ -29,6 +30,7 @@ import type { Member } from "@/lib/community/models/people"
 import type { OpenProfile } from "@/components/community/social/profile-types"
 import type { MemberManageContext } from "@/components/community/members/member-management-types"
 import type { ActiveViewGuard } from "@/lib/community/messages/message-send-input"
+import type { ReadOnlyPostersConfig } from "@/hooks/community/use-channel-posters"
 import {
   canManageServer,
   canManageServerMember,
@@ -42,6 +44,7 @@ import { MemberIdentityRow } from "./member-identity-row"
 import { VirtualRows } from "../messages/list/virtual-cursor-list"
 
 type ManageConfirm = { kind: "leave" | "remove"; memberId: string }
+type ReadOnlyMemberTab = "can_post" | "read_only"
 
 const SETTABLE_ROLES: Role[] = ["admin", "member"]
 
@@ -183,6 +186,7 @@ export function MemberList({
   onSearch,
   onAddMember,
   manageContext,
+  readOnlyPosters,
   myRole,
   currentUserId,
   onOpenProfile,
@@ -212,6 +216,7 @@ export function MemberList({
   // other explicit members (creator only), instead of the server-scoped
   // Role/Kick menu. Presence of this prop switches the row menu.
   manageContext?: MemberManageContext
+  readOnlyPosters?: ReadOnlyPostersConfig
   myRole?: Role
   currentUserId?: string
   onOpenProfile?: OpenProfile
@@ -221,13 +226,15 @@ export function MemberList({
   const source = useCommunityViewSource("member-list:" + scopeId)
   const client = useQueryClient()
   const commandKey = ["community", "member-list-command", scopeId]
-  const ui = useMemo(() => ({ scope: [scopeId, source.signal], store: createStore({ kickTargetId: null as string | null, manageConfirm: null as ManageConfirm | null, query: "" }) }), [scopeId, source.signal]).store
+  const ui = useMemo(() => ({ scope: [scopeId, source.signal], store: createStore({ kickTargetId: null as string | null, manageConfirm: null as ManageConfirm | null, query: "", readOnlyTab: "can_post" as ReadOnlyMemberTab }) }), [scopeId, source.signal]).store
   const kickTargetId = useSelector(ui, (state) => state.kickTargetId)
   const manageConfirm = useSelector(ui, (state) => state.manageConfirm)
   const query = useSelector(ui, (state) => state.query)
+  const readOnlyTab = useSelector(ui, (state) => state.readOnlyTab)
   const setKickTargetId = useCallback((kickTargetId: string | null) => ui.setState((state) => ({ ...state, kickTargetId })), [ui])
   const setManageConfirm = useCallback((manageConfirm: ManageConfirm | null) => ui.setState((state) => ({ ...state, manageConfirm })), [ui])
   const setQuery = (query: string) => ui.setState((state) => ({ ...state, query }))
+  const setReadOnlyTab = useCallback((readOnlyTab: ReadOnlyMemberTab) => ui.setState((state) => ({ ...state, readOnlyTab })), [ui])
   const kickTarget = members.find((member) => member.id === kickTargetId)
   const manageTarget = members.find((member) => member.id === manageConfirm?.memberId)
   type Intent = { kind: "kick" | "leave" | "remove"; memberId: string; userId: string; work: (id: string, assert?: ActiveViewGuard) => Promise<unknown> | void; assert: ReturnType<typeof source.capture> }
@@ -260,8 +267,24 @@ export function MemberList({
     onSearch(query)
   }, [query, onSearch, source.signal, source])
 
-  const items = useMemo(() => flattenGroups(members), [members])
-  const duplicateNames = useMemo(() => computeDuplicateNames(members), [members])
+  const { canPostMembers, readOnlyMembers } = useMemo(() => {
+    if (!readOnlyPosters) return { canPostMembers: members, readOnlyMembers: [] as Member[] }
+    const canPost: Member[] = []
+    const readOnly: Member[] = []
+    for (const member of members) {
+      if (canManageServer(member.role) || readOnlyPosters.allowedUserIds.has(member.userId)) {
+        canPost.push(member)
+      } else {
+        readOnly.push(member)
+      }
+    }
+    return { canPostMembers: canPost, readOnlyMembers: readOnly }
+  }, [members, readOnlyPosters])
+  const visibleMembers = readOnlyPosters
+    ? (readOnlyTab === "can_post" ? canPostMembers : readOnlyMembers)
+    : members
+  const items = useMemo(() => flattenGroups(visibleMembers), [visibleMembers])
+  const duplicateNames = useMemo(() => computeDuplicateNames(visibleMembers), [visibleMembers])
   const scrollRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
   const getScrollElement = useDeferredVirtualizerScrollElement(scrollRef)
@@ -375,8 +398,41 @@ export function MemberList({
             )}
           </div>
         )}
+        {readOnlyPosters && (
+          <div className="shrink-0 border-b border-border/60 px-4 py-2.5">
+            <Tabs
+              value={readOnlyTab}
+              onValueChange={(value) => setReadOnlyTab(value as ReadOnlyMemberTab)}
+              className="gap-0"
+            >
+              <TabsList aria-label="Channel posting access" className="grid w-full grid-cols-2">
+                <TabsTrigger
+                  value="can_post"
+                  data-testid={tid.memberListTabCanPost}
+                  className="justify-center gap-1.5 text-xs tabular-nums"
+                >
+                  <span>Can post</span>
+                  <span className="text-muted-foreground">{canPostMembers.length}</span>
+                </TabsTrigger>
+                <TabsTrigger
+                  value="read_only"
+                  data-testid={tid.memberListTabReadOnly}
+                  className="justify-center gap-1.5 text-xs tabular-nums"
+                >
+                  <span>Read-only</span>
+                  <span className="text-muted-foreground">{readOnlyMembers.length}</span>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          </div>
+        )}
         <ScrollArea className="min-h-0 flex-1" viewportClassName="scroll-fade-y scroll-fade-4" viewportRef={scrollRef}>
           <div className="px-4">
+            {readOnlyPosters && items.length === 0 ? (
+              <div className="py-8 text-center text-xs text-muted-foreground">
+                {readOnlyTab === "read_only" ? "Everyone here can post" : "No members can post"}
+              </div>
+            ) : null}
             <VirtualRows
               items={items}
               virtualizer={rowVirtualizer}
@@ -389,6 +445,7 @@ export function MemberList({
                 <MemberRow
                   mem={item.member}
                   canManage={canManage}
+                  actionsEnabled={actionsEnabled}
                   myRole={myRole}
                   currentUserId={currentUserId}
                   showDiscriminator={duplicateNames.has(item.member.name.toLowerCase())}
@@ -397,6 +454,7 @@ export function MemberList({
                   onKick={onKick ? (mem) => setKickTargetId(mem.id) : undefined}
                   onRequestManage={(kind, mem) => setManageConfirm({ kind, memberId: mem.id })}
                   manageContext={manageContext}
+                  readOnlyPosters={readOnlyPosters}
                 />
               )}
             />
@@ -447,6 +505,7 @@ export function hasMemberMenu(
 function MemberRow({
   mem,
   canManage,
+  actionsEnabled,
   myRole,
   currentUserId,
   showDiscriminator,
@@ -455,9 +514,11 @@ function MemberRow({
   onKick,
   onRequestManage,
   manageContext,
+  readOnlyPosters,
 }: {
   mem: Member
   canManage: boolean
+  actionsEnabled: boolean
   myRole?: Role
   currentUserId?: string
   // True when another member currently in the list shares this name
@@ -473,9 +534,31 @@ function MemberRow({
   // Opens the Leave/Remove confirm for a private channel/post/thread row.
   onRequestManage: (kind: "leave" | "remove", mem: Member) => void
   manageContext?: MemberManageContext
+  readOnlyPosters?: ReadOnlyPostersConfig
 }) {
+  const canTogglePoster = Boolean(readOnlyPosters?.canManage && actionsEnabled && !canManageServer(mem.role))
+  const isAllowedPoster = Boolean(readOnlyPosters?.allowedUserIds.has(mem.userId))
+  const posterPending = Boolean(readOnlyPosters?.pendingUserIds?.has(mem.userId))
+  const posterToggleItem = canTogglePoster ? (
+    <ContextMenuItem
+      data-testid={tid.memberPosterToggleMenuItem(mem.userId)}
+      disabled={posterPending}
+      onClick={() => readOnlyPosters?.onTogglePoster?.(mem, !isAllowedPoster)}
+    >
+      {isAllowedPoster ? (
+        <>
+          <Lock className="size-4" /> Set to read-only
+        </>
+      ) : (
+        <>
+          <Pencil className="size-4" /> Allow posting
+        </>
+      )}
+    </ContextMenuItem>
+  ) : null
   const button = (
     <button
+      type="button"
       data-testid={tid.memberRow(mem.userId)}
       onClick={(e) => onOpenProfile?.(mem.name, e, undefined, mem.userId)}
       className="flex w-full items-center gap-3 rounded-md px-2 py-2 select-none hover:bg-accent"
@@ -516,57 +599,66 @@ function MemberRow({
       manageContext.viewerIsCreator &&
       !mem.isCreator &&
       (mem.source === undefined || mem.source === "explicit" || mem.source === "added")
-    if (!canLeave && !canRemove) return button
+    if (!canLeave && !canRemove && !posterToggleItem) return button
     return (
       <ContextMenu>
         <ContextMenuTrigger render={button} />
         <ContextMenuContent className="w-48">
           <div className="truncate px-2 py-1 text-xs font-semibold text-muted-foreground">{mem.name}</div>
+          {posterToggleItem}
+          {posterToggleItem && (canLeave || canRemove) && <ContextMenuSeparator />}
           {canLeave ? (
             <ContextMenuItem onClick={() => onRequestManage("leave", mem)} className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive">
               <LogOut className="size-4" /> Leave
             </ContextMenuItem>
-          ) : (
+          ) : canRemove ? (
             <ContextMenuItem onClick={() => onRequestManage("remove", mem)} className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive">
               <UserMinus className="size-4" /> Remove {mem.name}
             </ContextMenuItem>
-          )}
+          ) : null}
         </ContextMenuContent>
       </ContextMenu>
     )
   }
 
-  if (!hasMemberMenu(canManage && !!(onSetRole || onKick), mem.role, { role: myRole, userId: currentUserId }, mem.userId)) return button
+  const hasServerMenu = hasMemberMenu(canManage && !!(onSetRole || onKick), mem.role, { role: myRole, userId: currentUserId }, mem.userId)
+  if (!hasServerMenu && !posterToggleItem) return button
   return (
     <ContextMenu>
       <ContextMenuTrigger render={button} />
       <ContextMenuContent className="w-48">
         <div className="truncate px-2 py-1 text-xs font-semibold text-muted-foreground">{mem.name}</div>
-        <ContextMenuSub>
-          <ContextMenuSubTrigger disabled={!onSetRole}>
-            <Shield className="size-4" />
-            Role
-          </ContextMenuSubTrigger>
-          <ContextMenuSubContent>
-            <ContextMenuRadioGroup
-              value={mem.role}
-              onValueChange={(value) => {
-                const r = value as Role
-                onSetRole?.(mem.id, r)
-              }}
-            >
-              {SETTABLE_ROLES.map((r) => (
-                <ContextMenuRadioItem key={r} value={r} closeOnClick>
-                  {capitalize(r)}
-                </ContextMenuRadioItem>
-              ))}
-            </ContextMenuRadioGroup>
-          </ContextMenuSubContent>
-        </ContextMenuSub>
-        <ContextMenuSeparator />
-        <ContextMenuItem disabled={!onKick} onClick={() => onKick?.(mem)} className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive">
-          <UserMinus className="size-4" /> Kick {mem.name}
-        </ContextMenuItem>
+        {posterToggleItem}
+        {posterToggleItem && hasServerMenu && <ContextMenuSeparator />}
+        {hasServerMenu && (
+          <>
+            <ContextMenuSub>
+              <ContextMenuSubTrigger disabled={!onSetRole}>
+                <Shield className="size-4" />
+                Role
+              </ContextMenuSubTrigger>
+              <ContextMenuSubContent>
+                <ContextMenuRadioGroup
+                  value={mem.role}
+                  onValueChange={(value) => {
+                    const r = value as Role
+                    onSetRole?.(mem.id, r)
+                  }}
+                >
+                  {SETTABLE_ROLES.map((r) => (
+                    <ContextMenuRadioItem key={r} value={r} closeOnClick>
+                      {capitalize(r)}
+                    </ContextMenuRadioItem>
+                  ))}
+                </ContextMenuRadioGroup>
+              </ContextMenuSubContent>
+            </ContextMenuSub>
+            <ContextMenuSeparator />
+            <ContextMenuItem disabled={!onKick} onClick={() => onKick?.(mem)} className="text-destructive data-highlighted:bg-destructive/10 data-highlighted:text-destructive">
+              <UserMinus className="size-4" /> Kick {mem.name}
+            </ContextMenuItem>
+          </>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   )

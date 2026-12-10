@@ -7,6 +7,7 @@ import { messagePreviewText, type CommunityRole as Role } from "@alook/shared"
 
 import { Avatar } from "@/components/community/community-avatar"
 import { MemberList } from "@/components/community/members/member-list"
+import type { ReadOnlyPostersConfig } from "@/hooks/community/use-channel-posters"
 import { MessageAuthorLine } from "@/components/community/messages/message-author-line"
 import { CommunitySheet } from "@/components/community/shell/community-sheet"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -39,6 +40,7 @@ export type CommunityPanelProps = {
   onSearchMembers?: (query: string) => void
   onAddMember?: () => void
   manageContext?: MemberManageContext
+  readOnlyPosters?: ReadOnlyPostersConfig
   pinned: Msg[]
   pinnedLoading?: boolean
   pinnedKnown?: boolean
@@ -128,6 +130,7 @@ function renderCommunityPanelBody({
   onSearchMembers,
   onAddMember,
   manageContext,
+  readOnlyPosters,
   pinned,
   pinnedLoading,
   pinnedKnown = true,
@@ -163,6 +166,7 @@ function renderCommunityPanelBody({
         onSearch={onSearchMembers}
         onAddMember={onAddMember}
         manageContext={manageContext}
+        readOnlyPosters={readOnlyPosters}
         myRole={myRole}
         currentUserId={currentUserId}
         onOpenProfile={onOpenProfile}

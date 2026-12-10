@@ -7,7 +7,7 @@ import { CommunityNavigationLink } from "../../shell/community-navigation-link"
 import { useCommunityPreviewNavigation } from "../../shell/community-preview-navigation"
 import { useAtom, useCreateAtom } from "@tanstack/react-store";
 
-import { BellOff, Loader2, Pencil, Trash2, Users } from "@/components/icons/lucide";
+import { BellOff, Loader2, Lock, Pencil, Trash2, Users } from "@/components/icons/lucide";
 import { EntityIcon } from "../../entity-icon"
 import { ChannelDndBinding, useChannelDndRow } from "./channel-dnd"
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, isKeyboardContextMenu } from "@/components/ui/context-menu"
@@ -149,6 +149,13 @@ export const SortableChannel = memo(function SortableChannel({
         {ch.type === "forum" ? <ForumPostCount channelId={ch.id} previewCount={ch.unarchivedPostCount} /> : null}
       </span>
       {ch.type !== "forum" ? <ChannelRowFollowingBots channelId={ch.id} active={active} /> : null}
+      {ch.postingPolicy === "admins_only" ? (
+      <Lock
+        data-testid={tid.channelRowReadOnly(ch.id)}
+        aria-hidden="true"
+        className="pointer-events-none size-3.5 shrink-0 opacity-65"
+      />
+      ) : null}
       {isMuted ? (
       <BellOff className="pointer-events-none size-4 shrink-0 opacity-70" />
       ) : null}

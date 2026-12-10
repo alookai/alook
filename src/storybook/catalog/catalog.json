@@ -2511,7 +2511,8 @@
       "application": "Web",
       "candidates": [
         "ChannelReadOnlyBadge",
-        "ChannelReadOnlyBanner"
+        "ChannelReadOnlyBanner",
+        "ChannelReadOnlyWriterNotice"
       ],
       "kind": "composition",
       "examples": [

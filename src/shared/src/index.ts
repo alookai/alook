@@ -306,6 +306,7 @@ export type {
   CommunityChannelDelete,
   CommunityChannelReorder,
   CommunityChannelMembershipChange,
+  CommunityChannelPosterChange,
   CommunityCategoryCreate,
   CommunityCategoryUpdate,
   CommunityCategoryDelete,

@@ -161,6 +161,9 @@ export const communityWsEventFixtures = {
   "community:channel.membership.change": {
     type: "community:channel.membership.change", serverId: "server-1", channelId: "channel-1", userId: "user-1", relation: "notify", present: true,
   },
+  "community:channel.poster.change": {
+    type: "community:channel.poster.change", serverId: "server-1", channelId: "channel-1", userId: "user-1", present: true,
+  },
   "community:category.create": {
     type: "community:category.create",
     serverId: "server-1",
@@ -337,6 +340,7 @@ export const requiredFixturePaths = {
   "community:channel.delete": ["channelId"],
   "community:channel.reorder": ["channels"],
   "community:channel.membership.change": ["relation"],
+  "community:channel.poster.change": ["present"],
   "community:category.create": ["category"],
   "community:category.update": ["changes"],
   "community:category.delete": ["categoryId"],

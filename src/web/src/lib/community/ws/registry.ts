@@ -31,6 +31,7 @@ import {
 } from "@/lib/community/ws/structure-tree-events"
 import {
   handleChannelMembershipChange,
+  handleChannelPosterChange,
   handleMemberJoin,
   handleMemberLeave,
   handleMemberUpdate,
@@ -88,6 +89,7 @@ export const communityWsRegistry = {
   "community:channel.delete": { handler: handleChannelEvent, reconnectPolicies: ["all-cached-servers", "focused-messages"] },
   "community:channel.reorder": { handler: handleChannelEvent, reconnectPolicies: ["all-cached-servers"] },
   "community:channel.membership.change": { handler: handleChannelMembershipChange, reconnectPolicies: ["focused-channel-roster", "all-cached-servers"] },
+  "community:channel.poster.change": { handler: handleChannelPosterChange, reconnectPolicies: ["focused-channel-roster"] },
   "community:category.create": { handler: handleCategoryEvent, reconnectPolicies: ["all-cached-servers"] },
   "community:category.update": { handler: handleCategoryEvent, reconnectPolicies: ["all-cached-servers"] },
   "community:category.delete": { handler: handleCategoryEvent, reconnectPolicies: ["all-cached-servers"] },

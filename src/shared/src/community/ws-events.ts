@@ -195,6 +195,14 @@ const communityChannelMembershipChangeSchema = z.strictObject({
   present: z.boolean(),
 })
 
+const communityChannelPosterChangeSchema = z.strictObject({
+  type: z.literal("community:channel.poster.change"),
+  channelId: string,
+  serverId: string,
+  userId: string,
+  present: z.boolean(),
+})
+
 const communityCategoryCreateSchema = z.strictObject({
   type: z.literal("community:category.create"),
   serverId: string,
@@ -456,6 +464,7 @@ const commonCommunityEventSchemas = [
   communityChannelDeleteSchema,
   communityChannelReorderSchema,
   communityChannelMembershipChangeSchema,
+  communityChannelPosterChangeSchema,
   communityCategoryCreateSchema,
   communityCategoryUpdateSchema,
   communityCategoryDeleteSchema,
@@ -519,6 +528,7 @@ export type CommunityChannelUpdate = Extract<CommunityWsEvent, { type: "communit
 export type CommunityChannelDelete = Extract<CommunityWsEvent, { type: "community:channel.delete" }>
 export type CommunityChannelReorder = Extract<CommunityWsEvent, { type: "community:channel.reorder" }>
 export type CommunityChannelMembershipChange = Extract<CommunityWsEvent, { type: "community:channel.membership.change" }>
+export type CommunityChannelPosterChange = Extract<CommunityWsEvent, { type: "community:channel.poster.change" }>
 export type CommunityCategoryCreate = Extract<CommunityWsEvent, { type: "community:category.create" }>
 export type CommunityCategoryUpdate = Extract<CommunityWsEvent, { type: "community:category.update" }>
 export type CommunityCategoryDelete = Extract<CommunityWsEvent, { type: "community:category.delete" }>
@@ -603,6 +613,7 @@ export const WS_EVENTS = {
   CHANNEL_DELETE: "community:channel.delete",
   CHANNEL_REORDER: "community:channel.reorder",
   CHANNEL_MEMBERSHIP_CHANGE: "community:channel.membership.change",
+  CHANNEL_POSTER_CHANGE: "community:channel.poster.change",
   CATEGORY_CREATE: "community:category.create",
   CATEGORY_UPDATE: "community:category.update",
   CATEGORY_DELETE: "community:category.delete",

@@ -470,9 +470,20 @@ function ServerSidebar({ serverId, href, routeCommitted }: { serverId: string; h
     [channelNotif]
   )
 
-  const onCreateChannelInSidebar = useCallback(async (categoryId: string, name: string, type: ChannelType) => {
+  const onCreateChannelInSidebar = useCallback(async (
+    categoryId: string,
+    name: string,
+    type: ChannelType,
+    opts?: { postingPolicy?: ChannelPostingPolicy },
+  ) => {
     try {
-      const res = await createChannelMut.mutateAsync({ serverId, categoryId, name, type })
+      const res = await createChannelMut.mutateAsync({
+        serverId,
+        categoryId,
+        name,
+        type,
+        ...(opts?.postingPolicy ? { postingPolicy: opts.postingPolicy } : {}),
+      })
       return res.channel.id
     } catch (e) {
       toastApiError(e, "Failed to create channel")
