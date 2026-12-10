@@ -9,6 +9,7 @@ import {
   type Virtualizer,
 } from "@tanstack/react-virtual"
 import type { FlatItem } from "@/lib/community/messages/message-list-items"
+import { resolveItemCacheKey as defaultResolveItemCacheKey } from "@/lib/community/messages/message-list-height-key"
 import {
   COMMUNITY_VIRTUALIZER_REACT_OPTIONS,
   measureCommunityVirtualizerElementWithStatus,
@@ -30,17 +31,6 @@ type MessageListHeightCacheAdapter = {
 
 function isHiddenLeadingItem(item: FlatItem | undefined): boolean {
   return Boolean(item?.kind === "leading" && (item.hidden || item.leadingState === "hidden"))
-}
-
-function defaultResolveItemCacheKey(item: FlatItem): string | null {
-  if (item.kind === "leading") {
-    if (item.hidden || item.leadingState === "hidden") return null
-    return item.leadingState === "loading" ? `${item.key}:loading` : item.key
-  }
-  if (item.kind === "message" && item.m.thread) {
-    return `${item.key}:thread`
-  }
-  return item.key
 }
 
 const MESSAGE_LIST_OVERSCAN = 8

@@ -9,6 +9,7 @@ import {
   normalizeViewportWidthBucket,
   recordMeasuredItemSize,
   recordObservedScrollRect,
+  resolveItemCacheKey,
   resolveItemSize,
 } from "@/components/community/messages/list/message-list-height-cache"
 import { createVirtualizerBridgeProxy, useMessageListVirtualizer } from "./use-message-list-virtualizer"
@@ -559,7 +560,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     const manyItems: FlatItem[] = Array.from({ length: 40 }, (_, i) => makeMessageItem(`warm-${i}`, i + 1, false))
     for (const item of manyItems) {
       rowHeightByKey.set(item.key, 100)
-      recordMeasuredItemSize(scopeKey, item.key, 100, 446)
+      recordMeasuredItemSize(scopeKey, resolveItemCacheKey(item)!, 100, 446)
     }
     recordObservedScrollRect(scopeKey, 446, 700)
 
@@ -694,7 +695,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     recordObservedScrollRect(scopeKey, 446, 700)
     const stableItems = makeInitialItems(false)
     const lastMessage = stableItems.findLast((item) => item.kind === "message")!
-    recordMeasuredItemSize(scopeKey, lastMessage.key, 93, 446)
+    recordMeasuredItemSize(scopeKey, resolveItemCacheKey(lastMessage)!, 93, 446)
     const control = createMockScrollBridgeControl()
     let scrollerClientWidthReads = 0
 
@@ -822,7 +823,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     const manyItems: FlatItem[] = Array.from({ length: 40 }, (_, i) => makeMessageItem(`m-${i}`, i + 1))
     recordObservedScrollRect(warmScopeKey, 390, 700)
     for (const item of manyItems) {
-      recordMeasuredItemSize(warmScopeKey, item.key, 64, 390)
+      recordMeasuredItemSize(warmScopeKey, resolveItemCacheKey(item)!, 64, 390)
     }
     const control = createMockScrollBridgeControl()
     let prePositionedDuringRef = 0
@@ -919,7 +920,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       makeMessageItem("m-uncached", 2),
     ]
     recordObservedScrollRect(scopeKey, 480, 640)
-    recordMeasuredItemSize(scopeKey, items[0]!.key, 92, 480)
+    recordMeasuredItemSize(scopeKey, resolveItemCacheKey(items[0]!)!, 92, 480)
 
     const offsetHeightReadsByIndex = new Map<number, number>()
     const control = createMockScrollBridgeControl()
@@ -981,7 +982,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     const manyItems: FlatItem[] = Array.from({ length: 40 }, (_, i) => makeMessageItem(`guard-${i}`, i + 1, false))
     for (const item of manyItems) {
       rowHeightByKey.set(item.key, 100)
-      recordMeasuredItemSize(scopeKey, item.key, 100, 446)
+      recordMeasuredItemSize(scopeKey, resolveItemCacheKey(item)!, 100, 446)
     }
     recordObservedScrollRect(scopeKey, 446, 700)
 
@@ -1146,7 +1147,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       // Exact warm scope defers attach on Frame 1, and syncObservedRect switches width bucket & attaches immediately.
       const warmScope = "test:exact-warm-sync-rect"
       recordObservedScrollRect(warmScope, 446, 700)
-      recordMeasuredItemSize(warmScope, items[items.length - 1]!.key, 93, 446)
+      recordMeasuredItemSize(warmScope, resolveItemCacheKey(items[items.length - 1]!)!, 93, 446)
       const warmView = render(<ScopeHarness scopeKey={warmScope} />)
       const warmScroller = warmView.getByTestId("scroller")
       expect(roInstances.find((inst) => inst.targets.has(warmScroller))).toBeUndefined()
@@ -1391,21 +1392,34 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     }
   })
 
-  it("measures live threaded height on warm mount instead of reusing a stale pre-thread height cache entry", () => {
-    const scopeKey = "test:warm-thread-cache-key"
+  it("measures live mutated heights on warm mount instead of reusing stale pre-mutation cache entries and overwrites slots in place", () => {
+    const scopeKey = "test:warm-structural-cache-key"
     const tailId = "msg-tail"
     const tailKey = `msg:id:${tailId}`
+    const plainTailItem: FlatItem = {
+      kind: "message",
+      key: tailKey,
+      m: {
+        id: tailId,
+        type: "chat",
+        authorId: "u1",
+        authorName: "Alice",
+        content: "Tail message before mutation",
+        grouped: false,
+      },
+    }
+    const plainTailCacheKey = resolveItemCacheKey(plainTailItem)!
     recordObservedScrollRect(scopeKey, 390, 700)
-    // Cache stale pre-thread height (64px) under the plain message key.
-    recordMeasuredItemSize(scopeKey, tailKey, 64, 390)
+    recordMeasuredItemSize(scopeKey, plainTailCacheKey, 64, 390)
 
+    let liveTailHeight = 96
     const prevOffsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
     Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
       configurable: true,
       get() {
         const el = this as HTMLElement
         const key = el.getAttribute("data-row-key")
-        if (key === tailKey) return 96
+        if (key === tailKey) return liveTailHeight
         if (key) return 64
         return 700
       },
@@ -1414,23 +1428,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
     const control = createMockScrollBridgeControl()
     let latestVirtualizer: ReturnType<typeof useMessageListVirtualizer>["virtualizer"] | null = null
 
-    const threadedItems: FlatItem[] = [
-      {
-        kind: "message",
-        key: tailKey,
-        m: {
-          id: tailId,
-          type: "chat",
-          authorId: "u1",
-          authorName: "Alice",
-          content: "Tail message with new thread",
-          grouped: false,
-          thread: { id: "th-tail", name: "New thread", messageCount: 1, lastReplyAt: "2026-01-01T00:00:00Z" },
-        },
-      },
-    ]
-
-    function WarmThreadHarness() {
+    function WarmMutationHarness({ items }: { items: FlatItem[] }) {
       const scrollerRef = useRef<HTMLDivElement | null>(null)
       const bindScroller = useCallback((node: HTMLDivElement | null) => {
         if (node) {
@@ -1442,7 +1440,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       const getScrollElement = useCallback(() => scrollerRef.current, [])
       const { virtualizer, measureRowElement } = useMessageListVirtualizer({
         getScrollElement,
-        items: threadedItems,
+        items,
         scopeKey,
         tailPaddingEnd: 32,
         heightCache: HEIGHT_CACHE,
@@ -1460,7 +1458,7 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
         <div ref={bindScroller} data-testid="scroller">
           <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
             {rows.map((virtualRow) => {
-              const item = threadedItems[virtualRow.index]
+              const item = items[virtualRow.index]
               if (!item) return null
               return (
                 <div
@@ -1479,13 +1477,131 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       )
     }
 
-    const view = render(<WarmThreadHarness />)
+    const mutations: Array<{ label: string; item: FlatItem; liveHeight: number }> = [
+      {
+        label: "thread added",
+        liveHeight: 96,
+        item: {
+          kind: "message",
+          key: tailKey,
+          m: {
+            ...plainTailItem.m,
+            thread: { id: "th-tail", name: "New thread", messageCount: 1, lastReplyAt: "2026-01-01T00:00:00Z" },
+          },
+        },
+      },
+      {
+        label: "reactions added",
+        liveHeight: 128,
+        item: {
+          kind: "message",
+          key: tailKey,
+          m: {
+            ...plainTailItem.m,
+            reactions: [{ emoji: "👍", count: 1, me: true, userIds: ["u1"] }],
+          },
+        },
+      },
+      {
+        label: "content edited",
+        liveHeight: 142,
+        item: {
+          kind: "message",
+          key: tailKey,
+          m: {
+            ...plainTailItem.m,
+            content: "Expanded edited content\nLine 2\nLine 3",
+          },
+        },
+      },
+      {
+        label: "soft-deleted tombstone",
+        liveHeight: 74,
+        item: {
+          kind: "message",
+          key: tailKey,
+          m: {
+            ...plainTailItem.m,
+            deletedAt: "2026-01-02T00:00:00Z",
+            thread: { id: "th-tail", name: "New thread", messageCount: 1, lastReplyAt: "2026-01-01T00:00:00Z" },
+          },
+        },
+      },
+      {
+        label: "grouped toggled",
+        liveHeight: 52,
+        item: {
+          kind: "message",
+          key: tailKey,
+          paddingTop: 4,
+          m: {
+            ...plainTailItem.m,
+            grouped: true,
+          },
+        },
+      },
+      {
+        label: "embed unfurled",
+        liveHeight: 224,
+        item: {
+          kind: "message",
+          key: tailKey,
+          m: {
+            ...plainTailItem.m,
+            embeds: [{ title: "Release Notes", image: { url: "https://example.com/release.png" } }],
+          },
+        },
+      },
+      {
+        label: "decision card answered",
+        liveHeight: 164,
+        item: {
+          kind: "message",
+          key: tailKey,
+          m: {
+            ...plainTailItem.m,
+            type: "question",
+            decisionCard: {
+              kind: "decision_card",
+              version: 1,
+              assignees: [],
+              questions: [{ id: "q1", question: "Ship?", multiSelect: false, allowOther: false, options: [{ id: "o1", label: "Yes" }, { id: "o2", label: "No" }] }],
+              respondedUserIds: ["u1"],
+            },
+          },
+        },
+      },
+      {
+        label: "fold expanded",
+        liveHeight: 38,
+        item: {
+          kind: "private_event_fold",
+          key: tailKey,
+          groupId: "g1",
+          count: 4,
+          expanded: true,
+        },
+      },
+    ]
+
     try {
-      expect(latestVirtualizer!.measurementsCache[0]?.size).toBe(96)
-      expect(getCachedItemSize(scopeKey, `${tailKey}:thread`, 390)).toBe(96)
-      expect(getCachedItemSize(scopeKey, tailKey, 390)).toBe(64)
+      let prevKey = plainTailCacheKey
+      for (const { label, item, liveHeight } of mutations) {
+        liveTailHeight = liveHeight
+        const view = render(<WarmMutationHarness items={[item]} />)
+        try {
+          expect(latestVirtualizer!.measurementsCache[0]?.size, label).toBe(liveHeight)
+          const currentKey = resolveItemCacheKey(item)!
+          expect(getCachedItemSize(scopeKey, currentKey, 390), label).toBe(liveHeight)
+          expect(getCachedItemSize(scopeKey, tailKey, 390), label).toBe(liveHeight)
+          // Stale previous structural fingerprint was replaced in place rather than retained.
+          expect(getCachedItemSize(scopeKey, prevKey, 390), label).toBeUndefined()
+          prevKey = currentKey
+        } finally {
+          view.unmount()
+        }
+      }
     } finally {
-      view.unmount()
       if (prevOffsetDesc) {
         Object.defineProperty(HTMLElement.prototype, "offsetHeight", prevOffsetDesc)
       }
