@@ -47,6 +47,25 @@ const HOME_NAV_ORDER: Record<string, number> = {
 }
 const SURFACE_SCOPE_STRIDE = 10_000
 
+function resolveMainSurfaceKey(
+  targetHref: string,
+  modulePlan: ReturnType<typeof resolveCommunityModulePlan>,
+  communityDb: CommunityDbRegistry | null,
+): string {
+  const { main } = modulePlan
+  if (main.kind === "server-conversation") {
+    const leaf = communityDb?.collections.channels.get(main.leafId)
+    const targetChannelId = leaf?.parentChannelId ?? main.leafId
+    return `server-conversation:${main.serverId}:${targetChannelId}`
+  }
+  if (main.kind === "dm") {
+    const leaf = communityDb?.collections.channels.get(main.dmId)
+    const targetDmId = leaf?.parentChannelId ?? main.dmId
+    return `dm:${targetDmId}`
+  }
+  return targetHref.split("?")[0] ?? targetHref
+}
+
 function resolveMainSurfaceOrderIndex(
   modulePlan: ReturnType<typeof resolveCommunityModulePlan>,
   sidebarRailOrderIndex: number,
@@ -173,7 +192,7 @@ export function ShellFrameView({
   const mainHref = checkpoint.main.kind === "keep" ? "" : checkpoint.main.href
   const mainDmId = checkpoint.main.kind === "dm-route" ? checkpoint.main.dmId : ""
   const mainModule = checkpoint.main.kind === "module-route" ? checkpoint.main.module : null
-  const mainSurfaceKey = checkpoint.targetHref.split("?")[0] ?? checkpoint.targetHref
+  const mainSurfaceKey = resolveMainSurfaceKey(checkpoint.targetHref, modulePlan, communityDb)
   const mainOrderIndex = breakpoint === "desktop"
     ? resolveMainSurfaceOrderIndex(modulePlan, sidebarRailOrderIndex, communityDb)
     : undefined

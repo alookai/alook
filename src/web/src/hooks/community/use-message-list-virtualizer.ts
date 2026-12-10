@@ -37,6 +37,9 @@ function defaultResolveItemCacheKey(item: FlatItem): string | null {
     if (item.hidden || item.leadingState === "hidden") return null
     return item.leadingState === "loading" ? `${item.key}:loading` : item.key
   }
+  if (item.kind === "message" && item.m.thread) {
+    return `${item.key}:thread`
+  }
   return item.key
 }
 
@@ -179,10 +182,12 @@ export function useMessageListVirtualizer({
     }
     const getCached = heightCache.getCachedItemSize
     if (!getCached) return true
+    const resolveCacheKey = heightCache.resolveItemCacheKey ?? defaultResolveItemCacheKey
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const item = items[i]
       if (item?.kind === "message") {
-        return getCached(scopeKey, item.key, initialObserved.widthBucket) === undefined
+        const cacheKey = resolveCacheKey(item)
+        return cacheKey === null || getCached(scopeKey, cacheKey, initialObserved.widthBucket) === undefined
       }
     }
     return true
@@ -486,7 +491,9 @@ export function useMessageListVirtualizer({
         break
       }
     }
-    if (!lastMsg || getCached(scopeKey, lastMsg.key, widthBucket) === undefined) {
+    const resolveCacheKey = heightCache.resolveItemCacheKey ?? defaultResolveItemCacheKey
+    const lastCacheKey = lastMsg ? resolveCacheKey(lastMsg) : null
+    if (!lastCacheKey || getCached(scopeKey, lastCacheKey, widthBucket) === undefined) {
       return 0
     }
     let total = tailPaddingEnd

@@ -1,6 +1,9 @@
 import { createElement, useLayoutEffect, useState, type ReactNode } from "react"
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { act, render } from "@/test/react-dom-harness"
+import { createCommunityDbRegistry } from "@/lib/community-db/collections"
+import { CommunityDbProvider } from "@/lib/community-db/projections"
 import * as themeStyles from "@/lib/theme/theme-styles"
 import { ShellFrameView } from "./shell-frame-view"
 import { CommunitySessionPendingFrame } from "./community-session-pending-frame"
@@ -1493,6 +1496,88 @@ describe("ShellFrameView", () => {
       { opacity: 0.4, transform: "translate3d(0, -10px, 0)" },
       { opacity: 1, transform: "translate3d(0, 0, 0)" },
     ])
+    view.unmount()
+  })
+
+  it("suppresses desktop main-surface vertical continuity motion when opening or returning from a child thread", () => {
+    const animate = vi.fn(() => ({
+      cancel: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }))
+    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate })
+    const queryClient = new QueryClient()
+    const registry = createCommunityDbRegistry(queryClient, "u1")
+    const makeChannel = (id: string, name: string, type: "text" | "thread", position: number, parentChannelId: string | null = null, parentMessageId: string | null = null) => ({
+      id,
+      serverId: "s1",
+      categoryId: null,
+      parentChannelId,
+      parentMessageId,
+      name,
+      type,
+      topic: "",
+      position,
+      creatorId: "u1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      lastMessageAt: "2026-01-01T00:00:00.000Z",
+      messageCount: 0,
+      muted: false,
+      tags: [],
+      archived: false,
+      postingPolicy: "everyone" as const,
+      pending: false,
+    })
+    registry.collections.channels.utils.writeInsert([
+      makeChannel("ch-1", "general", "text", 0),
+      makeChannel("ch-2", "random", "text", 1),
+      makeChannel("th-1", "Thread 1", "thread", 0, "ch-1", "m-1"),
+    ])
+
+    const common = {
+      ...extensionProps,
+      breakpoint: "desktop" as const,
+      sidebar: () => createElement("sidebar-content"),
+      rail: {
+        ...rail,
+        railProps: {
+          ...rail.railProps,
+          servers: [{ id: "s1", name: "Alpha", active: true }],
+        },
+      },
+      profile,
+      inbox,
+    }
+    const wrap = (href: string) => createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      createElement(
+        CommunityDbProvider,
+        { registry },
+        createElement(
+          ShellFrameView,
+          { ...common, checkpoint: committedCheckpoint(href, "detail") },
+          createElement("main-content"),
+        ),
+      ),
+    )
+
+    const view = render(wrap("/c/channels/s1/ch-1"))
+    expect(animate).not.toHaveBeenCalled()
+
+    // Opening a child thread and returning to its parent keeps the same primary surface key.
+    view.rerender(wrap("/c/channels/s1/th-1"))
+    expect(animate).not.toHaveBeenCalled()
+
+    view.rerender(wrap("/c/channels/s1/th-1?threadView=full"))
+    expect(animate).not.toHaveBeenCalled()
+
+    view.rerender(wrap("/c/channels/s1/ch-1"))
+    expect(animate).not.toHaveBeenCalled()
+
+    // Switching to a different primary channel still animates.
+    view.rerender(wrap("/c/channels/s1/ch-2"))
+    expect(animate).toHaveBeenCalledTimes(1)
     view.unmount()
   })
 

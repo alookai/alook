@@ -11,6 +11,7 @@ import {
   normalizeViewportWidthBucket,
   recordMeasuredItemSize,
   recordObservedScrollRect,
+  resolveItemCacheKey,
   resolveItemSize,
 } from "./message-list-height-cache"
 
@@ -234,5 +235,35 @@ describe("message-list-height-cache", () => {
     expect(estimateFlatItemSize(hiddenLeading, 640)).toBe(0)
     expect(estimateFlatItemSize(loadingLeading, 640)).toBe(64)
     expect(estimateFlatItemSize(heroLeading, 640)).toBe(120)
+  })
+
+  it("keys cached message heights by thread presence so newly threaded messages never reuse stale pre-thread heights", () => {
+    const plain = makeChatItem("last-1", { content: "Short message" })
+    const threaded = makeChatItem("last-1", {
+      content: "Short message",
+      thread: { id: "th-1", name: "Thread", messageCount: 1, lastReplyAt: "2026-01-01T00:00:00Z" },
+    })
+
+    expect(resolveItemCacheKey(plain)).toBe("msg:id:last-1")
+    expect(resolveItemCacheKey(threaded)).toBe("msg:id:last-1:thread")
+
+    recordMeasuredItemSize("chan-thread-key", resolveItemCacheKey(plain)!, 64, 390)
+    expect(resolveItemSize("chan-thread-key", plain, 390)).toBe(64)
+    // Gaining a thread pill must miss the stale 64px entry and use the taller estimate until measured.
+    expect(resolveItemSize("chan-thread-key", threaded, 390)).toBe(estimateFlatItemSize(threaded, 390))
+    expect(resolveItemSize("chan-thread-key", threaded, 390)).toBeGreaterThan(64)
+
+    recordMeasuredItemSize("chan-thread-key", resolveItemCacheKey(threaded)!, 96, 390)
+    expect(resolveItemSize("chan-thread-key", threaded, 390)).toBe(96)
+    expect(resolveItemSize("chan-thread-key", plain, 390)).toBe(64)
+  })
+
+  it("isolates :secondary split-parent scroll rects from primary full-width rects and fallback", () => {
+    recordObservedScrollRect("chan-split", 1066, 784)
+    recordObservedScrollRect("chan-split:secondary", 595, 784)
+
+    expect(getInitialObservedScrollRect("chan-split")).toMatchObject({ width: 1066, height: 784, exact: true })
+    expect(getInitialObservedScrollRect("chan-split:secondary")).toMatchObject({ width: 595, height: 784, exact: true })
+    expect(getInitialObservedScrollRect("chan-other")).toMatchObject({ width: 1066, height: 784, exact: false })
   })
 })

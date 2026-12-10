@@ -1390,4 +1390,105 @@ describe("useMessageListVirtualizer synchronous item-update measurement", () => 
       }
     }
   })
+
+  it("measures live threaded height on warm mount instead of reusing a stale pre-thread height cache entry", () => {
+    const scopeKey = "test:warm-thread-cache-key"
+    const tailId = "msg-tail"
+    const tailKey = `msg:id:${tailId}`
+    recordObservedScrollRect(scopeKey, 390, 700)
+    // Cache stale pre-thread height (64px) under the plain message key.
+    recordMeasuredItemSize(scopeKey, tailKey, 64, 390)
+
+    const prevOffsetDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get() {
+        const el = this as HTMLElement
+        const key = el.getAttribute("data-row-key")
+        if (key === tailKey) return 96
+        if (key) return 64
+        return 700
+      },
+    })
+
+    const control = createMockScrollBridgeControl()
+    let latestVirtualizer: ReturnType<typeof useMessageListVirtualizer>["virtualizer"] | null = null
+
+    const threadedItems: FlatItem[] = [
+      {
+        kind: "message",
+        key: tailKey,
+        m: {
+          id: tailId,
+          type: "chat",
+          authorId: "u1",
+          authorName: "Alice",
+          content: "Tail message with new thread",
+          grouped: false,
+          thread: { id: "th-tail", name: "New thread", messageCount: 1, lastReplyAt: "2026-01-01T00:00:00Z" },
+        },
+      },
+    ]
+
+    function WarmThreadHarness() {
+      const scrollerRef = useRef<HTMLDivElement | null>(null)
+      const bindScroller = useCallback((node: HTMLDivElement | null) => {
+        if (node) {
+          Object.defineProperty(node, "clientWidth", { configurable: true, get: () => 390 })
+          Object.defineProperty(node, "clientHeight", { configurable: true, get: () => 700 })
+        }
+        scrollerRef.current = node
+      }, [])
+      const getScrollElement = useCallback(() => scrollerRef.current, [])
+      const { virtualizer, measureRowElement } = useMessageListVirtualizer({
+        getScrollElement,
+        items: threadedItems,
+        scopeKey,
+        tailPaddingEnd: 32,
+        heightCache: HEIGHT_CACHE,
+        scrollBridgeControl: control,
+        deferWarmScrollAttach: false,
+      })
+      useLayoutEffect(() => {
+        latestVirtualizer = virtualizer
+      }, [virtualizer])
+      const bindContainer = useCallback((node: HTMLDivElement | null) => {
+        virtualizer.containerRef(node)
+      }, [virtualizer])
+      const rows = virtualizer.getVirtualItems()
+      return (
+        <div ref={bindScroller} data-testid="scroller">
+          <div ref={bindContainer} data-message-rows style={{ position: "relative" }}>
+            {rows.map((virtualRow) => {
+              const item = threadedItems[virtualRow.index]
+              if (!item) return null
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  data-row-key={item.key}
+                  ref={measureRowElement}
+                  className="absolute left-0 w-full"
+                >
+                  {item.key}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )
+    }
+
+    const view = render(<WarmThreadHarness />)
+    try {
+      expect(latestVirtualizer!.measurementsCache[0]?.size).toBe(96)
+      expect(getCachedItemSize(scopeKey, `${tailKey}:thread`, 390)).toBe(96)
+      expect(getCachedItemSize(scopeKey, tailKey, 390)).toBe(64)
+    } finally {
+      view.unmount()
+      if (prevOffsetDesc) {
+        Object.defineProperty(HTMLElement.prototype, "offsetHeight", prevOffsetDesc)
+      }
+    }
+  })
 })

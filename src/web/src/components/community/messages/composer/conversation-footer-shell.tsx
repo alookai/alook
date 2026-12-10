@@ -35,8 +35,7 @@ export function ConversationFooterSlotProvider({
   const [accessoryTarget, setAccessoryTarget] = useAtom(useCreateAtom<HTMLDivElement | null>(null))
   const selection = useCreateAtom(false)
   const [selectionActive, setSelectionActive] = useAtom(selection)
-  const presented = useConversationPresentation()
-  const capsuleHeight = (reserveAccessorySlot || accessoryTarget) && presented ? CONVERSATION_TAIL_SPACE_PX : 0
+  const capsuleHeight = reserveAccessorySlot || accessoryTarget ? CONVERSATION_TAIL_SPACE_PX : 0
   const value = useMemo(() => ({
     target,
     setTarget,

@@ -285,7 +285,7 @@ describe("ConversationFooterShell", () => {
         </ConversationFooterSlotProvider>
       </ConversationPresentationContext>,
     )
-    expect(latestSlot!.capsuleHeight).toBe(0)
+    expect(latestSlot!.capsuleHeight).toBe(40)
   })
 
   it("activates the GPU transform layer in overlay-gpu mode without mutating settled margin during animation", async () => {
