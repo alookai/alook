@@ -8,9 +8,9 @@
   ],
   "summary": {
     "server-output": 7,
-    "composition": 385,
+    "composition": 388,
     "environment": 15,
-    "direct": 174,
+    "direct": 176,
     "nonvisual": 33
   },
   "entries": [
@@ -4309,6 +4309,7 @@
       "source": "src/web/src/components/community/messages/media/open-artifact-card.tsx",
       "application": "Web",
       "candidates": [
+        "DocFallbackSvg",
         "MessageOpenArtifactCard",
         "OpenArtifactCard",
         "PageFallbackSvg",
@@ -4324,10 +4325,27 @@
       "reason": "The authored story mounts the original OpenArtifactCard component inside a message; opening live cloud pages requires the OA host worker."
     },
     {
+      "source": "src/web/src/components/community/messages/media/open-artifact-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyOpenArtifactSheet"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--side-container",
+          "region": "Preloadable lazy loader wrapper for OpenArtifactSheet"
+        }
+      ],
+      "reason": "Thin dynamic-import wrapper around OpenArtifactSheet with no standalone UI surface."
+    },
+    {
       "source": "src/web/src/components/community/messages/media/open-artifact-sheet.tsx",
       "application": "Web",
       "candidates": [
+        "DocTocPopover",
         "OpenArtifactSheet",
+        "OpenArtifactSheetContainer",
         "OpenArtifactSheetSurface",
         "PageSharePopover"
       ],
@@ -4974,6 +4992,72 @@
         }
       ],
       "reason": "The authored story mounts the original visual component or its named product composition. Use the indicated region; branch rendering and interactions require separate runtime evidence."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-doc-editor.tsx",
+      "application": "Web",
+      "candidates": [
+        "AlookDocEditor"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--doc-editor",
+          "region": "Lazy Tiptap Markdown editor with inline bubble menu and slash commands"
+        }
+      ],
+      "reason": "The authored story mounts AlookDocEditor directly on the editorial paper layout."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-doc-reader.tsx",
+      "application": "Web",
+      "candidates": [
+        "AlookDocReader",
+        "CodeBlockView"
+      ],
+      "kind": "direct",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--doc-reader",
+          "region": "Zero-Tiptap editorial Markdown reader with right-hand TOC rail"
+        }
+      ],
+      "reason": "The authored story mounts AlookDocReader directly with headings, callouts, code blocks, checklists, and tables."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-doc-sheet-body.tsx",
+      "application": "Web",
+      "candidates": [
+        "AlookDocSheetSurface",
+        "LazyAlookDocEditor"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--doc-reader",
+          "region": "Read mode editorial document surface inside the Doc sheet"
+        },
+        {
+          "story": "web-business-open-artifact--doc-editor",
+          "region": "In-place Tiptap edit mode surface inside the Doc sheet"
+        }
+      ],
+      "reason": "AlookDocSheetSurface composes AlookDocReader and lazy AlookDocEditor inside OpenArtifactSheet for type='docs' pages; live GET/PUT ETag sync is covered by API tests and Playwright E2E."
+    },
+    {
+      "source": "src/web/src/components/community/pages/alook-doc-sheet-lazy.tsx",
+      "application": "Web",
+      "candidates": [
+        "LazyAlookDocSheetSurface"
+      ],
+      "kind": "composition",
+      "examples": [
+        {
+          "story": "web-business-open-artifact--doc-reader",
+          "region": "Preloadable lazy loader wrapper for the Doc sheet surface"
+        }
+      ],
+      "reason": "Thin dynamic-import wrapper around AlookDocSheetSurface with no standalone UI surface."
     },
     {
       "source": "src/web/src/components/community/pages/page-loading-overlay.tsx",
@@ -6039,7 +6123,6 @@
         "AttachmentPreviewSheet",
         "ImageCropDialog",
         "ImageLightbox",
-        "OpenArtifactSheet",
         "ProfileCard",
         "ShellFrameOverlays",
         "UserSettings"
@@ -10637,6 +10720,18 @@
       "id": "web-business-open-artifact--public-share-loading",
       "title": "Web/Business/Open Artifact",
       "name": "Public Share Loading",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--doc-reader",
+      "title": "Web/Business/Open Artifact",
+      "name": "Doc Reader",
+      "source": "src/storybook/stories/business/open-artifact.stories.tsx"
+    },
+    {
+      "id": "web-business-open-artifact--doc-editor",
+      "title": "Web/Business/Open Artifact",
+      "name": "Doc Editor",
       "source": "src/storybook/stories/business/open-artifact.stories.tsx"
     },
     {

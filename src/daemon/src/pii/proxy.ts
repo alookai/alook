@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+  ALOOK_DOC_MAX_BYTES,
+  AlookDocUpdateSchema,
   BOT_IM_EXTERNAL_SEND_MAX_BYTES,
   CommunityAgentSendRequestSchema,
   DECISION_CARD_MAX_BYTES,
@@ -17,7 +19,10 @@ import { LOCAL_PII_PATH } from "./constants.js";
 export { LOCAL_PII_PATH };
 export type PiiProxy = Pick<PiiStore, "filterWithResult" | "local"> & Partial<Pick<PiiStore, "filterBatchWithResult">>;
 
-async function readJson(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function readJson(
+  request: IncomingMessage,
+  maxBytes = 64 * 1024,
+): Promise<Record<string, unknown>> {
   if (!request.headers["content-type"]?.toLowerCase().startsWith("application/json")
     || (request.headers["content-encoding"] && request.headers["content-encoding"] !== "identity")) {
     request.resume();
@@ -37,7 +42,7 @@ async function readJson(request: IncomingMessage): Promise<Record<string, unknow
     const timer = setTimeout(fail, 3_000);
     request.on("data", (chunk: Buffer) => {
       bytes += chunk.byteLength;
-      if (bytes > 64 * 1024) fail();
+      if (bytes > maxBytes) fail();
       else if (!finished) chunks.push(chunk);
     });
     request.on("error", fail);
@@ -237,6 +242,60 @@ export async function filterPiiExternalSendRequest(
     externalRef: next.externalRef,
     text: next.text,
     attachments,
+    triggeredFilters,
+  };
+}
+
+export async function filterPiiDocUpdateRequest(
+  request: IncomingMessage,
+  botId: string,
+  pii: PiiProxy,
+): Promise<{
+  body: Buffer;
+  triggeredFilters: { id: string; name: string }[];
+}> {
+  const raw = await readJson(request, ALOOK_DOC_MAX_BYTES + 64 * 1024);
+  const parsed = AlookDocUpdateSchema.safeParse(raw);
+  if (!parsed.success) throw new PiiError("PII_INVALID_REQUEST");
+
+  const { markdown, title, ifMatch } = parsed.data;
+  const fields: string[] = [markdown];
+  if (title !== undefined) fields.push(title);
+
+  let filteredFields: string[];
+  let triggeredFilters: { id: string; name: string }[];
+  if (pii.filterBatchWithResult) {
+    const batch = await pii.filterBatchWithResult(botId, fields);
+    filteredFields = batch.texts;
+    triggeredFilters = batch.triggeredFilters;
+  } else {
+    const triggeredById = new Map<string, { id: string; name: string }>();
+    filteredFields = [];
+    for (const value of fields) {
+      const result = await pii.filterWithResult(botId, value);
+      for (const filter of result.triggeredFilters) {
+        if (!triggeredById.has(filter.id)) triggeredById.set(filter.id, filter);
+      }
+      filteredFields.push(result.text);
+    }
+    triggeredFilters = [...triggeredById.values()];
+  }
+
+  const nextMarkdown = filteredFields[0]!;
+  const nextTitle = title !== undefined ? filteredFields[1]! : undefined;
+  if (Buffer.byteLength(nextMarkdown, "utf8") > ALOOK_DOC_MAX_BYTES) {
+    throw new PiiError("PII_OUTPUT_TOO_LARGE");
+  }
+  const nextPayload = {
+    markdown: nextMarkdown,
+    ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+    ifMatch,
+  };
+  if (!AlookDocUpdateSchema.safeParse(nextPayload).success) {
+    throw new PiiError("PII_INVALID_RESULT");
+  }
+  return {
+    body: Buffer.from(JSON.stringify(nextPayload)),
     triggeredFilters,
   };
 }

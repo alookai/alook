@@ -2794,6 +2794,68 @@ it("lists the bot's own Page total and deletes by id through the canonical resou
   expect(JSON.parse(cap.lines().at(-1)!)).toEqual({ success: { deleted: true } });
 });
 
+it("uploads, reads, and writes Markdown Docs with ETag optimistic locking without local preview capture", async () => {
+  const fs = await import("node:fs/promises");
+  const folder = await fs.mkdtemp(join(tmpdir(), "doc-cli-"));
+  const docPath = join(folder, "spec.md");
+  await fs.writeFile(docPath, "# Launch Spec\n\nPlain Markdown in R2.\n");
+  const upload = vi.fn(async () => ({ id: "md-att-1", filename: "spec.md", contentType: "text/markdown", size: 36 }));
+  const pageCreate = vi.fn(async () => ({
+    kind: "alook_page" as const,
+    id: "page_doc_1",
+    type: "docs",
+    title: "Launch Spec",
+    excerpt: "Plain Markdown in R2.",
+  }));
+  const pageDocRead = vi.fn(async () => ({
+    id: "page_doc_1",
+    type: "docs" as const,
+    title: "Launch Spec",
+    markdown: "# Launch Spec\n\nPlain Markdown in R2.\n",
+    etag: "etag_v1",
+    updatedAt: "2026-12-10T12:00:00.000Z",
+    canEdit: true,
+    canManageShare: false,
+  }));
+  const pageDocWrite = vi.fn(async () => ({
+    id: "page_doc_1",
+    type: "docs" as const,
+    title: "Updated Spec",
+    markdown: "# Updated Spec\n\nShipped.\n",
+    etag: "etag_v2",
+    updatedAt: "2026-12-10T12:05:00.000Z",
+    canEdit: true,
+    canManageShare: false,
+  }));
+  const localCapture = vi.fn();
+  setApiForTesting(stubApi({ attachmentUpload: upload, pageCreate, pageDocRead, pageDocWrite }));
+  setLocalPageCoverCapturerForTesting(localCapture);
+  try {
+    expect(await main(["page", "upload", "--file", docPath, "--title", "Launch Spec"])).toBe(0);
+    expect(localCapture).not.toHaveBeenCalled();
+    expect(upload).toHaveBeenCalledWith(expect.objectContaining({
+      file: expect.objectContaining({ filename: "spec.md", contentType: "text/markdown" }),
+    }));
+    expect(pageCreate).toHaveBeenCalledWith({ archiveAttachmentId: "md-att-1", type: "docs", title: "Launch Spec" });
+
+    expect(await main(["page", "read", "--id", "page_doc_1"])).toBe(0);
+    expect(pageDocRead).toHaveBeenCalledWith({ id: "page_doc_1" });
+    expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({ success: { id: "page_doc_1", etag: "etag_v1" } });
+
+    expect(await mainWithStdin(["page", "write", "--id", "page_doc_1", "--if-match", "etag_v1", "--title", "Updated Spec", "--stdin"], "# Updated Spec\n\nShipped.\n")).toBe(0);
+    expect(pageDocWrite).toHaveBeenCalledWith({
+      id: "page_doc_1",
+      markdown: "# Updated Spec\n\nShipped.\n",
+      ifMatch: "etag_v1",
+      title: "Updated Spec",
+    });
+    expect(JSON.parse(cap.lines().at(-1)!)).toMatchObject({ success: { etag: "etag_v2" } });
+  } finally {
+    setLocalPageCoverCapturerForTesting(null);
+    await fs.rm(folder, { recursive: true, force: true });
+  }
+});
+
 it("uploads required cover only during page upload and rejects removed cover commands/flags", async () => {
  const fs = await import("node:fs/promises"); const dir = await fs.mkdtemp(join(tmpdir(), "page-cli-cover-"));
  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lqkAAAAASUVORK5CYII=", "base64");

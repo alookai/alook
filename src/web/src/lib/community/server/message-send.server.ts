@@ -226,7 +226,7 @@ async function humanMessageConfirmation(
 export async function handleBotSend(
   db: ReturnType<typeof getDb>,
   botUserId: string,
-  _env: RuntimeEnv,
+  env: RuntimeEnv,
   raw: unknown,
   options: { requireAlignment?: boolean; localMachineId?: string } = {},
 ): Promise<NextResponse> {
@@ -351,7 +351,7 @@ export async function handleBotSend(
   const effectiveContent = preparedQuestion ? preparedQuestion.content : body.content.text
 
   if (body.page) {
-    const prepared = await preparePagePublication(db, botUserId, body.page.id)
+    const prepared = await preparePagePublication(db, botUserId, body.page.id, env)
     if (!prepared.ok) return NextResponse.json({ error: prepared.error }, { status: prepared.status })
     pagePublication = prepared
   }

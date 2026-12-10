@@ -5,8 +5,58 @@ import { AccountFixtures } from "../../preview/business-fixtures"
 import { Message } from "@/components/community/messages/message"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
 import { OpenArtifactSheet } from "@/components/community/messages/media/open-artifact-sheet"
+import { AlookDocEditor } from "@/components/community/pages/alook-doc-editor"
+import { AlookDocReader } from "@/components/community/pages/alook-doc-reader"
 import { PageLoadingOverlay } from "@/components/community/pages/page-loading-overlay"
+import {
+  extractDocHeadings,
+  markdownToDocJson,
+  stripLeadingMatchingTitleHeading,
+} from "@/lib/community/doc/doc-markdown"
 import type { AlookPageEmbed } from "@/lib/community/media/open-artifact"
+
+const markdownDocPage: AlookPageEmbed = {
+  kind: "alook_page",
+  id: "storybook-page-markdown-doc",
+  type: "docs",
+  title: "Alook In-House Docs Spec",
+  excerpt: "Plain Markdown stored in R2 with zero-hydration editorial reading and lazy Tiptap editing.",
+}
+
+const sampleDocMarkdown = [
+  "# Alook In-House Docs Spec",
+  "",
+  "Alook Docs keeps long-form notes fast, readable, and native to the editorial surface.",
+  "",
+  "> [!NOTE]",
+  "> Read mode renders pure React without loading Tiptap or iframes.",
+  "",
+  "## Storage & Locking",
+  "",
+  "Every document is stored as UTF-8 Markdown with atomic ETag optimistic locking.",
+  "",
+  "```bash",
+  "alook page upload --file ./spec.md",
+  "```",
+  "",
+  "## Checklist",
+  "",
+  "- [x] Instant editorial reading",
+  "- [ ] Lazy Tiptap editing on demand",
+  "",
+  "### Latency Budget",
+  "",
+  "| Surface | Target |",
+  "| --- | --- |",
+  "| Read sheet | < 0.5s |",
+  "| Public SSR | Edge cached |",
+].join("\n")
+
+const sampleDocAst = stripLeadingMatchingTitleHeading(
+  markdownToDocJson(sampleDocMarkdown),
+  "Alook In-House Docs Spec",
+)
+const sampleDocHeadings = extractDocHeadings(sampleDocAst)
 
 const docPage: AlookPageEmbed = {
   kind: "alook_page",
@@ -47,7 +97,7 @@ function InteractivePageExample() {
           authorName: "Alli",
           content: "Drafted both the brief and the slide deck — click either card to open and edit side by side.",
           grouped: false,
-          pages: [docPage, slidesPage, noCoverPage],
+          pages: [markdownDocPage, docPage, slidesPage, noCoverPage],
         }}
         onCopy={fn()}
         onOpenPage={(page) => setActivePage(page)}
@@ -106,4 +156,43 @@ export const PublicShareLoading: Story = {
       <PageLoadingOverlay title="Q4 Architecture Brief" label="Opening page…" />
     </main>
   ),
+}
+
+export const DocReader: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => (
+    <div className="h-170 bg-background">
+      <AlookDocReader
+        title="Alook In-House Docs Spec"
+        markdown={sampleDocMarkdown}
+        parsedDoc={sampleDocAst}
+        headings={sampleDocHeadings}
+        updatedAt="2026-12-10T12:00:00.000Z"
+        fullscreen
+      />
+    </div>
+  ),
+}
+
+function InteractiveDocEditorExample() {
+  const [title, setTitle] = useState("Alook In-House Docs Spec")
+  return (
+    <div className="h-170 bg-background">
+      <AlookDocEditor
+        title={title}
+        initialDoc={sampleDocAst}
+        initialMarkdown={sampleDocMarkdown}
+        fullscreen={false}
+        saving={false}
+        onTitleChange={setTitle}
+        onDirtyChange={fn()}
+        onSave={fn()}
+      />
+    </div>
+  )
+}
+
+export const DocEditor: Story = {
+  parameters: { layout: "fullscreen" },
+  render: () => <InteractiveDocEditorExample />,
 }

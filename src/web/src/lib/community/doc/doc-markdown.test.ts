@@ -1,0 +1,144 @@
+import { describe, expect, it } from "vitest"
+import {
+  docJsonToMarkdown,
+  extractDocHeadings,
+  isSafeDocUrl,
+  markdownToDocJson,
+  renderDocJsonToHtml,
+} from "./doc-markdown"
+import { fallbackTextToDocJson } from "./doc-markdown-ast"
+
+describe("Alook Docs Markdown engine", () => {
+  it("round-trips GFM headings, inline marks, lists, task lists, quotes, GitHub Alert callouts, code blocks, tables, rules, and images", () => {
+    const source = [
+      "# Launch Plan",
+      "",
+      "Ship **bold**, *italic*, ~~strike~~, `inline`, and [Alook](https://alook.ai).",
+      "",
+      "## Architecture",
+      "",
+      "> [!NOTE]",
+      "> Zero Durable Objects with ETag optimistic locking.",
+      "",
+      "> [!WARNING]",
+      "> Never bypass ETag conflict checks.",
+      "",
+      "> Plain quote line.",
+      "",
+      "- Bullet one",
+      "- Bullet two",
+      "",
+      "1. Step one",
+      "2. Step two",
+      "",
+      "- [x] Ship R2 direct reads",
+      "- [ ] Add version diff in V2",
+      "",
+      "```ts",
+      "export const fast = true",
+      "```",
+      "",
+      "| Layer | Target |",
+      "| --- | --- |",
+      "| Read | < 500ms |",
+      "| Edit | Lazy Tiptap |",
+      "",
+      "---",
+      "",
+      "![Diagram](https://alook.ai/diagram.png)",
+      "",
+    ].join("\n")
+
+    const doc = markdownToDocJson(source)
+    const serialized = docJsonToMarkdown(doc)
+    expect(serialized).toBe(source)
+
+    const reparsed = markdownToDocJson(serialized)
+    expect(reparsed).toEqual(doc)
+  })
+
+  it("extracts H2/H3 headings with deduplicated stable slugs for TOC and SSR HTML", () => {
+    const doc = markdownToDocJson([
+      "# Doc Title",
+      "## Overview",
+      "### Details",
+      "## Overview",
+    ].join("\n\n"))
+
+    expect(extractDocHeadings(doc)).toEqual([
+      { id: "alook-doc-h-overview", level: 2, text: "Overview" },
+      { id: "alook-doc-h-details", level: 3, text: "Details" },
+      { id: "alook-doc-h-overview-2", level: 2, text: "Overview" },
+    ])
+
+    const html = renderDocJsonToHtml(doc)
+    expect(html).toContain('<h2 id="alook-doc-h-overview">Overview</h2>')
+    expect(html).toContain('<h3 id="alook-doc-h-details">Details</h3>')
+    expect(html).toContain('<h2 id="alook-doc-h-overview-2">Overview</h2>')
+  })
+
+  it("round-trips nested code fences, multi-backtick inline code, and H5/H6 headings without corruption", () => {
+    const tricky = [
+      "##### Fifth Level Heading",
+      "",
+      "###### Sixth Level Heading",
+      "",
+      "Inline code with double backticks: ```foo ``bar`` baz``` and edge `` `tick` ``.",
+      "",
+      "````markdown",
+      "```ts",
+      "const a = 1",
+      "```",
+      "~~~~",
+      "tilde fence too",
+      "~~~~",
+      "````",
+      "",
+    ].join("\n")
+
+    const doc = markdownToDocJson(tricky)
+    const serialized = docJsonToMarkdown(doc)
+    const reparsed = markdownToDocJson(serialized)
+    expect(reparsed).toEqual(doc)
+    expect(serialized).toContain("##### Fifth Level Heading")
+    expect(serialized).toContain("###### Sixth Level Heading")
+    expect(serialized).toContain("````markdown")
+    expect(serialized).toContain("```foo ``bar`` baz```")
+  })
+
+  it("escapes raw HTML and strips unsafe link/image protocols", () => {
+    expect(isSafeDocUrl("https://alook.ai")).toBe(true)
+    expect(isSafeDocUrl("/c/channels/1")).toBe(true)
+    expect(isSafeDocUrl("javascript:alert(1)")).toBe(false)
+    expect(isSafeDocUrl("data:text/html,<script>alert(1)</script>")).toBe(false)
+    expect(isSafeDocUrl("//evil.example")).toBe(false)
+
+    const malicious = [
+      "<script>alert(1)</script>",
+      "",
+      "[click](javascript:alert(1))",
+      "",
+      "![x](javascript:alert(2))",
+    ].join("\n")
+
+    const html = renderDocJsonToHtml(markdownToDocJson(malicious))
+    expect(html).not.toContain("<script>")
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;")
+    expect(html).not.toContain("javascript:")
+    expect(html).not.toContain("<img")
+  })
+
+  it("builds a zero-dependency paragraph AST fallback when server AST is omitted", () => {
+    expect(fallbackTextToDocJson("")).toEqual({
+      type: "doc",
+      content: [{ type: "paragraph" }],
+    })
+    expect(fallbackTextToDocJson("First para\r\n\r\nSecond para")).toEqual({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "First para" }] },
+        { type: "paragraph", content: [{ type: "text", text: "Second para" }] },
+      ],
+    })
+  })
+})

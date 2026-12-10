@@ -686,6 +686,12 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
       const { AlookPageEmbedSchema } = await import("@alook/shared");
       return AlookPageEmbedSchema.parse(await platformCall("/pages", "POST", req));
     },
+    pageDocRead: (req) => platformCall(`/pages/${encodeURIComponent(req.id)}/doc`, "GET") as ReturnType<NonNullable<ServerApi["pageDocRead"]>>,
+    pageDocWrite: (req) => platformCall(`/pages/${encodeURIComponent(req.id)}/doc`, "PUT", {
+      markdown: req.markdown,
+      ifMatch: req.ifMatch,
+      ...(req.title ? { title: req.title } : {}),
+    }) as ReturnType<NonNullable<ServerApi["pageDocWrite"]>>,
     read: callRead,
     resolve: callResolve,
     listMembers: callListMembers,

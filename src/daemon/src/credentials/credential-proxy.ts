@@ -34,6 +34,7 @@ import {
 import {
   handleLocalPii,
   filterPiiRequest,
+  filterPiiDocUpdateRequest,
   filterPiiExternalSendRequest,
   writePiiError,
   type PiiProxy,
@@ -751,6 +752,16 @@ export async function startCredentialProxy(
           const filtered = await filterPiiRequest(req, reg.agentId, piiProxy);
           filteredBody = filtered.body;
           filteredSendChannel = filtered.channel;
+          piiTriggeredFilters = filtered.triggeredFilters;
+        } catch (error) {
+          writePiiError(res, error);
+          return;
+        }
+        if (res.destroyed) return;
+      } else if (piiProxy && matched?.spec.requestTransform === "piiDocWrite") {
+        try {
+          const filtered = await filterPiiDocUpdateRequest(req, reg.agentId, piiProxy);
+          filteredBody = filtered.body;
           piiTriggeredFilters = filtered.triggeredFilters;
         } catch (error) {
           writePiiError(res, error);

@@ -810,7 +810,9 @@ export interface ServerApi {
   pageList(req: { limit?: number; cursor?: string }): Promise<{ total: number; pages: { id: string; type: string; title: string; createdAt: string; messageCount: number }[]; nextCursor?: string }>;
   pageDelete(req: { id: string }): Promise<{ deleted: true }>;
   pageCover(req: { id: string; data: Uint8Array; contentType: string }): Promise<{ id: string; etag: string }>;
-  pageCreate(req: { archiveAttachmentId: string; title?: string }): Promise<import("./page").AlookPageEmbed>;
+  pageCreate(req: { archiveAttachmentId: string; type?: "page" | "docs"; title?: string }): Promise<import("./page").AlookPageEmbed>;
+  pageDocRead?(req: { id: string }): Promise<{ id: string; type: "docs"; title: string; markdown: string; etag: string; excerpt?: string; updatedAt: string; updatedBy?: string; canEdit: boolean; canManageShare: boolean }>;
+  pageDocWrite?(req: { id: string; markdown: string; ifMatch: string; title?: string }): Promise<{ id: string; type: "docs"; title: string; markdown: string; etag: string; excerpt?: string; updatedAt: string; updatedBy?: string; canEdit: boolean; canManageShare: boolean }>;
 
   /** Read history for a channel with seq-anchored pagination. */
   read(req: ReadRequest): Promise<Page<Message>>;

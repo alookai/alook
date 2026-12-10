@@ -2,7 +2,7 @@
 
 import { useState } from "react"
 import { preconnect } from "react-dom"
-import { ArrowUpRight, File } from "@/components/icons/lucide"
+import { ArrowUpRight, File, FileText } from "@/components/icons/lucide"
 import {
   useDebouncedIntentCallback,
   usePageViewerPrefetchAction,
@@ -16,6 +16,8 @@ import {
 } from "@/lib/community/media/open-artifact"
 import { tid } from "@/lib/community/testids"
 import { useUiHandlers } from "@/stores/community"
+import { preloadAlookDocSheetSurface } from "@/components/community/pages/alook-doc-sheet-lazy"
+import { preloadOpenArtifactSheet } from "./open-artifact-lazy"
 import styles from "./open-artifact-card.module.css"
 
 function PageFallbackSvg() {
@@ -46,6 +48,29 @@ function PageFallbackSvg() {
   )
 }
 
+function DocFallbackSvg() {
+  return (
+    <svg
+      viewBox="0 0 320 200"
+      fill="none"
+      aria-hidden="true"
+      data-fallback-kind="docs"
+      className={styles.fallbackSvg}
+    >
+      <rect x="26" y="24" width="144" height="10" rx="4" fill="var(--oa-svg-ink)" />
+      <rect x="26" y="42" width="84" height="5" rx="2.5" fill="var(--oa-svg-muted)" />
+      <line x1="26" y1="58" x2="294" y2="58" stroke="var(--oa-svg-line)" strokeWidth="1" />
+      <rect x="26" y="72" width="256" height="6" rx="3" fill="var(--oa-svg-muted)" />
+      <rect x="26" y="86" width="232" height="6" rx="3" fill="var(--oa-svg-muted)" />
+      <rect x="26" y="100" width="188" height="6" rx="3" fill="var(--oa-svg-muted)" />
+      <rect x="26" y="122" width="3" height="28" rx="1.5" fill="var(--oa-blue)" />
+      <rect x="37" y="126" width="198" height="6" rx="3" fill="var(--oa-svg-ink)" fillOpacity="0.6" />
+      <rect x="37" y="140" width="152" height="6" rx="3" fill="var(--oa-svg-muted)" />
+      <rect x="26" y="164" width="218" height="6" rx="3" fill="var(--oa-svg-muted)" />
+    </svg>
+  )
+}
+
 export function OpenArtifactCard({
   page,
   sourceMessageId,
@@ -60,15 +85,27 @@ export function OpenArtifactCard({
   disabled?: boolean
 }) {
   const typeInfo = describePageType(page.type)
-  const coverUrl = buildPageCoverUrl(page.id, sourceMessageId)
-  const preconnectOrigin = resolvePageHostPreconnectOrigin()
+  const isDoc = typeInfo.kind === "docs"
+  const coverUrl = isDoc ? null : buildPageCoverUrl(page.id, sourceMessageId)
+  const preconnectOrigin = isDoc ? null : resolvePageHostPreconnectOrigin()
   if (preconnectOrigin) {
     preconnect(preconnectOrigin)
   }
   const [coverStatus, setCoverStatus] = useState<{ url: string; state: "loaded" | "error" } | null>(null)
-  const isLoaded = coverStatus?.url === coverUrl && coverStatus.state === "loaded"
-  const isError = coverStatus?.url === coverUrl && coverStatus.state === "error"
-  const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useDebouncedIntentCallback(onPrefetch, disabled)
+  const isLoaded = coverUrl !== null && coverStatus?.url === coverUrl && coverStatus.state === "loaded"
+  const isError = coverUrl !== null && coverStatus?.url === coverUrl && coverStatus.state === "error"
+  const triggerImmediatePrefetch = () => {
+    if (disabled) return
+    void preloadOpenArtifactSheet().catch(() => {})
+    if (isDoc) {
+      void preloadAlookDocSheetSurface().catch(() => {})
+    }
+    onPrefetch?.()
+  }
+  const { schedule: schedulePrefetch, cancel: cancelPrefetch } = useDebouncedIntentCallback(
+    onPrefetch || isDoc ? triggerImmediatePrefetch : undefined,
+    disabled,
+  )
 
   return (
     <button
@@ -76,13 +113,18 @@ export function OpenArtifactCard({
       disabled={disabled}
       data-testid={tid.openArtifactCard(page.id)}
       data-page-type={page.type}
-      data-has-cover={isError ? "false" : "true"}
+      data-has-cover={isDoc ? "false" : (isError ? "false" : "true")}
       onPointerEnter={schedulePrefetch}
       onPointerLeave={cancelPrefetch}
+      onPointerDown={() => {
+        cancelPrefetch()
+        triggerImmediatePrefetch()
+      }}
       onFocus={schedulePrefetch}
       onBlur={cancelPrefetch}
       onClick={() => {
         cancelPrefetch()
+        triggerImmediatePrefetch()
         onOpen?.(sourceMessageId ? { ...page, sourceMessageId } : page)
       }}
       className={`${styles.card} focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none`}
@@ -90,17 +132,32 @@ export function OpenArtifactCard({
       <span className={styles.surface}>
         <span className={styles.viewportWrap} aria-hidden="true">
           <span className={styles.viewport}>
-            <PageFallbackSvg />
-            {!isError && (
-              <img
-                src={coverUrl}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                onLoad={() => setCoverStatus({ url: coverUrl, state: "loaded" })}
-                onError={() => setCoverStatus({ url: coverUrl, state: "error" })}
-                className={`${styles.coverImage} ${isLoaded ? styles.coverImageLoaded : ""}`}
-              />
+            {isDoc ? (
+              page.excerpt ? (
+                <span className={styles.docPreview} data-testid={tid.docCardExcerpt}>
+                  <span className={styles.docPreviewTitle}>{page.title}</span>
+                  <span className={styles.docPreviewRule} />
+                  <span className={styles.docPreviewExcerpt}>{page.excerpt}</span>
+                  <span className={styles.docPreviewFade} />
+                </span>
+              ) : (
+                <DocFallbackSvg />
+              )
+            ) : (
+              <>
+                <PageFallbackSvg />
+                {coverUrl && !isError && (
+                  <img
+                    src={coverUrl}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    onLoad={() => setCoverStatus({ url: coverUrl, state: "loaded" })}
+                    onError={() => setCoverStatus({ url: coverUrl, state: "error" })}
+                    className={`${styles.coverImage} ${isLoaded ? styles.coverImageLoaded : ""}`}
+                  />
+                )}
+              </>
             )}
           </span>
         </span>
@@ -108,7 +165,9 @@ export function OpenArtifactCard({
         <span className={styles.footer}>
           <span className={styles.meta}>
             <span className={styles.icon} aria-hidden="true">
-              <File className="size-3.5 shrink-0" aria-hidden="true" />
+              {isDoc
+                ? <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+                : <File className="size-3.5 shrink-0" aria-hidden="true" />}
             </span>
             <span className={styles.textGroup}>
               <span className={styles.title}>{page.title}</span>
@@ -137,7 +196,7 @@ function RuntimeOpenArtifactCard({
   disabled?: boolean
 }) {
   const uiHandlers = useUiHandlers()
-  const handlePrefetch = usePageViewerPrefetchAction(page.id, sourceMessageId)
+  const handlePrefetch = usePageViewerPrefetchAction(page.id, sourceMessageId, page.type)
 
   return (
     <OpenArtifactCard

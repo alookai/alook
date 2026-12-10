@@ -4,6 +4,7 @@ import { NextResponse } from "next/server"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { humanAuthPolicy } from "@/lib/middleware/auth"
 import { getPrimaryDb } from "@/lib/db"
+import { purgePublicDocEdgeCache } from "@/lib/community/server/doc-storage.server"
 import { buildPublicShareUrl, invalidatePageHostAccess, syncPageHostPublicShare } from "@/lib/community/server/page-viewer.server"
 
 const headers = { "Cache-Control": "private, no-store" }
@@ -27,10 +28,16 @@ export const PATCH = withAuth(humanAuthPolicy, async (req, ctx) => {
   const parsed = AlookPageSharePatchSchema.safeParse(raw.ok ? raw.value : null)
   if (!parsed.success) return NextResponse.json({ error: "Invalid Page share setting" }, { status: 400, headers })
   const db = getPrimaryDb(ctx.env.DB)
+  const existing = await queries.communityPage.getOwnedPage(db, ctx.params!.id!, ctx.userId)
+  if (!existing) return NextResponse.json({ error: "Page not found" }, { status: 404, headers })
   const nextToken = parsed.data.publicAccess ? randomBytes(32).toString("base64url") : null
   const updated = await queries.communityPage.setPagePublicShareToken(db, ctx.params!.id!, ctx.userId, nextToken)
   if (!updated) return NextResponse.json({ error: "Page not found" }, { status: 404, headers })
-  if (parsed.data.publicAccess && updated.publicShareToken) {
+  if (existing.type === "docs") {
+    if (!parsed.data.publicAccess && existing.publicShareToken) {
+      await purgePublicDocEdgeCache(existing.publicShareToken)
+    }
+  } else if (parsed.data.publicAccess && updated.publicShareToken) {
     const tokenHash = await queries.communityPage.publicShareTokenHash(updated.publicShareToken)
     await syncPageHostPublicShare(ctx.env, updated.artifactId, tokenHash)
   } else if (!parsed.data.publicAccess) {

@@ -4,14 +4,93 @@ const pageId = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
 
 export const ALOOK_PAGE_EMBED_KIND = "alook_page" as const;
 
+export const ALOOK_DOC_MAX_BYTES = 512 * 1024;
+export const ALOOK_DOC_EXCERPT_MAX_CHARS = 240;
+
 export const AlookPageEmbedSchema = z.strictObject({
   kind: z.literal(ALOOK_PAGE_EMBED_KIND),
   id: pageId,
   type: z.string().min(1).max(64).regex(/^[a-z][a-z0-9-]*$/),
   title: z.string().trim().min(1).max(256),
+  excerpt: z.string().trim().min(1).max(ALOOK_DOC_EXCERPT_MAX_CHARS).optional(),
 });
 
 export type AlookPageEmbed = z.infer<typeof AlookPageEmbedSchema>;
+
+export const AlookDocUpdateSchema = z.strictObject({
+  markdown: z.string(),
+  title: z.string().trim().min(1).max(256).optional(),
+  ifMatch: z.string().trim().min(1).max(256),
+});
+
+export type AlookDocUpdate = z.infer<typeof AlookDocUpdateSchema>;
+
+export function deriveDocTitle(markdown: string, fallback = "Untitled doc"): string {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const headingMatch = line.match(/^#{1,6}\s+(.+?)\s*#*$/);
+    if (headingMatch?.[1]) {
+      const cleaned = stripInlineMarkdown(headingMatch[1]).slice(0, 256).trim();
+      if (cleaned) return cleaned;
+    }
+    break;
+  }
+  const normalizedFallback = fallback.trim().slice(0, 256);
+  return normalizedFallback || "Untitled doc";
+}
+
+function stripInlineMarkdown(text: string): string {
+  return text
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/[*_~]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function extractDocExcerpt(markdown: string, maxChars = ALOOK_DOC_EXCERPT_MAX_CHARS): string | undefined {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const parts: string[] = [];
+  let inFence = false;
+  let skippedFirstHeading = false;
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (/^(`{3,}|~{3,})/.test(trimmed)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || !trimmed) continue;
+    if (/^[-*_]{3,}$/.test(trimmed)) continue;
+    if (/^\|?[\s:-]+\|[\s|:-]*$/.test(trimmed)) continue;
+    if (/^>\s*\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\]$/i.test(trimmed)) continue;
+    if (!skippedFirstHeading && /^#\s+/.test(trimmed)) {
+      skippedFirstHeading = true;
+      continue;
+    }
+    const withoutPrefix = trimmed
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^>\s?/, "")
+      .replace(/^[-*+]\s+\[[ xX]\]\s+/, "")
+      .replace(/^[-*+]\s+/, "")
+      .replace(/^\d+\.\s+/, "")
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .replace(/\s*\|\s*/g, " · ");
+    const cleaned = stripInlineMarkdown(withoutPrefix);
+    if (!cleaned) continue;
+    parts.push(cleaned);
+    if (parts.join(" ").length >= maxChars + 40) break;
+  }
+
+  const joined = parts.join(" ").replace(/\s+/g, " ").trim();
+  if (!joined) return undefined;
+  if (joined.length <= maxChars) return joined;
+  return `${joined.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+}
 
 export function getAlookPageEmbeds(embeds: readonly unknown[] | undefined): AlookPageEmbed[] {
   const pages = new Map<string, AlookPageEmbed>();

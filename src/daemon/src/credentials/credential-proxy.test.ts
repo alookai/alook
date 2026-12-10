@@ -2105,4 +2105,76 @@ describe("startCredentialProxy — upstream timeout / connection-leak fix", () =
     );
     expect(botAUpstreamSends).toHaveLength(2); // only otherChannelSend + nextTurnSend
   });
+
+  it("proxies GET/PUT /api/community/pages/:id/doc with read/send capabilities and outbound PII redaction", async () => {
+    const seen: Array<{ method: string; url: string; body: string }> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        const raw = Buffer.concat(chunks).toString("utf8");
+        seen.push({ method: req.method ?? "", url: req.url ?? "", body: raw });
+        res.writeHead(200, { "content-type": "application/json" });
+        if (req.method === "GET") {
+          res.end(JSON.stringify({ id: "page_doc_1", type: "docs", title: "Spec", markdown: "# Spec\n\nHi", etag: "etag_1" }));
+          return;
+        }
+        const parsed = JSON.parse(raw) as { title?: string; markdown: string; ifMatch: string };
+        res.end(JSON.stringify({
+          id: "page_doc_1",
+          type: "docs",
+          title: parsed.title ?? "Spec",
+          markdown: parsed.markdown,
+          etag: "etag_2",
+        }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    upstreamClose = () => new Promise<void>((resolve) => server.close(() => resolve()));
+
+    const broker = new CredentialBroker({ upstreamBaseUrl: `http://127.0.0.1:${addr.port}` });
+    const pii = {
+      filterWithResult: async (_botId: string, text: string) => ({
+        text: text.replace(/SECRET_TOKEN/g, "[REDACTED]"),
+        triggeredFilters: text.includes("SECRET_TOKEN") ? [{ id: "pii_1", name: "secret" }] : [],
+      }),
+      local: async () => ({ filters: [], plugins: [] }) as never,
+    };
+    proxy = await startCredentialProxy(broker, { pii });
+
+    const reg = broker.mint("agent-docs", "l1", ["read", "send"], REAL_KEY);
+    const readRes = await fetch(`${proxy.url}/api/community/pages/page_doc_1/doc`, {
+      method: "GET",
+      headers: { Authorization: `Bearer ${reg.voucher}` },
+    });
+    expect(readRes.status).toBe(200);
+    await expect(readRes.json()).resolves.toMatchObject({ id: "page_doc_1", etag: "etag_1" });
+
+    const writeRes = await fetch(`${proxy.url}/api/community/pages/page_doc_1/doc`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        title: "Plan SECRET_TOKEN",
+        markdown: "Body with SECRET_TOKEN inside",
+        ifMatch: "etag_1",
+      }),
+    });
+    expect(writeRes.status).toBe(200);
+    await expect(writeRes.json()).resolves.toMatchObject({
+      title: "Plan [REDACTED]",
+      markdown: "Body with [REDACTED] inside",
+      etag: "etag_2",
+      pii: { triggeredFilters: [{ id: "pii_1", name: "secret" }] },
+    });
+
+    const deniedPost = await fetch(`${proxy.url}/api/community/pages/page_doc_1/doc`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${reg.voucher}`, "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(deniedPost.status).toBe(404);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]!.body).not.toContain("SECRET_TOKEN");
+  });
 });

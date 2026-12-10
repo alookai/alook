@@ -30,7 +30,7 @@ export type LocalHandlerId =
   | "machineDiscoverModels";
 
 export type PreForwardHook = "waitInFlightAcks";
-export type RequestTransform = "piiSend" | "piiExternalSend";
+export type RequestTransform = "piiSend" | "piiExternalSend" | "piiDocWrite";
 export type ResponseTransform = "syncChannelFollow" | "annotatePii" | "ingestLocalWakes";
 export type ResponseObserver = "inboxPull" | "inboxAck" | "selfUploadCache";
 
@@ -581,6 +581,24 @@ export const PROXY_ROUTE_TABLE: readonly ProxyRouteSpec[] = [
         : null
     ),
     locality: { kind: "cloud_only" },
+  },
+  {
+    id: "pages.doc.read",
+    methods: ["GET"],
+    pattern: /^\/api\/community\/pages\/[^/]+\/doc$/,
+    capability: "read",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+  },
+  {
+    id: "pages.doc.write",
+    methods: ["PUT"],
+    pattern: /^\/api\/community\/pages\/[^/]+\/doc$/,
+    capability: "send",
+    auditOperation: null,
+    locality: { kind: "cloud_only" },
+    requestTransform: "piiDocWrite",
+    responseTransform: ["annotatePii"],
   },
   {
     id: "pages.cover",
