@@ -1,0 +1,642 @@
+.shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.scrollArea {
+  min-height: 0;
+  flex: 1;
+}
+
+.layout {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 24px 20px 72px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px;
+}
+
+@media (min-width: 640px) {
+  .layout {
+    padding: 36px 36px 88px;
+  }
+}
+
+.layoutWithToc {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 1024px) {
+  .layoutWithToc[data-fullscreen="true"] {
+    grid-template-columns: minmax(0, 68ch) 200px;
+    justify-content: center;
+    gap: 40px;
+  }
+}
+
+.article {
+  width: 100%;
+  max-width: 68ch;
+  margin: 0 auto;
+  min-width: 0;
+}
+
+.layoutWithToc[data-fullscreen="true"] .article {
+  margin: 0;
+}
+
+.headerBlock {
+  margin-bottom: 24px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.docTitle {
+  margin: 0 0 6px;
+  font-family: var(--font-sans);
+  font-size: 1.625rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 640px) {
+  .docTitle {
+    font-size: 1.875rem;
+  }
+}
+
+.docTitleInput {
+  display: block;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-sans);
+  font-size: 1.625rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  color: var(--foreground);
+  caret-color: var(--primary);
+  outline: none;
+}
+
+.docTitleInput::placeholder {
+  color: var(--muted-foreground);
+  opacity: 0.65;
+}
+
+@media (min-width: 640px) {
+  .docTitleInput {
+    font-size: 1.875rem;
+  }
+}
+
+.byline {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+
+/* Shared editorial prose typography for BOTH Read mode and Tiptap Edit mode (0 CLS) */
+.prose {
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.72;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+  caret-color: var(--primary);
+}
+
+@media (min-width: 640px) {
+  .prose {
+    font-size: 1rem;
+  }
+}
+
+.prose :global(.ProseMirror) {
+  outline: none;
+  min-height: 280px;
+}
+
+.prose :global(.ProseMirror p.is-editor-empty:first-child::before) {
+  content: attr(data-placeholder);
+  float: left;
+  color: var(--muted-foreground);
+  opacity: 0.6;
+  pointer-events: none;
+  height: 0;
+}
+
+.prose > :first-child,
+.prose :global(.ProseMirror > :first-child) {
+  margin-top: 0;
+}
+
+.prose p,
+.prose ul,
+.prose ol,
+.prose blockquote,
+.prose aside,
+.prose figure {
+  margin-block: 0.95rem;
+}
+
+.prose h1,
+.prose h2,
+.prose h3,
+.prose h4 {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.28;
+  color: var(--foreground);
+  margin: 2rem 0 0.7rem;
+  scroll-margin-top: 1.5rem;
+}
+
+.prose h1 { font-size: 1.5rem; }
+.prose h2 { font-size: 1.25rem; }
+.prose h3 { font-size: 1.0625rem; margin-top: 1.6rem; }
+.prose h4 { font-size: 1rem; margin-top: 1.4rem; }
+
+.prose a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  text-decoration-color: color-mix(in oklab, var(--primary) 45%, transparent);
+}
+
+.prose a:hover {
+  text-decoration-color: currentColor;
+}
+
+.prose ul {
+  list-style: none;
+  padding-left: 1.35rem;
+}
+
+.prose ul:not([data-type="taskList"]):not(.taskList) > li {
+  position: relative;
+  margin-block: 0.4rem;
+}
+
+.prose ul:not([data-type="taskList"]):not(.taskList) > li::before {
+  content: "";
+  position: absolute;
+  left: -1rem;
+  top: 0.68em;
+  width: 5px;
+  height: 5px;
+  border-radius: 1.5px;
+  background: var(--primary);
+}
+
+.prose ol {
+  list-style: decimal;
+  padding-left: 1.5rem;
+}
+
+.prose ol > li {
+  margin-block: 0.4rem;
+}
+
+.prose ol > li::marker {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  font-variant-numeric: tabular-nums;
+}
+
+.prose li > p {
+  margin-block: 0.25rem;
+}
+
+.prose ul[data-type="taskList"],
+.prose .taskList {
+  list-style: none;
+  padding-left: 0;
+}
+
+.prose ul[data-type="taskList"] > li,
+.prose .taskList > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin-block: 0.4rem;
+}
+
+.prose ul[data-type="taskList"] > li > label {
+  flex: none;
+  margin-top: 0.26rem;
+  display: inline-flex;
+  align-items: center;
+}
+
+.prose ul[data-type="taskList"] > li > label input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.prose ul[data-type="taskList"] > li > div,
+.prose .taskItemBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.prose ul[data-type="taskList"] > li > div > p,
+.prose .taskItemBody > p {
+  margin-block: 0;
+}
+
+.prose ul[data-type="taskList"] > li[data-checked="true"] > div,
+.prose .taskList > li[data-checked="true"] .taskItemBody {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+
+.taskCheckbox {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.34rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  display: inline-grid;
+  place-items: center;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.prose blockquote {
+  margin-inline: 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-left: 3px solid color-mix(in oklab, var(--primary) 65%, transparent);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: color-mix(in oklab, var(--muted) 45%, var(--card));
+  color: var(--foreground);
+}
+
+.prose blockquote > :first-child { margin-top: 0; }
+.prose blockquote > :last-child { margin-bottom: 0; }
+
+.callout,
+.prose :global([data-doc-callout]) {
+  margin-block: 1.1rem;
+  padding: 0.85rem 1.05rem;
+  border: 1px solid color-mix(in oklab, var(--primary) 22%, var(--border));
+  border-left: 3px solid var(--primary);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: color-mix(in oklab, var(--primary) 6%, var(--card));
+}
+
+.callout[data-variant="tip"],
+.prose :global([data-doc-callout="tip"]) {
+  border-color: color-mix(in oklab, #45ADA8 28%, var(--border));
+  border-left-color: #45ADA8;
+  background: color-mix(in oklab, #45ADA8 8%, var(--card));
+}
+
+.callout[data-variant="warning"],
+.prose :global([data-doc-callout="warning"]) {
+  border-color: color-mix(in oklab, #FF9915 30%, var(--border));
+  border-left-color: #FF9915;
+  background: color-mix(in oklab, #FF9915 8%, var(--card));
+}
+
+.calloutLabel,
+.prose :global(.doc-callout-label) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-family: var(--font-brand);
+  font-size: 1.2rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--primary);
+  margin-bottom: 0.25rem;
+}
+
+.callout[data-variant="warning"] .calloutLabel,
+.prose :global([data-doc-callout="warning"] .doc-callout-label) {
+  color: #D97706;
+}
+
+.callout[data-variant="tip"] .calloutLabel,
+.prose :global([data-doc-callout="tip"] .doc-callout-label) {
+  color: #2F8F8A;
+}
+
+:global(.dark) .callout[data-variant="warning"] .calloutLabel,
+:global([data-color-mode="dark"]) .callout[data-variant="warning"] .calloutLabel,
+:global(.dark) .prose :global([data-doc-callout="warning"] .doc-callout-label),
+:global([data-color-mode="dark"]) .prose :global([data-doc-callout="warning"] .doc-callout-label) {
+  color: #FF9915;
+}
+
+:global(.dark) .callout[data-variant="tip"] .calloutLabel,
+:global([data-color-mode="dark"]) .callout[data-variant="tip"] .calloutLabel,
+:global(.dark) .prose :global([data-doc-callout="tip"] .doc-callout-label),
+:global([data-color-mode="dark"]) .prose :global([data-doc-callout="tip"] .doc-callout-label) {
+  color: #5CD1CA;
+}
+
+.calloutBody > :first-child,
+.prose :global(.doc-callout-content > :first-child) { margin-top: 0; }
+.calloutBody > :last-child,
+.prose :global(.doc-callout-content > :last-child) { margin-bottom: 0; }
+
+.prose :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background: var(--muted);
+  border-radius: 4px;
+  padding: 0.1rem 0.32rem;
+}
+
+.codeBlock {
+  margin-block: 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 2px);
+  overflow: hidden;
+  background: var(--card);
+}
+
+.codeHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.38rem 0.5rem 0.38rem 0.85rem;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in oklab, var(--muted) 55%, var(--card));
+}
+
+.codeLang {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-brand);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  color: var(--primary);
+  user-select: none;
+}
+
+.codeCopy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  height: 1.7rem;
+  padding-inline: 0.55rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 120ms ease-out, border-color 120ms ease-out, background-color 120ms ease-out;
+}
+
+.codeCopy:hover {
+  color: var(--primary);
+  border-color: color-mix(in oklab, var(--primary) 24%, var(--border));
+  background: color-mix(in oklab, var(--primary) 6%, var(--card));
+}
+
+.codeBlock pre,
+.prose pre {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.65;
+  color: var(--foreground);
+  background: var(--card);
+}
+
+.prose > pre,
+.prose :global(.ProseMirror > pre) {
+  margin-block: 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 2px);
+}
+
+.tableScroll {
+  margin-block: 1.2rem;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 2px);
+  background: var(--card);
+}
+
+.prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.prose :global(.ProseMirror table) {
+  margin-block: 1.2rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--card);
+}
+
+.prose th,
+.prose td {
+  padding: 0.5rem 0.8rem;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+.prose tr > :last-child {
+  border-right: 0;
+}
+
+.prose tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.prose th {
+  background: color-mix(in oklab, var(--muted) 65%, var(--card));
+  font-weight: 600;
+}
+
+.prose hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin-block: 1.75rem;
+}
+
+.prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  display: block;
+}
+
+/* Fullscreen Margin TOC */
+.tocRail {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .layoutWithToc[data-fullscreen="true"] .tocRail {
+    display: block;
+    position: sticky;
+    top: 32px;
+    align-self: start;
+    border-left: 1px solid var(--border);
+    padding-left: 14px;
+  }
+}
+
+.tocHeading {
+  margin: 0 0 8px;
+  font-family: var(--font-brand);
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--primary);
+}
+
+.tocList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tocLink {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  font-size: 0.8rem;
+  line-height: 1.38;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: color 120ms ease-out;
+}
+
+.tocLink:hover {
+  color: var(--foreground);
+}
+
+.tocLinkSub {
+  padding-left: 10px;
+  font-size: 0.76rem;
+}
+
+/* Contextual Edit BubbleMenu & Slash Menu */
+.bubbleMenu {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--e2, 0 8px 24px rgb(0 0 0 / 12%));
+}
+
+.bubbleButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: calc(var(--radius) - 3px);
+  background: transparent;
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+.bubbleButton:hover {
+  background: var(--accent);
+}
+
+.bubbleButton[data-active="true"] {
+  background: var(--accent);
+  color: var(--primary);
+}
+
+.slashMenu {
+  min-width: 220px;
+  max-width: 260px;
+  padding: 6px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--e2, 0 10px 28px rgb(0 0 0 / 14%));
+}
+
+.slashItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: calc(var(--radius) - 3px);
+  background: transparent;
+  color: var(--foreground);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.slashItem:hover,
+.slashItem[data-selected="true"] {
+  background: var(--accent);
+}
+
+.slashHint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted-foreground);
+}

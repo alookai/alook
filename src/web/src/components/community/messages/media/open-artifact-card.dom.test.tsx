@@ -123,4 +123,42 @@ describe("OpenArtifactCard", () => {
       vi.useRealTimers()
     }
   })
+
+  it("renders Docs cards with paper text excerpt or editorial fallback SVG and zero cover image requests", () => {
+    const onOpen = vi.fn()
+    const docWithExcerpt = {
+      kind: "alook_page" as const,
+      id: "pg_doc_1",
+      type: "docs",
+      title: "Architecture Spec",
+      excerpt: "Plain Markdown stored in R2 with atomic ETag locking.",
+    }
+    const docWithoutExcerpt = {
+      kind: "alook_page" as const,
+      id: "pg_doc_2",
+      type: "docs",
+      title: "Empty Notes",
+    }
+
+    render(
+      <div>
+        <OpenArtifactCard page={docWithExcerpt} sourceMessageId="msg_9" onOpen={onOpen} />
+        <OpenArtifactCard page={docWithoutExcerpt} onOpen={onOpen} />
+      </div>,
+    )
+
+    const excerptBtn = screen.getByTestId(tid.openArtifactCard("pg_doc_1"))
+    expect(excerptBtn.getAttribute("data-page-type")).toBe("docs")
+    expect(excerptBtn.getAttribute("data-has-cover")).toBe("false")
+    expect(excerptBtn.querySelector("img")).toBeNull()
+    expect(excerptBtn.textContent).toContain("Doc")
+    expect(screen.getByTestId(tid.docCardExcerpt).textContent).toContain("Plain Markdown stored in R2")
+
+    const fallbackBtn = screen.getByTestId(tid.openArtifactCard("pg_doc_2"))
+    expect(fallbackBtn.querySelector("img")).toBeNull()
+    expect(fallbackBtn.querySelector('svg[data-fallback-kind="docs"]')).not.toBeNull()
+
+    fireEvent.click(excerptBtn)
+    expect(onOpen).toHaveBeenCalledWith({ ...docWithExcerpt, sourceMessageId: "msg_9" })
+  })
 })

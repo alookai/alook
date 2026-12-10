@@ -1,0 +1,310 @@
+"use client"
+
+import { Fragment, useCallback, useMemo, useState } from "react"
+import { Check, Copy } from "@/components/icons/lucide"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Separator } from "@/components/ui/separator"
+import {
+  extractDocHeadings,
+  extractPlainText,
+  isSafeDocUrl,
+  markdownToDocJson,
+  slugifyDocHeading,
+  stripLeadingMatchingTitleHeading,
+  type DocHeading,
+  type DocNode,
+} from "@/lib/community/doc/doc-markdown"
+import { tid } from "@/lib/community/testids"
+import styles from "./alook-doc-editorial.module.css"
+
+function CodeBlockView({ language, code }: { language: string; code: string }) {
+  const [copied, setCopied] = useState(false)
+
+  const handleCopy = useCallback(() => {
+    void navigator.clipboard?.writeText(code).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    }).catch(() => undefined)
+  }, [code])
+
+  return (
+    <div className={styles.codeBlock}>
+      <div className={styles.codeHeader}>
+        <span className={styles.codeLang}>{language || "text"}</span>
+        <button
+          type="button"
+          className={styles.codeCopy}
+          onClick={handleCopy}
+          aria-label="Copy code"
+        >
+          {copied ? <Check className="size-3" aria-hidden="true" /> : <Copy className="size-3" aria-hidden="true" />}
+          <span>{copied ? "Copied" : "Copy"}</span>
+        </button>
+      </div>
+      <pre>
+        <code>{code}</code>
+      </pre>
+    </div>
+  )
+}
+
+function renderInlineNodes(nodes: readonly DocNode[] | undefined, keyPrefix: string): React.ReactNode {
+  if (!nodes || nodes.length === 0) return null
+  return nodes.map((node, index) => {
+    const key = `${keyPrefix}-${index}`
+    if (node.type === "hardBreak") {
+      return <br key={key} />
+    }
+    if (node.type === "image") {
+      const src = typeof node.attrs?.src === "string" ? node.attrs.src : ""
+      if (!isSafeDocUrl(src, false)) return null
+      const alt = typeof node.attrs?.alt === "string" ? node.attrs.alt : ""
+      return <img key={key} src={src} alt={alt} loading="lazy" decoding="async" />
+    }
+    if (node.type !== "text") return null
+    let element: React.ReactNode = node.text ?? ""
+    const marks = node.marks ?? []
+    if (marks.some((m) => m.type === "code")) element = <code>{element}</code>
+    if (marks.some((m) => m.type === "bold")) element = <strong>{element}</strong>
+    if (marks.some((m) => m.type === "italic")) element = <em>{element}</em>
+    if (marks.some((m) => m.type === "strike")) element = <del>{element}</del>
+    const linkMark = marks.find((m) => m.type === "link")
+    const href = typeof linkMark?.attrs?.href === "string" ? linkMark.attrs.href : ""
+    if (href && isSafeDocUrl(href, true)) {
+      const external = href.startsWith("http://") || href.startsWith("https://")
+      element = (
+        <a
+          href={href}
+          {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+        >
+          {element}
+        </a>
+      )
+    }
+    return <Fragment key={key}>{element}</Fragment>
+  })
+}
+
+function renderDocBlocks(
+  nodes: readonly DocNode[] | undefined,
+  seenHeadings: Map<string, number>,
+  keyPrefix: string,
+): React.ReactNode {
+  if (!nodes || nodes.length === 0) return null
+  return nodes.map((node, index) => {
+    const key = `${keyPrefix}-${index}`
+    switch (node.type) {
+      case "heading": {
+        const level = Math.max(1, Math.min(Number(node.attrs?.level ?? 2), 6))
+        const text = extractPlainText(node).trim()
+        let id: string | undefined
+        if (level >= 2 && level <= 3 && text) {
+          const base = slugifyDocHeading(text)
+          const count = seenHeadings.get(base) ?? 0
+          seenHeadings.set(base, count + 1)
+          id = count === 0 ? base : `${base}-${count + 1}`
+        }
+        const children = renderInlineNodes(node.content, key)
+        if (level === 1) return <h1 key={key} id={id}>{children}</h1>
+        if (level === 2) return <h2 key={key} id={id}>{children}</h2>
+        if (level === 3) return <h3 key={key} id={id}>{children}</h3>
+        return <h4 key={key} id={id}>{children}</h4>
+      }
+      case "paragraph":
+        return <p key={key}>{renderInlineNodes(node.content, key)}</p>
+      case "image": {
+        const src = typeof node.attrs?.src === "string" ? node.attrs.src : ""
+        if (!isSafeDocUrl(src, false)) return null
+        const alt = typeof node.attrs?.alt === "string" ? node.attrs.alt : ""
+        return (
+          <figure key={key}>
+            <img src={src} alt={alt} loading="lazy" decoding="async" />
+          </figure>
+        )
+      }
+      case "blockquote":
+        return <blockquote key={key}>{renderDocBlocks(node.content, seenHeadings, key)}</blockquote>
+      case "callout": {
+        const variant = node.attrs?.variant === "tip" || node.attrs?.variant === "warning" ? node.attrs.variant : "note"
+        const label = variant === "tip" ? "Tip" : variant === "warning" ? "Warning" : "Note"
+        return (
+          <aside key={key} className={styles.callout} data-variant={variant}>
+            <div className={styles.calloutLabel}>{label}</div>
+            <div className={styles.calloutBody}>{renderDocBlocks(node.content, seenHeadings, key)}</div>
+          </aside>
+        )
+      }
+      case "codeBlock": {
+        const language = typeof node.attrs?.language === "string" ? node.attrs.language.trim() : ""
+        const code = extractPlainText(node)
+        return <CodeBlockView key={key} language={language} code={code} />
+      }
+      case "horizontalRule":
+        return <Separator key={key} className="my-7" />
+      case "bulletList":
+        return (
+          <ul key={key}>
+            {(node.content ?? []).map((item, itemIdx) => (
+              <li key={`${key}-li-${itemIdx}`}>{renderDocBlocks(item.content, seenHeadings, `${key}-li-${itemIdx}`)}</li>
+            ))}
+          </ul>
+        )
+      case "orderedList": {
+        const start = Number(node.attrs?.start ?? 1)
+        return (
+          <ol key={key} start={start > 1 ? start : undefined}>
+            {(node.content ?? []).map((item, itemIdx) => (
+              <li key={`${key}-li-${itemIdx}`}>{renderDocBlocks(item.content, seenHeadings, `${key}-li-${itemIdx}`)}</li>
+            ))}
+          </ol>
+        )
+      }
+      case "taskList":
+        return (
+          <ul key={key} className={styles.taskList}>
+            {(node.content ?? []).map((item, itemIdx) => {
+              const checked = Boolean(item.attrs?.checked)
+              return (
+                <li key={`${key}-ti-${itemIdx}`} data-checked={checked ? "true" : "false"}>
+                  <span className={styles.taskCheckbox} aria-hidden="true">{checked ? "✓" : ""}</span>
+                  <div className={styles.taskItemBody}>
+                    {renderDocBlocks(item.content, seenHeadings, `${key}-ti-${itemIdx}`)}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        )
+      case "table": {
+        const rows = node.content ?? []
+        if (rows.length === 0) return null
+        const headRow = rows[0]
+        const bodyRows = rows.slice(1)
+        return (
+          <div key={key} className={styles.tableScroll}>
+            <table>
+              <thead>
+                <tr>
+                  {(headRow?.content ?? []).map((cell, cellIdx) => (
+                    <th key={`${key}-th-${cellIdx}`}>
+                      {(cell.content ?? []).map((p, pIdx) => (
+                        <Fragment key={`${key}-th-${cellIdx}-${pIdx}`}>
+                          {pIdx > 0 && <br />}
+                          {renderInlineNodes(p.content, `${key}-th-${cellIdx}-${pIdx}`)}
+                        </Fragment>
+                      ))}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              {bodyRows.length > 0 && (
+                <tbody>
+                  {bodyRows.map((row, rowIdx) => (
+                    <tr key={`${key}-tr-${rowIdx}`}>
+                      {(row.content ?? []).map((cell, cellIdx) => (
+                        <td key={`${key}-td-${rowIdx}-${cellIdx}`}>
+                          {(cell.content ?? []).map((p, pIdx) => (
+                            <Fragment key={`${key}-td-${rowIdx}-${cellIdx}-${pIdx}`}>
+                              {pIdx > 0 && <br />}
+                              {renderInlineNodes(p.content, `${key}-td-${rowIdx}-${cellIdx}-${pIdx}`)}
+                            </Fragment>
+                          ))}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              )}
+            </table>
+          </div>
+        )
+      }
+      default:
+        return null
+    }
+  })
+}
+
+function formatDocUpdatedMeta(updatedAt?: string): string {
+  if (!updatedAt) return "Markdown doc"
+  const parsed = new Date(updatedAt)
+  if (!Number.isFinite(parsed.getTime())) return "Markdown doc"
+  return `Updated ${parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`
+}
+
+function scrollToDocHeading(id: string): void {
+  const el = document.getElementById(id)
+  if (el) {
+    el.scrollIntoView({ behavior: "smooth", block: "start" })
+  }
+}
+
+export function AlookDocReader({
+  title,
+  markdown,
+  updatedAt,
+  fullscreen,
+  headings: externalHeadings,
+}: {
+  title: string
+  markdown: string
+  updatedAt?: string
+  fullscreen: boolean
+  headings?: DocHeading[]
+}) {
+  const parsed = useMemo(() => {
+    const rawDoc = markdownToDocJson(markdown)
+    const doc = stripLeadingMatchingTitleHeading(rawDoc, title)
+    return {
+      doc,
+      headings: externalHeadings ?? extractDocHeadings(doc),
+    }
+  }, [markdown, title, externalHeadings])
+
+  const renderedBlocks = useMemo(() => {
+    const seen = new Map<string, number>()
+    return renderDocBlocks(parsed.doc.content, seen, "doc")
+  }, [parsed.doc])
+
+  const hasToc = parsed.headings.length >= 3
+
+  return (
+    <ScrollArea className={styles.scrollArea}>
+      <div
+        className={`${styles.layout} ${hasToc ? styles.layoutWithToc : ""}`}
+        data-fullscreen={fullscreen ? "true" : "false"}
+      >
+        <article className={styles.article} data-testid={tid.docReader}>
+          <div className={styles.headerBlock}>
+            <h1 className={styles.docTitle}>{title}</h1>
+            <p className={styles.byline}>{formatDocUpdatedMeta(updatedAt)}</p>
+          </div>
+          <div className={styles.prose}>
+            {markdown.trim() ? renderedBlocks : (
+              <p className="text-muted-foreground">Empty document.</p>
+            )}
+          </div>
+        </article>
+
+        {hasToc && (
+          <nav className={styles.tocRail} aria-label="On this page">
+            <p className={styles.tocHeading}>On this page</p>
+            <ul className={styles.tocList}>
+              {parsed.headings.map((heading) => (
+                <li key={heading.id}>
+                  <button
+                    type="button"
+                    className={`${styles.tocLink} ${heading.level === 3 ? styles.tocLinkSub : ""}`}
+                    onClick={() => scrollToDocHeading(heading.id)}
+                  >
+                    {heading.text}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
+      </div>
+    </ScrollArea>
+  )
+}

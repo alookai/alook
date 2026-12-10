@@ -4,6 +4,7 @@ import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy } from "@/lib/middleware/community-actor"
 import { getPrimaryDb } from "@/lib/db"
 import { pageCoverKey } from "@/lib/community/server/page-cover.server"
+import { deleteDocFromR2, purgePublicDocEdgeCache } from "@/lib/community/server/doc-storage.server"
 import { fetchPageHost, pageHostOrigin } from "@/lib/community/server/page-viewer.server"
 
 export const DELETE = withAuth(communityActorPolicy(), async (_req, ctx) => {
@@ -19,6 +20,16 @@ export const DELETE = withAuth(communityActorPolicy(), async (_req, ctx) => {
     return NextResponse.json({ deleted: true }, { headers: { "Cache-Control": "private, no-store" } })
   }
   if (!ctx.env.COMMUNITY_MEDIA) return NextResponse.json({ error: "Page cover storage unavailable" }, { status: 503 })
+  if (page.type === "docs") {
+    try {
+      await deleteDocFromR2(ctx.env, page.id)
+      await purgePublicDocEdgeCache(page.publicShareToken)
+      await queries.communityPage.deleteOwnedPage(db, page.id, ownerUserId)
+      return NextResponse.json({ deleted: true }, { headers: { "Cache-Control": "private, no-store" } })
+    } catch {
+      return NextResponse.json({ error: "Doc deletion failed; retry" }, { status: 503 })
+    }
+  }
   const origin = pageHostOrigin(ctx.env.ALOOK_PAGE_ORIGIN)
   if (!origin || !ctx.env.ALOOK_PAGE_HOST || !ctx.env.ALOOK_PAGE_SERVICE_KEY || Buffer.byteLength(ctx.env.ALOOK_PAGE_SERVICE_KEY) < 32) return NextResponse.json({ error: "Page host unavailable" }, { status: 503 })
   try {

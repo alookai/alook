@@ -6,6 +6,7 @@ import { tid } from "@/lib/community/testids"
 const mocks = vi.hoisted(() => ({
   env: {
     DB: {},
+    COMMUNITY_MEDIA: undefined as { get(key: string): Promise<unknown> } | undefined,
     ALOOK_PAGE_ORIGIN: "https://page.alook.ai",
     ALOOK_PUBLIC_SHARE_ORIGIN: "https://alook.page",
     ALOOK_PAGE_SERVICE_KEY: "a-private-test-key-that-is-long-enough",
@@ -124,5 +125,41 @@ describe("Lightweight public Page HTML route (/p/[token])", () => {
     })
     expect(res.status).toBe(503)
     expect(await res.text()).toContain(`data-testid="${tid.publicPageUnavailable}"`)
+  })
+
+  it("renders zero-hydration editorial SSR HTML for public Markdown Docs directly from R2 without ALOOK_PAGE_HOST", async () => {
+    mocks.env.ALOOK_PAGE_HOST = undefined
+    mocks.env.COMMUNITY_MEDIA = {
+      get: vi.fn(async (key: string) => key === "docs/page_doc/content.md"
+        ? {
+            etag: "doc_etag_1",
+            httpEtag: '"doc_etag_1"',
+            customMetadata: { updatedAt: "2026-12-10T12:00:00.000Z" },
+            text: async () => "# Launch Spec\n\n> [!NOTE]\n> Fast direct R2 doc.\n\n## One\n\n## Two\n\n## Three",
+          }
+        : null),
+    }
+    mocks.byToken.mockResolvedValueOnce({
+      id: "page_doc",
+      artifactId: "doc_public",
+      ownerUserId: "owner",
+      publicShareToken: validToken,
+      type: "docs",
+      title: "Launch Spec",
+      createdAt: "2026-12-10T11:00:00.000Z",
+    })
+
+    const res = await GET(new NextRequest(`https://alook.page/p/${validToken}`), {
+      params: Promise.resolve({ token: validToken }),
+    })
+    expect(res.status).toBe(200)
+    expect(res.headers.get("cache-control")).toContain("s-maxage=300")
+    expect(res.headers.get("etag")).toBe('"doc_etag_1"')
+    const html = await res.text()
+    expect(html).not.toContain("<iframe")
+    expect(html).toContain(`data-testid="${tid.publicDocArticle}"`)
+    expect(html).toContain("Fast direct R2 doc.")
+    expect(html).toContain("On this page")
+    expect(html).toContain(`data-testid="${tid.publicPageBadge}"`)
   })
 })

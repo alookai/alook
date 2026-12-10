@@ -180,9 +180,12 @@ export async function issuePublicPageViewer(
   options?: {
     serviceKey?: string
     pageHost?: { fetch(request: Request): Promise<Response> }
+    page?: Awaited<ReturnType<typeof queries.communityPage.getPageByPublicShareToken>>
   },
 ) {
-  const page = await queries.communityPage.getPageByPublicShareToken(db, shareToken)
+  const page = options?.page !== undefined
+    ? options.page
+    : await queries.communityPage.getPageByPublicShareToken(db, shareToken)
   if (!page || !page.publicShareToken) return null
   const publicTokenHash = await queries.communityPage.publicShareTokenHash(page.publicShareToken)
   const direct = await mintDirectPageOpen(options?.pageHost, origin, options?.serviceKey, {

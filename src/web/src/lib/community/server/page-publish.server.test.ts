@@ -9,7 +9,7 @@ vi.mock("@alook/shared", async () => {
   } }
 })
 import { queries } from "@alook/shared"
-import { preparePagePublication, registerPageArchive } from "./page-publish.server"
+import { preparePagePublication, registerDocAttachment, registerPageArchive } from "./page-publish.server"
 const host = vi.fn(async (request: Request) => Response.json({ artifactId: new URL(request.url).pathname.split("/").at(-1), type: "page", title: "My Page" }))
 const media = vi.fn(async () => ({ body: new Blob(["archive"]).stream(), size: 7 }))
 const env = { ALOOK_PAGE_ORIGIN: "https://pages.invalid", ALOOK_PAGE_SERVICE_KEY: "test-key-that-is-at-least-32-bytes", ALOOK_PAGE_HOST: { fetch: host }, COMMUNITY_MEDIA: { get: media } } as unknown as RuntimeEnv
@@ -106,4 +106,40 @@ it("fails closed with 503 when Page quota entitlement data is unavailable", asyn
   })
   expect(media).not.toHaveBeenCalled()
   expect(host).not.toHaveBeenCalled()
+})
+
+it("registers Markdown Docs directly into R2 with excerpt and propagates excerpt into message publication embeds", async () => {
+  const put = vi.fn(async () => ({ etag: "doc_v1", httpEtag: '"doc_v1"' }))
+  const head = vi.fn(async () => ({ etag: "doc_v1", customMetadata: { excerpt: "Direct R2 Markdown." } }))
+  const get = vi.fn(async () => ({ size: 42, text: async () => "# Launch Spec\n\nDirect R2 Markdown.\n" }))
+  const docEnv = { COMMUNITY_MEDIA: { get, put, head, delete: vi.fn() } } as unknown as RuntimeEnv
+  mocks.owned.mockResolvedValueOnce({
+    r2Key: "attachments/spec.md",
+    filename: "spec.md",
+    contentType: "text/markdown",
+    size: 42,
+  })
+  const created = await registerDocAttachment({} as never, docEnv, "owner", "bot", "md-attachment")
+  expect(created.ok).toBe(true)
+  if (!created.ok) return
+  expect(created.page).toEqual({
+    kind: "alook_page",
+    id: expect.stringMatching(/^page_[0-9a-f]{32}$/),
+    type: "docs",
+    title: "Launch Spec",
+    excerpt: "Direct R2 Markdown.",
+  })
+  expect(put).toHaveBeenCalledWith(
+    `docs/${created.page.id}/content.md`,
+    expect.any(Uint8Array),
+    expect.objectContaining({
+      httpMetadata: { contentType: "text/markdown; charset=utf-8" },
+      customMetadata: expect.objectContaining({ excerpt: "Direct R2 Markdown.", title: "Launch Spec" }),
+    }),
+  )
+  mocks.resource.mockResolvedValueOnce({ id: created.page.id, type: "docs", title: "Launch Spec" })
+  const pub = await preparePagePublication({} as never, "bot", created.page.id, docEnv)
+  expect(pub.ok && JSON.parse(pub.embeds)).toEqual([
+    { kind: "alook_page", id: created.page.id, type: "docs", title: "Launch Spec", excerpt: "Direct R2 Markdown." },
+  ])
 })

@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useMemo, useRef, useState } from "react"
+import dynamic from "next/dynamic"
 import { preconnect } from "react-dom"
 import { useQuery } from "@tanstack/react-query"
 import { useThemeScope } from "@/lib/theme/theme-scope"
@@ -11,6 +12,7 @@ import {
   ExternalLink,
   File,
   Globe,
+  ListFilter,
   Lock,
   Maximize,
   Minimize,
@@ -23,7 +25,9 @@ import { openMessageExternalLink } from "@/components/community/messages/markdow
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
+import type { DocHeading } from "@/lib/community/doc/doc-markdown"
 import {
   Sheet,
   SheetContent,
@@ -60,6 +64,107 @@ import { cn } from "@/lib/utils"
 
 const DEFAULT_ARTIFACT_SHEET_WIDTH = 760
 const MIN_ARTIFACT_SHEET_WIDTH = 420
+
+const LazyAlookDocSheetSurface = dynamic(
+  () => import("@/components/community/pages/alook-doc-sheet-body").then((mod) => mod.AlookDocSheetSurface),
+  {
+    ssr: false,
+    loading: () => (
+      <PageLoadingOverlay compact label="Opening Doc…" testId={tid.openArtifactStatus} />
+    ),
+  },
+)
+
+function DocTocPopover({ headings }: { headings: DocHeading[] }) {
+  const [tocOpen, setTocOpen] = useState(false)
+  return (
+    <Popover open={tocOpen} onOpenChange={setTocOpen}>
+      <PopoverTrigger
+        render={
+          <IconButton
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            data-testid={tid.docTocTrigger}
+            tooltip="Contents"
+            className="size-11 sm:size-8"
+          />
+        }
+      >
+        <ListFilter className="size-4" aria-hidden="true" />
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-60 p-2.5">
+        <p className="mb-2 px-1.5 font-brand text-lg font-bold leading-tight text-primary">
+          On this page
+        </p>
+        <ScrollArea className="max-h-72">
+          <ul className="flex flex-col gap-0.5">
+            {headings.map((heading) => (
+              <li key={heading.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTocOpen(false)
+                    document.getElementById(heading.id)?.scrollIntoView({ behavior: "smooth", block: "start" })
+                  }}
+                  className={cn(
+                    "w-full truncate rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                    heading.level === 3 && "pl-4",
+                  )}
+                >
+                  {heading.text}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </ScrollArea>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function OpenArtifactSheetContainer({
+  open,
+  fullscreen,
+  children,
+}: {
+  open: boolean
+  fullscreen: boolean
+  children: React.ReactNode
+}) {
+  const resize = useSheetResize({
+    defaultWidth: DEFAULT_ARTIFACT_SHEET_WIDTH,
+    minWidth: MIN_ARTIFACT_SHEET_WIDTH,
+  })
+  const sheetRef = useRef<HTMLDivElement>(null)
+  useFlipMorph(sheetRef, fullscreen, open)
+
+  return (
+    <SheetContent
+      ref={sheetRef}
+      data-alook="artifact-sheet"
+      data-testid={tid.openArtifactSheet}
+      data-fullscreen={fullscreen ? "true" : "false"}
+      side="right"
+      showOverlay
+      showCloseButton={false}
+      style={{
+        "--open-artifact-width": `${resize.width}px`,
+        "--open-artifact-max-width": "85vw",
+        maxWidth: "none",
+      } as React.CSSProperties}
+      className={cn(
+        "data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:max-w-none data-[side=right]:overflow-hidden",
+        fullscreen
+          ? "data-[side=right]:sm:inset-2 data-[side=right]:sm:left-2 data-[side=right]:sm:right-2 data-[side=right]:sm:h-auto data-[side=right]:sm:w-auto data-[side=right]:sm:rounded-xl data-[side=right]:sm:border"
+          : "data-[side=right]:sm:inset-y-2 data-[side=right]:sm:right-2 data-[side=right]:sm:h-auto data-[side=right]:sm:w-[clamp(26.25rem,var(--open-artifact-width),min(var(--open-artifact-max-width),calc(var(--app-safe-width)-1rem)))] data-[side=right]:sm:rounded-xl data-[side=right]:sm:border",
+      )}
+    >
+      {!fullscreen && <SheetResizeHandle {...resize} />}
+      {children}
+    </SheetContent>
+  )
+}
 
 function PageSharePopover({ pageId }: { pageId: string }) {
   const {
@@ -221,16 +326,38 @@ export function OpenArtifactSheet({
       }}
       modal
     >
-      <OpenArtifactSheetSurface
-        key={pageKey}
-        openNonce={displayedNonce}
-        page={displayedPage}
-        sourceMessageId={displayedSourceMessageId}
-        open={open}
-        fullscreen={fullscreen}
-        onToggleFullscreen={() => setFullscreen((current) => !current)}
-        onClose={() => onOpenChange(false)}
-      />
+      {displayedPage?.type === "docs" ? (
+        <OpenArtifactSheetContainer key={pageKey} open={open} fullscreen={fullscreen}>
+          <LazyAlookDocSheetSurface
+            openNonce={displayedNonce}
+            page={displayedPage}
+            sourceMessageId={displayedSourceMessageId}
+            open={open}
+            fullscreen={fullscreen}
+            onToggleFullscreen={() => setFullscreen((current) => !current)}
+            onClose={() => onOpenChange(false)}
+            titleSlot={(title) => (
+              <>
+                <SheetTitle className="truncate text-sm font-medium">{title}</SheetTitle>
+                <SheetDescription className="sr-only">Markdown document</SheetDescription>
+              </>
+            )}
+            tocTrigger={(headings) => <DocTocPopover headings={headings} />}
+            shareTrigger={(pageId) => <PageSharePopover pageId={pageId} />}
+          />
+        </OpenArtifactSheetContainer>
+      ) : (
+        <OpenArtifactSheetSurface
+          key={pageKey}
+          openNonce={displayedNonce}
+          page={displayedPage}
+          sourceMessageId={displayedSourceMessageId}
+          open={open}
+          fullscreen={fullscreen}
+          onToggleFullscreen={() => setFullscreen((current) => !current)}
+          onClose={() => onOpenChange(false)}
+        />
+      )}
     </Sheet>
   )
 }

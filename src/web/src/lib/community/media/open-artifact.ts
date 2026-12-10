@@ -1,5 +1,6 @@
 import { z } from "zod"
 import type { AlookPageEmbed } from "@alook/shared"
+import { COMMUNITY_CONTRACT_HEADER, COMMUNITY_CONTRACT_VERSION } from "@alook/shared/community-contract"
 import { apiFetch } from "@/lib/api/client"
 import { ApiError, CommunityResourceError } from "@/lib/errors"
 import { normalizeAllowedOrigin } from "./open-artifact-policy"
@@ -29,12 +30,50 @@ const AlookPageEmbedSchema = z.object({
   id: z.string().trim().min(1),
   type: z.string().trim().min(1),
   title: z.string().trim().min(1),
+  excerpt: z.string().trim().min(1).max(240).optional(),
 })
 
 export type { AlookPageEmbed } from "@alook/shared"
 
 export type AlookPageOpenTarget = AlookPageEmbed & {
   sourceMessageId?: string
+}
+
+const AlookDocPayloadSchema = z.object({
+  id: z.string().trim().min(1),
+  type: z.literal("docs"),
+  title: z.string().trim().min(1),
+  markdown: z.string(),
+  etag: z.string().trim().min(1),
+  excerpt: z.string().optional(),
+  updatedAt: z.string().trim().min(1),
+  updatedBy: z.string().optional(),
+  canEdit: z.boolean(),
+  canManageShare: z.boolean(),
+})
+
+export type AlookDocPayload = z.infer<typeof AlookDocPayloadSchema>
+
+const AlookDocConflictSnapshotSchema = z.object({
+  title: z.string(),
+  markdown: z.string(),
+  etag: z.string(),
+  updatedAt: z.string(),
+  updatedBy: z.string().optional(),
+})
+
+export type AlookDocConflictSnapshot = z.infer<typeof AlookDocConflictSnapshotSchema>
+
+export class AlookDocConflictError extends Error {
+  readonly status = 409
+  readonly code = "DOC_ETAG_CONFLICT" as const
+  readonly current?: AlookDocConflictSnapshot
+
+  constructor(message: string, current?: AlookDocConflictSnapshot) {
+    super(message)
+    this.name = "AlookDocConflictError"
+    this.current = current
+  }
 }
 
 const PageViewerTokenResponseSchema = z.object({
@@ -178,9 +217,100 @@ export function classifyPageViewerError(error: unknown): {
   }
 }
 
-export function describePageType(_type?: string): {
-  kind: "page"
+export async function fetchDocContent(
+  pageId: string,
+  options?: { signal?: AbortSignal; sourceMessageId?: string },
+): Promise<AlookDocPayload> {
+  const sourceMessageId = options?.sourceMessageId?.trim()
+  const query = sourceMessageId ? `?sourceMessageId=${encodeURIComponent(sourceMessageId)}` : ""
+  const data = await apiFetch<unknown>(
+    `/api/community/pages/${encodeURIComponent(pageId)}/doc${query}`,
+    { method: "GET", signal: options?.signal },
+  )
+  return AlookDocPayloadSchema.parse(data)
+}
+
+export async function saveDocContent(
+  pageId: string,
+  input: {
+    markdown: string
+    title?: string
+    ifMatch: string
+    sourceMessageId?: string
+    signal?: AbortSignal
+  },
+): Promise<AlookDocPayload> {
+  const sourceMessageId = input.sourceMessageId?.trim()
+  const query = sourceMessageId ? `?sourceMessageId=${encodeURIComponent(sourceMessageId)}` : ""
+  const response = await fetch(`/api/community/pages/${encodeURIComponent(pageId)}/doc${query}`, {
+    method: "PUT",
+    cache: "no-store",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      [COMMUNITY_CONTRACT_HEADER]: String(COMMUNITY_CONTRACT_VERSION),
+    },
+    body: JSON.stringify({
+      markdown: input.markdown,
+      ...(input.title ? { title: input.title } : {}),
+      ifMatch: input.ifMatch,
+    }),
+    signal: input.signal,
+  })
+  const raw = await response.json().catch(() => null) as Record<string, unknown> | null
+  if (response.status === 409) {
+    const wrappedError = raw && typeof raw.error === "object" && raw.error !== null
+      ? raw.error as Record<string, unknown>
+      : null
+    const errorCode = typeof raw?.code === "string"
+      ? raw.code
+      : (typeof wrappedError?.code === "string" ? wrappedError.code : "")
+    if (errorCode === "DOC_ETAG_CONFLICT" || errorCode === "idempotency_conflict") {
+      const parsedSnapshot = AlookDocConflictSnapshotSchema.safeParse(raw?.current)
+      let currentSnapshot: AlookDocConflictSnapshot | undefined = parsedSnapshot.success
+        ? parsedSnapshot.data
+        : undefined
+      if (!currentSnapshot) {
+        try {
+          const latest = await fetchDocContent(pageId, {
+            signal: input.signal,
+            sourceMessageId,
+          })
+          currentSnapshot = {
+            title: latest.title,
+            markdown: latest.markdown,
+            etag: latest.etag,
+            updatedAt: latest.updatedAt,
+            ...(latest.updatedBy ? { updatedBy: latest.updatedBy } : {}),
+          }
+        } catch {
+          currentSnapshot = undefined
+        }
+      }
+      const message = typeof raw?.error === "string"
+        ? raw.error
+        : (typeof wrappedError?.message === "string" ? wrappedError.message : "Doc was modified by another writer")
+      throw new AlookDocConflictError(message, currentSnapshot)
+    }
+  }
+  if (!response.ok) {
+    const wrappedError = raw && typeof raw.error === "object" && raw.error !== null
+      ? raw.error as Record<string, unknown>
+      : null
+    const message = typeof raw?.error === "string"
+      ? raw.error
+      : (typeof wrappedError?.message === "string" ? wrappedError.message : `Failed to save doc (${response.status})`)
+    throw new ApiError(message, response.status)
+  }
+  return AlookDocPayloadSchema.parse(raw)
+}
+
+export function describePageType(type?: string): {
+  kind: "page" | "docs"
   label: string
 } {
+  if (type === "docs") {
+    return { kind: "docs", label: "Doc" }
+  }
   return { kind: "page", label: "Page" }
 }

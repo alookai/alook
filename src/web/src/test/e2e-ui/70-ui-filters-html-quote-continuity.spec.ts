@@ -647,4 +647,223 @@ test.describe("Remaining UI real-browser E2E sweep (#1786, #1790, #1794, #1795, 
     await seedMessage("bob", channelId, postRecoveryText)
     await expect(page.getByTestId(tid.messageScroller)).toContainText(postRecoveryText, { timeout: 20_000 })
   })
+
+  test("Alook Docs: Bot uploads Markdown Doc, human reads editorial view (0 cover fetches, 0 iframe), edits with Tiptap, resolves 409 ETag conflict, shares public SSR page, and verifies mobile layout", async ({ caseActors, caseResources, browser }) => {
+    test.setTimeout(180_000)
+    const actors = await caseActors(["alice"])
+    const { seedServer, seedChannel } = actors.seed
+    const { headersFor, jsonRequest, pairMachine, createBot, joinBotToServer } = await prepareCase(actors, caseResources)
+
+    const suffix = Date.now().toString(36)
+    const serverName = `DocsSrv ${suffix}`
+    const serverId = await seedServer("alice", serverName)
+    const channelId = await seedChannel("alice", serverId, "docs-review")
+    const { servers } = await jsonRequest<{ servers: Array<{ id: string; name: string; discriminator: string }> }>(
+      "alice",
+      "/api/community/servers",
+    )
+    const server = servers.find((candidate) => candidate.id === serverId)
+    expect(server).toBeTruthy()
+    const channelRef = `/${server!.name}#${server!.discriminator}/docs-review`
+
+    const { credential, machineId } = await pairMachine()
+    const onlineMachine = connectMachine(credential, caseResources, {
+      machineId,
+      headers: headersFor("alice"),
+    })
+    await onlineMachine.opened
+    const botId = await createBot(machineId, `DocsBot ${suffix}`)
+    const runnerKey = await enrollBot(credential, botId)
+    await joinBotToServer(runnerKey, botId, serverId)
+
+    const initialMarkdown = [
+      "# Editorial Launch Spec",
+      "",
+      "Plain Markdown stored directly in R2 with atomic ETag locking.",
+      "",
+      "> [!NOTE]",
+      "> Zero Durable Objects and zero Tiptap bundle on Read mode.",
+      "",
+      "## Architecture",
+      "",
+      "```bash",
+      "alook page upload --file spec.md",
+      "```",
+      "",
+      "## Performance Budget",
+      "",
+      "| Mode | Target |",
+      "| --- | --- |",
+      "| Read | < 500ms |",
+      "| Edit | Lazy Tiptap |",
+      "",
+      "## Rollout",
+      "",
+      "- [x] Direct R2 storage",
+      "- [ ] V2 diff drawer",
+      "",
+    ].join("\n")
+
+    const form = new FormData()
+    form.append("file", new Blob([initialMarkdown], { type: "text/markdown" }), "spec.md")
+    const uploadRes = await fetch(`${WEB_URL}/api/community/channels/resolve/attachments`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${runnerKey}`, Origin: WEB_URL },
+      body: form,
+    })
+    expect(uploadRes.status).toBeLessThan(300)
+    const uploaded = (await uploadRes.json()) as { id: string }
+
+    const createRes = await fetch(`${WEB_URL}/api/community/pages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${runnerKey}`,
+        "Content-Type": "application/json",
+        Origin: WEB_URL,
+      },
+      body: JSON.stringify({
+        archiveAttachmentId: uploaded.id,
+        type: "docs",
+        title: "Editorial Launch Spec",
+      }),
+    })
+    expect(createRes.status).toBe(201)
+    const createdDoc = (await createRes.json()) as { id: string; type: string; title: string; excerpt?: string }
+    expect(createdDoc.type).toBe("docs")
+    expect(createdDoc.excerpt).toContain("Plain Markdown stored directly in R2")
+
+    const sendRes = await fetch(`${WEB_URL}/api/community/channels/resolve/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${runnerKey}`,
+        "Content-Type": "application/json",
+        Origin: WEB_URL,
+      },
+      body: JSON.stringify({
+        channel: channelRef,
+        content: { text: "Please review this editorial doc." },
+        attachments: [],
+        page: { id: createdDoc.id },
+        seenUpToSeq: 0,
+        nonce: `docs-e2e:${crypto.randomUUID()}`,
+      }),
+    })
+    expect(sendRes.status).toBe(200)
+
+    const { page } = await actors.asUser("alice")
+    const coverRequests: string[] = []
+    page.on("request", (req) => {
+      if (req.url().includes(`/api/community/pages/${createdDoc.id}/cover`)) {
+        coverRequests.push(req.url())
+      }
+    })
+
+    await page.setViewportSize(DESKTOP_VIEWPORT)
+    await gotoAfterUserWsAuth(page, `/c/channels/${serverId}/${channelId}`)
+    await ignoreNextDevToolsPointerCapture(page)
+
+    const card = page.getByTestId(tid.openArtifactCard(createdDoc.id))
+    await expect(card).toBeVisible({ timeout: 20_000 })
+    await expect(card.getByTestId(tid.docCardExcerpt)).toContainText("Plain Markdown stored directly in R2")
+    expect(coverRequests).toEqual([])
+
+    // Hover prefetch + open in Read mode (zero iframe, zero Tiptap editor mounted)
+    await card.hover()
+    await page.waitForTimeout(120)
+    await card.click()
+
+    const reader = page.getByTestId(tid.docReader)
+    await expect(reader).toBeVisible({ timeout: 15_000 })
+    await expect(reader).toContainText("Zero Durable Objects and zero Tiptap bundle on Read mode.")
+    await expect(page.getByTestId(tid.openArtifactFrame)).toHaveCount(0)
+    await expect(page.getByTestId(tid.docEditor)).toHaveCount(0)
+    await expect(page.getByTestId(tid.docTocTrigger)).toBeVisible()
+
+    // Click Edit -> lazy Tiptap mounts on the same paper geometry -> save -> verify persistence across reload
+    await page.getByTestId(tid.docEditButton).click()
+    const titleInput = page.getByTestId(tid.docTitleInput)
+    await expect(titleInput).toBeVisible({ timeout: 15_000 })
+    await titleInput.fill("Editorial Launch Spec v2")
+    const proseMirror = page.getByTestId(tid.docEditor).locator(".ProseMirror")
+    await proseMirror.click()
+    await page.keyboard.press("Meta+End").catch(() => undefined)
+    await page.keyboard.type("\nHuman edited line in Tiptap.")
+    await page.getByTestId(tid.docSaveButton).click()
+
+    await expect(page.getByTestId(tid.docReader)).toContainText("Editorial Launch Spec v2", { timeout: 15_000 })
+    await expect(page.getByTestId(tid.docReader)).toContainText("Human edited line in Tiptap.")
+
+    // Reload and verify persisted Markdown from R2
+    await page.reload()
+    await expect(page.getByTestId(tid.openArtifactCard(createdDoc.id))).toBeVisible({ timeout: 20_000 })
+    await page.getByTestId(tid.openArtifactCard(createdDoc.id)).click()
+    await expect(page.getByTestId(tid.docReader)).toContainText("Editorial Launch Spec v2", { timeout: 15_000 })
+
+    // ETag conflict recovery: enter Edit while Bot updates Doc concurrently
+    await page.getByTestId(tid.docEditButton).click()
+    await expect(page.getByTestId(tid.docTitleInput)).toBeVisible({ timeout: 15_000 })
+    const botReadRes = await fetch(`${WEB_URL}/api/community/pages/${createdDoc.id}/doc`, {
+      headers: { Authorization: `Bearer ${runnerKey}`, Origin: WEB_URL },
+    })
+    expect(botReadRes.status).toBe(200)
+    const botRead = (await botReadRes.json()) as { etag: string }
+    const botWriteRes = await fetch(`${WEB_URL}/api/community/pages/${createdDoc.id}/doc`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${runnerKey}`,
+        "Content-Type": "application/json",
+        Origin: WEB_URL,
+      },
+      body: JSON.stringify({
+        title: "Bot Concurrent Revision",
+        markdown: "# Bot Concurrent Revision\n\nUpdated by bot while human edited.\n",
+        ifMatch: botRead.etag,
+      }),
+    })
+    expect(botWriteRes.status).toBe(200)
+
+    await page.getByTestId(tid.docTitleInput).fill("Human Wins After Conflict")
+    await page.getByTestId(tid.docSaveButton).click()
+    const conflictBanner = page.getByTestId(tid.docConflictBanner)
+    await expect(conflictBanner).toBeVisible({ timeout: 15_000 })
+    await conflictBanner.getByRole("button", { name: "Overwrite with mine" }).click()
+    await expect(page.getByTestId(tid.docReader)).toContainText("Human Wins After Conflict", { timeout: 15_000 })
+
+    // Public Share -> zero-hydration editorial SSR -> disable share -> 404 unavailable
+    await page.getByTestId(tid.openArtifactShareTrigger).click()
+    const shareSwitch = page.getByTestId(tid.openArtifactShareSwitch)
+    await expect(shareSwitch).toBeVisible({ timeout: 10_000 })
+    await shareSwitch.click()
+    const shareUrlEl = page.getByTestId(tid.openArtifactShareUrl)
+    await expect(shareUrlEl).toBeVisible({ timeout: 10_000 })
+    const shareUrl = (await shareUrlEl.textContent())?.trim() ?? ""
+    expect(shareUrl).toContain("/p/")
+
+    const publicContext = await browser.newContext({ viewport: DESKTOP_VIEWPORT })
+    try {
+      const publicPage = await publicContext.newPage()
+      const publicRes = await publicPage.goto(shareUrl, { waitUntil: "domcontentloaded" })
+      expect(publicRes?.status()).toBe(200)
+      await expect(publicPage.getByTestId(tid.publicDocArticle)).toContainText("Human Wins After Conflict")
+      await expect(publicPage.locator("iframe")).toHaveCount(0)
+
+      // Turn off sharing -> verify 404 unavailable
+      await shareSwitch.click()
+      await expect(shareUrlEl).toBeHidden({ timeout: 10_000 })
+      const revokedRes = await publicPage.goto(shareUrl, { waitUntil: "domcontentloaded" })
+      expect(revokedRes?.status()).toBe(404)
+      await expect(publicPage.getByTestId(tid.publicPageUnavailable)).toBeVisible()
+    } finally {
+      await publicContext.close()
+    }
+
+    // Close share popover and verify Mobile 390x844 layout & touch target
+    await page.keyboard.press("Escape")
+    await page.setViewportSize(MOBILE_VIEWPORT)
+    await expect(page.getByTestId(tid.docReader)).toBeVisible()
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(overflow).toBeLessThanOrEqual(1)
+    const editBox = await page.getByTestId(tid.docEditButton).boundingBox()
+    expect(editBox?.height ?? 0).toBeGreaterThanOrEqual(44)
+  })
 })

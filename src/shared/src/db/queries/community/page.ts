@@ -165,6 +165,34 @@ export async function getPageByPublicShareToken(db: Database, token: string) {
   return row ?? null;
 }
 
+export async function listReadablePageChannels(db: Database, id: string, readerId: string) {
+  return db.select({
+    channelId: communityMessage.channelId,
+    channelType: communityChannel.type,
+  })
+    .from(communityMessagePage)
+    .innerJoin(communityMessage, eq(communityMessage.id, communityMessagePage.messageId))
+    .innerJoin(communityChannel, eq(communityChannel.id, communityMessage.channelId))
+    .where(and(
+      eq(communityMessagePage.pageId, id),
+      activeActor(db, readerId),
+      messageChannelReadableSql(db, readerId, channelColumns),
+    ))
+    .limit(20);
+}
+
+export async function updatePageTitle(db: Database, id: string, title: string) {
+  const [row] = await db.update(communityPage)
+    .set({ title })
+    .where(and(eq(communityPage.id, id), eq(communityPage.type, "docs")))
+    .returning({
+      id: communityPage.id,
+      title: communityPage.title,
+      publicShareToken: communityPage.publicShareToken,
+    });
+  return row ?? null;
+}
+
 export async function setPagePublicShareToken(db: Database, id: string, ownerUserId: string, token: string | null) {
   const [row] = await db.update(communityPage)
     .set({

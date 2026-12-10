@@ -312,6 +312,48 @@ export function setLocalPageCoverCapturerForTesting(fn: LocalPageCoverCapturer |
   localPageCoverCapturerOverride = fn;
 }
 
+async function uploadDocFile(api: ServerApi, agent: string, filePath: string, options: { title?: string } = {}) {
+  const { readFile } = await import("node:fs/promises");
+  const { basename } = await import("node:path");
+  const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
+  const bytes = new Uint8Array(await readFile(filePath));
+  if (bytes.byteLength === 0) {
+    throw new CliError("page upload: Markdown file is empty");
+  }
+  if (bytes.byteLength > ALOOK_DOC_MAX_BYTES) {
+    throw new CliError("page upload: Markdown file exceeds 512 KiB limit");
+  }
+  const filename = basename(filePath).toLowerCase().endsWith(".md") ? basename(filePath) : `${basename(filePath)}.md`;
+  const uploaded = await api.attachmentUpload({
+    agentId: agent,
+    file: { data: bytes, filename, contentType: "text/markdown" },
+  });
+  const title = options.title?.trim() || undefined;
+  return withTransientMutationRetry(() => api.pageCreate({
+    archiveAttachmentId: uploaded.id,
+    type: "docs",
+    ...(title ? { title } : {}),
+  }));
+}
+
+async function readMarkdownInput(opts: { file?: string; stdin?: boolean }, stdin: CliInputStream, commandName: string): Promise<string> {
+  const { ALOOK_DOC_MAX_BYTES } = await import("@alook/shared");
+  const filePath = typeof opts.file === "string" && opts.file.trim().length > 0 ? opts.file : undefined;
+  const stdinSelected = Boolean(opts.stdin);
+  if (Boolean(filePath) === stdinSelected) {
+    throw new CliError(`${commandName}: pass exactly one of --file <path.md> or --stdin`);
+  }
+  const value = await readLiteralInput({
+    command: commandName,
+    stdinSelected,
+    stdin,
+    filePath,
+    fileOption: "--file",
+    maxBytes: ALOOK_DOC_MAX_BYTES,
+  });
+  return value ?? "";
+}
+
 async function uploadPageDirectory(api: ServerApi, agent: string, directory: string, options: { coverFile?: string; title?: string } = {}) {
   const { preparePageDirectory } = await import("./page-directory.js");
   const prepared = await preparePageDirectory(directory);
@@ -1000,7 +1042,7 @@ function buildProgram(stdin: CliInputStream): Command {
     .option("--reply <msg_ref|seq>", 'reply to a message in --target by msg_ref (e.g. "/demo#1234/general#37")')
     .action(jsonAction((opts) => cmdMessageSend(opts, stdin)));
 
-  const pageCommand = silentCommand(program, "page", "preview, upload, list, or delete static HTML Alook Pages");
+  const pageCommand = silentCommand(program, "page", "preview, upload, read, write, list, or delete Alook Pages and Markdown Docs");
 
   silentCommand(pageCommand, "preview", "render a local static HTML Page directory (requiring root index.html) at 16:10, save a screenshot to --out, and automatically shut down the temporary browser and local server")
     .requiredOption("--dir <directory>", "local static HTML directory containing index.html")
@@ -1012,15 +1054,71 @@ function buildProgram(stdin: CliInputStream): Command {
       printEnvelope({ success: await writeLocalPagePreviewFile(String(this.opts().dir), String(outPath)) });
     });
 
-  silentCommand(pageCommand, "upload", "validate and auto-zip a local static HTML directory (requires root index.html; optional .artifact.json; auto-excludes .git, node_modules, .DS_Store, _agent; rejects symlinks; limits: 16 MiB compressed, 32 MiB unpacked, 2,000 files), capture its 16:10 cover locally before upload (or use --cover), and return its reusable Page id")
-    .requiredOption("--dir <directory>", "directory containing root index.html and static assets")
-    .option("--title <title>", "optional display title (defaults to index.html <title> or .artifact.json title)")
-    .option("--cover <image>", "optional 16:10 cover image override (PNG, JPEG or WebP, max 2 MiB); auto-rendered locally before upload when omitted")
+  silentCommand(pageCommand, "upload", "upload either a local static HTML directory (--dir; requires root index.html; limits: 16 MiB compressed, 32 MiB unpacked, 2,000 files; auto-captures 16:10 cover or uses --cover) or a plain UTF-8 Markdown Doc (--file <doc.md>, max 512 KiB, no cover needed), and return its reusable Page id")
+    .option("--dir <directory>", "directory containing root index.html and static assets")
+    .option("--file <path>", "UTF-8 Markdown file (.md, max 512 KiB) to create an Alook Doc")
+    .option("--title <title>", "optional display title (defaults to Markdown H1 / filename, or index.html <title>)")
+    .option("--cover <image>", "optional 16:10 cover image override for --dir HTML Pages (PNG, JPEG or WebP, max 2 MiB)")
     .action(async function (this: Command) {
+      const opts = this.opts();
+      const dir = opts.dir ? String(opts.dir) : undefined;
+      const file = opts.file ? String(opts.file) : undefined;
+      if (Boolean(dir) === Boolean(file)) {
+        throw new CliError("page upload: pass exactly one of --dir <directory> or --file <doc.md>");
+      }
+      if (file) {
+        if (opts.cover) throw new CliError("page upload: --cover is only supported for --dir HTML Pages");
+        printEnvelope({
+          success: await uploadDocFile(getApi(), agentId(program.opts()), file, {
+            title: opts.title as string | undefined,
+          }),
+        });
+        return;
+      }
       printEnvelope({
-        success: await uploadPageDirectory(getApi(), agentId(program.opts()), String(this.opts().dir), {
-          coverFile: this.opts().cover as string | undefined,
-          title: this.opts().title as string | undefined,
+        success: await uploadPageDirectory(getApi(), agentId(program.opts()), dir!, {
+          coverFile: opts.cover as string | undefined,
+          title: opts.title as string | undefined,
+        }),
+      });
+    });
+
+  silentCommand(pageCommand, "read", "read a Markdown Doc's current content and ETag by Page id")
+    .option("--id <id>", "required Doc Page id")
+    .action(async function (this: Command) {
+      const id = this.opts().id;
+      if (!id) throw new CliError("page read: --id is required");
+      const api = getApi();
+      if (!api.pageDocRead) throw new CliError("page read: not supported by current API client");
+      printEnvelope({ success: await api.pageDocRead({ id: String(id) }) });
+    });
+
+  silentCommand(pageCommand, "write", "update a Markdown Doc with ETag optimistic locking (--if-match)")
+    .option("--id <id>", "required Doc Page id")
+    .option("--if-match <etag>", "required current ETag from page read (prevents overwriting concurrent edits)")
+    .option("--file <path>", "UTF-8 Markdown file to write (mutually exclusive with --stdin)")
+    .option("--stdin", "read UTF-8 Markdown content from non-TTY stdin (mutually exclusive with --file)")
+    .option("--title <title>", "optional updated display title")
+    .action(async function (this: Command) {
+      const opts = this.opts();
+      const id = opts.id ? String(opts.id) : "";
+      const ifMatch = opts.ifMatch ? String(opts.ifMatch).trim() : "";
+      if (!id) throw new CliError("page write: --id is required");
+      if (!ifMatch) throw new CliError("page write: --if-match <etag> is required");
+      const api = getApi();
+      if (!api.pageDocWrite) throw new CliError("page write: not supported by current API client");
+      const markdown = await readMarkdownInput(
+        { file: opts.file as string | undefined, stdin: Boolean(opts.stdin) },
+        stdin,
+        "page write",
+      );
+      const title = opts.title ? String(opts.title).trim() : undefined;
+      printEnvelope({
+        success: await api.pageDocWrite({
+          id,
+          markdown,
+          ifMatch,
+          ...(title ? { title } : {}),
         }),
       });
     });

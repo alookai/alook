@@ -505,4 +505,101 @@ describe("OpenArtifactSheet", () => {
       delete (window as Window & { __TAURI__?: unknown }).__TAURI__
     }
   })
+
+  it("opens Markdown Docs directly in editorial Read mode (zero iframe), consumes hover prefetch, enters Edit mode, and recovers from 409 ETag conflicts", async () => {
+    const sampleDoc = {
+      kind: "alook_page" as const,
+      id: "pg_doc_launch",
+      type: "docs",
+      title: "Launch Architecture",
+      excerpt: "Zero Durable Objects.",
+    }
+    const apiSpy = vi.spyOn(apiClient, "apiFetch").mockResolvedValueOnce({
+      id: sampleDoc.id,
+      type: "docs",
+      title: "Launch Architecture",
+      markdown: "# Launch Architecture\n\n> [!NOTE]\n> Fast direct R2 read.\n\n## One\n\n## Two\n\n## Three",
+      etag: "etag_v1",
+      updatedAt: "2026-12-10T12:00:00.000Z",
+      canEdit: true,
+      canManageShare: true,
+    })
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: "Doc was modified by another writer",
+            code: "DOC_ETAG_CONFLICT",
+            current: {
+              title: "Remote Title",
+              markdown: "# Remote Title\n\nBot updated this.",
+              etag: "etag_v2",
+              updatedAt: "2026-12-10T12:01:00.000Z",
+            },
+          }),
+          { status: 409, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: sampleDoc.id,
+            type: "docs",
+            title: "Edited Title",
+            markdown: "# Launch Architecture\n\n> [!NOTE]\n> Fast direct R2 read.\n\n## One\n\n## Two\n\n## Three",
+            etag: "etag_v3",
+            updatedAt: "2026-12-10T12:02:00.000Z",
+            canEdit: true,
+            canManageShare: true,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+    vi.stubGlobal("fetch", fetchMock)
+
+    try {
+      const view = renderCommunity(
+        <>
+          <MessageOpenArtifactCard page={sampleDoc} />
+          <OpenArtifactSheet page={sampleDoc} open={false} onOpenChange={vi.fn()} />
+        </>,
+      )
+
+      fireEvent.pointerEnter(screen.getByTestId(tid.openArtifactCard(sampleDoc.id)))
+      await waitFor(() => {
+        expect(apiSpy).toHaveBeenCalledTimes(1)
+      })
+
+      view.rerender(
+        <>
+          <MessageOpenArtifactCard page={sampleDoc} />
+          <OpenArtifactSheet page={sampleDoc} open onOpenChange={vi.fn()} />
+        </>,
+      )
+
+      const reader = await waitFor(() => screen.getByTestId(tid.docReader))
+      expect(reader.textContent).toContain("Fast direct R2 read.")
+      expect(screen.queryByTestId(tid.openArtifactFrame)).toBeNull()
+      expect(screen.queryByTestId(tid.docEditor)).toBeNull()
+      expect(screen.getByTestId(tid.docTocTrigger)).not.toBeNull()
+      expect(apiSpy).toHaveBeenCalledTimes(1)
+
+      fireEvent.click(screen.getByTestId(tid.docEditButton))
+      const titleInput = await waitFor(() => screen.getByTestId(tid.docTitleInput) as HTMLInputElement)
+      fireEvent.change(titleInput, { target: { value: "Edited Title" } })
+
+      fireEvent.click(screen.getByTestId(tid.docSaveButton))
+      const banner = await waitFor(() => screen.getByTestId(tid.docConflictBanner))
+      expect(banner.textContent).toContain("changed on the server")
+
+      fireEvent.click(screen.getByRole("button", { name: "Overwrite with mine" }))
+      await waitFor(() => {
+        expect(screen.getByTestId(tid.docReader).textContent).toContain("Edited Title")
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

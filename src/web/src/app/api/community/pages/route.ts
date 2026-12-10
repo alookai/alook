@@ -4,10 +4,11 @@ import { queries, readBoundedJsonRequest } from "@alook/shared"
 import { withAuth } from "@/lib/middleware/auth-policy"
 import { communityActorPolicy, requireBot } from "@/lib/middleware/community-actor"
 import { getPrimaryDb } from "@/lib/db"
-import { registerPageArchive } from "@/lib/community/server/page-publish.server"
+import { registerDocAttachment, registerPageArchive } from "@/lib/community/server/page-publish.server"
 
 const bodySchema = z.strictObject({
   archiveAttachmentId: z.string().min(1).max(128),
+  type: z.enum(["page", "docs"]).optional(),
   title: z.string().trim().min(1).max(256).optional(),
 })
 
@@ -17,8 +18,9 @@ export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
   const raw = await readBoundedJsonRequest(req, 2048)
   const body = bodySchema.safeParse(raw.ok ? raw.value : null)
   if (!body.success) return NextResponse.json({ error: "Invalid Page archive" }, { status: 400 })
+  const register = body.data.type === "docs" ? registerDocAttachment : registerPageArchive
   const result = body.data.title !== undefined
-    ? await registerPageArchive(
+    ? await register(
         getPrimaryDb(ctx.env.DB),
         ctx.env,
         actor.bot.ownerUserId,
@@ -26,13 +28,17 @@ export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
         body.data.archiveAttachmentId,
         body.data.title,
       )
-    : await registerPageArchive(
+    : await register(
         getPrimaryDb(ctx.env.DB),
         ctx.env,
         actor.bot.ownerUserId,
         actor.bot.userId,
         body.data.archiveAttachmentId,
       )
+  const responseHeaders: Record<string, string> = { "Cache-Control": "private, no-store" }
+  if (result.ok && "etag" in result && result.etag) {
+    responseHeaders.ETag = `"${result.etag}"`
+  }
   return NextResponse.json(
     result.ok
       ? result.page
@@ -43,7 +49,7 @@ export const POST = withAuth(communityActorPolicy(), async (req, ctx) => {
           ...("limit" in result && result.limit !== undefined ? { limit: result.limit } : {}),
           ...("ownedCount" in result && result.ownedCount !== undefined ? { ownedCount: result.ownedCount } : {}),
         },
-    { status: result.ok ? 201 : result.status, headers: { "Cache-Control": "private, no-store" } },
+    { status: result.ok ? 201 : result.status, headers: responseHeaders },
   )
 })
 

@@ -14,9 +14,11 @@ import {
   getReadablePage,
   getReadableResource,
   listOwnedPages,
+  listReadablePageChannels,
   pageBindingStatement,
   publicShareTokenHash,
   setPagePublicShareToken,
+  updatePageTitle,
 } from "../../src/db/queries/community/page";
 
 describe("Page ownership, bindings, and public share", () => {
@@ -285,5 +287,30 @@ describe("Page ownership, bindings, and public share", () => {
     let houseOverflow: unknown;
     try { await createForBot("house-65"); } catch (error) { houseOverflow = error; }
     expect(isPageEntitlementLimitError(houseOverflow)).toBe(true);
+  });
+
+  it("lists readable channels for a Doc and updates only docs titles with indexed plans", async () => {
+    const docArchive = await createAttachment(store.db, {
+      uploaderId: "bot", r2Key: "attachments/doc-1.md", filename: "spec.md", contentType: "text/markdown", size: 64,
+    });
+    await createPage(store.db, {
+      id: "doc-1", artifactId: "doc_1", archiveAttachmentId: docArchive.id, ownerUserId: "owner", botId: "bot", type: "docs", title: "Original", createdAt: "now",
+    });
+    await resource("html-1");
+    await pageBindingStatement(store.db, binding("doc-1", "public-message"));
+    await pageBindingStatement(store.db, binding("doc-1", "dm-message"));
+
+    reads = [];
+    const readerChannels = await listReadablePageChannels(store.db, "doc-1", "reader");
+    expect(readerChannels).toEqual(expect.arrayContaining([
+      { channelId: "public", channelType: "text" },
+      { channelId: "dm", channelType: "dm" },
+    ]));
+    expect(await listReadablePageChannels(store.db, "doc-1", "outsider")).toEqual([]);
+    expect(await updatePageTitle(store.db, "doc-1", "Renamed Spec")).toEqual({
+      id: "doc-1", title: "Renamed Spec", publicShareToken: null,
+    });
+    expect(await updatePageTitle(store.db, "html-1", "Ignored")).toBeNull();
+    for (const query of reads) assertNoBusinessTableScans(store.sqlite, query);
   });
 });

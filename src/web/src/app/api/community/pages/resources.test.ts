@@ -1,12 +1,15 @@
 import { beforeEach, expect, it, vi } from "vitest"
 import { NextRequest, NextResponse } from "next/server"
-const mocks = vi.hoisted(() => ({ actor: { kind: "bot", userId: "creator", ownerUserId: "owner" }, list: vi.fn(), own: vi.fn(), remove: vi.fn(), register: vi.fn(), fetch: vi.fn(), coverDelete: vi.fn(), coverHead: vi.fn(), env: { DB: {}, ALOOK_PAGE_ORIGIN: "https://pages.invalid", ALOOK_PAGE_SERVICE_KEY: "test-secret-at-least-32-characters", ALOOK_PAGE_HOST: {}, COMMUNITY_MEDIA: {} } }))
+const mocks = vi.hoisted(() => ({ actor: { kind: "bot", userId: "creator", ownerUserId: "owner" }, list: vi.fn(), own: vi.fn(), remove: vi.fn(), register: vi.fn(), registerDoc: vi.fn(), fetch: vi.fn(), coverDelete: vi.fn(), coverHead: vi.fn(), env: { DB: {}, ALOOK_PAGE_ORIGIN: "https://pages.invalid", ALOOK_PAGE_SERVICE_KEY: "test-secret-at-least-32-characters", ALOOK_PAGE_HOST: {}, COMMUNITY_MEDIA: {} } }))
 vi.mock("@/lib/db", () => ({ getPrimaryDb: () => ({}) }))
 vi.mock("@/lib/middleware/community-actor", () => ({
   communityActorPolicy: () => ({ resolve: async () => ({ context: { actor: mocks.actor, env: mocks.env } }) }),
   requireBot: (actor: { kind: string }) => actor.kind === "bot" ? { ok: true, bot: mocks.actor } : { ok: false, response: NextResponse.json({ error: "forbidden" }, { status: 403 }) },
 }))
-vi.mock("@/lib/community/server/page-publish.server", () => ({ registerPageArchive: (...args: unknown[]) => mocks.register(...args) }))
+vi.mock("@/lib/community/server/page-publish.server", () => ({
+  registerPageArchive: (...args: unknown[]) => mocks.register(...args),
+  registerDocAttachment: (...args: unknown[]) => mocks.registerDoc(...args),
+}))
 vi.mock("@alook/shared", async () => { const actual = await vi.importActual<typeof import("@alook/shared")>("@alook/shared"); return { ...actual, queries: { ...actual.queries, communityPage: { listOwnedPages: (...args: unknown[]) => mocks.list(...args), getOwnedPage: (...args: unknown[]) => mocks.own(...args), deleteOwnedPage: (...args: unknown[]) => mocks.remove(...args) } } } })
 import { GET, POST } from "./route"
 import { DELETE } from "./[id]/route"
@@ -79,4 +82,38 @@ it("cleans concurrent cover writes after database removal and allows owner-scope
  expect((await DELETE(request(), context)).status).toBe(200)
  mocks.coverHead.mockResolvedValue({ customMetadata: { ownerId: "other" } }); mocks.coverDelete.mockClear()
  expect((await DELETE(request(), context)).status).toBe(404); expect(mocks.coverDelete).not.toHaveBeenCalled()
+})
+
+it("registers and deletes Markdown Docs directly via R2 without contacting ALOOK_PAGE_HOST", async () => {
+  mocks.registerDoc.mockResolvedValueOnce({
+    ok: true,
+    page: { kind: "alook_page", id: "page_doc_1", type: "docs", title: "Spec", excerpt: "Summary" },
+    etag: "doc_etag_1",
+  })
+  const postRes = await POST(
+    new NextRequest(request().url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ archiveAttachmentId: "md-att", type: "docs", title: "Spec" }),
+    }),
+    context,
+  )
+  expect(postRes.status).toBe(201)
+  expect(postRes.headers.get("ETag")).toBe('"doc_etag_1"')
+  expect(mocks.registerDoc).toHaveBeenCalledWith({}, mocks.env, "owner", "creator", "md-att", "Spec")
+
+  mocks.env.ALOOK_PAGE_HOST = undefined as never
+  mocks.own.mockResolvedValueOnce({
+    id: "page_doc_1",
+    artifactId: "doc_1",
+    type: "docs",
+    ownerUserId: "owner",
+    botId: "creator",
+    publicShareToken: null,
+  })
+  const delRes = await DELETE(request(), { params: Promise.resolve({ id: "page_doc_1" }) })
+  expect(delRes.status).toBe(200)
+  expect(mocks.fetch).not.toHaveBeenCalled()
+  expect(mocks.coverDelete).toHaveBeenCalledWith("docs/page_doc_1/content.md")
+  expect(mocks.remove).toHaveBeenCalledWith({}, "page_doc_1", "owner")
 })
