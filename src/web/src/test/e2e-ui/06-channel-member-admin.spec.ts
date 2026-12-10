@@ -432,11 +432,11 @@ test.describe("channel & member admin", () => {
 
     // 4. Alice clicks "Allow posting" from Bob's context menu -> Bob moves to Can post tab and unlocks live via WS!
     const grantResPromise = alicePage.waitForResponse((res) =>
-      new URL(res.url()).pathname === `/api/community/channels/${announcementsId}/posters`
-      && res.request().method() === "POST",
+      new URL(res.url()).pathname === `/api/community/channels/${announcementsId}/permissions/${bobId}`
+      && res.request().method() === "PUT",
     )
     await alicePage.getByTestId(tid.memberPosterToggleMenuItem(bobId)).click()
-    expect((await grantResPromise).status()).toBe(201)
+    expect((await grantResPromise).status()).toBe(200)
     await expect(alicePage.getByTestId(tid.memberListTabCanPost)).toContainText("2", { timeout: 15_000 })
     await expect(alicePage.getByTestId(tid.memberListTabReadOnly)).toContainText("1")
     await alicePage.getByTestId(tid.memberListTabCanPost).click()
@@ -466,7 +466,7 @@ test.describe("channel & member admin", () => {
     await alicePage.getByTestId(tid.memberRow(bobId)).click({ button: "right" })
     await expect(alicePage.getByTestId(tid.memberPosterToggleMenuItem(bobId))).toContainText("Set to read-only")
     const revokeResPromise = alicePage.waitForResponse((res) =>
-      new URL(res.url()).pathname === `/api/community/channels/${announcementsId}/posters/${bobId}`
+      new URL(res.url()).pathname === `/api/community/channels/${announcementsId}/permissions/${bobId}`
       && res.request().method() === "DELETE",
     )
     await alicePage.getByTestId(tid.memberPosterToggleMenuItem(bobId)).click()

@@ -101,7 +101,7 @@ export function CreateChannelDialog({
         </>
       )}
     >
-        <div className="space-y-4 px-5 pb-5 pt-2">
+        <div className="min-w-0 space-y-4 px-5 pb-5 pt-2">
           {/* Channel name = hero: large inline title input, glyph in front. */}
           <div>
             <div className="flex items-center gap-2">
@@ -151,7 +151,7 @@ export function CreateChannelDialog({
                 <Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <div className="min-w-0">
                   <div className="text-sm font-medium text-foreground">Read-only</div>
-                  <div className="truncate text-xs text-muted-foreground">
+                  <div className="text-xs leading-snug text-muted-foreground">
                     Only admins and allowed posters can post
                   </div>
                 </div>
@@ -171,7 +171,7 @@ export function CreateChannelDialog({
                   <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <div className="min-w-0">
                     <div id="channel-bot-permission-label" className="text-sm font-medium text-foreground">Bot permissions</div>
-                    <div className="truncate text-xs text-muted-foreground">
+                    <div className="text-xs leading-snug text-muted-foreground">
                       {selectedBotPermissionOption.desc}
                     </div>
                   </div>
