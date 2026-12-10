@@ -37,7 +37,7 @@ import { DecisionCard } from "@/components/community/messages/decision-card"
 import { OpenArtifactCard } from "@/components/community/messages/media/open-artifact-card"
 import { ScheduleBotDot, ScheduleRecurrenceBadge, ScheduleRunStatusBadge } from "@/components/community/schedule/schedule-status"
 import { InboxInlineReply } from "@/components/community/shell/inbox/inbox-inline-reply"
-import { ProfileCard } from "@/components/community/social/profile-card"
+import { ProfileCard, type ProfileFriendAction } from "@/components/community/social/profile-card"
 import { profileBannerBackground, profileBannerPattern } from "@/lib/avatar/profile-banner"
 import { LANDING_HUMAN_AVATARS } from "@/components/home/landing-human-avatars"
 import type { CommunityProfile } from "@/lib/community/models/people"
@@ -144,7 +144,15 @@ const BANNER_SPECIMENS = ["gus", "Madox", "Jarvis", "Devin", "Claudette", "Cecil
 
 function AvatarStudio() {
   const [open, setOpen] = useState("gus")
+  const [relationship, setRelationship] = useState<"friend" | "none" | "outgoing" | "incoming">("friend")
   const person = PEOPLE.find((p) => p.id === open) ?? PEOPLE[0]
+  const friendAction: ProfileFriendAction | null = relationship === "friend"
+    ? null
+    : relationship === "none"
+      ? { status: "none" }
+      : relationship === "outgoing"
+        ? { status: "outgoing", friendshipId: "bv-req-out" }
+        : { status: "incoming", friendshipId: "bv-req-in" }
   return (
     <CommunityPreviewProfileOwner profiles={PREVIEW_PROFILES}>
       <div className={s.avatarStudio}>
@@ -163,6 +171,19 @@ function AvatarStudio() {
             ))}
           </div>
           <p className={s.hint}>Presence is a dot cut out of the avatar. Click to open the real profile card.</p>
+          <p className={s.panelLabel}>Relationship action</p>
+          <div className={s.row} style={{ gap: 8 }}>
+            {([
+              ["friend", "Friend (DM)"],
+              ["none", "Not friends"],
+              ["outgoing", "Request sent"],
+              ["incoming", "Incoming request"],
+            ] as const).map(([key, label]) => (
+              <Button key={key} size="sm" variant={relationship === key ? "default" : "outline"} onClick={() => setRelationship(key)}>
+                {label}
+              </Button>
+            ))}
+          </div>
           <p className={s.panelLabel}>Profile banners · comic print</p>
           <div className={s.bannerSwatches}>
             {BANNER_SPECIMENS.map((seed) => (
@@ -175,8 +196,21 @@ function AvatarStudio() {
           <p className={s.hint}>Each person draws ink bands, a sunburst or Ben-Day dots, with their own inks, angle and proportions.</p>
         </Card>
         <div className={s.profileStage}>
-          <div key={person.id} className={s.profileIn}>
-            <ProfileCard embedded canMessage onMessage={() => undefined} data={{ name: person.name, userId: person.id, avatar: person.avatar, contextLabel: person.bot ? undefined : "Member", identity: person.bot ? { kind: "bot", runtime: person.runtime, ownerProfile: { id: "gus", handle: "Gus#1813" }, ownedByViewer: false } : { kind: "human" }, about: person.about, mutual: 0, presence: person.presence }} x={0} y={0} bp="desktop" onClose={() => undefined} initialStatusText={person.status || undefined} />
+          <div key={`${person.id}:${relationship}`} className={s.profileIn}>
+            <ProfileCard
+              embedded
+              canMessage={relationship === "friend"}
+              onMessage={() => undefined}
+              friendAction={friendAction}
+              onAddFriend={() => setRelationship("outgoing")}
+              onAcceptFriend={() => setRelationship("friend")}
+              data={{ name: person.name, userId: person.id, avatar: person.avatar, contextLabel: person.bot ? undefined : "Member", identity: person.bot ? { kind: "bot", runtime: person.runtime, ownerProfile: { id: "gus", handle: "Gus#1813" }, ownedByViewer: false } : { kind: "human" }, about: person.about, mutual: 0, presence: person.presence }}
+              x={0}
+              y={0}
+              bp="desktop"
+              onClose={() => undefined}
+              initialStatusText={person.status || undefined}
+            />
           </div>
         </div>
       </div>

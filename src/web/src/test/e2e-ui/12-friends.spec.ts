@@ -62,4 +62,56 @@ test.describe("friends", () => {
     expect(commits).not.toContain("/c/me")
     expect(commits.at(-1)).toBe(rememberedDmPath)
   })
+
+  test("adds and accepts a non-friend server member directly from their profile card", async ({ caseActors }) => {
+    const actors = await caseActors(["alice", "bob"])
+    const { asUser, userName } = actors
+    const { seedChannel, seedJoinServer, seedMessage, seedServer } = actors.seed
+
+    const serverId = await seedServer("alice", `Team Up ${Date.now()}`)
+    const channelId = await seedChannel("alice", serverId, "team-up")
+    await seedJoinServer("alice", "bob", serverId)
+    await seedMessage("bob", channelId, "Looking for a hackathon squad!")
+    await seedMessage("alice", channelId, "Count me in!")
+
+    const alice = await asUser("alice")
+    await alice.page.goto(`/c/channels/${serverId}/${channelId}`)
+    const bobMsg = alice.page.locator("[data-msg-id]").filter({ hasText: "Looking for a hackathon squad!" }).first()
+    await expect(bobMsg).toBeVisible({ timeout: 20_000 })
+
+    const aliceCard = alice.page.getByTestId(tid.profileCard)
+    await bobMsg.getByRole("button", { name: userName("bob"), exact: true }).first().click()
+    await expect(aliceCard).toBeVisible({ timeout: 10_000 })
+
+    const addBtn = aliceCard.getByTestId(tid.profileAddFriend)
+    await expect(addBtn).toBeVisible({ timeout: 10_000 })
+    await expect(addBtn).toHaveText(/Add friend/)
+    await addBtn.click()
+
+    const sentBtn = aliceCard.getByTestId(tid.profileFriendRequestSent)
+    await expect(sentBtn).toBeVisible({ timeout: 10_000 })
+    await expect(sentBtn).toBeDisabled()
+
+    const bob = await asUser("bob")
+    await bob.page.goto(`/c/channels/${serverId}/${channelId}`)
+    const aliceMsg = bob.page.locator("[data-msg-id]").filter({ hasText: "Count me in!" }).first()
+    await expect(aliceMsg).toBeVisible({ timeout: 20_000 })
+
+    const bobCard = bob.page.getByTestId(tid.profileCard)
+    await aliceMsg.getByRole("button", { name: userName("alice"), exact: true }).first().click()
+    await expect(bobCard).toBeVisible({ timeout: 10_000 })
+
+    const acceptBtn = bobCard.getByTestId(tid.profileAcceptFriend)
+    await expect(acceptBtn).toBeVisible({ timeout: 10_000 })
+    await expect(acceptBtn).toHaveText(/Accept friend request/)
+    await acceptBtn.click()
+
+    const openDmBtn = bobCard.getByRole("button", { name: "Open DM" })
+    await expect(openDmBtn).toBeVisible({ timeout: 10_000 })
+    await expect(acceptBtn).toHaveCount(0)
+
+    await openDmBtn.click()
+    await expect.poll(() => new URL(bob.page.url()).pathname).toMatch(/^\/c\/me\/[^/]+$/)
+    await expect(bob.page.getByTestId(tid.composerInput)).toBeVisible({ timeout: 20_000 })
+  })
 })

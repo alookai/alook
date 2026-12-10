@@ -89,6 +89,9 @@ export function ShellFrameOverlays({
             onClose={controller.closeProfile}
             onMessage={controller.profileMessage}
             canMessage={controller.canMessage}
+            friendAction={controller.friendAction}
+            onAddFriend={controller.addProfileFriend}
+            onAcceptFriend={controller.acceptProfileFriend}
             isSelf={!!profile.data.userId && profile.data.userId === currentUser.id}
             onUpdateStatus={controller.updateOwnStatus}
             onOpenOwnerProfile={controller.openOwnerProfile}

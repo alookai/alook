@@ -610,3 +610,64 @@ describe("ProfileCard bio truncation", () => {
     expect(html).toContain(`title="${longBio}"`)
   })
 })
+
+describe("ProfileCard friend action controls", () => {
+  function mountCard(props: Partial<Parameters<typeof ProfileCard>[0]>) {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    return render(createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      createElement(ProfileCard, {
+        embedded: true,
+        data: { name: "Ren", userId: "user_1", avatar: "R", about: "", mutual: 1 },
+        x: 0,
+        y: 0,
+        bp: "desktop",
+        onClose: () => {},
+        ...props,
+      }),
+    ))
+  }
+
+  it("renders Add friend for non-friends and calls onAddFriend with userId", () => {
+    const onAddFriend = vi.fn()
+    const view = mountCard({ friendAction: { status: "none" }, onAddFriend })
+    const btn = view.getByTestId("community-profile-add-friend")
+    expect(btn).toHaveTextContent("Add friend")
+    expect(btn).toBeEnabled()
+    fireEvent.click(btn)
+    expect(onAddFriend).toHaveBeenCalledExactlyOnceWith("user_1")
+  })
+
+  it("disables Add friend while Sending and renders disabled Request sent for outgoing pending", () => {
+    const sending = mountCard({ friendAction: { status: "none", pending: true }, onAddFriend: vi.fn() })
+    expect(sending.getByTestId("community-profile-add-friend")).toHaveTextContent("Sending…")
+    expect(sending.getByTestId("community-profile-add-friend")).toBeDisabled()
+    sending.unmount()
+
+    const sent = mountCard({ friendAction: { status: "outgoing", friendshipId: "fr_1" } })
+    const sentBtn = sent.getByTestId("community-profile-friend-request-sent")
+    expect(sentBtn).toHaveTextContent("Request sent")
+    expect(sentBtn).toBeDisabled()
+  })
+
+  it("renders Accept friend request for incoming pending and calls onAcceptFriend with friendshipId", () => {
+    const onAcceptFriend = vi.fn()
+    const view = mountCard({ friendAction: { status: "incoming", friendshipId: "fr_in_1" }, onAcceptFriend })
+    const btn = view.getByTestId("community-profile-accept-friend")
+    expect(btn).toHaveTextContent("Accept friend request")
+    fireEvent.click(btn)
+    expect(onAcceptFriend).toHaveBeenCalledExactlyOnceWith("fr_in_1")
+  })
+
+  it("hides friend action controls when canMessage or isSelf is true", () => {
+    const friendView = mountCard({ canMessage: true, onMessage: vi.fn(), friendAction: { status: "none" }, onAddFriend: vi.fn() })
+    expect(friendView.queryByTestId("community-profile-add-friend")).toBeNull()
+    friendView.unmount()
+
+    const selfView = mountCard({ isSelf: true, friendAction: { status: "none" }, onAddFriend: vi.fn() })
+    expect(selfView.queryByTestId("community-profile-add-friend")).toBeNull()
+  })
+})
