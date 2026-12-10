@@ -1769,4 +1769,56 @@ describe("daily 05:00-08:00 randomized serial auto-reset", () => {
       { type: "maintain_idle_memory", agentId: first!.id, sessionId: "sess-next-day", reason: "daily" },
     ]);
   });
+
+  it("holds serial daily reset lock while the active bot still has queued or pending maintenance admissions", () => {
+    const dayStart = localMs(2026, 12, 10, 5, 0);
+    const prevNight = localMs(2026, 12, 9, 23, 0);
+    const [first, second] = ["bot-a", "bot-b"]
+      .map((id) => ({ id, slot: dailyResetSlotMs(dayStart, id)! }))
+      .sort((a, b) => a.slot.slotMs - b.slot.slotMs || a.id.localeCompare(b.id));
+
+    let s = createInitialManagerState();
+    for (const id of [first!.id, second!.id]) {
+      s = register(s, id, PERSISTENT_GATED);
+      s = reduceManager(s, { type: "wake", agentId: id, message: { text: "busy" }, nowMs: prevNight }).state;
+      s = reduceManager(s, { type: "backend_session", agentId: id, sessionId: `sess-${id}`, nowMs: prevNight }).state;
+    }
+
+    const tLate = localMs(2026, 12, 10, 7, 50);
+    const firstTick = reduceManager(s, { type: "tick", nowMs: tLate });
+    expect(firstTick.effects).toEqual([
+      { type: "maintain_idle_memory", agentId: first!.id, sessionId: `sess-${first!.id}`, reason: "daily" },
+    ]);
+
+    // Simulate prior turn completing (idleSince stamped >= startedAtMs) while maintenance is still queued in inbox/pendingAdmissions.
+    const withPendingMaintenance: ManagerState = {
+      ...firstTick.state,
+      agents: {
+        ...firstTick.state.agents,
+        [first!.id]: {
+          ...firstTick.state.agents[first!.id]!,
+          status: "running",
+          idleSince: tLate + 1_000,
+          inbox: [{ id: "maint-1", text: "maintenance" }],
+        },
+      },
+    };
+    expect(reduceManager(withPendingMaintenance, { type: "tick", nowMs: tLate + 2_000 }).effects).toEqual([]);
+
+    // Once active work is truly finished (inbox empty, not actively working), serial lock releases for second bot.
+    const trulyIdle: ManagerState = {
+      ...withPendingMaintenance,
+      agents: {
+        ...withPendingMaintenance.agents,
+        [first!.id]: {
+          ...withPendingMaintenance.agents[first!.id]!,
+          inbox: [],
+          execution: { sessionInstanceId: SESSION_INSTANCE, lease: { state: "none", lastTerminal: { turnId: "t1", at: tLate + 1_000 } } },
+        },
+      },
+    };
+    expect(reduceManager(trulyIdle, { type: "tick", nowMs: tLate + 4_000 }).effects).toEqual([
+      { type: "maintain_idle_memory", agentId: second!.id, sessionId: `sess-${second!.id}`, reason: "daily" },
+    ]);
+  });
 });

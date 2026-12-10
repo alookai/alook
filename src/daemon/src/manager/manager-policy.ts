@@ -992,7 +992,12 @@ function onTick(state: ManagerState, nowMs: number): ReduceResult {
       !active
       || active.sessionId === null
       || nowMs - activeDailyReset.startedAtMs >= DAILY_RESET_ACTIVE_TIMEOUT_MS
-      || (nowMs > activeDailyReset.startedAtMs && active.idleSince !== null && active.idleSince >= activeDailyReset.startedAtMs)
+      || (
+        nowMs > activeDailyReset.startedAtMs
+        && active.idleSince !== null
+        && active.idleSince >= activeDailyReset.startedAtMs
+        && !isActivelyWorking(active)
+      )
     ) {
       activeDailyReset = null;
     }
