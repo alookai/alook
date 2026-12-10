@@ -44,6 +44,7 @@ export const SERVER_CAPABILITIES = [
   "server.create_invite",
   "server.revoke_invite",
   "server.manage_member",
+  "server.ban_member",
   "server.view_private_directory",
   "server.onboard",
   "server.transfer_ownership",
@@ -148,6 +149,7 @@ export function evaluateServerCapability(
       if (!isHuman) return false
       return isAdmin || (Boolean(subject.userId) && Boolean(context?.inviteCreatorId) && subject.userId === context?.inviteCreatorId)
     case "server.manage_member":
+    case "server.ban_member":
       if (!isHuman) return false
       if (!context?.targetMember) return isAdmin
       return canManageServerMember({

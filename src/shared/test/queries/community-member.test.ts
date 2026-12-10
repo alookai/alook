@@ -103,10 +103,10 @@ describe("removeMemberAndOwnerBots", () => {
         .mockReturnValueOnce(cleanupStatement)
         .mockReturnValueOnce(emptyFolderStatement)
         .mockReturnValueOnce(botFollowsStatement)
-        .mockReturnValueOnce(targetStatement)
         .mockReturnValueOnce(channelMembershipStatement)
         .mockReturnValueOnce(messageMarkStatement)
-        .mockReturnValueOnce(botsStatement),
+        .mockReturnValueOnce(botsStatement)
+        .mockReturnValueOnce(targetStatement),
       batch: vi.fn().mockResolvedValue([
         [],
         { rowsAffected: 3 },

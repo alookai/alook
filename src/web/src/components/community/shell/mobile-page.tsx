@@ -9,6 +9,8 @@ import { useCommunityRuntime } from "@/stores/community/runtime"
 import { requestNativeBack } from "@/components/ui/native-back-layer"
 import { hasPendingParentReturn } from "./use-community-navigation-controller"
 import { SwipeRoot, SwipePortal, SwipeViewport, SwipePopup } from "@/components/ui/swipe-container"
+import { useThemeScope } from "@/lib/theme/theme-scope"
+import { useThemePackDecorations } from "@/lib/theme/pack-decorations"
 
 export function MobilePage({ children, parentPath, active = true, backgroundVisible = true }: {
   children: ReactNode
@@ -26,6 +28,9 @@ export function MobilePage({ children, parentPath, active = true, backgroundVisi
   const pending = useRef<{ parentPath: string; isCurrent: () => boolean } | null>(null)
   const departed = useRef(false)
   const mobile = breakpoint === "mobile"
+  const themeScope = useThemeScope()
+  const decorations = useThemePackDecorations(themeScope.packId)
+  const MainBackdrop = decorations?.mainBackdrop
   const parentReturnPending = hasPendingParentReturn(navigation)
   const request = useCallback((target: string) => {
     if (!active || !mobile || target !== parentPath) return false
@@ -74,6 +79,15 @@ export function MobilePage({ children, parentPath, active = true, backgroundVisi
             className="flex h-full w-full min-w-0 flex-col bg-background outline-none max-sm:pointer-events-none!">
             <div data-slot="mobile-page-content" className="app-safe-viewport community-mobile-page-content flex min-h-0 min-w-0 flex-1 flex-col max-sm:absolute max-sm:pointer-events-auto">
               {children}
+              {mobile && active && MainBackdrop && (
+                <div
+                  aria-hidden
+                  data-slot="community-main-backdrop"
+                  className="pointer-events-none absolute inset-0 z-20 overflow-hidden sm:hidden"
+                >
+                  <MainBackdrop mode={themeScope.mode} />
+                </div>
+              )}
             </div>
           </SwipePopup>
         </SwipeViewport>

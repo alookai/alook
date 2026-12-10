@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { NextRequest } from "next/server"
 
+const mockGetInviteByToken = vi.fn()
 const mockUseInvite = vi.fn()
+const mockFindBannedUserIdInServer = vi.fn()
 const mockFanOut = vi.fn().mockResolvedValue(undefined)
 
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
@@ -25,7 +27,13 @@ vi.mock("@/lib/middleware/auth", async () => {
 })
 
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
-  communityInvite: { useInvite: (...a: unknown[]) => mockUseInvite(...a) },
+  communityInvite: {
+    getInviteByToken: (...a: unknown[]) => mockGetInviteByToken(...a),
+    useInvite: (...a: unknown[]) => mockUseInvite(...a),
+  },
+  communityBan: {
+    findBannedUserIdInServer: (...a: unknown[]) => mockFindBannedUserIdInServer(...a),
+  },
 }))
 
 async function callPOST(token: string) {
@@ -35,6 +43,10 @@ async function callPOST(token: string) {
 }
 
 beforeEach(() => {
+  mockGetInviteByToken.mockReset()
+  mockGetInviteByToken.mockResolvedValue({ id: "inv_1", serverId: "srv_1", createdBy: "u_owner" })
+  mockFindBannedUserIdInServer.mockReset()
+  mockFindBannedUserIdInServer.mockResolvedValue(null)
   mockUseInvite.mockReset()
   mockFanOut.mockReset()
   mockFanOut.mockResolvedValue(undefined)
@@ -114,6 +126,15 @@ describe("POST /api/community/invites/[token]/join", () => {
     expect(event.member.avatar).toBeNull()
     expect(event.member.avatarVersion).toBe(0)
     expect(event.member.discriminator).toBe("0042")
+  })
+
+  it("returns 403 without calling useInvite when the caller is banned from the server", async () => {
+    mockFindBannedUserIdInServer.mockResolvedValue("u_caller")
+    const res = await callPOST("tok_abc")
+    expect(res.status).toBe(403)
+    expect((await res.json()).error).toBe("You are banned from this server")
+    expect(mockUseInvite).not.toHaveBeenCalled()
+    expect(mockFanOut).not.toHaveBeenCalled()
   })
 
   it("returns 400 for expired/invalid invite (useInvite → null)", async () => {

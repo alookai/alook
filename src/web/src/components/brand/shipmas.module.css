@@ -602,7 +602,8 @@
   background-size: 100% 100%, 28px 28px;
 }
 
-.theme [data-alook="shell-main"] > #community-main-content > header {
+.theme [data-alook="shell-main"] > #community-main-content > header,
+.theme [data-alook="shell-main"] #community-main-content header[role="banner"] {
   border-bottom-color: rgba(242, 184, 75, 0.24);
   background-image: linear-gradient(180deg, rgba(242, 184, 75, 0.05) 0%, transparent 100%);
 }

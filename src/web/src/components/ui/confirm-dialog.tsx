@@ -40,6 +40,7 @@ interface ConfirmDialogProps {
   error?: ReactNode;
   status?: ReactNode;
   showLoadingSpinner?: boolean;
+  children?: ReactNode;
 }
 
 export function ConfirmDialog({
@@ -60,6 +61,7 @@ export function ConfirmDialog({
   error,
   status,
   showLoadingSpinner = false,
+  children,
 }: ConfirmDialogProps) {
   const actionLabel = loading ? (loadingLabel ?? `${confirmLabel}...`) : confirmLabel;
   const spinner = loading && showLoadingSpinner
@@ -74,6 +76,7 @@ export function ConfirmDialog({
             <AlertDialogTitle className="wrap-anywhere">{title}</AlertDialogTitle>
             <AlertDialogDescription className="wrap-anywhere">{description}</AlertDialogDescription>
           </AlertDialogHeader>
+          {children}
           {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
           {status ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
           <AlertDialogFooter>
@@ -103,6 +106,7 @@ export function ConfirmDialog({
           <DialogTitle className="wrap-anywhere">{title}</DialogTitle>
           <DialogDescription className="wrap-anywhere">{description}</DialogDescription>
         </DialogHeader>
+        {children}
         {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         {status ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
         <DialogFooter>

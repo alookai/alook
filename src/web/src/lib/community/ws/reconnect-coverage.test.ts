@@ -115,6 +115,7 @@ const RECONCILED_COMMUNITY_KEY_FACTORIES: Readonly<
   members: () => communityKeys.members("srv_b"),
   presence: () => communityKeys.presence("srv_b"),
   invites: () => communityKeys.invites("srv_b"),
+  bans: () => communityKeys.bans("srv_b"),
   invitableFriends: () => communityKeys.invitableFriends("srv_b"),
   inviteInfo: () => communityKeys.inviteInfo("tok_1"),
   channelMembers: () => communityKeys.channelMembers("ch_focus"),

@@ -94,3 +94,16 @@ export type InviteRow = {
   by: string
   creatorId: string | null
 }
+
+export type ServerBanRow = {
+  userId: string
+  name: string
+  discriminator: string
+  avatar: string
+  avatarVersion: number
+  isBot: boolean
+  reason: string | null
+  bannedBy: string | null
+  bannedByName: string
+  createdAt: string
+}

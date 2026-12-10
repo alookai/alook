@@ -9,6 +9,7 @@ export * as communityServer from "./queries/community/server";
 export * as communityChannel from "./queries/community/channel";
 export * as communityCategory from "./queries/community/category";
 export * as communityMember from "./queries/community/member";
+export * as communityBan from "./queries/community/ban";
 export * as communityMembersResolver from "./queries/community/members-resolver";
 export * as communityThread from "./queries/community/thread";
 export * as communityMessage from "./queries/community/message";

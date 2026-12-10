@@ -11,7 +11,7 @@ import { captureCommunityLiveSnapshotToken,assertCommunityLiveSnapshotTokenCurre
 
 import { useCanonicalProfilesProjection } from "@/lib/community-db/projections"
 import { communityKeys } from "@/lib/query-keys"
-import type { InviteRow } from "@/lib/community/models/people"
+import type { InviteRow, ServerBanRow } from "@/lib/community/models/people"
 import type { InvitesWindow } from "@/lib/community/directory-window-persistence"
 
 class StaleReadError extends Error {
@@ -26,6 +26,34 @@ type InviteResourceRow = Omit<InviteRow, "by">
 export type InvitesResponse = InvitesWindow
 
 const EMPTY_INVITES: readonly InviteRow[] = Object.freeze([])
+const EMPTY_BANS: readonly ServerBanRow[] = Object.freeze([])
+
+export type ServerBansResponse = {
+  serverId: string
+  bans: ServerBanRow[]
+}
+
+export function useServerBans(
+  serverId: string | null,
+  enabled: boolean,
+) {
+  const admitted = !!serverId && enabled
+  const query = useQuery({
+    queryKey: admitted ? communityKeys.bans(serverId!) : communityKeys.bans("__none__"),
+    queryFn: admitted
+      ? ({ signal }) => apiFetch<ServerBansResponse>(`/api/community/servers/${serverId}/bans`, { signal })
+      : (() => Promise.reject(new Error("disabled"))),
+    enabled: admitted,
+    subscribed: admitted,
+    staleTime: 30_000,
+  })
+  return {
+    ...query,
+    bans: admitted ? (query.data?.bans ?? (EMPTY_BANS as ServerBanRow[])) : (EMPTY_BANS as ServerBanRow[]),
+    loading: admitted && query.isLoading && !query.data,
+    failed: admitted && query.isError && !query.data,
+  }
+}
 
 export const invitesQueryFn = (serverId: string) => async (context: QueryFunctionContext): Promise<InvitesResponse> => {
   const original = captureCommunityLiveSnapshotToken(context.client)

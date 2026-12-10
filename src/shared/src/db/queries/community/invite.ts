@@ -1,7 +1,8 @@
-import { and, eq, exists, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, exists, gt, isNull, lt, notExists, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { CommunityResourceProfileSchema } from "../../../community/profile-resource";
 import {
+  communityServerBan,
   communityServerInvite,
   communityServerMember,
 } from "../../community-schema";
@@ -84,7 +85,8 @@ export async function revokeInvite(db: Database, inviteId: string) {
 export async function useInvite(
   db: Database,
   token: string,
-  userId: string
+  userId: string,
+  options?: { ownerUserId?: string },
 ) {
 
   const invites = await db
@@ -128,6 +130,15 @@ export async function useInvite(
   // counter back, preserving the route's "Already a member" branch.
   const memberId = nanoid();
   const joinedAt = now;
+  const ownerUserId = options?.ownerUserId;
+  const banUserPredicate =
+    ownerUserId && ownerUserId !== userId
+      ? or(
+          eq(communityServerBan.userId, userId),
+          eq(communityServerBan.userId, ownerUserId),
+        )
+      : eq(communityServerBan.userId, userId);
+
   const insertMember = db
     .insert(communityServerMember)
     .select(
@@ -144,6 +155,17 @@ export async function useInvite(
         .where(
           and(
             eq(communityServerInvite.id, invite.id),
+            notExists(
+              db
+                .select({ userId: communityServerBan.userId })
+                .from(communityServerBan)
+                .where(
+                  and(
+                    eq(communityServerBan.serverId, communityServerInvite.serverId),
+                    banUserPredicate,
+                  ),
+                ),
+            ),
             or(
               isNull(communityServerInvite.expiresAt),
               gt(communityServerInvite.expiresAt, now),

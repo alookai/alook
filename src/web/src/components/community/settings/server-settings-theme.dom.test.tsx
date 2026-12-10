@@ -20,6 +20,16 @@ vi.mock("@/hooks/community/use-server-panels", () => ({
     isCurrentRead: () => true,
     refetch: vi.fn(),
   }),
+  useServerBans: () => ({
+    bans: [],
+    loading: false,
+    isFetching: false,
+    failed: false,
+    refreshFailed: false,
+    observed: true,
+    isCurrentRead: () => true,
+    refetch: vi.fn(),
+  }),
 }))
 
 vi.mock("@/hooks/community/use-bots", () => ({

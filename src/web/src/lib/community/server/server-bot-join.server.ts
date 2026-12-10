@@ -78,5 +78,20 @@ export async function addOwnedBotToServer(
 ) {
   const bot = await queries.communityBot.getBotOwnedBy(db, input.botId, input.ownerUserId)
   if (!bot) return { ok: false as const, status: 404 as const, error: "bot not found" }
+  const bannedUserId = await queries.communityBan.findBannedUserIdInServer(
+    db,
+    input.serverId,
+    input.botId,
+    input.ownerUserId,
+  )
+  if (bannedUserId) {
+    return {
+      ok: false as const,
+      status: 403 as const,
+      error: bannedUserId === input.ownerUserId
+        ? "You are banned from this server"
+        : "This bot is banned from this server",
+    }
+  }
   return { ok: true as const, ...(await ensureBotServerMember(db, { serverId: input.serverId, bot })) }
 }
