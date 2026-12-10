@@ -177,6 +177,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
 
   let updated
   let preservedAdminBotIds: string[] = []
+  let revokedReadBotIds: string[] = []
   let removedFollows: Array<{ botId: string; channelId: string; serverId: string | null }> = []
   try {
     if (shouldTransitionBotDefault && changes.botDefaultPermission) {
@@ -196,6 +197,7 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
       })
       updated = transition?.channel ?? null
       preservedAdminBotIds = transition?.preservedAdminBotIds ?? []
+      revokedReadBotIds = transition?.revokedReadBotIds ?? []
       removedFollows = transition?.removedFollows ?? []
     } else {
       updated = await queries.communityChannel.updateChannel(db, channelId, changes)
@@ -234,12 +236,16 @@ export const PATCH = withAuth(humanAuthPolicy, async (req: NextRequest, ctx) => 
 
   const isPrivate = await queries.communityChannel.isChannelPrivate(db, channelId)
   if (isPrivate) {
-    await fanOutToChannel(channelId, {
+    const updateEvent = {
       type: WS_EVENTS.CHANNEL_UPDATE,
       serverId: channel.serverId,
       channelId,
       changes: broadcastChanges,
-    })
+    }
+    await fanOutToChannel(channelId, updateEvent)
+    if (revokedReadBotIds.length > 0) {
+      await fanOutToUsers(revokedReadBotIds, updateEvent)
+    }
   } else if (channel.serverId) {
     await fanOutToServerMembers(channel.serverId, {
       type: WS_EVENTS.CHANNEL_UPDATE,

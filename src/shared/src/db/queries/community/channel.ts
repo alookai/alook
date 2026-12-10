@@ -2329,6 +2329,7 @@ export async function listChannelPosters(
       image: user.image,
       avatarVersion: user.avatarVersion,
       isBot: user.isBot,
+      ownerUserId: user.ownerUserId,
       role: communityServerMember.role,
     })
     .from(communityChannelMember)
@@ -2366,6 +2367,7 @@ export async function listChannelPermissionOverrides(
       image: user.image,
       avatarVersion: user.avatarVersion,
       isBot: user.isBot,
+      ownerUserId: user.ownerUserId,
       role: communityServerMember.role,
     })
     .from(communityChannelMember)
@@ -2712,6 +2714,7 @@ export async function transitionChannelBotDefaultPermission(
     return {
       channel: updated,
       preservedAdminBotIds: [] as string[],
+      revokedReadBotIds: [] as string[],
       removedFollows: [] as Array<{ botId: string; channelId: string; serverId: string | null }>,
     };
   }
@@ -2765,10 +2768,7 @@ export async function transitionChannelBotDefaultPermission(
   for (const bot of serverBots) {
     if (privateAudience && !privateAudience.has(bot.botUserId)) continue;
     const existing = overrideByUser.get(bot.botUserId);
-    if (existing) {
-      if (existing !== "poster") droppedBotIds.push(bot.botUserId);
-      continue;
-    }
+    if (existing) continue;
     if (tighteningFromWrite && canManageServer(bot.ownerRole)) {
       preservedAdminBotIds.push(bot.botUserId);
     } else {
@@ -2801,6 +2801,7 @@ export async function transitionChannelBotDefaultPermission(
     await db.batch(inserts as any);
   }
 
+  const revokedReadBotIds = params.nextPermission === "none" ? [...droppedBotIds] : [];
   const removedFollows = droppedBotIds.length > 0
     ? await cleanupDroppedPermissionState(db, params.channelId, droppedBotIds, {
         clearFollows: true,
@@ -2809,5 +2810,5 @@ export async function transitionChannelBotDefaultPermission(
       })
     : [];
 
-  return { channel: updated, preservedAdminBotIds, removedFollows };
+  return { channel: updated, preservedAdminBotIds, revokedReadBotIds, removedFollows };
 }

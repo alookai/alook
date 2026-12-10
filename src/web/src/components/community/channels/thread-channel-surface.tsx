@@ -182,7 +182,7 @@ export function ThreadChannelSurface({
   })
   const displayName = channelName
   const routeActive = useConversationActivity()
-  const canWrite = !isReadOnly || canPost
+  const canWrite = canPost
   const inputActive = routeActive && feed.navigationBlocked === false && canWrite
   const compactActions = !!splitActions && !layoutPending
   const followingBots = useConversationFollowingBots(channelId, {

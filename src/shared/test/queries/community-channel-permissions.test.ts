@@ -144,6 +144,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
         actorUserId: "u_admin",
       });
       expect(tightened?.preservedAdminBotIds).toEqual(["b_admin"]);
+      expect(tightened?.revokedReadBotIds).toEqual(["b_member"]);
       expect(tightened?.removedFollows.map((f) => `${f.botId}:${f.channelId}`).sort()).toEqual([
         `b_member:${chText.id}`,
         `b_member:${chTextThread.id}`,
@@ -199,9 +200,9 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
         { id: chText.id, serverId: "srv", creatorId: "u_owner", postingPolicy: "everyone", botDefaultPermission: "none" },
         false,
       );
-      expect(textState.overrides.map((o) => `${o.userId}:${o.permission}`).sort()).toEqual([
-        "b_admin:write",
-        "b_peer:read",
+      expect(textState.overrides.map((o) => `${o.userId}:${o.permission}:${o.ownerUserId}`).sort()).toEqual([
+        "b_admin:write:u_admin",
+        "b_peer:read:u_member",
       ]);
       expect(textState.readOnlyUserIds).toEqual(["b_peer"]);
       expect(textState.noAccessUserIds).toEqual(["b_member"]);
@@ -234,6 +235,7 @@ describe("unified channel permissions — real migrated SQLite across all 6 chan
         creatorId: "u_owner",
       });
       expect(privTightened?.preservedAdminBotIds).toEqual([]);
+      expect([...(privTightened?.revokedReadBotIds ?? [])].sort()).toEqual(["b_admin", "b_member"]);
 
       // Mutually exclusive override replacement: b_peer read -> write -> none -> reset to default (none).
       const promoted = await channelQueries.setChannelPermissionOverride(db, {

@@ -105,6 +105,7 @@ function applyOptimisticPermission(
   input: {
     userId: string
     permission: ChannelPermission | null
+    resolvedPermission?: ChannelPermission
     member?: {
       name: string
       discriminator: string
@@ -131,7 +132,7 @@ function applyOptimisticPermission(
       addedAt: new Date().toISOString(),
     })
   }
-  const effectivePermission = resolveChannelPermission(
+  const effectivePermission = input.resolvedPermission ?? resolveChannelPermission(
     { postingPolicy: previous.postingPolicy, botDefaultPermission: previous.botDefaultPermission },
     {
       userId: input.userId,
@@ -228,7 +229,13 @@ function useResetChannelPermission(channelId: string | null) {
       }
     }) => {
       if (!channelId) throw new Error("missing channel id")
-      return apiFetch<{ ok: true; channelId: string; userId: string; permission: null }>(
+      return apiFetch<{
+        ok: true
+        channelId: string
+        userId: string
+        permission: null
+        resultingPermission: ChannelPermission
+      }>(
         `/api/community/channels/${channelId}/permissions/${encodeURIComponent(input.userId)}`,
         { method: "DELETE" },
       )
@@ -249,6 +256,22 @@ function useResetChannelPermission(channelId: string | null) {
         )
       }
       return { previous }
+    },
+    onSuccess: (data, input) => {
+      if (!channelId) return
+      const key = communityKeys.channelPermissions(channelId)
+      const current = queryClient.getQueryData<ChannelPermissionsResponse>(key)
+      if (current) {
+        queryClient.setQueryData<ChannelPermissionsResponse>(
+          key,
+          applyOptimisticPermission(current, {
+            userId: input.userId,
+            permission: null,
+            resolvedPermission: data.resultingPermission,
+            member: input.member,
+          }),
+        )
+      }
     },
     onError: (_err, _input, context) => {
       if (channelId && context?.previous) {

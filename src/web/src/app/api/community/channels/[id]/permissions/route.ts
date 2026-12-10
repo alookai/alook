@@ -44,7 +44,7 @@ export const GET = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) => {
       avatar: canonicalUserImage(row.userId, row.image, row.avatarVersion ?? 0) ?? "",
       avatarVersion: row.avatarVersion ?? 0,
       role: row.role,
-      kind: row.isBot ? ("bot" as const) : ("human" as const),
+      kind: row.isBot && row.ownerUserId === ctx.userId ? ("bot" as const) : ("human" as const),
       addedBy: row.addedBy,
       addedAt: row.addedAt,
     })),

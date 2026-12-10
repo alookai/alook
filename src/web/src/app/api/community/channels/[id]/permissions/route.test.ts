@@ -111,11 +111,25 @@ describe("GET /api/community/channels/[id]/permissions and PUT/DELETE /[userId]"
           avatarVersion: 0,
           role: "member",
           isBot: true,
+          ownerUserId: "u_admin",
+          addedBy: "u_admin",
+          addedAt: "2026-10-02T00:00:00.000Z",
+        },
+        {
+          userId: "b_own",
+          permission: "read",
+          name: "OwnBot",
+          discriminator: "0002",
+          image: null,
+          avatarVersion: 0,
+          role: "member",
+          isBot: true,
+          ownerUserId: "u_member",
           addedBy: "u_admin",
           addedAt: "2026-10-02T00:00:00.000Z",
         },
       ],
-      readOnlyUserIds: [],
+      readOnlyUserIds: ["b_own"],
       noAccessUserIds: ["b_member"],
     })
 
@@ -131,10 +145,15 @@ describe("GET /api/community/channels/[id]/permissions and PUT/DELETE /[userId]"
         expect.objectContaining({
           userId: "b_admin",
           permission: "write",
+          kind: "human",
+        }),
+        expect.objectContaining({
+          userId: "b_own",
+          permission: "read",
           kind: "bot",
         }),
       ],
-      readOnlyUserIds: [],
+      readOnlyUserIds: ["b_own"],
       noAccessUserIds: ["b_member"],
     })
   })
@@ -220,6 +239,13 @@ describe("GET /api/community/channels/[id]/permissions and PUT/DELETE /[userId]"
       { params: Promise.resolve({ id: "ch_anchor", userId: "b_member" }) },
     )
     expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      ok: true,
+      channelId: "ch_anchor",
+      userId: "b_member",
+      permission: null,
+      resultingPermission: "none",
+    })
     expect(mockFanOutToServerMembers).toHaveBeenCalledWith("srv_1", {
       type: WS_EVENTS.CHANNEL_PERMISSION_CHANGE,
       serverId: "srv_1",

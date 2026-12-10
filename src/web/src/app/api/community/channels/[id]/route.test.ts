@@ -16,6 +16,7 @@ const mockGetChannelType = vi.fn()
 const mockIsChannelPrivate = vi.fn(() => false)
 const mockGetCategory = vi.fn()
 const mockUpdateChannel = vi.fn()
+const mockTransitionChannelBotDefaultPermission = vi.fn()
 const mockDeleteChannelWithMedia = vi.fn()
 const mockGetPrivateChannelAudienceUserIds = vi.fn(() => [] as string[])
 const mockFanOutToServerMembers = vi.fn()
@@ -28,7 +29,7 @@ const mockScheduleMediaCleanup = vi.fn()
 vi.mock("@/lib/db", () => ({ getDb: vi.fn(() => ({})), getPrimaryDb: vi.fn(() => ({})) }))
 
 vi.mock("@alook/shared", async () => (await import("@/test/api-route-harness")).mockSharedQueries({
-  communityChannel: { resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a), getChannel: (...a: unknown[]) => mockGetChannel(...a), getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), getChannelType: (...a: unknown[]) => mockGetChannelType(...a), isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a), updateChannel: (...a: unknown[]) => mockUpdateChannel(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },
+  communityChannel: { resolveChannelAccessContext: (...a: unknown[]) => mockResolveChannelAccessContext(...a), getChannel: (...a: unknown[]) => mockGetChannel(...a), getChannelForMember: (...a: unknown[]) => mockGetChannelForMember(...a), getChannelType: (...a: unknown[]) => mockGetChannelType(...a), isChannelPrivate: (...a: unknown[]) => mockIsChannelPrivate(...a), updateChannel: (...a: unknown[]) => mockUpdateChannel(...a), transitionChannelBotDefaultPermission: (...a: unknown[]) => mockTransitionChannelBotDefaultPermission(...a), getPrivateChannelAudienceUserIds: (...a: unknown[]) => mockGetPrivateChannelAudienceUserIds(...a) },
   communityCategory: { getCategory: (...a: unknown[]) => mockGetCategory(...a) },
   communityDeleteMedia: { deleteChannelWithMedia: (...a: unknown[]) => mockDeleteChannelWithMedia(...a) },
 }))
@@ -360,6 +361,41 @@ describe("DELETE /channels/[id]", () => {
       channelId: "c1",
       serverId: "s1",
     })
+  })
+
+  it("private-channel PATCH botDefaultPermission='none' also fans out CHANNEL_UPDATE to revokedReadBotIds", async () => {
+    mockResolveChannelAccessContext.mockResolvedValue(
+      accessCtx({ role: "admin", canManage: true, isPrivate: true, anchorCategoryId: "catP" }),
+    )
+    mockIsChannelPrivate.mockResolvedValue(true)
+    mockTransitionChannelBotDefaultPermission.mockResolvedValue({
+      channel: {
+        ...channelResourceFixture({ id: "c1", serverId: "s1", categoryId: "catP" }),
+        botDefaultPermission: "none",
+      },
+      preservedAdminBotIds: [],
+      revokedReadBotIds: ["b_member"],
+      removedFollows: [],
+    })
+    const res = await PATCH(
+      new NextRequest("http://localhost/api/community/channels/c1", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ botDefaultPermission: "none" }),
+      }),
+      ctx,
+    )
+    expect(res.status).toBe(200)
+    expect(mockFanOutToChannel).toHaveBeenCalledWith("c1", expect.objectContaining({
+      type: "community:channel.update",
+      channelId: "c1",
+      changes: { botDefaultPermission: "none" },
+    }))
+    expect(mockFanOutToUsers).toHaveBeenCalledWith(["b_member"], expect.objectContaining({
+      type: "community:channel.update",
+      channelId: "c1",
+      changes: { botDefaultPermission: "none" },
+    }))
   })
 
   it("private-channel delete fans out to the resolved audience only", async () => {

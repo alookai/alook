@@ -216,5 +216,5 @@ export const DELETE = withAuth(humanAuthPolicy, async (_req: NextRequest, ctx) =
     }
   }
 
-  return writeJSON({ ok: true, channelId: channel.id, userId: targetUserId, permission: null })
+  return writeJSON({ ok: true, channelId: channel.id, userId: targetUserId, permission: null, resultingPermission })
 })

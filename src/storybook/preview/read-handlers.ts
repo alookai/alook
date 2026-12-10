@@ -45,6 +45,19 @@ export const readHandlers = [
     return result ? communityJson(result) : undefined
   }),
   http.get("*/api/community/channels/:channelId/following-bots", () => communityJson({ bots: [] })),
+  http.get("*/api/community/channels/:channelId/permissions", ({ params }) => {
+    const channel = fixtureChannel(String(params.channelId))
+    if (!channel) return
+    const anchor = channel.parentChannelId ? (fixtureChannel(channel.parentChannelId) ?? channel) : channel
+    return communityJson({
+      channelId: anchor.id,
+      postingPolicy: anchor.postingPolicy ?? "everyone",
+      botDefaultPermission: anchor.botDefaultPermission ?? "write",
+      overrides: [],
+      readOnlyUserIds: [],
+      noAccessUserIds: [],
+    })
+  }),
   http.get("*/api/community/servers/:serverId/following-bots", () => communityJson({ channels: {} })),
   http.get("*/api/community/users/me/dms/following-bots", () => communityJson({ channels: {} })),
   http.get("*/api/community/channels/:channelId/messages/tags", ({ params }) => fixtureChannel(String(params.channelId)) ? communityJson({ tags: [] }) : undefined),

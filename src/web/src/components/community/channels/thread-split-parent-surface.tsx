@@ -2,7 +2,7 @@
 
 import { useConversationActivity } from "@/contexts/view-activity"
 import { useLayoutEffect, useMemo, useState, type ComponentProps } from "react"
-import { canManageServer, isForum, USE_SERVER_DEFAULT, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
+import { canManageServer, isForum, USE_SERVER_DEFAULT, type ChannelBotDefaultPermission, type ChannelPostingPolicy, type NotifLevel } from "@alook/shared"
 import { toastApiError } from "@/lib/api/client"
 import type { NavigationChannel } from "@/lib/community/models/navigation"
 import type { ServerDetail } from "@/hooks/community/use-servers"
@@ -96,21 +96,30 @@ export function ThreadSplitParentSurface({
   }
 
   const effectivePostingPolicy: ChannelPostingPolicy = channel.postingPolicy ?? "everyone"
+  const effectiveBotDefaultPermission: ChannelBotDefaultPermission = channel.botDefaultPermission ?? "write"
   const {
     isReadOnlyChannel,
     canPost: canPostInChannel,
     canManagePosters,
     allowedPosterCount,
+    noAccessUserIds,
     readOnlyPosters,
   } = useReadOnlyChannelPosters({
     anchorChannelId: channel.id,
     postingPolicy: effectivePostingPolicy,
+    botDefaultPermission: effectiveBotDefaultPermission,
     isChildChannel: false,
     isPrivate: members.isPrivate,
     viewerUserId: viewer.id,
     viewerRole: members.myRole,
     enabled: active && metadata.canRead,
   })
+  const composerMembers = useMemo(
+    () => (noAccessUserIds.size === 0
+      ? members.composerMembers
+      : members.composerMembers.filter((member) => !noAccessUserIds.has(member.userId))),
+    [members.composerMembers, noAccessUserIds],
+  )
   const resolvedMemberPanelProps = useMemo(
     () => (readOnlyPosters ? { ...members.memberPanelProps, readOnlyPosters } : members.memberPanelProps),
     [members.memberPanelProps, readOnlyPosters],
@@ -148,7 +157,7 @@ export function ThreadSplitParentSurface({
           notificationLevel={notificationLevel}
           inheritedNotificationLevel={inheritedNotificationLevel}
           onSetNotificationLevel={setNotificationLevel}
-          composerMembers={members.composerMembers}
+          composerMembers={composerMembers}
           composerMentionCandidates={members.composerMentionCandidates}
           memberPanelProps={resolvedMemberPanelProps}
           manageMembersDialog={members.manageMembersDialog}
