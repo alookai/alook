@@ -620,7 +620,9 @@ async function resolveAgentDeliverableChannelsByPolicy(
         })
         .from(communityChannel)
         .where(inArray(communityChannel.id, jsonTextSet(db, uniqueVisibleIds))),
-      opts.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, botUserId),
+      opts.settings
+        ? Promise.resolve(opts.settings)
+        : loadUserNotificationSettingLookup(db, botUserId, { includeServerDefaults: true }),
     ]);
     const narrowIds = typeRows
       .filter((r) => reachIsParticipantSet(r.type))
@@ -644,7 +646,9 @@ async function resolveAgentDeliverableChannelsByPolicy(
 
   const [anchorScope, settings] = await Promise.all([
     opts?.anchorScope ? Promise.resolve(opts.anchorScope) : listAccessVisibleAnchorScopeForUser(db, botUserId),
-    opts?.settings ? Promise.resolve(opts.settings) : loadUserNotificationSettingLookup(db, botUserId),
+    opts?.settings
+      ? Promise.resolve(opts.settings)
+      : loadUserNotificationSettingLookup(db, botUserId, { includeServerDefaults: true }),
   ]);
   if (anchorScope.anchorChannelIds.length === 0) return { allIds: [], mentionsIds: [] };
 
@@ -827,7 +831,7 @@ export async function hasDeliverableUnreadForAgentScope(
       .from(communityChannel)
       .where(eq(communityChannel.id, channelId))
       .limit(1),
-    loadUserNotificationSettingLookup(db, botUserId),
+    loadUserNotificationSettingLookup(db, botUserId, { includeServerDefaults: true }),
   ]);
   const channel = typeRows[0];
   if (!channel) return false;

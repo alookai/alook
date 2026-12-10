@@ -49,12 +49,12 @@ const DEFAULT_NOTIFICATION_OPTIONS: ReadonlyArray<{
   {
     value: "all",
     label: "All messages",
-    hint: "Notify members for every new message unless they change their own setting.",
+    hint: "Notify members and wake bots for every new message unless overridden.",
   },
   {
     value: "mentions",
     label: "Only @mentions",
-    hint: "Only notify members when someone mentions @them or replies, unless they change it.",
+    hint: "Only notify members and wake bots when someone mentions @them or replies, unless overridden.",
   },
 ]
 
@@ -233,14 +233,14 @@ export function ServerSettingsTrust({
         <TabsContent value="notifications" className="space-y-6 outline-none">
           <section className="space-y-3">
             <div className="space-y-1">
-              <h3 className="text-sm font-medium text-foreground">Default notifications for members</h3>
+              <h3 className="text-sm font-medium text-foreground">Default notifications for members and bots</h3>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                Sets the starting alert level for everyone in {serverName || "this server"} who has not picked a personal preference yet.
+                Sets the starting alert and bot wake level for everyone in {serverName || "this server"} who has not set an override yet.
               </p>
             </div>
             <RadioGroup
               value={defaultNotificationLevel}
-              aria-label="Default notifications for members"
+              aria-label="Default notifications for members and bots"
               onValueChange={(value) => {
                 if (value === "all" || value === "mentions") {
                   onUpdatePolicies?.({ defaultNotificationLevel: value })
@@ -270,7 +270,7 @@ export function ServerSettingsTrust({
 
           <Card size="sm" className="bg-muted/35">
             <CardContent className="text-xs leading-relaxed text-muted-foreground">
-              Members can override this anytime under Server Settings → Notifications. Bots keep their own wake rules and are not changed by this default.
+              Applies to both members and bots without a personal override. When set to Only @mentions, bots only receive messages and wake up when @mentioned or replied to. Override anytime under Server Settings → Notifications.
             </CardContent>
           </Card>
         </TabsContent>

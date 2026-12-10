@@ -92,7 +92,10 @@ import { GET as getChannel, PATCH as patchChannel } from "@/app/api/community/ch
 import { POST as addChannelMember } from "@/app/api/community/channels/[id]/members/route"
 import { DELETE as removeChannelMember } from "@/app/api/community/channels/[id]/members/[userId]/route"
 import { POST as postMessage } from "@/app/api/community/channels/[id]/messages/route"
+import { GET as getNotifications } from "@/app/api/community/users/me/notifications/route"
 import { PUT as putServerNotif, DELETE as deleteServerNotif } from "@/app/api/community/users/me/notifications/server/[id]/route"
+import { PUT as putChannelNotif, DELETE as deleteChannelNotif } from "@/app/api/community/users/me/notifications/channel/[id]/route"
+import { DELETE as deleteOwnerBotServerNotif } from "@/app/api/community/bots/[id]/notifications/server/[scopeId]/route"
 import { requireMessageSurfaceAccess } from "@/lib/community/server/permissions.server"
 import { authorizeReaction } from "@/lib/community/server/reaction-access.server"
 
@@ -544,7 +547,7 @@ describe("server permissions system contract matrix (real SQLite)", () => {
     expect(leaveNotice?.content).toContain("Removed OwnedBot")
   })
 
-  it("resolves server defaultNotificationLevel for humans only, supports clearing personal override, and advances revisions for unconfigured humans", async () => {
+  it("resolves server defaultNotificationLevel for humans and bots, supports clearing overrides via UI and bot CLI routes, and advances revisions for unconfigured humans only", async () => {
     // u_member sets an explicit personal server override ("all"); u_botowner has none; b_owned is a bot.
     asHuman("u_member")
     expect(
@@ -565,7 +568,7 @@ describe("server permissions system contract matrix (real SQLite)", () => {
     const deliveries = state.broadcastDeliveries.mock.calls[0]?.[0] as Array<{ userId: string }>
     expect(deliveries.map((d) => d.userId).sort()).toEqual(["u_admin", "u_botowner", "u_owner"])
 
-    // SQL eligibility check: u_botowner -> mentions, u_member -> all (override), b_owned -> all (bot unaffected).
+    // SQL eligibility check: u_botowner -> mentions, u_member -> all (override), b_owned -> mentions (server default).
     const sqlState = await queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers(
       fixture.db,
       ["u_botowner", "u_member", "b_owned"],
@@ -573,21 +576,90 @@ describe("server permissions system contract matrix (real SQLite)", () => {
     )
     expect(sqlState.get("u_botowner")?.currentLevel).toBe("mentions")
     expect(sqlState.get("u_member")?.currentLevel).toBe("all")
-    expect(sqlState.get("b_owned")?.currentLevel).toBe("all")
+    expect(sqlState.get("b_owned")?.currentLevel).toBe("mentions")
 
-    // Lookup helper with includeServerDefaults=true matches SQL.
-    const humanLookup = await queries.communityNotificationEligibility.loadUserNotificationSettingLookup(
-      fixture.db,
-      "u_botowner",
-      { includeServerDefaults: true },
+    // Lookup helper with includeServerDefaults=true matches SQL for both humans and bots.
+    for (const userId of ["u_botowner", "b_owned"]) {
+      const lookup = await queries.communityNotificationEligibility.loadUserNotificationSettingLookup(
+        fixture.db,
+        userId,
+        { includeServerDefaults: true },
+      )
+      expect(
+        queries.communityNotificationEligibility.resolveEffectiveNotificationLevel(lookup, {
+          id: "ch_pub",
+          serverId: "s1",
+          parentChannelId: null,
+        }),
+      ).toBe("mentions")
+    }
+
+    // Bot inspects and mutates its own server & channel notification settings via ref-resolved routes.
+    asBot("b_owned")
+    const botInspect = await getNotifications(
+      new NextRequest("http://local/api/community/users/me/notifications?ref=%2Falook%235620"),
     )
-    expect(
-      queries.communityNotificationEligibility.resolveEffectiveNotificationLevel(humanLookup, {
-        id: "ch_pub",
-        serverId: "s1",
-        parentChannelId: null,
-      }),
-    ).toBe("mentions")
+    expect(botInspect.status).toBe(200)
+    expect(await botInspect.json()).toEqual({
+      target: "/alook#5620",
+      scope: "server",
+      override: null,
+      effective: "mentions",
+      serverDefault: "mentions",
+    })
+
+    const botSetServer = await putServerNotif(
+      jsonReq("/api/community/users/me/notifications/server/resolve?server=alook%235620", "PUT", { level: "all" }),
+      { params: { id: "resolve" } } as any,
+    )
+    expect(botSetServer.status).toBe(200)
+    expect(await botSetServer.json()).toEqual({
+      target: "/alook#5620",
+      scope: "server",
+      override: "all",
+      effective: "all",
+      serverDefault: "mentions",
+    })
+
+    const botSetChannel = await putChannelNotif(
+      jsonReq("/api/community/users/me/notifications/channel/resolve?ref=%2Falook%235620%2Fannouncements", "PUT", { level: "nothing" }),
+      { params: { id: "resolve" } } as any,
+    )
+    expect(botSetChannel.status).toBe(200)
+    expect(await botSetChannel.json()).toEqual({
+      target: "/alook#5620/announcements",
+      scope: "channel",
+      override: "nothing",
+      effective: "nothing",
+      serverDefault: "mentions",
+    })
+
+    const botResetChannel = await deleteChannelNotif(
+      jsonReq("/api/community/users/me/notifications/channel/resolve?ref=%2Falook%235620%2Fannouncements", "DELETE"),
+      { params: { id: "resolve" } } as any,
+    )
+    expect(botResetChannel.status).toBe(200)
+    expect(await botResetChannel.json()).toEqual({
+      target: "/alook#5620/announcements",
+      scope: "channel",
+      override: null,
+      effective: "all",
+      serverDefault: "mentions",
+    })
+
+    // Owner clears the bot's server override so the bot inherits server default ("mentions") again.
+    asHuman("u_botowner")
+    const ownerClearBot = await deleteOwnerBotServerNotif(
+      jsonReq("/api/community/bots/b_owned/notifications/server/s1", "DELETE"),
+      { params: { id: "b_owned", scopeId: "s1" } } as any,
+    )
+    expect(ownerClearBot.status).toBe(204)
+    const botAfterOwnerClear = await queries.communityNotificationEligibility.resolveNotificationEligibilityForUsers(
+      fixture.db,
+      ["b_owned"],
+      "m_pub_1",
+    )
+    expect(botAfterOwnerClear.get("b_owned")?.currentLevel).toBe("mentions")
 
     // Clearing u_member's personal override falls back to server default ("mentions").
     asHuman("u_member")

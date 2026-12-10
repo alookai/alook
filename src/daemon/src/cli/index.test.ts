@@ -2142,6 +2142,70 @@ describe("friend list", () => {
   });
 });
 
+describe("setting notification", () => {
+  it("inspects and updates server, channel, thread, and DM notification levels and validates flags", async () => {
+    const getNotificationSetting = vi.fn(async ({ target }: { target: string }) => ({
+      target,
+      scope: "server" as const,
+      override: null,
+      effective: "mentions" as const,
+      serverDefault: "mentions" as const,
+    }));
+    const setNotificationSetting = vi.fn(async ({ target, level }: { target: string; level: "all" | "mentions" | "nothing" | "default" }) => ({
+      target,
+      scope: target.split("/").length > 2 ? ("channel" as const) : ("server" as const),
+      override: level === "default" ? null : level,
+      effective: level === "default" ? ("mentions" as const) : level,
+      serverDefault: "mentions" as const,
+    }));
+    setApiForTesting(stubApi({ getNotificationSetting, setNotificationSetting }));
+
+    await main(["setting", "notification", "--target", "/Studio#0042"]);
+    expect(getNotificationSetting).toHaveBeenCalledWith({ target: "/Studio#0042" });
+    expect(parseEnvelope(cap.lines())).toEqual({
+      success: {
+        target: "/Studio#0042",
+        scope: "server",
+        override: null,
+        effective: "mentions",
+        serverDefault: "mentions",
+      },
+    });
+
+    cap.lines().length = 0;
+    await main(["setting", "notification", "--target", "/Studio#0042/general", "--level", "all"]);
+    expect(setNotificationSetting).toHaveBeenCalledWith({ target: "/Studio#0042/general", level: "all" });
+
+    cap.lines().length = 0;
+    await main(["setting", "notification", "--target", "/Studio#0042/general/#12", "--level", "default"]);
+    expect(setNotificationSetting).toHaveBeenLastCalledWith({ target: "/Studio#0042/general/#12", level: "default" });
+
+    cap.lines().length = 0;
+    await main(["setting", "notification", "--target", "/.dm/Alice#0001", "--level", "mentions"]);
+    expect(setNotificationSetting).toHaveBeenLastCalledWith({ target: "/.dm/Alice#0001", level: "mentions" });
+
+    cap.lines().length = 0;
+    await main(["setting", "notification"]);
+    expect(parseEnvelope(cap.lines()).error).toContain("--target");
+
+    cap.lines().length = 0;
+    await main(["setting", "notification", "--target", "/Studio#0042", "--level", "bogus"]);
+    expect(parseEnvelope(cap.lines()).error).toContain("--level");
+
+    cap.lines().length = 0;
+    await main(["setting", "notification", "--target", "/Studio#0042/general#5", "--level", "all"]);
+    expect(parseEnvelope(cap.lines()).error).toContain("message ref");
+
+    cap.lines().length = 0;
+    await main(["setting", "notification", "--target", "/Studio"]);
+    expect(parseEnvelope(cap.lines()).error).toContain("name#0042");
+
+    cap.lines().length = 0;
+    await main(["setting", "notification", "--target", "/Studio#0042/"]);
+    expect(parseEnvelope(cap.lines()).error).toContain("non-empty channel name");
+  });
+});
+
 describe("setting profile", () => {
   it("rejects an empty command before calling ServerApi", async () => {
     const updateProfile = vi.fn();

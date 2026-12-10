@@ -209,6 +209,39 @@ describe("Bot notification display and actual mutation admission", () => {
     expect(view.getByText("Only affects your personal alerts in Acme. Does not change your bots or other members.")).toBeInTheDocument()
     expect(view.getByRole("button", { name: "Bot B" })).toBeInTheDocument()
   })
+
+  it("exposes Use server default for bots and sends DELETE to clear a bot server override", async () => {
+    const user = setupUser(), { wrapper } = setup()
+    let currentLevel: string | null = "all"
+    api.mockImplementation((path: string, options: { method?: string } = {}) => {
+      if (path.endsWith("/my-preferences")) return Promise.resolve(myPreferencesResponse(["bot-a"]))
+      if (options.method === "DELETE") {
+        currentLevel = null
+        return Promise.resolve(undefined)
+      }
+      return Promise.resolve({ level: currentLevel })
+    })
+
+    const view = render(
+      <SettingsNotifications
+        serverId="server"
+        serverName="Acme"
+        serverDefaultNotificationLevel="mentions"
+      />,
+      { wrapper },
+    )
+    await user.click(await view.findByRole("button", { name: "Bot A" }))
+    const defaultRadio = view.getByRole("radio", { name: /Use server default \(Only @mentions\)/i })
+    await waitFor(() => expect(defaultRadio).not.toHaveAttribute("aria-disabled", "true"))
+    expect(view.getByRole("radio", { name: /Respond to all messages/ })).toHaveAttribute("aria-checked", "true")
+
+    await user.click(defaultRadio)
+    await waitFor(() => expect(api).toHaveBeenCalledWith(
+      "/api/community/bots/bot-a/notifications/server/server",
+      expect.objectContaining({ method: "DELETE", authenticationAccount: "viewer" }),
+    ))
+    await waitFor(() => expect(defaultRadio).toHaveAttribute("aria-checked", "true"))
+  })
 })
 
 describe("SettingsMembers removal confirmation", () => {

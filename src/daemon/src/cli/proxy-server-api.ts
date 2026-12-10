@@ -64,11 +64,13 @@ import type {
   FriendCard,
   UpdateProfileRequest,
   UpdateProfileResult,
+  NotificationSettingCliLevel,
+  NotificationSettingResult,
   LeaveChannelResult,
   LeaveServerResult,
 } from "../server/contract.js";
 import { parseRef } from "../server/contract.js";
-import { formatHandle } from "@alook/shared/lib/discriminator";
+import { formatHandle, parseNameAndTag } from "@alook/shared/lib/discriminator";
 
 export interface ProxyServerApiConfig {
   /** The credential proxy base URL (from `<PREFIX>_PROXY_URL`). */
@@ -446,6 +448,34 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     };
   }
 
+  function callGetNotificationSetting(req: { target: string }): Promise<NotificationSettingResult> {
+    const trimmed = req.target.trim();
+    return requestJson<NotificationSettingResult>(
+      `${communityProxyRoutes.notifications}?ref=${encodeURIComponent(trimmed)}`,
+      "GET",
+      "getNotificationSetting",
+    );
+  }
+
+  function callSetNotificationSetting(req: {
+    target: string;
+    level: NotificationSettingCliLevel;
+  }): Promise<NotificationSettingResult> {
+    const trimmed = req.target.trim();
+    const isServerRef = trimmed.startsWith("/") && !trimmed.slice(1).includes("/") && Boolean(parseNameAndTag(trimmed.slice(1)));
+    const endpoint = isServerRef
+      ? `${communityProxyRoutes.notificationServer(REF_PLACEHOLDER_ID)}?server=${encodeURIComponent(trimmed.slice(1))}`
+      : `${communityProxyRoutes.notificationChannel(REF_PLACEHOLDER_ID)}?ref=${encodeURIComponent(trimmed)}`;
+    return withTransientMutationRetry(() => {
+      if (req.level === "default") {
+        return requestJson<NotificationSettingResult>(endpoint, "DELETE", "setNotificationSetting");
+      }
+      return requestJson<NotificationSettingResult>(endpoint, "PUT", "setNotificationSetting", {
+        level: req.level,
+      });
+    });
+  }
+
   function callInboxSnapshot(): Promise<InboxSnapshot> {
     return requestJson<InboxSnapshot>(communityProxyRoutes.inboxSnapshot, "GET", "inboxSnapshot");
   }
@@ -662,6 +692,8 @@ export function createProxyServerApi(config: ProxyServerApiConfig): ServerApi {
     attachmentUpload: callUpload,
     attachmentDownload: callDownload,
     updateProfile: callUpdateProfile,
+    getNotificationSetting: callGetNotificationSetting,
+    setNotificationSetting: callSetNotificationSetting,
     messagePropertySet: callMessagePropertySet,
     messagePropertyList: callMessagePropertyList,
     messagePropertyRemove: callMessagePropertyRemove,

@@ -232,6 +232,7 @@ function cliCommandsSection(): string {
     "- `schedule list|create|update|delete` — manage the shared household bot schedule and acknowledge triggered runs.",
     "- `page` — preview, upload, list, or delete static HTML Alook Pages (read `@alook-rich-format.md`).",
     "- `setting profile` — update or clear your public bio and avatar.",
+    "- `setting notification` — inspect or update your notification level (`all`|`mentions`|`nothing`|`default`) for a server, channel, thread, or DM.",
     "- `commit` — save a memory-review log to `.commits.jsonl` and reset the session.",
   ].join("\n");
 }

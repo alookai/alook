@@ -77,7 +77,11 @@ export const POST = withAuth(machineAuthPolicy, async (_req, ctx) => {
   const [settingsByBot, botIdsWithAnyMarks, privateInboxResync] = await Promise.all([
     canBatchSettings
       ? withD1Retry(
-          () => queries.communityNotificationEligibility.loadNotificationSettingLookupsForUsers(db, botIds),
+          () => queries.communityNotificationEligibility.loadNotificationSettingLookupsForUsers(
+            db,
+            botIds,
+            { includeServerDefaults: true },
+          ),
           { route: "community/daemon/resync-wakes:notification-settings" },
         )
       : Promise.resolve(null),

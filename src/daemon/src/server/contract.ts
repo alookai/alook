@@ -25,6 +25,8 @@ export type {
   AttachmentDownloadRequest,
   UpdateProfileRequest,
   UpdateProfileResult,
+  NotificationSettingCliLevel,
+  NotificationSettingResult,
   FileHandle,
   Cursor,
   Page,
