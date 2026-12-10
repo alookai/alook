@@ -805,7 +805,7 @@ export interface ServerApi {
 
   /** Send a message to a channel ref. May be held by the freshness guard. */
   send(req: SendRequest): Promise<SendResponse>;
-  /** Reply to an external IM trigger ref (`ext_tg_*`, `ext_fs_*`, `ext_sl_*`, `ext_wx_*`). */
+  /** Reply to an external IM trigger ref (`ext_tg_*`, `ext_fs_*`, `ext_lk_*`, `ext_sl_*`, `ext_wx_*`). */
   externalSend?(req: ExternalSendRequest): Promise<ExternalSendResponse>;
   pageList(req: { limit?: number; cursor?: string }): Promise<{ total: number; pages: { id: string; type: string; title: string; createdAt: string; messageCount: number }[]; nextCursor?: string }>;
   pageDelete(req: { id: string }): Promise<{ deleted: true }>;

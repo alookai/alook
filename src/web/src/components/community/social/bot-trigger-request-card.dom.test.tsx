@@ -332,6 +332,7 @@ describe("BotTriggerRequestCard", () => {
     expect(screen.getByPlaceholderText("Paste Lark App Secret")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "How to get a Lark App ID & Secret" })).toBeInTheDocument()
     expect(screen.getByTestId(tid.botTriggerFeishuAppIdInput)).toHaveValue("cli_lark_123")
+    expect(screen.queryByText("cli_lark_123")).not.toBeInTheDocument()
     fireEvent.change(screen.getByTestId(tid.botTriggerFeishuAppSecretInput), {
       target: { value: "sec_lark_xyz" },
     })

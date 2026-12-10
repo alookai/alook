@@ -661,7 +661,7 @@ export function BotTriggerRequestCard({
 
       <ProposalDetails
         request={effectiveRequest}
-        showFeishuAppIdRow={!showSecretInputs || effectiveRequest.provider !== "feishu"}
+        showFeishuAppIdRow={!showSecretInputs || !isFeishuFamilyProvider(effectiveRequest.provider)}
       />
 
       {showSecretInputs ? (
