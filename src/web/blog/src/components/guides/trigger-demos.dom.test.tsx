@@ -262,6 +262,19 @@ describe("TriggerSetupDemo", () => {
 
     rerender(
       <TriggerSetupDemo
+        provider="slack"
+        botName="Milo"
+        triggerName="vip-slack-threads"
+        externalMenuPath="Slack App · Basic Information, OAuth & Permissions, then Event Subscriptions"
+        externalFields={[{ label: "Request URL", value: "https://alook.ai/api/webhooks/bot/trk_slack", mono: true }]}
+        connectedSummary="Ready to handle threads privately."
+      />,
+    );
+    expect(screen.getByLabelText("Paste key from Slack")).toBeVisible();
+    expect(screen.getByLabelText("Bot User OAuth Token from Slack")).toBeVisible();
+
+    rerender(
+      <TriggerSetupDemo
         provider="generic"
         botName="Ops"
         triggerName="nightly-job"
