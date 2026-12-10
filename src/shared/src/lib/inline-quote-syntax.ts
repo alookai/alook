@@ -5,6 +5,7 @@ import type {
   Extension as FromMarkdownExtension,
   Handle as FromMarkdownHandle,
 } from "mdast-util-from-markdown"
+import { REF_TERM } from "./channel-ref-syntax"
 
 declare module "micromark-util-types" {
   interface TokenTypeMap {
@@ -41,9 +42,7 @@ export interface InlineQuoteNode {
 
 const MAX_INLINE_QUOTE_REF_CHARS = 256
 const INLINE_QUOTE_DM_REF_RE = /^#[1-9]\d*$/
-const INLINE_QUOTE_REF_TERM =
-  ".,;:!?)\\]}\"'\\u2014\\u2019\\u201D\\u2026\\u3001\\u3002\\u3009\\u300B\\u300D\\u300F\\u3011\\u3015\\u3017\\u3019\\u301B\\uFF01\\uFF02\\uFF07\\uFF09\\uFF0C\\uFF0E\\uFF1A\\uFF1B\\uFF1F\\uFF3D\\uFF5D"
-const INLINE_QUOTE_REF_SEG = `[^\\s/#${INLINE_QUOTE_REF_TERM}]+`
+const INLINE_QUOTE_REF_SEG = `[^\\s/#${REF_TERM}]+`
 const INLINE_QUOTE_CHANNEL_REF_RE = new RegExp(
   `^(?:/${INLINE_QUOTE_REF_SEG}#\\d{4,}/${INLINE_QUOTE_REF_SEG}|/\\.group/[0-9a-z]{8})(?:#[1-9]\\d*|/#[1-9]\\d*#[1-9]\\d*)$`,
   "u",
