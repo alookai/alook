@@ -174,10 +174,22 @@ function artifactIdFromHostname(hostname) {
   return ARTIFACT_ID_RE.test(id) ? id : null;
 }
 
-function publicShareHostFromEnv(env) {
+function publicShareOriginFromEnv(env) {
   const raw = typeof env?.ALOOK_PUBLIC_SHARE_ORIGIN === "string" ? env.ALOOK_PUBLIC_SHARE_ORIGIN.trim() : "";
   if (!raw) return null;
-  try { return new URL(raw).hostname.toLowerCase(); } catch { return null; }
+  try { return new URL(raw).origin; } catch { return null; }
+}
+
+function publicShareHostFromEnv(env) {
+  const origin = publicShareOriginFromEnv(env);
+  if (!origin) return null;
+  try { return new URL(origin).hostname.toLowerCase(); } catch { return null; }
+}
+
+function publicShellCacheUrls(env, tokenHash) {
+  if (!tokenHash || !TOKEN_HASH_RE.test(tokenHash)) return [];
+  const origin = publicShareOriginFromEnv(env);
+  return origin ? [`${origin}/__alook_edge/shell/${tokenHash}`] : [];
 }
 
 function appOriginFromEnv(env) {
@@ -221,6 +233,15 @@ function extractTitleFromHtml(htmlBytes) {
     return cleaned || null;
   } catch {
     return null;
+  }
+}
+
+function decodeHeaderTitle(raw) {
+  if (typeof raw !== "string") return null;
+  try {
+    return normalizeTitle(decodeURIComponent(raw));
+  } catch {
+    return normalizeTitle(raw);
   }
 }
 
@@ -346,7 +367,7 @@ async function handleImport(request, env, artifactId) {
     manifestTitle = normalizeTitle(parsed.title);
   }
 
-  const headerTitle = normalizeTitle(request.headers.get("x-alook-title"));
+  const headerTitle = decodeHeaderTitle(request.headers.get("x-alook-title"));
   const title = headerTitle ?? manifestTitle ?? extractTitleFromHtml(indexHtml) ?? "Alook Page";
   const ver = createHash("sha256").update(rawZip).digest("hex").slice(0, 12);
 
@@ -386,7 +407,7 @@ async function handleDelete(env, artifactId) {
     if (!listed.truncated || !listed.cursor) break;
     cursor = listed.cursor;
   }
-  await purgeArtifactCache(artifactId, pub?.shellCacheUrl ? [pub.shellCacheUrl] : []);
+  await purgeArtifactCache(artifactId, publicShellCacheUrls(env, pub?.tokenHash));
   return json({ deleted: true });
 }
 
@@ -671,7 +692,7 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
         env.PAGES_BUCKET.put(`pages/${artifactId}/public.json`, JSON.stringify(record), { httpMetadata: { contentType: "application/json" } }),
         env.PAGES_BUCKET.put(`pages/_public/${tokenHash}.json`, JSON.stringify(record), { httpMetadata: { contentType: "application/json" } }),
       ]);
-      await purgeArtifactCache(artifactId);
+      await purgeArtifactCache(artifactId, publicShellCacheUrls(env, prev?.tokenHash));
       return json({ synced: true });
     }
 
@@ -684,7 +705,7 @@ export async function handleStaticPageHostRequest(request, env, ctx) {
         env.PAGES_BUCKET.delete(`pages/${artifactId}/public.json`).catch(() => {}),
         prev?.tokenHash ? env.PAGES_BUCKET.delete(`pages/_public/${prev.tokenHash}.json`).catch(() => {}) : Promise.resolve(),
       ]);
-      await purgeArtifactCache(artifactId);
+      await purgeArtifactCache(artifactId, publicShellCacheUrls(env, prev?.tokenHash));
       return json({ invalidated: true });
     }
 

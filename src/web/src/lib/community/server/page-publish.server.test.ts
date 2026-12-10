@@ -28,6 +28,19 @@ it("registers an owned archive under ownerUserId and repeats registration withou
   expect(media).toHaveBeenCalledOnce()
   expect(host.mock.calls[0]![0].headers.get("x-alook-subject")).toBe("owner")
 })
+it("percent-encodes non-ASCII and emoji titles in the x-alook-title import header", async () => {
+  const title = "项目进度看板 🚀"
+  host.mockImplementationOnce(async (request: Request) => Response.json({
+    artifactId: new URL(request.url).pathname.split("/").at(-1),
+    type: "page",
+    title: decodeURIComponent(request.headers.get("x-alook-title") ?? ""),
+  }))
+  const result = await registerPageArchive({} as never, env, "owner", "bot", "attachment-unicode", title)
+  expect(result.ok).toBe(true)
+  if (!result.ok) return
+  expect(result.page.title).toBe(title)
+  expect(host.mock.calls[0]![0].headers.get("x-alook-title")).toBe(encodeURIComponent(title))
+})
 it("links an authorized reader's existing resource with no archive read or import", async () => {
   mocks.resource.mockResolvedValue({ id: "page_existing", artifactId: "art_live", botId: "original-bot", type: "page", title: "Shared" })
   const result = await preparePagePublication({} as never, "forwarding-bot", "page_existing")

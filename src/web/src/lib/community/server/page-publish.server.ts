@@ -53,7 +53,7 @@ export async function registerPageArchive(
         authorization: `Bearer ${env.ALOOK_PAGE_SERVICE_KEY}`,
         "x-alook-subject": ownerUserId,
         "content-type": "application/zip",
-        ...(title ? { "x-alook-title": title } : {}),
+        ...(title ? { "x-alook-title": encodeURIComponent(title) } : {}),
       },
       body, ...(process.env.NODE_ENV === "development" ? {} : { duplex: "half" }), signal: AbortSignal.timeout(30_000),
     }

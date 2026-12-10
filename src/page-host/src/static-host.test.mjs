@@ -250,6 +250,44 @@ describe("static HTML page host", () => {
     expect(res2.status).toBe(400);
   });
 
+  it("decodes percent-encoded non-ASCII and emoji x-alook-title headers safely", async () => {
+    const bucket = createMemoryR2();
+    const env = makeEnv(bucket);
+    const artifactId = "art_unicode12345";
+    const zip = makeZip([{ name: "index.html", data: "<h1>Hi</h1>" }]);
+    const title = "项目进度看板 🚀";
+
+    const imported = await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${SERVICE_KEY}`,
+          "content-type": "application/zip",
+          "x-alook-title": encodeURIComponent(title),
+        },
+        body: zip,
+      }),
+      env,
+    );
+    expect(imported.status).toBe(200);
+    expect(await imported.json()).toMatchObject({ artifactId, type: "page", title });
+
+    const malformed = await handleStaticPageHostRequest(
+      new Request(`https://page.alook.ai/alook/import/${artifactId}`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${SERVICE_KEY}`,
+          "content-type": "application/zip",
+          "x-alook-title": "100% Raw Title",
+        },
+        body: zip,
+      }),
+      env,
+    );
+    expect(malformed.status).toBe(200);
+    expect(await malformed.json()).toMatchObject({ artifactId, type: "page", title: "100% Raw Title" });
+  });
+
   it("serves public share shell on alook.page and revokes immediately on invalidate", async () => {
     const bucket = createMemoryR2();
     const env = makeEnv(bucket);
